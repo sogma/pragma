@@ -27,6 +27,19 @@ export interface ActionResult {
   context?: ContextSent;
 }
 
+/** One object a model listed: its fields, each a text, a number, a boolean
+ * or null, since no node reads a list or a record out of a field. */
+export type ListedObject = Record<string, string | number | boolean | null>;
+
+/** What an objects call returns: the parsed objects, in the model's order,
+ * with what an options call returns beside its candidates. */
+export interface ObjectsResult {
+  objects: ListedObject[];
+  model: string;
+  effort?: EffortLevel;
+  context?: ContextSent;
+}
+
 /** One file a generation's `context` pin sends with its call, by its path
  * from the root (`/…`), as much of it as went: the whole, or the section
  * under the heading `section`. */
@@ -382,6 +395,15 @@ export interface TableFile {
  * an empty file reads as, and what a new one starts from. */
 export function emptyTable(): TableFile {
   return { version: "1.0", columns: [], rows: [] };
+}
+
+/** What a Table written from another takes from it: its columns and how it
+ * is laid out, never its rows, title, metadata or links. */
+export interface TableShape {
+  columns: TableColumn[];
+  layout?: TableLayout;
+  card?: CardTile[];
+  smallCard?: SmallCardTile[];
 }
 
 /** A `color` value is a CSS hex color: `#rgb` or `#rrggbb` in any case in,
@@ -870,6 +892,17 @@ export interface GenerateOptionsEnvelope {
   images: Record<string, GenerateImageInput>;
   context?: ContextFile[];
   numOptions: number;
+}
+
+/** What an objects request sends: records in place of candidates, exactly
+ * `numObjects` of them, or as many as the instruction asks for without it.
+ * Result is ObjectsResult (objects/model). */
+export interface GenerateObjectsEnvelope {
+  instruction: string;
+  values: Record<string, string>;
+  images: Record<string, GenerateImageInput>;
+  context?: ContextFile[];
+  numObjects?: number;
 }
 
 /** A Flow port's type — see docs/protocol.md's "Ports and types" section.

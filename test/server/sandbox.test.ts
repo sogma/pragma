@@ -17,6 +17,7 @@ import {
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
+  performSandboxWriteTable,
   readSandboxDocument,
   readSandboxTarget,
   SandboxRequestError,
@@ -898,6 +899,135 @@ describe("writing into a folder", () => {
       '"/projects/drafts/" isn\'t a folder',
     );
     expect(existsSync(path.join(space, "projects", "drafts"))).toBe(false);
+  });
+});
+
+describe("writing a Table", () => {
+  const TABLE_FLOW = "projects/table.flow.html";
+  const shape = {
+    columns: [
+      { id: "name", label: "Shot", type: "text" as const },
+      { id: "framing", label: "Framing", type: "select" as const, options: ["WS", "MS"] },
+      { id: "frame", label: "Frame", type: "media" as const },
+      { id: "added", label: "Added", type: "timestamp" as const, default: "now" as const },
+    ],
+    layout: "cards" as const,
+    card: [{ field: "frame", columns: 3, rows: 3 }, { heading: "Camera" }, { field: "framing" }],
+  };
+  const tablePath = () => path.join(space, "projects", "shots", "Tent.table.html");
+  const doc = () => readSandboxDocument(space, "flow", TABLE_FLOW);
+  const write = async (rows: Record<string, string>[], target = "shots/Tent.table.html") =>
+    performSandboxWriteTable(space, await doc(), target, shape, rows);
+
+  beforeEach(async () => {
+    saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
+    mkdirSync(path.join(space, "projects", "shots"), { recursive: true });
+    writeFileSync(
+      path.join(space, TABLE_FLOW),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Table",
+        graph: {
+          nodes: [{ id: "w", type: "writeTable", position: { x: 0, y: 0 }, config: { folderPath: "shots/" } }],
+          edges: [],
+        },
+      }),
+    );
+  });
+
+  it("needs the folder declared and granted", async () => {
+    expect(await statusOf(write([]))).toBe(403);
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    expect(await write([])).toEqual({ path: "projects/shots/Tent.table.html" });
+    expect(await statusOf(write([], "Tent.table.html"))).toBe(400);
+    expect(await statusOf(write([], "shots/Tent.md"))).toBe(400);
+  });
+
+  it("writes a new Table in the shape given, each row filled as a new row is, with no title", async () => {
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    vi.useFakeTimers({ now: new Date("2026-11-30T12:32:05.250Z"), toFake: ["Date"] });
+    try {
+      await write([{ name: "111A", framing: "MS", frame: "frames/111A.png" }, { name: "111B" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(readFileSync(tablePath(), "utf8")).toBe(
+      serializeTableFile({
+        version: "1.0",
+        name: "",
+        metadata: [
+          { key: "created", values: ["2026-11-30"] },
+          { key: "modified", values: ["2026-11-30"] },
+        ],
+        ...shape,
+        rows: [
+          { values: { name: "111A", framing: "MS", frame: "../frames/111A.png", added: "2026-11-30T12:32:05Z" } },
+          { values: { name: "111B", framing: "WS", frame: "", added: "2026-11-30T12:32:05Z" } },
+        ],
+      }),
+    );
+  });
+
+  it("keeps an existing Table's title, metadata and links, and replaces its columns, rows and cards", async () => {
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    writeFileSync(
+      tablePath(),
+      serializeTableFile({
+        version: "1.0",
+        name: "Tent shots",
+        metadata: [
+          { key: "description", values: ["The tent at night."] },
+          { key: "created", values: ["2026-11-01"] },
+          { key: "modified", values: ["2026-11-02"] },
+        ],
+        columns: [{ id: "old", label: "Old", type: "text" }],
+        rows: [{ values: { old: "gone" } }],
+        smallCard: [{ title: true }],
+        links: ["/tools/shots.flow.html"],
+      }),
+    );
+    vi.useFakeTimers({ now: new Date("2026-11-30T09:00:00Z"), toFake: ["Date"] });
+    try {
+      await write([{ name: "111A", added: "" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+    const written = readFileSync(tablePath(), "utf8");
+    expect(written).toContain("<title>Tent shots</title>");
+    expect(written).toContain("<dt>description</dt><dd>The tent at night.</dd>");
+    expect(written).toContain("<dt>created</dt><dd>2026-11-01</dd>");
+    expect(written).toContain("<dt>modified</dt><dd>2026-11-30</dd>");
+    expect(written).toContain("<li>/tools/shots.flow.html</li>");
+    expect(written).toContain("<tr><td>111A</td><td>WS</td><td></td><td></td></tr>");
+    expect(written).toContain('<li data-heading="Camera"></li>');
+    expect(written).not.toContain("gone");
+    expect(written).not.toContain("small-card");
+  });
+
+  it("leaves a Table holding the same content unwritten, its dates included", async () => {
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    const rows = [{ name: "111A", added: "" }];
+    vi.useFakeTimers({ now: new Date("2026-11-29T09:00:00Z"), toFake: ["Date"] });
+    try {
+      await write(rows);
+      const first = readFileSync(tablePath(), "utf8");
+      vi.setSystemTime(new Date("2026-11-30T09:00:00Z"));
+      await write(rows);
+      expect(readFileSync(tablePath(), "utf8")).toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a field the shape has no column for, and a file it can't fully read", async () => {
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    await expect(write([{ name: "a" }, { lens: "35mm" }])).rejects.toThrow('Row 2 has no column "lens"');
+    const newer = TABLE.replace('data-format-version="1.0"', 'data-format-version="2.0"');
+    writeFileSync(tablePath(), newer);
+    expect(await statusOf(write([]))).toBe(400);
+    writeFileSync(tablePath(), "not a table");
+    expect(await statusOf(write([]))).toBe(400);
+    expect(readFileSync(tablePath(), "utf8")).toBe("not a table");
   });
 });
 

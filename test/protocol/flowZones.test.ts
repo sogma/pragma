@@ -32,6 +32,8 @@ function context(read: Read, overrides: Partial<NodeExecutionContext> = {}): Nod
       addToNote: vi.fn(),
       generate: vi.fn(async () => ({ reply: "made", model: "m" })),
       generateOptions: vi.fn(),
+      generateObjects: vi.fn(),
+      writeTable: vi.fn(),
       generateImage: vi.fn(),
       generateVideo: vi.fn(),
     },

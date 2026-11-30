@@ -17,6 +17,8 @@ import {
   EFFORT_LEVELS,
   type GenerateImageRequestBody,
   type GenerateImageResponse,
+  type GenerateObjectsRequestBody,
+  type GenerateObjectsResponse,
   type GenerateOptionsRequestBody,
   type GenerateOptionsResponse,
   type GenerateRequestBody,
@@ -30,6 +32,7 @@ import {
   type SandboxUpdateRowRequestBody,
   type UpdateRowResponse,
   type VideoReferencePayload,
+  type WriteTableResponse,
 } from "../protocol/api.ts";
 import { generationEffort } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
@@ -93,11 +96,12 @@ import {
   type TableColumn,
   type TableFile,
   type TableRow,
+  type TableShape,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { type DeclaredVideoInputs, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
-import { runGenerate, runGenerateOptions } from "./actionHandler.ts";
+import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
 import { findResult, highestTake, resultStart, saveResult, takeOf } from "./generatedResults.ts";
 import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted } from "./grants.ts";
@@ -678,6 +682,71 @@ export async function performSandboxUpdateRow(
   });
 }
 
+/** Writes a whole Table at `targetPath`, in a folder the document declares a
+ * write of and has been granted: `shape`'s columns and layouts, and `rows` by
+ * column id, a column given none filled as a new row's is. A Table already
+ * there keeps its title, metadata and links, and a file this build can't
+ * fully read is refused. Returns the Table's path from the space root. */
+export async function performSandboxWriteTable(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  targetPath: string,
+  shape: TableShape,
+  rows: readonly Record<string, string>[],
+): Promise<WriteTableResponse> {
+  const resolved = resolveDeclared(doc, targetPath);
+  await requireWrite(spaceRoot, doc, resolved, targetPath);
+  const target = formatRootedPath(resolved);
+  if (!isTableFile(target)) throw new SandboxRequestError(400, `"${targetPath}" isn't a table`);
+  if (shape.columns.length === 0) throw new SandboxRequestError(400, "The Table to write has no columns");
+  const ids = new Set(shape.columns.map((column) => column.id));
+  rows.forEach((row, index) => {
+    const unknown = Object.keys(row).find((id) => !ids.has(id));
+    if (unknown !== undefined) throw new SandboxRequestError(400, `Row ${index + 1} has no column "${unknown}"`);
+  });
+  const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
+  if (!(await stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
+    throw new SandboxRequestError(400, `"${formatRootPath(folderOf(resolved), true)}" isn't a folder`);
+  }
+  const flowDir = dirnameOf(doc.path);
+  const tableDir = dirnameOf(formatRootedPath(rooted));
+  const scopes = scopesOnDisk(spaceRoot);
+
+  return withFileLock(filePath, async () => {
+    const before = await readFile(filePath, "utf8").catch(() => undefined);
+    const kept = before?.trim() ? parseTableFile(before) : emptyTable();
+    if (!kept || isNewerFormatVersion(kept.version)) {
+      throw new SandboxRequestError(400, `"${targetPath}" is a file this version of Pragma can't fully read`);
+    }
+    const now = new Date();
+    const table: TableFile = {
+      version: kept.version,
+      name: kept.name,
+      metadata: kept.metadata ?? [],
+      ...shape,
+      rows: rows.map((row) => {
+        const values: Record<string, string> = {};
+        for (const column of shape.columns) {
+          const given = row[column.id];
+          if (given === undefined) values[column.id] = newRowValue(column, now);
+          else if (holdsPath(column.type) && given.trim()) {
+            values[column.id] = cellPath(flowDir, tableDir, given.trim(), scopes);
+          } else values[column.id] = given;
+        }
+        return { values };
+      }),
+      links: kept.links,
+    };
+    const written = formatRootedPath(rooted);
+    if (serializeTableFile(table) === before) return { path: written };
+    table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
+    const content = serializeTableFile(table);
+    await writeDocument(spaceRoot, filePath, content, { source: "flow", detail: doc.path });
+    await recordGrantedWrite(spaceRoot, filePath, rooted, content);
+    return { path: written };
+  });
+}
+
 /** One `generateText` grant covers generate-options too: a different response
  * shape off the same model-call trust boundary, not a separate grantable
  * capability. */
@@ -773,19 +842,30 @@ function requireImages(images: GenerateRequestBody["images"]): void {
   }
 }
 
+// What every text generation checks before its call, and the files its
+// context pin sends with it, looked further among when it can.
+async function performTextGeneration<T extends object>(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  body: GenerateRequestBody,
+  run: (files?: ContextFile[], look?: ContextLook) => Promise<T>,
+): Promise<T> {
+  await requireGenerate(spaceRoot, doc);
+  requireEffort(body.effort);
+  requireImages(body.images);
+  const context = await requestContext(spaceRoot, doc, body);
+  if (!context) return run();
+  const result = await generateLooking(context, (look) => run(context.files, look));
+  return { ...result, context: contextSent(context) };
+}
+
 export async function performSandboxGenerate(
   spaceRoot: string,
   doc: SandboxDocument,
   body: GenerateRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateResponse> {
-  await requireGenerate(spaceRoot, doc);
-  requireEffort(body.effort);
-  requireImages(body.images);
-  const context = await requestContext(spaceRoot, doc, body);
-  if (!context) return runGenerate(body, signal);
-  const result = await generateLooking(context, (look) => runGenerate(body, signal, context.files, look));
-  return { ...result, context: contextSent(context) };
+  return performTextGeneration(spaceRoot, doc, body, (files, look) => runGenerate(body, signal, files, look));
 }
 
 export async function performSandboxGenerateOptions(
@@ -794,13 +874,22 @@ export async function performSandboxGenerateOptions(
   body: GenerateOptionsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateOptionsResponse> {
-  await requireGenerate(spaceRoot, doc);
-  requireEffort(body.effort);
-  requireImages(body.images);
-  const context = await requestContext(spaceRoot, doc, body);
-  if (!context) return runGenerateOptions(body, signal);
-  const result = await generateLooking(context, (look) => runGenerateOptions(body, signal, context.files, look));
-  return { ...result, context: contextSent(context) };
+  return performTextGeneration(spaceRoot, doc, body, (files, look) => runGenerateOptions(body, signal, files, look));
+}
+
+// A count that isn't a whole number from 1 is refused: the node sends none
+// rather than one it couldn't mean.
+export async function performSandboxGenerateObjects(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  body: GenerateObjectsRequestBody,
+  signal?: AbortSignal,
+): Promise<GenerateObjectsResponse> {
+  const count = body.numObjects;
+  if (count !== undefined && !(Number.isInteger(count) && count >= 1)) {
+    throw new SandboxRequestError(400, "numObjects must be a whole number from 1");
+  }
+  return performTextGeneration(spaceRoot, doc, body, (files, look) => runGenerateObjects(body, signal, files, look));
 }
 
 // A found result's bytes written under a new name, its extension kept.

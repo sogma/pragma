@@ -29,6 +29,7 @@ import {
   rasterImageMediaTypeForPath,
   videoMediaTypeForPath,
 } from "../../src/protocol/types.ts";
+import { TABLE_SHAPE_KEYS } from "../../src/protocol/writeTableNode.ts";
 import { ApiError, type SandboxReadResult, type SpaceTreeNode } from "../core/apiClient.ts";
 import {
   desktopFiles,
@@ -149,10 +150,11 @@ export interface Pickers {
   createLoadRandomRowPicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker;
   createLoadNotePicker(node: FlowNodeInstance): PathPicker;
   createWriteNotePicker(node: FlowNodeInstance): PathPicker;
-  createWriteFolderNotePicker(node: FlowNodeInstance): PathPicker;
+  createWriteFolderPicker(node: FlowNodeInstance): PathPicker;
   createOpenToSidePicker(node: FlowNodeInstance): PathPicker;
   createLoadTableRowsPicker(node: FlowNodeInstance): PathPicker;
   createMakeObjectPicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
+  createTableShapePicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
   createAddRowPicker(node: FlowNodeInstance, onChosen: () => void): AddRowPicker;
   createUpdateRowPicker(node: FlowNodeInstance, onChosen: () => void): AddRowPicker;
   createFolderPicker(node: FlowNodeInstance): PathPicker;
@@ -193,8 +195,8 @@ export interface PathPicker {
   target: HTMLElement;
 }
 
-/** A Make Object node's Table: the drop target, and the stat line beneath
- * it that the card fills once it has read the Table. */
+/** A Make Object's or a Write Table's Table: the drop target, and the stat
+ * line beneath it that the card fills once it has read the Table. */
 export interface MakeObjectPicker {
   el: HTMLDivElement;
   describe(columns: number, rows: number): void;
@@ -1190,10 +1192,10 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: target.elements[0] };
   }
 
-  // writeFolderNote's config: the folder its notes go into, by a drag of a
-  // space folder. The drag isn't consent to write: the run asks, naming the
-  // folder, the first time it would.
-  function createWriteFolderNotePicker(node: FlowNodeInstance): PathPicker {
+  // The folder a Write Folder Note's notes or a Write Table's Tables go into,
+  // by a drag of a space folder. The drag isn't consent to write: the run
+  // asks, naming the folder, the first time it would.
+  function createWriteFolderPicker(node: FlowNodeInstance): PathPicker {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-config";
 
@@ -1269,6 +1271,45 @@ export function createPickers(deps: PickerDeps): Pickers {
   // makeObject's config: the Table whose columns it takes. A run never reads it.
   function createMakeObjectPicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker {
     return createTableColumnsPicker(node, "Drag a Table here for its columns", onChosen);
+  }
+
+  // writeTable's template: the Table whose shape it writes, recorded on the
+  // node, so a run never reads it. Another Table takes the recorded shape
+  // with it, but never the folder or name, which are the node's own.
+  function createTableShapePicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker {
+    const wrap = document.createElement("div");
+    wrap.className = "flow-node-config";
+
+    const target = loaderTarget(node, "table", "Drag a Table here for its columns");
+    target.setPath(typeof node.config.tablePath === "string" ? node.config.tablePath : "");
+    const forget = () => {
+      delete node.config.tablePath;
+      for (const key of TABLE_SHAPE_KEYS) delete node.config[key];
+    };
+    clearsTo(node, target, forget);
+
+    target.onDrop((event) => {
+      const path = readDrop(event, target.showMessage);
+      if (path === undefined) return;
+      if (!isTableFile(path)) {
+        target.showMessage(`Not a table: ${shown(path)}`);
+        return;
+      }
+      if (!samePath(node.config.tablePath, path)) {
+        forget();
+        node.config.tablePath = path;
+        target.setPath(path);
+        deps.persistGraph();
+      }
+      onChosen();
+    });
+
+    wrap.append(...target.elements);
+    return {
+      el: wrap,
+      describe: (columns, rows) => target.setDetail(tableContentsLabel(columns, rows)),
+      setDetail: target.setDetail,
+    };
   }
 
   // addRow's config: the Table it adds to, whose columns give its pins. The
@@ -1663,12 +1704,13 @@ export function createPickers(deps: PickerDeps): Pickers {
     createOpenToSidePicker,
     createLoadTableRowsPicker,
     createMakeObjectPicker,
+    createTableShapePicker,
     createAddRowPicker,
     createUpdateRowPicker,
     createFolderPicker,
     createRowSelect: (node) => createRowSelect(node),
     createFolderSelect: (node) => createFolderSelect(node),
-    createWriteFolderNotePicker,
+    createWriteFolderPicker,
     createGenerationPicker,
     createGetFieldPicker,
     createChartPicker,

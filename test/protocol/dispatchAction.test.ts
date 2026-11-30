@@ -1,6 +1,11 @@
 import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { dispatchGenerate, dispatchGenerateOptions, generationEffort } from "../../src/protocol/dispatchAction.ts";
+import {
+  dispatchGenerate,
+  dispatchGenerateObjects,
+  dispatchGenerateOptions,
+  generationEffort,
+} from "../../src/protocol/dispatchAction.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { isolateConfig } from "../support/isolation.ts";
 
@@ -150,6 +155,49 @@ describe("a generation that may look further", () => {
     );
     expect(result.options).toEqual(["x", "y"]);
     expect(sent(1).content).toContain('<file path="/projects/story/notes/arc.md">');
+  });
+});
+
+describe("an objects call", () => {
+  const ask = { instruction: "List the shots.", values: {}, images: {} };
+  const sentSystem = () => (complete.mock.calls.at(-1) as unknown as [{ system: string }])[0].system;
+
+  it("asks for a JSON array of objects and hands back the records, in order", async () => {
+    complete.mockResolvedValueOnce({
+      text: 'Here: [{"name": "111A", "duration": 4, "insert": false}, {"name": "111B", "lens": null},]',
+    });
+    const result = await dispatchGenerateObjects({ ...ask, context }, "test/model");
+    expect(result).toEqual({
+      objects: [
+        { name: "111A", duration: 4, insert: false },
+        { name: "111B", lens: null },
+      ],
+      model: "test/model",
+    });
+    expect(sentSystem()).toContain("JSON array of objects");
+    expect(sentPrompt().startsWith(`${files}List the shots.\n\nReturn the objects as a JSON array`)).toBe(true);
+  });
+
+  it("asks for exactly the count it's given, and keeps no more", async () => {
+    complete.mockResolvedValueOnce({ text: '[{"a": 1}, {"a": 2}, {"a": 3}]' });
+    const result = await dispatchGenerateObjects({ ...ask, numObjects: 2 }, "test/model");
+    expect(sentPrompt()).toContain("Return exactly 2 objects as a JSON array");
+    expect(result.objects).toEqual([{ a: 1 }, { a: 2 }]);
+  });
+
+  it("fails on an item that isn't an object, or a field holding a list or an object", async () => {
+    complete.mockResolvedValueOnce({ text: '[{"a": 1}, "b"]' });
+    await expect(dispatchGenerateObjects(ask, "test/model")).rejects.toThrow(
+      "Model response was not a JSON array of objects",
+    );
+    complete.mockResolvedValueOnce({ text: '[{"a": 1}, {"lines": ["x", "y"]}]' });
+    await expect(dispatchGenerateObjects(ask, "test/model")).rejects.toThrow(
+      'Object 2 of the model\'s response holds a list or an object in "lines"',
+    );
+    complete.mockResolvedValueOnce({ text: "No shots here." });
+    await expect(dispatchGenerateObjects(ask, "test/model")).rejects.toThrow(
+      "Model response did not contain a JSON array",
+    );
   });
 });
 

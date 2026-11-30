@@ -1599,6 +1599,64 @@ describe("a Make Object node's card", () => {
   });
 });
 
+describe("a Write Table node's card", () => {
+  const columns = [
+    { id: "name", label: "Shot", type: "text" },
+    { id: "framing", label: "Framing", type: "select", options: ["WS", "MS"] },
+  ];
+  const card = [{ field: "name", columns: 2 }, { heading: "Camera" }, { field: "framing" }];
+  const template = {
+    kind: "table",
+    path: "tools/shot-list.table.html",
+    revision: "r1",
+    version: "1.0",
+    columns,
+    rows: [],
+    layout: "cards",
+    card,
+  };
+  const reading = (deps: NodeCardDeps, file: object = template) => {
+    deps.loadFile = vi.fn(async () => structuredClone(file)) as unknown as NodeCardDeps["loadFile"];
+  };
+
+  it("takes a name and rows, puts its path pin beside the folder, and records the template's shape", async () => {
+    const { cards, deps } = setup();
+    reading(deps);
+    const flowNode = node("writeTable", { folderPath: "shots/", tablePath: "tools/shot-list.table.html" });
+    const el = cards.build(flowNode);
+    const labels = [...el.querySelectorAll(".flow-node-inputs .flow-port-label")].map((label) => label.textContent);
+    expect(labels).toEqual(["name", "rows"]);
+    expect(el.querySelector(".flow-path-row .handle")).not.toBeNull();
+    await vi.waitFor(() => expect(deps.persistGraph).toHaveBeenCalled());
+    expect(deps.loadFile).toHaveBeenCalledWith("tools/shot-list.table.html");
+    expect(flowNode.config).toEqual({
+      folderPath: "shots/",
+      tablePath: "tools/shot-list.table.html",
+      columns,
+      layout: "cards",
+      card,
+    });
+  });
+
+  it("saves nothing when the shape recorded is the template's, and keeps it when the template is gone", async () => {
+    const recorded = { folderPath: "shots/", tablePath: "tools/shot-list.table.html", columns, layout: "cards", card };
+    const same = setup();
+    reading(same.deps);
+    same.cards.build(node("writeTable", structuredClone(recorded)));
+    await vi.waitFor(() => expect(same.deps.loadFile).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(same.deps.persistGraph).not.toHaveBeenCalled();
+
+    const gone = setup();
+    reading(gone.deps, { kind: "table", path: "tools/shot-list.table.html", missing: true, columns: [], rows: [] });
+    const flowNode = node("writeTable", structuredClone(recorded));
+    const el = gone.cards.build(flowNode);
+    await vi.waitFor(() => expect(el.textContent).toContain("Its columns are kept."));
+    expect(flowNode.config).toEqual(recorded);
+    expect(gone.deps.persistGraph).not.toHaveBeenCalled();
+  });
+});
+
 describe("an Add Row node's card", () => {
   const table = {
     kind: "table",

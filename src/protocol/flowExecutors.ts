@@ -13,6 +13,8 @@ import type {
   EffortLevel,
   GenerateImageRequestBody,
   GenerateImageResponse,
+  GenerateObjectsRequestBody,
+  GenerateObjectsResponse,
   GenerateOptionsRequestBody,
   GenerateOptionsResponse,
   GenerateRequestBody,
@@ -26,6 +28,7 @@ import type {
   SandboxUpdateRowRequestBody,
   UpdateRowResponse,
   VideoReferencePayload,
+  WriteTableResponse,
 } from "./api.ts";
 import { appletNodeConfig } from "./appletNode.ts";
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
@@ -40,6 +43,7 @@ import {
   EFFORT_KEY,
   FLOW_NODE_REGISTRY,
   type FlowNodeType,
+  GENERATE_OBJECTS_MAX,
   GENERATE_OPTIONS_DEFAULT,
   GENERATE_OPTIONS_MAX,
   GET_FIELD_MAX,
@@ -82,13 +86,16 @@ import {
   notAVideo,
   rasterImageMediaTypeForPath,
   splitDocumentName,
+  TABLE_EXTENSION,
   type TableColumn,
   type TableRow,
+  type TableShape,
   videoMediaTypeForPath,
 } from "./types.ts";
 import { matchTexts, UPDATE_ROW_INPUT, UPDATE_ROW_MATCH_INPUT, updateRowColumns } from "./updateRowNode.ts";
 import { modeConflict } from "./videoModes.ts";
 import { resolutionShortSide } from "./videoResolution.ts";
+import { recordedShape } from "./writeTableNode.ts";
 
 /** The capability calls an executor makes, as a port rather than an import.
  * The editor backs these with HTTP to /api/sandbox/*; a headless runner
@@ -107,6 +114,15 @@ export interface SandboxPort {
     targetPath: string,
     request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "values">,
   ): Promise<UpdateRowResponse>;
+  // A whole Table: `shape`'s columns and layouts, and `rows` by column id. One
+  // already at the path keeps its title, metadata and links.
+  writeTable(
+    kind: SandboxKind,
+    path: string,
+    targetPath: string,
+    shape: TableShape,
+    rows: Record<string, string>[],
+  ): Promise<WriteTableResponse>;
   // A text onto a note, at its end or where its body starts.
   addToNote(kind: SandboxKind, path: string, targetPath: string, text: string, mode: AffixMode): Promise<void>;
   generate(kind: SandboxKind, path: string, body: GenerateRequestBody, signal?: AbortSignal): Promise<GenerateResponse>;
@@ -116,6 +132,12 @@ export interface SandboxPort {
     body: GenerateOptionsRequestBody,
     signal?: AbortSignal,
   ): Promise<GenerateOptionsResponse>;
+  generateObjects(
+    kind: SandboxKind,
+    path: string,
+    body: GenerateObjectsRequestBody,
+    signal?: AbortSignal,
+  ): Promise<GenerateObjectsResponse>;
   generateImage(
     kind: SandboxKind,
     path: string,
@@ -245,7 +267,7 @@ export interface NodeExecutionContext {
 /** A text generation as it settled: the host's answer, or what it failed
  * with. */
 export type TextGeneration =
-  | { failed: false; result: GenerateResponse | GenerateOptionsResponse }
+  | { failed: false; result: GenerateResponse | GenerateOptionsResponse | GenerateObjectsResponse }
   | { failed: true; error: unknown };
 
 /** One generation as it settles. A video's `cost` is the provider's quote,
@@ -1017,7 +1039,7 @@ async function wiredContext(
 
 // The indicator is lit for the call alone. A call the run stopped isn't
 // reported: the person stopped it, so it failed no one.
-async function reported<T extends GenerateResponse | GenerateOptionsResponse>(
+async function reported<T extends GenerateResponse | GenerateOptionsResponse | GenerateObjectsResponse>(
   node: FlowNodeInstance,
   context: NodeExecutionContext,
   model: string | undefined,
@@ -1061,6 +1083,26 @@ const generateOptions: NodeExecutor = async (node, inputs, context) => {
     context.sandbox.generateOptions("flow", context.flowPath, body, context.signal),
   );
   return { options: { type: "object", value: result.options } };
+};
+
+// Unlike Options' count, one that isn't a whole number asks for none: how
+// many is then the prompt's to say.
+function objectCount(node: FlowNodeInstance): number | undefined {
+  const count = Number.parseInt(configString(node, "count"), 10);
+  if (!Number.isFinite(count) || count < 1) return undefined;
+  return Math.min(count, GENERATE_OBJECTS_MAX);
+}
+
+// The host's objects call: the records come back parsed, as Options' list
+// does.
+const generateObjects: NodeExecutor = async (node, inputs, context) => {
+  const request = await generationRequest(node, inputs, context);
+  const count = objectCount(node);
+  const body = { ...request, ...(count === undefined ? {} : { numObjects: count }) };
+  const result = await reported(node, context, request.model, () =>
+    context.sandbox.generateObjects("flow", context.flowPath, body, context.signal),
+  );
+  return { objects: { type: "object", value: result.objects } };
 };
 
 // A pure static text source — no upstream inputs at all, just the typed-in
@@ -1228,6 +1270,44 @@ const updateRow: NodeExecutor = async (node, inputs, context) => {
   const place = read && read.table === tableAddress(context, tablePath) ? read.index : undefined;
   const request = { match, values: row, ...(place === undefined ? {} : { place }) };
   const { path } = await context.sandbox.updateRow("flow", context.flowPath, tablePath, request);
+  context.wrote?.(path);
+  return { path: outputPath(context, tablePath) };
+};
+
+// Each row as the cells a Table stores, by column id, as Add Row makes its
+// one row's.
+function rowCells(input: PortValue | undefined): Record<string, string>[] {
+  if (!input) throw new Error("Write Table has no rows connected");
+  if (input.type !== "object" || !Array.isArray(input.value)) throw new Error("Its rows input isn't a list of rows");
+  return input.value.map((row, index) => {
+    try {
+      return cellTexts(row);
+    } catch (error) {
+      throw new Error(`Row ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+}
+
+// Write Folder Note's write for a Table, shaped as the node recorded the
+// Table dragged onto it, so the run never reads that one. The grant is the
+// folder's, covering every Table written directly in it.
+const writeTable: NodeExecutor = async (node, inputs, context) => {
+  const { path: folderPath, wired } = nodePath(node, inputs, context);
+  if (!folderPath)
+    throw new Error(wired ? "Nothing reached its path input" : "Drag the folder to write into onto this node");
+  const typed = resolveTextInput(inputs, node, "name", context);
+  if (!typed.trim()) throw new Error("Write Table has no name for the Table");
+  const stem = fileStemFor(typed, /\.table\.html$/i);
+  if (!stem) throw new Error(`"${typed}" can't name a Table`);
+  if (!configString(node, "tablePath")) throw new Error("Drag a Table onto this node for its columns");
+  const shape: TableShape = recordedShape(node.config);
+  const rows = rowCells(inputs.rows);
+  const granted = await context.ensureCapability(writeCapability(context, folderPath, wired));
+  if (!granted) throw new Error(`Permission denied to write in "${folderPath}"`);
+  const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
+  const name = `${stem}${TABLE_EXTENSION}`;
+  const tablePath = formatDeclaredPath({ root: folder.root, path: folder.path ? `${folder.path}/${name}` : name });
+  const { path } = await context.sandbox.writeTable("flow", context.flowPath, tablePath, shape, rows);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
 };
@@ -1509,6 +1589,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   makeObject,
   addRow,
   updateRow,
+  writeTable,
   chart,
   loadNote,
   loadFolderNote,
@@ -1537,6 +1618,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   button,
   openToSide,
   generateOptions,
+  generateObjects,
   generateImage,
   generateVideo,
   applet,

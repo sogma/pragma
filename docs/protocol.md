@@ -536,7 +536,7 @@ The [safe-write guard](#format-versions-and-safe-writes) applies before any whol
 
 #### New table rows
 
-A row added by a person or [Add Row](flow-nodes.md#addrow) fills every column without a supplied value as follows:
+A row added by a person, [Add Row](flow-nodes.md#addrow) or [Write Table](flow-nodes.md#writetable) fills every column without a supplied value as follows:
 
 | Column | Starting value |
 |---|---|
@@ -1069,6 +1069,7 @@ The source map below is the only part of this document that names implementation
 | Make Object nodes: ports | `src/protocol/makeObjectNode.ts` |
 | Add Row nodes: ports, cell text | `src/protocol/addRowNode.ts` |
 | Update Row nodes: ports, and the fields and place a row is found by | `src/protocol/updateRowNode.ts`, `src/protocol/rowPlaces.ts` |
+| Write Table nodes: the shape they record of a Table | `src/protocol/writeTableNode.ts` |
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |

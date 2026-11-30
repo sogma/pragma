@@ -178,4 +178,36 @@ describe("a column's id changed in the Flows naming it", () => {
     expect(config("theirs")).toEqual(update("theirs", "elsewhere.table.html").config);
     expect(after.edges.map((edge) => edge.targetPort)).toEqual(["shot"]);
   });
+
+  // A Write Table's template gives it no pins, so only its recorded shape
+  // names the column: the column itself and the tiles of both cards.
+  it("renames the column in a Write Table's recorded shape, its card tiles too", async () => {
+    const shape = {
+      columns: COLUMNS,
+      card: [{ field: "take", columns: 2 }, { heading: "Notes" }, { field: "note" }],
+      smallCard: [{ title: true }, { field: "take" }],
+    };
+    write("shoot/write.flow.html", {
+      nodes: [
+        {
+          id: "w",
+          type: "writeTable",
+          position: { x: 0, y: 0 },
+          config: { folderPath: "takes/", tablePath: "shots.table.html", ...shape },
+        },
+      ],
+      edges: [],
+    });
+
+    expect(await changeColumnIdInFlows(space, "shoot/shots.table.html", "take", "shot", true)).toEqual([
+      "shoot/write.flow.html",
+    ]);
+    expect(graphOf("shoot/write.flow.html").nodes[0].config).toEqual({
+      folderPath: "takes/",
+      tablePath: "shots.table.html",
+      columns: [{ ...COLUMNS[0], id: "shot" }, COLUMNS[1]],
+      card: [{ field: "shot", columns: 2 }, { heading: "Notes" }, { field: "note" }],
+      smallCard: [{ title: true }, { field: "shot" }],
+    });
+  });
 });

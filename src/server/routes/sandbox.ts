@@ -3,6 +3,8 @@ import type {
   AddRowResponse,
   GenerateImageRequestBody,
   GenerateImageRouteResponse,
+  GenerateObjectsRequestBody,
+  GenerateObjectsResponse,
   GenerateOptionsRequestBody,
   GenerateOptionsResponse,
   GenerateRequestBody,
@@ -13,6 +15,7 @@ import type {
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
   SandboxGenerateImageRequestBody,
+  SandboxGenerateObjectsRequestBody,
   SandboxGenerateOptionsRequestBody,
   SandboxGenerateVideoRequestBody,
   SandboxGrantRequestBody,
@@ -20,11 +23,15 @@ import type {
   SandboxUnattendedRequestBody,
   SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
+  SandboxWriteTableRequestBody,
   UpdateRowResponse,
   VideoReferencePayload,
+  WriteTableResponse,
 } from "../../protocol/api.ts";
 import { modelSettingValues, VIDEO_REFERENCES_MAX } from "../../protocol/flowNodes.ts";
 import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
+import type { TableShape } from "../../protocol/types.ts";
+import { readTableShape } from "../../protocol/writeTableNode.ts";
 import { grantCapability, revokeCapability, setUnattended } from "../grants.ts";
 import { jobRunner } from "../jobRunner.ts";
 import { PathAccessError } from "../rootedFiles.ts";
@@ -33,10 +40,12 @@ import {
   performSandboxAddRow,
   performSandboxAddToNote,
   performSandboxGenerate,
+  performSandboxGenerateObjects,
   performSandboxGenerateOptions,
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
+  performSandboxWriteTable,
   readSandboxDocument,
   type SandboxDocument,
   SandboxRequestError,
@@ -51,9 +60,11 @@ type IncomingSandboxBody = Incoming<
   SandboxWriteRequestBody &
     SandboxAddRowRequestBody &
     SandboxUpdateRowRequestBody &
+    SandboxWriteTableRequestBody &
     SandboxAddToNoteRequestBody &
     SandboxGrantRequestBody &
     SandboxGenerateOptionsRequestBody &
+    SandboxGenerateObjectsRequestBody &
     SandboxUnattendedRequestBody
 >;
 
@@ -193,6 +204,19 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
     return c.json<UpdateRowResponse>(await performSandboxUpdateRow(spaceRoot, doc, targetPath, request));
   });
 
+  sandboxRoute("write-table", async (c, body, doc) => {
+    const targetPath = requireString(body.targetPath, "targetPath");
+    let shape: TableShape;
+    try {
+      shape = readTableShape(body.shape);
+    } catch (error) {
+      throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    }
+    if (!Array.isArray(body.rows)) throw new SandboxRequestError(400, "Missing rows");
+    const rows = body.rows.map((row: unknown) => textRecord(row, "row"));
+    return c.json<WriteTableResponse>(await performSandboxWriteTable(spaceRoot, doc, targetPath, shape, rows));
+  });
+
   sandboxRoute("add-to-note", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
     const text = requireString(body.text, "text");
@@ -315,6 +339,15 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
     async (c, body, doc) =>
       c.json<GenerateOptionsResponse>(
         await performSandboxGenerateOptions(spaceRoot, doc, body as GenerateOptionsRequestBody, c.req.raw.signal),
+      ),
+    sendDispatchError,
+  );
+
+  sandboxRoute(
+    "generate-objects",
+    async (c, body, doc) =>
+      c.json<GenerateObjectsResponse>(
+        await performSandboxGenerateObjects(spaceRoot, doc, body as GenerateObjectsRequestBody, c.req.raw.signal),
       ),
     sendDispatchError,
   );

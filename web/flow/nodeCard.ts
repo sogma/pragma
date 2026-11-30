@@ -52,6 +52,7 @@ import {
 import { UPDATE_ROW_NODE_TYPE, updateRowColumns } from "../../src/protocol/updateRowNode.ts";
 import type { WiredInputs } from "../../src/protocol/videoModes.ts";
 import { offeredResolutions, sentResolution } from "../../src/protocol/videoResolution.ts";
+import { TABLE_SHAPE_KEYS, tableShapeOf, WRITE_TABLE_NODE_TYPE } from "../../src/protocol/writeTableNode.ts";
 import { type ChartView, createChartView } from "../chart/chartView.ts";
 import type {
   AppletFileResponse,
@@ -1170,6 +1171,36 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const picker = pickers.createMakeObjectPicker(node, () => deps.remount(node.id));
     void syncTableColumns(node, picker);
     return picker.el;
+  }
+
+  // A Write Table's template, read again on every build, so a run writes
+  // the shape it has now.
+  function createWriteTableContent(node: FlowNodeInstance): HTMLDivElement {
+    const picker: MakeObjectPicker = pickers.createTableShapePicker(node, () => void syncTableShape(node, picker));
+    void syncTableShape(node, picker);
+    return picker.el;
+  }
+
+  // Records the template's shape, as a Make Object records columns. A gone
+  // template keeps the shape recorded: the run never reads it, so it fails
+  // nothing.
+  async function syncTableShape(node: FlowNodeInstance, picker: MakeObjectPicker): Promise<void> {
+    const tablePath = typeof node.config.tablePath === "string" ? node.config.tablePath : "";
+    if (!tablePath) return;
+    const file = await readTableFor(tablePath, picker);
+    if (!file) return;
+    if (file.missing) {
+      picker.setDetail(`${noFileAt(file.path)}. Its columns are kept.`);
+      return;
+    }
+    picker.describe(file.columns.length, file.rows.length);
+    const shape = tableShapeOf(file);
+    if (TABLE_SHAPE_KEYS.every((key) => JSON.stringify(shape[key]) === JSON.stringify(node.config[key]))) return;
+    for (const key of TABLE_SHAPE_KEYS) {
+      if (shape[key] === undefined) delete node.config[key];
+      else node.config[key] = shape[key];
+    }
+    persistGraph();
   }
 
   // An Add Row's or Update Row's Table: the one it writes, and, read again
@@ -2494,8 +2525,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       pathPicker = pickers.createWriteNotePicker(flowNode);
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === "writeFolderNote") {
-      pathPicker = pickers.createWriteFolderNotePicker(flowNode);
+      pathPicker = pickers.createWriteFolderPicker(flowNode);
       contentEl.appendChild(pathPicker.el);
+    } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {
+      pathPicker = pickers.createWriteFolderPicker(flowNode);
+      contentEl.append(pathPicker.el, createWriteTableContent(flowNode));
     } else if (flowNode.type === "openToSide") {
       pathPicker = pickers.createOpenToSidePicker(flowNode);
       contentEl.appendChild(pathPicker.el);

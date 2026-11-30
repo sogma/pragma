@@ -14,11 +14,15 @@ import type {
   ContextFile,
   GenerateEnvelope,
   GenerateImageInput,
+  GenerateObjectsEnvelope,
   GenerateOptionsEnvelope,
   GenerateResult,
+  ListedObject,
+  ObjectsResult,
 } from "./types.ts";
 
-function parseOptions(responseText: string, expectedCount: number): string[] {
+// The JSON array a list call's reply holds, from its first "[" to its last.
+function parseJsonArray(responseText: string): unknown[] {
   const start = responseText.indexOf("[");
   const end = responseText.lastIndexOf("]");
   if (start === -1 || end === -1 || end < start) {
@@ -32,11 +36,35 @@ function parseOptions(responseText: string, expectedCount: number): string[] {
   const jsonText = responseText.slice(start, end + 1).replace(/,(\s*)\]$/, "$1]");
 
   const parsed: unknown = JSON.parse(jsonText);
-  if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+  if (!Array.isArray(parsed)) throw new Error("Model response was not a JSON array");
+  return parsed;
+}
+
+function parseOptions(responseText: string, expectedCount: number): string[] {
+  const parsed = parseJsonArray(responseText);
+  if (!parsed.every((item) => typeof item === "string")) {
     throw new Error("Model response was not a JSON array of strings");
   }
-
   return parsed.slice(0, expectedCount);
+}
+
+// A field holding a list or a record fails here, naming the object and field
+// on the node that asked, since no node reads one: Get Field and a Table cell
+// each take a single value.
+function parseObjects(responseText: string, expectedCount: number | undefined): ListedObject[] {
+  const parsed = parseJsonArray(responseText);
+  parsed.forEach((item, index) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new Error("Model response was not a JSON array of objects");
+    }
+    for (const [key, value] of Object.entries(item)) {
+      if (value !== null && typeof value === "object") {
+        throw new Error(`Object ${index + 1} of the model's response holds a list or an object in "${key}"`);
+      }
+    }
+  });
+  const objects = parsed as ListedObject[];
+  return expectedCount === undefined ? objects : objects.slice(0, expectedCount);
 }
 
 // Everything both dispatch paths share before they diverge on the model's
@@ -97,9 +125,17 @@ const OPTIONS_SYSTEM_PROMPT =
   "You are a collaborative writing assistant embedded in a text editor. Do any reasoning " +
   "silently. Your entire reply must be nothing but a valid JSON array of strings.";
 
+const OBJECTS_SYSTEM_PROMPT =
+  "You are a collaborative writing assistant embedded in a text editor. Do any reasoning " +
+  "silently. Your entire reply must be nothing but a valid JSON array of objects.";
+
 // The candidate list a call's text holds, a multimodal call's included.
 function optionsOf({ text, model: effectiveModel, effort }: ModelCall, numOptions: number): ActionResult {
   return { options: parseOptions(text, numOptions), model: effectiveModel, ...(effort ? { effort } : {}) };
+}
+
+function objectsOf({ text, model: effectiveModel, effort }: ModelCall, numObjects?: number): ObjectsResult {
+  return { objects: parseObjects(text, numObjects), model: effectiveModel, ...(effort ? { effort } : {}) };
 }
 
 const REPLY_SYSTEM_PROMPT =
@@ -169,30 +205,37 @@ function buildContextBlock(files: readonly ContextFile[] | undefined): string {
   return `Files from the writer's space, for reference:\n\n${tagged.join("\n\n")}\n\n`;
 }
 
-// Whatever key/value pairs and images the request carries, listed plainly
-// ahead of the instruction.
-function buildGeneratePrompt(envelope: GenerateEnvelope): string {
+// Whatever files, key/value pairs and images the request carries, listed
+// plainly ahead of the instruction, then the line naming the reply's shape,
+// which must match how the call reads the reply.
+function buildPrompt(envelope: GenerateEnvelope, closing: string): string {
   return (
     buildContextBlock(envelope.context) +
     buildValuesBlock(envelope.values, envelope.images) +
     `${substituteVariables(envelope.instruction, envelope.values)}\n\n` +
-    `Reply with only the requested content, nothing else — no prose, no markdown, ` +
-    `no code fences, no surrounding quotes, no explanation.`
+    closing
   );
 }
 
-// The generateOptions counterpart of the builder above — same values block
-// and {{key}} substitution, but closes with a bare-JSON-array directive so it
-// dispatches through the candidate-list path and OPTIONS_SYSTEM_PROMPT. That
-// is what lets a Flow ask for "a few alternatives" without hand-rolling
-// defensive JSON parsing on the client.
-function buildGenerateOptionsPrompt(envelope: GenerateOptionsEnvelope): string {
+const REPLY_CLOSING =
+  `Reply with only the requested content, nothing else — no prose, no markdown, ` +
+  `no code fences, no surrounding quotes, no explanation.`;
+
+// A bare JSON array, so a Flow asking for "a few alternatives" never parses
+// free text defensively on the client.
+function optionsClosing(numOptions: number): string {
   return (
-    buildContextBlock(envelope.context) +
-    buildValuesBlock(envelope.values, envelope.images) +
-    `${substituteVariables(envelope.instruction, envelope.values)}\n\n` +
-    `Return exactly ${envelope.numOptions} alternatives as a JSON array of strings, nothing else — ` +
+    `Return exactly ${numOptions} alternatives as a JSON array of strings, nothing else — ` +
     `no prose, no markdown, no code fences.`
+  );
+}
+
+function objectsClosing(numObjects: number | undefined): string {
+  const what =
+    numObjects === undefined ? "the objects" : `exactly ${numObjects} ${numObjects === 1 ? "object" : "objects"}`;
+  return (
+    `Return ${what} as a JSON array, nothing else: no prose, no markdown, no code fences. ` +
+    `Give each field a string, a number, true, false or null, never a list or another object.`
   );
 }
 
@@ -210,6 +253,30 @@ function buildImageBlocks(images: Record<string, GenerateImageInput>): PromptCon
   ]);
 }
 
+// The one call every generation makes: the prompt around its instruction,
+// closed by the line naming the reply's shape, asked under the system prompt
+// for that shape.
+function generation(
+  system: string,
+  envelope: GenerateEnvelope,
+  closing: string,
+  model: string | undefined,
+  signal?: AbortSignal,
+  look?: GenerationLook,
+  effort?: EffortLevel,
+): Promise<ModelCall> {
+  const call = (context: ContextFile[] | undefined, tools?: CompletionTools) =>
+    callModel(
+      system,
+      model,
+      withImages(buildPrompt({ ...envelope, context }, closing), envelope.images),
+      signal,
+      tools,
+      effort,
+    );
+  return answered(look, envelope.context, call);
+}
+
 // The "run a generation" capability — a single-reply model call, behind
 // /api/sandbox/generate.
 export async function dispatchGenerate(
@@ -219,16 +286,7 @@ export async function dispatchGenerate(
   look?: GenerationLook,
   effort?: EffortLevel,
 ): Promise<GenerateResult> {
-  const call = (context: ContextFile[] | undefined, tools?: CompletionTools) =>
-    callModel(
-      REPLY_SYSTEM_PROMPT,
-      model,
-      withImages(buildGeneratePrompt({ ...envelope, context }), envelope.images),
-      signal,
-      tools,
-      effort,
-    );
-  return replyOf(await answered(look, envelope.context, call));
+  return replyOf(await generation(REPLY_SYSTEM_PROMPT, envelope, REPLY_CLOSING, model, signal, look, effort));
 }
 
 function withImages(prompt: string, images: Record<string, GenerateImageInput>): PromptContent {
@@ -247,14 +305,21 @@ export async function dispatchGenerateOptions(
   look?: GenerationLook,
   effort?: EffortLevel,
 ): Promise<ActionResult> {
-  const call = (context: ContextFile[] | undefined, tools?: CompletionTools) =>
-    callModel(
-      OPTIONS_SYSTEM_PROMPT,
-      model,
-      withImages(buildGenerateOptionsPrompt({ ...envelope, context }), envelope.images),
-      signal,
-      tools,
-      effort,
-    );
-  return optionsOf(await answered(look, envelope.context, call), envelope.numOptions);
+  const closing = optionsClosing(envelope.numOptions);
+  const call = await generation(OPTIONS_SYSTEM_PROMPT, envelope, closing, model, signal, look, effort);
+  return optionsOf(call, envelope.numOptions);
+}
+
+// Generate Objects' call, behind /api/sandbox/generate-objects: the options
+// call with records in place of candidates.
+export async function dispatchGenerateObjects(
+  envelope: GenerateObjectsEnvelope,
+  model: string | undefined,
+  signal?: AbortSignal,
+  look?: GenerationLook,
+  effort?: EffortLevel,
+): Promise<ObjectsResult> {
+  const closing = objectsClosing(envelope.numObjects);
+  const call = await generation(OBJECTS_SYSTEM_PROMPT, envelope, closing, model, signal, look, effort);
+  return objectsOf(call, envelope.numObjects);
 }

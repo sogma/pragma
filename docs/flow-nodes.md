@@ -122,6 +122,17 @@ Adds one row to the Table it names, or to the one a wire into `path` names. `pat
 
 Changes one row of the Table it names, or of the one a wire into `path` names: the row whose cells hold every field of `match`, an object, each compared as a cell's text, a number in figures and a boolean as `"true"` / `"false"`, and a `media` or `path` value by the entry it names. A row that [`loadRow`](#loadrow), [`loadRandomRow`](#loadrandomrow), [`loadTableRows`](#loadtablerows) or a [`button`](#button)'s `selected_rows` read from that Table, handed on directly or as a [`forEach`](#foreach) item, is looked for at the place it was read, and elsewhere only when the row at that place doesn't hold it, as after rows were added or removed; a row changed since it was read holds it nowhere, so is never written. No row holding it, or several, fails the node and changes nothing. Its other inputs and `values` are [`addRow`](#addrow)'s, though a column whose id is `path`, `match` or `row` has no input of its own, and a cell takes its value as an added row's does. A column given none keeps what the row holds, so a blank in `values` leaves its cell alone and a wired `""` empties it; with nothing given for any column, the node fails. The run refuses what Add Row's refuses, and leaves the Table unwritten when the row already holds every value given. Its `path` output is the Table it changed, from the root.
 
+### `writeTable`
+
+**Write Table**: rows, written as a Table in a folder.
+
+- **Inputs:** `path: text` (optional), `name: text` (text widget), `rows: object`
+- **Outputs:** `path: text`
+- **Config:** `folderPath`, `tablePath`, `columns`, `layout`, `card`, `smallCard`
+- **Capability:** writeDocument(`folderPath`)
+
+Writes `rows`, a list of records keyed by column id such as [`generateObjects`](#generateobjects)' `objects`, as the Table `name` names in the folder `folderPath` or a wire names, shaped like the Table dragged onto it: its columns, layout, [row card](protocol.md#table-row-cards) and [small card](protocol.md#table-small-cards). They are kept in `columns`, `layout`, `card` and `smallCard` as a host last read that Table, so a run never reads it and a gone one fails nothing. A row's fields become cells as [`addRow`](#addrow)'s do, a field for a column the shape lacks failing the run, and a column given none gets a new row's starting value (see [New table rows](protocol.md#new-table-rows)). A Table of that name keeps its title, metadata and links and takes the rest from the run; a file the host can't fully read is refused (see [Reading and write protection](protocol.md#reading-and-write-protection)), and one the run would leave as it is isn't written. A new Table has no title, so its name shows. `name` is one file name, repaired as [`writeFolderNote`](#writefoldernote)'s is, and `.table.html` is added unless it is there; a missing folder is never made. Its grant is the **folder**, as `writeFolderNote`'s is, and `path` is the Table written, from the root.
+
 ### `int`
 
 **Int**: a whole number, set on the node.
@@ -299,6 +310,17 @@ With `reuse` set, a host that remembers the node's last reply may hand it back w
 - **Capability:** generateText, and searchContext while `context` is wired
 
 [`generateText`](#generatetext)'s list form: the host's options call, so `options` is parsed from the model's JSON array, never split out of free text. `count` is how many to ask for, 10 by default and at most 20; a value that isn't a whole number takes the default. `context`, the image pins, `effort`, `reuse` and Regenerating work as on [`generateText`](#generatetext), with the list in place of the reply.
+
+### `generateObjects`
+
+**Generate Objects (AI)**: a list of objects from a model.
+
+- **Inputs:** `prompt: text`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
+- **Outputs:** `objects: object` (a list of records)
+- **Config:** `count`, `reuse`, `imageSlots`, `effort`
+- **Capability:** generateText, and searchContext while `context` is wired
+
+[`generateOptions`](#generateoptions) with records in place of texts: the host's objects call, so `objects` is parsed from the model's JSON array of objects, whose fields the prompt names. A field holds a text, a number, a boolean or null; any other item or field fails the node. `count` is how many to ask for, at most 100; blank, or a value that isn't a whole number, leaves how many to the prompt. `context`, the image pins, `effort`, `reuse` and Regenerating work as on [`generateText`](#generatetext), with the list in place of the reply.
 
 ### `generateImage`
 

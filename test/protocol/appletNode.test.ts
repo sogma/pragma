@@ -43,6 +43,8 @@ function context(): NodeExecutionContext {
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
+      generateObjects: vi.fn(),
+      writeTable: vi.fn(),
       generateImage: vi.fn(),
       generateVideo: vi.fn(),
     },

@@ -112,6 +112,7 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
       .sort();
     expect(reusing).toEqual([
       ["generateImage", "always"],
+      ["generateObjects", "optional"],
       ["generateOptions", "optional"],
       ["generateText", "optional"],
       ["generateVideo", "always"],

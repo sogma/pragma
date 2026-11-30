@@ -29,10 +29,12 @@ import type {
   FlowGraph,
   GenerateResult,
   MetadataEntry,
+  ObjectsResult,
   SmallCardTile,
   TableColumn,
   TableLayout,
   TableRow,
+  TableShape,
 } from "./types.ts";
 
 export type { FindContextCandidate } from "./types.ts";
@@ -992,6 +994,7 @@ export type SandboxReadResult =
 // A generation's reply is the dispatch result itself, unwrapped.
 export type GenerateResponse = GenerateResult;
 export type GenerateOptionsResponse = ActionResult;
+export type GenerateObjectsResponse = ObjectsResult;
 
 // ---- /api/providers, /api/models
 
@@ -1954,6 +1957,17 @@ export interface SandboxUpdateRowRequestBody extends SandboxRequestBody {
 // The Table's path from the space root, as Add Row's reply gives it.
 export type UpdateRowResponse = AddRowResponse;
 
+// A Table written whole, at a path in a folder the document declares a write
+// of: `shape`'s columns and layouts, and `rows`, each one's cells by column
+// id. A Table already at the path keeps its title, metadata and links.
+export interface SandboxWriteTableRequestBody extends SandboxRequestBody {
+  targetPath: string;
+  shape: TableShape;
+  rows: Record<string, string>[];
+}
+
+export type WriteTableResponse = AddRowResponse;
+
 // A text onto a note the document declares a write of: at its end, or where
 // its body starts.
 export interface SandboxAddToNoteRequestBody extends SandboxRequestBody {
@@ -1990,6 +2004,13 @@ export interface GenerateRequestBody {
 export interface GenerateOptionsRequestBody extends GenerateRequestBody {
   numOptions: number;
 }
+
+// Exactly `numObjects` records, or as many as the instruction asks for.
+export interface GenerateObjectsRequestBody extends GenerateRequestBody {
+  numObjects?: number;
+}
+
+export type SandboxGenerateObjectsRequestBody = SandboxRequestBody & GenerateObjectsRequestBody;
 
 export type SandboxGenerateRequestBody = SandboxRequestBody & GenerateRequestBody;
 

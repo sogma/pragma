@@ -28,11 +28,13 @@ import {
   performSandboxAddToNote,
   performSandboxGenerate,
   performSandboxGenerateImage,
+  performSandboxGenerateObjects,
   performSandboxGenerateOptions,
   performSandboxGenerateVideo,
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
+  performSandboxWriteTable,
   readSandboxDocument,
 } from "./sandbox.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
@@ -142,10 +144,13 @@ export async function runFlowHeadless(
       write: (_kind, _path, targetPath, content) => performSandboxWrite(spaceRoot, doc, targetPath, content),
       addRow: (_kind, _path, targetPath, values) => performSandboxAddRow(spaceRoot, doc, targetPath, values),
       updateRow: (_kind, _path, targetPath, request) => performSandboxUpdateRow(spaceRoot, doc, targetPath, request),
+      writeTable: (_kind, _path, targetPath, shape, rows) =>
+        performSandboxWriteTable(spaceRoot, doc, targetPath, shape, rows),
       addToNote: (_kind, _path, targetPath, text, mode) =>
         performSandboxAddToNote(spaceRoot, doc, targetPath, text, mode),
       generate: (_kind, _path, body, signal) => performSandboxGenerate(spaceRoot, doc, body, signal),
       generateOptions: (_kind, _path, body, signal) => performSandboxGenerateOptions(spaceRoot, doc, body, signal),
+      generateObjects: (_kind, _path, body, signal) => performSandboxGenerateObjects(spaceRoot, doc, body, signal),
       generateImage: (_kind, _path, body, signal) => performSandboxGenerateImage(spaceRoot, doc, body, signal),
       generateVideo: (_kind, _path, body, signal) => performSandboxGenerateVideo(spaceRoot, doc, body, signal),
     },

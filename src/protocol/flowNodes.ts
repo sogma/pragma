@@ -20,6 +20,7 @@ import type {
 } from "./types.ts";
 import { flowCapabilityKey } from "./types.ts";
 import { UPDATE_ROW_NODE_TYPE, UPDATE_ROW_PATH_INPUT, updateRowPorts } from "./updateRowNode.ts";
+import { TABLE_SHAPE_KEYS, WRITE_TABLE_NODE_TYPE } from "./writeTableNode.ts";
 
 /** Whether a node reads or writes the file its path names. */
 export type WiredAccess = "read" | "write";
@@ -510,6 +511,36 @@ const updateRow: FlowNodeTypeDefinition = {
     return path ? { type: "writeDocument", path } : undefined;
   },
 };
+
+/** Writes rows as a Table in a folder (writeTableNode.ts), shaped as the
+ * Table dragged onto it was when an editor last read it: its columns, layout
+ * and cards, kept in the config so a run never reads that Table. The folder
+ * is dragged in or named by a wire, and its grant covers every Table written
+ * directly in it, as Write Folder Note's covers its notes. */
+const writeTable = withPathInput(
+  {
+    type: WRITE_TABLE_NODE_TYPE,
+    label: "Write Table",
+    description: "Rows, written as a Table in a folder.",
+    category: "Data",
+    keywords: ["save", "store", "new", "create", "rows", "csv", "spreadsheet", "file", "output", "folder"],
+    version: "1.0",
+    inputs: [
+      textPort("name", "One file name, never a path, so the Table stays in the folder. .table.html is added."),
+      objectPort("rows", "A list of rows, each keyed by column id, such as Generate Objects' objects."),
+    ],
+    outputs: [textPort("path", "The Table written. A node wired from it runs after the write.")],
+    configFields: [],
+    configKeys: ["folderPath", "tablePath", ...TABLE_SHAPE_KEYS],
+    inputWidgets: [{ portId: "name", type: "text" }],
+    capabilityFor: (config) => {
+      const path = configString(config, "folderPath");
+      return path ? { type: "writeDocument", path } : undefined;
+    },
+  },
+  "folderPath",
+  "write",
+);
 
 // Write Note's and Add to Note's: a write of the note dragged in.
 function noteWriteCapability(config: Record<string, unknown>): FlowCapabilityDeclaration | undefined {
@@ -1508,6 +1539,39 @@ const generateOptions: FlowNodeTypeDefinition = {
   contextPort: CONTEXT_PORT,
 };
 
+// The most objects Generate Objects asks for. Its count field's description
+// is written from it, so it can't promise another number.
+export const GENERATE_OBJECTS_MAX = 100;
+
+/** `generateOptions` with records in place of candidates: the host's objects
+ * call, which parses the model's JSON array of objects, each field a text, a
+ * number, a boolean or null. A blank `count` leaves how many to the prompt. */
+const generateObjects: FlowNodeTypeDefinition = {
+  type: "generateObjects",
+  label: "Generate Objects (AI)",
+  description: "A list of objects from a model.",
+  category: "AI",
+  keywords: ["ai", "llm", "model", "records", "rows", "fields", "json", "structured", "list"],
+  version: "1.0",
+  reuse: "optional",
+  inputs: generateText.inputs,
+  outputs: [objectPort("objects")],
+  referenceSlots: IMAGE_REFERENCE_SLOTS,
+  configFields: [
+    {
+      key: "count",
+      label: "How many",
+      type: "text",
+      description: `How many to ask for: blank for as many as the prompt asks, at most ${GENERATE_OBJECTS_MAX}.`,
+    },
+    reuseField,
+  ],
+  configKeys: ["count", "reuse", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  inputWidgets: [{ portId: "model", type: "textModel" }],
+  capabilityFor: () => ({ type: "generateText" }),
+  contextPort: CONTEXT_PORT,
+};
+
 const REGISTERED = {
   loadRow,
   loadRandomRow,
@@ -1515,6 +1579,7 @@ const REGISTERED = {
   makeObject,
   addRow,
   updateRow,
+  writeTable,
   chart,
   loadNote,
   loadFolderNote,
@@ -1545,6 +1610,7 @@ const REGISTERED = {
   button,
   openToSide,
   generateOptions,
+  generateObjects,
   generateImage,
   generateVideo,
   applet,

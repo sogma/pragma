@@ -24,11 +24,13 @@ import {
   sandboxAddToNote,
   sandboxGenerate,
   sandboxGenerateImage,
+  sandboxGenerateObjects,
   sandboxGenerateOptions,
   sandboxGenerateVideo,
   sandboxRead,
   sandboxUpdateRow,
   sandboxWrite,
+  sandboxWriteTable,
 } from "../core/apiClient.ts";
 import { scopesOf } from "../core/spaceTree.ts";
 import { bytesToBase64 } from "../lib/base64.ts";
@@ -149,9 +151,11 @@ const browserSandbox: SandboxPort = {
   write: sandboxWrite,
   addRow: sandboxAddRow,
   updateRow: sandboxUpdateRow,
+  writeTable: sandboxWriteTable,
   addToNote: sandboxAddToNote,
   generate: sandboxGenerate,
   generateOptions: sandboxGenerateOptions,
+  generateObjects: sandboxGenerateObjects,
   generateImage,
   generateVideo,
 };
@@ -164,6 +168,14 @@ export interface GenerationRecord {
   warned(nodeId: string, warnings: readonly string[]): void;
 }
 
+// What a call gave, as the Console's entries: its reply, each candidate, or
+// each object as its JSON.
+function givenEntries(result: Extract<TextGeneration, { failed: false }>["result"]): string[] {
+  if ("reply" in result) return [result.reply];
+  if ("objects" in result) return result.objects.map((object) => JSON.stringify(object));
+  return result.options;
+}
+
 // What went as context is the Console's to show, whichever surface started
 // the run; only a warning stays on the surface itself.
 function recordGeneration(record: GenerationRecord, nodeId: string, generation: TextGeneration): void {
@@ -174,7 +186,7 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
     return;
   }
   const { result } = generation;
-  const options = "reply" in result ? [result.reply] : result.options;
+  const options = givenEntries(result);
   const context = result.context && describeContextSent(result.context);
   const effort = result.effort ? { effort: result.effort } : {};
   const warnings = (result.context?.messages ?? []).filter((message) => message.level === "warn");

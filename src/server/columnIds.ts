@@ -1,8 +1,8 @@
 // A Table column's id, changed in the Flows that name it: the column a Make
 // Object, Add Row or Update Row holding that Table records, what was typed
-// for it and the wires into its pin; a Load Random Row's weight column; and
-// the keys a Get Field or Chart picks from the rows a loader of that Table
-// hands it.
+// for it and the wires into its pin; the shape a Write Table records of it,
+// card tiles included; a Load Random Row's weight column; and the keys a Get
+// Field or Chart picks from the rows a loader of that Table hands it.
 //
 // A scan, as a move's rewrite is, and a save as the person's own change, so
 // a Flow's grants carry over to a graph that only renamed a key.
@@ -16,6 +16,7 @@ import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { dirnameOf } from "../protocol/rootedPath.ts";
 import { type FlowGraph, type FlowNodeInstance, isFlowFile } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
+import { WRITE_TABLE_NODE_TYPE } from "../protocol/writeTableNode.ts";
 import { saveDocument } from "./saveDocument.ts";
 import { readRevision, resolveWithinSpace, revisionOf, withFileLock } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
@@ -71,6 +72,7 @@ function renamed(
       .filter((node) => PINNED.has(node.type) && columnPinsConfig(node.config).columns.some(({ id }) => id === from))
       .map((node) => node.id),
   );
+  const shaped = new Set(holding.filter((node) => node.type === WRITE_TABLE_NODE_TYPE).map((node) => node.id));
   // Every output carrying the Table's rows: a loader's, then each that passes
   // them on.
   const carrying = new Set(
@@ -99,13 +101,18 @@ function renamed(
   let changed = false;
   const nodes = graph.nodes.map((node) => {
     const config = { ...node.config };
-    if (pinned.has(node.id)) {
-      if (Array.isArray(config.columns)) {
-        config.columns = config.columns.map((raw) => (isRecord(raw) && raw.id === from ? { ...raw, id: to } : raw));
-      }
-      if (isRecord(config.values) && Object.hasOwn(config.values, from)) {
-        const { [from]: typed, ...rest } = config.values;
-        config.values = { ...rest, [to]: typed };
+    if ((pinned.has(node.id) || shaped.has(node.id)) && Array.isArray(config.columns)) {
+      config.columns = config.columns.map((raw) => (isRecord(raw) && raw.id === from ? { ...raw, id: to } : raw));
+    }
+    if (pinned.has(node.id) && isRecord(config.values) && Object.hasOwn(config.values, from)) {
+      const { [from]: typed, ...rest } = config.values;
+      config.values = { ...rest, [to]: typed };
+    }
+    if (shaped.has(node.id)) {
+      for (const key of ["card", "smallCard"]) {
+        const tiles = config[key];
+        if (!Array.isArray(tiles)) continue;
+        config[key] = tiles.map((raw) => (isRecord(raw) && raw.field === from ? { ...raw, field: to } : raw));
       }
     }
     if (node.type === "loadRandomRow" && config.weightColumn === from && holding.includes(node)) {

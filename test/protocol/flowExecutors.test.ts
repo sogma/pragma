@@ -32,6 +32,8 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
+      generateObjects: vi.fn(),
+      writeTable: vi.fn(),
       generateImage: vi.fn(),
       generateVideo: vi.fn(),
     },
@@ -355,19 +357,7 @@ describe("the Generate Options node", () => {
     const outputs = await NODE_EXECUTORS.generateOptions(
       optionsNode(),
       prompt,
-      context({
-        sandbox: {
-          read: sandboxRead,
-          write: vi.fn(),
-          addRow: vi.fn(),
-          updateRow: vi.fn(),
-          addToNote: vi.fn(),
-          generate: vi.fn(),
-          generateOptions,
-          generateImage: vi.fn(),
-          generateVideo: vi.fn(),
-        },
-      }),
+      context({ sandbox: { ...context().sandbox, generateOptions } }),
     );
     expect(generateOptions).toHaveBeenCalledWith(
       "flow",
@@ -384,21 +374,65 @@ describe("the Generate Options node", () => {
       counts.push(body.numOptions);
       return { options: [], model: "m" };
     });
-    const sandbox = {
-      read: sandboxRead,
-      write: vi.fn(),
-      addRow: vi.fn(),
-      updateRow: vi.fn(),
-      addToNote: vi.fn(),
-      generate: vi.fn(),
-      generateOptions,
-      generateImage: vi.fn(),
-      generateVideo: vi.fn(),
-    };
+    const sandbox = { ...context().sandbox, generateOptions };
     for (const count of ["4", "99", "lots", "0"]) {
       await NODE_EXECUTORS.generateOptions(optionsNode(count), prompt, context({ sandbox }));
     }
     expect(counts).toEqual([4, 20, 10, 10]);
+  });
+});
+
+describe("the Generate Objects node", () => {
+  const objectsNode = (count?: string): FlowNodeInstance => ({
+    id: "objects-1",
+    type: "generateObjects",
+    position: { x: 0, y: 0 },
+    config: count === undefined ? {} : { count },
+  });
+  const prompt = { prompt: { type: "text" as const, value: "List the shots" } };
+
+  it("makes the host's objects call and outputs the parsed records", async () => {
+    const objects = [{ name: "111A", duration: 4 }];
+    const generateObjects = vi.fn(async () => ({ objects, model: "m" }));
+    const outputs = await NODE_EXECUTORS.generateObjects(
+      objectsNode(),
+      prompt,
+      context({ sandbox: { ...context().sandbox, generateObjects } }),
+    );
+    expect(generateObjects).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({ instruction: "List the shots" }),
+      undefined,
+    );
+    expect(outputs.objects).toEqual({ type: "object", value: objects });
+  });
+
+  it("asks for no count when blank or unreadable, and caps one it reads", async () => {
+    const counts: (number | undefined)[] = [];
+    const generateObjects = vi.fn(async (_kind, _path, body: { numObjects?: number }) => {
+      counts.push(body.numObjects);
+      return { objects: [], model: "m" };
+    });
+    const sandbox = { ...context().sandbox, generateObjects };
+    for (const count of [undefined, "", "4", "500", "lots", "0"]) {
+      await NODE_EXECUTORS.generateObjects(objectsNode(count), prompt, context({ sandbox }));
+    }
+    expect(counts).toEqual([undefined, undefined, 4, 100, undefined, undefined]);
+  });
+
+  it("asks for the generateText grant before anything is sent", async () => {
+    const generateObjects = vi.fn();
+    const ensureCapability = vi.fn(async () => false);
+    await expect(
+      NODE_EXECUTORS.generateObjects(
+        objectsNode(),
+        prompt,
+        context({ ensureCapability, sandbox: { ...context().sandbox, generateObjects } }),
+      ),
+    ).rejects.toThrow("Permission denied to run an AI generation");
+    expect(ensureCapability).toHaveBeenCalledWith({ type: "generateText" });
+    expect(generateObjects).not.toHaveBeenCalled();
   });
 });
 
@@ -1031,6 +1065,8 @@ describe("Write Note", () => {
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
+      generateObjects: vi.fn(),
+      writeTable: vi.fn(),
       generateImage: vi.fn(),
       generateVideo: vi.fn(),
     };
@@ -1054,6 +1090,8 @@ describe("Write Note", () => {
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
+      generateObjects: vi.fn(),
+      writeTable: vi.fn(),
       generateImage: vi.fn(),
       generateVideo: vi.fn(),
     };
@@ -1092,6 +1130,8 @@ describe("Write Folder Note", () => {
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),
+    generateObjects: vi.fn(),
+    writeTable: vi.fn(),
     generateImage: vi.fn(),
     generateVideo: vi.fn(),
   });
@@ -1162,6 +1202,96 @@ describe("Write Folder Note", () => {
       'Permission denied to write in "shots/"',
     );
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe("Write Table", () => {
+  const columns = [
+    { id: "name", type: "text", label: "Shot" },
+    { id: "framing", type: "select", label: "Framing", options: ["WS", "MS"] },
+    { id: "duration", type: "integer", label: "Duration" },
+  ];
+  const card = [{ field: "name", columns: 2 }, { heading: "Camera" }];
+  const tableNode = (config: Record<string, unknown>): FlowNodeInstance => ({
+    id: "writeTable-1",
+    type: "writeTable",
+    position: { x: 0, y: 0 },
+    config: { tablePath: "tools/shot-list.table.html", columns, card, layout: "cards", ...config },
+  });
+  const say = (value: string) => ({ type: "text" as const, value });
+  const rows = (value: unknown) => ({ type: "object" as const, value });
+  const writing = (writeTable = vi.fn(async (_k, _p, target: string) => ({ path: target.replace("space:", "") }))) => ({
+    ...context().sandbox,
+    writeTable,
+  });
+
+  it("writes the recorded shape and each row's cells as the named Table, behind writeDocument on the folder", async () => {
+    const writeTable = vi.fn(async () => ({ path: "shots/Tent.table.html" }));
+    const ensureCapability = vi.fn(async () => true);
+    const wrote = vi.fn();
+    const outputs = await NODE_EXECUTORS.writeTable(
+      tableNode({ folderPath: "shots/", name: "Tent" }),
+      {
+        rows: rows([
+          { name: "111A", framing: "WS", duration: 4 },
+          { name: "111B", extra: null },
+        ]),
+      },
+      context({ sandbox: writing(writeTable), ensureCapability, wrote }),
+    );
+    expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "shots/" });
+    expect(writeTable).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      "space:shots/Tent.table.html",
+      { columns, card, layout: "cards" },
+      [{ name: "111A", framing: "WS", duration: "4" }, { name: "111B" }],
+    );
+    expect(wrote).toHaveBeenCalledWith("shots/Tent.table.html");
+    expect(outputs).toEqual({ path: say("/shots/Tent.table.html") });
+  });
+
+  it("asks a wired folder's grant as a wired one, takes a wired name, and adds .table.html once", async () => {
+    const writeTable = vi.fn(async (_kind, _path, _target: string) => ({ path: "x" }));
+    const ensureCapability = vi.fn(async () => true);
+    await NODE_EXECUTORS.writeTable(
+      tableNode({ name: "Unused" }),
+      { path: say("/film/shots/"), name: say("Act 1/Tent.table.html"), rows: rows([]) },
+      context({ sandbox: writing(writeTable), ensureCapability }),
+    );
+    expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "space:film/shots", wired: true });
+    expect(writeTable.mock.calls[0][2]).toBe("space:film/shots/Act 1-Tent.table.html");
+  });
+
+  it("fails, naming why, before any write", async () => {
+    const writeTable = vi.fn();
+    const run = (config: Record<string, unknown>, inputs: Record<string, PortValue>, allowed = true) =>
+      NODE_EXECUTORS.writeTable(
+        tableNode(config),
+        inputs,
+        context({ sandbox: writing(writeTable), ensureCapability: vi.fn(async () => allowed) }),
+      );
+    const some = { rows: rows([{ name: "111A" }]) };
+    await expect(run({ name: "Tent" }, some)).rejects.toThrow("Drag the folder to write into onto this node");
+    await expect(run({ folderPath: "shots/" }, some)).rejects.toThrow("Write Table has no name for the Table");
+    await expect(run({ folderPath: "shots/", name: "???" }, some)).rejects.toThrow('"???" can\'t name a Table');
+    await expect(run({ folderPath: "shots/", name: "Tent", tablePath: "" }, some)).rejects.toThrow(
+      "Drag a Table onto this node for its columns",
+    );
+    await expect(run({ folderPath: "shots/", name: "Tent", columns: [] }, some)).rejects.toThrow(
+      "The Table to write has no columns",
+    );
+    await expect(run({ folderPath: "shots/", name: "Tent" }, {})).rejects.toThrow("Write Table has no rows connected");
+    await expect(run({ folderPath: "shots/", name: "Tent" }, { rows: rows({ name: "x" }) })).rejects.toThrow(
+      "Its rows input isn't a list of rows",
+    );
+    await expect(
+      run({ folderPath: "shots/", name: "Tent" }, { rows: rows([{ name: "a" }, { name: ["b"] }]) }),
+    ).rejects.toThrow('Row 2: Field "name" is a list, not a single value');
+    await expect(run({ folderPath: "shots/", name: "Tent" }, some, false)).rejects.toThrow(
+      'Permission denied to write in "shots/"',
+    );
+    expect(writeTable).not.toHaveBeenCalled();
   });
 });
 
@@ -1289,6 +1419,8 @@ describe("Add Row", () => {
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),
+    generateObjects: vi.fn(),
+    writeTable: vi.fn(),
     generateImage: vi.fn(),
     generateVideo: vi.fn(),
   });
@@ -1395,6 +1527,8 @@ describe("Update Row", () => {
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),
+    generateObjects: vi.fn(),
+    writeTable: vi.fn(),
     generateImage: vi.fn(),
     generateVideo: vi.fn(),
   });
@@ -1521,6 +1655,8 @@ describe("the Generate Image node", () => {
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
           generateImage,
           generateVideo: vi.fn(),
         },
@@ -1622,6 +1758,8 @@ describe("the Generate Image node", () => {
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
           generateImage,
           generateVideo: vi.fn(),
         },
@@ -1651,6 +1789,8 @@ describe("the Generate Image node", () => {
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
           generateImage,
           generateVideo: vi.fn(),
         },
@@ -1699,6 +1839,8 @@ describe("the Generate Image node", () => {
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
           generateImage,
           generateVideo: vi.fn(),
         },
@@ -1767,6 +1909,8 @@ describe("the Generate Text node's images", () => {
           addToNote: vi.fn(),
           generate,
           generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
           generateImage: vi.fn(),
           generateVideo: vi.fn(),
         },
@@ -1811,6 +1955,8 @@ describe("a text generation as it settles", () => {
     addToNote: vi.fn(),
     generate,
     generateOptions: vi.fn(),
+    generateObjects: vi.fn(),
+    writeTable: vi.fn(),
     generateImage: vi.fn(),
     generateVideo: vi.fn(),
   });
@@ -1885,6 +2031,8 @@ describe("the Generate Video node", () => {
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),
+    generateObjects: vi.fn(),
+    writeTable: vi.fn(),
     generateImage: vi.fn(),
     generateVideo,
   });

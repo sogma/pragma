@@ -52,6 +52,8 @@ import type {
   FrameFolderResponse,
   GenerateImageRequestBody,
   GenerateImageRouteResponse,
+  GenerateObjectsRequestBody,
+  GenerateObjectsResponse,
   GenerateOptionsRequestBody,
   GenerateOptionsResponse,
   GenerateRequestBody,
@@ -113,6 +115,7 @@ import type {
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
   SandboxGenerateImageRequestBody,
+  SandboxGenerateObjectsRequestBody,
   SandboxGenerateOptionsRequestBody,
   SandboxGenerateRequestBody,
   SandboxGenerateVideoRequestBody,
@@ -123,6 +126,7 @@ import type {
   SandboxUnattendedRequestBody,
   SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
+  SandboxWriteTableRequestBody,
   SaveMcpServerRequestBody,
   SaveProviderRequestBody,
   SavePublisherRequestBody,
@@ -173,6 +177,7 @@ import type {
   UpdateStatus,
   UploadEntryResponse,
   VideoModelsResponse,
+  WriteTableResponse,
 } from "../../src/protocol/api.ts";
 import { besideParam, CHANGES_HEADER, readWrittenPaths, WRITTEN_HEADER } from "../../src/protocol/api.ts";
 import type { ClassRow } from "../../src/protocol/class.ts";
@@ -181,7 +186,7 @@ import type { AffixMode } from "../../src/protocol/flowNodes.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
-import type { DocumentType } from "../../src/protocol/types.ts";
+import type { DocumentType, TableShape } from "../../src/protocol/types.ts";
 import { notifyWritten } from "./written.ts";
 
 // The wire contract's shapes, re-exported so a caller imports a request or
@@ -1235,6 +1240,20 @@ export async function sandboxAddRow(
   });
 }
 
+export async function sandboxWriteTable(
+  kind: SandboxKind,
+  path: string,
+  targetPath: string,
+  shape: TableShape,
+  rows: Record<string, string>[],
+): Promise<WriteTableResponse> {
+  return request<WriteTableResponse>("/api/sandbox/write-table", {
+    method: "POST",
+    body: { kind, path, targetPath, shape, rows } satisfies SandboxWriteTableRequestBody,
+    fallback: "Writing the Table failed",
+  });
+}
+
 export async function sandboxUpdateRow(
   kind: SandboxKind,
   path: string,
@@ -1316,6 +1335,20 @@ export async function sandboxGenerateOptions(
   return request<GenerateOptionsResponse>("/api/sandbox/generate-options", {
     method: "POST",
     body: { kind, path, ...body } satisfies SandboxGenerateOptionsRequestBody,
+    fallback: "Generate failed",
+    signal,
+  });
+}
+
+export async function sandboxGenerateObjects(
+  kind: SandboxKind,
+  path: string,
+  body: GenerateObjectsRequestBody,
+  signal?: AbortSignal,
+): Promise<GenerateObjectsResponse> {
+  return request<GenerateObjectsResponse>("/api/sandbox/generate-objects", {
+    method: "POST",
+    body: { kind, path, ...body } satisfies SandboxGenerateObjectsRequestBody,
     fallback: "Generate failed",
     signal,
   });

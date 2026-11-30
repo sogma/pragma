@@ -47,6 +47,11 @@
   --node-glyph: var(--icon-row-pencil);
 }
 
+/* Write Folder Note's folder with a Table's grid in it: a Table goes in. */
+[data-node-type="writeTable"] {
+  --node-glyph: var(--icon-folder-table);
+}
+
 /* The space tree's Applet grid, so the node reads as the file it runs. */
 [data-node-type="applet"] {
   --node-glyph: var(--icon-applet);
@@ -159,6 +164,12 @@
 /* generate's sparkle beside a list: several replies rather than one. */
 [data-node-type="generateOptions"] {
   --node-glyph: var(--icon-list-sparkle);
+}
+
+/* Make Object's braces with generate's sparkle where its dots are: objects
+   a model writes. */
+[data-node-type="generateObjects"] {
+  --node-glyph: var(--icon-braces-sparkle);
 }
 
 /* loadImage's frame with generate's sparkle in place of its sun. */

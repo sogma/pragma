@@ -1406,6 +1406,39 @@ describe("API contract — sandbox broker", () => {
     );
   });
 
+  // The shape is read field by field and every cell is text, so a request a
+  // node couldn't have made is refused before anything is written.
+  it("a whole Table lands in a granted folder, shaped as the request says", async () => {
+    await mkdir(path.join(testServer.spaceRoot, "takes"), { recursive: true });
+    await writeFile(
+      path.join(testServer.spaceRoot, "takes.flow.html"),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Takes",
+        graph: {
+          nodes: [{ id: "w", type: "writeTable", position: { x: 0, y: 0 }, config: { folderPath: "takes/" } }],
+          edges: [],
+        },
+      }),
+    );
+    const shape = { columns: [{ id: "take", label: "Take", type: "text" }], card: [{ field: "take" }] };
+    const table = { kind: "flow", path: "takes.flow.html", targetPath: "takes/Tent.table.html", shape };
+    const rows = [{ take: "1" }, { take: "2" }];
+    expect((await post("write-table", { ...table, rows })).status).toBe(403);
+    const grant = { kind: "flow", path: "takes.flow.html", capabilityKey: "writeDocument:space:takes" };
+    expect((await post("grant", grant)).status).toBe(204);
+    expect((await post("write-table", { ...table, rows: [{ take: 1 }] })).status).toBe(400);
+    expect((await post("write-table", { ...table, rows: { take: "1" } })).status).toBe(400);
+    expect((await post("write-table", { ...table, shape: { columns: [] }, rows })).status).toBe(400);
+    expect((await post("write-table", { ...table, shape: { columns: [{ id: "x" }] }, rows })).status).toBe(400);
+    const res = await post("write-table", { ...table, rows });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ path: "takes/Tent.table.html" });
+    const written = await readFile(path.join(testServer.spaceRoot, "takes", "Tent.table.html"), "utf8");
+    expect(written).toContain("<tr><td>1</td></tr>\n      <tr><td>2</td></tr>");
+    expect(written).toContain('<li data-field="take"></li>');
+  });
+
   // The place is the host's to find, so the request names only the mode, and
   // a mode it doesn't know is refused rather than guessed at.
   it("text lands in a note through a granted writeDocument, where affixMode says", async () => {
