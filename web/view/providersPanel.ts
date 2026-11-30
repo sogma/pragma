@@ -63,9 +63,9 @@ const PRESET_CHOICES: PickerChoice[] = [
 // `root` is the whole `#settings-body`: queries span the list `<section>` and
 // the sibling provider-form subpage. The returned refresh runs on every show
 // of the category, so the list reflects saves.
-// What a Set that worked says over the checkboxes: how many models the
-// provider offers, and that the ticked ones are what model menus list.
-function setConfirmation(label: string, found: DiscoverModelsResponse, keyed: boolean, ticked: number): string {
+// What a Set that worked says over the model lists: how many models the
+// provider offers, and that the selected ones are what model menus list.
+function setConfirmation(label: string, found: DiscoverModelsResponse, keyed: boolean, selected: number): string {
   const lead = keyed ? "Key works" : "Connected";
   const counts = [
     [found.textModels.length, "text model"],
@@ -75,9 +75,9 @@ function setConfirmation(label: string, found: DiscoverModelsResponse, keyed: bo
   const named = counts.filter(([n]) => n > 0).map(([n, noun]) => countText(n, noun));
   const offered = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}` : named.join("");
   if (!offered) return `${lead}, but ${label} lists no models. Add one by id below.`;
-  return ticked > 0
-    ? `${lead}. ${label} offers ${offered}, and Pragma lists the ticked ones wherever you choose a model.`
-    : `${lead}. ${label} offers ${offered}: tick the ones Pragma should list wherever you choose a model.`;
+  return selected > 0
+    ? `${lead}. ${label} offers ${offered}, and Pragma lists the selected ones wherever you choose a model.`
+    : `${lead}. ${label} offers ${offered}: select the ones Pragma should list wherever you choose a model.`;
 }
 
 export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps): () => Promise<void> {
@@ -127,7 +127,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   const signOutButton = must<HTMLButtonElement>("#providers-form-sign-out", root);
   const signInStatus = must<HTMLParagraphElement>("#providers-form-sign-in-status", root);
 
-  // The checklists, each saving only its own config field.
+  // The model lists, each saving only its own config field.
   interface ModelList {
     field: "textModels" | "imageModels" | "videoModels";
     container: HTMLDivElement;
@@ -198,8 +198,8 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
 
   // Resolves to whether the selection was saved.
   async function saveModels(...lists: ModelList[]): Promise<boolean> {
-    // The checklist renders from `enabled`, not the reply, so a failed
-    // save looks exactly like a good one until the next load drops it.
+    // The pills render from `enabled`, not the reply, so a failed save
+    // looks exactly like a good one until the next load drops it.
     try {
       await postSaveProviderModels(formProviderId, Object.fromEntries(lists.map((list) => [list.field, list.enabled])));
     } catch (error) {
@@ -210,36 +210,38 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
     return true;
   }
 
-  // The checklist always shows the union of what's discovered and what's
-  // already enabled, so a currently-enabled model a Refresh didn't return
-  // (an unloaded LM Studio model) stays visible and removable.
-  function renderChecklist(list: ModelList, discovered: string[]): void {
+  // A list always shows the union of what's discovered and what's already
+  // enabled, so an enabled model a Refresh didn't return (an unloaded LM
+  // Studio model) stays visible and can be turned off.
+  function renderModelList(list: ModelList, discovered: string[]): void {
     const ids = [...new Set([...discovered, ...list.enabled])];
     list.container.replaceChildren(
       ...ids.map((id) => {
-        const label = document.createElement("label");
-        const box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = list.enabled.includes(id);
-        // Saved in the checklist's order, which is the listing's: the pickers
-        // show the list as saved, so a model ticked later still belongs among
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "providers-model-pill";
+        pill.textContent = id;
+        pill.setAttribute("aria-pressed", String(list.enabled.includes(id)));
+        // Saved in the list's order, which is the listing's: the pickers show
+        // the list as saved, so a model selected later still belongs among
         // its neighbors, not at the end.
-        box.addEventListener("change", () => {
-          list.enabled = ids.filter((m) => (m === id ? box.checked : list.enabled.includes(m)));
+        pill.addEventListener("click", () => {
+          const on = pill.getAttribute("aria-pressed") !== "true";
+          pill.setAttribute("aria-pressed", String(on));
+          list.enabled = ids.filter((m) => (m === id ? on : list.enabled.includes(m)));
           void saveModels(list);
         });
-        label.append(box, document.createTextNode(id));
-        return label;
+        return pill;
       }),
     );
   }
 
-  function renderChecklists(
+  function renderModelLists(
     discovered: DiscoverModelsResponse = { textModels: [], imageModels: [], videoModels: [] },
   ): void {
-    renderChecklist(textModels, discovered.textModels);
-    renderChecklist(imageModels, discovered.imageModels);
-    renderChecklist(videoModels, discovered.videoModels);
+    renderModelList(textModels, discovered.textModels);
+    renderModelList(imageModels, discovered.imageModels);
+    renderModelList(videoModels, discovered.videoModels);
   }
 
   // Anthropic makes no images, and a ChatGPT plan covers text only, so
@@ -317,8 +319,8 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
     signInStatus.hidden = note.length === 0;
   }
 
-  // The checklist once the plan is in use: what the plan lists, and on a
-  // first sign-in every one of them ticked.
+  // The text models once the plan is in use: what the plan lists, and on a
+  // first sign-in every one of them selected.
   async function showPlanModels(): Promise<void> {
     modelsBlock.hidden = false;
     showMediaModels("chatgpt");
@@ -328,9 +330,9 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
         textModels.enabled = defaultModels("all", discovered).textModels;
         await saveModels(textModels);
       }
-      renderChecklists(discovered);
+      renderModelLists(discovered);
     } catch (error) {
-      renderChecklists();
+      renderModelLists();
       message.show(error instanceof Error ? error.message : "Couldn't list the plan's models.");
     }
   }
@@ -451,7 +453,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       setEditingMode(true);
       modelsBlock.hidden = false;
       showMediaModels(row.kind);
-      renderChecklists();
+      renderModelLists();
       setKeyPlaceholder(row.keySource, Boolean(PRESETS[presetKey]?.keyless));
       // Why the saved key can't be used, in the line a failed Set reports in.
       if (row.keyProblem) {
@@ -475,9 +477,9 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   }
 
   // Set commits the connection, then the form transitions to an editor for
-  // what was just created — the model checklist, populated without a manual
-  // pick step wherever the preset allows it. The subpage stays open on that
-  // checklist; Back returns to the provider list.
+  // what was just created — the model lists, populated without a manual
+  // pick step wherever the preset allows it. The subpage stays open on
+  // those lists; Back returns to the provider list.
   async function onSet(): Promise<void> {
     const preset = currentPreset();
     // Nothing to set: the sign-in row's buttons save a ChatGPT plan.
@@ -511,7 +513,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
     keyInput.value = "";
     deps.onProvidersChanged();
 
-    // The connection now exists — its resolved models are the checklist's
+    // The connection now exists — its resolved models are the lists'
     // starting point, kept if discovery fails.
     const wasFresh = !editing;
     setEditingMode(true);
@@ -539,23 +541,23 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       const discovered = await discover();
       let saved = true;
       if (wasFresh) {
-        const ticked = defaultModels(preset.discover, discovered);
-        textModels.enabled = ticked.textModels;
-        imageModels.enabled = ticked.imageModels;
-        videoModels.enabled = ticked.videoModels;
+        const selected = defaultModels(preset.discover, discovered);
+        textModels.enabled = selected.textModels;
+        imageModels.enabled = selected.imageModels;
+        videoModels.enabled = selected.videoModels;
         saved = await saveModels(
           textModels,
           ...(discovered.imageModels.length ? [imageModels] : []),
           ...(discovered.videoModels.length ? [videoModels] : []),
         );
       }
-      renderChecklists(discovered);
+      renderModelLists(discovered);
       if (saved) {
-        const tickedCount = textModels.enabled.length + imageModels.enabled.length + videoModels.enabled.length;
-        message.show(setConfirmation(formLabel, discovered, keySource !== "none", tickedCount), "success");
+        const selectedCount = textModels.enabled.length + imageModels.enabled.length + videoModels.enabled.length;
+        message.show(setConfirmation(formLabel, discovered, keySource !== "none", selectedCount), "success");
       }
     } catch (error) {
-      renderChecklists();
+      renderModelLists();
       message.show(error instanceof Error ? error.message : "Couldn't list models. Add them by id below.");
     } finally {
       setButton.disabled = false;
@@ -566,8 +568,8 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   async function load(): Promise<void> {
     // Runs on every show of the AI Models category (including Back out of the
     // provider subpage), so the list always reflects the latest saves.
-    // Nothing in the form is unsaved — Set and each checkbox persist as
-    // you go.
+    // Nothing in the form is unsaved — Set and each pill persist as you
+    // go.
     try {
       const [data, servers] = await Promise.all([fetchProviders(), fetchMcpServers().catch(() => undefined)]);
       knownProviderIds = data.providers.map((p) => p.id);
@@ -650,7 +652,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   refreshButton.addEventListener("click", () => {
     void discover()
       .then((discovered) => {
-        renderChecklists(discovered);
+        renderModelLists(discovered);
         message.clear();
       })
       .catch((error: unknown) => message.show(error instanceof Error ? error.message : "Couldn't list models"));
@@ -667,7 +669,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       const id = input.value.trim();
       if (id && !list.enabled.includes(id)) {
         list.enabled = [...list.enabled, id];
-        renderChecklist(list, []);
+        renderModelList(list, []);
         void saveModels(list);
       }
       input.value = "";

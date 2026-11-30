@@ -186,7 +186,7 @@ describe("Settings → AI Models' Set", () => {
     await vi.waitFor(() => expect(line().hidden).toBe(false));
   }
 
-  it("confirms a key that lists models, in green over the checkboxes", async () => {
+  it("confirms a key that lists models, in green over the model lists", async () => {
     vi.mocked(postDiscoverProviderModels).mockResolvedValueOnce({
       textModels: ["claude-sonnet-5", "claude-opus-5"],
       imageModels: [],
@@ -195,13 +195,13 @@ describe("Settings → AI Models' Set", () => {
     wire();
     await setOn(0);
     expect(line().textContent).toBe(
-      "Key works. Anthropic offers 2 text models, and Pragma lists the ticked ones wherever you choose a model.",
+      "Key works. Anthropic offers 2 text models, and Pragma lists the selected ones wherever you choose a model.",
     );
     expect(line().classList.contains("inline-success")).toBe(true);
     expect(line().classList.contains("inline-error")).toBe(false);
   });
 
-  it("says Connected for a connection with no key, and asks for a tick when none is", async () => {
+  it("says Connected for a connection with no key, and asks for a selection when none is", async () => {
     vi.mocked(fetchProviders).mockResolvedValue({
       providers: [row({ id: "lmstudio", label: "LM Studio", kind: "openai", keySource: "none" })],
       store,
@@ -215,7 +215,7 @@ describe("Settings → AI Models' Set", () => {
     wire();
     await setOn(0);
     expect(line().textContent).toBe(
-      "Connected. LM Studio offers 1 text model: tick the ones Pragma should list wherever you choose a model.",
+      "Connected. LM Studio offers 1 text model: select the ones Pragma should list wherever you choose a model.",
     );
   });
 
@@ -238,22 +238,22 @@ describe("Settings → AI Models' Set", () => {
     expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("1 video model");
     await setOn(0);
     expect(byId("providers-form-video-models").hidden).toBe(false);
-    const ticked = [...byId("providers-form-video-models-list").querySelectorAll("label")].map((label) => [
-      label.textContent,
-      label.querySelector("input")?.checked,
+    const pills = [...byId("providers-form-video-models-list").querySelectorAll("button")].map((pill) => [
+      pill.textContent,
+      pill.getAttribute("aria-pressed"),
     ]);
-    expect(ticked).toEqual([
-      ["maker/clip-2", true],
-      ["maker/clip-3", false],
+    expect(pills).toEqual([
+      ["maker/clip-2", "true"],
+      ["maker/clip-3", "false"],
     ]);
     expect(line().textContent).toBe(
-      "Key works. Vercel AI Gateway offers 2 text models, 1 image model and 2 video models, and Pragma lists the ticked ones wherever you choose a model.",
+      "Key works. Vercel AI Gateway offers 2 text models, 1 image model and 2 video models, and Pragma lists the selected ones wherever you choose a model.",
     );
     rows()[1].click();
     expect(byId("providers-form-video-models").hidden).toBe(true);
   });
 
-  it("saves the ticked models in the listing's order, so a late tick doesn't land last", async () => {
+  it("saves the selected models in the listing's order, so a late pick doesn't land last", async () => {
     vi.mocked(fetchProviders).mockResolvedValue({
       providers: [
         row({ id: "lmstudio", label: "LM Studio", kind: "openai", textModels: ["typed-model", "model-old"] }),
@@ -268,15 +268,17 @@ describe("Settings → AI Models' Set", () => {
     });
     wire();
     await setOn(0);
-    const box = (id: string) =>
-      [...byId("providers-form-models-list").querySelectorAll("label")]
-        .find((label) => label.textContent === id)
-        ?.querySelector("input") as HTMLInputElement;
-    box("model-new").click();
+    const pill = (id: string) =>
+      [...byId("providers-form-models-list").querySelectorAll("button")].find(
+        (each) => each.textContent === id,
+      ) as HTMLButtonElement;
+    pill("model-new").click();
+    expect(pill("model-new").getAttribute("aria-pressed")).toBe("true");
     expect(postSaveProviderModels).toHaveBeenLastCalledWith("lmstudio", {
       textModels: ["model-new", "model-old", "typed-model"],
     });
-    box("model-old").click();
+    pill("model-old").click();
+    expect(pill("model-old").getAttribute("aria-pressed")).toBe("false");
     expect(postSaveProviderModels).toHaveBeenLastCalledWith("lmstudio", { textModels: ["model-new", "typed-model"] });
   });
 

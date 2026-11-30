@@ -64,16 +64,48 @@
 .providers-form-models-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 6px;
   max-height: 160px;
   overflow-y: auto;
 }
 
-.providers-form-models-list label {
-  display: flex;
+/* On, a model is listed wherever you choose one: it wears the accent as
+   Find's options do, and a check, so the state doesn't rest on color alone.
+
+   The on pill's padding, check and gap add up to the off pill's padding. A
+   pill that grew when turned on could wrap to the next line, out from under
+   the pointer. */
+.providers-model-pill {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  padding: 2px 15px;
+  border: none;
+  border-radius: var(--pill-radius);
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.providers-model-pill[aria-pressed="false"]:hover {
+  background: var(--bg-selected);
   color: var(--text-primary);
+}
+
+.providers-model-pill[aria-pressed="true"] {
+  padding-inline: 6px 8px;
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+}
+
+.providers-model-pill[aria-pressed="true"]::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-check) center / contain no-repeat;
 }
 
 /* A saved MCP server's URL: fixed, so shown as text in the input's place,

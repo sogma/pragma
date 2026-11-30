@@ -273,7 +273,7 @@
   width: 100%;
 }
 
-/* A checklist with nothing listed yet takes no room. */
+/* A list with nothing in it yet takes no room. */
 .settings-block:empty {
   display: none;
 }

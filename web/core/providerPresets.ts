@@ -1,12 +1,12 @@
 import type { DiscoverModelsResponse, ProviderKind } from "./apiClient.ts";
 
-// Which discovered text models a fresh provider starts with ticked. aliases:
+// Which discovered text models a fresh provider starts with selected. aliases:
 // only the vendor's rolling `-latest` aliases (Gemini has one per line).
 // newest: the newest stable version of each model family. all: every one, a
 // local server's being the ones you downloaded. pick: all of a short list,
 // none of a long one (OpenRouter, custom proxies, gateways).
 //
-// Image and video models go by newest, except that pick ticks none of a
+// Image and video models go by newest, except that pick selects none of a
 // long list of them either.
 export type DiscoverMode = "aliases" | "newest" | "all" | "pick";
 
@@ -53,7 +53,7 @@ function isChatModel(id: string): boolean {
 // More than this many models is a list to pick from, not to take whole.
 const SHORT_LIST = 20;
 
-/** What a fresh provider starts with ticked, out of what discovery found. */
+/** What a fresh provider starts with selected, out of what discovery found. */
 export function defaultModels(mode: DiscoverMode, found: DiscoverModelsResponse): DiscoverModelsResponse {
   const chat = found.textModels.filter(isChatModel);
   const aliases = chat.filter((id) => id.endsWith("-latest"));
