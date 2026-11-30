@@ -25,6 +25,7 @@ import { MAKE_OBJECT_NODE_TYPE } from "../protocol/makeObjectNode.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
+import { serializeTableFile } from "../protocol/tableHtml.ts";
 import {
   FIELD_VALUE_TYPES,
   type FlowGraph,
@@ -33,7 +34,9 @@ import {
   isClassFile,
   isFlowFile,
   isTableFile,
+  newTableRow,
   type TableFile,
+  type TableRow,
 } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { readAppletImports } from "./appletImports.ts";
@@ -56,17 +59,22 @@ export async function checkProposal(
   content: string,
   before?: string,
 ): Promise<CheckedProposal> {
-  const checked = await checkKind(spaceRoot, relativePath, content);
+  const checked = await checkKind(spaceRoot, relativePath, content, before);
   if (before === undefined || checked.problems.length === 0) return checked;
   const had = new Set((await checkKind(spaceRoot, relativePath, before)).problems);
   return { ...checked, problems: checked.problems.filter((problem) => !had.has(problem)) };
 }
 
 // A blank file is a new, empty document of any kind, and passes.
-async function checkKind(spaceRoot: string, relativePath: string, content: string): Promise<CheckedProposal> {
+async function checkKind(
+  spaceRoot: string,
+  relativePath: string,
+  content: string,
+  before?: string,
+): Promise<CheckedProposal> {
   if (!content.trim()) return { content, problems: [] };
   if (isFlowFile(relativePath)) return checkFlow(spaceRoot, relativePath, content);
-  if (isTableFile(relativePath)) return { content, problems: tableProblems(content) };
+  if (isTableFile(relativePath)) return checkTable(content, before);
   if (isClassFile(relativePath)) return { content, problems: classProblems(content) };
   if (isAppletFile(relativePath)) return { content, problems: await appletProblems(spaceRoot, relativePath, content) };
   return { content, problems: [] };
@@ -272,6 +280,35 @@ async function pathProblems(spaceRoot: string, flowDir: string, graph: FlowGraph
     }
   }
   return problems;
+}
+
+// A row the proposal adds gets an id, as every row a host makes does; a row
+// the file already had stays as written, with an id or without: one whose id
+// it carries, or one with the same cells as a row of the file that has none.
+// A proposal given ids is written as the Table's editor writes one; one given
+// none is shown as the model wrote it.
+function checkTable(content: string, before: string | undefined): CheckedProposal {
+  const problems = tableProblems(content);
+  const proposed = parseTableFile(content);
+  if (problems.length > 0 || !proposed) return { content, problems };
+  const old = before?.trim() ? (parseTableFile(before)?.rows ?? []) : [];
+  const unnamed = old.filter((row) => !row.id);
+  const same = (a: TableRow, b: TableRow) =>
+    proposed.columns.every(({ id }) => (a.values[id] ?? "") === (b.values[id] ?? ""));
+  const now = new Date();
+  const rows: TableRow[] = [];
+  let added = false;
+  for (const row of proposed.rows) {
+    const had = row.id ? -1 : unnamed.findIndex((candidate) => same(candidate, row));
+    if (had !== -1) unnamed.splice(had, 1);
+    if (row.id || had !== -1) {
+      rows.push(row);
+      continue;
+    }
+    rows.push(newTableRow({ columns: proposed.columns, rows: [...rows, ...proposed.rows, ...old] }, row.values, now));
+    added = true;
+  }
+  return added ? { content: serializeTableFile({ ...proposed, rows }), problems } : { content, problems };
 }
 
 function tableProblems(content: string): string[] {

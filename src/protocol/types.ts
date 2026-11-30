@@ -463,10 +463,23 @@ export function newRowValue(column: TableColumn, now: Date): string {
   return column.type === "timestamp" && column.default === "now" ? formatTimestamp(now) : emptyFieldValue(column);
 }
 
-/** A new row's id: `r_` and eight hex digits no row of `rows` has, drawn at
- * random, never from the row's cells, which change. From getRandomValues,
- * which a page served over plain http has, unlike randomUUID. */
-export function newRowId(rows: readonly TableRow[]): string {
+/** A new row of a Table, the one way a host makes a row, so none is ever
+ * made without an id: each column's value, `given` as the Table writes it or
+ * a new row's starting value, and an id none of `table.rows` has. */
+export function newTableRow(
+  table: { readonly columns: readonly TableColumn[]; readonly rows: readonly TableRow[] },
+  given: Readonly<Record<string, string>>,
+  now: Date,
+): TableRow {
+  const values: Record<string, string> = {};
+  for (const column of table.columns) values[column.id] = given[column.id] ?? newRowValue(column, now);
+  return { id: newRowId(table.rows), values };
+}
+
+// `r_` and eight hex digits, drawn at random, never from the row's cells,
+// which change. From getRandomValues, which a page served over plain http
+// has, unlike randomUUID.
+function newRowId(rows: readonly TableRow[]): string {
   const taken = new Set(rows.map((row) => row.id));
   for (;;) {
     const bytes = globalThis.crypto.getRandomValues(new Uint8Array(4));

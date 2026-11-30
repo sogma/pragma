@@ -19,8 +19,7 @@ import {
   FIELD_VALUE_TYPE_OPTIONS,
   isFlowFile,
   isTableLayout,
-  newRowId,
-  newRowValue,
+  newTableRow,
   TABLE_LAYOUTS,
 } from "../../../src/protocol/types.ts";
 import {
@@ -877,10 +876,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     button.textContent = "+ Add";
     button.addEventListener("click", () => {
       if (!activeTable) return;
-      const now = new Date();
-      const values: Record<string, string> = {};
-      for (const column of activeTable.columns) values[column.id] = newRowValue(column, now);
-      activeTable.rows.push({ id: newRowId(activeTable.rows), values });
+      activeTable.rows.push(newTableRow(activeTable, {}, new Date()));
       persistActiveTable();
       // A full redraw rather than the grid's own row append, since the new
       // row may be a card.

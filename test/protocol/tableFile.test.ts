@@ -8,7 +8,7 @@ import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
 import { parseTableFile, readMetadataBlock, readTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
-import { newRowId, rowWithId, type TableFile } from "../../src/protocol/types.ts";
+import { newTableRow, rowWithId, type TableFile } from "../../src/protocol/types.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -404,10 +404,30 @@ describe("a row's id", () => {
   });
 
   it("is r_ and eight hex digits for a new row, which no row of its Table has", () => {
-    const rows = [{ id: "r_0000000a", values: {} }];
-    const ids = new Set(Array.from({ length: 50 }, () => newRowId(rows)));
-    expect([...ids].every((id) => /^r_[0-9a-f]{8}$/.test(id))).toBe(true);
+    const table = { columns: [], rows: [{ id: "r_0000000a", values: {} }] };
+    const ids = new Set(Array.from({ length: 50 }, () => newTableRow(table, {}, new Date()).id));
+    expect([...ids].every((id) => /^r_[0-9a-f]{8}$/.test(id ?? ""))).toBe(true);
     expect(ids.has("r_0000000a")).toBe(false);
     expect(ids.size).toBe(50);
+  });
+
+  // The one way a host makes a row: what it's given, else a new row's start.
+  it("comes with every new row, beside its given values and its starting ones", () => {
+    const row = newTableRow(
+      {
+        columns: [
+          { id: "shot", label: "Shot", type: "text" },
+          { id: "size", label: "Size", type: "select", options: ["Wide", "Close"] },
+          { id: "added", label: "Added", type: "timestamp", default: "now" },
+        ],
+        rows: [],
+      },
+      { shot: "12A" },
+      new Date("2026-11-30T12:32:05.250Z"),
+    );
+    expect(row).toEqual({
+      id: expect.stringMatching(/^r_[0-9a-f]{8}$/),
+      values: { shot: "12A", size: "Wide", added: "2026-11-30T12:32:05Z" },
+    });
   });
 });

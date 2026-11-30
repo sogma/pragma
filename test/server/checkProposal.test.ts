@@ -236,6 +236,50 @@ describe("checkProposal", () => {
     expect(await problemsOf("story.flow.html", wired)).toEqual([]);
   });
 
+  // The copilot's new rows get ids, as every row a host makes does; the
+  // file's own rows stay as written, an id or none.
+  describe("a Table's rows", () => {
+    const columns = [{ id: "shot", label: "Shot", type: "text" as const }];
+    const table = (rows: { id?: string; shot: string }[]) =>
+      serializeTableFile({
+        version: "1.0",
+        name: "Shots",
+        columns,
+        rows: rows.map(({ id, shot }) => ({ ...(id ? { id } : {}), values: { shot } })),
+      });
+    const lines = (content: string) => content.match(/<tr[^>]*><td>[^<]*/g) ?? [];
+
+    it("gives every row of a new Table an id", async () => {
+      const { content, problems } = await checkProposal(
+        space,
+        "shots.table.html",
+        table([{ shot: "12A" }, { shot: "12B" }]),
+      );
+      expect(problems).toEqual([]);
+      expect(lines(content)).toEqual([
+        expect.stringMatching(/^<tr data-id="r_[0-9a-f]{8}"><td>12A$/),
+        expect.stringMatching(/^<tr data-id="r_[0-9a-f]{8}"><td>12B$/),
+      ]);
+    });
+
+    it("gives an id only to the rows an edit adds", async () => {
+      const before = table([{ id: "r_0000000a", shot: "12A" }, { shot: "12B" }]);
+      const after = table([{ id: "r_0000000a", shot: "12A" }, { shot: "12B" }, { shot: "12C" }]);
+      const { content } = await checkProposal(space, "shots.table.html", after, before);
+      expect(lines(content)).toEqual([
+        '<tr data-id="r_0000000a"><td>12A',
+        "<tr><td>12B",
+        expect.stringMatching(/^<tr data-id="r_[0-9a-f]{8}"><td>12C$/),
+      ]);
+    });
+
+    it("shows an edit that adds no row as the model wrote it", async () => {
+      const before = table([{ id: "r_0000000a", shot: "12A" }, { shot: "12B" }]);
+      const after = `${table([{ shot: "12B" }, { id: "r_0000000a", shot: "12A, wider" }])}\n`;
+      expect((await checkProposal(space, "shots.table.html", after, before)).content).toBe(after);
+    });
+  });
+
   it("names a Table column it would read as text, or that no Flow could name", async () => {
     const table = `<!DOCTYPE html>
 <html data-format="table" data-format-version="1.0" data-id="tbl_people">

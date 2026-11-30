@@ -88,8 +88,7 @@ import {
   isMarkdownFile,
   isNewerFormatVersion,
   isTableFile,
-  newRowId,
-  newRowValue,
+  newTableRow,
   noFileAt,
   notAVideo,
   RASTER_IMAGE_EXTENSIONS,
@@ -611,12 +610,11 @@ export async function performSandboxAddRow(
   values: Record<string, string>,
 ): Promise<AddRowResponse> {
   return changeGrantedTable(spaceRoot, doc, targetPath, Object.keys(values), ({ table, now, written }) => {
-    const row: Record<string, string> = {};
+    const given: Record<string, string> = {};
     for (const column of table.columns) {
-      const given = values[column.id];
-      row[column.id] = given === undefined ? newRowValue(column, now) : written(column, given);
+      if (values[column.id] !== undefined) given[column.id] = written(column, values[column.id]);
     }
-    table.rows.push({ id: newRowId(table.rows), values: row });
+    table.rows.push(newTableRow(table, given, now));
     return true;
   });
 }
@@ -729,34 +727,36 @@ export async function performSandboxWriteTable(
       throw new SandboxRequestError(400, `"${targetPath}" is a file this version of Pragma can't fully read`);
     }
     const now = new Date();
+    // A value the run gives a column, as the Table writes it.
+    const spelled = (row: Record<string, string>) => {
+      const given: Record<string, string> = {};
+      for (const column of shape.columns) {
+        const value = row[column.id];
+        if (value === undefined) continue;
+        given[column.id] =
+          holdsPath(column.type) && value.trim() ? cellPath(flowDir, tableDir, value.trim(), scopes) : value;
+      }
+      return given;
+    };
+    // A row the run writes where one with the same cells stood keeps that
+    // row's id, so a run that changes nothing writes nothing and a run still
+    // holding the row finds it. Every other row is new.
+    const same = (a: TableRow, b: TableRow) =>
+      shape.columns.every(({ id }) => (a.values[id] ?? "") === (b.values[id] ?? ""));
+    const out: TableRow[] = [];
+    for (const [index, row] of rows.entries()) {
+      const made = newTableRow({ columns: shape.columns, rows: [...out, ...kept.rows] }, spelled(row), now);
+      const old = kept.rows[index];
+      out.push(old?.id && rowWithId(kept.rows, old.id) === old && same(old, made) ? { ...made, id: old.id } : made);
+    }
     const table: TableFile = {
       version: kept.version,
       name: kept.name,
       metadata: kept.metadata ?? [],
       ...shape,
-      rows: rows.map((row) => {
-        const values: Record<string, string> = {};
-        for (const column of shape.columns) {
-          const given = row[column.id];
-          if (given === undefined) values[column.id] = newRowValue(column, now);
-          else if (holdsPath(column.type) && given.trim()) {
-            values[column.id] = cellPath(flowDir, tableDir, given.trim(), scopes);
-          } else values[column.id] = given;
-        }
-        return { values };
-      }),
+      rows: out,
       links: kept.links,
     };
-    // A row the run writes where one with the same cells stood keeps that
-    // row's id, so a run that changes nothing writes nothing and a run still
-    // holding the row finds it. Every other row is new, and gets an id.
-    const same = (a: TableRow, b: TableRow) =>
-      shape.columns.every(({ id }) => (a.values[id] ?? "") === (b.values[id] ?? ""));
-    for (const [index, row] of table.rows.entries()) {
-      const old = kept.rows[index];
-      if (old?.id && rowWithId(kept.rows, old.id) === old && same(old, row)) row.id = old.id;
-    }
-    for (const row of table.rows) row.id ??= newRowId([...table.rows, ...kept.rows]);
     const written = formatRootedPath(rooted);
     if (serializeTableFile(table) === before) return { path: written };
     table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
