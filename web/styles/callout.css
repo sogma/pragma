@@ -18,7 +18,7 @@
 }
 
 .callout-important {
-  --callout-color: var(--pragma-crimson);
+  --callout-color: var(--color-important);
   --callout-icon: var(--icon-message-alert);
 }
 

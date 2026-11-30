@@ -159,6 +159,10 @@
      (--color-accent) is a notice. The palette's green, so the palette test
      holds it to 3:1 on every surface. */
   --color-success: var(--pragma-green);
+  /* What to note before going on, a step short of --color-warning: a
+     callout's Important. The palette's crimson, which the palette has as
+     its only red-violet. */
+  --color-important: var(--pragma-crimson);
   /* A soft error: something a document names that isn't there, such as
      media gone offline. A fill, and what is drawn on it. */
   --problem-bg: #73272a;
