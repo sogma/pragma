@@ -98,7 +98,7 @@ Trees own rooted paths for rows, collapse state, drags and opens; callers never 
 
 Shipped content stays outside `src/`; packages include templates and both specs. Files shipped beside code resolve from the package root, never module-relative paths.
 
-Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rules, and ceilings on module size, bootstrap mutable state and literal styling. Ceilings only decrease.
+Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rules, and ceilings on module size, bootstrap mutable state, literal styling and ID prefixes. Ceilings only decrease.
 
 ## Space identity and state ownership
 

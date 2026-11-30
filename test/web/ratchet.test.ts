@@ -9,6 +9,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { type Selector, type SelectorComponent, transform } from "lightningcss";
 import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -61,6 +62,21 @@ const UNLAYERED_STYLES = [
   "formats/markdown/formatting.css",
   "styles/selection.css",
 ];
+// A part is styled by its own block-prefixed class, never scoped by the ID of
+// an element around it: an ID prefix adds weight every later rule has to
+// outrank, and hides which element a rule styles. Selectors still scoped so
+// are counted here; the count only goes down. The unlayered sheets stay out,
+// since their IDs are what beats the editor's injected styles.
+const ID_PREFIX_CEILING = 37;
+// Where a selector's compounds part; a pseudo-element stays in its compound.
+const COMPOUND_BREAKS = new Set(["child", "descendant", "next-sibling", "later-sibling"]);
+const SELECTOR_ARGS = new Set(["is", "where", "not", "has", "any"]);
+const COMBINATOR_TEXT: Record<string, string> = {
+  child: " > ",
+  descendant: " ",
+  "next-sibling": " + ",
+  "later-sibling": " ~ ",
+};
 // Lightning CSS writes the -webkit- copy of `mask` and `appearance` wherever
 // Vite's browser targets need one, in dev and the build alike, so a copy in
 // a stylesheet only duplicates its output.
@@ -129,6 +145,77 @@ function walk(dir: string, extension: string, out: string[] = []): string[] {
 
 function styleFiles(): string[] {
   return STYLE_DIRS.flatMap((dir) => walk(path.join(root, dir), ".css"));
+}
+
+function selectorArgs(part: SelectorComponent): Selector[] {
+  return part.type === "pseudo-class" && SELECTOR_ARGS.has(part.kind) && "selectors" in part
+    ? (part.selectors as Selector[])
+    : [];
+}
+
+function namesAnId(selector: Selector): boolean {
+  return selector.some((part) => part.type === "id" || selectorArgs(part).some(namesAnId));
+}
+
+// An ID before the compound a rule styles, or in an :is() or :where() of that
+// compound which is itself scoped by one.
+function scopedById(selector: Selector): boolean {
+  let last = -1;
+  selector.forEach((part, index) => {
+    if (part.type === "combinator" && COMPOUND_BREAKS.has(part.value)) last = index;
+  });
+  if (last > 0 && namesAnId(selector.slice(0, last))) return true;
+  return selector
+    .slice(last + 1)
+    .some(
+      (part) =>
+        part.type === "pseudo-class" &&
+        (part.kind === "is" || part.kind === "where") &&
+        selectorArgs(part).some(scopedById),
+    );
+}
+
+function selectorText(selector: Selector): string {
+  return selector
+    .map((part) => {
+      if (part.type === "combinator") return COMBINATOR_TEXT[part.value] ?? "";
+      if (part.type === "id") return `#${part.name}`;
+      if (part.type === "class") return `.${part.name}`;
+      if (part.type === "type") return part.name;
+      if (part.type === "attribute") return `[${part.name}]`;
+      if (part.type === "pseudo-class") {
+        const args = selectorArgs(part);
+        return `:${part.kind}${args.length ? `(${args.map(selectorText).join(", ")})` : ""}`;
+      }
+      if (part.type === "pseudo-element") return `::${"kind" in part ? part.kind : ""}`;
+      return part.type === "universal" ? "*" : "";
+    })
+    .join("");
+}
+
+function idScopedSelectors(): string[] {
+  const entry = readFileSync(path.join(root, "web/style.css"), "utf8");
+  const layered = [...entry.matchAll(/@import "\.\/([^"]+)" layer\([a-z]+\);/g)].map(([, file]) => file);
+  const found: string[] = [];
+  for (const file of layered) {
+    const filename = path.join(root, "web", file);
+    // Flattened first, so a nested rule's & reads as the selector it nests in.
+    const { code } = transform({ filename, code: readFileSync(filename), targets: { chrome: 100 << 16 } });
+    transform({
+      filename,
+      code,
+      visitor: {
+        Rule: {
+          style(rule) {
+            for (const selector of rule.value.selectors) {
+              if (scopedById(selector)) found.push(`web/${file}: ${selectorText(selector)}`);
+            }
+          },
+        },
+      },
+    });
+  }
+  return found;
 }
 
 describe("ratchet: file size", () => {
@@ -222,6 +309,14 @@ describe("ratchet: stylesheet files", () => {
       found,
       "Write the unprefixed property; Lightning CSS adds the -webkit- copy where a target needs it.",
     ).toEqual([]);
+  });
+
+  it(`the layered stylesheets scope at most ${ID_PREFIX_CEILING} selectors by an ID`, () => {
+    const found = idScopedSelectors();
+    expect(
+      found.length,
+      `Scoped by an ID: ${found.join("; ")}. Give the part a class of its own, named after its block, and drop the ID.`,
+    ).toBeLessThanOrEqual(ID_PREFIX_CEILING);
   });
 
   it("web/style.css is only a layer order and an import list", () => {
