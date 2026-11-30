@@ -7,7 +7,7 @@
 /* The glyph and label are one box, centred with 5px of room after it, so
    the label sits 7.5px right of centre: the glyph is thin and dim, and the
    eye centres on the label. */
-#button-list .run-button {
+.run-button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -25,14 +25,14 @@
 /* The room after the label gives way before the label is cut. A negative
    start margin on the glyph centres the label alike, but a cut label
    starts at the button's edge and would press the glyph into it. */
-#button-list .run-button::after {
+.run-button::after {
   content: "";
   flex: 0 1 5px;
 }
 
 /* One line, ending in an ellipsis past the button's width. flex: none, so
    the room after it shrinks before the label is cut. */
-#button-list .run-button-content {
+.run-button-content {
   flex: none;
   max-width: 100%;
   overflow: hidden;
@@ -45,24 +45,24 @@
 
    Inline, not a flex item beside the label: the ellipsis only cuts text
    that sits inline in its box, so a label in a flex row overflows uncut. */
-#button-list .run-button-content > .flow-node-dot {
+.run-button-content > .flow-node-dot {
   display: inline-block;
   vertical-align: -0.15em;
   margin-inline-end: 6px;
 }
 
-#button-list .run-button:hover {
+.run-button:hover {
   background: var(--run-button-bg-hover);
 }
 
 /* Filled with its node's color, its label colored from script. Hover mixes
    in the text color, which darkens in the light theme and lightens in the
    dark one, as the plain button's hover does. */
-#button-list .run-button.colored {
+.run-button.colored {
   background: var(--node-color);
 }
 
-#button-list .run-button.colored:hover {
+.run-button.colored:hover {
   background: color-mix(in srgb, var(--node-color) 88%, var(--text-primary));
 }
 
