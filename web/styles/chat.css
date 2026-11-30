@@ -35,7 +35,7 @@
   display: contents;
 }
 
-#chat-messages .chat-message {
+.chat-message {
   white-space: pre-wrap;
   padding: 6px 8px;
   flex-shrink: 0;
@@ -47,7 +47,7 @@
    the start edge from counting toward scrollHeight, leaving it unreachable.
    margin-top: auto on the first message consumes leftover space instead and
    has no such failure mode. */
-#chat-messages .chat-message:first-child {
+.chat-message:first-child {
   margin-top: auto;
 }
 
@@ -56,7 +56,7 @@
    The gutter this leaves on the left keeps the latest bubble clear of the
    typing dots below it, whose highest throws reach the top of the room
    where the bubble ends. */
-#chat-messages .chat-message.user {
+.chat-message.user {
   max-width: calc(100% - 48px);
   border: 1px solid var(--border-color);
   border-radius: var(--box-radius);
@@ -68,7 +68,7 @@
    by .prose at the chat's density. max-width keeps a long code line
    scrolling inside the card; without it the line widens the card past the
    column. */
-#chat-messages .chat-message.assistant {
+.chat-message.assistant {
   --prose-gap: 0.6em;
   --prose-indent: 1.3em;
   --prose-item-gap: 0.2em;
@@ -90,36 +90,36 @@
 
    Code and paths on them take the bubble's fill: the chip's usual grey is
    a shade off the card's in the dark theme. */
-#chat-messages .card {
+.chat-message.card {
   --code-chip-bg: var(--bg-primary);
   background: var(--bg-card-hover);
 }
 
-#chat-messages .chat-message.assistant :last-child {
+.chat-message.assistant :last-child {
   margin-bottom: 0;
 }
 
-#chat-messages .chat-message.assistant h1,
-#chat-messages .chat-message.assistant h2,
-#chat-messages .chat-message.assistant h3,
-#chat-messages .chat-message.assistant h4,
-#chat-messages .chat-message.assistant h5,
-#chat-messages .chat-message.assistant h6 {
+.chat-message.assistant h1,
+.chat-message.assistant h2,
+.chat-message.assistant h3,
+.chat-message.assistant h4,
+.chat-message.assistant h5,
+.chat-message.assistant h6 {
   margin: 0.8em 0 0.3em;
   font-weight: 600;
   line-height: 1.3;
 }
 
-#chat-messages .chat-message.assistant h1:first-child,
-#chat-messages .chat-message.assistant h2:first-child,
-#chat-messages .chat-message.assistant h3:first-child {
+.chat-message.assistant h1:first-child,
+.chat-message.assistant h2:first-child,
+.chat-message.assistant h3:first-child {
   margin-top: 0;
 }
 
 /* A reply's quote line is a step toward the text from its fill, where the
    reading view's border grey would match the card's own edge. A callout
    keeps its color. */
-#chat-messages .chat-message.assistant blockquote:not(.callout) {
+.chat-message.assistant blockquote:not(.callout) {
   border-inline-start-color: var(--text-faint);
 }
 
@@ -265,7 +265,7 @@
 /* What the model's turn adds lands on the Find card's timing, fading in as
    it rises 4px. The view marks a message only as it lands, so a chat shown
    again doesn't replay it. */
-#chat-messages .chat-arriving:is(.assistant, .confirm) {
+.chat-arriving:is(.assistant, .confirm) {
   animation: chat-arrive var(--card-slide) both;
 }
 
@@ -273,7 +273,7 @@
    reply unrolls without a long wait. The reduced-motion reset cuts
    durations, not delays, so the steps stay out of it. */
 @media (prefers-reduced-motion: no-preference) {
-  #chat-messages .chat-arriving.assistant > * + * {
+  .chat-arriving.assistant > * + * {
     animation: fade-in var(--card-slide) both;
     animation-delay: calc(min(sibling-index() - 1, 8) * 40ms);
   }
@@ -286,7 +286,7 @@
   }
 }
 
-#chat-messages .chat-message.confirm {
+.chat-message.confirm {
   display: flex;
   flex-direction: column;
   gap: 6px;
