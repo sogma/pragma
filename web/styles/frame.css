@@ -81,6 +81,29 @@
   initial-value: 1;
 }
 
+/* A side panel and its header strip, closed, rest at 0. The slide runs only
+   from a panel's first toggle on (.animated), so a state restored at startup
+   never slides in. allow-discrete keeps a closing column displayed until it
+   is out; a strip never leaves display, so it ignores that step. */
+.panel-slide:is([hidden], .collapsed) {
+  --panel-reveal: 0;
+}
+
+.panel-slide.animated {
+  transition:
+    --panel-reveal var(--panel-slide-duration) var(--panel-slide-easing),
+    display var(--panel-slide-duration) allow-discrete;
+}
+
+/* An opening column starts from fully out. The columns only: a header strip
+   given this would replay its slide whenever the header came back from
+   display: none. */
+@starting-style {
+  :is(#sidebar, #assistant).animated {
+    --panel-reveal: 0;
+  }
+}
+
 /* Reserves exactly #sidebar's width (same --sidebar-width token) so the tab
    strips start where the editor groups actually begin, narrowing with the
    sidebar's slide (sidebar.css).
@@ -109,14 +132,6 @@
 #header-sidebar-spacer::after {
   content: "";
   border-inline-end: 1px solid var(--border-color);
-}
-
-#header-sidebar-spacer.collapsed {
-  --panel-reveal: 0;
-}
-
-#header-sidebar-spacer.animated {
-  transition: --panel-reveal var(--panel-slide-duration) var(--panel-slide-easing);
 }
 
 /* The header's tab area: one strip per editor group, over the group it
@@ -158,14 +173,6 @@
   gap: 2px;
   padding-inline-start: 6px;
   container-name: header-assistant;
-}
-
-#header-assistant.collapsed {
-  --panel-reveal: 0;
-}
-
-#header-assistant.animated {
-  transition: --panel-reveal var(--panel-slide-duration) var(--panel-slide-easing);
 }
 
 /* The tabs are .rail-icon buttons, muted like the rail's glyphs. The bar that

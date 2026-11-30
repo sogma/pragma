@@ -11,25 +11,6 @@
   flex-direction: column;
 }
 
-#assistant[hidden] {
-  --panel-reveal: 0;
-}
-
-/* Only from the first toggle on: a state restored at startup must not slide
-   in. allow-discrete keeps a closing column displayed until it is out, and
-   @starting-style starts an opening one from fully out. */
-#assistant.animated {
-  transition:
-    --panel-reveal var(--panel-slide-duration) var(--panel-slide-easing),
-    display var(--panel-slide-duration) allow-discrete;
-}
-
-@starting-style {
-  #assistant.animated {
-    --panel-reveal: 0;
-  }
-}
-
 /* z-index for the reason #sidebar-resize-handle has one: the chat is a
    stacking context of its own (chat.css), later in DOM order, so it would
    paint over the strips that reach into it, the column's edge and the split

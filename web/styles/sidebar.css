@@ -12,22 +12,6 @@
   padding: 8px 0 8px 8px;
 }
 
-#sidebar[hidden] {
-  --panel-reveal: 0;
-}
-
-#sidebar.animated {
-  transition:
-    --panel-reveal var(--panel-slide-duration) var(--panel-slide-easing),
-    display var(--panel-slide-duration) allow-discrete;
-}
-
-@starting-style {
-  #sidebar.animated {
-    --panel-reveal: 0;
-  }
-}
-
 /* Drags write --sidebar-width itself, not #sidebar's width, so
    #header-sidebar-spacer follows for free. Hidden with #sidebar: a collapsed
    sidebar has no edge to resize. z-index is load-bearing: #editor is also
