@@ -1,6 +1,6 @@
 # Remote access
 
-Running Pragma as a persistent service on an always-on machine (a Raspberry Pi or similar) that your other devices reach. Pragma itself listens only on `127.0.0.1`: an HTTPS proxy on the same machine serves it to other devices, and `pragma start --external-url` names the address that proxy serves. `architecture.md`'s Runtime and hosting section describes how this relates to the other hosts. Running Pragma on one machine, with `pragma start` or the desktop app, needs none of this.
+Running Pragma as a persistent service on an always-on machine that your other devices reach. Pragma itself listens only on `127.0.0.1`: an HTTPS proxy on the same machine serves it to other devices, and `pragma start --external-url` names the address that proxy serves. `architecture.md`'s Runtime and hosting section describes how this relates to the other hosts. Running Pragma on one machine, with `pragma start` or the desktop app, needs none of this.
 
 ## Prerequisites
 

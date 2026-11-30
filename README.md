@@ -4,24 +4,6 @@ Pragma is an open protocol and an open-source, local-first editor for AI-assiste
 
 We call Pragma a *creative operating environment* because you can shape the tools alongside the work. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
 
-## Why Pragma
-
-**Context is King. Patterns rule. First principles win.**
-
-We want computers worthy of the human imagination. Every expansion of machine capability should bring a corresponding expansion of human agency. Write the sentence yourself. Shape the process that transforms a thousand sentences. Delegate the repetition. Step back into the work wherever judgment, curiosity, or taste demands it.
-
-An interface should evolve with the task and the person, revealing useful controls while preserving the context that gives the work meaning. Creative work needs room for discovery and curation: put drafts beside each other, rearrange the pieces, keep one possibility alive while exploring another. People must be able to inspect, correct, interrupt, and direct the system throughout.
-
-**An interface may change its shape. Its promises must remain legible.**
-
-Pragma begins with a folder, called a *space*. Its documents and tools are material you can inspect, edit, share, and carry into another environment. An open [protocol](docs/protocol.md) defines their formats, how they compose, and what authority their actions require. It gives independent implementations a common foundation. A system that cannot safely interpret a document should protect it from destructive rewriting. The ambition is work that can survive changes in its tools.
-
-Context gives intelligence something worth working on. Patterns turn discoveries into practices. First principles let us reshape the instruments themselves. Together, they point toward a future in which people author their working environments as readily as they author their work.
-
-Bring the unfinished novel, the impossible question, the project that refuses to fit the form. Build the instruments it deserves.
-
-**The future should have your fingerprints all over it.**
-
 ## What a space holds
 
 | Kind | Extension | What it is |
@@ -49,15 +31,14 @@ Classes connect documents to tools. A Class selects documents by folder, tag, or
 > [!NOTE]
 > Pragma is in beta. APIs, the protocol, and CLI commands can change between releases.
 
+> [!IMPORTANT]
+> History keeps what each save replaced on this computer only. Keep a separate backup, or use a git repository and push it to a remote through the Source Control view.
+
 ### Desktop app
 
 Download the Mac disk image, Windows installer, or Linux AppImage from the [latest release](https://github.com/sogma/pragma/releases/latest).
 
 The Windows installer isn't signed during the beta, so Windows may stop it with "Windows protected your PC". Choose **More info**, then **Run anyway**.
-
-The desktop app checks for updates at launch; you can also use Settings → General → Check for updates. On a Mac, Pragma offers the new disk image to download, and you install it yourself.
-
-The desktop app opens Pragma links, `pragma://<space>/<path>`, which Copy path → as Pragma URL copies. On Linux, an AppImage opens them once it's integrated into your desktop.
 
 ### From npm
 
@@ -73,22 +54,6 @@ pragma start
 
 `npm install -g @sogma/pragma@latest` updates it. For access from other devices through an HTTPS proxy and behind a passphrase, see [deployment](docs/deployment.md).
 
-### From source
-
-Requires [Node.js 24+](https://nodejs.org) and git.
-
-```bash
-git clone https://github.com/sogma/pragma.git
-cd pragma
-npm install
-
-# Start the editor, then open the address it prints. With no space
-# yet, it asks you to create one or open a folder as one.
-npm run pragma -- start
-```
-
-`npm run electron` builds and starts the desktop app from the same checkout.
-
 ### First steps
 
 1. **Open the example.** A new space with the example projects includes `projects/getting-started/`: a Table, a Class, an Applet, two Flows, and a sample scene. In the desktop app, create a space from **Manage Spaces…** in the space switcher.
@@ -97,8 +62,25 @@ npm run pragma -- start
 
 The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
 
-> [!IMPORTANT]
-> History keeps what each save replaced on this computer only. Keep a separate backup, or use a git repository and push it to a remote through the Source Control view.
+## Command line
+
+Run each command as `pragma <command>`, or from a clone as `npm run pragma -- <command>` (see [From source](#from-source)).
+
+| Command | What it does |
+|---|---|
+| `init [directory]` | Create a space with the example projects and add it to your spaces; defaults to the current directory |
+| `space add <folder>` | Add an existing folder to your spaces without changing it |
+| `space locate <id> <folder>` | Point a space at the folder it moved to, keeping its approvals and API tokens |
+| `space list` | List known spaces with their ids and folders |
+| `start [spacePath]` | Start the editor on the space you last opened, or ask you to create or open one; `--external-url` enables access through an HTTPS proxy, behind a passphrase |
+| `passphrase` | Save the passphrase for `start --external-url` |
+| `run <flow>` | Run a `.flow.html` graph without the editor and print its results; `--json` prints the whole run |
+
+## Updates and links
+
+The desktop app checks for updates at launch; you can also use Settings → General → Check for updates. On a Mac, Pragma offers the new disk image to download, and you install it yourself.
+
+The desktop app opens Pragma links, `pragma://<space>/<path>`, which Copy path → as Pragma URL copies. On Linux, an AppImage opens them once it's integrated into your desktop.
 
 ## Configuration
 
@@ -132,20 +114,23 @@ Settings manages the other fields on every host, and a key the provider rejects 
 
 Publish targets go in `publishers`, described in [publisher configuration](docs/publishing.md#publisher-configuration).
 
-## Command line
+## Development
 
-Run each command as `pragma <command>`, or from a clone as `npm run pragma -- <command>`.
+### From source
 
-| Command | What it does |
-|---|---|
-| `dev [spacePath]` | Start the editor from a clone, with hot reload, for work on Pragma itself |
-| `init [directory]` | Create a space with the example projects and add it to your spaces; defaults to the current directory |
-| `space add <folder>` | Add an existing folder to your spaces without changing it |
-| `space locate <id> <folder>` | Point a space at the folder it moved to, keeping its approvals and API tokens |
-| `space list` | List known spaces with their ids and folders |
-| `start [spacePath]` | Start the editor on the space you last opened, or ask you to create or open one; `--external-url` enables access through an HTTPS proxy, behind a passphrase |
-| `passphrase` | Save the passphrase for `start --external-url` |
-| `run <flow>` | Run a `.flow.html` graph without the editor and print its results; `--json` prints the whole run |
+Requires [Node.js 24+](https://nodejs.org) and git.
+
+```bash
+git clone https://github.com/sogma/pragma.git
+cd pragma
+npm install
+
+# Start the editor, then open the address it prints. With no space
+# yet, it asks you to create one or open a folder as one.
+npm run pragma -- start
+```
+
+`npm run pragma -- dev [spacePath]` starts the editor with hot reload, for work on Pragma itself. `npm run electron` builds and starts the desktop app from the same checkout.
 
 ## Documentation
 
@@ -153,6 +138,24 @@ Start with the [documentation index](docs/README.md) for formats, configuration,
 
 - [Protocol](docs/protocol.md) — document formats, capabilities, the `pragma` client, and Flow behavior.
 - [Agent API](docs/agent-api.md) — connecting MCP clients and controlling their access.
+
+## Why Pragma
+
+**Context is King. Patterns rule. First principles win.**
+
+We want computers worthy of the human imagination. Every expansion of machine capability should bring a corresponding expansion of human agency. Write the sentence yourself. Shape the process that transforms a thousand sentences. Delegate the repetition. Step back into the work wherever judgment, curiosity, or taste demands it.
+
+An interface should evolve with the task and the person, revealing useful controls while preserving the context that gives the work meaning. Creative work needs room for discovery and curation: put drafts beside each other, rearrange the pieces, keep one possibility alive while exploring another. People must be able to inspect, correct, interrupt, and direct the system throughout.
+
+**An interface may change its shape. Its promises must remain legible.**
+
+Pragma begins with a folder, called a *space*. Its documents and tools are material you can inspect, edit, share, and carry into another environment. An open [protocol](docs/protocol.md) defines their formats, how they compose, and what authority their actions require. It gives independent implementations a common foundation. A system that cannot safely interpret a document should protect it from destructive rewriting. The ambition is work that can survive changes in its tools.
+
+Context gives intelligence something worth working on. Patterns turn discoveries into practices. First principles let us reshape the instruments themselves. Together, they point toward a future in which people author their working environments as readily as they author their work.
+
+Bring the unfinished novel, the impossible question, the project that refuses to fit the form. Build the instruments it deserves.
+
+**The future should have your fingerprints all over it.**
 
 ## Privacy
 
