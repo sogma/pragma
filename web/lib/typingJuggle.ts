@@ -20,8 +20,12 @@ export function buildUpJuggle(dots: HTMLElement): void {
     const t = Math.max(0, Math.min(1, (now - start) / BUILD_MS));
     const ease = t * t * (3 - 2 * t);
     const rate = 1 + (TOP_RATE - 1) * ease;
+    // A run gets its rate only once it has started: the browser restarts the
+    // start of a run still waiting on the compositor whenever its rate
+    // changes, so a rate changed every frame would hold the dots still until
+    // the build-up ends.
     for (const animation of dots.getAnimations({ subtree: true })) {
-      if (animation.playbackRate !== rate) animation.playbackRate = rate;
+      if (!animation.pending && animation.playbackRate !== rate) animation.playbackRate = rate;
     }
     dots.style.setProperty("--juggle-arc", String(1 + (TOP_ARC - 1) * ease));
     requestAnimationFrame(step);

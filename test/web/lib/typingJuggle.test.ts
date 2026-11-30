@@ -13,7 +13,7 @@ function runFrame(now: number): void {
 }
 
 // Stand-ins for the dots' CSS animations, which jsdom doesn't run.
-function dotsIn(thread: HTMLElement, runs: () => { playbackRate: number }[]): HTMLElement {
+function dotsIn(thread: HTMLElement, runs: () => { playbackRate: number; pending?: boolean }[]): HTMLElement {
   const dots = document.createElement("div");
   thread.append(dots);
   dots.getAnimations = () => runs() as unknown as Animation[];
@@ -62,6 +62,19 @@ describe("the typing dots' build-up", () => {
     runs = [{ playbackRate: 1 }, { playbackRate: 1 }, { playbackRate: 1 }];
     runFrame(12_016);
     expect(runs.every((run) => Math.abs(run.playbackRate - TOP_RATE) < 1e-9)).toBe(true);
+  });
+
+  it("leaves a run's rate alone until it has started", () => {
+    const run = { playbackRate: 1, pending: true };
+    const dots = dotsIn(document.createElement("div"), () => [run]);
+    buildUpJuggle(dots);
+
+    runFrame(5000);
+    expect(run.playbackRate).toBe(1);
+
+    run.pending = false;
+    runFrame(5016);
+    expect(run.playbackRate).toBeGreaterThan(1);
   });
 
   it("stops once the dots leave their thread", () => {
