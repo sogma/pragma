@@ -1,8 +1,10 @@
-/* A stacking context of its own, so the header's z-index over the transcript
-   stays inside the chat, under the resize strips at its edges (assistant.css). */
+/* A stacking context of its own, so what lies over the transcript (the
+   header, and the fade and dots at its end) stays inside the chat, under the
+   resize strips at its edges (assistant.css). */
 #assistant-chat {
   --chat-header-height: 32px;
   --chat-header-gap: 8px;
+  --chat-end-room: 40px;
   isolation: isolate;
   flex: 1;
   min-height: var(--assistant-chat-min-height);
@@ -11,13 +13,16 @@
 }
 
 /* The top padding clears the header, which lies over the transcript, by the
-   gap whose scroll the header's lift waits out (chat-header.css). The scroll
-   padding clears the header alone, so a message brought into view shows. */
+   gap whose scroll the header's lift waits out (chat-header.css). The bottom
+   padding is the room the fade and the typing dots lie over. The scroll
+   padding clears the header and the fade, so a message brought into view
+   shows. */
 #chat-messages {
   flex: 1;
   overflow-y: auto;
-  padding: calc(var(--chat-header-height) + var(--chat-header-gap)) 8px 8px;
+  padding: calc(var(--chat-header-height) + var(--chat-header-gap)) 8px var(--chat-end-room);
   scroll-padding-top: var(--chat-header-height);
+  scroll-padding-bottom: var(--chat-end-room);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -48,9 +53,9 @@
 
 /* Your bubble wears the message box's fill, with a card's edge.
 
-   The gutter this leaves on the left is where the typing dots rise beside
-   the latest bubble; a bubble as wide as the column would run into their
-   throws. */
+   The gutter this leaves on the left keeps the latest bubble clear of the
+   typing dots below it, whose highest throws reach the top of the room
+   where the bubble ends. */
 #chat-messages .chat-message.user {
   max-width: calc(100% - 48px);
   border: 1px solid var(--border-color);
@@ -118,28 +123,49 @@
   border-inline-start-color: var(--text-faint);
 }
 
-/* No card, but a transparent border as wide as a card's, so the dots sit
-   where a reply's text will start.
+/* The fade and the typing dots lie over the transcript's end room, outside
+   the scroll, so the dots stay put however far the chat is scrolled. Their
+   anchor sits on the composer's top edge, whatever its height. */
+#chat-messages-end {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Into the column's own grey (assistant.css), and as tall as the room, so
+   the transcript at its end dims nothing. It spares the scrollbar's 8px. */
+#chat-messages-end::before {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0 0;
+  height: var(--chat-end-room);
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--bg-secondary) 16%, transparent) 25%,
+    color-mix(in srgb, var(--bg-secondary) 50%, transparent) 50%,
+    color-mix(in srgb, var(--bg-secondary) 84%, transparent) 75%,
+    var(--bg-secondary)
+  );
+}
+
+/* Across, the dots start where a reply's text does: past the transcript's
+   padding, a card's border and its padding. Up, their catch row, 10px above
+   the box's foot, rests midway in the room.
 
    The dots share one box and one path, a third of a loop apart. The
    translate each sets is the row the juggle catches them on, where they
    rest when the reduced-motion reset ends their animations at once. */
-#chat-messages .chat-message.typing-indicator {
+#chat-typing {
+  position: absolute;
+  left: calc(8px + 1px + 8px);
+  bottom: calc(var(--chat-end-room) / 2 - 10px);
   display: grid;
   grid-template: 31px / 27px;
-  padding: 4px 8px;
-  border: 1px solid transparent;
 }
 
-/* Under the user's bubble the box reaches up into the bubble's gutter and
-   down into the transcript's bottom padding, so the bubble sits lower and
-   the dots rest midway between it and the message box. To move the dots
-   without moving the bubble, take from one margin what you add to the other. */
-#chat-messages .chat-message.user + .typing-indicator {
-  margin: -17px 0 -6px;
-}
-
-#chat-messages .chat-message.typing-indicator span {
+#chat-typing span {
   grid-area: 1 / 1;
   width: 6px;
   height: 6px;
@@ -151,12 +177,12 @@
     typing-juggle-y 1.4s linear infinite;
 }
 
-#chat-messages .chat-message.typing-indicator span:nth-child(2) {
+#chat-typing span:nth-child(2) {
   translate: 10px 18.2px;
   animation-delay: -0.467s;
 }
 
-#chat-messages .chat-message.typing-indicator span:nth-child(3) {
+#chat-typing span:nth-child(3) {
   translate: 20px 18.2px;
   animation-delay: -0.933s;
 }
@@ -167,7 +193,7 @@
    catch and the throw, so it never jolts.
 
    The up offsets scale with --juggle-arc, which typingJuggle.ts raises by
-   half as the wait goes on; the box above is sized for that height. The
+   half as the wait goes on; the room above is sized for that height. The
    right hand throws at 0%, the left catches at 30% and throws at 50%, and
    the right catches at 80%. */
 @keyframes typing-juggle-x {
@@ -239,7 +265,7 @@
 /* What the model's turn adds lands on the Find card's timing, fading in as
    it rises 4px. The view marks a message only as it lands, so a chat shown
    again doesn't replay it. */
-#chat-messages .chat-arriving:is(.assistant, .confirm):not(.typing-indicator) {
+#chat-messages .chat-arriving:is(.assistant, .confirm) {
   animation: chat-arrive var(--card-slide) both;
 }
 
@@ -247,7 +273,7 @@
    reply unrolls without a long wait. The reduced-motion reset cuts
    durations, not delays, so the steps stay out of it. */
 @media (prefers-reduced-motion: no-preference) {
-  #chat-messages .chat-arriving.assistant:not(.typing-indicator) > * + * {
+  #chat-messages .chat-arriving.assistant > * + * {
     animation: fade-in var(--card-slide) both;
     animation-delay: calc(min(sibling-index() - 1, 8) * 40ms);
   }

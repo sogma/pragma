@@ -13,9 +13,8 @@ function runFrame(now: number): void {
 }
 
 // Stand-ins for the dots' CSS animations, which jsdom doesn't run.
-function dotsIn(thread: HTMLElement, runs: () => { playbackRate: number; pending?: boolean }[]): HTMLElement {
+function dotsWith(runs: () => { playbackRate: number; pending?: boolean }[]): HTMLElement {
   const dots = document.createElement("div");
-  thread.append(dots);
   dots.getAnimations = () => runs() as unknown as Animation[];
   return dots;
 }
@@ -35,7 +34,7 @@ afterEach(() => {
 describe("the typing dots' build-up", () => {
   it("quickens the loop and raises the throws over ten seconds, then holds", () => {
     const runs = [{ playbackRate: 1 }, { playbackRate: 1 }];
-    const dots = dotsIn(document.createElement("div"), () => runs);
+    const dots = dotsWith(() => runs);
     buildUpJuggle(dots);
 
     runFrame(0);
@@ -55,7 +54,7 @@ describe("the typing dots' build-up", () => {
 
   it("speeds up the animations that start when the dots show again", () => {
     let runs = [{ playbackRate: 1 }];
-    const dots = dotsIn(document.createElement("div"), () => runs);
+    const dots = dotsWith(() => runs);
     buildUpJuggle(dots);
     runFrame(12_000);
 
@@ -66,7 +65,7 @@ describe("the typing dots' build-up", () => {
 
   it("leaves a run's rate alone until it has started", () => {
     const run = { playbackRate: 1, pending: true };
-    const dots = dotsIn(document.createElement("div"), () => [run]);
+    const dots = dotsWith(() => [run]);
     buildUpJuggle(dots);
 
     runFrame(5000);
@@ -77,20 +76,23 @@ describe("the typing dots' build-up", () => {
     expect(run.playbackRate).toBeGreaterThan(1);
   });
 
-  it("stops once the dots leave their thread", () => {
-    const dots = dotsIn(document.createElement("div"), () => [{ playbackRate: 1 }]);
-    buildUpJuggle(dots);
-    runFrame(1000);
+  it("stops when told to, letting the raised throws go", () => {
+    const dots = dotsWith(() => [{ playbackRate: 1 }]);
+    const stop = buildUpJuggle(dots);
+    runFrame(5000);
     expect(frames).toHaveLength(1);
+    expect(arcOf(dots)).toBeCloseTo(1.25);
 
-    dots.remove();
-    runFrame(2000);
+    stop();
+    expect(dots.style.getPropertyValue("--juggle-arc")).toBe("");
+    runFrame(6000);
     expect(frames).toHaveLength(0);
+    expect(dots.style.getPropertyValue("--juggle-arc")).toBe("");
   });
 
   it("leaves the dots as they are under reduced motion", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
-    const dots = dotsIn(document.createElement("div"), () => [{ playbackRate: 1 }]);
+    const dots = dotsWith(() => [{ playbackRate: 1 }]);
     buildUpJuggle(dots);
     expect(frames).toHaveLength(0);
     expect(dots.style.getPropertyValue("--juggle-arc")).toBe("");

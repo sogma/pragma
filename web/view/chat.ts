@@ -150,6 +150,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const form = must<HTMLFormElement>("#chat-form");
   const input = must<HTMLTextAreaElement>("#chat-input");
   const sendButton = must<HTMLButtonElement>("#chat-send");
+  const typing = must<HTMLElement>("#chat-typing");
 
   const header = createFrostHeader(messages, "chat-header");
   const scopeLabel = document.createElement("span");
@@ -184,6 +185,9 @@ export function wireChat(deps: ChatDeps): Chat {
   let elsewhere: string | undefined;
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
+  // The chat whose reply is on its way, and its dots' build-up. The dots lie
+  // outside every transcript, so they show only while that chat does.
+  let waiting: { thread: Thread; stop: () => void } | undefined;
   messages.replaceChildren(showing.transcript);
   renderHeader();
 
@@ -202,6 +206,11 @@ export function wireChat(deps: ChatDeps): Chat {
     messages.replaceChildren(thread.transcript);
     messages.scrollTop = thread.scrollTop;
     renderHeader();
+    syncTyping();
+  }
+
+  function syncTyping(): void {
+    typing.hidden = waiting?.thread !== showing;
   }
 
   function follow(): void {
@@ -751,16 +760,18 @@ export function wireChat(deps: ChatDeps): Chat {
     await deps.revealCreatedEntry(created);
   }
 
-  // A reply takes a few seconds — this bubble stands in for it in the
-  // meantime, in the same spot the real reply will land, so waiting reads
-  // as "the assistant is about to answer" rather than a stalled UI.
-  function appendTypingIndicator(thread: Thread): HTMLElement {
-    const el = document.createElement("div");
-    el.className = "chat-message assistant typing-indicator";
-    el.innerHTML = "<span></span><span></span><span></span>";
-    append(thread, el);
-    buildUpJuggle(el);
-    return el;
+  // A reply takes a few seconds: the dots stand in for it in the meantime,
+  // where its text will start, so waiting reads as "the assistant is about
+  // to answer" rather than a stalled UI.
+  function startWaiting(thread: Thread): void {
+    waiting = { thread, stop: buildUpJuggle(typing) };
+    syncTyping();
+  }
+
+  function stopWaiting(): void {
+    waiting?.stop();
+    waiting = undefined;
+    syncTyping();
   }
 
   async function send(): Promise<void> {
@@ -777,10 +788,10 @@ export function wireChat(deps: ChatDeps): Chat {
     appendMessage(thread, { role: "user", content: text });
     thread.history = [...thread.history, { role: "user", content: text }];
 
-    // Removed as soon as either branch below has something real to show in
-    // its place, rather than in `finally`, which would leave it showing
-    // alongside the real reply until the whole turn had settled.
-    const typingIndicator = appendTypingIndicator(thread);
+    // The dots go as soon as either branch below has something real to show
+    // in their place, rather than in `finally`, which would leave them
+    // juggling beside the real reply until the whole turn had settled.
+    startWaiting(thread);
 
     try {
       await deps.flushPendingSave();
@@ -792,7 +803,7 @@ export function wireChat(deps: ChatDeps): Chat {
         pick,
         beside,
       );
-      typingIndicator.remove();
+      stopWaiting();
       if (unanswered) {
         const { why, advice } = unansweredReason(unanswered);
         append(thread, createInlineError({ message: `${why}${advice}` }));
@@ -816,7 +827,7 @@ export function wireChat(deps: ChatDeps): Chat {
         if (proposedEdit) appendInlineProposal(thread, proposedEdit);
       }
     } catch (error) {
-      typingIndicator.remove();
+      stopWaiting();
       const message = error instanceof Error ? error.message : "Chat request failed.";
       append(thread, createInlineError({ message, need: setupNeedOf(error) }));
     } finally {

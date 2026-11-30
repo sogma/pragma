@@ -36,6 +36,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
   document.body.innerHTML = `
     <section id="assistant-chat">
       <div id="chat-messages"></div>
+      <div id="chat-typing" hidden></div>
       <form id="chat-form">
         <textarea id="chat-input"></textarea>
         <div class="chat-composer-toolbar">
@@ -482,6 +483,30 @@ describe("a chat per scope", () => {
     expect(newChatButton().disabled).toBe(true);
     await say("again");
     expect(historySent(1)).toEqual([]);
+  });
+
+  it("shows the typing dots while a reply is on its way, over the chat it will land in only", async () => {
+    let reply: (response: ChatResponse) => void = () => {};
+    vi.mocked(postChat).mockImplementationOnce(() => new Promise((resolve) => (reply = resolve)));
+    const dots = () => document.querySelector("#chat-typing") as HTMLElement;
+
+    look("projects/a", "projects/a");
+    expect(dots().hidden).toBe(true);
+    type("about a");
+    press({});
+    expect(dots().hidden).toBe(false);
+    expect(transcript()).toEqual(["about a"]);
+
+    look("projects/b", "projects/b");
+    expect(dots().hidden).toBe(true);
+    look("projects/a", "projects/a");
+    expect(dots().hidden).toBe(false);
+
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
+    reply({ reply: "Noted." });
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(dots().hidden).toBe(true);
+    expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
   it("lands a reply, and what the writer decides in the editor, in the chat the turn was sent from", async () => {
