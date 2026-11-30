@@ -326,7 +326,7 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     scopes.setAttribute("role", "group");
     scopes.setAttribute("aria-label", "Which views");
     const scopeButton = (scope: "view" | "all", label: string): HTMLButtonElement => {
-      const each = textButton(label, "class-popover-scope");
+      const each = textButton(label, "scope-button class-popover-scope");
       const badge = el("span", "count-badge");
       badge.append(el("span"));
       badge.hidden = true;

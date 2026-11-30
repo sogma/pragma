@@ -60,19 +60,6 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--box-radius);
-  background: none;
-  color: var(--text-muted);
-  font-family: var(--font-default);
-  cursor: pointer;
-}
-
-.class-popover-scope[aria-pressed="true"] {
-  border-color: var(--border-muted);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
 }
 
 .class-popover-heading {

@@ -162,6 +162,26 @@
   color: var(--text-primary);
 }
 
+/* One of the choices saying what a view covers: History's This change and
+   Since then, a Class filter's All views and This view. The pressed one is
+   boxed on the panel's grey. Hover stays with each surface: only History's
+   brighten under the pointer. */
+.scope-button {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--box-radius);
+  background: none;
+  color: var(--text-muted);
+  font-family: var(--font-default);
+  cursor: pointer;
+}
+
+.scope-button[aria-pressed="true"] {
+  border-color: var(--border-muted);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
 /* A toolbar action's solid blue: Run, Restore, Sync, the chat's send. Never
    a dialog's or form's default button, which is .btn.primary. The fill and
    the label's colour only; each keeps its own shape, and after .icon-button

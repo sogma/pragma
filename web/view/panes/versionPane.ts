@@ -101,7 +101,7 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "What to compare");
     const buttons = SCOPES.map(({ compared: each, label }) => {
-      const button = el("button", "version-scope", label);
+      const button = el("button", "scope-button version-scope", label);
       button.type = "button";
       button.addEventListener("click", () => {
         if (compared === each) return;
