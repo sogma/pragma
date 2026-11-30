@@ -186,17 +186,9 @@
   color: var(--media-hud-fg);
 }
 
-/* Arranging on the shared grid (tile-grid.css): the card's own looks for a
-   move and a resize. A bar marks the side a drop lands; the copy following
-   the pointer is a small card of its own, since a tile has no fill. */
-.row-card-grid > .drop-before {
-  box-shadow: -7px 0 0 -3px var(--color-accent);
-}
-
-.row-card-grid > .drop-after {
-  box-shadow: 7px 0 0 -3px var(--color-accent);
-}
-
+/* Arranging on the shared grid (tile-grid.css): the copy following the
+   pointer is a small card of its own, since a tile has no fill. A tile's
+   edge, grip and drop bar are both card designers' (card-design.css). */
 .row-card-move-ghost {
   display: flex;
   flex-direction: column;
@@ -207,26 +199,8 @@
   box-shadow: var(--shadow-menu);
 }
 
-/* A tile has no edge of its own, so the grip sits on the dashed edge below,
-   drawn 3px out; the inset follows that offset. */
-.row-card-tile-grip {
-  --tile-grip-inset: -5px;
-}
-
 .row-card-heading > .row-card-tile-grip {
   display: none;
-}
-
-/* In Design mode a hovered tile shows its edge: the guides' dashed line 3px
-   out, the grip its corner. Under :where so a focus ring wins, and gone
-   while a tile moves or resizes. */
-:where(.row-card-board.is-arrangeable:not(.moving, .resizing)) > .row-card-grid > :hover {
-  outline: 1px dashed var(--border-input);
-  outline-offset: 3px;
-}
-
-.row-card-grid > .resizing {
-  outline-offset: 3px;
 }
 
 .row-card-tile-badge {

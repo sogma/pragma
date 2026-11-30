@@ -93,8 +93,10 @@
   pointer-events: auto;
 }
 
-/* A tile has no edge of its own, so the grip sits on the dashed edge below,
-   drawn 3px out; the inset follows that offset. */
+/* Both card designers, the full card's and the small card's, arrange their
+   tiles with one look. A tile has no edge of its own, so the grip sits on
+   the dashed edge below, drawn 3px out; the inset follows that offset. */
+.row-card-tile-grip,
 .small-card-tile-grip {
   --tile-grip-inset: -5px;
 }
@@ -104,20 +106,25 @@
 }
 
 /* A hovered tile shows its edge, the guides' dashed line 3px out. Under
-   :where so a focus ring wins, and gone while a tile moves or resizes. */
+   :where so a focus ring wins, and gone while a tile moves or resizes. A
+   bar in the gap marks the side a drop lands. */
+:where(.row-card-board.is-arrangeable:not(.moving, .resizing)) > .row-card-grid > :hover,
 :where(.small-card-board.is-arrangeable:not(.moving, .resizing)) > .small-card-grid > :hover {
   outline: 1px dashed var(--border-input);
   outline-offset: 3px;
 }
 
+.row-card-grid > .resizing,
 .small-card-grid > .resizing {
   outline-offset: 3px;
 }
 
+.row-card-grid > .drop-before,
 .small-card-grid > .drop-before {
   box-shadow: -7px 0 0 -3px var(--color-accent);
 }
 
+.row-card-grid > .drop-after,
 .small-card-grid > .drop-after {
   box-shadow: 7px 0 0 -3px var(--color-accent);
 }
