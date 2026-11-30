@@ -46,13 +46,16 @@
   margin-top: auto;
 }
 
-/* The gutter this leaves on the left is where the typing dots rise beside
+/* Your bubble wears the message box's fill, with a card's edge.
+
+   The gutter this leaves on the left is where the typing dots rise beside
    the latest bubble; a bubble as wide as the column would run into their
    throws. */
 #chat-messages .chat-message.user {
   max-width: calc(100% - 48px);
+  border: 1px solid var(--border-color);
   border-radius: var(--box-radius);
-  background: var(--color-accent-bg);
+  background: var(--bg-primary);
   align-self: flex-end;
 }
 
@@ -75,6 +78,18 @@
   white-space: normal;
 }
 
+/* The copilot's cards, its replies, proposals and notes, sit on the far
+   side of the column's grey from your bubble's: lighter than the column in
+   the dark theme, darker in the light. .card's own fill would match the
+   bubble.
+
+   Code and paths on them take the bubble's fill: the chip's usual grey is
+   a shade off the card's in the dark theme. */
+#chat-messages .card {
+  --code-chip-bg: var(--bg-primary);
+  background: var(--bg-card-hover);
+}
+
 #chat-messages .chat-message.assistant :last-child {
   margin-bottom: 0;
 }
@@ -94,6 +109,13 @@
 #chat-messages .chat-message.assistant h2:first-child,
 #chat-messages .chat-message.assistant h3:first-child {
   margin-top: 0;
+}
+
+/* A reply's quote line is a step toward the text from its fill, where the
+   reading view's border grey would match the card's own edge. A callout
+   keeps its color. */
+#chat-messages .chat-message.assistant blockquote:not(.callout) {
+  border-inline-start-color: var(--text-faint);
 }
 
 /* No card, but a transparent border as wide as a card's, so the dots sit
