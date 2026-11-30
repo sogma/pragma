@@ -7,7 +7,7 @@
 // It deliberately does not own the space: the turn's document and what
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
-import type { ChatResponse, CreateEntryResponse, ProposedFileEdit } from "../../src/protocol/api.ts";
+import type { ChatResponse, ChatUnanswered, CreateEntryResponse, ProposedFileEdit } from "../../src/protocol/api.ts";
 import { type SetupNeed, setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   type ChatMessage,
@@ -60,6 +60,26 @@ function lookedAtRow(paths: string[]): HTMLElement {
   row.className = paths.length > 1 ? "chat-looked-at is-list" : "chat-looked-at";
   row.append(words, images);
   return row;
+}
+
+// Why a turn ended without a reply, and what the writer can try. The history
+// keeps the reason alone in the reply's place, so the next turn knows.
+function unansweredReason(unanswered: ChatUnanswered): { why: string; advice: string } {
+  switch (unanswered.reason) {
+    case "outputLimit": {
+      const limit = `${unanswered.outputTokens.toLocaleString("en-US")}-token limit`;
+      return unanswered.thinking
+        ? {
+            why: `The model used its whole ${limit}, thinking included, before it answered.`,
+            advice: " Try a lower effort or ask for less at once.",
+          }
+        : { why: `The model used its whole ${limit} before it answered.`, advice: " Try asking for less at once." };
+    }
+    case "stepLimit":
+      return { why: `The copilot stopped after ${unanswered.steps} steps without answering.`, advice: "" };
+    case "empty":
+      return { why: "The model ended its turn without a reply.", advice: "" };
+  }
 }
 
 // The transcript's glide to a message that lands: the Find card's curve
@@ -765,7 +785,7 @@ export function wireChat(deps: ChatDeps): Chat {
     try {
       await deps.flushPendingSave();
       const pick = deps.chatPick.request();
-      const { reply, currentDocumentEdit, proposedDocument, proposedEdit, lookedAt } = await postChat(
+      const { reply, unanswered, currentDocumentEdit, proposedDocument, proposedEdit, lookedAt } = await postChat(
         focused,
         historyBeforeThisTurn,
         text,
@@ -773,8 +793,14 @@ export function wireChat(deps: ChatDeps): Chat {
         beside,
       );
       typingIndicator.remove();
-      appendMessage(thread, { role: "assistant", content: reply });
-      thread.history = [...thread.history, { role: "assistant", content: reply }];
+      if (unanswered) {
+        const { why, advice } = unansweredReason(unanswered);
+        append(thread, createInlineError({ message: `${why}${advice}` }));
+        thread.history = [...thread.history, { role: "assistant", content: `(${why})` }];
+      } else {
+        appendMessage(thread, { role: "assistant", content: reply });
+        thread.history = [...thread.history, { role: "assistant", content: reply }];
+      }
       // Each image it looked at went to the model, which the writer is told.
       if (lookedAt) appendNote(thread, lookedAtRow(lookedAt));
       // The mode the turn was sent in, not the chip's now: the model was told

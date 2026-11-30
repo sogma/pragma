@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, tool } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ResolvedMcpServer } from "../../src/config/loadConfig.ts";
@@ -22,47 +22,54 @@ import { giveSpaceLibraries } from "../support/libraries.ts";
 // create is recorded as a proposal rather than written.
 
 // `before` runs as the step is generated: the world changing between the
-// model's tool calls.
-type Step = { text?: string; toolCall?: { name: string; input: object }; before?: () => Promise<void> };
+// model's tool calls. `finish` is why the step's call ended, when the output
+// limit cut it short.
+type Step = {
+  text?: string;
+  toolCall?: { name: string; input: object };
+  finish?: "length";
+  before?: () => Promise<void>;
+};
+type StreamPart =
+  Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"] extends ReadableStream<infer Part> ? Part : never;
 
-// One doGenerate per step, in order; the loop re-prompts after a tool call.
+// One streamed call per step, in order; the loop re-prompts after a tool call.
 function scripted(steps: Step[]): MockLanguageModelV4 {
   let index = 0;
   return new MockLanguageModelV4({
-    doGenerate: async () => {
+    doStream: async () => {
       const step = steps[index++] ?? { text: "" };
       await step.before?.();
-      return {
-        content: step.toolCall
-          ? [
-              {
-                type: "tool-call" as const,
-                toolCallId: `call_${index}`,
-                toolName: step.toolCall.name,
-                input: JSON.stringify(step.toolCall.input),
-              },
-            ]
-          : [{ type: "text" as const, text: step.text ?? "" }],
-        finishReason: { unified: step.toolCall ? ("tool-calls" as const) : ("stop" as const), raw: undefined },
+      const id = `call_${index}`;
+      const parts: StreamPart[] = [{ type: "stream-start", warnings: [] }];
+      if (step.toolCall) {
+        const { name, input } = step.toolCall;
+        parts.push({ type: "tool-call", toolCallId: id, toolName: name, input: JSON.stringify(input) });
+      } else if (step.text) {
+        parts.push({ type: "text-start", id }, { type: "text-delta", id, delta: step.text }, { type: "text-end", id });
+      }
+      parts.push({
+        type: "finish",
+        finishReason: { unified: step.finish ?? (step.toolCall ? "tool-calls" : "stop"), raw: undefined },
         usage: {
           inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
           outputTokens: { total: 1, text: 1, reasoning: undefined },
         },
-        warnings: [],
-      };
+      });
+      return { stream: convertArrayToReadableStream(parts) };
     },
   });
 }
 
 // The text a tool's result handed the model, read from the next call's prompt.
 function toolOutput(model: MockLanguageModelV4, call: number): string {
-  const message = model.doGenerateCalls[call].prompt.at(-1);
+  const message = model.doStreamCalls[call].prompt.at(-1);
   const part = message?.role === "tool" ? message.content[0] : undefined;
   return part?.type === "tool-result" && part.output.type === "text" ? part.output.value : "";
 }
 
 function offeredTools(model: MockLanguageModelV4, call = 0): string[] {
-  return (model.doGenerateCalls[call].tools ?? []).map((tool) => tool.name);
+  return (model.doStreamCalls[call].tools ?? []).map((tool) => tool.name);
 }
 
 // A 1×1 PNG, so a look reads real image bytes.
@@ -125,7 +132,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "folder", dirPath: board }, [], "hi");
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).toContain(
       "its entries, in order, are:\n1. `scene.fountain`: A door opens.\n2. `act-two`\n3. `act-one`: The first act.",
     );
@@ -150,7 +157,7 @@ describe("runChatOn", () => {
     const beside: EditorContext = { view: "document", filePath: path.join(spaceRoot, "story", "act.fountain") };
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "where?", { beside });
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).toContain("The currently open document is `note.md`. Its link is [[note]].");
     expect(system).toContain("shows the document `story/act.fountain`. Its link is [[/story/act.fountain|act]].");
     expect(system).toContain("copy it exactly as a tool result gives it after `link`");
@@ -183,19 +190,97 @@ describe("runChatOn", () => {
       contextSources,
     });
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain(
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
       "## Project context (project/README.md)\n\nThe project.\n\n## Probe (project)\n\nStarted in project.",
     );
   });
 
   it("asks for the turn's effort level, with room for its thinking, and for none without one", async () => {
     const reasoned = scripted([{ text: "ok" }]);
-    await runChatOn(reasoned, spaceRoot, { view: "none" }, [], "hi", { effort: "high" });
-    expect(reasoned.doGenerateCalls[0]).toMatchObject({ reasoning: "high", maxOutputTokens: 16384 });
+    await runChatOn(reasoned, spaceRoot, { view: "none" }, [], "hi", { effort: "high", reasons: true });
+    expect(reasoned.doStreamCalls[0]).toMatchObject({ reasoning: "high", maxOutputTokens: 64000 });
 
     const plain = scripted([{ text: "ok" }]);
     await runChatOn(plain, spaceRoot, { view: "none" }, [], "hi");
-    expect(plain.doGenerateCalls[0].reasoning).toBeUndefined();
+    expect(plain.doStreamCalls[0].reasoning).toBeUndefined();
+    expect(plain.doStreamCalls[0].maxOutputTokens).toBe(16384);
+  });
+
+  describe("a turn that ends without a reply", () => {
+    // Nineteen steps that each call a tool, leaving the turn one last step.
+    const looping = (): Step[] =>
+      Array.from({ length: 19 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+
+    it("says a call spent its whole output limit, and how large it was", async () => {
+      const reasoned = await runChatOn(scripted([{ finish: "length" }]), spaceRoot, { view: "none" }, [], "hi", {
+        reasons: true,
+      });
+      expect(reasoned.reply).toBe("");
+      expect(reasoned.unanswered).toEqual({ reason: "outputLimit", outputTokens: 64000, thinking: true });
+
+      const plain = await runChatOn(scripted([{ finish: "length" }]), spaceRoot, { view: "none" }, [], "hi");
+      expect(plain.unanswered).toEqual({ reason: "outputLimit", outputTokens: 16384, thinking: false });
+    });
+
+    it("still hands back what the turn changed before the limit cut it short", async () => {
+      const model = scripted([
+        {
+          toolCall: {
+            name: "propose_create_document",
+            input: { parentPath: "", name: "card.md", type: "file", content: "# Card\n" },
+          },
+        },
+        { finish: "length" },
+      ]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make a card", { mode: "editing" });
+      expect(result.proposedDocument).toMatchObject({ name: "card.md", content: "# Card\n" });
+      expect(result.unanswered?.reason).toBe("outputLimit");
+    });
+
+    it("turns the tools off for the last step, so the turn ends in an answer", async () => {
+      const model = scripted([...looping(), { text: "Listed the folder; the cards are still to make." }]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make cards");
+
+      expect(model.doStreamCalls).toHaveLength(20);
+      expect(model.doStreamCalls[18].toolChoice).not.toEqual({ type: "none" });
+      expect(String(model.doStreamCalls[18].prompt[0].content)).not.toContain("last step");
+      expect(model.doStreamCalls[19].toolChoice).toEqual({ type: "none" });
+      expect(String(model.doStreamCalls[19].prompt[0].content)).toContain("This is the turn's last step");
+      expect(result.reply).toBe("Listed the folder; the cards are still to make.");
+      expect(result.unanswered).toBeUndefined();
+    });
+
+    it("says the turn stopped at its step limit when even the last step wrote nothing", async () => {
+      const result = await runChatOn(scripted(looping()), spaceRoot, { view: "none" }, [], "make cards");
+      expect(result.unanswered).toEqual({ reason: "stepLimit", steps: 20 });
+    });
+
+    it("says the model wrote nothing, counting blank text as nothing", async () => {
+      const result = await runChatOn(scripted([{ text: " \n" }]), spaceRoot, { view: "none" }, [], "hi");
+      expect(result.reply).toBe("");
+      expect(result.unanswered).toEqual({ reason: "empty" });
+    });
+  });
+
+  it("runs a call that fails partway again, and fails the turn once the retries fail too", async () => {
+    const failing = (): { stream: ReadableStream<StreamPart> } => ({
+      stream: convertArrayToReadableStream<StreamPart>([
+        { type: "stream-start", warnings: [] },
+        { type: "error", error: new Error("overloaded") },
+      ]),
+    });
+    const answered = scripted([{ text: "ok" }]);
+    let calls = 0;
+    const recovering = new MockLanguageModelV4({
+      doStream: async (options) => (calls++ === 0 ? failing() : answered.doStream(options)),
+    });
+    const result = await runChatOn(recovering, spaceRoot, { view: "none" }, [], "hi");
+    expect(result.reply).toBe("ok");
+    expect(calls).toBe(2);
+
+    const down = new MockLanguageModelV4({ doStream: async () => failing() });
+    await expect(runChatOn(down, spaceRoot, { view: "none" }, [], "hi")).rejects.toThrow("overloaded");
+    expect(down.doStreamCalls).toHaveLength(3);
   });
 
   it("names an open Flow without offering it as the current document", async () => {
@@ -208,7 +293,7 @@ describe("runChatOn", () => {
     expect(offeredTools(model)).not.toContain("read_current_document");
     expect(offeredTools(model)).not.toContain("edit_current_document");
     expect(offeredTools(model)).toContain("read_space_file");
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("the Flow `pipeline.flow.html`");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("the Flow `pipeline.flow.html`");
   });
 
   it("tells the model an open Table marked private is not for it, and its read refuses it", async () => {
@@ -226,8 +311,8 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "table", filePath: tablePath }, [], "what's in this?");
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("marked `visibility: private`");
-    expect(JSON.stringify(model.doGenerateCalls[1].prompt)).not.toContain("quince");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("marked `visibility: private`");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain("quince");
   });
 
   // The pane would save its in-memory copy over an accepted rewrite.
@@ -242,7 +327,7 @@ describe("runChatOn", () => {
     const result = await runChatOn(model, spaceRoot, { view: "table", filePath: tablePath }, [], "add a row");
 
     expect(result.proposedEdit).toBeUndefined();
-    expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain("can't be changed from chat");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
   });
 
   it("names the document the other group shows for the model to read, quoting none of it", async () => {
@@ -254,7 +339,7 @@ describe("runChatOn", () => {
       beside: { view: "document", filePath: besidePath },
     });
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).toContain("The currently open document is `note.md`.");
     expect(system).toContain("other editor group shows the document `other.md`");
     expect(system).toContain("Read it with read_space_file");
@@ -271,8 +356,8 @@ describe("runChatOn", () => {
       beside: { view: "document", filePath: path.join(spaceRoot, "secret.md") },
     });
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("marked `visibility: private`");
-    expect(JSON.stringify(model.doGenerateCalls[1].prompt)).not.toContain("hidden");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("marked `visibility: private`");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain("hidden");
   });
 
   // The other group's pane would save its copy over an accepted rewrite, as
@@ -288,7 +373,7 @@ describe("runChatOn", () => {
       beside: { view: "table", filePath: tablePath },
     });
     expect(onTable.proposedEdit).toBeUndefined();
-    expect(String(toTable.doGenerateCalls[0].prompt[0].content)).toContain("can't be changed from chat while");
+    expect(String(toTable.doStreamCalls[0].prompt[0].content)).toContain("can't be changed from chat while");
 
     const besidePath = path.join(spaceRoot, "other.md");
     await writeFile(besidePath, "old\n", "utf8");
@@ -312,9 +397,9 @@ describe("runChatOn", () => {
     await runChatOn(model, spaceRoot, { view: "none" }, [], "build me a flow");
 
     expect(offeredTools(model)).toContain("read_pragma_spec");
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("each node type it uses");
-    expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain("### `templateVariables`");
-    expect(JSON.stringify(model.doGenerateCalls[2].prompt)).toContain("in Pragma's spec. Sections: ");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("each node type it uses");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("### `templateVariables`");
+    expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain("in Pragma's spec. Sections: ");
   });
 
   // The model hears what's wrong and can fix it within the turn; the writer
@@ -345,8 +430,8 @@ describe("runChatOn", () => {
 
     const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make me a flow");
 
-    expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain("Nothing was proposed");
-    expect(JSON.stringify(model.doGenerateCalls[2].prompt)).toContain("Pragma filled in");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("Nothing was proposed");
+    expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain("Pragma filled in");
     const shown = parseFlowFile(result.proposedDocument?.content ?? "");
     expect(shown?.graph.nodes.find((node) => node.id === "v")?.config.varSlots).toEqual([2]);
   });
@@ -365,7 +450,7 @@ describe("runChatOn", () => {
     const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "fix it");
 
     expect(result.proposedEdit).toBeUndefined();
-    expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain("isn't a Flow Pragma can read");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("isn't a Flow Pragma can read");
   });
 
   // `.git/config` can hold a remote's credentials, and a refusal naming the
@@ -382,7 +467,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "none" }, [], "what's in the git config?");
 
-    const seen = JSON.stringify(model.doGenerateCalls[3].prompt);
+    const seen = JSON.stringify(model.doStreamCalls[3].prompt);
     expect(seen).not.toContain("plum-token");
     expect(seen).toContain("There's no file at .git/config in the space.");
     expect(seen).toContain("There's no file at ./notes/../.git/config in the space.");
@@ -402,7 +487,7 @@ describe("runChatOn", () => {
       const focused = scripted([{ text: "ok" }]);
       await runChatOn(focused, spaceRoot, frame, [], "hi");
       expect(offeredTools(focused)).toContain("look_at_image");
-      expect(String(focused.doGenerateCalls[0].prompt[0].content)).toContain(
+      expect(String(focused.doStreamCalls[0].prompt[0].content)).toContain(
         "the image `frame.png` open in a read-only preview",
       );
 
@@ -411,7 +496,7 @@ describe("runChatOn", () => {
         beside: frame,
       });
       expect(offeredTools(beside)).toContain("look_at_image");
-      expect(String(beside.doGenerateCalls[0].prompt[0].content)).toContain(
+      expect(String(beside.doStreamCalls[0].prompt[0].content)).toContain(
         "other editor group shows the image `frame.png`. Its link is [[frame.png]]. You know its name and folder, " +
           "not what it depicts: " +
           "call look_at_image only when",
@@ -430,7 +515,7 @@ describe("runChatOn", () => {
       await runChatOn(model, spaceRoot, { view: "image", filePath: logoPath, path: "logo.svg" }, [], "hi");
 
       expect(offeredTools(model)).not.toContain("look_at_image");
-      const system = String(model.doGenerateCalls[0].prompt[0].content);
+      const system = String(model.doStreamCalls[0].prompt[0].content);
       expect(system).toContain("It's a vector image: read_space_file reads its source.");
       expect(system).toContain("never a raster image, video, or PDF");
     });
@@ -445,7 +530,7 @@ describe("runChatOn", () => {
         imagesInToolResults: true,
       });
 
-      expect(model.doGenerateCalls[1].prompt.at(-1)).toMatchObject({
+      expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
         role: "tool",
         content: [
           {
@@ -473,7 +558,7 @@ describe("runChatOn", () => {
 
       const result = await runChatOn(model, spaceRoot, frame, [], "what is it?");
 
-      const afterLook = model.doGenerateCalls[1].prompt;
+      const afterLook = model.doStreamCalls[1].prompt;
       expect(afterLook.at(-2)).toMatchObject({
         role: "tool",
         content: [{ output: { type: "text", value: "The image `frame.png` follows, in the next message." } }],
@@ -485,7 +570,7 @@ describe("runChatOn", () => {
           { type: "file", mediaType: "image/png" },
         ],
       });
-      const imageMessages = model.doGenerateCalls[2].prompt.filter(
+      const imageMessages = model.doStreamCalls[2].prompt.filter(
         (message) => message.role === "user" && JSON.stringify(message).includes("you asked to look at"),
       );
       expect(imageMessages).toHaveLength(1);
@@ -501,7 +586,7 @@ describe("runChatOn", () => {
 
       const result = await runChatOn(model, spaceRoot, frame, [], "and other.png?");
 
-      expect(JSON.stringify(model.doGenerateCalls[1].prompt.at(-1))).toContain(
+      expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain(
         "`other.png` isn't an image the writer has on screen.",
       );
       expect(result.lookedAt).toBeUndefined();
@@ -519,7 +604,7 @@ describe("runChatOn", () => {
 
       const result = await runChatOn(model, spaceRoot, hidden, [], "what is it?", { imagesInToolResults: true });
 
-      expect(JSON.stringify(model.doGenerateCalls[1].prompt.at(-1))).toContain("ENOENT: no such file or directory");
+      expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain("ENOENT: no such file or directory");
       expect(result.lookedAt).toBeUndefined();
     });
 
@@ -573,11 +658,11 @@ describe("runChatOn", () => {
 
         const result = await runChatOn(model, spaceRoot, still, [], "what is it?", { imagesInToolResults: true });
 
-        const system = String(model.doGenerateCalls[0].prompt[0].content);
+        const system = String(model.doStreamCalls[0].prompt[0].content);
         expect(system).toContain("the image `lib:footage/shots/still.png` open in a read-only preview");
         expect(system).toContain("It's in a library, which your other tools can't reach.");
         expect(system).not.toContain("Shot notes");
-        expect(model.doGenerateCalls[1].prompt.at(-1)).toMatchObject({
+        expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
           role: "tool",
           content: [
             {
@@ -609,7 +694,7 @@ describe("runChatOn", () => {
 
         const result = await runChatOn(model, spaceRoot, hidden, [], "what is it?", { imagesInToolResults: true });
 
-        expect(JSON.stringify(model.doGenerateCalls[1].prompt.at(-1))).toContain("ENOENT: no such file or directory");
+        expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain("ENOENT: no such file or directory");
         expect(result.lookedAt).toBeUndefined();
       });
 
@@ -629,7 +714,7 @@ describe("runChatOn", () => {
           imagesInToolResults: true,
         });
 
-        const system = String(model.doGenerateCalls[0].prompt[0].content);
+        const system = String(model.doStreamCalls[0].prompt[0].content);
         expect(system).toContain("The writer is previewing the image `lib:footage/shots/still.png`.");
         expect(system).toContain("It's in a library, which your other tools can't reach.");
         expect(result.lookedAt).toEqual(["lib:footage/shots/still.png"]);
@@ -647,7 +732,7 @@ describe("runChatOn", () => {
     const turnWith = async (selected: SelectedFile, context: EditorContext = { view: "none" }) => {
       const model = scripted([{ text: "ok" }]);
       await runChatOn(model, spaceRoot, context, [], "hi", { selected });
-      return { system: String(model.doGenerateCalls[0].prompt[0].content), tools: offeredTools(model) };
+      return { system: String(model.doStreamCalls[0].prompt[0].content), tools: offeredTools(model) };
     };
 
     it("names a selected image, previewed or not, and lets look_at_image see it", async () => {
@@ -671,10 +756,10 @@ describe("runChatOn", () => {
         selected: at("stills/a.png", true),
         imagesInToolResults: true,
       });
-      expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain(
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
         "The writer is previewing the image `stills/a.png`.",
       );
-      expect(model.doGenerateCalls[1].prompt.at(-1)).toMatchObject({
+      expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
         role: "tool",
         content: [{ output: { type: "content", value: [{ text: "The image `stills/a.png`:" }, { type: "file" }] } }],
       });
@@ -716,7 +801,7 @@ describe("runChatOn", () => {
 
     expect(result.reply).toBe("ok");
     expect(offeredTools(model)).not.toContain("read_current_document");
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("no file open in the editor");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("no file open in the editor");
   });
 
   it("withholds the document tools when the open document is private", async () => {
@@ -743,7 +828,7 @@ describe("runChatOn", () => {
       revision: revisionOf("# Draft\n"),
     });
     expect(await readFile(notePath, "utf8")).toBe("# Draft\n");
-    expect(model.doGenerateCalls).toHaveLength(3);
+    expect(model.doStreamCalls).toHaveLength(3);
   });
 
   it("bases the proposal on the model's last full read, not on the file as it is by then", async () => {
@@ -793,7 +878,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "tighten this");
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).toContain("The writer has `note.md:3:1-4:7` selected:\n\n```\nfirst\nsecond\n```");
     expect(system).not.toContain("third");
     expect(system).not.toContain("It's part of line");
@@ -806,7 +891,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "the right words?");
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain(
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
       "The writer has `note.md:3:7-3:22` selected:\n\n```\ninstall methods\n```\n\n" +
         "It's part of line 3:\n\n```\nthese install methods still work\n```\n\n" +
         "This may or may not be what they're asking about.",
@@ -820,7 +905,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "define this");
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).toContain("`note.md:2:2002-2:2006` selected:\n\n```\nword\n```");
     expect(system).not.toContain("It's part of line");
   });
@@ -832,7 +917,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "hi");
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("```\nline\nsecond\n```");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("```\nline\nsecond\n```");
   });
 
   it("names a long selection's range instead of quoting it", async () => {
@@ -842,7 +927,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "summarize this");
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).toContain("`note.md:2:1-2:3001` selected, too much to quote here");
     expect(system).toContain("read_current_document with startLine 2 and endLine 2");
     expect(system).not.toContain("a".repeat(3000));
@@ -863,7 +948,7 @@ describe("runChatOn", () => {
       "what is this",
     );
 
-    const system = String(model.doGenerateCalls[0].prompt[0].content);
+    const system = String(model.doStreamCalls[0].prompt[0].content);
     expect(system).not.toContain("hidden");
     expect(system).not.toContain("selected");
   });
@@ -874,7 +959,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "hi");
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).not.toContain("selected");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("selected");
   });
 
   it("drops a selection whose columns run past its line", async () => {
@@ -883,7 +968,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "hi");
 
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).not.toContain("selected");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("selected");
   });
 
   // The Flow's file as its pane last saved it, and the prompt one turn
@@ -893,7 +978,7 @@ describe("runChatOn", () => {
     await writeFile(flowPath, serializeFlowFile({ version: "1.0", graph, metadata }), "utf8");
     const model = scripted([{ text: "ok" }]);
     await runChatOn(model, spaceRoot, { view: "flow", filePath: flowPath, node }, [], "what does this do?");
-    return String(model.doGenerateCalls[0].prompt[0].content);
+    return String(model.doStreamCalls[0].prompt[0].content);
   }
 
   it("quotes the node selected on a Flow's canvas without its layout, with its wires and spec section", async () => {
@@ -1001,7 +1086,7 @@ describe("runChatOn", () => {
 
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "read lines 3-4");
 
-    const toolResult = model.doGenerateCalls[1].prompt.at(-1);
+    const toolResult = model.doStreamCalls[1].prompt.at(-1);
     expect(JSON.stringify(toolResult)).toContain("first\\nsecond");
     expect(JSON.stringify(toolResult)).not.toContain("third");
   });
@@ -1018,7 +1103,7 @@ describe("runChatOn", () => {
       ],
       "now",
     );
-    const roles = model.doGenerateCalls[0].prompt.map((message) => message.role);
+    const roles = model.doStreamCalls[0].prompt.map((message) => message.role);
     expect(roles).toEqual(["system", "user", "assistant", "user"]);
   });
 
@@ -1043,12 +1128,12 @@ describe("runChatOn", () => {
 
     expect(result.reply).toBe("Found it.");
     expect(offeredTools(model)).toContain("mcp_linear_search");
-    const system = model.doGenerateCalls[0].prompt[0];
+    const system = model.doStreamCalls[0].prompt[0];
     expect(system.role).toBe("system");
     expect(String(system.content)).toContain("External tools");
     expect(String(system.content)).toContain("`mcp_linear_search`: Search issues");
     // The tool result reached the second step.
-    const secondPrompt = JSON.stringify(model.doGenerateCalls[1].prompt);
+    const secondPrompt = JSON.stringify(model.doStreamCalls[1].prompt);
     expect(secondPrompt).toContain("issue for aria");
     expect(close).toHaveBeenCalledTimes(1);
   });
@@ -1066,14 +1151,14 @@ describe("runChatOn", () => {
 
     expect(result.reply).toBe("ok");
     expect(offeredTools(model).some((name) => name.startsWith("mcp_"))).toBe(false);
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("`down` couldn't be reached");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("`down` couldn't be reached");
   });
 
   it("closes MCP connections when the provider call throws", async () => {
     const close = vi.fn(async () => {});
     const connect: McpConnector = async () => ({ tools: {}, close });
     const model = new MockLanguageModelV4({
-      doGenerate: async () => {
+      doStream: async () => {
         throw new Error("boom");
       },
     });
@@ -1095,7 +1180,7 @@ describe("runChatOn", () => {
     for (const name of ["edit_current_document", "propose_create_document", "propose_edit_file"]) {
       expect(offered).not.toContain(name);
     }
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("Viewing mode");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("Viewing mode");
   });
 
   it("in Viewing keeps only the MCP tools that claim to change nothing", async () => {
@@ -1123,7 +1208,7 @@ describe("runChatOn", () => {
       external: { servers: [web], connect },
     });
     expect(offeredTools(viewing).filter((name) => name.startsWith("mcp_"))).toEqual(["mcp_web_search"]);
-    expect(String(viewing.doGenerateCalls[0].prompt[0].content)).not.toContain("mcp_web_post");
+    expect(String(viewing.doStreamCalls[0].prompt[0].content)).not.toContain("mcp_web_post");
 
     const suggesting = scripted([{ text: "ok" }]);
     await runChatOn(suggesting, spaceRoot, { view: "none" }, [], "hi", { external: { servers: [web], connect } });
@@ -1147,8 +1232,8 @@ describe("runChatOn", () => {
 
     expect(result.currentDocumentEdit?.newContent).toBe("# Draft\n\nMore.\n");
     expect(await readFile(notePath, "utf8")).toBe("# Draft\n");
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain("Editing mode");
-    expect(JSON.stringify(model.doGenerateCalls[2].prompt.at(-1))).toContain("Changes applied to the document");
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("Editing mode");
+    expect(JSON.stringify(model.doStreamCalls[2].prompt.at(-1))).toContain("Changes applied to the document");
   });
 
   it("records the revision of the file a proposed edit was read from", async () => {
@@ -1171,7 +1256,7 @@ describe("runChatOn", () => {
   // runChat names the provider, which this loop is never told.
   it("lets a provider's 401 through unchanged", async () => {
     const model = new MockLanguageModelV4({
-      doGenerate: async () => {
+      doStream: async () => {
         throw new APICallError({ message: "bad key", url: "https://x", requestBodyValues: {}, statusCode: 401 });
       },
     });

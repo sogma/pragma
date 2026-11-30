@@ -262,6 +262,65 @@ describe("a turn in Editing", () => {
   });
 });
 
+describe("a turn that ends without a reply", () => {
+  const lastError = () =>
+    [...document.querySelectorAll("#chat-messages .inline-error")].at(-1)?.querySelector(".inline-error-message")
+      ?.textContent;
+
+  it("says why in place of an empty reply, and leaves the reason for the next turn", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "",
+      unanswered: { reason: "outputLimit", outputTokens: 64000, thinking: true },
+    });
+    await sendTurn();
+
+    expect(document.querySelector("#chat-messages .chat-message.assistant")).toBeNull();
+    expect(lastError()).toBe(
+      "The model used its whole 64,000-token limit, thinking included, before it answered. " +
+        "Try a lower effort or ask for less at once.",
+    );
+
+    await sendTurn();
+    expect(vi.mocked(postChat).mock.calls[1]?.[1]).toEqual([
+      { role: "user", content: "go" },
+      {
+        role: "assistant",
+        content: "(The model used its whole 64,000-token limit, thinking included, before it answered.)",
+      },
+    ]);
+  });
+
+  it("words each other reason its own way", async () => {
+    const reasons: [NonNullable<ChatResponse["unanswered"]>, string][] = [
+      [
+        { reason: "outputLimit", outputTokens: 16384, thinking: false },
+        "The model used its whole 16,384-token limit before it answered. Try asking for less at once.",
+      ],
+      [{ reason: "stepLimit", steps: 20 }, "The copilot stopped after 20 steps without answering."],
+      [{ reason: "empty" }, "The model ended its turn without a reply."],
+    ];
+    for (const [unanswered, message] of reasons) {
+      vi.mocked(postChat).mockResolvedValueOnce({ reply: "", unanswered });
+      await sendTurn();
+      expect(lastError()).toBe(message);
+    }
+  });
+
+  it("still applies what the turn changed in Editing", async () => {
+    setup("editing");
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "",
+      unanswered: { reason: "outputLimit", outputTokens: 64000, thinking: true },
+      proposedDocument: { parentPath: "notes", name: "card.md", type: "file", content: "# Card\n" },
+    });
+    vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "notes/card.md", type: "file" });
+
+    await sendTurn();
+    expect(postCreateEntry).toHaveBeenCalledWith("notes", "card.md", "file", "# Card\n");
+    expect(cardLabel()).toBe("Created notes/card.md.");
+  });
+});
+
 describe("a turn in Suggesting", () => {
   it("writes nothing until the writer applies it", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({

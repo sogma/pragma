@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
@@ -9,10 +9,10 @@ import { giveSpaceLibraries } from "../../support/libraries.ts";
 
 // Every model resolves to the one a test sets, so a turn runs with no
 // provider configured.
-const resolvedTo = vi.hoisted(() => ({ model: undefined as unknown }));
+const resolvedTo = vi.hoisted(() => ({ model: undefined as unknown, effortLevels: [] as string[] }));
 vi.mock("../../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  resolveModel: () => ({ languageModel: resolvedTo.model, effortLevels: [], wireModel: "mock" }),
+  resolveModel: () => ({ languageModel: resolvedTo.model, effortLevels: resolvedTo.effortLevels, wireModel: "mock" }),
   // Opening reads a key; the stand-in model needs none.
   openModel: async (model: unknown) => model,
 }));
@@ -23,23 +23,50 @@ let configDir: string;
 beforeEach(() => {
   spaceRoot = tempDir("pragma-assistant-");
   configDir = isolateConfig();
+  resolvedTo.effortLevels = [];
 });
 
 function answering(text: string): MockLanguageModelV4 {
   return new MockLanguageModelV4({
-    doGenerate: async () => ({
-      content: [{ type: "text" as const, text }],
-      finishReason: { unified: "stop" as const, raw: undefined },
-      usage: {
-        inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-        outputTokens: { total: 1, text: 1, reasoning: undefined },
-      },
-      warnings: [],
+    doStream: async () => ({
+      stream: convertArrayToReadableStream([
+        { type: "stream-start" as const, warnings: [] },
+        { type: "text-start" as const, id: "text" },
+        { type: "text-delta" as const, id: "text", delta: text },
+        { type: "text-end" as const, id: "text" },
+        {
+          type: "finish" as const,
+          finishReason: { unified: "stop" as const, raw: undefined },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 1, text: 1, reasoning: undefined },
+          },
+        },
+      ]),
     }),
   });
 }
 
 describe("the chat route", () => {
+  it("gives a model that takes an effort level room to think, and any other the smaller cap", async () => {
+    const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+    const send = async (effortLevels: string[]): Promise<number | undefined> => {
+      const model = answering("ok");
+      resolvedTo.model = model;
+      resolvedTo.effortLevels = effortLevels;
+      const res = await app.request("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
+      });
+      expect(res.status).toBe(200);
+      return model.doStreamCalls[0].maxOutputTokens;
+    };
+
+    expect(await send(["low", "high"])).toBe(64000);
+    expect(await send([])).toBe(16384);
+  });
+
   it("hands each turn the context sources of the modules Pragma ships", async () => {
     mkdirSync(path.join(spaceRoot, "knowledge"));
     writeFileSync(path.join(spaceRoot, "knowledge", "index.md"), '---\nokf_version: "0.2"\n---\n# Knowledge\n');
@@ -55,7 +82,7 @@ describe("the chat route", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(String(model.doGenerateCalls[0].prompt[0].content)).toContain(
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
       "## Open Knowledge Format bundle (knowledge/index.md)",
     );
   });
@@ -77,7 +104,7 @@ describe("the chat route", () => {
         body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
-      return String(model.doGenerateCalls[0].prompt[0].content);
+      return String(model.doStreamCalls[0].prompt[0].content);
     };
 
     expect(await promptFor("flowPath=p.flow.html&node=prompt-1")).toContain(
@@ -106,7 +133,7 @@ describe("the chat route", () => {
         body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
       });
       expect(res.status, query).toBe(200);
-      return String(model.doGenerateCalls[0].prompt[0].content);
+      return String(model.doStreamCalls[0].prompt[0].content);
     };
 
     expect(await promptFor("folderPath=stills&selectedFile=stills%2Fa.png")).toContain(
@@ -139,7 +166,7 @@ describe("the chat route", () => {
         body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
-      return String(model.doGenerateCalls[0].prompt[0].content);
+      return String(model.doStreamCalls[0].prompt[0].content);
     };
 
     expect(await promptFor("imagePath", "lib:footage/still.png")).toContain(

@@ -162,23 +162,65 @@ function statusFor(code: unknown): number {
   return 400;
 }
 
-/** The streamed answer as the one JSON response the SDK asked for. The plan
- * route only streams, and a request succeeded only once `response.completed`
- * arrived: a limit can still end it after text has begun. */
-async function collected(response: Response): Promise<Response> {
+/** The answer's event stream, or none when it came as JSON. */
+function eventsOf(response: Response): ReadableStream<Uint8Array> | undefined {
   if (!response.body) throw new ChatGptPlanError("stream_interrupted", "ChatGPT sent no answer. Try again.");
-  if (response.headers.get("content-type")?.includes("application/json")) return response;
-  for await (const event of events(response.body)) {
-    if (event.type === "response.completed" || event.type === "response.incomplete") return json(event.response);
+  return response.headers.get("content-type")?.includes("application/json") ? undefined : response.body;
+}
+
+/** How a streamed answer ended: its response, or the detail of a failure
+ * for the SDK to report. The plan route only streams, and a request
+ * succeeded only once `response.completed` arrived: a limit can still end it
+ * after text has begun. A plan code is thrown as the person's to act on. */
+async function outcomeOf(
+  stream: ReadableStream<Uint8Array>,
+): Promise<{ response: unknown } | { failed: Record<string, unknown> }> {
+  for await (const event of events(stream)) {
+    if (event.type === "response.completed" || event.type === "response.incomplete") {
+      return { response: event.response };
+    }
     if (event.type === "response.failed" || event.type === "error") {
       const error = event.type === "error" ? event : isObject(event.response) ? event.response.error : undefined;
       const known = planErrorFor(error);
       if (known) throw known;
-      const detail = isObject(error) ? error : {};
-      return json({ error: { message: "ChatGPT couldn't finish the answer.", ...detail } }, statusFor(detail.code));
+      return { failed: isObject(error) ? error : {} };
     }
   }
   throw new ChatGptPlanError("stream_interrupted", "ChatGPT's answer ended before it finished. Try again.");
+}
+
+/** The streamed answer as the one JSON response the SDK asked for. */
+async function collected(response: Response): Promise<Response> {
+  const stream = eventsOf(response);
+  if (!stream) return response;
+  const outcome = await outcomeOf(stream);
+  if ("response" in outcome) return json(outcome.response);
+  const detail = outcome.failed;
+  return json({ error: { message: "ChatGPT couldn't finish the answer.", ...detail } }, statusFor(detail.code));
+}
+
+/** The streamed answer for a caller that asked for a stream, handed on once
+ * it has ended as a collected one is checked. An error the stream raised
+ * would reach the caller wrapped by the SDK, the person's message lost. */
+async function replayed(response: Response): Promise<Response> {
+  const stream = eventsOf(response);
+  if (!stream) return response;
+  const chunks: Uint8Array[] = [];
+  const kept = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      chunks.push(chunk);
+      controller.enqueue(chunk);
+    },
+  });
+  await outcomeOf(stream.pipeThrough(kept));
+  const replay = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  const { status, statusText, headers } = response;
+  return new Response(replay, { status, statusText, headers });
 }
 
 function bearer(headers: RequestInit["headers"], token: string): Headers {
@@ -211,7 +253,7 @@ export function chatGptPlanFetch(providerId: string, options: AccessTokenOptions
       response = await send(await chatGptAccessToken(providerId, { ...options, refresh: true }));
     }
     if (!response.ok) return refused(response);
-    return requested.stream === true ? response : collected(response);
+    return requested.stream === true ? replayed(response) : collected(response);
   };
 }
 

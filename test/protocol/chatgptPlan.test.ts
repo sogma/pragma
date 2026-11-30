@@ -1,4 +1,4 @@
-import { generateText, isStepCount, tool } from "ai";
+import { generateText, isStepCount, streamText, tool } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { credentialStore } from "../../src/config/credentials.ts";
@@ -150,6 +150,68 @@ describe("a ChatGPT plan request", () => {
     await expect(
       generateText({ model: languageModelFor(provider, "gpt-6.1-sol", undefined), prompt: "Hi" }),
     ).rejects.toThrow(/ended before it finished/);
+  });
+
+  describe("streamed", () => {
+    const call = () =>
+      streamText({
+        model: languageModelFor(provider, "gpt-6.1-sol", undefined),
+        prompt: "Hi",
+        streamRetries: 2,
+        onError: () => {},
+      });
+
+    // Drained as the copilot drains a turn: the first error past the retries.
+    async function failureOf(): Promise<unknown> {
+      try {
+        for await (const part of call().fullStream) if (part.type === "error") return part.error;
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    }
+
+    it("hands on a completed answer whole", async () => {
+      const [created, done] = completed([textMessage("Hello")]);
+      standIn.responsesAnswer = () =>
+        sse([
+          created,
+          {
+            type: "response.output_item.added",
+            output_index: 0,
+            item: { type: "message", id: "msg_1", status: "in_progress", role: "assistant", content: [] },
+          },
+          { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "Hello" },
+          { type: "response.output_item.done", output_index: 0, item: textMessage("Hello") },
+          done,
+        ]);
+
+      const answer = call();
+      expect(await answer.text).toBe("Hello");
+      expect(await answer.finishReason).toBe("stop");
+    });
+
+    it("stops at a usage limit as a collected answer does, and isn't retried", async () => {
+      standIn.responsesAnswer = () =>
+        sse([
+          { type: "response.output_text.delta", delta: "Hel" },
+          {
+            type: "response.failed",
+            response: { status: "failed", error: { code: "subscription_sharing_usage_limit_exceeded", message: "x" } },
+          },
+        ]);
+
+      const failure = await failureOf();
+      expect(failure).toBeInstanceOf(ChatGptPlanError);
+      expect((failure as Error).message).toMatch(/chatgpt\.com\/settings\/usage/);
+      expect(standIn.responsesRequests).toHaveLength(1);
+    });
+
+    it("treats an answer that ends before it completes as a failure", async () => {
+      standIn.responsesAnswer = () => sse(completed([textMessage("Hello")]).slice(0, 1));
+
+      expect(await failureOf()).toMatchObject({ message: expect.stringMatching(/ended before it finished/) });
+    });
   });
 
   it("renews a refused token once and sends the request again", async () => {

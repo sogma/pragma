@@ -1,10 +1,17 @@
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { APICallError, generateText, isStepCount, type ModelMessage, type ToolSet, tool } from "ai";
+import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
 import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers } from "../config/loadConfig.ts";
-import type { ChatMessage, ChatMode, ChatResponse, EffortLevel, SelectedRange } from "../protocol/api.ts";
+import type {
+  ChatMessage,
+  ChatMode,
+  ChatResponse,
+  ChatUnanswered,
+  EffortLevel,
+  SelectedRange,
+} from "../protocol/api.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import {
@@ -125,9 +132,17 @@ function refusedRequest(error: unknown): error is APICallError {
 // The ceiling on model ↔ tool round-trips in one turn. A turn rarely
 // exceeds a handful of steps (read, search, read, edit); the ceiling exists
 // so a model that loops on a tool can't spend the writer's budget
-// indefinitely. Hitting it ends the turn with whatever text the last step
-// produced, not an error.
+// indefinitely. The last step can call no tool, so a turn that reaches it
+// still ends in an answer rather than on a tool call.
 const MAX_CHAT_STEPS = 20;
+
+// The most one model call in a turn may write. Thinking spends it before the
+// reply does, so a model that reasons gets room for a high effort level and
+// an answer after it. Each such model takes the larger cap or is held to its
+// own by its provider; an API may refuse a cap above a model's maximum, so
+// any other model keeps the smaller one.
+const OUTPUT_TOKENS = 16_384;
+const REASONING_OUTPUT_TOKENS = 64_000;
 
 // What one list, search or file's links may hold, in characters, and how
 // many lines a search shows, each held to a line. A read is never cut: the
@@ -581,6 +596,7 @@ export async function runChat(
     ...turn,
     external: { servers },
     imagesInToolResults: model.imagesInToolResults,
+    reasons: model.effortLevels.length > 0,
   }).catch((error: unknown) => {
     throw credentialRefusal(error, model.providerId, modelRef) ?? error;
   });
@@ -603,10 +619,13 @@ export async function runChatOn(
     selected,
     contextSources,
     imagesInToolResults = false,
+    reasons = false,
   }: ChatTurn & {
     external?: ExternalTools;
     contextSources?: ContextSourceRegistry;
     imagesInToolResults?: boolean;
+    // Whether the model takes an effort level, which is to say it thinks.
+    reasons?: boolean;
   } = {},
 ): Promise<ChatResponse> {
   // Viewing hands the model no tool that changes a file; Editing words the
@@ -988,19 +1007,25 @@ export async function runChatOn(
   const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
   const systemExternal = describeExternalTools(mcp.described, mcp.failures, !changes);
 
+  const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemExternal}\n\n${spaceContext}`;
+  const outputTokens = reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS;
+  const systemLastStep =
+    " This is the turn's last step, so no tool can run now. Answer the writer: say what you did " +
+    "this turn and what's left to do.";
+
   // The tool loop: the SDK re-prompts with each step's tool results until
-  // the model answers in text or MAX_CHAT_STEPS is reached. Scoping is
-  // structural — only the tools handed in here can run — and `result.text`
-  // is the final step's text, the reply the writer sees.
+  // the model answers in text. Scoping is structural (only the tools handed
+  // in here can run), and the final step's text is the reply the writer sees.
   const result = await (async () => {
     try {
-      return await generateText({
+      // Streamed though only drained: the server's fetch gives up on a
+      // response that sends nothing for five minutes, and the SDK reruns the
+      // whole call, so a long call at a high effort level fails unstreamed.
+      const turn = streamText({
         model: languageModel,
-        // Claude's thinking spends this cap before the reply does, so it
-        // leaves room for a high effort level and an answer after it.
-        maxOutputTokens: 16384,
+        maxOutputTokens: outputTokens,
         reasoning: effort,
-        system: `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemExternal}\n\n${spaceContext}`,
+        instructions,
         tools: {
           ...documentTools,
           ...imageTools,
@@ -1015,17 +1040,41 @@ export async function runChatOn(
         stopWhen: isStepCount(MAX_CHAT_STEPS),
         messages,
         // An override carries forward, so each image is added once.
-        prepareStep: ({ messages: stepMessages }) => {
-          if (imagesForNextStep.length === 0) return undefined;
+        prepareStep: ({ messages: stepMessages, stepNumber }) => {
+          const lastStep =
+            stepNumber === MAX_CHAT_STEPS - 1
+              ? { toolChoice: "none" as const, instructions: `${instructions}${systemLastStep}` }
+              : undefined;
+          if (imagesForNextStep.length === 0) return lastStep;
           const images = imagesForNextStep;
           imagesForNextStep = [];
           const content = images.flatMap((image) => [
             { type: "text" as const, text: `The image \`${image.path}\` you asked to look at:` },
             { type: "file" as const, mediaType: image.mediaType, data: image.data },
           ]);
-          return { messages: [...stepMessages, { role: "user", content }] };
+          return { ...lastStep, messages: [...stepMessages, { role: "user", content }] };
         },
+        // A call that fails once its stream has begun runs again, as many
+        // times as one that fails before it would.
+        streamRetries: 2,
+        // Each attempt's error, which would go to the console; the one that
+        // fails the turn is thrown below.
+        onError: () => {},
       });
+      // The stream's first error fails the turn, as a thrown one would: the
+      // SDK otherwise hands back a generic no-output error, or none at all
+      // once an earlier step has finished. The stream carries only an error
+      // the retries didn't get past.
+      let failure: { error: unknown } | undefined;
+      try {
+        for await (const part of turn.fullStream) {
+          if (part.type === "error") failure ??= { error: part.error };
+        }
+      } catch (error) {
+        failure ??= { error };
+      }
+      if (failure) throw failure.error;
+      return { text: await turn.text, steps: await turn.steps };
     } catch (error) {
       if (lookedAt.length > 0 && refusedRequest(error)) {
         const named = lookedAt.map((looked) => `"${looked}"`).join(" and ");
@@ -1040,11 +1089,23 @@ export async function runChatOn(
     }
   })();
 
+  // A turn that ends without a reply says why, rather than landing as an
+  // empty message.
+  const reply = result.text.trim() === "" ? "" : result.text;
+  const unanswered: ChatUnanswered | undefined = reply
+    ? undefined
+    : result.steps.at(-1)?.finishReason === "length"
+      ? { reason: "outputLimit", outputTokens, thinking: reasons }
+      : result.steps.length >= MAX_CHAT_STEPS
+        ? { reason: "stepLimit", steps: MAX_CHAT_STEPS }
+        : { reason: "empty" };
+
   return {
-    reply: result.text,
+    reply,
     currentDocumentEdit,
     proposedDocument,
     proposedEdit,
     lookedAt: lookedAt.length > 0 ? lookedAt : undefined,
+    unanswered,
   };
 }

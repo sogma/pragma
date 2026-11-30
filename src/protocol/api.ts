@@ -1509,7 +1509,18 @@ export interface ChatResponse {
   // The images the copilot looked at this turn, by space path: each one was
   // sent to the model, which the writer is told under the reply.
   lookedAt?: string[];
+  // Set, with `reply` empty, when the turn ended without a reply.
+  unanswered?: ChatUnanswered;
 }
+
+/** Why a turn ended without a reply: a model call spent its whole output
+ * limit, which the model's thinking counts toward when `thinking`; the turn's
+ * last step, which can call no tool, wrote nothing either; or the model wrote
+ * nothing. */
+export type ChatUnanswered =
+  | { reason: "outputLimit"; outputTokens: number; thinking: boolean }
+  | { reason: "stepLimit"; steps: number }
+  | { reason: "empty" };
 
 // ---- /api/git/*
 
