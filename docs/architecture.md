@@ -19,7 +19,7 @@ This document defines implementation boundaries. Formats and capability contract
 
 ## Runtime and hosting
 
-The npm package requires Node.js 24+ and git.
+The npm package requires Node.js 24+.
 
 ### One route layer, four hosts
 
