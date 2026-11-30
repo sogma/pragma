@@ -1,20 +1,10 @@
 /* The History section under the space tree (view/sidebar/history.ts): its
-   rows are the tree's, a file's chevron drawn as a folder's is. */
+   rows are the tree's, a file's chevron the folder's (file-tree.css). */
 .history-list,
 .history-versions {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.file-tree .history-file > .node-label::before {
-  background-color: var(--text-muted);
-  mask: var(--icon-chevron-down) center / contain no-repeat;
-  transition: transform var(--folder-slide-duration) ease;
-}
-
-.file-tree .history-file.collapsed > .node-label::before {
-  transform: rotate(-90deg);
 }
 
 .file-tree .history-version > .node-label {
