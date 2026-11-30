@@ -204,6 +204,9 @@ function readRows(tbody: HTMLElement | null, columns: TableColumn[]): TableRow[]
     columns.forEach((column, index) => {
       values[column.id] = cells[index]?.textContent.trim() ?? "";
     });
-    return { values };
+    // Kept as written, a repeated one too, so a save leaves the line as it
+    // was: rowWithId (types.ts) is what reads a repeated id as none.
+    const id = tr.getAttribute("data-id");
+    return id ? { id, values } : { values };
   });
 }

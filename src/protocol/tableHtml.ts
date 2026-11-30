@@ -101,7 +101,8 @@ export function serializeTableFile(file: TableFile): string {
   const bodyRows = file.rows
     .map((row) => {
       const cells = file.columns.map((column) => `<td>${escapeHtml(row.values[column.id] ?? "")}</td>`).join("");
-      return `      <tr>${cells}</tr>\n`;
+      const id = row.id ? ` data-id="${escapeHtml(row.id)}"` : "";
+      return `      <tr${id}>${cells}</tr>\n`;
     })
     .join("");
 

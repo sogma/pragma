@@ -8,7 +8,7 @@ import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
 import { parseTableFile, readMetadataBlock, readTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
-import type { TableFile } from "../../src/protocol/types.ts";
+import { newRowId, rowWithId, type TableFile } from "../../src/protocol/types.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -376,5 +376,38 @@ describe("the metadata block", () => {
     expect(read[1].field).toEqual({ type: "text", unknownType: "media", unknownAttributes: [["data-hint", "x"]] });
     expect(read[2].field).toEqual({ type: "text", unknownType: "stars" });
     expect(metadataBlock(read)).toBe(block);
+  });
+});
+
+describe("a row's id", () => {
+  // A copied line repeats an id, and is still written back as it was: the
+  // repeat is what makes the id name neither row.
+  it("is read and written back as written, a repeated one too", () => {
+    const shot = (shotName: string, id?: string) => ({ ...(id ? { id } : {}), values: { shot: shotName } });
+    const text = serializeTableFile({
+      version: "1.0",
+      name: "Shots",
+      columns: [{ id: "shot", label: "Shot", type: "text" }],
+      rows: [shot("12A", "r_0000000a"), shot("12B"), shot("13A", "r_0000000c"), shot("13A, copied", "r_0000000c")],
+    });
+    expect(text.match(/<tr[^>]*><td>/g)).toEqual([
+      '<tr data-id="r_0000000a"><td>',
+      "<tr><td>",
+      '<tr data-id="r_0000000c"><td>',
+      '<tr data-id="r_0000000c"><td>',
+    ]);
+    const table = parseTableFile(text);
+    expect(table?.rows.map((row) => row.id)).toEqual(["r_0000000a", undefined, "r_0000000c", "r_0000000c"]);
+    expect(table && serializeTableFile(table)).toBe(text);
+    expect(table && rowWithId(table.rows, "r_0000000a")?.values.shot).toBe("12A");
+    expect(table && rowWithId(table.rows, "r_0000000c")).toBeUndefined();
+  });
+
+  it("is r_ and eight hex digits for a new row, which no row of its Table has", () => {
+    const rows = [{ id: "r_0000000a", values: {} }];
+    const ids = new Set(Array.from({ length: 50 }, () => newRowId(rows)));
+    expect([...ids].every((id) => /^r_[0-9a-f]{8}$/.test(id))).toBe(true);
+    expect(ids.has("r_0000000a")).toBe(false);
+    expect(ids.size).toBe(50);
   });
 });

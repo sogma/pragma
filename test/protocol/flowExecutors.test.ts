@@ -590,6 +590,7 @@ describe("Load Row's pick", () => {
     expect(rowPlace(outputs.row.type === "object" && outputs.row.value)).toEqual({
       table: "space:t.table.html",
       index: 0,
+      id: "r1",
     });
   });
 
@@ -641,8 +642,8 @@ describe("Load Table and Chart", () => {
     expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "takes.table.html");
     const handed = outputs.rows.type === "object" ? (outputs.rows.value as object[]) : [];
     expect(handed.map(rowPlace)).toEqual([
-      { table: "space:takes.table.html", index: 0 },
-      { table: "space:takes.table.html", index: 1 },
+      { table: "space:takes.table.html", index: 0, id: "r1" },
+      { table: "space:takes.table.html", index: 1, id: "r2" },
     ]);
   });
 
@@ -1563,14 +1564,14 @@ describe("Update Row", () => {
     expect(wrote).toHaveBeenCalledWith("renders/log.table.html");
   });
 
-  // However the Flow names the Table, the place is sent only for a row read
-  // from the one it writes.
-  it("sends the place of a row read from the Table it writes, and none for another's", async () => {
+  // However the Flow names the Table, the place and id are sent only for a
+  // row read from the one it writes.
+  it("sends the place and id of a row read from the Table it writes, and none for another's", async () => {
     const updateRow = vi.fn<NodeExecutionContext["sandbox"]["updateRow"]>(async () => ({
       path: "renders/log.table.html",
     }));
     const ours = { shot: "12A" };
-    placeRow(ours, "space:renders/log.table.html", 4);
+    placeRow(ours, "space:renders/log.table.html", 4, "r_0000002a");
     const theirs = { shot: "12A" };
     placeRow(theirs, "space:renders/other.table.html", 4);
     const run = context({ sandbox: sandboxWith(updateRow) });
@@ -1579,10 +1580,27 @@ describe("Update Row", () => {
     await NODE_EXECUTORS.updateRow(set, { match: object(theirs) }, run);
     await NODE_EXECUTORS.updateRow(set, { match: object({ ...ours }) }, run);
     expect(updateRow.mock.calls.map(([, , , request]) => request)).toEqual([
-      { match: { shot: "12A" }, values: { status: "Framed" }, place: 4 },
+      { match: { shot: "12A" }, values: { status: "Framed" }, place: 4, id: "r_0000002a" },
       { match: { shot: "12A" }, values: { status: "Framed" } },
       { match: { shot: "12A" }, values: { status: "Framed" } },
     ]);
+  });
+
+  it("asks for unchanged rows only when the node says so", async () => {
+    const updateRow = vi.fn<NodeExecutionContext["sandbox"]["updateRow"]>(async () => ({
+      path: "renders/log.table.html",
+    }));
+    const set = updateNode({ columns, values: { status: "Framed" }, onlyUnchanged: "true" });
+    await NODE_EXECUTORS.updateRow(
+      set,
+      { match: object({ shot: "12A" }) },
+      context({ sandbox: sandboxWith(updateRow) }),
+    );
+    expect(updateRow.mock.calls[0][3]).toEqual({
+      match: { shot: "12A" },
+      values: { status: "Framed" },
+      onlyUnchanged: true,
+    });
   });
 
   it("changes nothing with no row to find, nothing to set, or a denied grant", async () => {

@@ -138,13 +138,19 @@ describe("editing a cell persists", () => {
 });
 
 describe("row add/delete", () => {
-  it("+ Add appends a row with blank values and persists", () => {
+  // A row Pragma creates gets an id; the row already there keeps its line.
+  it("+ Add appends a row with blank values and an id of its own, and persists", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(sampleFile());
     const addButton = editorTable.querySelector(".data-table-add-row") as HTMLButtonElement;
     addButton.click();
     expect(editorTable.querySelectorAll("tbody tr")).toHaveLength(2);
     expect(scheduleSave).toHaveBeenCalledTimes(1);
+    const [, content] = scheduleSave.mock.calls[0] as [string, string];
+    expect(content.match(/<tr[^>]*><td>/g)).toEqual([
+      "<tr><td>",
+      expect.stringMatching(/^<tr data-id="r_[0-9a-f]{8}"><td>$/),
+    ]);
   });
 
   it("draws no delete button on a list row: its checkbox ends it instead", () => {
@@ -318,6 +324,29 @@ describe("row add/delete", () => {
       rowBox(shorter.editorTable, 1).click();
       shorter.tableView.render(three(["b", "c"]));
       expect(ticked(shorter.editorTable)).toEqual([false, false]);
+    });
+
+    // A row with an id is known by it, so its tick stays whatever else the
+    // read changed.
+    it("keeps the tick on a row with an id however the rest changed", () => {
+      const { tableView, editorTable } = setup(false, false);
+      const withIds = (rows: [string | undefined, string][]) =>
+        sampleFile({ rows: rows.map(([id, name]) => ({ ...(id ? { id } : {}), values: { name, done: "false" } })) });
+      tableView.render(
+        withIds([
+          ["r_00000001", "a"],
+          [undefined, "b"],
+          ["r_00000003", "c"],
+        ]),
+      );
+      rowBox(editorTable, 2).click();
+      tableView.render(
+        withIds([
+          ["r_00000003", "c, drafted"],
+          [undefined, "b, edited"],
+        ]),
+      );
+      expect(ticked(editorTable)).toEqual([true, false]);
     });
 
     it("starts another Table with none", () => {
@@ -1032,7 +1061,9 @@ describe("timestamp columns", () => {
       tableView.setDesigning(false);
       (editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
       [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
-      expect(content).toContain("<tr><td></td><td>false</td><td>2026-10-07T12:32:05Z</td></tr>");
+      expect(content).toMatch(
+        /<tr data-id="r_[0-9a-f]{8}"><td><\/td><td>false<\/td><td>2026-10-07T12:32:05Z<\/td><\/tr>/,
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -1046,7 +1077,7 @@ describe("timestamp columns", () => {
     (editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
     const [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
     expect(content).toContain('data-type="timestamp">Added</th>');
-    expect(content).toContain("<tr><td></td><td>false</td><td></td></tr>");
+    expect(content).toMatch(/<tr data-id="r_[0-9a-f]{8}"><td><\/td><td>false<\/td><td><\/td><\/tr>/);
   });
 
   it("is switched from the column menu, which only a timestamp column offers it on", () => {

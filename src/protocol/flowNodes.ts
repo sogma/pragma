@@ -491,8 +491,8 @@ const addRow: FlowNodeTypeDefinition = {
 };
 
 /** Changes one row of a Table (updateRowNode.ts), the one dragged in or the
- * one a wired path names, found by every field of `match` and, for a row
- * read from it, its place: Add Row's pins, with `match` beside `row`. */
+ * one a wired path names: a row read from it by its id or its place, else by
+ * every field of `match`. Add Row's pins, with `match` beside `row`. */
 const updateRow: FlowNodeTypeDefinition = {
   type: UPDATE_ROW_NODE_TYPE,
   label: "Update Row",
@@ -504,8 +504,15 @@ const updateRow: FlowNodeTypeDefinition = {
   outputs: [],
   portsFrom: updateRowPorts,
   pathInput: { portId: UPDATE_ROW_PATH_INPUT, configKey: "tablePath", access: "write" },
-  configFields: [],
-  configKeys: ["tablePath", "columns", "values"],
+  configFields: [
+    {
+      key: "onlyUnchanged",
+      label: "Only write unchanged rows",
+      type: "checkbox",
+      description: "Leave a row alone if it changed after the run read it.",
+    },
+  ],
+  configKeys: ["tablePath", "columns", "values", "onlyUnchanged"],
   capabilityFor: (config) => {
     const path = configString(config, "tablePath");
     return path ? { type: "writeDocument", path } : undefined;

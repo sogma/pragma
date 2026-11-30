@@ -300,7 +300,7 @@ describe("runAction", () => {
     expect(updateRow.mock.calls.map(([, , target, request]) => [target, request])).toEqual(
       picked.map((row, index) => [
         "space:clients/Lodge/passages.table.html",
-        { match: row.values, place: [0, 2][index], values: { status: "Drafted", draft: drafts[index] } },
+        { match: row.values, place: [0, 2][index], id: row.id, values: { status: "Drafted", draft: drafts[index] } },
       ]),
     );
     expect(run.document.showResult).not.toHaveBeenCalled();
@@ -386,6 +386,7 @@ describe("the template query sheet's glossary button", () => {
       expect(updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${folder}/queries.table.html`, {
         match: { ...answered[0].values, document: `/${folder}/brochure.md` },
         place: 1,
+        id: answered[0].id,
         values: { status: "In glossary", added_to: `/${folder}/style-guide.md` },
       });
     },

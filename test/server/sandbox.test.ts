@@ -301,10 +301,13 @@ describe("adding a row", () => {
   });
 
   const rowFlow = () => readSandboxDocument(space, "flow", "projects/rows.flow.html");
+  // The last row line, its id set aside: the id a new row gets is checked on
+  // its own.
   const lastRow = () =>
     readFileSync(logPath(), "utf8")
-      .match(/<tr><td>.*<\/tr>/g)
-      ?.at(-1);
+      .match(/<tr[^>]*><td>.*<\/tr>/g)
+      ?.at(-1)
+      ?.replace(/^<tr data-id="r_[0-9a-f]{8}">/, "<tr>");
 
   it("needs the Table declared and granted", async () => {
     const flow = await readSandboxDocument(space, "flow", "f.flow.html");
@@ -400,8 +403,9 @@ describe("adding a row", () => {
     const add = async (ref: string) => {
       await performSandboxAddRow(space, flow, "../renders/refs.table.html", { ref });
       return readFileSync(refs, "utf8")
-        .match(/<tr><td>(.*)<\/td><\/tr>/g)
-        ?.at(-1);
+        .match(/<tr[^>]*><td>(.*)<\/td><\/tr>/g)
+        ?.at(-1)
+        ?.replace(/^<tr data-id="r_[0-9a-f]{8}">/, "<tr>");
     };
 
     expect(await add("notes/")).toBe("<tr><td>../projects/notes/</td></tr>");
@@ -438,6 +442,19 @@ describe("adding a row", () => {
       'No table at "projects/beside.table.html"',
     );
   });
+
+  // A row Pragma creates has an id of its own; a row already there keeps its
+  // line as it was.
+  it("gives each row it adds an id of its own, leaving the rows there alone", async () => {
+    await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "second" });
+    await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "third" });
+    const [first, ...added] = readFileSync(logPath(), "utf8").match(/<tr[^>]*><td>/g) ?? [];
+    expect(first).toBe("<tr><td>");
+    const ids = added.map((line) => /^<tr data-id="(r_[0-9a-f]{8})"><td>$/.exec(line)?.[1]);
+    expect(ids).toHaveLength(2);
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+  });
 });
 
 describe("updating a row", () => {
@@ -472,7 +489,7 @@ describe("updating a row", () => {
   });
   const shotsPath = () => path.join(space, "shots", "shots.table.html");
   const target = "space:shots/shots.table.html";
-  const rows = () => readFileSync(shotsPath(), "utf8").match(/<tr><td>.*<\/tr>/g);
+  const rows = () => readFileSync(shotsPath(), "utf8").match(/<tr[^>]*><td>.*<\/tr>/g);
 
   beforeEach(async () => {
     mkdirSync(path.join(space, "projects"));
@@ -608,6 +625,47 @@ describe("updating a row", () => {
   it("writes nothing when the row already holds every value given", async () => {
     await update(asRead(1, "/shots/12b.png"), { status: "Framed", frame: "space:shots/12b.png" }, 1);
     expect(readFileSync(shotsPath(), "utf8")).toBe(SHOTS);
+  });
+
+  // A row with an id is found by it, however it moved and changed since the
+  // run read it, unless the run asks for unchanged rows only.
+  describe("with an id", () => {
+    const WITH_IDS = SHOTS.replace("<tr><td>12A", '<tr data-id="r_0000000a"><td>12A').replace(
+      "<tr><td>13A",
+      '<tr data-id="r_0000000c"><td>13A',
+    );
+    const gone12B = "      <tr><td>12B</td><td>12</td><td>12b.png</td><td>Framed</td></tr>\n";
+    const shot13A = (status: string) => `<td>13A</td><td>13</td><td></td><td>${status}</td>`;
+    const byId = async (values: Record<string, string>, onlyUnchanged = false) =>
+      performSandboxUpdateRow(space, await shotFlow(), target, {
+        match: asRead(2),
+        place: 2,
+        id: "r_0000000c",
+        values,
+        ...(onlyUnchanged ? { onlyUnchanged } : {}),
+      });
+
+    it("finds it after a row above it went and it was edited", async () => {
+      writeFileSync(shotsPath(), WITH_IDS.replace(gone12B, "").replace(shot13A("Draft"), shot13A("Shot")));
+      await byId({ frame: "space:shots/13a.png" });
+      expect(rows()?.[1]).toBe('<tr data-id="r_0000000c"><td>13A</td><td>13</td><td>13a.png</td><td>Shot</td></tr>');
+    });
+
+    it("leaves a changed row alone when only unchanged rows may be written", async () => {
+      const edited = WITH_IDS.replace(shot13A("Draft"), shot13A("Shot"));
+      writeFileSync(shotsPath(), edited);
+      await expect(byId({ frame: "space:shots/13a.png" }, true)).rejects.toThrow(
+        'Row 3 of "space:shots/shots.table.html" changed since the run read it, so it was left alone',
+      );
+      expect(readFileSync(shotsPath(), "utf8")).toBe(edited);
+    });
+
+    it("refuses a row deleted since the run read it", async () => {
+      writeFileSync(shotsPath(), WITH_IDS.replace(/\s*<tr data-id="r_0000000c">.*?<\/tr>/, ""));
+      await expect(byId({ status: "Framed" })).rejects.toThrow(
+        'Row 3 of "space:shots/shots.table.html" was deleted since the run read it',
+      );
+    });
   });
 });
 

@@ -88,11 +88,13 @@ import {
   isMarkdownFile,
   isNewerFormatVersion,
   isTableFile,
+  newRowId,
   newRowValue,
   noFileAt,
   notAVideo,
   RASTER_IMAGE_EXTENSIONS,
   rasterImageMediaTypeForPath,
+  rowWithId,
   type TableColumn,
   type TableFile,
   type TableRow,
@@ -614,7 +616,7 @@ export async function performSandboxAddRow(
       const given = values[column.id];
       row[column.id] = given === undefined ? newRowValue(column, now) : written(column, given);
     }
-    table.rows.push({ values: row });
+    table.rows.push({ id: newRowId(table.rows), values: row });
     return true;
   });
 }
@@ -637,18 +639,18 @@ function noSingleRow(targetPath: string, found: number, place: number | undefine
   return `${found} rows of "${targetPath}" have ${what}. Give a field that tells them apart.`;
 }
 
-/** Sets `values` on the one row of a Table the document declares a write of
- * and has been granted whose cells hold every field of `match`: the row at
- * `place` when that one does, else the one row anywhere that does. None, or
- * several, refuse the write rather than guess. Returns the Table's path from
- * the space root. */
+/** Sets `values` on one row of a Table the document declares a write of and
+ * has been granted: the row with `id`, refused with `onlyUnchanged` when it
+ * changed; else the one whose cells hold every field of `match`, the row at
+ * `place` first. None, or several, refuse the write rather than guess.
+ * Returns the Table's path from the space root. */
 export async function performSandboxUpdateRow(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
-  request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "values">,
+  request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
 ): Promise<UpdateRowResponse> {
-  const { match, place, values } = request;
+  const { match, place, id, onlyUnchanged, values } = request;
   const fields = Object.keys(match);
   if (fields.length === 0) throw new SandboxRequestError(400, "The row to find has no fields to match");
   return changeGrantedTable(spaceRoot, doc, targetPath, [...fields, ...Object.keys(values)], (edit) => {
@@ -661,8 +663,16 @@ export async function performSandboxUpdateRow(
         const paths = holdsPath(columns.get(id)?.type ?? "text") && cell.trim() && wanted.trim();
         return paths ? sameEntry(cell, wanted) : cell === wanted;
       });
+    const byId = id === undefined ? undefined : rowWithId(table.rows, id);
+    if (byId && onlyUnchanged && !holds(byId)) {
+      const shown = `Row ${table.rows.indexOf(byId) + 1} of "${targetPath}"`;
+      throw new SandboxRequestError(400, `${shown} changed since the run read it, so it was left alone`);
+    }
     const atPlace = place === undefined ? undefined : table.rows[place];
-    const found = atPlace && holds(atPlace) ? [atPlace] : table.rows.filter(holds);
+    const found = byId ? [byId] : atPlace && holds(atPlace) ? [atPlace] : table.rows.filter(holds);
+    if (found.length === 0 && id !== undefined && place !== undefined && !table.rows.some((row) => row.id === id)) {
+      throw new SandboxRequestError(400, `Row ${place + 1} of "${targetPath}" was deleted since the run read it`);
+    }
     if (found.length !== 1) {
       const column = fields.length === 1 ? columns.get(fields[0]) : undefined;
       const key: [string, string] | undefined = column && [column.label || column.id, match[column.id]];

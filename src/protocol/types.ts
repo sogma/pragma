@@ -327,10 +327,10 @@ export interface TableColumn {
 
 /** One record, `<tr>` in the file. `values` are always strings — a
  * checkbox column's value is "true"/"false" text, not a JSON boolean, so
- * every column type round-trips through the same string map. Rows have no
- * id of their own; a table that needs one can add an ordinary column for
- * it. */
+ * every column type round-trips through the same string map. `id` is the
+ * row's `data-id` as written, which a row Pragma created has. */
 export interface TableRow {
+  id?: string;
   values: Record<string, string>;
 }
 
@@ -461,6 +461,25 @@ export function emptyFieldValue(field: FieldDefinition): string {
  * column or its default never get a time they weren't added at. */
 export function newRowValue(column: TableColumn, now: Date): string {
   return column.type === "timestamp" && column.default === "now" ? formatTimestamp(now) : emptyFieldValue(column);
+}
+
+/** A new row's id: `r_` and eight hex digits no row of `rows` has, drawn at
+ * random, never from the row's cells, which change. From getRandomValues,
+ * which a page served over plain http has, unlike randomUUID. */
+export function newRowId(rows: readonly TableRow[]): string {
+  const taken = new Set(rows.map((row) => row.id));
+  for (;;) {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(4));
+    const id = `r_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/** The row `id` names among `rows`, when exactly one has it: an id a copied
+ * row line repeats names neither row. */
+export function rowWithId(rows: readonly TableRow[], id: string): TableRow | undefined {
+  const found = rows.filter((row) => row.id === id);
+  return found.length === 1 ? found[0] : undefined;
 }
 
 /** The document-format major this build writes. Bump it only for a breaking

@@ -480,7 +480,7 @@ A writer keeps a `data-type` it doesn't know, and any attribute of a `<th>` it d
 
 #### Table rows
 
-Each `<tbody><tr>` is a row. Cells correspond to columns by position, and each `<td>`'s text is its value. Rows have no independent id; a Table needing one can declare an ordinary column for it.
+Each `<tbody><tr>` is a row. Cells correspond to columns by position, and each `<td>`'s text is its value. A row may carry an id, `data-id`, by which a run finds it again however it moved or changed. A host gives every row it adds an id, `r_` and eight lowercase hex digits drawn at random, and never adds, changes or drops the id of a row already there; an id two rows share names neither.
 
 | Type | Value and reading rules |
 |---|---|

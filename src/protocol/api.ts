@@ -1943,14 +1943,16 @@ export interface AddRowResponse {
   path: string;
 }
 
-// The one row of a Table whose cells hold every field of `match`, given
-// `values` by column id: the row at `place`, from 0, when that one holds
-// them, as for a row read from the Table. A column `values` leaves out keeps
-// what it holds.
+// The one row of a Table to give `values` by column id, a column left out
+// keeping what it holds: the row with `id`, refused with `onlyUnchanged`
+// when it no longer holds every field of `match`; else the row holding them,
+// the one at `place`, from 0, when that one does.
 export interface SandboxUpdateRowRequestBody extends SandboxRequestBody {
   targetPath: string;
   match: Record<string, string>;
   place?: number;
+  id?: string;
+  onlyUnchanged?: boolean;
   values: Record<string, string>;
 }
 

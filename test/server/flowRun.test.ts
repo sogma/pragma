@@ -416,7 +416,9 @@ describe("a headless run with an Add Row", () => {
     await grantOnDisk("writeDocument:space:log.table.html");
     const outcome = await runFlowHeadless(space, FLOW_PATH, { inputs: { "prompt-1.text": "logged headless" } });
     expect(outcome.errors).toEqual([]);
-    expect(readFileSync(path.join(space, "log.table.html"), "utf8")).toContain("<tr><td>logged headless</td></tr>");
+    expect(readFileSync(path.join(space, "log.table.html"), "utf8")).toMatch(
+      /<tr data-id="r_[0-9a-f]{8}"><td>logged headless<\/td><\/tr>/,
+    );
   });
 });
 

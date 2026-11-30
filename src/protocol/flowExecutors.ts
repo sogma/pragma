@@ -68,7 +68,7 @@ import {
   isLibraryRoot,
   parseRootedPath,
 } from "./rootedPath.ts";
-import { placeRow, rowPlace } from "./rowPlaces.ts";
+import { placeRow, rowPlace, soleRowId } from "./rowPlaces.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
 import {
   type ContextSent,
@@ -112,7 +112,7 @@ export interface SandboxPort {
     kind: SandboxKind,
     path: string,
     targetPath: string,
-    request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "values">,
+    request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
   ): Promise<UpdateRowResponse>;
   // A whole Table: `shape`'s columns and layouts, and `rows` by column id. One
   // already at the path keeps its title, metadata and links.
@@ -694,7 +694,7 @@ const loadRow: NodeExecutor = async (node, _inputs, context) => {
         : rows.find((candidate) => (candidate.values[firstColumnId] ?? "") === selectedValue);
     if (match) {
       row = Object.fromEntries(columns.map((column) => [column.id, value(column.type, match.values[column.id] ?? "")]));
-      placeRow(row, tableAddress(context, tablePath), rows.indexOf(match));
+      placeRow(row, tableAddress(context, tablePath), rows.indexOf(match), soleRowId(rows, match));
       selected = value(columns[0].type, selectedValue);
     } else if (selectedValue) {
       throw new Error(`"${tablePath}" no longer has a row "${selectedValue}"`);
@@ -722,7 +722,9 @@ const loadTableRows: NodeExecutor = async (node, inputs, context) => {
       Object.fromEntries(result.columns.map((column) => [column.id, value(column.type, row.values[column.id] ?? "")])),
     );
     const address = tableAddress(context, tablePath);
-    for (const [index, row] of rows.entries()) placeRow(row, address, index);
+    for (const [index, row] of rows.entries()) {
+      placeRow(row, address, index, soleRowId(result.rows, result.rows[index]));
+    }
   }
   return { rows: { type: "object", value: rows }, path: readPath(context, tablePath) };
 };
@@ -804,7 +806,7 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
       row = Object.fromEntries(
         result.columns.map((column) => [column.id, value(column.type, match.values[column.id] ?? "")]),
       );
-      placeRow(row, tableAddress(context, tablePath), result.rows.indexOf(match));
+      placeRow(row, tableAddress(context, tablePath), result.rows.indexOf(match), soleRowId(result.rows, match));
       selected = value(first.type, match.values[first.id] ?? "");
     }
   }
@@ -1240,11 +1242,11 @@ const addRow: NodeExecutor = async (node, inputs, context) => {
   return { path: outputPath(context, tablePath) };
 };
 
-// The row is found where the Table is written, by every field of `match`,
-// at the place it was read when it was read from this Table: a row changed
-// since is never written. A column takes what Add Row's would; one given
-// nothing keeps what the row holds, so a typed blank leaves a cell alone and
-// a wired "" empties it.
+// The row is found where the Table is written: by its id when it was read
+// from this Table with one, so it is found wherever it moved and however it
+// changed, unless `onlyUnchanged` refuses a changed one; else by every field
+// of `match`, at the place it was read first. A column takes what Add Row's
+// would; one given nothing keeps what the row holds.
 const updateRow: NodeExecutor = async (node, inputs, context) => {
   const { path: tablePath, wired } = nodePath(node, inputs, context);
   if (!tablePath) throw new Error(wired ? "Nothing reached its path input" : "Drag the Table to update onto this node");
@@ -1267,8 +1269,14 @@ const updateRow: NodeExecutor = async (node, inputs, context) => {
   const granted = await context.ensureCapability(writeCapability(context, tablePath, wired));
   if (!granted) throw new Error(`Permission denied to write "${tablePath}"`);
   const read = rowPlace(found.value);
-  const place = read && read.table === tableAddress(context, tablePath) ? read.index : undefined;
-  const request = { match, values: row, ...(place === undefined ? {} : { place }) };
+  const ours = read && read.table === tableAddress(context, tablePath) ? read : undefined;
+  const request = {
+    match,
+    values: row,
+    ...(ours ? { place: ours.index } : {}),
+    ...(ours?.id ? { id: ours.id } : {}),
+    ...(configBoolean(node, "onlyUnchanged") ? { onlyUnchanged: true } : {}),
+  };
   const { path } = await context.sandbox.updateRow("flow", context.flowPath, tablePath, request);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
@@ -1555,7 +1563,7 @@ const button: NodeExecutor = async (node, _inputs, context, wired) => {
     );
     handed.forEach((row, index) => {
       const place = ticked.places?.[index];
-      if (place !== undefined && place >= 0) placeRow(row, table, place);
+      if (place !== undefined && place >= 0) placeRow(row, table, place, ticked.rows[index]?.id);
     });
     outputs.selected_rows = { type: "object", value: handed };
   }

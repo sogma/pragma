@@ -2583,6 +2583,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (writerColumns(flowNode) !== undefined) {
       pathPicker = createRowWriterContent(flowNode);
       contentEl.appendChild(pathPicker.el);
+      if (definition.configFields.length > 0) {
+        const configEl = document.createElement("div");
+        configEl.className = "flow-node-config";
+        for (const field of definition.configFields) configEl.appendChild(createConfigField(flowNode, field));
+        contentEl.appendChild(configEl);
+      }
     } else if (flowNode.type === APPLET_NODE_TYPE) {
       contentEl.appendChild(createAppletContent(flowNode));
     } else if (flowNode.type === "chart") {

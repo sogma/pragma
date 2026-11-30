@@ -44,7 +44,7 @@ describe("an Update Row node's ports", () => {
       path: "shots.table.html",
     });
     expect(capabilityFor?.({})).toBeUndefined();
-    expect(configKeys).toEqual(["tablePath", "columns", "values"]);
+    expect(configKeys).toEqual(["tablePath", "columns", "values", "onlyUnchanged"]);
   });
 });
 

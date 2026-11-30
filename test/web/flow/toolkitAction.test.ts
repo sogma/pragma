@@ -493,28 +493,34 @@ describe("runToolkitAction in a Table", () => {
     answer(200, { path: "shots.table.html" });
     try {
       const status = [{ id: "status", label: "Status", type: "text" }];
-      const { run, invocation } = inTable({
-        nodes: [
-          node("go", "button", 0, { label: "Mark done" }),
-          node("each", "forEach", 0),
-          node("set", "updateRow", 0, { config: { columns: status, values: { status: "Done" } } }),
-          node("end", "forEachEnd", 0, { config: { forEach: "each" } }),
-        ],
-        edges: [
-          edge("go", "selected_rows", "each", "list"),
-          edge("each", "item", "set", "match"),
-          edge("go", "path", "set", "path"),
-        ],
-      });
+      const { run, invocation } = inTable(
+        {
+          nodes: [
+            node("go", "button", 0, { label: "Mark done" }),
+            node("each", "forEach", 0),
+            node("set", "updateRow", 0, { config: { columns: status, values: { status: "Done" } } }),
+            node("end", "forEachEnd", 0, { config: { forEach: "each" } }),
+          ],
+          edges: [
+            edge("go", "selected_rows", "each", "list"),
+            edge("each", "item", "set", "match"),
+            edge("go", "path", "set", "path"),
+          ],
+        },
+        {
+          rows: [{ id: "r_000000d1", values: { title: "Dawn" } }, { values: { title: "Dusk" } }],
+        },
+      );
       await run("go");
       const sent = vi
         .mocked(fetch)
         .mock.calls.filter(([url]) => String(url).endsWith("/api/sandbox/update-row"))
         .map(([, init]) => JSON.parse(String(init?.body)));
-      // Each row is found at its place in the Table clicked in.
-      expect(sent.map(({ targetPath, match, place, values }) => [targetPath, match, place, values])).toEqual([
-        ["space:shots.table.html", { title: "Dawn" }, 0, { status: "Done" }],
-        ["space:shots.table.html", { title: "Dusk" }, 3, { status: "Done" }],
+      // Each row is found at its place in the Table clicked in, and by its
+      // id where it has one.
+      expect(sent.map(({ targetPath, match, place, id, values }) => [targetPath, match, place, id, values])).toEqual([
+        ["space:shots.table.html", { title: "Dawn" }, 0, "r_000000d1", { status: "Done" }],
+        ["space:shots.table.html", { title: "Dusk" }, 3, undefined, { status: "Done" }],
       ]);
       expect(invocation.wrote.mock.calls).toEqual([["shots.table.html"], ["shots.table.html"]]);
     } finally {

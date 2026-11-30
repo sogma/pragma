@@ -1822,6 +1822,22 @@ describe("an Update Row node's card", () => {
     expect(status.value).toBe("Framed");
     expect(rows[3].classList.contains("has-widget")).toBe(false);
   });
+
+  it("offers to leave a row that changed after the run read it alone", () => {
+    const { cards, deps } = setup();
+    const flowNode = updateNode();
+    const el = cards.build(flowNode);
+    const field = [...el.querySelectorAll(".flow-config-field")].find((each) =>
+      each.textContent?.includes("Only write unchanged rows"),
+    );
+    const box = field?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!box) throw new Error("no checkbox");
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    expect(flowNode.config.onlyUnchanged).toBe("true");
+    expect(deps.persistGraph).toHaveBeenCalled();
+  });
 });
 
 // A wire into a path pin wins over the dragged path, so the pin sits beside

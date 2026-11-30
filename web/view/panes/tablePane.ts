@@ -19,6 +19,7 @@ import {
   FIELD_VALUE_TYPE_OPTIONS,
   isFlowFile,
   isTableLayout,
+  newRowId,
   newRowValue,
   TABLE_LAYOUTS,
 } from "../../../src/protocol/types.ts";
@@ -543,12 +544,13 @@ export function createTableView(deps: TableViewDeps): TableView {
   const arrangeable = (): boolean =>
     designing && !deps.isReadingView() && activeTable !== undefined && !activeTable.file.locked;
 
-  // The rows ticked in the list, known by the row itself: a fresh read hands
-  // new rows, which `render` ticks again only where it can tell they are the
-  // same rows (`ticksCarried`).
+  // The rows ticked in the list, known by their id, which outlasts a fresh
+  // read of the file. A row without one is known by the row itself, which a
+  // fresh read replaces: `render` ticks it again only where it can tell it is
+  // the same row (`ticksCarried`).
   const selection = createRowSelection<TableRow>({
     rows: () => activeTable?.rows ?? [],
-    key: (row) => row,
+    key: (row) => row.id ?? row,
     changed: showToolbar,
     root: deps.editorTable,
   });
@@ -878,7 +880,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       const now = new Date();
       const values: Record<string, string> = {};
       for (const column of activeTable.columns) values[column.id] = newRowValue(column, now);
-      activeTable.rows.push({ values });
+      activeTable.rows.push({ id: newRowId(activeTable.rows), values });
       persistActiveTable();
       // A full redraw rather than the grid's own row append, since the new
       // row may be a card.
@@ -920,18 +922,19 @@ export function createTableView(deps: TableViewDeps): TableView {
       }
       if (activeTable === undefined || another) layout = file.localLayout ?? file.layout ?? "list";
       const before = another ? [] : (activeTable?.rows ?? []);
-      const ticked = before.flatMap((row, index) => (selection.has(row) ? [index] : []));
+      const ticked = before.flatMap((row, index) => (!row.id && selection.has(row) ? [index] : []));
       activeTable = {
         file,
         columns: file.columns,
-        rows: file.rows.map((row) => ({ values: { ...row.values } })),
+        rows: file.rows.map((row) => ({ ...row, values: { ...row.values } })),
         ...(file.card ? { card: file.card.map((tile) => ({ ...tile })) } : {}),
         ...(file.smallCard ? { smallCard: file.smallCard.map((tile) => ({ ...tile })) } : {}),
         links: [...(file.links ?? [])],
       };
       if (ticked.length > 0) {
         const rows = activeTable.rows;
-        selection.replace(ticksCarried(before, rows, file.columns, selection.has) ? ticked.map((i) => rows[i]) : []);
+        const carried = ticksCarried(before, rows, file.columns, selection.has) ? ticked.map((i) => rows[i]) : [];
+        selection.replace([...rows.filter((row) => row.id && selection.has(row)), ...carried]);
       }
       renderActiveTablePane();
       rowCard?.refresh();
@@ -973,7 +976,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       return {
         content: serializeTableFile(workingFile(activeTable)),
         columns: structuredClone(activeTable.columns),
-        rows: selected.map((row) => ({ values: { ...row.values } })),
+        rows: selected.map((row) => ({ ...row, values: { ...row.values } })),
         places: selected.map((row) => rows.indexOf(row)),
         private: isPrivateMetadata(activeTable.file.metadata),
       };

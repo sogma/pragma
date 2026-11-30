@@ -1350,8 +1350,8 @@ describe("API contract — sandbox broker", () => {
     const res = await post("add-row", add);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ path: "rows.table.html" });
-    expect(await readFile(path.join(testServer.spaceRoot, "rows.table.html"), "utf8")).toContain(
-      "<tr><td>hello</td></tr>",
+    expect(await readFile(path.join(testServer.spaceRoot, "rows.table.html"), "utf8")).toMatch(
+      /<tr data-id="r_[0-9a-f]{8}"><td>hello<\/td><\/tr>/,
     );
   });
 
@@ -1395,6 +1395,8 @@ describe("API contract — sandbox broker", () => {
     expect((await post("update-row", { ...change, match: ["12B"] })).status).toBe(400);
     expect((await post("update-row", { ...change, place: -1 })).status).toBe(400);
     expect((await post("update-row", { ...change, place: 0.5 })).status).toBe(400);
+    expect((await post("update-row", { ...change, id: 3 })).status).toBe(400);
+    expect((await post("update-row", { ...change, onlyUnchanged: "yes" })).status).toBe(400);
     expect((await post("update-row", { ...change, match: { shot: "99" } })).status).toBe(400);
     expect((await post("update-row", { ...change, match: { note: "" } })).status).toBe(400);
     expect((await post("update-row", { ...change, match: { note: "" }, place: 1 })).status).toBe(200);
