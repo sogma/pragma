@@ -249,7 +249,7 @@ describe("runAction", () => {
     },
   );
 
-  it("translates only the ticked template passages with the guide beside their Table", async () => {
+  it("writes a draft into each ticked template passage, with the guide beside their Table", async () => {
     const tableFile = new URL("../../templates/space/projects/translation/passages.table.html", import.meta.url);
     const content = await readFile(tableFile, "utf8");
     const table = parseTableFile(content);
@@ -277,6 +277,8 @@ describe("runAction", () => {
     const drafts = ["La primavera llega temprano.", "Las tarifas empiezan en US$120."];
     const generate = vi.mocked(run.sandbox.generate);
     for (const reply of drafts) generate.mockResolvedValueOnce({ reply, model: "test-model" });
+    const updateRow = vi.mocked(run.sandbox.updateRow);
+    updateRow.mockResolvedValue({ path: "clients/Lodge/passages.table.html" });
 
     const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
 
@@ -292,9 +294,14 @@ describe("runAction", () => {
       expect(prompt).toContain(guide);
       expect(table.rows.filter((row) => prompt.includes(row.values.passage))).toEqual([picked[index]]);
     }
-    expect(run.document.showResult).toHaveBeenCalledExactlyOnceWith(
-      picked.map((row, index) => `English\n${row.values.passage}\n\nDraft\n${drafts[index]}`),
+    // Found by the first column, the English, in the Table the click was in.
+    expect(updateRow.mock.calls.map(([, , target, request]) => [target, request])).toEqual(
+      picked.map((row, index) => [
+        "space:clients/Lodge/passages.table.html",
+        { match: row.values, matchColumn: "", values: { draft: drafts[index] } },
+      ]),
     );
+    expect(run.document.showResult).not.toHaveBeenCalled();
   });
 });
 
