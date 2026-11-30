@@ -296,6 +296,42 @@ describe("the file lines reading view marks", () => {
   });
 });
 
+describe("a callout in reading view", () => {
+  it("draws a quote opening with a marker line as its kind's callout, the marker as its title", () => {
+    const host = render("> [!warning]\n> Back up **first**.\n>\n> - one");
+    const quote = host.querySelector("blockquote");
+    expect([...(quote?.classList ?? [])]).toEqual(["callout", "callout-warning"]);
+    expect([...(quote?.children ?? [])].map((el) => `${el.tagName.toLowerCase()}: ${el.textContent}`)).toEqual([
+      "p: Warning",
+      "p: Back up first.",
+      "ul: one",
+    ]);
+    expect(quote?.firstElementChild?.className).toBe("callout-title");
+    expect(quote?.querySelector("strong")?.textContent).toBe("first");
+  });
+
+  it("draws a marker alone as a title alone, and one nested in a quote", () => {
+    expect(render("> [!TIP]").querySelector("blockquote")?.innerHTML).toBe('<p class="callout-title">Tip</p>');
+    const nested = render("> outer\n>\n> > [!CAUTION]\n> > inner");
+    expect([...nested.querySelectorAll("blockquote")].map((quote) => quote.className)).toEqual([
+      "",
+      "callout callout-caution",
+    ]);
+  });
+
+  it("leaves a quote plain when text shares the marker's line or the word is no kind", () => {
+    for (const markdown of ["> [!NOTE] Title\n> text", "> [!INFO]\n> text", "> text\n> [!NOTE]"]) {
+      expect(render(markdown).querySelector("blockquote")?.className).toBe("");
+    }
+  });
+
+  it("marks the callout's text with the file line it starts on", () => {
+    const host = document.createElement("div");
+    host.appendChild(renderMarkdown("> [!NOTE]\n> body", resolvers, { omitLeadingH1: true }));
+    expect([...host.querySelectorAll<HTMLElement>("[data-line]")].map((el) => el.dataset.line)).toEqual(["1", "2"]);
+  });
+});
+
 describe("a comment in reading view", () => {
   const paragraphs = (host: HTMLElement) => [...host.querySelectorAll("p")].map((p) => p.textContent);
   // The page's text, the line breaks between its blocks folded.

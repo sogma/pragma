@@ -208,6 +208,29 @@ describe("what a note's editor draws over its text", () => {
     expect(line(view, 1).getAttribute("style")).not.toBe(line(view, 0).getAttribute("style"));
   });
 
+  it("draws a callout's lines in its kind's look, its marker as the title until the selection is on its line", () => {
+    const doc = "> [!important]\n> Read [this](b.md).\n\nplain";
+    const { view } = edit(doc);
+    expect(shown(view)).toEqual(["> Important", "> Read this.", "", "plain"]);
+    expect([...line(view, 0).classList]).toEqual(
+      expect.arrayContaining(["callout", "callout-important", "cm-md-callout-start"]),
+    );
+    expect([...line(view, 1).classList]).toEqual(expect.arrayContaining(["callout", "cm-md-callout-end"]));
+    expect(line(view, 3).classList).not.toContain("callout");
+    expect(line(view, 0).querySelector(".callout-title")?.textContent).toBe("Important");
+    expect(line(view, 1).querySelector(".cm-md-link")?.textContent).toBe("this");
+
+    const writing = edit(doc, { cursor: 4, focused: true }).view;
+    expect(line(writing, 0).querySelector(".callout-title")).toBeNull();
+    expect(line(writing, 0).querySelector(".cm-md-callout-marker")?.textContent).toBe("[!important]");
+  });
+
+  it("leaves a quote plain when its first line is no marker", () => {
+    const { view } = edit("> [!NOTE] Title\n> text");
+    expect(line(view, 0).classList).not.toContain("callout");
+    expect(view.contentDOM.querySelector(".callout-title")).toBeNull();
+  });
+
   it("draws a rule as a line until the selection is on it", () => {
     const doc = "a\n\n---\n\nb";
     expect(line(edit(doc).view, 2).classList).toContain("cm-md-hr");

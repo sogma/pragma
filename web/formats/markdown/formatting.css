@@ -259,6 +259,38 @@ html:not(.bright-selection) #editor .cm-md-highlight {
   color: transparent;
 }
 
+/* A callout's lines as reading view's box (callout.css has its kinds). Its
+   fill outranks codemirror.css's current-line fill, so the box never breaks
+   on the cursor's line, and its first and last lines take reading view's
+   padding, so the two views stay the same height. */
+#editor .cm-line.cm-md-quote.callout {
+  --md-bullet-color: var(--text-primary);
+  padding-inline-end: 1em;
+  background: var(--callout-fill);
+  color: var(--text-primary);
+}
+
+#editor .cm-line.cm-md-quote.callout::before {
+  background: var(--callout-color);
+}
+
+#editor .cm-line.cm-md-callout-start {
+  padding-top: 0.5em;
+  border-start-end-radius: var(--box-radius);
+}
+
+#editor .cm-line.cm-md-callout-end {
+  padding-bottom: 0.5em;
+  border-end-end-radius: var(--box-radius);
+}
+
+/* The marker as written, while the selection is on its line. */
+#editor .cm-md-callout-marker,
+#editor .cm-md-callout-marker * {
+  color: var(--callout-color);
+  font-weight: 600;
+}
+
 /* A code block as reading view's box. Its margins are .cm-line's own
    padding, so it spans the text column; its padding is reading view's 1em
    plus the border, at the note's text size, not the code's smaller one. It

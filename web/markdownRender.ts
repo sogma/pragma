@@ -20,6 +20,7 @@ import { markExternalLink } from "./lib/externalLinks.ts";
 import { createFieldValue, propertyField } from "./lib/fieldValue.ts";
 import { propertyIcon } from "./lib/propertyIcon.ts";
 import { createPill, createTagPill } from "./lib/tagPill.ts";
+import { CALLOUT_TITLES, type Callout, quoteCallout } from "./markdownCallouts.ts";
 import { typesetMath } from "./mathTypeset.ts";
 import { texMathSyntax } from "./texMathSyntax.ts";
 import { bareUrlHref, linkDestination } from "./webLinks.ts";
@@ -286,9 +287,16 @@ function appendProse(doc: string, from: number, to: number, container: Node, res
 // children, where all of Lezer's inline prose lives, since plain text is no
 // node of its own. A SKIP_TYPES child still advances the position past its
 // span but never renders, which is what makes its marker characters vanish.
-function appendInlineChildren(node: SyntaxNode, doc: string, container: Node, resolvers: MarkdownResolvers): void {
-  let pos = node.from;
+function appendInlineChildren(
+  node: SyntaxNode,
+  doc: string,
+  container: Node,
+  resolvers: MarkdownResolvers,
+  from = node.from,
+): void {
+  let pos = from;
   let child = node.firstChild;
+  while (child && child.to <= from) child = child.nextSibling;
   while (child) {
     if (child.from > pos) appendProse(doc, pos, child.from, container, resolvers);
     if (!SKIP_TYPES.has(child.name)) renderNode(child, doc, container, resolvers);
@@ -316,6 +324,29 @@ function appendLinkLabel(node: SyntaxNode, doc: string, container: Node, resolve
     if (child.name === "URL") container.appendChild(document.createTextNode(doc.slice(child.from, child.to)));
     else if (!SKIP_TYPES.has(child.name)) renderNode(child, doc, container, resolvers);
     pos = child.to;
+  }
+}
+
+// A callout's title in place of its marker line, then the quote's blocks
+// from the line after it. The gaps between a quote's blocks hold only
+// whitespace and `>`, so only the blocks are drawn.
+function appendCallout(callout: Callout, doc: string, el: HTMLElement, resolvers: MarkdownResolvers): void {
+  el.classList.add("callout", `callout-${callout.type}`);
+  const title = document.createElement("p");
+  title.className = "callout-title";
+  title.textContent = CALLOUT_TITLES[callout.type];
+  el.appendChild(title);
+  const { paragraph, body } = callout;
+  if (body < paragraph.to) {
+    const p = document.createElement("p");
+    if (resolvers.line) p.dataset.line = String(resolvers.line(body));
+    appendInlineChildren(paragraph, doc, p, resolvers, body);
+    trimEdgeWhitespace(p);
+    markSoftBreaks(p);
+    el.appendChild(p);
+  }
+  for (let block = paragraph.nextSibling; block; block = block.nextSibling) {
+    if (!SKIP_TYPES.has(block.name)) renderNode(block, doc, el, resolvers);
   }
 }
 
@@ -409,7 +440,9 @@ function renderNode(node: SyntaxNode, doc: string, container: Node, resolvers: M
 
     case "Blockquote": {
       const el = blockElement("blockquote", node, resolvers);
-      appendInlineChildren(node, doc, el, resolvers);
+      const callout = quoteCallout(node, (from, to) => doc.slice(from, to));
+      if (callout) appendCallout(callout, doc, el, resolvers);
+      else appendInlineChildren(node, doc, el, resolvers);
       trimEdgeWhitespace(el);
       container.appendChild(el);
       return;

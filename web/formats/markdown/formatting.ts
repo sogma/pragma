@@ -41,6 +41,7 @@ import type { TagDefinition } from "../../../src/protocol/tags.ts";
 import { splitWikilinkLabel } from "../../../src/protocol/wikilink.ts";
 import { hiddenSyntax, hidingSwitched, syntaxHidden } from "../../hiddenSyntax.ts";
 import { tagPillColors } from "../../lib/tagPill.ts";
+import { CALLOUT_TITLES, type CalloutType, quoteCallout } from "../../markdownCallouts.ts";
 import { autolinkHref, isSafeHref, type LinkLead } from "../../markdownRender.ts";
 import { type Span, shownSpans, shownSpansChanged, syntaxMark } from "../../shownSyntax.ts";
 import { bareUrlHref, linkDestination } from "../../webLinks.ts";
@@ -78,6 +79,7 @@ const bullets = ["", " cm-md-bullet-circle", " cm-md-bullet-square"].map((shape)
   Decoration.mark({ class: `cm-md-bullet${shape}` }),
 );
 const quoteMark = Decoration.mark({ class: "cm-md-quote-mark" });
+const calloutMarker = Decoration.mark({ class: "cm-md-callout-marker" });
 // What reading view draws as a link: underlined, the editor's own highlighting
 // giving the color. A line takes the color of the element that draws it, so
 // this mark nests inside the highlighter's colored span; drawn around it, the
@@ -242,6 +244,27 @@ function formattingDecorations({ state, visible, shown, opened, hiding, links, h
     lineStyles.set(line.from, hang(`${doc.sliceString(line.from, content)}${box ? "☐" : ""}`, line, content));
   };
 
+  // A callout's lines in its look, its marker drawn as reading view's title
+  // until the selection is on the marker's line. The marker's link is the
+  // callout's, never drawn as one.
+  const calloutMarkers = new Set<number>();
+  const callout = (node: SyntaxNode) => {
+    const found = quoteCallout(node, (from, to) => doc.sliceString(from, to));
+    if (!found) return;
+    const first = doc.lineAt(node.from).number;
+    const last = doc.lineAt(node.to).number;
+    eachLine(node.from, node.to, (line) => {
+      addLine(line, "callout");
+      addLine(line, `callout-${found.type}`);
+      if (line.number === first) addLine(line, "cm-md-callout-start");
+      if (line.number === last) addLine(line, "cm-md-callout-end");
+    });
+    const { from, to } = found.marker;
+    calloutMarkers.add(from);
+    const line = doc.lineAt(from);
+    ranges.push((opens(line.from, line.to) ? calloutMarker : calloutTitles[found.type]).range(from, to));
+  };
+
   const quote = (node: SyntaxNode) => {
     const line = doc.lineAt(node.from);
     // The first `>` stands see-through beside the line's bar; a nested quote's show.
@@ -396,6 +419,7 @@ function formattingDecorations({ state, visible, shown, opened, hiding, links, h
       switch (ref.name) {
         case "Blockquote":
           eachLine(ref.from, ref.to, (line) => addLine(line, "cm-md-quote"));
+          callout(node);
           return;
         case "QuoteMark":
           quote(node);
@@ -410,6 +434,7 @@ function formattingDecorations({ state, visible, shown, opened, hiding, links, h
           task(node);
           return false;
         case "Link":
+          if (calloutMarkers.has(ref.from)) return false;
           link(node);
           return;
         case "Autolink":
@@ -497,6 +522,36 @@ class TaskBox extends WidgetType {
 }
 
 const taskBoxes = [false, true].map((checked) => Decoration.replace({ widget: new TaskBox(checked) }));
+
+// A callout's title, which callout.css draws with its kind's glyph and color.
+class CalloutTitle extends WidgetType {
+  constructor(readonly type: CalloutType) {
+    super();
+  }
+
+  eq(other: CalloutTitle): boolean {
+    return other.type === this.type;
+  }
+
+  toDOM(): HTMLElement {
+    const title = document.createElement("span");
+    title.className = "callout-title";
+    title.textContent = CALLOUT_TITLES[this.type];
+    return title;
+  }
+
+  // A click places the caret, which opens the marker for editing.
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+const calloutTitles = Object.fromEntries(
+  Object.keys(CALLOUT_TITLES).map((type) => [
+    type,
+    Decoration.replace({ widget: new CalloutTitle(type as CalloutType) }),
+  ]),
+) as Record<CalloutType, Decoration>;
 
 function needsRedraw(update: ViewUpdate): boolean {
   const { startState: before, state } = update;

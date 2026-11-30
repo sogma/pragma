@@ -114,6 +114,7 @@
 @import "./styles/controls.css" layer(primitives);
 @import "./styles/setting-link.css" layer(primitives);
 @import "./styles/inline-error.css" layer(primitives);
+@import "./styles/callout.css" layer(primitives);
 @import "./styles/wrapping-field.css" layer(primitives);
 @import "./styles/key-label.css" layer(primitives);
 @import "./styles/path-label.css" layer(primitives);

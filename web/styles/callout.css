@@ -1,0 +1,49 @@
+/* A callout, a quote opening with a `[!NOTE]` line, as reading view draws
+   it and as edit view draws its lines: each kind's color and glyph, and the
+   title its marker shows as. The box itself is each view's (prose.css,
+   formatting.css), drawn as an inline notice is: a bar in the kind's color
+   and a wash of the text color, which reads on every surface a note sits on. */
+.callout {
+  --callout-fill: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.callout-note {
+  --callout-color: var(--color-accent);
+  --callout-icon: var(--icon-info);
+}
+
+.callout-tip {
+  --callout-color: var(--color-success);
+  --callout-icon: var(--icon-lightbulb);
+}
+
+.callout-important {
+  --callout-color: var(--pragma-crimson);
+  --callout-icon: var(--icon-message-alert);
+}
+
+.callout-warning {
+  --callout-color: var(--color-warning);
+  --callout-icon: var(--icon-triangle-alert-outline);
+}
+
+.callout-caution {
+  --callout-color: var(--color-danger);
+  --callout-icon: var(--icon-octagon-alert);
+}
+
+.callout-title {
+  color: var(--callout-color);
+  font-weight: 600;
+}
+
+.callout-title::before {
+  content: "";
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  margin-inline-end: 0.4em;
+  vertical-align: -0.2em;
+  background-color: currentColor;
+  mask: var(--callout-icon) center / contain no-repeat;
+}

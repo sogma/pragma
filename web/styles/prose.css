@@ -60,6 +60,22 @@
   color: var(--text-muted);
 }
 
+/* Its padding is edit view's on the callout's first and last lines
+   (formatting.css), so the two views stay the same height. */
+.prose blockquote.callout {
+  padding-block: 0.5em;
+  padding-inline-end: 1em;
+  border-inline-start-color: var(--callout-color);
+  border-radius: 0 var(--box-radius) var(--box-radius) 0;
+  background: var(--callout-fill);
+  color: var(--text-primary);
+}
+
+.prose .callout > .callout-title,
+.prose .callout > :last-child {
+  margin-bottom: 0;
+}
+
 .prose code {
   padding: var(--code-chip-padding);
   border: var(--code-chip-border);
