@@ -197,7 +197,7 @@ export function createSpaceManager(deps: SpaceManagerDeps): SpaceManager {
       title: "Manage Spaces",
       icon: "space",
       content: content.element,
-      className: "dialog-manage-spaces dialog-flush",
+      className: "dialog-settings dialog-flush dialog-manage-spaces",
       initialFocus: content.initialFocus,
     });
     void handle.closed.then(() => {

@@ -1,6 +1,6 @@
-/* Settings: a fixed-size two-pane dialog, so the frame doesn't resize as
-   categories and subpages swap in content of different lengths; the body
-   scrolls when it overflows. Still clamped on short viewports. */
+/* Settings, also worn by Manage Spaces and, smaller, by Site Settings: fixed,
+   so the frame doesn't resize as categories and subpages swap in content of
+   different lengths; the body scrolls. Still clamped on short viewports. */
 .dialog-panel.dialog-settings {
   width: 700px;
   height: 500px;

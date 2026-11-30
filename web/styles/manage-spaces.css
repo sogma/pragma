@@ -1,12 +1,5 @@
-/* Same two-pane shell as Settings (space list left, actions right), at
-   Settings' size, which holds the Create page whole; fixed, so the panel
-   doesn't resize as its pages change. Each pane scrolls on overflow. */
-.dialog-panel.dialog-manage-spaces {
-  width: 700px;
-  height: 500px;
-  max-height: calc(100vh - 80px);
-}
-
+/* The panel wears Settings' two-pane shell and fixed size (settings.css),
+   which holds the Create page whole: space list left, actions right. */
 .manage-spaces-main {
   display: flex;
   flex: 1;
