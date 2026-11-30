@@ -41,6 +41,12 @@
   --node-glyph: var(--icon-row-plus);
 }
 
+/* The same rows with a pencil where Add Row has its plus, so the two read
+   as a pair: one adds a row, one changes one. */
+[data-node-type="updateRow"] {
+  --node-glyph: var(--icon-row-pencil);
+}
+
 /* The space tree's Applet grid, so the node reads as the file it runs. */
 [data-node-type="applet"] {
   --node-glyph: var(--icon-applet);

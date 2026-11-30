@@ -146,4 +146,37 @@ describe("a column's id changed in the Flows naming it", () => {
     expect(config("passed")).toEqual({ field1Key: "shot" });
     expect(config("theirs")).toEqual({ field1Key: "take" });
   });
+
+  // An Update Row holding the Table renames its pin, what was typed for it
+  // and the column it finds its row by; one holding another Table keeps all.
+  it("renames an Update Row's column and the column it matches on", async () => {
+    const update = (id: string, tablePath: string) => ({
+      id,
+      type: "updateRow",
+      position: { x: 0, y: 0 },
+      config: { tablePath, columns: COLUMNS, values: { take: "typed" }, matchColumn: "take" },
+    });
+    write("shoot/update.flow.html", {
+      nodes: [
+        { id: "p", type: "prompt", position: { x: 0, y: 0 }, config: { text: "x" } },
+        update("mine", "shots.table.html"),
+        update("theirs", "elsewhere.table.html"),
+      ],
+      edges: [{ id: "e1", source: "p", sourcePort: "text", target: "mine", targetPort: "take" }],
+    });
+
+    expect(await changeColumnIdInFlows(space, "shoot/shots.table.html", "take", "shot", true)).toEqual([
+      "shoot/update.flow.html",
+    ]);
+    const after = graphOf("shoot/update.flow.html");
+    const config = (id: string) => after.nodes.find((each) => each.id === id)?.config;
+    expect(config("mine")).toEqual({
+      tablePath: "shots.table.html",
+      columns: [{ ...COLUMNS[0], id: "shot" }, COLUMNS[1]],
+      values: { shot: "typed" },
+      matchColumn: "shot",
+    });
+    expect(config("theirs")).toEqual(update("theirs", "elsewhere.table.html").config);
+    expect(after.edges.map((edge) => edge.targetPort)).toEqual(["shot"]);
+  });
 });

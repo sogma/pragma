@@ -32,6 +32,9 @@ export interface RowSelection<Row> {
   /** Ticks every row shown, or none once every one is. */
   toggleAll(): void;
   clear(): void;
+  /** Ticks exactly `rows`, a range starting afresh: for rows a fresh read
+   * handed in place of the ones ticked. */
+  replace(rows: readonly Row[]): void;
   /** Drops the rows no longer shown, and the elements a redraw replaced:
    * called once a redraw is in the page, never during one. */
   prune(): void;
@@ -125,6 +128,13 @@ export function createRowSelection<Row>(options: RowSelectionOptions<Row>): RowS
     },
     clear() {
       if (ticked.size > 0) set([], undefined, []);
+    },
+    replace(rows) {
+      set(
+        rows.map((row) => options.key(row)),
+        undefined,
+        [],
+      );
     },
     prune() {
       sweep();

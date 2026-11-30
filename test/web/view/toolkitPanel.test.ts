@@ -54,12 +54,14 @@ function setup() {
   };
   const openFlow = vi.fn(async (_path: string) => {});
   const openBeside = vi.fn(async (_path: string, _group: string) => {});
+  const reloadPath = vi.fn(async (_path: string) => {});
   const tabs = {
     onActivate: watch(listeners.activate),
     onGroupClosed: watch(listeners.closed),
     openEntryBeside: openFlow,
     openBeside,
     openSpacePath: vi.fn(),
+    reloadPath,
   } as never;
   const menuOpen = vi.fn<(options: MenuOpenOptions) => void>();
   const menuIsOpen = vi.fn<(anchor?: HTMLElement) => boolean>(() => false);
@@ -100,6 +102,7 @@ function setup() {
     menuClose,
     openFlow,
     openBeside,
+    reloadPath,
   };
 }
 
@@ -291,7 +294,7 @@ describe("createToolkitPanel", () => {
   });
 
   it("runs a Flow action against the document the button was clicked in", async () => {
-    const { panel, buttons, start, access, openBeside } = setup();
+    const { panel, buttons, start, access, openBeside, reloadPath } = setup();
     panel.setToolkits([rewrite], "draft.md");
     buttons.querySelectorAll<HTMLButtonElement>(".run-button")[1].click();
     expect(start).toHaveBeenCalledWith(
@@ -307,6 +310,9 @@ describe("createToolkitPanel", () => {
     const [invocation] = start.mock.calls[0];
     await invocation.openToSide("notes/summary.md");
     expect(openBeside).toHaveBeenCalledWith("notes/summary.md", "group-1");
+    // A file it writes is read again wherever a tab holds a copy.
+    invocation.wrote("shots.table.html");
+    expect(reloadPath).toHaveBeenCalledWith("shots.table.html");
   });
 
   // Like a result, a failure can land after the user moved off the Tools tab.

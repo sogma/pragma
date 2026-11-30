@@ -6,7 +6,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { type HTMLElement, parse } from "node-html-parser";
-import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT } from "../protocol/addRowNode.ts";
+import { ADD_ROW_NODE_TYPE } from "../protocol/addRowNode.ts";
 import { contentHashFor, parseAppletFile, readAppletFile } from "../protocol/appletFile.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig, appletNodeProblem } from "../protocol/appletNode.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
@@ -35,6 +35,7 @@ import {
   isTableFile,
   type TableFile,
 } from "../protocol/types.ts";
+import { MATCH_COLUMN_KEY, matchColumnOf, UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { readAppletImports } from "./appletImports.ts";
 import { type Access, isSpaceTarget, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { isPrivateFile } from "./tree.ts";
@@ -88,7 +89,7 @@ async function checkFlow(spaceRoot: string, relativePath: string, content: strin
   for (const node of graph.nodes) {
     if (node.type === APPLET_NODE_TYPE) problems.push(...(await fillAppletNode(spaceRoot, flowDir, node)));
     if (node.type === MAKE_OBJECT_NODE_TYPE) problems.push(...(await fillMakeObjectNode(spaceRoot, flowDir, node)));
-    if (node.type === ADD_ROW_NODE_TYPE) problems.push(...(await fillAddRowNode(spaceRoot, flowDir, node, graph)));
+    if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(spaceRoot, flowDir, node, graph)));
     fillSlots(node, graph);
   }
   problems.push(...(await pathProblems(spaceRoot, flowDir, graph)), ...flowAuthoringProblems(graph));
@@ -168,23 +169,37 @@ async function fillMakeObjectNode(spaceRoot: string, flowDir: string, node: Flow
   return [];
 }
 
-// An Add Row node adds to a Table that is already there, the one dragged in
-// or one a wire names. The one dragged in gives its column pins.
-async function fillAddRowNode(
+// What an Add Row's or Update Row's Table is to it, in a problem's words.
+const WRITES_TO: Record<string, string> = { [ADD_ROW_NODE_TYPE]: "adds to", [UPDATE_ROW_NODE_TYPE]: "updates" };
+
+// An Add Row or Update Row node writes a Table that is already there, the
+// one dragged in or one a wire names. The one dragged in gives its column
+// pins, and has the column an Update Row finds its row by.
+async function fillRowWriter(
   spaceRoot: string,
   flowDir: string,
   node: FlowNodeInstance,
   graph: FlowGraph,
 ): Promise<string[]> {
-  const name = nodeName(node, FLOW_NODE_REGISTRY[ADD_ROW_NODE_TYPE]);
+  const definition = FLOW_NODE_REGISTRY[node.type];
+  const name = nodeName(node, definition);
   const { tablePath } = columnPinsConfig(node.config);
   if (!tablePath) {
-    const wired = graph.edges.some((edge) => edge.target === node.id && edge.targetPort === ADD_ROW_PATH_INPUT);
-    return wired ? [] : [`${name}: it names no Table; "tablePath" is the Table it adds to, unless a wire brings one.`];
+    const port = definition?.pathInput?.portId;
+    const wired = graph.edges.some((edge) => edge.target === node.id && edge.targetPort === port);
+    const writes = WRITES_TO[node.type];
+    return wired
+      ? []
+      : [`${name}: it names no Table; "tablePath" is the Table it ${writes}, unless a wire brings one.`];
   }
   const table = await readTable(spaceRoot, flowDir, tablePath, "write");
   if (typeof table === "string") return [`${name}: ${table}`];
   node.config.columns = recordColumns(table.columns);
+  const match = node.type === UPDATE_ROW_NODE_TYPE ? matchColumnOf(node.config) : "";
+  if (match && !table.columns.some((column) => column.id === match)) {
+    const ids = table.columns.map((column) => column.id).join(", ");
+    return [`${name}: no column "${match}" for "${MATCH_COLUMN_KEY}" (it has ${ids})`];
+  }
   return [];
 }
 
@@ -245,8 +260,8 @@ async function pathProblems(spaceRoot: string, flowDir: string, graph: FlowGraph
   for (const node of graph.nodes) {
     const definition = FLOW_NODE_REGISTRY[node.type];
     const capability = definition?.capabilityFor?.(node.config);
-    // An Add Row node's Table was read to fill the node in.
-    if (!capability || !("path" in capability) || node.type === ADD_ROW_NODE_TYPE) continue;
+    // An Add Row's or Update Row's Table was read to fill the node in.
+    if (!capability || !("path" in capability) || Object.hasOwn(WRITES_TO, node.type)) continue;
     const generates = capability.type === "generateImage" || capability.type === "generateVideo";
     const writes = capability.type === "writeDocument" || generates;
     const found = await findEntry(

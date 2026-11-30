@@ -7,7 +7,7 @@ import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, placeholder, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { HandleType as XYHandleType } from "@xyflow/system";
 import { minimalSetup } from "codemirror";
-import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT, addRowColumns } from "../../src/protocol/addRowNode.ts";
+import { ADD_ROW_NODE_TYPE, addRowColumns } from "../../src/protocol/addRowNode.ts";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
@@ -49,6 +49,7 @@ import {
   noFileAt,
   type TableColumn,
 } from "../../src/protocol/types.ts";
+import { UPDATE_ROW_NODE_TYPE, updateRowColumns } from "../../src/protocol/updateRowNode.ts";
 import type { WiredInputs } from "../../src/protocol/videoModes.ts";
 import { offeredResolutions, sentResolution } from "../../src/protocol/videoResolution.ts";
 import { type ChartView, createChartView } from "../chart/chartView.ts";
@@ -178,6 +179,14 @@ function configPinValues(node: FlowNodeInstance): Record<string, string | undefi
   if (node.type !== "int") return undefined;
   const value = intValue(text("value"));
   return { int: value === undefined ? undefined : String(value) };
+}
+
+// The columns an Add Row or Update Row gives pins, as its config records
+// them; undefined for a node that writes no row.
+function writerColumns(node: Pick<FlowNodeInstance, "type" | "config">): TableColumn[] | undefined {
+  if (node.type === ADD_ROW_NODE_TYPE) return addRowColumns(node.config);
+  if (node.type === UPDATE_ROW_NODE_TYPE) return updateRowColumns(node.config);
+  return undefined;
 }
 
 const TEMPLATE_VARIABLE_VIEW: SlotView = { ...TEMPLATE_VARIABLE_SLOTS, noun: "variable" };
@@ -1088,25 +1097,38 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // The control for a column's unwired value, by its type. A media or path
   // column has none: it takes a path from a wire. A timestamp says what the
   // Table fills in, which is the Table's to decide, not the node's.
+  //
+  // On an Update Row a blank keeps the cell as it is, so every control can
+  // show "Unchanged": a select or checkbox showing a value it wouldn't write
+  // would claim a change the run never makes.
   function createColumnControl(node: FlowNodeInstance, column: TableColumn): HTMLElement | undefined {
     const stored = columnPinsConfig(node.config).values[column.id];
     const save = (value: string) => {
       node.config.values = { ...columnPinsConfig(node.config).values, [column.id]: value };
       persistGraph();
     };
+    const keeps = node.type === UPDATE_ROW_NODE_TYPE;
+    const unchanged = { value: "", label: "Unchanged" };
 
     switch (column.type) {
       case "media":
       case "path":
         return undefined;
       case "timestamp": {
-        if (column.default !== "now") return undefined;
+        if (keeps || column.default !== "now") return undefined;
         const hint = document.createElement("span");
         hint.className = "flow-port-hint";
         hint.textContent = "time added";
         return hint;
       }
       case "checkbox": {
+        if (keeps) {
+          const states = [
+            { value: "true", label: "Checked" },
+            { value: "false", label: "Unchecked" },
+          ];
+          return createSelectControl(stored ?? "", [unchanged, ...states], save);
+        }
         const input = document.createElement("input");
         input.type = "checkbox";
         input.className = "nodrag";
@@ -1115,12 +1137,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         return input;
       }
       case "select": {
-        const options = column.options ?? [];
-        return createSelectControl(
-          stored ?? options[0] ?? "",
-          options.map((option) => ({ value: option, label: option })),
-          save,
-        );
+        const options = (column.options ?? []).map((option) => ({ value: option, label: option }));
+        if (keeps) return createSelectControl(stored ?? "", [unchanged, ...options], save);
+        return createSelectControl(stored ?? options[0]?.value ?? "", options, save);
       }
       case "score": {
         const marks = createScoreControl({ field: column, value: stored ?? "", label: column.label, onChange: save });
@@ -1134,6 +1153,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         input.type = "text";
         input.className = "form-input nodrag";
         if (column.type === "integer") input.inputMode = "numeric";
+        if (keeps) input.placeholder = unchanged.label;
         input.value = stored ?? "";
         input.addEventListener("input", () => save(input.value));
         if (column.type === "text") attachPlaceholderSuggestions(input, () => dateChoices(new Date()));
@@ -1152,12 +1172,16 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return picker.el;
   }
 
-  // An Add Row node's Table: where the row goes, and, read again on every
-  // build, the columns its pins follow. While it gives pins it shows through
-  // a wired path too (`gives-columns`), since the pins are still its.
-  function createAddRowContent(node: FlowNodeInstance): AddRowPicker {
-    const picker = pickers.createAddRowPicker(node, () => deps.remount(node.id));
-    picker.el.classList.toggle("gives-columns", addRowColumns(node.config).length > 0);
+  // An Add Row's or Update Row's Table: the one it writes, and, read again
+  // on every build, the columns its pins follow. While it gives pins it shows
+  // through a wired path too (`gives-columns`), since the pins are still its.
+  function createRowWriterContent(node: FlowNodeInstance): AddRowPicker {
+    const remount = () => deps.remount(node.id);
+    const picker =
+      node.type === UPDATE_ROW_NODE_TYPE
+        ? pickers.createUpdateRowPicker(node, remount)
+        : pickers.createAddRowPicker(node, remount);
+    picker.el.classList.toggle("gives-columns", (writerColumns(node) ?? []).length > 0);
     tablePickers.set(node.id, picker);
     void syncTableColumns(node, picker);
     return picker;
@@ -1177,16 +1201,18 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (!tablePath) return;
     const file = await readTableFor(tablePath, picker);
     if (!file) return;
+    const pathPort = FLOW_NODE_REGISTRY[node.type]?.pathInput?.portId;
     const wired =
-      node.type === ADD_ROW_NODE_TYPE &&
-      deps.graph().edges.some((edge) => edge.target === node.id && edge.targetPort === ADD_ROW_PATH_INPUT);
+      writerColumns(node) !== undefined &&
+      deps.graph().edges.some((edge) => edge.target === node.id && edge.targetPort === pathPort);
     if (file.missing) {
       if (node.type === MAKE_OBJECT_NODE_TYPE) picker.setDetail(`${noFileAt(file.path)}. Its columns are kept.`);
       else if (!wired && "setMissing" in picker) picker.setMissing(noFileAt(file.path));
       return;
     }
     const columns = recordColumns(file.columns);
-    if (wired && addRowColumns({ columns }).length > 0) picker.setDetail("Sets the columns. The wire picks the Table.");
+    const pinned = writerColumns({ ...node, config: { columns } }) ?? [];
+    if (wired && pinned.length > 0) picker.setDetail("Sets the columns. The wire picks the Table.");
     else picker.describe(file.columns.length, file.rows.length);
     if (JSON.stringify(columns) === JSON.stringify(saved)) return;
     node.config.columns = columns;
@@ -2347,9 +2373,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const columns =
       flowNode.type === MAKE_OBJECT_NODE_TYPE
         ? columnPinsConfig(flowNode.config).columns
-        : flowNode.type === ADD_ROW_NODE_TYPE
-          ? addRowColumns(flowNode.config)
-          : [];
+        : (writerColumns(flowNode) ?? []);
     const referenceSlots = definition.referenceSlots;
     const slotPorts = (spec: SlotSpec | undefined) =>
       spec ? Array.from({ length: spec.max }, (_, i) => spec.portId(i + 1)) : [];
@@ -2522,9 +2546,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === MAKE_OBJECT_NODE_TYPE) {
       contentEl.appendChild(createMakeObjectContent(flowNode));
-    } else if (flowNode.type === ADD_ROW_NODE_TYPE) {
-      pathPicker = createAddRowContent(flowNode);
+    } else if (writerColumns(flowNode) !== undefined) {
+      pathPicker = createRowWriterContent(flowNode);
       contentEl.appendChild(pathPicker.el);
+      if (flowNode.type === UPDATE_ROW_NODE_TYPE) contentEl.appendChild(pickers.createMatchColumnField(flowNode));
     } else if (flowNode.type === APPLET_NODE_TYPE) {
       contentEl.appendChild(createAppletContent(flowNode));
     } else if (flowNode.type === "chart") {

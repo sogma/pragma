@@ -31,6 +31,7 @@ import {
   performSandboxGenerateOptions,
   performSandboxGenerateVideo,
   performSandboxRead,
+  performSandboxUpdateRow,
   performSandboxWrite,
   readSandboxDocument,
 } from "./sandbox.ts";
@@ -140,6 +141,7 @@ export async function runFlowHeadless(
       read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath),
       write: (_kind, _path, targetPath, content) => performSandboxWrite(spaceRoot, doc, targetPath, content),
       addRow: (_kind, _path, targetPath, values) => performSandboxAddRow(spaceRoot, doc, targetPath, values),
+      updateRow: (_kind, _path, targetPath, request) => performSandboxUpdateRow(spaceRoot, doc, targetPath, request),
       addToNote: (_kind, _path, targetPath, text, mode) =>
         performSandboxAddToNote(spaceRoot, doc, targetPath, text, mode),
       generate: (_kind, _path, body, signal) => performSandboxGenerate(spaceRoot, doc, body, signal),

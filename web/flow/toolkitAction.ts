@@ -42,6 +42,9 @@ export interface ToolkitInvocation {
   // Opens a file beside the group the button was clicked in, focus staying
   // in the document.
   openToSide(path: string): Promise<void>;
+  // A file the run wrote, by its path from the space root: a tab holding its
+  // own copy, as the Table the button was clicked in does, reads it again.
+  wrote(path: string): void;
 }
 
 /** The ask after a For Each zone's first generation, as a run's row shows
@@ -224,6 +227,7 @@ export async function runToolkitAction(
     jobStarting: row.jobStarting,
     document,
     openToSide: invocation.openToSide,
+    wrote: invocation.wrote,
     confirmRest:
       ask &&
       (({ done, rest, word, files }) => {

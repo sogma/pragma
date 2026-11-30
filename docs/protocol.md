@@ -1065,9 +1065,10 @@ The source map below is the only part of this document that names implementation
 | Applet manifest read, content hash | `src/protocol/appletFile.ts` |
 | Applet imports | `src/server/appletImports.ts` |
 | Applet nodes: config, reports, the save rule | `src/protocol/appletNode.ts`, `web/flow/appletFrame.ts` |
-| Column pins of Make Object and Add Row nodes: config, field values | `src/protocol/columnPins.ts` |
+| Column pins of Make Object, Add Row and Update Row nodes: config, field values | `src/protocol/columnPins.ts` |
 | Make Object nodes: ports | `src/protocol/makeObjectNode.ts` |
 | Add Row nodes: ports, cell text | `src/protocol/addRowNode.ts` |
+| Update Row nodes: ports, the column and field a row is found by | `src/protocol/updateRowNode.ts` |
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |

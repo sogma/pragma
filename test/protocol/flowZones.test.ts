@@ -28,6 +28,7 @@ function context(read: Read, overrides: Partial<NodeExecutionContext> = {}): Nod
       read,
       write: vi.fn(),
       addRow: vi.fn(),
+      updateRow: vi.fn(),
       addToNote: vi.fn(),
       generate: vi.fn(async () => ({ reply: "made", model: "m" })),
       generateOptions: vi.fn(),

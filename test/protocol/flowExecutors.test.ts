@@ -27,6 +27,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       read: sandboxRead,
       write: vi.fn(),
       addRow: vi.fn(),
+      updateRow: vi.fn(),
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
@@ -358,6 +359,7 @@ describe("the Generate Options node", () => {
           read: sandboxRead,
           write: vi.fn(),
           addRow: vi.fn(),
+          updateRow: vi.fn(),
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions,
@@ -385,6 +387,7 @@ describe("the Generate Options node", () => {
       read: sandboxRead,
       write: vi.fn(),
       addRow: vi.fn(),
+      updateRow: vi.fn(),
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions,
@@ -1014,6 +1017,7 @@ describe("Write Note", () => {
       read: sandboxRead,
       write,
       addRow: vi.fn(),
+      updateRow: vi.fn(),
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
@@ -1036,6 +1040,7 @@ describe("Write Note", () => {
       read: sandboxRead,
       write,
       addRow: vi.fn(),
+      updateRow: vi.fn(),
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),
@@ -1073,6 +1078,7 @@ describe("Write Folder Note", () => {
     read: sandboxRead,
     write,
     addRow: vi.fn(),
+    updateRow: vi.fn(),
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),
@@ -1269,6 +1275,7 @@ describe("Add Row", () => {
     read: sandboxRead,
     write: vi.fn(),
     addRow,
+    updateRow: vi.fn(),
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),
@@ -1363,6 +1370,100 @@ describe("Add Row", () => {
   });
 });
 
+describe("Update Row", () => {
+  const updateNode = (config: Record<string, unknown>): FlowNodeInstance => ({
+    id: "updateRow-1",
+    type: "updateRow",
+    position: { x: 0, y: 0 },
+    config: { tablePath: "renders/log.table.html", ...config },
+  });
+  const sandboxWith = (updateRow: NodeExecutionContext["sandbox"]["updateRow"]) => ({
+    read: sandboxRead,
+    write: vi.fn(),
+    addRow: vi.fn(),
+    updateRow,
+    addToNote: vi.fn(),
+    generate: vi.fn(),
+    generateOptions: vi.fn(),
+    generateImage: vi.fn(),
+    generateVideo: vi.fn(),
+  });
+  const object = (value: unknown) => ({ type: "object" as const, value });
+  const columns = [
+    { id: "shot", label: "Shot", type: "text" },
+    { id: "frame", label: "Frame", type: "media" },
+    { id: "status", label: "Status", type: "select", options: ["Draft", "Framed"] },
+    { id: "keep", label: "Keep", type: "checkbox" },
+    { id: "note", label: "Note", type: "text" },
+  ];
+
+  // As Add Row's: a column's pin, then the row's field, then what the card
+  // holds. A typed blank sets nothing, so the cell keeps what it holds.
+  it("finds the row by the match's fields and sets what its pins, row and card give", async () => {
+    const updateRow = vi.fn(async () => ({ path: "renders/log.table.html" }));
+    const wrote = vi.fn();
+    const outputs = await NODE_EXECUTORS.updateRow(
+      updateNode({ columns, values: { status: "Framed", note: "", keep: "{{$date}}" }, matchColumn: "shot" }),
+      {
+        match: object({ shot: "12A", take: 3, approved: false, tags: ["wide"], gone: null }),
+        row: object({ keep: true, status: "Draft" }),
+        frame: { type: "text", value: "renders/12a.png" },
+      },
+      context({ sandbox: sandboxWith(updateRow), wrote }),
+    );
+    expect(updateRow).toHaveBeenCalledWith("flow", "picture.flow.html", "renders/log.table.html", {
+      match: { shot: "12A", take: "3", approved: "false" },
+      matchColumn: "shot",
+      values: { keep: "true", status: "Draft", frame: "renders/12a.png" },
+    });
+    expect(outputs).toEqual({ path: { type: "text", value: "/renders/log.table.html" } });
+    expect(wrote).toHaveBeenCalledWith("renders/log.table.html");
+  });
+
+  it("leaves the match column to the Table's first when the node names none", async () => {
+    const updateRow = vi.fn(async () => ({ path: "renders/log.table.html" }));
+    await NODE_EXECUTORS.updateRow(
+      updateNode({ columns, values: { status: "Framed" } }),
+      { match: object({ shot: "12A" }) },
+      context({ sandbox: sandboxWith(updateRow) }),
+    );
+    expect(updateRow).toHaveBeenCalledWith("flow", "picture.flow.html", "renders/log.table.html", {
+      match: { shot: "12A" },
+      matchColumn: "",
+      values: { status: "Framed" },
+    });
+  });
+
+  it("changes nothing with no row to find, nothing to set, or a denied grant", async () => {
+    const updateRow = vi.fn();
+    const granted = context({ sandbox: sandboxWith(updateRow) });
+    const match = { match: object({ shot: "12A" }) };
+    await expect(NODE_EXECUTORS.updateRow(updateNode({ columns }), {}, granted)).rejects.toThrow(
+      "Nothing to match: wire the row to find into its match input",
+    );
+    await expect(
+      NODE_EXECUTORS.updateRow(updateNode({ columns }), { match: object(["12A"]) }, granted),
+    ).rejects.toThrow("Its match input isn't a record of fields");
+    await expect(
+      NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "" } }), match, granted),
+    ).rejects.toThrow("Nothing to set: give a column a value, wired or typed");
+    const denied = context({ sandbox: sandboxWith(updateRow), ensureCapability: vi.fn(async () => false) });
+    await expect(
+      NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "x" } }), match, denied),
+    ).rejects.toThrow('Permission denied to write "renders/log.table.html"');
+    expect(updateRow).not.toHaveBeenCalled();
+  });
+
+  it("fails, naming why, with no Table or a file that isn't one", async () => {
+    await expect(NODE_EXECUTORS.updateRow(updateNode({ tablePath: "" }), {}, context())).rejects.toThrow(
+      "Drag the Table to update onto this node",
+    );
+    await expect(NODE_EXECUTORS.updateRow(updateNode({ tablePath: "notes/log.md" }), {}, context())).rejects.toThrow(
+      '"notes/log.md" is no longer a table',
+    );
+  });
+});
+
 describe("the Generate Image node", () => {
   const imageNode = (config: Record<string, unknown> = {}): FlowNodeInstance => ({
     id: "gen-1",
@@ -1399,6 +1500,7 @@ describe("the Generate Image node", () => {
           read: sandboxRead,
           write: vi.fn(),
           addRow: vi.fn(),
+          updateRow: vi.fn(),
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
@@ -1499,6 +1601,7 @@ describe("the Generate Image node", () => {
           read: sandboxRead,
           write: vi.fn(),
           addRow: vi.fn(),
+          updateRow: vi.fn(),
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
@@ -1527,6 +1630,7 @@ describe("the Generate Image node", () => {
           read: sandboxRead,
           write: vi.fn(),
           addRow: vi.fn(),
+          updateRow: vi.fn(),
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
@@ -1574,6 +1678,7 @@ describe("the Generate Image node", () => {
           read: sandboxRead,
           write: vi.fn(),
           addRow: vi.fn(),
+          updateRow: vi.fn(),
           addToNote: vi.fn(),
           generate: vi.fn(),
           generateOptions: vi.fn(),
@@ -1641,6 +1746,7 @@ describe("the Generate Text node's images", () => {
           read: sandboxRead,
           write: vi.fn(),
           addRow: vi.fn(),
+          updateRow: vi.fn(),
           addToNote: vi.fn(),
           generate,
           generateOptions: vi.fn(),
@@ -1684,6 +1790,7 @@ describe("a text generation as it settles", () => {
     read: sandboxRead,
     write: vi.fn(),
     addRow: vi.fn(),
+    updateRow: vi.fn(),
     addToNote: vi.fn(),
     generate,
     generateOptions: vi.fn(),
@@ -1757,6 +1864,7 @@ describe("the Generate Video node", () => {
     read: vi.fn(),
     write: vi.fn(),
     addRow: vi.fn(),
+    updateRow: vi.fn(),
     addToNote: vi.fn(),
     generate: vi.fn(),
     generateOptions: vi.fn(),

@@ -15,6 +15,7 @@ import {
   performSandboxAddRow,
   performSandboxAddToNote,
   performSandboxRead,
+  performSandboxUpdateRow,
   performSandboxWrite,
   readSandboxDocument,
   readSandboxTarget,
@@ -435,6 +436,122 @@ describe("adding a row", () => {
     await expect(performSandboxAddRow(space, await rowFlow(), "beside.table.html", {})).rejects.toThrow(
       'No table at "projects/beside.table.html"',
     );
+  });
+});
+
+describe("updating a row", () => {
+  const SHOT_FLOW = serializeFlowFile({
+    version: "1.0",
+    name: "Shots",
+    graph: {
+      nodes: [
+        { id: "u", type: "updateRow", position: { x: 0, y: 0 }, config: { tablePath: "space:shots/shots.table.html" } },
+      ],
+      edges: [],
+    },
+  });
+  const SHOTS = serializeTableFile({
+    version: "1.0",
+    name: "Shots",
+    metadata: [
+      { key: "created", values: ["2026-01-01"] },
+      { key: "modified", values: ["2026-01-02"] },
+    ],
+    columns: [
+      { id: "shot", label: "Shot", type: "text" },
+      { id: "scene", label: "Scene", type: "text" },
+      { id: "frame", label: "Frame", type: "media" },
+      { id: "status", label: "Status", type: "select", options: ["Draft", "Framed"] },
+    ],
+    rows: [
+      { values: { shot: "12A", scene: "12", frame: "", status: "Draft" } },
+      { values: { shot: "12B", scene: "12", frame: "12b.png", status: "Framed" } },
+      { values: { shot: "13A", scene: "13", frame: "", status: "Draft" } },
+    ],
+  });
+  const shotsPath = () => path.join(space, "shots", "shots.table.html");
+  const target = "space:shots/shots.table.html";
+  const rows = () => readFileSync(shotsPath(), "utf8").match(/<tr><td>.*<\/tr>/g);
+
+  beforeEach(async () => {
+    mkdirSync(path.join(space, "projects"));
+    mkdirSync(path.join(space, "shots"));
+    writeFileSync(path.join(space, "projects", "shots.flow.html"), SHOT_FLOW);
+    writeFileSync(shotsPath(), SHOTS);
+    saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
+    const flow = await readSandboxDocument(space, "flow", "projects/shots.flow.html");
+    await grantCapability(space, flow.subject, "writeDocument:space:shots/shots.table.html");
+  });
+
+  const shotFlow = () => readSandboxDocument(space, "flow", "projects/shots.flow.html");
+  const update = async (match: Record<string, string>, values: Record<string, string>, matchColumn = "") =>
+    performSandboxUpdateRow(space, await shotFlow(), target, { match, matchColumn, values });
+
+  it("needs the Table declared and granted", async () => {
+    const flow = await readSandboxDocument(space, "flow", "f.flow.html");
+    const request = { match: { shot: "12A" }, matchColumn: "", values: { status: "Framed" } };
+    expect(await statusOf(performSandboxUpdateRow(space, flow, target, request))).toBe(400);
+    const fresh = await shotFlow();
+    const other = '{"id":"v","type":"updateRow","position":{"x":0,"y":0},"config":{"tablePath":"other.table.html"}}';
+    writeFileSync(
+      path.join(space, "projects", "shots.flow.html"),
+      SHOT_FLOW.replace('"nodes":[', `"nodes":[${other},`),
+    );
+    const changed = await shotFlow();
+    expect(changed.subject.contentHash).not.toBe(fresh.subject.contentHash);
+    expect(await statusOf(performSandboxUpdateRow(space, changed, target, request))).toBe(403);
+  });
+
+  // A diff of the change is the row's line and the modified date.
+  it("finds the row by its first column and sets only the cells given", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-07T12:32:05.250Z"), toFake: ["Date"] });
+    try {
+      expect(
+        await update({ shot: "12A", scene: "ignored" }, { status: "Framed", frame: "space:shots/12a.png" }),
+      ).toEqual({ path: "shots/shots.table.html" });
+    } finally {
+      vi.useRealTimers();
+    }
+    const before = SHOTS.split("\n");
+    const after = readFileSync(shotsPath(), "utf8").split("\n");
+    expect(after.filter((line) => !before.includes(line))).toEqual([
+      expect.stringContaining("<dt>modified</dt><dd>2026-10-07</dd>"),
+      "      <tr><td>12A</td><td>12</td><td>12a.png</td><td>Framed</td></tr>",
+    ]);
+  });
+
+  it("finds it by the column the node names, and a media column by the entry it names", async () => {
+    await update({ scene: "13" }, { status: "Framed" }, "scene");
+    expect(rows()?.[2]).toBe("<tr><td>13A</td><td>13</td><td></td><td>Framed</td></tr>");
+    await update({ frame: "/shots/12b.png" }, { status: "Draft" }, "frame");
+    expect(rows()?.[1]).toBe("<tr><td>12B</td><td>12</td><td>12b.png</td><td>Draft</td></tr>");
+    await update({ frame: "../shots/12b.png" }, { scene: "14" }, "frame");
+    expect(rows()?.[1]).toBe("<tr><td>12B</td><td>14</td><td>12b.png</td><td>Draft</td></tr>");
+  });
+
+  it("refuses, writing nothing, when no row matches or several do", async () => {
+    await expect(update({ shot: "99" }, { status: "Framed" })).rejects.toThrow(
+      'No row of "space:shots/shots.table.html" has Shot "99"',
+    );
+    await expect(update({ scene: "12" }, { status: "Framed" }, "scene")).rejects.toThrow(
+      '2 rows of "space:shots/shots.table.html" have Scene "12". Match on a column that tells them apart.',
+    );
+    expect(readFileSync(shotsPath(), "utf8")).toBe(SHOTS);
+  });
+
+  it("refuses a column the Table lacks, and a match without the field it is found by", async () => {
+    expect(await statusOf(update({ shot: "12A" }, { gone: "x" }))).toBe(400);
+    expect(await statusOf(update({ shot: "12A" }, { status: "Framed" }, "gone"))).toBe(400);
+    await expect(update({ scene: "12" }, { status: "Framed" })).rejects.toThrow('The row to match has no "shot" field');
+    const newer = SHOTS.replace('data-format-version="1.0"', 'data-format-version="2.0"');
+    writeFileSync(shotsPath(), newer);
+    expect(await statusOf(update({ shot: "12A" }, { status: "Framed" }))).toBe(400);
+    expect(readFileSync(shotsPath(), "utf8")).toBe(newer);
+  });
+
+  it("writes nothing when the row already holds every value given", async () => {
+    await update({ shot: "12B" }, { status: "Framed", frame: "space:shots/12b.png" });
+    expect(readFileSync(shotsPath(), "utf8")).toBe(SHOTS);
   });
 });
 

@@ -18,7 +18,9 @@ import type {
   SandboxGrantRequestBody,
   SandboxReadResult,
   SandboxUnattendedRequestBody,
+  SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
+  UpdateRowResponse,
   VideoReferencePayload,
 } from "../../protocol/api.ts";
 import { modelSettingValues, VIDEO_REFERENCES_MAX } from "../../protocol/flowNodes.ts";
@@ -33,6 +35,7 @@ import {
   performSandboxGenerate,
   performSandboxGenerateOptions,
   performSandboxRead,
+  performSandboxUpdateRow,
   performSandboxWrite,
   readSandboxDocument,
   type SandboxDocument,
@@ -47,6 +50,7 @@ import { type EveryField, type Incoming, type RouteContext, sendDispatchError, s
 type IncomingSandboxBody = Incoming<
   SandboxWriteRequestBody &
     SandboxAddRowRequestBody &
+    SandboxUpdateRowRequestBody &
     SandboxAddToNoteRequestBody &
     SandboxGrantRequestBody &
     SandboxGenerateOptionsRequestBody &
@@ -88,6 +92,18 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
   function requireString(value: unknown, name: string): string {
     if (typeof value !== "string") throw new SandboxRequestError(400, `Missing ${name}`);
     return value;
+  }
+
+  // A row's cells arrive whole or not at all: one that isn't text refuses
+  // the row rather than writing the rest of it.
+  function textRecord(value: unknown, name: string): Record<string, string> {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw new SandboxRequestError(400, `Missing ${name}`);
+    }
+    if (Object.values(value).some((cell) => typeof cell !== "string")) {
+      throw new SandboxRequestError(400, "Every cell must be text");
+    }
+    return value as Record<string, string>;
   }
 
   // A start's id goes back with its job to every window listing it, so only
@@ -159,19 +175,20 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
     return c.body(null, 204);
   });
 
-  // A row's cells arrive whole or not at all: one that isn't text refuses the
-  // row rather than writing the rest of it.
   sandboxRoute("add-row", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
-    const values: unknown = body.values;
-    if (typeof values !== "object" || values === null || Array.isArray(values)) {
-      throw new SandboxRequestError(400, "Missing values");
-    }
-    if (Object.values(values).some((value) => typeof value !== "string")) {
-      throw new SandboxRequestError(400, "Every cell must be text");
-    }
-    const row = values as Record<string, string>;
+    const row = textRecord(body.values, "values");
     return c.json<AddRowResponse>(await performSandboxAddRow(spaceRoot, doc, targetPath, row));
+  });
+
+  sandboxRoute("update-row", async (c, body, doc) => {
+    const targetPath = requireString(body.targetPath, "targetPath");
+    const match = textRecord(body.match, "match");
+    const values = textRecord(body.values, "values");
+    const matchColumn = body.matchColumn ?? "";
+    if (typeof matchColumn !== "string") throw new SandboxRequestError(400, "matchColumn must be text");
+    const request = { match, matchColumn, values };
+    return c.json<UpdateRowResponse>(await performSandboxUpdateRow(spaceRoot, doc, targetPath, request));
   });
 
   sandboxRoute("add-to-note", async (c, body, doc) => {

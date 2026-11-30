@@ -44,6 +44,6 @@ describe("addNodeMenu", () => {
 
   it('finds every node that reads or writes a Table when searching "table"', () => {
     const found = (openMenu().search?.filter("table") ?? []).map((leaf) => leaf.data?.nodeType);
-    expect(found).toEqual(expect.arrayContaining(["loadRow", "loadRandomRow", "loadTableRows", "addRow"]));
+    expect(found).toEqual(expect.arrayContaining(["loadRow", "loadRandomRow", "loadTableRows", "addRow", "updateRow"]));
   });
 });

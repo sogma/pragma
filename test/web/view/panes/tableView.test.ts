@@ -276,16 +276,57 @@ describe("row add/delete", () => {
     expect(editing.editorTable.querySelector("tbody tr")?.classList.contains("is-selected")).toBe(false);
   });
 
-  it("keeps the selection across a redraw of the same rows, and drops it for a fresh read", () => {
+  it("keeps the selection across a redraw of the same rows", () => {
     const { tableView, editorTable } = setup(false, false);
     tableView.render(sampleFile());
     rowBox(editorTable, 0).click();
     tableView.refresh();
     expect(editorTable.querySelector("tbody tr")?.classList.contains("is-selected")).toBe(true);
     expect(rowBox(editorTable, 0).checked).toBe(true);
-    tableView.render(sampleFile());
-    expect(editorTable.querySelector("tbody tr")?.classList.contains("is-selected")).toBe(false);
-    expect(deleteOf(tableView).hidden).toBe(true);
+  });
+
+  // A Flow writing back into the ticked rows reloads the Table under them:
+  // it changes those rows or adds rows after the last, and the ticks stay
+  // on the rows in their places. Any other change clears them.
+  describe("a fresh read of the same Table", () => {
+    const three = (values: string[]) =>
+      sampleFile({ rows: values.map((name) => ({ values: { name, done: "false" } })) });
+    const ticked = (editorTable: HTMLElement) =>
+      [...editorTable.querySelectorAll("tbody tr")].map((row) => row.classList.contains("is-selected"));
+
+    it("keeps the ticks when only the ticked rows changed, or rows were added after", () => {
+      const { tableView, editorTable } = setup(false, false);
+      tableView.render(three(["a", "b", "c"]));
+      rowBox(editorTable, 0).click();
+      rowBox(editorTable, 2).click();
+      tableView.render(three(["a, drafted", "b", "c, drafted", "d"]));
+      expect(ticked(editorTable)).toEqual([true, false, true, false]);
+      expect(rowBox(editorTable, 2).checked).toBe(true);
+      expect(deleteOf(tableView).hidden).toBe(false);
+    });
+
+    it("clears them when an unticked row changed or a row went", () => {
+      const changed = setup(false, false);
+      changed.tableView.render(three(["a", "b", "c"]));
+      rowBox(changed.editorTable, 0).click();
+      changed.tableView.render(three(["a", "b, edited", "c"]));
+      expect(ticked(changed.editorTable)).toEqual([false, false, false]);
+      expect(deleteOf(changed.tableView).hidden).toBe(true);
+
+      const shorter = setup(false, false);
+      shorter.tableView.render(three(["a", "b", "c"]));
+      rowBox(shorter.editorTable, 1).click();
+      shorter.tableView.render(three(["b", "c"]));
+      expect(ticked(shorter.editorTable)).toEqual([false, false]);
+    });
+
+    it("starts another Table with none", () => {
+      const { tableView, editorTable } = setup(false, false);
+      tableView.render(sampleFile());
+      rowBox(editorTable, 0).click();
+      tableView.render(sampleFile({ path: "other.table.html" }));
+      expect(ticked(editorTable)).toEqual([false]);
+    });
   });
 });
 

@@ -36,7 +36,10 @@ export interface ToolkitPanelDeps {
    * so a stale run's failure can't overwrite what that group shows. */
   activePath(group: string): string | undefined;
   /** The tab session, read when it is used: it is built after the panel. */
-  tabs(): Pick<Tabs, "onActivate" | "onGroupClosed" | "openEntryBeside" | "openBeside" | "openSpacePath">;
+  tabs(): Pick<
+    Tabs,
+    "onActivate" | "onGroupClosed" | "openEntryBeside" | "openBeside" | "openSpacePath" | "reloadPath"
+  >;
   /** Brings the panel back into view. What a run draws lands where its
    * button was, and the user may have switched away while it ran. */
   reveal(): void;
@@ -93,7 +96,8 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       stop: (why) => stop(why),
       openToSide,
     });
-    const invocation = { flow: { path: toolkit.path, name: toolkit.name }, path, source, openToSide };
+    const wrote = (file: string) => void tabs.reloadPath(file);
+    const invocation = { flow: { path: toolkit.path, name: toolkit.name }, path, source, openToSide, wrote };
     const run = deps.start(invocation, action.nodeId, listed);
     stop = run.stop;
     // The run's document access is bound to its group's pane, so the run

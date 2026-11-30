@@ -1355,6 +1355,54 @@ describe("API contract — sandbox broker", () => {
     );
   });
 
+  // The row to find and the cells to set arrive whole, every one text.
+  it("a row of a Table changes through a granted writeDocument, found by one field", async () => {
+    await writeFile(
+      path.join(testServer.spaceRoot, "shots.flow.html"),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Shots",
+        graph: {
+          nodes: [{ id: "u", type: "updateRow", position: { x: 0, y: 0 }, config: { tablePath: "shots.table.html" } }],
+          edges: [],
+        },
+      }),
+    );
+    await writeFile(
+      path.join(testServer.spaceRoot, "shots.table.html"),
+      serializeTableFile({
+        version: "1.0",
+        name: "Shots",
+        columns: [
+          { id: "shot", label: "Shot", type: "text" },
+          { id: "note", label: "Note", type: "text" },
+        ],
+        rows: [{ values: { shot: "12A", note: "" } }, { values: { shot: "12B", note: "" } }],
+      }),
+    );
+    const change = {
+      kind: "flow",
+      path: "shots.flow.html",
+      targetPath: "shots.table.html",
+      match: { shot: "12B" },
+      matchColumn: "",
+      values: { note: "hello" },
+    };
+    expect((await post("update-row", change)).status).toBe(403);
+    const grant = { kind: "flow", path: "shots.flow.html", capabilityKey: "writeDocument:space:shots.table.html" };
+    expect((await post("grant", grant)).status).toBe(204);
+    expect((await post("update-row", { ...change, values: { note: 3 } })).status).toBe(400);
+    expect((await post("update-row", { ...change, match: ["12B"] })).status).toBe(400);
+    expect((await post("update-row", { ...change, matchColumn: 1 })).status).toBe(400);
+    expect((await post("update-row", { ...change, match: { shot: "99" } })).status).toBe(400);
+    const res = await post("update-row", change);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ path: "shots.table.html" });
+    expect(await readFile(path.join(testServer.spaceRoot, "shots.table.html"), "utf8")).toContain(
+      "<tr><td>12A</td><td></td></tr>\n      <tr><td>12B</td><td>hello</td></tr>",
+    );
+  });
+
   // The place is the host's to find, so the request names only the mode, and
   // a mode it doesn't know is refused rather than guessed at.
   it("text lands in a note through a granted writeDocument, where affixMode says", async () => {

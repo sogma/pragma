@@ -1466,13 +1466,13 @@ describe("a Make Object node's card", () => {
   });
 
   // A row object keys a field by the id, which the label needn't match.
-  it("shows a column pin's id over its name, on Add Row as on Make Object", () => {
+  it("shows a column pin's id over its name, on Add Row and Update Row as on Make Object", () => {
     const { cards } = setup();
     const own = [
       { id: "due_date", label: "Due date", type: "timestamp" },
       { id: "prompt", label: "Prompt", type: "text" },
     ];
-    for (const type of ["makeObject", "addRow"]) {
+    for (const type of ["makeObject", "addRow", "updateRow"]) {
       const el = cards.build(node(type, { tablePath: "renders/log.table.html", columns: own }));
       const names = [...el.querySelectorAll<HTMLElement>(".flow-node-inputs .flow-port-label")].filter((label) =>
         own.some((column) => column.label === label.textContent),
@@ -1725,6 +1725,82 @@ describe("an Add Row node's card", () => {
   });
 });
 
+describe("an Update Row node's card", () => {
+  const columns = [
+    { id: "shot", label: "Shot", type: "text" },
+    { id: "keep", label: "Keep", type: "checkbox" },
+    { id: "status", label: "Status", type: "select", options: ["Draft", "Framed"] },
+    { id: "added", label: "Added", type: "timestamp", default: "now" },
+  ];
+  const updateNode = (config: Record<string, unknown> = {}) =>
+    node("updateRow", { tablePath: "space:shots/shots.table.html", columns, ...config });
+  const matchSelect = (el: HTMLElement) =>
+    [...el.querySelectorAll(".flow-config-field")]
+      .find((field) => field.querySelector(".flow-config-label")?.textContent === "Match on")
+      ?.querySelector("select");
+
+  it("takes the row to find and the row to set beside its column pins", () => {
+    const { cards } = setup();
+    const el = cards.build(updateNode());
+    const pin = el.querySelector('.handle.target[data-handleid="path"]') as HTMLElement;
+    expect(pin.closest(".flow-path-row")?.querySelector(".flow-space-drop")).not.toBeNull();
+    const labels = [...el.querySelectorAll(".flow-node-inputs .flow-port-row .flow-port-label")];
+    expect(labels.map((label) => label.textContent)).toEqual(["match", "row", "Shot", "Keep", "Status", "Added"]);
+    const match = el.querySelector('.handle.target[data-handleid="match"]');
+    expect(match?.classList.contains("unconnected")).toBe(false);
+  });
+
+  // A blank pick is the first column and stays blank, as a run reads it.
+  it("lists the recorded columns under Match on, the first for a blank pick, and saves another", () => {
+    const { cards, deps } = setup();
+    const flowNode = updateNode();
+    const select = matchSelect(cards.build(flowNode)) as HTMLSelectElement;
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
+      ["shot", "Shot"],
+      ["keep", "Keep"],
+      ["status", "Status"],
+      ["added", "Added"],
+    ]);
+    expect(select.value).toBe("shot");
+    expect(flowNode.config.matchColumn).toBeUndefined();
+    select.value = "status";
+    select.dispatchEvent(new Event("change"));
+    expect(flowNode.config.matchColumn).toBe("status");
+    expect(deps.persistGraph).toHaveBeenCalled();
+  });
+
+  // With no Table read, which column it matches on still shows, unchangeable.
+  it("keeps a pick the Table lost, shown as missing, and names the first column before a Table is read", () => {
+    const { cards } = setup();
+    const select = matchSelect(cards.build(updateNode({ matchColumn: "take" }))) as HTMLSelectElement;
+    expect(select.value).toBe("take");
+    expect(select.selectedOptions[0]?.textContent).toBe("take (missing)");
+    const unread = matchSelect(cards.build(node("updateRow"))) as HTMLSelectElement;
+    expect([unread.disabled, unread.selectedOptions[0]?.textContent]).toEqual([true, "First column"]);
+    // Outside the Table's picker, which a wired path hides.
+    expect(unread.closest(".flow-path-picker")).toBeNull();
+  });
+
+  // A blank keeps the cell, so no control may show a value it wouldn't write.
+  it("reads Unchanged on every column control until a value is set", () => {
+    const { cards } = setup();
+    const el = cards.build(updateNode({ values: { status: "Framed" } }));
+    const rows = [...el.querySelectorAll(".flow-node-inputs .flow-port-row")].slice(2);
+    expect((rows[0].querySelector('input[type="text"]') as HTMLInputElement).placeholder).toBe("Unchanged");
+    const keep = rows[1].querySelector("select") as HTMLSelectElement;
+    expect([...keep.options].map((option) => [option.value, option.textContent])).toEqual([
+      ["", "Unchanged"],
+      ["true", "Checked"],
+      ["false", "Unchecked"],
+    ]);
+    expect(keep.value).toBe("");
+    const status = rows[2].querySelector("select") as HTMLSelectElement;
+    expect([...status.options].map((option) => option.value)).toEqual(["", "Draft", "Framed"]);
+    expect(status.value).toBe("Framed");
+    expect(rows[3].classList.contains("has-widget")).toBe(false);
+  });
+});
+
 // A wire into a path pin wins over the dragged path, so the pin sits beside
 // the drop target holding the dragged one. While a wire is there the picker
 // shows only the pin, named, and the dragged path comes back when it goes.
@@ -1850,7 +1926,7 @@ describe("a Load node's path output", () => {
 
   it("stays among a writer's outputs", () => {
     const { cards } = setup();
-    for (const type of ["writeNote", "addToNote", "addRow"]) {
+    for (const type of ["writeNote", "addToNote", "addRow", "updateRow"]) {
       const el = cards.build(node(type));
       expect(el.querySelector('.flow-node-outputs .handle.source[data-handleid="path"]'), type).not.toBeNull();
     }
@@ -2128,7 +2204,7 @@ describe("a node's color", () => {
   it("is its default with none of its own: the Table kind's on a node naming a Table, AI's violet, none for the rest", () => {
     const { cards } = setup();
     expect(color(cards.build(node("generateImage", { outputFolderPath: "art" })))).toBe("#7c3aed");
-    for (const type of ["loadRow", "loadRandomRow", "loadTableRows", "makeObject", "addRow"]) {
+    for (const type of ["loadRow", "loadRandomRow", "loadTableRows", "makeObject", "addRow", "updateRow"]) {
       const el = cards.build(node(type));
       expect(color(el)).toBe("var(--kind-table)");
       expect(el.classList.contains("tinted")).toBe(true);

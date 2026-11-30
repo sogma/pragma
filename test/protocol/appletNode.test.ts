@@ -39,6 +39,7 @@ function context(): NodeExecutionContext {
       read: vi.fn(),
       write: vi.fn(),
       addRow: vi.fn(),
+      updateRow: vi.fn(),
       addToNote: vi.fn(),
       generate: vi.fn(),
       generateOptions: vi.fn(),

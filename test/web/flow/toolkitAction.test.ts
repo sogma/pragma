@@ -90,6 +90,7 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
     path: "draft.md",
     source: { kind: "text" as const, access },
     openToSide: vi.fn(async () => {}),
+    wrote: vi.fn(),
   };
   const run = (actionId: string) => runToolkitAction(invocation, actionId, deps, new AbortController().signal);
   return { view, deps, broker, file, run, invocation };
@@ -462,10 +463,11 @@ describe("runToolkitAction in a Table", () => {
         },
       },
       openToSide: vi.fn(async () => {}),
+      wrote: vi.fn(),
     };
     const row = { ask: vi.fn(async (_ask: ToolkitAsk, _signal: AbortSignal) => false) };
     const run = (id: string) => runToolkitAction(invocation, id, ran.deps, new AbortController().signal, row);
-    return { ...ran, run, row };
+    return { ...ran, run, row, invocation };
   }
 
   it("hands the Button the rows selected at the click, keyed by column id", async () => {
@@ -482,6 +484,40 @@ describe("runToolkitAction in a Table", () => {
   it("never reads a private Table's rows", async () => {
     const { run } = inTable(perRow, { private: true });
     await expect(run("go")).rejects.toThrow("visibility: private");
+  });
+
+  // Each write is told as it lands, so the Table the click was made in reads
+  // it again under the person's ticks.
+  it("writes back into each selected row, telling the window of every write", async () => {
+    answer(200, { path: "shots.table.html" });
+    try {
+      const status = [{ id: "status", label: "Status", type: "text" }];
+      const { run, invocation } = inTable({
+        nodes: [
+          node("go", "button", 0, { label: "Mark done" }),
+          node("each", "forEach", 0),
+          node("set", "updateRow", 0, { config: { columns: status, values: { status: "Done" } } }),
+          node("end", "forEachEnd", 0, { config: { forEach: "each" } }),
+        ],
+        edges: [
+          edge("go", "selected_rows", "each", "list"),
+          edge("each", "item", "set", "match"),
+          edge("go", "path", "set", "path"),
+        ],
+      });
+      await run("go");
+      const sent = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).endsWith("/api/sandbox/update-row"))
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(sent.map(({ targetPath, match, values }) => [targetPath, match, values])).toEqual([
+        ["space:shots.table.html", { title: "Dawn" }, { status: "Done" }],
+        ["space:shots.table.html", { title: "Dusk" }, { status: "Done" }],
+      ]);
+      expect(invocation.wrote.mock.calls).toEqual([["shots.table.html"], ["shots.table.html"]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses a button that proposes text, before anything runs or asks", async () => {

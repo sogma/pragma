@@ -27,6 +27,8 @@ import {
   type ReferenceImagePayload,
   type SandboxKind,
   type SandboxReadResult,
+  type SandboxUpdateRowRequestBody,
+  type UpdateRowResponse,
   type VideoReferencePayload,
 } from "../protocol/api.ts";
 import { generationEffort } from "../protocol/dispatchAction.ts";
@@ -53,6 +55,7 @@ import {
   formatWrittenPath,
   isDeclaredAddress,
   isHiddenPath,
+  readWrittenPath,
   resolveDeclaredPath,
 } from "../protocol/relativeReference.ts";
 import {
@@ -87,6 +90,9 @@ import {
   notAVideo,
   RASTER_IMAGE_EXTENSIONS,
   rasterImageMediaTypeForPath,
+  type TableColumn,
+  type TableFile,
+  type TableRow,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { type DeclaredVideoInputs, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
@@ -519,15 +525,30 @@ function cellPath(flowDir: string, tableDir: string, value: string, scopes: Scop
   return reference;
 }
 
-/** Adds one row to a Table the document declares a write of and has been
- * granted, returning the Table's path from the space root. Taken under the
- * lock an editor save takes: an append reads then writes, and a save landing
- * between the two would be overwritten rather than refused as stale. */
-export async function performSandboxAddRow(
+// What a change to a Table is handed, read under its lock: the Table, the
+// change's instant, and a value a Flow gives a column as the Table writes it.
+// A path-holding cell and a path the Flow names compare as the entries they
+// name, since a Flow spells a path from its folder and the Table from its own.
+interface TableChange {
+  table: TableFile;
+  now: Date;
+  written(column: TableColumn, given: string): string;
+  sameEntry(cell: string, given: string): boolean;
+}
+
+/** Changes a Table the document declares a write of and has been granted,
+ * returning its path from the space root, under the lock an editor save
+ * takes: a change reads then writes, and a save landing between the two
+ * would be overwritten rather than refused as stale.
+ *
+ * `columns` are the ids the change names. `change` answers whether it
+ * changed anything; a Table it left as it was isn't written. */
+async function changeGrantedTable(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
-  values: Record<string, string>,
+  columns: readonly string[],
+  change: (edit: TableChange) => boolean,
 ): Promise<AddRowResponse> {
   const resolved = resolveDeclared(doc, targetPath);
   await requireWrite(spaceRoot, doc, resolved, targetPath);
@@ -549,26 +570,97 @@ export async function performSandboxAddRow(
       throw new SandboxRequestError(400, `"${targetPath}" is a Table this version of Pragma can't fully read`);
     }
     if (table.columns.length === 0) throw new SandboxRequestError(400, `"${targetPath}" has no columns yet`);
-    const unknown = Object.keys(values).find((id) => !table.columns.some((column) => column.id === id));
+    const unknown = columns.find((id) => !table.columns.some((column) => column.id === id));
     if (unknown !== undefined) throw new SandboxRequestError(400, `"${targetPath}" has no column "${unknown}"`);
 
-    const now = new Date();
     const scopes = scopesOnDisk(spaceRoot);
-    const row: Record<string, string> = {};
-    for (const column of table.columns) {
-      const given = values[column.id];
-      if (given === undefined) row[column.id] = newRowValue(column, now);
-      else
-        row[column.id] =
-          holdsPath(column.type) && given.trim() ? cellPath(flowDir, tableDir, given.trim(), scopes) : given;
-    }
-    table.rows.push({ values: row });
-    const today = now.toISOString().slice(0, 10);
-    table.metadata = stampTableDates(table.metadata, today);
+    const entry = (dir: string, value: string) => {
+      const read = readWrittenPath(dir, value.trim(), "markdown");
+      return read ? formatRootPath(read.target, read.folder) : value.trim();
+    };
+    const now = new Date();
+    const path = formatRootedPath(rooted);
+    const changed = change({
+      table,
+      now,
+      written: (column, given) =>
+        holdsPath(column.type) && given.trim() ? cellPath(flowDir, tableDir, given.trim(), scopes) : given,
+      sameEntry: (cell, given) => entry(tableDir, cell) === entry(flowDir, given),
+    });
+    if (!changed) return { path };
+    table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
     const content = serializeTableFile(table);
     await writeDocument(spaceRoot, filePath, content, { source: "flow", detail: doc.path });
     await recordGrantedWrite(spaceRoot, filePath, rooted, content);
-    return { path: formatRootedPath(rooted) };
+    return { path };
+  });
+}
+
+/** Adds one row to a Table the document declares a write of and has been
+ * granted, returning the Table's path from the space root. */
+export async function performSandboxAddRow(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  targetPath: string,
+  values: Record<string, string>,
+): Promise<AddRowResponse> {
+  return changeGrantedTable(spaceRoot, doc, targetPath, Object.keys(values), ({ table, now, written }) => {
+    const row: Record<string, string> = {};
+    for (const column of table.columns) {
+      const given = values[column.id];
+      row[column.id] = given === undefined ? newRowValue(column, now) : written(column, given);
+    }
+    table.rows.push({ values: row });
+    return true;
+  });
+}
+
+// A long value is cut in a refusal, which a node shows on one line.
+function quotedCell(value: string): string {
+  return JSON.stringify(value.length > 60 ? `${value.slice(0, 59)}…` : value);
+}
+
+/** Sets `values` on the one row of a Table the document declares a write of
+ * and has been granted, the row whose `matchColumn` cell, the first column's
+ * when blank, equals `match`'s field for it. No row or several refuse the
+ * write rather than guess. Returns the Table's path from the space root. */
+export async function performSandboxUpdateRow(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  targetPath: string,
+  request: Pick<SandboxUpdateRowRequestBody, "match" | "matchColumn" | "values">,
+): Promise<UpdateRowResponse> {
+  const { match, matchColumn, values } = request;
+  const named = [...Object.keys(values), ...(matchColumn ? [matchColumn] : [])];
+  return changeGrantedTable(spaceRoot, doc, targetPath, named, ({ table, written, sameEntry }) => {
+    const key = table.columns.find((column) => column.id === (matchColumn || table.columns[0].id));
+    if (!key) throw new SandboxRequestError(400, `"${targetPath}" has no column "${matchColumn}"`);
+    const wanted = match[key.id];
+    if (wanted === undefined) throw new SandboxRequestError(400, `The row to match has no "${key.id}" field`);
+    const holds = (row: TableRow) => {
+      const cell = row.values[key.id] ?? "";
+      return holdsPath(key.type) && cell.trim() && wanted.trim() ? sameEntry(cell, wanted) : cell === wanted;
+    };
+    const found = table.rows.filter(holds);
+    const shown = `${key.label || key.id} ${quotedCell(wanted)}`;
+    if (found.length === 0) throw new SandboxRequestError(400, `No row of "${targetPath}" has ${shown}`);
+    if (found.length > 1) {
+      throw new SandboxRequestError(
+        400,
+        `${found.length} rows of "${targetPath}" have ${shown}. Match on a column that tells them apart.`,
+      );
+    }
+    const [row] = found;
+    let changed = false;
+    for (const column of table.columns) {
+      const given = values[column.id];
+      if (given === undefined) continue;
+      const cell = written(column, given);
+      if ((row.values[column.id] ?? "") === cell) continue;
+      row.values[column.id] = cell;
+      changed = true;
+    }
+    return changed;
   });
 }
 

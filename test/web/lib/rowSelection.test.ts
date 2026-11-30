@@ -97,6 +97,21 @@ describe("createRowSelection", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  // A fresh read hands new rows: the ticks move onto the ones named, and a
+  // range starts again from the next row picked.
+  it("ticks exactly the rows a replace names", () => {
+    const { selection, at, ticked, changed } = setup();
+    selection.pick(at("a"));
+    selection.pick(at("c"), { range: true });
+    selection.replace([at("b"), at("e")]);
+    expect(ticked()).toEqual(["b", "e"]);
+    expect(changed).toHaveBeenCalledTimes(3);
+    selection.pick(at("d"), { range: true });
+    expect(ticked()).toEqual(["d"]);
+    selection.replace([]);
+    expect(ticked()).toEqual([]);
+  });
+
   it("marks a drawn row and its boxes as it changes, and finds the row by its element", () => {
     const { selection, at } = setup(["a", "b"]);
     const { tr, box, head } = drawn(selection, at("a"));

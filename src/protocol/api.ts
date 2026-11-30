@@ -1940,6 +1940,19 @@ export interface AddRowResponse {
   path: string;
 }
 
+// The one row of a Table whose `matchColumn` cell equals `match`'s field for
+// it, given `values` by column id. A blank `matchColumn` is the first column;
+// a column `values` leaves out keeps what it holds.
+export interface SandboxUpdateRowRequestBody extends SandboxRequestBody {
+  targetPath: string;
+  match: Record<string, string>;
+  matchColumn: string;
+  values: Record<string, string>;
+}
+
+// The Table's path from the space root, as Add Row's reply gives it.
+export type UpdateRowResponse = AddRowResponse;
+
 // A text onto a note the document declares a write of: at its end, or where
 // its body starts.
 export interface SandboxAddToNoteRequestBody extends SandboxRequestBody {

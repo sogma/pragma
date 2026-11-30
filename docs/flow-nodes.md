@@ -111,6 +111,17 @@ Gives a record with a field for each column of the Table dragged onto it, keyed 
 
 Adds one row to the Table it names, or to the one a wire into `path` names. `path` takes text, and `row` an object: a record of the row's values keyed by column id, such as [`makeObject`](#makeobject)'s `object`. The Table dragged onto it also gives an input per column, recorded and typed as `makeObject`'s are, though a column whose id is `path` or `row` has none of its own. A cell takes its column's input, else `row`'s field for its id, else the text `values` holds for its id with its [date placeholders](protocol.md#date-placeholders) filled; given none, it gets a new row's starting value (see [Tables](protocol.md#tables)) from the Table as it is at the run. A text is written as it is, a number in figures and a boolean as `"true"` / `"false"`; a field of `row` holding `null` is left out, and a list or record field fails the node. A Table a wire names takes the row by the same column ids. A value for a `media` or `path` column is a path as the Flow names one, such as Generate Image's `path`, and is written as the Table names entries, from the Table's own folder by the writing rule (see [Links](protocol.md#links)), a folder keeping its `/`. The run refuses a field for a column the Table lacks, and a Table it cannot fully read, rather than write either; otherwise the write goes through the same site bookkeeping a granted `writeDocument` gets anywhere. Every run adds a row, so an unchanged run adds another. Its `path` output is the Table it added the row to, from the root, as [`writeNote`](#writenote)'s is the note.
 
+### `updateRow`
+
+**Update Row**: one row of a Table, changed.
+
+- **Inputs:** `path`, `match` and `row`, then one per column of its Table, each optional but `match`
+- **Outputs:** `path: text`
+- **Config:** `tablePath`, `columns`, `values`, `matchColumn`
+- **Capability:** writeDocument(`tablePath`)
+
+Changes one row of the Table it names, or of the one a wire into `path` names: the one row whose cell in the column `matchColumn` names by id, the first column when blank, equals `match`'s field for that column. `match` takes an object, such as [`forEach`](#foreach)'s `item` or [`loadRow`](#loadrow)'s `row`, and only that field is read, as a cell's text: a number in figures, a boolean as `"true"` / `"false"`, and a `media` or `path` value matching the cell that names the same entry. No row matching, or several, fails the node and changes nothing. Its other inputs and `values` are [`addRow`](#addrow)'s, though a column whose id is `path`, `match` or `row` has no input of its own, and a cell takes its value as an added row's does. A column given none keeps what the row holds, so a blank in `values` leaves its cell alone and a wired `""` empties it; with nothing given for any column, the node fails. The run refuses what Add Row's refuses, and leaves the Table unwritten when the row already holds every value given. Its `path` output is the Table it changed, from the root.
+
 ### `int`
 
 **Int**: a whole number, set on the node.

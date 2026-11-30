@@ -23,6 +23,8 @@ import type {
   ReferenceImagePayload,
   SandboxKind,
   SandboxReadResult,
+  SandboxUpdateRowRequestBody,
+  UpdateRowResponse,
   VideoReferencePayload,
 } from "./api.ts";
 import { appletNodeConfig } from "./appletNode.ts";
@@ -83,6 +85,13 @@ import {
   type TableRow,
   videoMediaTypeForPath,
 } from "./types.ts";
+import {
+  matchColumnOf,
+  matchTexts,
+  UPDATE_ROW_INPUT,
+  UPDATE_ROW_MATCH_INPUT,
+  updateRowColumns,
+} from "./updateRowNode.ts";
 import { modeConflict } from "./videoModes.ts";
 import { resolutionShortSide } from "./videoResolution.ts";
 
@@ -95,6 +104,14 @@ export interface SandboxPort {
   // One row onto a Table, its cells by column id; a column left out gets what
   // a new row gets.
   addRow(kind: SandboxKind, path: string, targetPath: string, values: Record<string, string>): Promise<AddRowResponse>;
+  // The one row whose match column holds `match`'s field for it, given
+  // `values` by column id; a column left out keeps what the row holds.
+  updateRow(
+    kind: SandboxKind,
+    path: string,
+    targetPath: string,
+    request: Pick<SandboxUpdateRowRequestBody, "match" | "matchColumn" | "values">,
+  ): Promise<UpdateRowResponse>;
   // A text onto a note, at its end or where its body starts.
   addToNote(kind: SandboxKind, path: string, targetPath: string, text: string, mode: AffixMode): Promise<void>;
   generate(kind: SandboxKind, path: string, body: GenerateRequestBody, signal?: AbortSignal): Promise<GenerateResponse>;
@@ -1174,6 +1191,37 @@ const addRow: NodeExecutor = async (node, inputs, context) => {
   return { path: outputPath(context, tablePath) };
 };
 
+// The row is found by one field of `match`, where the Table is written,
+// never by its place, which a write landing first could move. A column takes
+// what Add Row's would; one given nothing keeps what the row holds, so a
+// typed blank leaves a cell alone and a wired "" empties it.
+const updateRow: NodeExecutor = async (node, inputs, context) => {
+  const { path: tablePath, wired } = nodePath(node, inputs, context);
+  if (!tablePath) throw new Error(wired ? "Nothing reached its path input" : "Drag the Table to update onto this node");
+  if (!isTableFile(tablePath)) throw new Error(`"${tablePath}" is no longer a table`);
+  const found = inputs[UPDATE_ROW_MATCH_INPUT];
+  if (!found) throw new Error("Nothing to match: wire the row to find into its match input");
+  if (found.type !== "object") throw new Error("Its match input isn't a record of fields");
+  const match = matchTexts(found.value);
+  const { values } = columnPinsConfig(node.config);
+  const columns = updateRowColumns(node.config);
+  const row: Record<string, string> = {};
+  for (const column of columns) if (values[column.id]) row[column.id] = fillDates(values[column.id], context.clock);
+  const input = inputs[UPDATE_ROW_INPUT];
+  if (input?.type === "object") Object.assign(row, cellTexts(input.value));
+  for (const column of columns) {
+    const pinned = inputs[column.id];
+    if (pinned) row[column.id] = cellText(pinned);
+  }
+  if (Object.keys(row).length === 0) throw new Error("Nothing to set: give a column a value, wired or typed");
+  const granted = await context.ensureCapability(writeCapability(context, tablePath, wired));
+  if (!granted) throw new Error(`Permission denied to write "${tablePath}"`);
+  const request = { match, matchColumn: matchColumnOf(node.config), values: row };
+  const { path } = await context.sandbox.updateRow("flow", context.flowPath, tablePath, request);
+  context.wrote?.(path);
+  return { path: outputPath(context, tablePath) };
+};
+
 // A canvas annotation, not a computation — no ports, so nothing to read and
 // nowhere for a result to go. Still needs an entry here (the runner errors
 // on any node type missing one), just one that does nothing. See
@@ -1446,6 +1494,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadTableRows,
   makeObject,
   addRow,
+  updateRow,
   chart,
   loadNote,
   loadFolderNote,

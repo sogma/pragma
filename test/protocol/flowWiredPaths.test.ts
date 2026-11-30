@@ -17,6 +17,7 @@ import type { FlowCapabilityDeclaration, FlowGraph, FlowNodeInstance } from "../
 const sandboxRead = vi.fn();
 const sandboxWrite = vi.fn();
 const sandboxAddRow = vi.fn();
+const sandboxUpdateRow = vi.fn();
 const sandboxAddToNote = vi.fn();
 
 function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionContext {
@@ -26,6 +27,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       read: sandboxRead,
       write: sandboxWrite,
       addRow: sandboxAddRow,
+      updateRow: sandboxUpdateRow,
       addToNote: sandboxAddToNote,
       generate: vi.fn(),
       generateOptions: vi.fn(),
@@ -355,6 +357,7 @@ describe("the pins", () => {
       ["loadRandomRow", "path", "tablePath"],
       ["loadTableRows", "path", "tablePath"],
       ["addRow", "path", "tablePath"],
+      ["updateRow", "path", "tablePath"],
       ["loadNote", "path", "notePath"],
       ["loadImage", "path", "imagePath"],
       ["loadVideo", "path", "videoPath"],

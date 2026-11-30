@@ -71,6 +71,7 @@ function setup() {
     path: "n.md",
     source: { kind: "text" as const, access },
     openToSide: vi.fn(async () => {}),
+    wrote: vi.fn(),
   };
   return { runner, deps, view, invocation };
 }

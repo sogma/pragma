@@ -121,6 +121,7 @@ import type {
   SandboxReadRequestBody,
   SandboxReadResult,
   SandboxUnattendedRequestBody,
+  SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
   SaveMcpServerRequestBody,
   SaveProviderRequestBody,
@@ -168,6 +169,7 @@ import type {
   TrashEntry,
   TrashResponse,
   TrashSettings,
+  UpdateRowResponse,
   UpdateStatus,
   UploadEntryResponse,
   VideoModelsResponse,
@@ -1230,6 +1232,19 @@ export async function sandboxAddRow(
     method: "POST",
     body: { kind, path, targetPath, values } satisfies SandboxAddRowRequestBody,
     fallback: "Adding the row failed",
+  });
+}
+
+export async function sandboxUpdateRow(
+  kind: SandboxKind,
+  path: string,
+  targetPath: string,
+  change: Pick<SandboxUpdateRowRequestBody, "match" | "matchColumn" | "values">,
+): Promise<UpdateRowResponse> {
+  return request<UpdateRowResponse>("/api/sandbox/update-row", {
+    method: "POST",
+    body: { kind, path, targetPath, ...change } satisfies SandboxUpdateRowRequestBody,
+    fallback: "Updating the row failed",
   });
 }
 

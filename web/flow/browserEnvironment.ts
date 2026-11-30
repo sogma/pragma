@@ -27,6 +27,7 @@ import {
   sandboxGenerateOptions,
   sandboxGenerateVideo,
   sandboxRead,
+  sandboxUpdateRow,
   sandboxWrite,
 } from "../core/apiClient.ts";
 import { scopesOf } from "../core/spaceTree.ts";
@@ -147,6 +148,7 @@ const browserSandbox: SandboxPort = {
   read: sandboxRead,
   write: sandboxWrite,
   addRow: sandboxAddRow,
+  updateRow: sandboxUpdateRow,
   addToNote: sandboxAddToNote,
   generate: sandboxGenerate,
   generateOptions: sandboxGenerateOptions,

@@ -158,6 +158,22 @@ function rowName(columns: TableColumn[], row: TableRow): string {
   return text.length > ROW_NAME_LENGTH ? `${text.slice(0, ROW_NAME_LENGTH).trimEnd()}…` : text;
 }
 
+// Whether a fresh read of the Table keeps its ticks, each on the row in its
+// place. Rows have no id, so only a read that changed nothing but the ticked
+// rows, or added rows after the last, can be told apart from one that moved
+// them: a Flow writing back into the ticked rows reads so. Anything else
+// clears them, so Delete never acts on a row the person didn't tick.
+function ticksCarried(
+  before: readonly TableRow[],
+  after: readonly TableRow[],
+  columns: readonly TableColumn[],
+  ticked: (row: TableRow) => boolean,
+): boolean {
+  if (after.length < before.length) return false;
+  const same = (a: TableRow, b: TableRow) => columns.every(({ id }) => (a.values[id] ?? "") === (b.values[id] ?? ""));
+  return before.every((row, index) => ticked(row) || same(row, after[index]));
+}
+
 // One entry is named in its confirm, several counted.
 function confirmDeleteRows(dialog: DialogService, names: readonly string[], onConfirm: () => void): void {
   const [name] = names;
@@ -527,8 +543,9 @@ export function createTableView(deps: TableViewDeps): TableView {
   const arrangeable = (): boolean =>
     designing && !deps.isReadingView() && activeTable !== undefined && !activeTable.file.locked;
 
-  // The rows ticked in the list, known by the row itself, so a fresh read
-  // of the file starts with none.
+  // The rows ticked in the list, known by the row itself: a fresh read hands
+  // new rows, which `render` ticks again only where it can tell they are the
+  // same rows (`ticksCarried`).
   const selection = createRowSelection<TableRow>({
     rows: () => activeTable?.rows ?? [],
     key: (row) => row,
@@ -902,6 +919,8 @@ export function createTableView(deps: TableViewDeps): TableView {
         selection.clear();
       }
       if (activeTable === undefined || another) layout = file.localLayout ?? file.layout ?? "list";
+      const before = another ? [] : (activeTable?.rows ?? []);
+      const ticked = before.flatMap((row, index) => (selection.has(row) ? [index] : []));
       activeTable = {
         file,
         columns: file.columns,
@@ -910,6 +929,10 @@ export function createTableView(deps: TableViewDeps): TableView {
         ...(file.smallCard ? { smallCard: file.smallCard.map((tile) => ({ ...tile })) } : {}),
         links: [...(file.links ?? [])],
       };
+      if (ticked.length > 0) {
+        const rows = activeTable.rows;
+        selection.replace(ticksCarried(before, rows, file.columns, selection.has) ? ticked.map((i) => rows[i]) : []);
+      }
       renderActiveTablePane();
       rowCard?.refresh();
       deps.onRendered(); // now that activeTable.file.name is in hand
