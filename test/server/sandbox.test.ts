@@ -6,6 +6,7 @@ import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/con
 import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
@@ -1009,7 +1010,11 @@ describe("writing a Table", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(readFileSync(tablePath(), "utf8")).toBe(
+    const written = readFileSync(tablePath(), "utf8");
+    const [first, second] = parseTableFile(written)?.rows.map((row) => row.id) ?? [];
+    expect([first, second].every((id) => /^r_[0-9a-f]{8}$/.test(id ?? ""))).toBe(true);
+    expect(first).not.toBe(second);
+    expect(written).toBe(
       serializeTableFile({
         version: "1.0",
         name: "",
@@ -1019,8 +1024,11 @@ describe("writing a Table", () => {
         ],
         ...shape,
         rows: [
-          { values: { name: "111A", framing: "MS", frame: "../frames/111A.png", added: "2026-11-30T12:32:05Z" } },
-          { values: { name: "111B", framing: "WS", frame: "", added: "2026-11-30T12:32:05Z" } },
+          {
+            id: first,
+            values: { name: "111A", framing: "MS", frame: "../frames/111A.png", added: "2026-11-30T12:32:05Z" },
+          },
+          { id: second, values: { name: "111B", framing: "WS", frame: "", added: "2026-11-30T12:32:05Z" } },
         ],
       }),
     );
@@ -1056,10 +1064,45 @@ describe("writing a Table", () => {
     expect(written).toContain("<dt>created</dt><dd>2026-11-01</dd>");
     expect(written).toContain("<dt>modified</dt><dd>2026-11-30</dd>");
     expect(written).toContain("<li>/tools/shots.flow.html</li>");
-    expect(written).toContain("<tr><td>111A</td><td>WS</td><td></td><td></td></tr>");
+    expect(written).toMatch(/<tr data-id="r_[0-9a-f]{8}"><td>111A<\/td><td>WS<\/td><td><\/td><td><\/td><\/tr>/);
     expect(written).toContain('<li data-heading="Camera"></li>');
     expect(written).not.toContain("gone");
     expect(written).not.toContain("small-card");
+  });
+
+  // A row written where one with the same cells stood keeps its id, so an
+  // Update Row run still holding it finds it; any other row is new.
+  it("keeps the id of a row written again in its place, and gives every other row a new one", async () => {
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    const ids = () => parseTableFile(readFileSync(tablePath(), "utf8"))?.rows.map((row) => row.id) ?? [];
+    await write([
+      { name: "111A", added: "" },
+      { name: "111B", added: "" },
+    ]);
+    const [a, b] = ids();
+    await write([
+      { name: "111A", added: "" },
+      { name: "111B, wider", added: "" },
+      { name: "111C", added: "" },
+    ]);
+    const [a2, b2, c2] = ids();
+    expect(a2).toBe(a);
+    expect([b2, c2].every((id) => id && id !== a && id !== b)).toBe(true);
+    expect(new Set([a2, b2, c2]).size).toBe(3);
+  });
+
+  it("gives ids to the rows of a Table written before rows had them", async () => {
+    await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+    writeFileSync(
+      tablePath(),
+      serializeTableFile({
+        version: "1.0",
+        ...shape,
+        rows: [{ values: { name: "111A", framing: "WS", frame: "", added: "" } }],
+      }),
+    );
+    await write([{ name: "111A", added: "" }]);
+    expect(readFileSync(tablePath(), "utf8")).toMatch(/<tr data-id="r_[0-9a-f]{8}"><td>111A<\/td>/);
   });
 
   it("leaves a Table holding the same content unwritten, its dates included", async () => {

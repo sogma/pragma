@@ -1437,7 +1437,9 @@ describe("API contract — sandbox broker", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ path: "takes/Tent.table.html" });
     const written = await readFile(path.join(testServer.spaceRoot, "takes", "Tent.table.html"), "utf8");
-    expect(written).toContain("<tr><td>1</td></tr>\n      <tr><td>2</td></tr>");
+    expect(written).toMatch(
+      /<tr data-id="r_[0-9a-f]{8}"><td>1<\/td><\/tr>\n {6}<tr data-id="r_[0-9a-f]{8}"><td>2<\/td><\/tr>/,
+    );
     expect(written).toContain('<li data-field="take"></li>');
   });
 

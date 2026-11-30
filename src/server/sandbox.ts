@@ -747,6 +747,16 @@ export async function performSandboxWriteTable(
       }),
       links: kept.links,
     };
+    // A row the run writes where one with the same cells stood keeps that
+    // row's id, so a run that changes nothing writes nothing and a run still
+    // holding the row finds it. Every other row is new, and gets an id.
+    const same = (a: TableRow, b: TableRow) =>
+      shape.columns.every(({ id }) => (a.values[id] ?? "") === (b.values[id] ?? ""));
+    for (const [index, row] of table.rows.entries()) {
+      const old = kept.rows[index];
+      if (old?.id && rowWithId(kept.rows, old.id) === old && same(old, row)) row.id = old.id;
+    }
+    for (const row of table.rows) row.id ??= newRowId([...table.rows, ...kept.rows]);
     const written = formatRootedPath(rooted);
     if (serializeTableFile(table) === before) return { path: written };
     table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
