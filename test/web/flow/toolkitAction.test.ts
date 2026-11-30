@@ -458,6 +458,7 @@ describe("runToolkitAction in a Table", () => {
           content: "<table></table>",
           columns: [{ id: "title", label: "Title", type: "text" as const }],
           rows: [{ values: { title: "Dawn" } }, { values: { title: "Dusk" } }],
+          places: [0, 3],
           private: false,
           ...at,
         },
@@ -510,9 +511,10 @@ describe("runToolkitAction in a Table", () => {
         .mocked(fetch)
         .mock.calls.filter(([url]) => String(url).endsWith("/api/sandbox/update-row"))
         .map(([, init]) => JSON.parse(String(init?.body)));
-      expect(sent.map(({ targetPath, match, values }) => [targetPath, match, values])).toEqual([
-        ["space:shots.table.html", { title: "Dawn" }, { status: "Done" }],
-        ["space:shots.table.html", { title: "Dusk" }, { status: "Done" }],
+      // Each row is found at its place in the Table clicked in.
+      expect(sent.map(({ targetPath, match, place, values }) => [targetPath, match, place, values])).toEqual([
+        ["space:shots.table.html", { title: "Dawn" }, 0, { status: "Done" }],
+        ["space:shots.table.html", { title: "Dusk" }, 3, { status: "Done" }],
       ]);
       expect(invocation.wrote.mock.calls).toEqual([["shots.table.html"], ["shots.table.html"]]);
     } finally {

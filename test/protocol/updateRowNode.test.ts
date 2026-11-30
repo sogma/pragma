@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { recordColumns } from "../../src/protocol/columnPins.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import type { FlowNodeInstance } from "../../src/protocol/types.ts";
-import { matchColumnOf, matchTexts, UPDATE_ROW_NODE_TYPE, updateRowColumns } from "../../src/protocol/updateRowNode.ts";
+import { matchTexts, UPDATE_ROW_NODE_TYPE, updateRowColumns } from "../../src/protocol/updateRowNode.ts";
 
 function updateRowNode(config: Record<string, unknown>): FlowNodeInstance {
   return { id: "updateRow-1", type: UPDATE_ROW_NODE_TYPE, position: { x: 0, y: 0 }, config };
@@ -44,19 +44,13 @@ describe("an Update Row node's ports", () => {
       path: "shots.table.html",
     });
     expect(capabilityFor?.({})).toBeUndefined();
-    expect(configKeys).toContain("matchColumn");
+    expect(configKeys).toEqual(["tablePath", "columns", "values"]);
   });
 });
 
 describe("the row an Update Row finds", () => {
-  it("is matched on the column the node names, blank for the Table's first", () => {
-    expect(matchColumnOf({ matchColumn: "shot" })).toBe("shot");
-    expect(matchColumnOf({})).toBe("");
-    expect(matchColumnOf({ matchColumn: 3 })).toBe("");
-  });
-
-  // Only the match column's field is read, so a field no cell could hold is
-  // left out rather than failing a row from Load Row or For Each.
+  // A field no cell could hold is left out rather than failing a row from
+  // Load Row or For Each.
   it("reads the match's single values as cell text, leaving out the rest", () => {
     expect(
       matchTexts({ shot: "12A", take: 3, keep: false, tags: ["wide"], frame: { path: "a.png" }, gone: null }),

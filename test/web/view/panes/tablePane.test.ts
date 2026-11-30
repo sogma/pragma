@@ -751,6 +751,7 @@ describe("a Table's toolkits", () => {
     const at = pane.atClick();
     expect(at?.path).toBe("models.table.html");
     expect(at?.rows).toEqual([{ values: { value: "two" } }]);
+    expect(at?.places).toEqual([1]);
     expect(at?.private).toBe(false);
   });
 });

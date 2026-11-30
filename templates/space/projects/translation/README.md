@@ -13,7 +13,7 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Us
 - [[jobs.class.html]]: the job list, a Class holding every document tagged `#translate`, with its client, languages, status and due date. It links both toolkits, which is what puts their buttons on each document it holds.
 - [[tools/]] holds the toolkits.
   - [[tools/translate-passages.flow.html]] reads the style guide once. Its **For Each** loop translates each selected passage, and **Update Row** writes the draft into that passage's row.
-  - [[tools/add-to-glossary.flow.html]] drafts a glossary line from each selected query's answer and adds it to the style guide. **Update Row** then marks the query In glossary, finding it by its question.
+  - [[tools/add-to-glossary.flow.html]] drafts a glossary line from each selected query's answer and adds it to the style guide. **Update Row** then marks that query In glossary, as long as its row is still as it was read.
   - [[tools/translate.flow.html]]: **Translate** proposes a translation of the selection, and **Alternatives** five versions to step through, keeping the one you pick.
   - [[tools/review.flow.html]]: **Back-translate** shows what your Spanish says, word for word, and **Check terms** where it departs from the style guide; both answer under the button and change nothing. **Query client** drafts a question to the client about the selected passage and adds it to the query sheet.
 

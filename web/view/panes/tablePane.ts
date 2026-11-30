@@ -968,10 +968,13 @@ export function createTableView(deps: TableViewDeps): TableView {
     closeCard: () => rowCard?.close(),
     atClick() {
       if (!activeTable) return undefined;
+      const { rows } = activeTable;
+      const selected = selection.selected();
       return {
         content: serializeTableFile(workingFile(activeTable)),
         columns: structuredClone(activeTable.columns),
-        rows: selection.selected().map((row) => ({ values: { ...row.values } })),
+        rows: selected.map((row) => ({ values: { ...row.values } })),
+        places: selected.map((row) => rows.indexOf(row)),
         private: isPrivateMetadata(activeTable.file.metadata),
       };
     },

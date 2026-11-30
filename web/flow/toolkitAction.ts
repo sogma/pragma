@@ -27,6 +27,8 @@ export interface TableAtClick {
   content: string;
   columns: readonly TableColumn[];
   rows: readonly TableRow[];
+  // Each row's place in the Table, from 0, as Update Row finds it again.
+  places: readonly number[];
   private: boolean;
 }
 
@@ -122,7 +124,7 @@ function tablePort(path: string, at: TableAtClick, shown: string[]): BoundDocume
   const port: DocumentPort = {
     path,
     hasSelection: false,
-    rows: { columns: at.columns, rows: at.rows },
+    rows: { columns: at.columns, rows: at.rows, places: at.places },
     read() {
       if (at.private) throw new Error("This Table is `visibility: private`, so a toolkit can't read or change it.");
       return { content: at.content, selection: "" };

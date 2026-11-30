@@ -484,12 +484,25 @@ describe("updating a row", () => {
   });
 
   const shotFlow = () => readSandboxDocument(space, "flow", "projects/shots.flow.html");
-  const update = async (match: Record<string, string>, values: Record<string, string>, matchColumn = "") =>
-    performSandboxUpdateRow(space, await shotFlow(), target, { match, matchColumn, values });
+  const update = async (match: Record<string, string>, values: Record<string, string>, place?: number) =>
+    performSandboxUpdateRow(space, await shotFlow(), target, {
+      match,
+      values,
+      ...(place === undefined ? {} : { place }),
+    });
+  // A row as Load Table or a Button hands it on: every cell, a media cell from the root.
+  const asRead = (index: number, frame = "") => {
+    const [shot, scene] = [
+      ["12A", "12"],
+      ["12B", "12"],
+      ["13A", "13"],
+    ][index];
+    return { shot, scene, frame, status: index === 1 ? "Framed" : "Draft" };
+  };
 
   it("needs the Table declared and granted", async () => {
     const flow = await readSandboxDocument(space, "flow", "f.flow.html");
-    const request = { match: { shot: "12A" }, matchColumn: "", values: { status: "Framed" } };
+    const request = { match: { shot: "12A" }, values: { status: "Framed" } };
     expect(await statusOf(performSandboxUpdateRow(space, flow, target, request))).toBe(400);
     const fresh = await shotFlow();
     const other = '{"id":"v","type":"updateRow","position":{"x":0,"y":0},"config":{"tablePath":"other.table.html"}}';
@@ -503,12 +516,11 @@ describe("updating a row", () => {
   });
 
   // A diff of the change is the row's line and the modified date.
-  it("finds the row by its first column and sets only the cells given", async () => {
+  it("writes the row read at its place when it is still as read, setting only the cells given", async () => {
     vi.useFakeTimers({ now: new Date("2026-10-07T12:32:05.250Z"), toFake: ["Date"] });
     try {
-      expect(
-        await update({ shot: "12A", scene: "ignored" }, { status: "Framed", frame: "space:shots/12a.png" }),
-      ).toEqual({ path: "shots/shots.table.html" });
+      const result = await update(asRead(0), { status: "Framed", frame: "space:shots/12a.png" }, 0);
+      expect(result).toEqual({ path: "shots/shots.table.html" });
     } finally {
       vi.useRealTimers();
     }
@@ -520,29 +532,72 @@ describe("updating a row", () => {
     ]);
   });
 
-  it("finds it by the column the node names, and a media column by the entry it names", async () => {
-    await update({ scene: "13" }, { status: "Framed" }, "scene");
-    expect(rows()?.[2]).toBe("<tr><td>13A</td><td>13</td><td></td><td>Framed</td></tr>");
-    await update({ frame: "/shots/12b.png" }, { status: "Draft" }, "frame");
-    expect(rows()?.[1]).toBe("<tr><td>12B</td><td>12</td><td>12b.png</td><td>Draft</td></tr>");
-    await update({ frame: "../shots/12b.png" }, { scene: "14" }, "frame");
-    expect(rows()?.[1]).toBe("<tr><td>12B</td><td>14</td><td>12b.png</td><td>Draft</td></tr>");
+  // Rows told apart only by their place: with none, two alike refuse; with
+  // one, the row read is written.
+  it("tells rows alike apart by their place", async () => {
+    const twins = SHOTS.replace(
+      "<td>12B</td><td>12</td><td>12b.png</td><td>Framed</td>",
+      "<td>12A</td><td>12</td><td></td><td>Draft</td>",
+    );
+    writeFileSync(shotsPath(), twins);
+    expect(await statusOf(update(asRead(0), { status: "Framed" }))).toBe(400);
+    await update(asRead(0), { status: "Framed" }, 1);
+    expect(rows()?.slice(0, 2)).toEqual([
+      "<tr><td>12A</td><td>12</td><td></td><td>Draft</td></tr>",
+      "<tr><td>12A</td><td>12</td><td></td><td>Framed</td></tr>",
+    ]);
   });
 
-  it("refuses, writing nothing, when no row matches or several do", async () => {
+  // Rows added above it since the read: the one row still as read is found.
+  it("finds a row that moved, still as read", async () => {
+    writeFileSync(
+      shotsPath(),
+      SHOTS.replace(
+        "      <tr><td>12A</td>",
+        "      <tr><td>11A</td><td>11</td><td></td><td>Draft</td></tr>\n      <tr><td>12A</td>",
+      ),
+    );
+    await update(asRead(2), { status: "Framed" }, 2);
+    expect(rows()?.[3]).toBe("<tr><td>13A</td><td>13</td><td></td><td>Framed</td></tr>");
+  });
+
+  // A row changed since the run read it is never written: what the run made
+  // came from the row as it was.
+  it("refuses, writing nothing, a row changed since it was read", async () => {
+    const edited = SHOTS.replace(
+      "<td>13A</td><td>13</td><td></td><td>Draft</td>",
+      "<td>13A</td><td>13</td><td></td><td>Shot</td>",
+    );
+    writeFileSync(shotsPath(), edited);
+    await expect(update(asRead(2), { frame: "space:shots/13a.png" }, 2)).rejects.toThrow(
+      'Row 3 of "space:shots/shots.table.html" is no longer as the run read it',
+    );
+    expect(readFileSync(shotsPath(), "utf8")).toBe(edited);
+  });
+
+  // With no place, as from a Make Object or a caller outside the app.
+  it("finds a row by the fields given, refusing none or several", async () => {
+    await update({ scene: "13" }, { status: "Framed" });
+    expect(rows()?.[2]).toBe("<tr><td>13A</td><td>13</td><td></td><td>Framed</td></tr>");
+    await update({ frame: "/shots/12b.png" }, { status: "Draft" });
+    expect(rows()?.[1]).toBe("<tr><td>12B</td><td>12</td><td>12b.png</td><td>Draft</td></tr>");
+    const now = readFileSync(shotsPath(), "utf8");
     await expect(update({ shot: "99" }, { status: "Framed" })).rejects.toThrow(
       'No row of "space:shots/shots.table.html" has Shot "99"',
     );
-    await expect(update({ scene: "12" }, { status: "Framed" }, "scene")).rejects.toThrow(
-      '2 rows of "space:shots/shots.table.html" have Scene "12". Match on a column that tells them apart.',
+    await expect(update({ scene: "12" }, { status: "Framed" })).rejects.toThrow(
+      '2 rows of "space:shots/shots.table.html" have Scene "12". Give a field that tells them apart.',
     );
-    expect(readFileSync(shotsPath(), "utf8")).toBe(SHOTS);
+    await expect(update({ scene: "12", status: "Gone" }, { status: "Framed" })).rejects.toThrow(
+      'No row of "space:shots/shots.table.html" has every field of the row to find',
+    );
+    expect(readFileSync(shotsPath(), "utf8")).toBe(now);
   });
 
-  it("refuses a column the Table lacks, and a match without the field it is found by", async () => {
+  it("refuses a column the Table lacks, a row to find with no fields, and a Table it can't fully read", async () => {
     expect(await statusOf(update({ shot: "12A" }, { gone: "x" }))).toBe(400);
-    expect(await statusOf(update({ shot: "12A" }, { status: "Framed" }, "gone"))).toBe(400);
-    await expect(update({ scene: "12" }, { status: "Framed" })).rejects.toThrow('The row to match has no "shot" field');
+    expect(await statusOf(update({ gone: "12A" }, { status: "Framed" }))).toBe(400);
+    await expect(update({}, { status: "Framed" })).rejects.toThrow("The row to find has no fields to match");
     const newer = SHOTS.replace('data-format-version="1.0"', 'data-format-version="2.0"');
     writeFileSync(shotsPath(), newer);
     expect(await statusOf(update({ shot: "12A" }, { status: "Framed" }))).toBe(400);
@@ -550,7 +605,7 @@ describe("updating a row", () => {
   });
 
   it("writes nothing when the row already holds every value given", async () => {
-    await update({ shot: "12B" }, { status: "Framed", frame: "space:shots/12b.png" });
+    await update(asRead(1, "/shots/12b.png"), { status: "Framed", frame: "space:shots/12b.png" }, 1);
     expect(readFileSync(shotsPath(), "utf8")).toBe(SHOTS);
   });
 });

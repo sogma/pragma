@@ -2549,7 +2549,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (writerColumns(flowNode) !== undefined) {
       pathPicker = createRowWriterContent(flowNode);
       contentEl.appendChild(pathPicker.el);
-      if (flowNode.type === UPDATE_ROW_NODE_TYPE) contentEl.appendChild(pickers.createMatchColumnField(flowNode));
     } else if (flowNode.type === APPLET_NODE_TYPE) {
       contentEl.appendChild(createAppletContent(flowNode));
     } else if (flowNode.type === "chart") {

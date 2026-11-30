@@ -1355,8 +1355,9 @@ describe("API contract — sandbox broker", () => {
     );
   });
 
-  // The row to find and the cells to set arrive whole, every one text.
-  it("a row of a Table changes through a granted writeDocument, found by one field", async () => {
+  // The row to find and the cells to set arrive whole, every one text, and a
+  // place is a row's own, from 0.
+  it("a row of a Table changes through a granted writeDocument, found by its fields and place", async () => {
     await writeFile(
       path.join(testServer.spaceRoot, "shots.flow.html"),
       serializeFlowFile({
@@ -1385,7 +1386,6 @@ describe("API contract — sandbox broker", () => {
       path: "shots.flow.html",
       targetPath: "shots.table.html",
       match: { shot: "12B" },
-      matchColumn: "",
       values: { note: "hello" },
     };
     expect((await post("update-row", change)).status).toBe(403);
@@ -1393,8 +1393,11 @@ describe("API contract — sandbox broker", () => {
     expect((await post("grant", grant)).status).toBe(204);
     expect((await post("update-row", { ...change, values: { note: 3 } })).status).toBe(400);
     expect((await post("update-row", { ...change, match: ["12B"] })).status).toBe(400);
-    expect((await post("update-row", { ...change, matchColumn: 1 })).status).toBe(400);
+    expect((await post("update-row", { ...change, place: -1 })).status).toBe(400);
+    expect((await post("update-row", { ...change, place: 0.5 })).status).toBe(400);
     expect((await post("update-row", { ...change, match: { shot: "99" } })).status).toBe(400);
+    expect((await post("update-row", { ...change, match: { note: "" } })).status).toBe(400);
+    expect((await post("update-row", { ...change, match: { note: "" }, place: 1 })).status).toBe(200);
     const res = await post("update-row", change);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ path: "shots.table.html" });

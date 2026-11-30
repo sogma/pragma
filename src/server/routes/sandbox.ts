@@ -185,9 +185,11 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
     const targetPath = requireString(body.targetPath, "targetPath");
     const match = textRecord(body.match, "match");
     const values = textRecord(body.values, "values");
-    const matchColumn = body.matchColumn ?? "";
-    if (typeof matchColumn !== "string") throw new SandboxRequestError(400, "matchColumn must be text");
-    const request = { match, matchColumn, values };
+    const place = body.place;
+    if (place !== undefined && !(Number.isInteger(place) && (place as number) >= 0)) {
+      throw new SandboxRequestError(400, "place must be a whole number from 0");
+    }
+    const request = { match, values, ...(place === undefined ? {} : { place: place as number }) };
     return c.json<UpdateRowResponse>(await performSandboxUpdateRow(spaceRoot, doc, targetPath, request));
   });
 

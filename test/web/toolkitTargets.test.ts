@@ -28,6 +28,7 @@ const at: TableAtClick = {
   content: "<table></table>",
   columns: [{ id: "title", label: "Title", type: "text" }],
   rows: [{ values: { title: "A" } }],
+  places: [0],
   private: false,
 };
 

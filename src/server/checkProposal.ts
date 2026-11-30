@@ -35,7 +35,7 @@ import {
   isTableFile,
   type TableFile,
 } from "../protocol/types.ts";
-import { MATCH_COLUMN_KEY, matchColumnOf, UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
+import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { readAppletImports } from "./appletImports.ts";
 import { type Access, isSpaceTarget, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { isPrivateFile } from "./tree.ts";
@@ -174,7 +174,7 @@ const WRITES_TO: Record<string, string> = { [ADD_ROW_NODE_TYPE]: "adds to", [UPD
 
 // An Add Row or Update Row node writes a Table that is already there, the
 // one dragged in or one a wire names. The one dragged in gives its column
-// pins, and has the column an Update Row finds its row by.
+// pins.
 async function fillRowWriter(
   spaceRoot: string,
   flowDir: string,
@@ -195,11 +195,6 @@ async function fillRowWriter(
   const table = await readTable(spaceRoot, flowDir, tablePath, "write");
   if (typeof table === "string") return [`${name}: ${table}`];
   node.config.columns = recordColumns(table.columns);
-  const match = node.type === UPDATE_ROW_NODE_TYPE ? matchColumnOf(node.config) : "";
-  if (match && !table.columns.some((column) => column.id === match)) {
-    const ids = table.columns.map((column) => column.id).join(", ");
-    return [`${name}: no column "${match}" for "${MATCH_COLUMN_KEY}" (it has ${ids})`];
-  }
   return [];
 }
 

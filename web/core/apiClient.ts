@@ -1239,7 +1239,7 @@ export async function sandboxUpdateRow(
   kind: SandboxKind,
   path: string,
   targetPath: string,
-  change: Pick<SandboxUpdateRowRequestBody, "match" | "matchColumn" | "values">,
+  change: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "values">,
 ): Promise<UpdateRowResponse> {
   return request<UpdateRowResponse>("/api/sandbox/update-row", {
     method: "POST",

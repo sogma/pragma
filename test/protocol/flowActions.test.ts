@@ -268,7 +268,7 @@ describe("runAction", () => {
       path: "clients/Lodge/passages.table.html",
       hasSelection: false,
       read: () => ({ content, selection: "" }),
-      rows: { columns: table.columns, rows: picked },
+      rows: { columns: table.columns, rows: picked, places: [0, 2] },
       replaceSelection: vi.fn(),
       showResult: vi.fn(),
     };
@@ -294,11 +294,11 @@ describe("runAction", () => {
       expect(prompt).toContain(guide);
       expect(table.rows.filter((row) => prompt.includes(row.values.passage))).toEqual([picked[index]]);
     }
-    // Found by the first column, the English, in the Table the click was in.
+    // Each found at its place in the Table the click was in, as it was read.
     expect(updateRow.mock.calls.map(([, , target, request]) => [target, request])).toEqual(
       picked.map((row, index) => [
         "space:clients/Lodge/passages.table.html",
-        { match: row.values, matchColumn: "", values: { status: "Drafted", draft: drafts[index] } },
+        { match: row.values, place: [0, 2][index], values: { status: "Drafted", draft: drafts[index] } },
       ]),
     );
     expect(run.document.showResult).not.toHaveBeenCalled();
@@ -352,7 +352,7 @@ describe("the template query sheet's glossary button", () => {
         path: `${folder}/queries.table.html`,
         hasSelection: false,
         read: () => ({ content, selection: "" }),
-        rows: { columns: table.columns, rows: answered },
+        rows: { columns: table.columns, rows: answered, places: [1] },
         replaceSelection: vi.fn(),
         showResult: vi.fn(),
       };
@@ -377,11 +377,11 @@ describe("the template query sheet's glossary button", () => {
         line,
         "append",
       );
-      // Found by its question, and handed the guide's path, which also makes
-      // it wait for the glossary write.
+      // Found at its place as it was read, and handed the guide's path,
+      // which also makes it wait for the glossary write.
       expect(updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${folder}/queries.table.html`, {
         match: { ...answered[0].values, document: `/${folder}/brochure.md` },
-        matchColumn: "question",
+        place: 1,
         values: { status: "In glossary", added_to: `/${folder}/style-guide.md` },
       });
     },

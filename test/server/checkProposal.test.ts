@@ -206,19 +206,14 @@ describe("checkProposal", () => {
     ]);
   });
 
-  // As an Add Row's, and the column it finds its row by is one of them.
-  it("fills an Update Row's columns, and names a match column its Table lacks", async () => {
+  // As an Add Row's.
+  it("fills an Update Row's columns, and asks one with no Table for it", async () => {
     const proposal = flow({
-      nodes: [
-        node("u", "updateRow", { tablePath: "cast.table.html", matchColumn: "name" }),
-        node("gone", "updateRow", { tablePath: "cast.table.html", matchColumn: "role" }),
-        node("bare", "updateRow"),
-      ],
+      nodes: [node("u", "updateRow", { tablePath: "cast.table.html" }), node("bare", "updateRow")],
       edges: [],
     });
     const { content, problems } = await checkProposal(space, "story.flow.html", proposal);
     expect(problems).toEqual([
-      'Update Row "gone": no column "role" for "matchColumn" (it has name, lead)',
       'Update Row "bare": it names no Table; "tablePath" is the Table it updates, unless a wire brings one.',
     ]);
     const filled = parseFlowFile(content)?.graph.nodes.find((candidate) => candidate.id === "u");

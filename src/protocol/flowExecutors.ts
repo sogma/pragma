@@ -64,6 +64,7 @@ import {
   isLibraryRoot,
   parseRootedPath,
 } from "./rootedPath.ts";
+import { placeRow, rowPlace } from "./rowPlaces.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
 import {
   type ContextSent,
@@ -85,13 +86,7 @@ import {
   type TableRow,
   videoMediaTypeForPath,
 } from "./types.ts";
-import {
-  matchColumnOf,
-  matchTexts,
-  UPDATE_ROW_INPUT,
-  UPDATE_ROW_MATCH_INPUT,
-  updateRowColumns,
-} from "./updateRowNode.ts";
+import { matchTexts, UPDATE_ROW_INPUT, UPDATE_ROW_MATCH_INPUT, updateRowColumns } from "./updateRowNode.ts";
 import { modeConflict } from "./videoModes.ts";
 import { resolutionShortSide } from "./videoResolution.ts";
 
@@ -104,13 +99,13 @@ export interface SandboxPort {
   // One row onto a Table, its cells by column id; a column left out gets what
   // a new row gets.
   addRow(kind: SandboxKind, path: string, targetPath: string, values: Record<string, string>): Promise<AddRowResponse>;
-  // The one row whose match column holds `match`'s field for it, given
-  // `values` by column id; a column left out keeps what the row holds.
+  // The one row holding every field of `match`, at `place` when that row
+  // does, given `values` by column id; a column left out keeps its value.
   updateRow(
     kind: SandboxKind,
     path: string,
     targetPath: string,
-    request: Pick<SandboxUpdateRowRequestBody, "match" | "matchColumn" | "values">,
+    request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "values">,
   ): Promise<UpdateRowResponse>;
   // A text onto a note, at its end or where its body starts.
   addToNote(kind: SandboxKind, path: string, targetPath: string, text: string, mode: AffixMode): Promise<void>;
@@ -153,8 +148,9 @@ export interface DocumentPort {
   /** Shows lines under the button the run was started from. */
   showResult(lines: readonly string[]): void;
   /** The rows selected where the click was made, when that is a Table, as
-   * they stood at the click. Absent for any other document. */
-  readonly rows?: { columns: readonly TableColumn[]; rows: readonly TableRow[] };
+   * they stood at the click, with each one's place in it from 0. Absent for
+   * any other document. */
+  readonly rows?: { columns: readonly TableColumn[]; rows: readonly TableRow[]; places?: readonly number[] };
 }
 
 /** The Table a run's Button rows come from, by its address: the document
@@ -358,6 +354,12 @@ function outputPath(context: NodeExecutionContext, declared: string): PortValue 
 // A loader's `path`, the file it read; "" when it read none.
 function readPath(context: NodeExecutionContext, declared: string): PortValue {
   return declared ? outputPath(context, declared) : { type: "text", value: "" };
+}
+
+// A Table's address, one spelling for every way a Flow names it, so a row's
+// place (rowPlaces.ts) is known for the Table it was read from.
+function tableAddress(context: NodeExecutionContext, declared: string): string {
+  return formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), declared));
 }
 
 /** How a loader hands on the values of the document it read at `declared`:
@@ -660,7 +662,8 @@ const loadRow: NodeExecutor = async (node, _inputs, context) => {
     const granted = await context.ensureCapability({ type: "readFile", path: tablePath });
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
     const result = await context.sandbox.read("flow", context.flowPath, tablePath);
-    const { columns, rows } = result.kind === "table" ? result : { columns: [], rows: [] };
+    const { columns, rows }: { columns: readonly TableColumn[]; rows: readonly TableRow[] } =
+      result.kind === "table" ? result : { columns: [], rows: [] };
     const value = documentValues(context.flowPath, tablePath);
     const firstColumnId = columns[0]?.id;
     const match =
@@ -669,6 +672,7 @@ const loadRow: NodeExecutor = async (node, _inputs, context) => {
         : rows.find((candidate) => (candidate.values[firstColumnId] ?? "") === selectedValue);
     if (match) {
       row = Object.fromEntries(columns.map((column) => [column.id, value(column.type, match.values[column.id] ?? "")]));
+      placeRow(row, tableAddress(context, tablePath), rows.indexOf(match));
       selected = value(columns[0].type, selectedValue);
     } else if (selectedValue) {
       throw new Error(`"${tablePath}" no longer has a row "${selectedValue}"`);
@@ -695,6 +699,8 @@ const loadTableRows: NodeExecutor = async (node, inputs, context) => {
     rows = result.rows.map((row) =>
       Object.fromEntries(result.columns.map((column) => [column.id, value(column.type, row.values[column.id] ?? "")])),
     );
+    const address = tableAddress(context, tablePath);
+    for (const [index, row] of rows.entries()) placeRow(row, address, index);
   }
   return { rows: { type: "object", value: rows }, path: readPath(context, tablePath) };
 };
@@ -776,6 +782,7 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
       row = Object.fromEntries(
         result.columns.map((column) => [column.id, value(column.type, match.values[column.id] ?? "")]),
       );
+      placeRow(row, tableAddress(context, tablePath), result.rows.indexOf(match));
       selected = value(first.type, match.values[first.id] ?? "");
     }
   }
@@ -1191,10 +1198,11 @@ const addRow: NodeExecutor = async (node, inputs, context) => {
   return { path: outputPath(context, tablePath) };
 };
 
-// The row is found by one field of `match`, where the Table is written,
-// never by its place, which a write landing first could move. A column takes
-// what Add Row's would; one given nothing keeps what the row holds, so a
-// typed blank leaves a cell alone and a wired "" empties it.
+// The row is found where the Table is written, by every field of `match`,
+// at the place it was read when it was read from this Table: a row changed
+// since is never written. A column takes what Add Row's would; one given
+// nothing keeps what the row holds, so a typed blank leaves a cell alone and
+// a wired "" empties it.
 const updateRow: NodeExecutor = async (node, inputs, context) => {
   const { path: tablePath, wired } = nodePath(node, inputs, context);
   if (!tablePath) throw new Error(wired ? "Nothing reached its path input" : "Drag the Table to update onto this node");
@@ -1216,7 +1224,9 @@ const updateRow: NodeExecutor = async (node, inputs, context) => {
   if (Object.keys(row).length === 0) throw new Error("Nothing to set: give a column a value, wired or typed");
   const granted = await context.ensureCapability(writeCapability(context, tablePath, wired));
   if (!granted) throw new Error(`Permission denied to write "${tablePath}"`);
-  const request = { match, matchColumn: matchColumnOf(node.config), values: row };
+  const read = rowPlace(found.value);
+  const place = read && read.table === tableAddress(context, tablePath) ? read.index : undefined;
+  const request = { match, values: row, ...(place === undefined ? {} : { place }) };
   const { path } = await context.sandbox.updateRow("flow", context.flowPath, tablePath, request);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
@@ -1463,6 +1473,10 @@ const button: NodeExecutor = async (node, _inputs, context, wired) => {
     const handed = ticked.rows.map((row) =>
       Object.fromEntries(ticked.columns.map((column) => [column.id, value(column.type, row.values[column.id] ?? "")])),
     );
+    handed.forEach((row, index) => {
+      const place = ticked.places?.[index];
+      if (place !== undefined && place >= 0) placeRow(row, table, place);
+    });
     outputs.selected_rows = { type: "object", value: handed };
   }
   if (reads("selection") || reads("raw")) {

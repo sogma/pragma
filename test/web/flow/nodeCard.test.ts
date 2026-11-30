@@ -1734,10 +1734,6 @@ describe("an Update Row node's card", () => {
   ];
   const updateNode = (config: Record<string, unknown> = {}) =>
     node("updateRow", { tablePath: "space:shots/shots.table.html", columns, ...config });
-  const matchSelect = (el: HTMLElement) =>
-    [...el.querySelectorAll(".flow-config-field")]
-      .find((field) => field.querySelector(".flow-config-label")?.textContent === "Match on")
-      ?.querySelector("select");
 
   it("takes the row to find and the row to set beside its column pins", () => {
     const { cards } = setup();
@@ -1748,37 +1744,6 @@ describe("an Update Row node's card", () => {
     expect(labels.map((label) => label.textContent)).toEqual(["match", "row", "Shot", "Keep", "Status", "Added"]);
     const match = el.querySelector('.handle.target[data-handleid="match"]');
     expect(match?.classList.contains("unconnected")).toBe(false);
-  });
-
-  // A blank pick is the first column and stays blank, as a run reads it.
-  it("lists the recorded columns under Match on, the first for a blank pick, and saves another", () => {
-    const { cards, deps } = setup();
-    const flowNode = updateNode();
-    const select = matchSelect(cards.build(flowNode)) as HTMLSelectElement;
-    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
-      ["shot", "Shot"],
-      ["keep", "Keep"],
-      ["status", "Status"],
-      ["added", "Added"],
-    ]);
-    expect(select.value).toBe("shot");
-    expect(flowNode.config.matchColumn).toBeUndefined();
-    select.value = "status";
-    select.dispatchEvent(new Event("change"));
-    expect(flowNode.config.matchColumn).toBe("status");
-    expect(deps.persistGraph).toHaveBeenCalled();
-  });
-
-  // With no Table read, which column it matches on still shows, unchangeable.
-  it("keeps a pick the Table lost, shown as missing, and names the first column before a Table is read", () => {
-    const { cards } = setup();
-    const select = matchSelect(cards.build(updateNode({ matchColumn: "take" }))) as HTMLSelectElement;
-    expect(select.value).toBe("take");
-    expect(select.selectedOptions[0]?.textContent).toBe("take (missing)");
-    const unread = matchSelect(cards.build(node("updateRow"))) as HTMLSelectElement;
-    expect([unread.disabled, unread.selectedOptions[0]?.textContent]).toEqual([true, "First column"]);
-    // Outside the Table's picker, which a wired path hides.
-    expect(unread.closest(".flow-path-picker")).toBeNull();
   });
 
   // A blank keeps the cell, so no control may show a value it wouldn't write.

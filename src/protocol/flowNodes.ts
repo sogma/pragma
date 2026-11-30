@@ -19,7 +19,7 @@ import type {
   FlowWriteDocumentCapability,
 } from "./types.ts";
 import { flowCapabilityKey } from "./types.ts";
-import { MATCH_COLUMN_KEY, UPDATE_ROW_NODE_TYPE, UPDATE_ROW_PATH_INPUT, updateRowPorts } from "./updateRowNode.ts";
+import { UPDATE_ROW_NODE_TYPE, UPDATE_ROW_PATH_INPUT, updateRowPorts } from "./updateRowNode.ts";
 
 /** Whether a node reads or writes the file its path names. */
 export type WiredAccess = "read" | "write";
@@ -490,8 +490,8 @@ const addRow: FlowNodeTypeDefinition = {
 };
 
 /** Changes one row of a Table (updateRowNode.ts), the one dragged in or the
- * one a wired path names, found by one field of `match`: Add Row's pins,
- * with `match` beside `row`. */
+ * one a wired path names, found by every field of `match` and, for a row
+ * read from it, its place: Add Row's pins, with `match` beside `row`. */
 const updateRow: FlowNodeTypeDefinition = {
   type: UPDATE_ROW_NODE_TYPE,
   label: "Update Row",
@@ -504,7 +504,7 @@ const updateRow: FlowNodeTypeDefinition = {
   portsFrom: updateRowPorts,
   pathInput: { portId: UPDATE_ROW_PATH_INPUT, configKey: "tablePath", access: "write" },
   configFields: [],
-  configKeys: ["tablePath", "columns", "values", MATCH_COLUMN_KEY],
+  configKeys: ["tablePath", "columns", "values"],
   capabilityFor: (config) => {
     const path = configString(config, "tablePath");
     return path ? { type: "writeDocument", path } : undefined;

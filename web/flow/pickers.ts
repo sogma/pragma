@@ -10,7 +10,6 @@
 
 import type { ClipFacts } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
-import { columnPinsConfig } from "../../src/protocol/columnPins.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { basenameOf, formatRootedPath, isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
@@ -30,7 +29,6 @@ import {
   rasterImageMediaTypeForPath,
   videoMediaTypeForPath,
 } from "../../src/protocol/types.ts";
-import { MATCH_COLUMN_KEY, matchColumnOf } from "../../src/protocol/updateRowNode.ts";
 import { ApiError, type SandboxReadResult, type SpaceTreeNode } from "../core/apiClient.ts";
 import {
   desktopFiles,
@@ -157,7 +155,6 @@ export interface Pickers {
   createMakeObjectPicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
   createAddRowPicker(node: FlowNodeInstance, onChosen: () => void): AddRowPicker;
   createUpdateRowPicker(node: FlowNodeInstance, onChosen: () => void): AddRowPicker;
-  createMatchColumnField(node: FlowNodeInstance): HTMLDivElement;
   createFolderPicker(node: FlowNodeInstance): PathPicker;
   // The dropdown alone of the value a Load Row or a folder loader exposes,
   // as App mode shows it, with no chip naming the table or folder.
@@ -1287,37 +1284,6 @@ export function createPickers(deps: PickerDeps): Pickers {
     return createTableColumnsPicker(node, "Drag the Table to update here", onChosen);
   }
 
-  // The column an Update Row finds its row by, listed from the columns the
-  // card recorded. A blank pick is the first column and stays blank, so it
-  // follows the Table's first column as a run does; a pick the Table lost
-  // shows as missing. With none recorded it still names the column, fixed.
-  // Apart from the Table's picker, which a wired path hides.
-  function createMatchColumnField(node: FlowNodeInstance): HTMLDivElement {
-    const columns = columnPinsConfig(node.config).columns;
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
-    const field = document.createElement("div");
-    field.className = "flow-config-field";
-    const label = document.createElement("label");
-    label.className = "flow-config-label";
-    label.textContent = "Match on";
-    const select = createSelectControl("", [], (value) => {
-      node.config[MATCH_COLUMN_KEY] = value;
-      deps.persistGraph();
-    });
-    const stored = matchColumnOf(node.config);
-    if (columns.length === 0) {
-      appendSelectOptions(select, [{ value: stored, label: stored || "First column" }]);
-      select.disabled = true;
-    } else {
-      const options = columns.map((column) => ({ value: column.id, label: column.label }));
-      fillPickSelect(select, options, stored, stored);
-    }
-    field.append(label, select);
-    wrap.append(field);
-    return wrap;
-  }
-
   // The Table a node takes its column pins from. A different Table brings
   // different columns, so what was typed for the last one's goes with it,
   // and the card is rebuilt rather than patched.
@@ -1699,7 +1665,6 @@ export function createPickers(deps: PickerDeps): Pickers {
     createMakeObjectPicker,
     createAddRowPicker,
     createUpdateRowPicker,
-    createMatchColumnField,
     createFolderPicker,
     createRowSelect: (node) => createRowSelect(node),
     createFolderSelect: (node) => createFolderSelect(node),

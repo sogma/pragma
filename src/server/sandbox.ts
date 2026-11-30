@@ -620,35 +620,49 @@ function quotedCell(value: string): string {
   return JSON.stringify(value.length > 60 ? `${value.slice(0, 59)}…` : value);
 }
 
+// Why no single row holds every field of the row to find, as a node shows it.
+// A row read from the Table names its place, from 1; a lookup by one field
+// names that field's column and value.
+function noSingleRow(targetPath: string, found: number, place: number | undefined, key?: [string, string]): string {
+  if (place !== undefined) {
+    const row = `Row ${place + 1} of "${targetPath}" is no longer as the run read it`;
+    return found === 0 ? row : `${row}, and ${found} rows now match it`;
+  }
+  const what = key ? `${key[0]} ${quotedCell(key[1])}` : "every field of the row to find";
+  if (found === 0) return `No row of "${targetPath}" has ${what}`;
+  return `${found} rows of "${targetPath}" have ${what}. Give a field that tells them apart.`;
+}
+
 /** Sets `values` on the one row of a Table the document declares a write of
- * and has been granted, the row whose `matchColumn` cell, the first column's
- * when blank, equals `match`'s field for it. No row or several refuse the
- * write rather than guess. Returns the Table's path from the space root. */
+ * and has been granted whose cells hold every field of `match`: the row at
+ * `place` when that one does, else the one row anywhere that does. None, or
+ * several, refuse the write rather than guess. Returns the Table's path from
+ * the space root. */
 export async function performSandboxUpdateRow(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
-  request: Pick<SandboxUpdateRowRequestBody, "match" | "matchColumn" | "values">,
+  request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "values">,
 ): Promise<UpdateRowResponse> {
-  const { match, matchColumn, values } = request;
-  const named = [...Object.keys(values), ...(matchColumn ? [matchColumn] : [])];
-  return changeGrantedTable(spaceRoot, doc, targetPath, named, ({ table, written, sameEntry }) => {
-    const key = table.columns.find((column) => column.id === (matchColumn || table.columns[0].id));
-    if (!key) throw new SandboxRequestError(400, `"${targetPath}" has no column "${matchColumn}"`);
-    const wanted = match[key.id];
-    if (wanted === undefined) throw new SandboxRequestError(400, `The row to match has no "${key.id}" field`);
-    const holds = (row: TableRow) => {
-      const cell = row.values[key.id] ?? "";
-      return holdsPath(key.type) && cell.trim() && wanted.trim() ? sameEntry(cell, wanted) : cell === wanted;
-    };
-    const found = table.rows.filter(holds);
-    const shown = `${key.label || key.id} ${quotedCell(wanted)}`;
-    if (found.length === 0) throw new SandboxRequestError(400, `No row of "${targetPath}" has ${shown}`);
-    if (found.length > 1) {
-      throw new SandboxRequestError(
-        400,
-        `${found.length} rows of "${targetPath}" have ${shown}. Match on a column that tells them apart.`,
-      );
+  const { match, place, values } = request;
+  const fields = Object.keys(match);
+  if (fields.length === 0) throw new SandboxRequestError(400, "The row to find has no fields to match");
+  return changeGrantedTable(spaceRoot, doc, targetPath, [...fields, ...Object.keys(values)], (edit) => {
+    const { table, written, sameEntry } = edit;
+    const columns = new Map(table.columns.map((column) => [column.id, column]));
+    const holds = (row: TableRow) =>
+      fields.every((id) => {
+        const cell = row.values[id] ?? "";
+        const wanted = match[id];
+        const paths = holdsPath(columns.get(id)?.type ?? "text") && cell.trim() && wanted.trim();
+        return paths ? sameEntry(cell, wanted) : cell === wanted;
+      });
+    const atPlace = place === undefined ? undefined : table.rows[place];
+    const found = atPlace && holds(atPlace) ? [atPlace] : table.rows.filter(holds);
+    if (found.length !== 1) {
+      const column = fields.length === 1 ? columns.get(fields[0]) : undefined;
+      const key: [string, string] | undefined = column && [column.label || column.id, match[column.id]];
+      throw new SandboxRequestError(400, noSingleRow(targetPath, found.length, place, key));
     }
     const [row] = found;
     let changed = false;

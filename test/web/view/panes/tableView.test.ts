@@ -1323,6 +1323,7 @@ describe("a Table's links and a toolkit click", () => {
       { values: { name: "One", done: "false" } },
       { values: { name: "Three", done: "false" } },
     ]);
+    expect(at?.places).toEqual([0, 2]);
     expect(at?.columns.map((column) => column.id)).toEqual(["name", "done"]);
     expect(at?.private).toBe(true);
     expect(parseTableFile(at?.content ?? "")?.rows).toHaveLength(3);

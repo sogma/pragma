@@ -1,8 +1,8 @@
 // A Table column's id, changed in the Flows that name it: the column a Make
 // Object, Add Row or Update Row holding that Table records, what was typed
-// for it and the wires into its pin; a Load Random Row's weight column and an
-// Update Row's match column; and the keys a Get Field or Chart picks from the
-// rows a loader of that Table hands it.
+// for it and the wires into its pin; a Load Random Row's weight column; and
+// the keys a Get Field or Chart picks from the rows a loader of that Table
+// hands it.
 //
 // A scan, as a move's rewrite is, and a save as the person's own change, so
 // a Flow's grants carry over to a graph that only renamed a key.
@@ -15,7 +15,7 @@ import { MAKE_OBJECT_NODE_TYPE } from "../protocol/makeObjectNode.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { dirnameOf } from "../protocol/rootedPath.ts";
 import { type FlowGraph, type FlowNodeInstance, isFlowFile } from "../protocol/types.ts";
-import { MATCH_COLUMN_KEY, UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
+import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { saveDocument } from "./saveDocument.ts";
 import { readRevision, resolveWithinSpace, revisionOf, withFileLock } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
@@ -110,9 +110,6 @@ function renamed(
     }
     if (node.type === "loadRandomRow" && config.weightColumn === from && holding.includes(node)) {
       config.weightColumn = to;
-    }
-    if (node.type === UPDATE_ROW_NODE_TYPE && config[MATCH_COLUMN_KEY] === from && holding.includes(node)) {
-      config[MATCH_COLUMN_KEY] = to;
     }
     if (readers.has(node.id)) {
       for (const key of PICKS[node.type].keys(config)) if (config[key] === from) config[key] = to;
