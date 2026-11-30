@@ -7,7 +7,7 @@
 <body>
 
   <dl data-role="metadata">
-    <dt>description</dt><dd>One English passage per row from the lodge's spring brochure. Select rows and click Translate selected passages to write a Spanish draft of each into its row.</dd>
+    <dt>description</dt><dd>One English passage per row from the lodge's spring brochure. Select rows and click Translate selected passages to write a Spanish draft of each into its row and mark it Drafted.</dd>
     <dt>created</dt><dd>2026-11-27</dd>
     <dt>modified</dt><dd>2026-11-27</dd>
   </dl>
@@ -17,18 +17,20 @@
       <tr>
         <th data-field="passage" data-type="text">English passage</th>
         <th data-field="draft" data-type="text">Draft</th>
+        <th data-field="status" data-type="select" data-options="To translate,Drafted,Approved">Status</th>
       </tr>
     </thead>
     <tbody>
-      <tr><td>Spring comes early to the valley. By March the linden trees that give the lodge its name are in leaf, the terrace is open again, and breakfast moves outside whenever the sun allows.</td><td></td></tr>
-      <tr><td>Each of our twenty-two rooms looks out over the garden or the lake. Arrive before your room is ready and we'll look after your bags, so you can start your stay in the spa or over lunch in the Garden Room.</td><td></td></tr>
-      <tr><td>Spring rates start at $120 a night, breakfast included. Dinner is served from 7 pm.</td><td></td></tr>
-      <tr><td>Take your time. Spring does.</td><td></td></tr>
+      <tr><td>Spring comes early to the valley. By March the linden trees that give the lodge its name are in leaf, the terrace is open again, and breakfast moves outside whenever the sun allows.</td><td></td><td>To translate</td></tr>
+      <tr><td>Each of our twenty-two rooms looks out over the garden or the lake. Arrive before your room is ready and we'll look after your bags, so you can start your stay in the spa or over lunch in the Garden Room.</td><td></td><td>To translate</td></tr>
+      <tr><td>Spring rates start at $120 a night, breakfast included. Dinner is served from 7 pm.</td><td></td><td>To translate</td></tr>
+      <tr><td>Take your time. Spring does.</td><td></td><td>To translate</td></tr>
     </tbody>
   </table>
 
   <ol data-role="card">
     <li data-field="draft" data-columns="6" data-rows="3"></li>
+    <li data-field="status"></li>
   </ol>
 
   <ul data-role="links">

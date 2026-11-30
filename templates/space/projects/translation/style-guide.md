@@ -4,7 +4,7 @@ description: "Linden Lake Lodge's languages, voice, conventions and glossary for
 
 # Style guide: Linden Lake Lodge
 
-Translate selected passages reads this guide once for the whole batch. Translate, Alternatives, Back-translate and Check terms also read it on each click. Query client drafts its question from the selected passage alone.
+Translate selected passages reads this guide once for the whole batch. Translate, Alternatives, Back-translate and Check terms also read it on each click. Query client drafts its question from the selected passage alone. Add answers to the glossary adds its lines at the end of this guide, so keep the Glossary last.
 
 ## Languages
 

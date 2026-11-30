@@ -298,11 +298,94 @@ describe("runAction", () => {
     expect(updateRow.mock.calls.map(([, , target, request]) => [target, request])).toEqual(
       picked.map((row, index) => [
         "space:clients/Lodge/passages.table.html",
-        { match: row.values, matchColumn: "", values: { draft: drafts[index] } },
+        { match: row.values, matchColumn: "", values: { status: "Drafted", draft: drafts[index] } },
       ]),
     );
     expect(run.document.showResult).not.toHaveBeenCalled();
   });
+});
+
+describe("the template query sheet's glossary button", () => {
+  const context = (): NodeExecutionContext => ({
+    flowPath: "",
+    sandbox: {
+      read: vi.fn(),
+      write: vi.fn(),
+      addRow: vi.fn(),
+      updateRow: vi.fn(),
+      addToNote: vi.fn(),
+      generate: vi.fn(),
+      generateOptions: vi.fn(),
+      generateImage: vi.fn(),
+      generateVideo: vi.fn(),
+    },
+    decodeImageDimensions: async () => ({ width: 1, height: 1 }),
+    pickedImages: new Map(),
+    ensureCapability: vi.fn(async () => true),
+    beginLlmActivity: vi.fn(),
+    endLlmActivity: vi.fn(),
+    scopes: async () => new Set<string>(),
+    clock: { year: 2026, month: 11, day: 10, hour: 9, minute: 0, second: 0, offset: 0 },
+  });
+
+  // Run from the example's own query sheet and from a client's copy beside
+  // its own guide: the guide and the row are always the ones beside the click.
+  it.each(["projects/translation", "clients/Lodge"])(
+    "adds an answered query's term to the guide beside the sheet in %s, and marks the query",
+    async (folder) => {
+      const tableFile = new URL("../../templates/space/projects/translation/queries.table.html", import.meta.url);
+      const content = await readFile(tableFile, "utf8");
+      const table = parseTableFile(content);
+      assert.isDefined(table);
+      const toolkit = table.links?.[0];
+      assert.isDefined(toolkit);
+      const flow = parseFlowFile(await readFile(new URL(toolkit, tableFile), "utf8"));
+      assert.isDefined(flow);
+      const button = flowActions(flow.graph).find((action) => action.label === "Add answers to the glossary");
+      assert.isDefined(button);
+
+      const answered = table.rows.filter((row) => row.values.status === "Answered");
+      expect(answered).toHaveLength(1);
+      const run = context();
+      run.flowPath = `projects/translation/${toolkit}`;
+      run.document = {
+        path: `${folder}/queries.table.html`,
+        hasSelection: false,
+        read: () => ({ content, selection: "" }),
+        rows: { columns: table.columns, rows: answered },
+        replaceSelection: vi.fn(),
+        showResult: vi.fn(),
+      };
+      const guide = "## Glossary\n\n- **guest**: huésped.";
+      vi.mocked(run.sandbox.read).mockResolvedValue({ kind: "text", content: guide });
+      const line = "- **terrace**: terraza. *Patio* is only the pool area on the client's Spanish site.";
+      vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: line, model: "test-model" });
+      const updateRow = vi.mocked(run.sandbox.updateRow);
+      updateRow.mockResolvedValue({ path: `${folder}/queries.table.html` });
+
+      const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+
+      expect([...result.errors]).toEqual([]);
+      const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+      for (const text of ["huésped", answered[0].values.question, answered[0].values.answer]) {
+        expect(request.instruction).toContain(text);
+      }
+      expect(run.sandbox.addToNote).toHaveBeenCalledExactlyOnceWith(
+        "flow",
+        run.flowPath,
+        `space:${folder}/style-guide.md`,
+        line,
+        "append",
+      );
+      // Found by its question, and handed the guide's path, which also makes
+      // it wait for the glossary write.
+      expect(updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${folder}/queries.table.html`, {
+        match: { ...answered[0].values, document: `/${folder}/brochure.md` },
+        matchColumn: "question",
+        values: { status: "In glossary", added_to: `/${folder}/style-guide.md` },
+      });
+    },
+  );
 });
 
 describe("runAction on an old toolkit", () => {
