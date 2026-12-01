@@ -63,12 +63,22 @@ function lockable(edit: FieldControl["cell"]): FieldControl["cell"] {
 }
 
 function textInput(type: "text" | "number", value: string, context: CellContext): HTMLInputElement {
-  const input = document.createElement("input");
-  input.type = type;
-  if (type === "number") input.step = "1";
-  input.className = "form-input form-input-quiet data-table-cell-text";
-  input.value = value;
+  const input = type === "number" ? numberInput(value) : Object.assign(document.createElement("input"), { value });
+  input.classList.add("form-input", "form-input-quiet", "data-table-cell-text");
   input.addEventListener(context.options.commit ?? "input", () => context.onChange(input.value));
+  return input;
+}
+
+// The browser's number field empties a value that isn't a number as it is
+// filled, and the next keystroke would save over what it held: such a value
+// is edited as the text it is.
+const NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function numberInput(value: string): HTMLInputElement {
+  const input = document.createElement("input");
+  input.type = value === "" || NUMBER.test(value) ? "number" : "text";
+  if (input.type === "number") input.step = "1";
+  input.value = value;
   return input;
 }
 
@@ -169,12 +179,17 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     }),
     property: true,
   },
+  // A one-line input strips a value's line breaks as it is filled, and the
+  // next keystroke would save the value flattened: a value holding one gets
+  // a field that keeps them, a line of it per line of the value.
   text: {
     show: showText,
     cell: lockable((_column, value, context) => {
-      if (!context.options.multiline) return textInput("text", value, context);
+      const lines = value.split(/\r\n|\r|\n/).length;
+      if (!context.options.multiline && lines === 1) return textInput("text", value, context);
       const area = document.createElement("textarea");
       area.className = "form-input form-input-quiet data-table-cell-text";
+      if (!context.options.multiline) area.rows = lines;
       area.value = value;
       area.addEventListener(context.options.commit ?? "input", () => context.onChange(area.value));
       return area;

@@ -103,6 +103,21 @@
   cursor: pointer;
 }
 
+/* A text value of several lines, its lines spaced as a shown value's. In a
+   listing it grows to its wrapped text where a textarea can size to it;
+   elsewhere it holds a row per line of the value and scrolls the rest. */
+textarea.data-table-cell-text {
+  display: block;
+  line-height: var(--cell-line-height);
+  resize: none;
+}
+
+@supports (field-sizing: content) {
+  :is(.data-table, .data-cards) textarea.data-table-cell-text {
+    field-sizing: content;
+  }
+}
+
 /* A timestamp cell: its local date and time as text, opening the picker.
    Text wraps where the browser's own date control would overflow a card. */
 .data-table-cell-timestamp {

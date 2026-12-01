@@ -105,6 +105,24 @@ describe("createCell", () => {
     expect(onChange.mock.calls).toEqual([["b"], ["true"], ["2"]]);
   });
 
+  it("edits a text value holding line breaks in a field that keeps them, a line of it per line", () => {
+    const onChange = vi.fn();
+    const field = createCell(column("t", "text"), "First.\n\nSecond.", onChange, false, controls());
+    expect(field).toBeInstanceOf(HTMLTextAreaElement);
+    expect((field as HTMLTextAreaElement).rows).toBe(3);
+    (field as HTMLTextAreaElement).value += "!";
+    field.dispatchEvent(new Event("input"));
+    expect(onChange).toHaveBeenCalledWith("First.\n\nSecond.!");
+    expect(createCell(column("t", "text"), "One line", vi.fn(), false, controls())).toBeInstanceOf(HTMLInputElement);
+  });
+
+  it("edits an integer that isn't a number as the text it is, which a number field would empty", () => {
+    const odd = createCell(column("n", "integer"), "about 3", vi.fn(), false, controls()) as HTMLInputElement;
+    expect([odd.type, odd.value]).toEqual(["text", "about 3"]);
+    const plain = createCell(column("n", "integer"), "3", vi.fn(), false, controls()) as HTMLInputElement;
+    expect([plain.type, plain.value, plain.step]).toEqual(["number", "3", "1"]);
+  });
+
   it("picks a color from the value it holds now, not the one it was drawn with", () => {
     const given = controls();
     const onChange = vi.fn();
