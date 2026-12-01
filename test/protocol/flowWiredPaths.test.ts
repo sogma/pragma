@@ -500,26 +500,26 @@ describe("a path wired into a generation's context", () => {
   it("asks for a scope's folder in the space, never one in a library", () => {
     const access = new Set(["context" as const]);
     expect(wiredCapability(access, "context", "space:projects/story")).toEqual({
-      type: "searchContext",
+      type: "sendContext",
       path: "space:projects/story",
     });
-    expect(wiredCapability(access, "context", "space:")).toEqual({ type: "searchContext", path: "space:" });
+    expect(wiredCapability(access, "context", "space:")).toEqual({ type: "sendContext", path: "space:" });
     expect(wiredCapability(access, "context", "lib:footage/takes")).toBeUndefined();
     expect(wiredCapability(new Set(["read" as const]), "context", "space:projects/story")).toBeUndefined();
-    expect(wiredCapabilityOfKey(access, "searchContext:space:projects/story")).toEqual({
-      type: "searchContext",
+    expect(wiredCapabilityOfKey(access, "sendContext:space:projects/story")).toEqual({
+      type: "sendContext",
       path: "space:projects/story",
     });
-    expect(wiredCapabilityOfKey(access, "searchContext:projects/story")).toBeUndefined();
+    expect(wiredCapabilityOfKey(access, "sendContext:projects/story")).toBeUndefined();
   });
 
   it("lists a granted scope as the scope, not as a path from a connected node", () => {
     const rows = flowPermissionRows(
       generations(contextEdge),
-      ["generateText", "searchContext:space:projects/story"],
+      ["generateText", "sendContext:space:projects/story"],
       "tools/f.flow.html",
     );
-    expect(rows).toEqual([{ type: "generateText" }, { type: "searchContext", path: "space:projects/story" }]);
+    expect(rows).toEqual([{ type: "generateText" }, { type: "sendContext", path: "space:projects/story" }]);
   });
 
   it("asks for the scope the path sits in, sends the path's address and hands on what went", async () => {
@@ -541,7 +541,7 @@ describe("a path wired into a generation's context", () => {
 
     expect(asked(ensureCapability)).toEqual([
       { type: "generateText" },
-      { type: "searchContext", path: "space:projects/forbidden/story" },
+      { type: "sendContext", path: "space:projects/forbidden/story" },
     ]);
     expect(generate.mock.calls[0][2]).toEqual({
       instruction: "List the shots.",
@@ -571,7 +571,7 @@ describe("a path wired into a generation's context", () => {
       run,
     );
 
-    expect(asked(ensureCapability).at(-1)).toEqual({ type: "searchContext", path: "space:" });
+    expect(asked(ensureCapability).at(-1)).toEqual({ type: "sendContext", path: "space:" });
     expect(generateOptions.mock.calls[0][2].context).toBe("space:tools/notes/a.md");
   });
 
@@ -593,9 +593,7 @@ describe("a path wired into a generation's context", () => {
   });
 
   it("fails, naming the folder, when the scope isn't allowed", async () => {
-    const ensureCapability = vi.fn(
-      async (capability: FlowCapabilityDeclaration) => capability.type !== "searchContext",
-    );
+    const ensureCapability = vi.fn(async (capability: FlowCapabilityDeclaration) => capability.type !== "sendContext");
     const run = context({ ensureCapability, scopes });
     await expect(
       NODE_EXECUTORS.generateText(node("generateText"), { prompt: text("Go."), context: text(scene) }, run),

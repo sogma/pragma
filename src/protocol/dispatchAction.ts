@@ -9,9 +9,11 @@ import {
   type PromptContentBlock,
   resolveModel,
 } from "./modelProvider.ts";
+import { mentionedPins } from "./referenceMentions.ts";
 import type {
   ActionResult,
   ContextFile,
+  ContextPicture,
   GenerateEnvelope,
   GenerateImageInput,
   GenerateObjectsEnvelope,
@@ -76,6 +78,8 @@ interface ModelCall {
   model: string;
   effort?: EffortLevel;
   looked?: true;
+  // The context's pictures the call sent.
+  pictures?: ContextPicture[];
 }
 
 /** The level a generation asked for `pick` runs at: the model's own level
@@ -146,15 +150,24 @@ const REPLY_SYSTEM_PROMPT =
 // The single-reply path — no candidate list, no JSON parsing to fail on: a
 // generation's result is used as-is (see GenerateResult in types.ts), so the
 // model's raw text *is* the answer, trimmed of incidental whitespace only.
-function replyOf({ text, model: effectiveModel, effort }: ModelCall): GenerateResult {
-  return { reply: text.trim(), model: effectiveModel, ...(effort ? { effort } : {}) };
+// The context's pictures it names go back with it, in the order it names them.
+function replyOf({ text, model: effectiveModel, effort, pictures = [] }: ModelCall): GenerateResult {
+  const reply = text.trim();
+  const named = mentionedPins(reply, "image").flatMap((pin) => pictures.filter((picture) => picture.pin === pin));
+  return {
+    reply,
+    model: effectiveModel,
+    ...(effort ? { effort } : {}),
+    ...(named.length ? { pictures: named } : {}),
+  };
 }
 
 /** A look before a generation answers: the tools its model may call, and the
- * files they read, which the answer is then asked for with. */
+ * files they read, with the pictures those show, which the answer is then
+ * asked for with. */
 export interface GenerationLook {
   tools: CompletionTools;
-  found: () => ContextFile[];
+  found: () => Promise<ContextFile[]>;
 }
 
 // With a look, the first call answers when the model needs nothing more.
@@ -169,7 +182,7 @@ async function answered(
 ): Promise<ModelCall> {
   const first = await call(context, look?.tools);
   if (!first.looked || !look) return first;
-  return call([...(context ?? []), ...look.found()]);
+  return call([...(context ?? []), ...(await look.found())]);
 }
 
 // The `{{key}}` substitution GenerateEnvelope.instruction supports, against
@@ -202,7 +215,11 @@ function buildContextBlock(files: readonly ContextFile[] | undefined): string {
       `<file${attribute("path", file.path)}${file.section === undefined ? "" : attribute("section", file.section)}>\n` +
       `${file.content}\n</file>`,
   );
-  return `Files from the writer's space, for reference:\n\n${tagged.join("\n\n")}\n\n`;
+  const first = files.flatMap((file) => file.pictures ?? [])[0];
+  const pictured = first
+    ? `The pictures these files show are attached, each after its label, such as @image_${first.pin}: write the label to name one.\n\n`
+    : "";
+  return `Files from the writer's space, for reference:\n\n${tagged.join("\n\n")}\n\n${pictured}`;
 }
 
 // Whatever files, key/value pairs and images the request carries, listed
@@ -253,6 +270,15 @@ function buildImageBlocks(images: Record<string, GenerateImageInput>): PromptCon
   ]);
 }
 
+// A context's pictures after the node's own images, each labeled as they
+// are, with the file showing it, so the model knows what it pictures.
+function buildPictureBlocks(pictures: readonly ContextPicture[]): PromptContentBlock[] {
+  return pictures.flatMap((picture) => [
+    { type: "text" as const, text: `@image_${picture.pin} (${picture.path}, shown in ${picture.note})` },
+    { type: "image" as const, mediaType: picture.mediaType, data: picture.data },
+  ]);
+}
+
 // The one call every generation makes: the prompt around its instruction,
 // closed by the line naming the reply's shape, asked under the system prompt
 // for that shape.
@@ -265,15 +291,12 @@ function generation(
   look?: GenerationLook,
   effort?: EffortLevel,
 ): Promise<ModelCall> {
-  const call = (context: ContextFile[] | undefined, tools?: CompletionTools) =>
-    callModel(
-      system,
-      model,
-      withImages(buildPrompt({ ...envelope, context }, closing), envelope.images),
-      signal,
-      tools,
-      effort,
-    );
+  const call = async (context: ContextFile[] | undefined, tools?: CompletionTools): Promise<ModelCall> => {
+    const pictures = (context ?? []).flatMap((file) => file.pictures ?? []);
+    const content = withImages(buildPrompt({ ...envelope, context }, closing), envelope.images, pictures);
+    const made = await callModel(system, model, content, signal, tools, effort);
+    return pictures.length ? { ...made, pictures } : made;
+  };
   return answered(look, envelope.context, call);
 }
 
@@ -289,8 +312,12 @@ export async function dispatchGenerate(
   return replyOf(await generation(REPLY_SYSTEM_PROMPT, envelope, REPLY_CLOSING, model, signal, look, effort));
 }
 
-function withImages(prompt: string, images: Record<string, GenerateImageInput>): PromptContent {
-  const imageBlocks = buildImageBlocks(images);
+function withImages(
+  prompt: string,
+  images: Record<string, GenerateImageInput>,
+  pictures: readonly ContextPicture[] = [],
+): PromptContent {
+  const imageBlocks = [...buildImageBlocks(images), ...buildPictureBlocks(pictures)];
   return imageBlocks.length > 0 ? [...imageBlocks, { type: "text" as const, text: prompt }] : prompt;
 }
 

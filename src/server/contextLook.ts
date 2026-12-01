@@ -6,7 +6,14 @@ import { APICallError, RetryError, tool } from "ai";
 import { z } from "zod";
 import type { EffortLevel, RootPathsResponse } from "../protocol/api.ts";
 import type { GenerationLook } from "../protocol/dispatchAction.ts";
-import { CONTEXT_FILE_LIMIT, type ContextPlace, fromRoot } from "./pathContext.ts";
+import {
+  CONTEXT_FILE_LIMIT,
+  type ContextPlace,
+  createPictureBudget,
+  fromRoot,
+  type PictureBudget,
+  withPictures,
+} from "./pathContext.ts";
 import { scopeTree } from "./scopedReads.ts";
 import { createSpaceReader, entriesOf, type ReadTrace, toolSet } from "./spaceReader.ts";
 
@@ -41,13 +48,18 @@ const shownCount = (count: number) => count.toLocaleString("en-US");
 
 /** The tools for a look from `place`, and the trace they fill. `sent` holds
  * the files the run starts with, as a context shows them, which a read
- * answers as already given; `effort` is the level the generation runs at. */
+ * answers as already given; `effort` is the level the generation runs at.
+ * The files it reads bring their pictures, under the call's `pictures`. */
 export async function lookFurther(
   spaceRoot: string,
   listing: RootPathsResponse,
   place: ContextPlace,
   sent: readonly string[],
-  { effort, now = Date.now }: { effort?: EffortLevel; now?: () => number } = {},
+  {
+    effort,
+    now = Date.now,
+    pictures = createPictureBudget(1),
+  }: { effort?: EffortLevel; now?: () => number; pictures?: PictureBudget } = {},
 ): Promise<ContextLook> {
   const reach = LOOK_REACH[effort ?? "medium"];
   const scope = place.scope;
@@ -131,7 +143,12 @@ export async function lookFurther(
     "search shows lines, not files." +
     `\n\nThe files in ${where}:\n${listed.join("\n") || "(none)"}`;
 
-  return { tools: { set, guidance, mustStop }, found: () => reader.taken(), trace: reader.trace };
+  const warn = (text: string) => reader.trace.messages.push({ level: "warn", text });
+  return {
+    tools: { set, guidance, mustStop },
+    found: () => withPictures(spaceRoot, listing, scope, reader.taken(), pictures, warn),
+    trace: reader.trace,
+  };
 }
 
 /** Whether a model call failed because the model takes no tools, as a local

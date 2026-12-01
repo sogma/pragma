@@ -121,7 +121,7 @@ describe("reading a file", () => {
       "You've read that file already.",
     );
     expect(look.trace.files).toEqual(["/projects/story/screenplay/01 Opening.fountain"]);
-    expect(look.found()).toEqual([
+    expect(await look.found()).toEqual([
       { path: "/projects/story/screenplay/01 Opening.fountain", content: "LINA\nHome is south.\n" },
     ]);
   });
@@ -164,7 +164,7 @@ describe("reading a file", () => {
     const read = await call(look, "read_space_file", { path: "/projects/story/notes/long.md" });
     expect(read.startsWith("x".repeat(CONTEXT_FILE_LIMIT))).toBe(true);
     expect(read).toMatch(/\(Cut to its first 8,000 characters\.\)$/);
-    expect(look.found()[0].content).toBe("x".repeat(CONTEXT_FILE_LIMIT));
+    expect((await look.found())[0].content).toBe("x".repeat(CONTEXT_FILE_LIMIT));
     expect(said(look, "info")).toEqual(["Cut /projects/story/notes/long.md to its first 8,000 characters."]);
   });
 
@@ -183,7 +183,7 @@ describe("reading a file", () => {
     expect(await call(look, "read_space_file", { path: last })).toBe("The context is full.");
     expect(said(look, "warn")).toEqual([`Left out ${last}: the context is full.`]);
     expect(look.tools.mustStop(2)).toBe(true);
-    expect(look.found()).toHaveLength(count - 1);
+    expect(await look.found()).toHaveLength(count - 1);
   });
 });
 
@@ -211,7 +211,7 @@ describe("reading a long note by its sections", () => {
       "## Camera Language (30)",
       '## Lighting (18, read as "lighting-1")',
     ]);
-    expect(look.found()).toEqual([]);
+    expect(await look.found()).toEqual([]);
     expect(look.trace.files).toEqual([]);
   });
 
@@ -220,7 +220,7 @@ describe("reading a long note by its sections", () => {
     expect(await call(look, "read_space_file", { path: `/${LOOK}`, section: "camera language" })).toBe(
       "## Camera Language\nLocked off.",
     );
-    expect(look.found()).toEqual([
+    expect(await look.found()).toEqual([
       { path: `/${LOOK}`, section: "Camera Language", content: "## Camera Language\nLocked off." },
     ]);
     expect(look.trace.files).toEqual([`/${LOOK} › Camera Language`]);

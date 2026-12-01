@@ -291,9 +291,9 @@ Has no ports and does nothing at run time.
 - **Inputs:** `prompt: prompt`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
 - **Outputs:** `prompt: prompt`, `text: text`
 - **Config:** `reuse`, `imageSlots`, `effort`
-- **Capability:** generateText, and searchContext while `context` is wired
+- **Capability:** generateText, and sendContext while `context` is wired
 
-Makes the host's generation call: the prompt, each connected image with its pin's mention before it, such as `@image_2`, so the prompt can name it, and the chosen model. Unconnected `model` falls back to the host default. An editor shows the image pins one at a time; `imageSlots` lists those it shows, as numbers, and a run reads every pin whatever it holds. A prompt naming an empty pin fails the node. A prompt that brings images sends them as the first pins' would, its first as `@image_1`, and a node given both those and an image on a pin fails. `prompt` hands the reply on with every image the node was given, the prompt's or its pins', in that order, each `@image_N` the reply writes for a pin renumbered to name that image there; `text` is the reply alone.
+Makes the host's generation call: the prompt, each connected image with its pin's mention before it, such as `@image_2`, so the prompt can name it, and the chosen model. Unconnected `model` falls back to the host default. An editor shows the image pins one at a time; `imageSlots` lists those it shows, as numbers, and a run reads every pin whatever it holds. A prompt naming an empty pin fails the node. A prompt that brings images sends them as the first pins' would, its first as `@image_1`, and a node given both those and an image on a pin fails. `prompt` hands the reply on with every image the node was given, the prompt's or its pins', in that order, then each picture of its context the reply names, in the order it names them, each `@image_N` the reply writes renumbered to name that image there; `text` is the reply alone.
 
 A path wired into `context`, such as a [`button`](#button)'s, sends that path's [context](protocol.md#context-of-a-path) ahead of the prompt and lets the model look further in its scope before it replies, asked for once per scope. What went and what the model searched for are reported to whoever started the run, and while `context` is wired the node never reuses.
 
@@ -308,7 +308,7 @@ With `reuse` set, a host that remembers the node's last reply may hand it back w
 - **Inputs:** `prompt: prompt`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
 - **Outputs:** `options: object` (a list of text)
 - **Config:** `count`, `reuse`, `imageSlots`, `effort`
-- **Capability:** generateText, and searchContext while `context` is wired
+- **Capability:** generateText, and sendContext while `context` is wired
 
 [`generateText`](#generatetext)'s list form: the host's options call, so `options` is parsed from the model's JSON array, never split out of free text. `count` is how many to ask for, 10 by default and at most 20; a value that isn't a whole number takes the default. `context`, the images, `effort`, `reuse` and Regenerating work as on [`generateText`](#generatetext), with the list in place of the reply.
 
@@ -319,7 +319,7 @@ With `reuse` set, a host that remembers the node's last reply may hand it back w
 - **Inputs:** `prompt: prompt`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
 - **Outputs:** `objects: object` (a list of records)
 - **Config:** `count`, `reuse`, `imageSlots`, `effort`
-- **Capability:** generateText, and searchContext while `context` is wired
+- **Capability:** generateText, and sendContext while `context` is wired
 
 [`generateOptions`](#generateoptions) with records in place of texts: the host's objects call, so `objects` is parsed from the model's JSON array of objects, whose fields the prompt names. A field holds a text, a number, a boolean or null; any other item or field fails the node. `count` is how many to ask for, at most 100; blank, or a value that isn't a whole number, leaves how many to the prompt. `context`, the images, `effort`, `reuse` and Regenerating work as on [`generateText`](#generatetext), with the list in place of the reply.
 

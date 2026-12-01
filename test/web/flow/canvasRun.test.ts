@@ -368,6 +368,44 @@ describe("canvasRun generations", () => {
     ]);
   });
 
+  it("names in the Console the pictures its context sent and those it passed on", async () => {
+    const context = {
+      path: "/flows/scene.md",
+      files: ["/flows/Lina.md"],
+      searches: [],
+      messages: [],
+      pictures: ["/flows/Lina.png"],
+    };
+    const picture = {
+      pin: 1,
+      path: "/flows/Lina.png",
+      note: "/flows/Lina.md",
+      mediaType: "image/png" as const,
+      data: "AAAA",
+    };
+    vi.mocked(sandboxGenerate).mockReset();
+    vi.mocked(sandboxGenerate).mockResolvedValue({
+      reply: "@image_1 waits",
+      model: "test/text",
+      context,
+      pictures: [picture],
+    });
+    const { canvasRun, deps } = setUp(promptToText("a kite"));
+
+    await canvasRun.run();
+
+    expect(vi.mocked(deps.modelConsole.logLlmCall).mock.calls.at(-1)?.[1]).toMatchObject({
+      context: [
+        "Sent as context:",
+        "/flows/Lina.md",
+        "With the pictures they show:",
+        "/flows/Lina.png",
+        "Passed on with the reply:",
+        "/flows/Lina.png",
+      ],
+    });
+  });
+
   it("writes a failed one's error alone", async () => {
     vi.mocked(sandboxGenerate).mockReset();
     vi.mocked(sandboxGenerate).mockRejectedValue(new Error("The model refused."));

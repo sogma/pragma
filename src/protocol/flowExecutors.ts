@@ -73,6 +73,7 @@ import {
 import { placeRow, rowPlace, soleRowId } from "./rowPlaces.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
 import {
+  type ContextPicture,
   type ContextSent,
   chartSpecFrom,
   type FieldValueType,
@@ -200,9 +201,11 @@ export interface PromptImage {
   data: string;
   // Where it came from, for a surface to show beside it, never sent to a
   // model: the file it was read from, by its path from the root, or the
-  // image pin a Generate Text was given it on.
+  // image pin a Generate Text was given it on, and for a picture its context
+  // sent, the file that showed it.
   path?: string;
   pin?: number;
+  note?: string;
 }
 
 /** A prompt input's text and images. A text value reaching a prompt pin
@@ -325,7 +328,14 @@ export function describeContextSent(sent: ContextSent): string[] {
   const head = sent.files.length > 0 ? "Sent as context:" : `Nothing around ${sent.path} to send as context.`;
   const searched = sent.searches.map((query) => `"${query}"`).join(", ");
   const said = sent.messages.map((message) => message.text);
-  return [head, ...sent.files, ...(searched ? [`Searched for ${searched}.`] : []), ...said];
+  const pictures = sent.pictures ?? [];
+  return [
+    head,
+    ...sent.files,
+    ...(pictures.length ? ["With the pictures they show:", ...pictures] : []),
+    ...(searched ? [`Searched for ${searched}.`] : []),
+    ...said,
+  ];
 }
 
 /** A generation's Console entry: its kind, its title, what it spent, and
@@ -1088,7 +1098,7 @@ async function wiredContext(
   const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root)) throw new Error(`"${text}" is in a library, which has no context to send`);
   const scope = { root: "space" as const, path: scopeOf(await context.scopes(), rooted.path) };
-  const granted = await context.ensureCapability({ type: "searchContext", path: formatDeclaredPath(scope) });
+  const granted = await context.ensureCapability({ type: "sendContext", path: formatDeclaredPath(scope) });
   if (!granted) throw new Error(`Permission denied to send files from "${formatRootPath(scope, true)}"`);
   return formatDeclaredPath(rooted);
 }
@@ -1116,15 +1126,25 @@ async function reported<T extends GenerateResponse | GenerateOptionsResponse | G
 
 // What Generate Text hands on by prompt: its reply and every image it was
 // given, whether or not the reply names it, since what was wired in was the
-// person's choice. Its pins' images go in pin order, the reply's mentions of
-// them renumbered to match, each keeping the pin it came in on.
-function handedOn(reply: string, inputs: Record<string, PortValue>): PortValue {
+// person's choice, then each picture its context sent that the reply names,
+// the model's choice. Its pins' images go in pin order, every mention
+// renumbered to its image's place.
+function handedOn(reply: string, inputs: Record<string, PortValue>, named: readonly ContextPicture[]): PortValue {
   const carried = promptOf(inputs.prompt).images;
-  if (carried.length) return { type: "prompt", text: reply, images: [...carried] };
-  const wired = wiredReferences(inputs);
-  const images = wired.map(({ pin, mediaType, data }) => ({ mediaType, data, pin }));
-  const pins = wired.map((reference) => reference.pin);
-  return { type: "prompt", text: renumberMentions(reply, "image", pins), images };
+  const given = carried.length
+    ? carried.map((image, index) => ({ image, pin: index + 1 }))
+    : wiredReferences(inputs).map(({ pin, mediaType, data }) => ({ image: { mediaType, data, pin }, pin }));
+  const pictures = named.map(({ pin, path, note, mediaType, data }) => ({
+    image: { mediaType, data, path, note },
+    pin,
+  }));
+  const all = [...given, ...pictures];
+  const text = renumberMentions(
+    reply,
+    "image",
+    all.map((each) => each.pin),
+  );
+  return { type: "prompt", text, images: all.map((each) => each.image) };
 }
 
 const generateText: NodeExecutor = async (node, inputs, context) => {
@@ -1132,7 +1152,7 @@ const generateText: NodeExecutor = async (node, inputs, context) => {
   const result = await reported(node, context, request.model, () =>
     context.sandbox.generate("flow", context.flowPath, request, context.signal),
   );
-  return { prompt: handedOn(result.reply, inputs), text: { type: "text", value: result.reply } };
+  return { prompt: handedOn(result.reply, inputs, result.pictures ?? []), text: { type: "text", value: result.reply } };
 };
 
 // A count the config can't read as a whole number falls back to the

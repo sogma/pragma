@@ -14,7 +14,7 @@ import type {
   FlowPortType,
   FlowReadColumnCapability,
   FlowReadFileCapability,
-  FlowSearchContextCapability,
+  FlowSendContextCapability,
   FlowWriteColumnCapability,
   FlowWriteDocumentCapability,
 } from "./types.ts";
@@ -1930,12 +1930,12 @@ export function wiredOutputs(graph: FlowGraph): Map<string, Set<string>> {
   return wired;
 }
 
-type WiredCapability = FlowReadFileCapability | FlowWriteDocumentCapability | FlowSearchContextCapability;
+type WiredCapability = FlowReadFileCapability | FlowWriteDocumentCapability | FlowSendContextCapability;
 
 const WIRED_KEY_TYPES: Record<string, WiredPin> = {
   readFile: "read",
   writeDocument: "write",
-  searchContext: "context",
+  sendContext: "context",
 };
 
 /** The capability a wire's path asks for, or undefined when a wire may not
@@ -1953,13 +1953,13 @@ export function wiredCapability(
   if (!access.has(kind) || !isDeclaredAddress(path)) return undefined;
   const rooted = parseRootedPath(path);
   if (isHiddenPath(rooted.path)) return undefined;
-  if (kind === "context") return rooted.root === "space" ? { type: "searchContext", path } : undefined;
+  if (kind === "context") return rooted.root === "space" ? { type: "sendContext", path } : undefined;
   if (kind === "write") return { type: "writeDocument", path };
   return { type: "readFile", path };
 }
 
 /** `wiredCapability` for a key as it is granted: `readFile:<address>`,
- * `writeDocument:<address>` or `searchContext:<address>`. */
+ * `writeDocument:<address>` or `sendContext:<address>`. */
 export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string): WiredCapability | undefined {
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;
@@ -1983,7 +1983,7 @@ export function flowPermissionRows(
   const access = wiredPathAccess(graph);
   for (const key of granted) {
     const capability = listed.has(key) ? undefined : wiredCapabilityOfKey(access, key);
-    if (capability) rows.push(capability.type === "searchContext" ? capability : { ...capability, wired: true });
+    if (capability) rows.push(capability.type === "sendContext" ? capability : { ...capability, wired: true });
   }
   return rows;
 }

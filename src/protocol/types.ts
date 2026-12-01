@@ -47,6 +47,20 @@ export interface ContextFile {
   path: string;
   section?: string;
   content: string;
+  // The pictures its sent text embeds that went with it, each once a call.
+  pictures?: ContextPicture[];
+}
+
+/** A picture a file of a context shows, read for the model: its path and its
+ * file's from the root, and the image pin it is labeled as, numbered past
+ * the node's own images, so a reply can name it (docs/protocol.md, Context
+ * of a path). */
+export interface ContextPicture {
+  pin: number;
+  path: string;
+  note: string;
+  mediaType: GenerateImageInput["mediaType"];
+  data: string;
 }
 
 /** A sentence about what a context sent, in the order it happened, at the
@@ -65,6 +79,8 @@ export interface ContextSent {
   files: string[];
   searches: string[];
   messages: ContextMessage[];
+  // The pictures those files showed that went, each from the root.
+  pictures?: string[];
 }
 
 /** What the host's generation call returns, deliberately not an
@@ -77,6 +93,8 @@ export interface GenerateResult {
   model: string;
   effort?: EffortLevel;
   context?: ContextSent;
+  // The context's pictures the reply names, for its node to hand on.
+  pictures?: ContextPicture[];
 }
 
 /** A single ranked result from Find in context.
@@ -1117,10 +1135,11 @@ export interface FlowReadCurrentDocumentCapability {
 
 /** Asks to let a generation's model search the scope a wired path sits in,
  * named by its folder's address, and send it the files of that folder its
- * context holds or it reads. Never derived from config: a `context` pin's
- * wire is what asks, per scope (docs/protocol.md, Context of a path). */
-export interface FlowSearchContextCapability {
-  type: "searchContext";
+ * context holds or it reads, with the pictures they show. Never derived
+ * from config: a `context` pin's wire is what asks, per scope
+ * (docs/protocol.md, Context of a path). */
+export interface FlowSendContextCapability {
+  type: "sendContext";
   path: string;
 }
 
@@ -1173,7 +1192,7 @@ export type FlowCapabilityDeclaration =
   | FlowGenerateTextCapability
   | FlowWriteDocumentCapability
   | FlowReadCurrentDocumentCapability
-  | FlowSearchContextCapability
+  | FlowSendContextCapability
   | FlowGenerateImageCapability
   | FlowGenerateVideoCapability
   | FlowReadColumnCapability

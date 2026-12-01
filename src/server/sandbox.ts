@@ -112,7 +112,7 @@ import { type JobOutcome, type JobRunner, jobRunner, type NewJob } from "./jobRu
 import type { JobRecord } from "./jobs.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
 import { type ModelSupport, modelSupport, supportWith } from "./modelSupport.ts";
-import { placeContext, readContext } from "./pathContext.ts";
+import { createPictureBudget, type PictureBudget, placeContext, readContext } from "./pathContext.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
 import { readSpaceFile, resolveWithinSpace, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
@@ -783,6 +783,7 @@ interface RequestContext {
   files: ContextFile[];
   messages: ContextMessage[];
   look: ContextLook;
+  pictures: PictureBudget;
 }
 
 /** The files a generation request's `context` starts from, once the scope
@@ -807,7 +808,10 @@ async function requestContext(
   const capability = wiredCapability(doc.wired, "context", formatDeclaredPath({ root: "space", path: place.scope }));
   if (!capability) throw new SandboxRequestError(400, `${doc.label} has no context pin with a wire`);
   await requireGranted(spaceRoot, doc, flowCapabilityKey(capability));
-  const { files, messages } = await readContext(spaceRoot, listing, place);
+  // A context's pictures are labeled past every image pin the node sent.
+  const sentPins = Object.keys(body.images ?? {}).map((key) => Number(/^image_(\d+)$/.exec(key)?.[1] ?? 0));
+  const pictures = createPictureBudget(Math.max(0, ...sentPins) + 1);
+  const { files, messages } = await readContext(spaceRoot, listing, place, pictures);
   const shown = formatRootPath({ root: "space", path: place.path }, place.type === "directory");
   // The look reaches as far as the level the generation will run at.
   const look = await lookFurther(
@@ -815,9 +819,9 @@ async function requestContext(
     listing,
     place,
     files.map((file) => file.path),
-    { effort: generationEffort(body.model, body.effort) },
+    { effort: generationEffort(body.model, body.effort), pictures },
   );
-  return { shown, files, messages, look };
+  return { shown, files, messages, look, pictures };
 }
 
 // A model that takes no tools answers from the starting files alone, and the
@@ -838,11 +842,13 @@ async function generateLooking<T>(context: RequestContext, generate: (look?: Con
 
 function contextSent(context: RequestContext): ContextSent {
   const { files, searches, messages } = context.look.trace;
+  const pictures = context.pictures.sent.map((picture) => picture.path);
   return {
     path: context.shown,
     files: [...context.files.map((file) => file.path), ...files],
     searches,
     messages: [...context.messages, ...messages],
+    ...(pictures.length ? { pictures } : {}),
   };
 }
 

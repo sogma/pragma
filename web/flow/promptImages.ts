@@ -27,6 +27,7 @@ import {
 } from "../../src/protocol/flowNodes.ts";
 import { promptImageName, withoutPromptImage } from "../../src/protocol/promptImages.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
+import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowNodeInstance,
@@ -125,7 +126,7 @@ function chipOf(image: HeldImage, tooltip: string): HTMLElement {
 
 /** A prompt's text with each of its images drawn where the text names it,
  * read only, and where each came from shown on hover: a file a Prompt held,
- * or the pin a Generate Text was given it on. */
+ * the pin a Generate Text was given it on, or the context note showing it. */
 export function renderPromptText(prompt: { text: string; images: readonly PromptImage[] }): Node[] {
   const nodes: Node[] = [];
   let from = 0;
@@ -135,7 +136,13 @@ export function renderPromptText(prompt: { text: string; images: readonly Prompt
     if (start > from) nodes.push(document.createTextNode(prompt.text.slice(from, start)));
     const wiredInto = image.pin === undefined ? undefined : IMAGE_REFERENCE_SLOTS.portId(image.pin);
     const name = image.path ? promptImageName(image.path) : (wiredInto ?? IMAGE_REFERENCE_SLOTS.portId(pin));
-    const origin = image.path ? `From the prompt\n${image.path}` : wiredInto ? `Wired into ${wiredInto}` : "";
+    const origin = image.note
+      ? `From context, in ${basenameOf(image.note)}\n${image.path ?? ""}`
+      : image.path
+        ? `From the prompt\n${image.path}`
+        : wiredInto
+          ? `Wired into ${wiredInto}`
+          : "";
     nodes.push(chipOf({ name, src: `data:${image.mediaType};base64,${image.data}` }, origin));
     from = end;
   }

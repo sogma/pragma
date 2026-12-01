@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ContextMessage } from "../../src/protocol/types.ts";
-import { CONTEXT_FILE_LIMIT, placeContext, readContext } from "../../src/server/pathContext.ts";
+import { CONTEXT_FILE_LIMIT, createPictureBudget, placeContext, readContext } from "../../src/server/pathContext.ts";
 import { listRootPaths } from "../../src/server/tree.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -181,5 +181,55 @@ describe("the size of a context", () => {
       "Left out /projects/forbidden/story/world/characters/Dee.md: the context is full.",
       "Left out /projects/forbidden/story/world/characters/Eve.md: the context is full.",
     ]);
+  });
+});
+
+describe("the pictures a context's files show", () => {
+  const LINA = "projects/forbidden/story/world/characters/Lina.md";
+  const picturesOf = (read: Awaited<ReturnType<typeof contextOf>>["read"]) =>
+    read.files.flatMap((file) => (file.pictures ?? []).map(({ pin, path, note }) => ({ pin, path, note })));
+
+  async function contextWith(relative: string, firstPin: number) {
+    const listing = await listRootPaths(space, "space");
+    const place = placeContext(listing, relative);
+    if (!place) throw new Error(`nothing at ${relative}`);
+    const read = await readContext(space, listing, place, createPictureBudget(firstPin));
+    return { read, warnings: said(read.messages, "warn") };
+  }
+
+  it("sends each raster picture a file embeds, once, labeled past the node's own images", async () => {
+    write(LINA, "# Lina\n\n![Lina](Lina.png)\n\n![Again](Lina.png) ![Diagram](map.svg)\n");
+    write("projects/forbidden/story/world/characters/map.svg", "<svg/>");
+    const { read, warnings } = await contextWith(SCENE, 3);
+    expect(picturesOf(read)).toEqual([
+      {
+        pin: 3,
+        path: "/projects/forbidden/story/world/characters/Lina.png",
+        note: "/projects/forbidden/story/world/characters/Lina.md",
+      },
+    ]);
+    const [picture] = read.files.flatMap((file) => file.pictures ?? []);
+    expect([picture.mediaType, Buffer.from(picture.data, "base64").toString()]).toEqual([
+      "image/png",
+      "not really a picture",
+    ]);
+    expect(warnings).toEqual(["Left out /projects/forbidden/story/world/characters/Rory.md: it's private."]);
+  });
+
+  it("leaves out a picture outside the scope's folder, and one past the most a call sends, saying why", async () => {
+    write("top.png", "outside");
+    for (const name of ["a", "b", "c"]) write(`projects/forbidden/story/world/characters/${name}.png`, name);
+    write(LINA, "# Lina\n\n![](/top.png) ![](a.png) ![](b.png) ![](c.png)\n");
+    const { read, warnings } = await contextWith(SCENE, 29);
+    expect(picturesOf(read).map((picture) => [picture.pin, picture.path])).toEqual([
+      [29, "/projects/forbidden/story/world/characters/a.png"],
+      [30, "/projects/forbidden/story/world/characters/b.png"],
+    ]);
+    expect(warnings).toEqual(
+      expect.arrayContaining([
+        "Left out /top.png: it's outside /projects/forbidden/story/.",
+        "Left out /projects/forbidden/story/world/characters/c.png: a call sends at most 2 pictures.",
+      ]),
+    );
   });
 });

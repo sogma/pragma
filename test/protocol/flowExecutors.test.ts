@@ -2156,6 +2156,38 @@ describe("what Generate Text hands on by prompt", () => {
     expect(outputs.text).toEqual({ type: "text", value: "@image_12 is darker than @image_2" });
   });
 
+  // What was wired goes on whatever the reply says; a context's picture only when named.
+  it("hands on its context's pictures the reply names, after the images it was given", async () => {
+    const picture = {
+      pin: 3,
+      path: "/story/world/Lina.png",
+      note: "/story/world/Lina.md",
+      mediaType: "image/png" as const,
+      data: "LINA",
+    };
+    const sandbox = {
+      ...context().sandbox,
+      read: sandboxRead,
+      generate: vi.fn(async () => ({ reply: "@image_3 waits as @image_1 climbs", model: "m", pictures: [picture] })),
+    };
+    const outputs = await NODE_EXECUTORS.generateText(
+      textNode,
+      {
+        prompt: { type: "text", value: "Write the shot" },
+        image_1: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
+      },
+      context({ sandbox }),
+    );
+    expect(outputs.prompt).toEqual({
+      type: "prompt",
+      text: "@image_2 waits as @image_1 climbs",
+      images: [
+        { mediaType: "image/png", data: PNG_BASE64, pin: 1 },
+        { mediaType: "image/png", data: "LINA", path: "/story/world/Lina.png", note: "/story/world/Lina.md" },
+      ],
+    });
+  });
+
   it("hands a reply given no images on as a prompt with none", async () => {
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
@@ -2631,6 +2663,16 @@ describe("describeContextSent", () => {
   it("says when nothing went, with no search line when there was none", () => {
     expect(describeContextSent({ path: "/top.md", files: [], searches: [], messages: [] })).toEqual([
       "Nothing around /top.md to send as context.",
+    ]);
+  });
+
+  it("lists the pictures the files showed after the files", () => {
+    const sent = { path: "/story/scene.fountain", files: ["/story/Lina.md"], searches: [], messages: [] };
+    expect(describeContextSent({ ...sent, pictures: ["/story/Lina.png"] })).toEqual([
+      "Sent as context:",
+      "/story/Lina.md",
+      "With the pictures they show:",
+      "/story/Lina.png",
     ]);
   });
 });

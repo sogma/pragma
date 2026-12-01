@@ -78,7 +78,7 @@ describe("a generation's effort", () => {
     vi.mocked(generationEffort).mockReturnValueOnce("low");
     const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
 
     await performSandboxGenerate(space, doc, { instruction: "Go.", context: SCENE, model: "test/m", effort: "xhigh" });
 
@@ -119,9 +119,9 @@ describe("a generation's context", () => {
   it("may be asked for, per scope, only while the Flow wires its context pin", async () => {
     const wired = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     const unwired = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");
-    expect(declaresCapability(wired, "searchContext:space:projects/story")).toBe(true);
-    expect(declaresCapability(unwired, "searchContext:space:projects/story")).toBe(false);
-    expect(declaresCapability(wired, "searchContext:lib:footage/x")).toBe(false);
+    expect(declaresCapability(wired, "sendContext:space:projects/story")).toBe(true);
+    expect(declaresCapability(unwired, "sendContext:space:projects/story")).toBe(false);
+    expect(declaresCapability(wired, "sendContext:lib:footage/x")).toBe(false);
   });
 
   it("sends nothing until both the generation and the scope are allowed, then sends the scope's files", async () => {
@@ -132,7 +132,7 @@ describe("a generation's context", () => {
     expect(await statusOf(performSandboxGenerate(space, doc, body))).toBe(403);
     expect(runGenerate).not.toHaveBeenCalled();
 
-    await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
     const result = await performSandboxGenerate(space, doc, body);
 
     const files = vi.mocked(runGenerate).mock.calls[0][2];
@@ -153,10 +153,37 @@ describe("a generation's context", () => {
     });
   });
 
-  it("goes with an options call too, on the same grants", async () => {
+  // An old grant was given under a note that named no pictures.
+  it("asks again of a scope allowed under the earlier name, which named no pictures", async () => {
     const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
     await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    const body = { instruction: "List the shots.", context: SCENE };
+    expect(await statusOf(performSandboxGenerate(space, doc, body))).toBe(403);
+  });
+
+  it("sends the pictures its files show, numbered past the node's own images, and says which went", async () => {
+    write("projects/story/world/Lina.md", "# Lina\n\n![Lina](Lina.png)\n");
+    write("projects/story/world/Lina.png", "picture");
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
+    const image = { mediaType: "image/png", data: "AAAA" };
+    const body = { instruction: "List the shots.", context: SCENE, images: { image_1: image, image_4: image } };
+    const result = await performSandboxGenerate(space, doc, body);
+
+    const files = vi.mocked(runGenerate).mock.calls[0][2];
+    const pictures = files?.flatMap((file) => file.pictures ?? []).map(({ pin, path, note }) => ({ pin, path, note }));
+    expect(pictures).toEqual([
+      { pin: 5, path: "/projects/story/world/Lina.png", note: "/projects/story/world/Lina.md" },
+    ]);
+    expect(result.context?.pictures).toEqual(["/projects/story/world/Lina.png"]);
+  });
+
+  it("goes with an options call too, on the same grants", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
     const result = await performSandboxGenerateOptions(space, doc, {
       instruction: "Two.",
       numOptions: 2,
@@ -173,7 +200,7 @@ describe("a generation's context", () => {
 
     const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
     const missing = { instruction: "Go.", context: "space:projects/story/gone.md" };
     expect(await statusOf(performSandboxGenerate(space, doc, missing))).toBe(404);
     const library = { instruction: "Go.", context: "lib:footage/x.md" };
@@ -185,7 +212,7 @@ describe("a generation's context", () => {
     write("projects/story/notes/arc.md", "Lina goes home.\n");
     const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
     vi.mocked(runGenerate).mockImplementationOnce(async (_body, _signal, _files, look) => {
       const options = { toolCallId: "t", messages: [], context: {} } as never;
       await look?.tools.set.search_space_files.execute?.({ query: "goes home" }, options);
@@ -212,7 +239,7 @@ describe("a generation's context", () => {
   it("answers from the starting files when the model can't use tools, and says so", async () => {
     const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
     vi.mocked(runGenerate).mockImplementationOnce(async () => {
       throw new APICallError({
         message: "registry.ollama.ai/library/gemma3 does not support tools",
@@ -240,7 +267,7 @@ describe("a generation's context", () => {
   it("still fails a run whose model fails for any other reason", async () => {
     const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     await grantCapability(space, doc.subject, "generateText");
-    await grantCapability(space, doc.subject, "searchContext:space:projects/story");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
     const limited = new APICallError({
       message: "Too many requests",
       url: "u",

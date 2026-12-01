@@ -137,14 +137,14 @@ describe("capabilityPrompt", () => {
   it("asks to send files from a scope's folder, the space's own named as the status bar names it, and says what goes", () => {
     const [sentence, ...rest] = capabilityPrompt(flow("Shots"), {
       key: "k",
-      type: "searchContext",
+      type: "sendContext",
       path: "space:projects/story",
     }).message;
     expect(lines(sentence)).toBe("Grant Shots permission to send files to an AI model from:\nprojects/story");
     expect(rest).toEqual([
-      "Each run sends the model provider this folder's AGENTS.md, the README nearest the connected document and the notes that document names. The model may also search the folder and read any other file in it. Private files are never sent.",
+      "Each run sends the model provider this folder's AGENTS.md, the README nearest the connected document, the notes that document names and the pictures those notes show. The model may also search the folder and read any other file in it, with its pictures. Private files are never sent.",
     ]);
-    const [root] = capabilityPrompt(flow("Shots"), { key: "k", type: "searchContext", path: "space:" }).message;
+    const [root] = capabilityPrompt(flow("Shots"), { key: "k", type: "sendContext", path: "space:" }).message;
     expect(lines(root)).toBe("Grant Shots permission to send files to an AI model from:\nSpace");
   });
 });

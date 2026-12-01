@@ -2055,10 +2055,11 @@ describe("nodeCard Reuse result on repeat", () => {
     const el = cards.build(flowNode);
     const prompt = {
       type: "prompt" as const,
-      text: "@image_1 climbs past @image_2",
+      text: "@image_1 climbs past @image_2 into @image_3",
       images: [
         { mediaType: "image/png", data: "AAAA", path: "/art/keeper.png" },
         { mediaType: "image/png", data: "BBBB", pin: 3 },
+        { mediaType: "image/png", data: "CCCC", path: "/world/lighthouse.png", note: "/world/Lighthouse.md" },
       ],
     };
     const outputs = { prompt, text: { type: "text" as const, value: "@image_1 climbs past @image_3" } };
@@ -2070,8 +2071,9 @@ describe("nodeCard Reuse result on repeat", () => {
     expect(chips.map((chip) => [chip.textContent, chip.dataset.tooltip])).toEqual([
       ["keeper", "From the prompt\n/art/keeper.png"],
       ["image_3", "Wired into image_3"],
+      ["lighthouse", "From context, in Lighthouse.md\n/world/lighthouse.png"],
     ]);
-    expect(pictured?.textContent).toBe("keeper climbs past image_3");
+    expect(pictured?.textContent).toBe("keeper climbs past image_3 into lighthouse");
   });
 
   // A run fills the view while the switch hides it.

@@ -187,7 +187,9 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
   }
   const { result } = generation;
   const options = givenEntries(result);
-  const context = result.context && describeContextSent(result.context);
+  const passedOn = "reply" in result ? (result.pictures ?? []).map((picture) => picture.path) : [];
+  const described = result.context && describeContextSent(result.context);
+  const context = described && [...described, ...(passedOn.length ? ["Passed on with the reply:", ...passedOn] : [])];
   const effort = result.effort ? { effort: result.effort } : {};
   const warnings = (result.context?.messages ?? []).filter((message) => message.level === "warn");
   const said = { ...(context ? { context } : {}), ...(warnings.length ? { warn: true } : {}) };

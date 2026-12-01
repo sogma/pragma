@@ -111,7 +111,7 @@ describe("a generation that may look further", () => {
   const found = { path: "/projects/story/notes/arc.md", content: "Lina goes home.\n" };
   const look = {
     tools: { set: {}, guidance: "You may look.", mustStop: () => false },
-    found: () => [found],
+    found: async () => [found],
   };
   type Sent = [{ content: string; tools?: unknown }];
   const sent = (call: number) => (complete.mock.calls[call] as unknown as Sent)[0];
@@ -228,5 +228,58 @@ describe("a refusal a setting fixes", () => {
     const refused = await dispatchGenerate(ask, "test/model").catch((error: unknown) => error);
     expect((refused as Error).message).toBe('The provider rejected the API key configured for model "test/model".');
     expect(setupNeedOf(refused)).toEqual({ kind: "providerKey", provider: "test" });
+  });
+});
+
+describe("the pictures a context's files show", () => {
+  const picture = {
+    pin: 2,
+    path: "/projects/story/world/Lina.png",
+    note: "/projects/story/world/Lina.md",
+    mediaType: "image/png" as const,
+    data: "AAAA",
+  };
+  const pictured = [
+    { path: "/projects/story/world/Lina.md", content: "# Lina\n\n![Lina](Lina.png)\n", pictures: [picture] },
+  ];
+  type Block = { type: string; text?: string; data?: string };
+  const sentBlocks = () => (complete.mock.calls.at(-1) as unknown as [{ content: Block[] }])[0].content;
+
+  it("go after the node's own images, each after its label and the file showing it", async () => {
+    complete.mockResolvedValueOnce({ text: "Done." });
+    await dispatchGenerate(
+      {
+        instruction: "Write @image_1's shot.",
+        values: {},
+        images: { image_1: { mediaType: "image/png", data: "BBBB" } },
+        context: pictured,
+      },
+      "test/model",
+    );
+    const blocks = sentBlocks();
+    expect(blocks.slice(0, 4).map((block) => block.text ?? block.data)).toEqual([
+      "@image_1",
+      "BBBB",
+      "@image_2 (/projects/story/world/Lina.png, shown in /projects/story/world/Lina.md)",
+      "AAAA",
+    ]);
+    expect(blocks.at(-1)?.text).toContain(
+      "The pictures these files show are attached, each after its label, such as @image_2: write the label to name one.",
+    );
+  });
+
+  it("go back with the reply that names them, and stay home when it names none", async () => {
+    complete.mockResolvedValueOnce({ text: "@image_2 waits by the lamp." });
+    const named = await dispatchGenerate(
+      { instruction: "Go.", values: {}, images: {}, context: pictured },
+      "test/model",
+    );
+    expect(named.pictures).toEqual([picture]);
+    complete.mockResolvedValueOnce({ text: "She waits by the lamp." });
+    const unnamed = await dispatchGenerate(
+      { instruction: "Go.", values: {}, images: {}, context: pictured },
+      "test/model",
+    );
+    expect(unnamed.pictures).toBeUndefined();
   });
 });

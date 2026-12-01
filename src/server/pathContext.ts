@@ -4,7 +4,8 @@
 // sent, since that folder is what the person allowed.
 import path from "node:path";
 import type { RootPathsResponse } from "../protocol/api.ts";
-import { noteLinks } from "../protocol/markdownLinks.ts";
+import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
+import { findMarkdownReferences, noteLinks } from "../protocol/markdownLinks.ts";
 import { createNameIndex, projectFolder } from "../protocol/nameIndex.ts";
 import {
   createPathIndex,
@@ -16,16 +17,42 @@ import {
 import { formatRootPath } from "../protocol/relativeReference.ts";
 import { dirnameOf, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
-import { type ContextFile, type ContextMessage, isFountainFile, isMarkdownFile } from "../protocol/types.ts";
+import {
+  type ContextFile,
+  type ContextMessage,
+  type ContextPicture,
+  isFountainFile,
+  isMarkdownFile,
+  rasterImageMediaTypeForPath,
+} from "../protocol/types.ts";
 import { createWorldIndex, resolveWorldName, worldFilesNamed, worldFolder } from "../protocol/worldNames.ts";
 import { headingsPast, type MarkdownOutline, type MarkdownSection, outlineOf } from "./markdownSections.ts";
-import { readSpaceFile } from "./spaceFiles.ts";
+import { readRasterImage, readSpaceFile } from "./spaceFiles.ts";
 import { isPrivateFile } from "./tree.ts";
 
 /** One file's longest share of a context, in characters, and the whole's. A
  * model on the writer's own machine may have a few thousand tokens in all. */
 export const CONTEXT_FILE_LIMIT = 8000;
 const CONTEXT_LIMIT = 32000;
+
+/** How many pictures a context sends, and one's bytes and all of theirs:
+ * under the per-call caps the providers in common use set. */
+const PICTURES_MAX = 10;
+const PICTURE_BYTES = 5 * 1024 * 1024;
+const PICTURES_BYTES = 20 * 1024 * 1024;
+
+/** The pictures one call's context sends, kept across the files it starts
+ * from and those its look reads, so each goes once, the limits hold for the
+ * call, and each is labeled past the node's own images, from `firstPin`. */
+export interface PictureBudget {
+  readonly sent: ContextPicture[];
+  readonly firstPin: number;
+  bytes: number;
+}
+
+export function createPictureBudget(firstPin: number): PictureBudget {
+  return { sent: [], firstPin, bytes: 0 };
+}
 
 /** Where a context path leads, spelled as on disk, and the folder of the
  * scope it sits in, "" for the space's own. */
@@ -61,6 +88,7 @@ export async function readContext(
   spaceRoot: string,
   listing: RootPathsResponse,
   place: ContextPlace,
+  pictures = createPictureBudget(1),
 ): Promise<ContextRead> {
   const paths = createPathIndex(listing);
   const names = createNameIndex(listing.files);
@@ -106,7 +134,71 @@ export async function readContext(
     room -= content.length;
     files.push({ path: shown, content });
   }
-  return { files, messages };
+  return { files: await withPictures(spaceRoot, listing, place.scope, files, pictures, warn), messages };
+}
+
+/** `files`, each with the pictures its sent text embeds, read for the model
+ * under the call's budget: raster images inside the scope's folder, each
+ * once. A picture left out is said, as a file is. */
+export async function withPictures(
+  spaceRoot: string,
+  listing: RootPathsResponse,
+  scope: string,
+  files: readonly ContextFile[],
+  budget: PictureBudget,
+  warn: (text: string) => void,
+): Promise<ContextFile[]> {
+  const paths = createPathIndex(listing);
+  const most = Math.min(PICTURES_MAX, IMAGE_REFERENCES_MAX - budget.firstPin + 1);
+  const withEach: ContextFile[] = [];
+  for (const file of files) {
+    const notePath = file.path.replace(/^\//, "");
+    const shows: ContextPicture[] = [];
+    for (const reference of isMarkdownFile(notePath) ? findMarkdownReferences(file.content) : []) {
+      if (!reference.isImage) continue;
+      const found = resolveWrittenPath(dirnameOf(notePath), reference.raw, "markdown", (root) =>
+        root === "space" ? paths : undefined,
+      );
+      const picturePath = found?.type === "file" ? parseRootedPath(found.path).path : undefined;
+      if (picturePath === undefined || !rasterImageMediaTypeForPath(picturePath)) continue;
+      const shown = fromRoot(picturePath);
+      if (budget.sent.some((picture) => picture.path === shown)) continue;
+      if (!isWithin(scope, picturePath)) {
+        warn(`Left out ${shown}: it's outside ${fromRoot(scope, true)}.`);
+        continue;
+      }
+      if (budget.sent.length >= most) {
+        warn(`Left out ${shown}: a call sends at most ${most} pictures.`);
+        continue;
+      }
+      let image: Awaited<ReturnType<typeof readRasterImage>>;
+      try {
+        image = await readRasterImage(spaceRoot, picturePath);
+      } catch {
+        continue;
+      }
+      if (image.data.byteLength > PICTURE_BYTES) {
+        warn(`Left out ${shown}: it's over ${PICTURE_BYTES / 1024 / 1024} MB.`);
+        continue;
+      }
+      if (budget.bytes + image.data.byteLength > PICTURES_BYTES) {
+        warn(`Left out ${shown}: the pictures are full.`);
+        continue;
+      }
+      budget.bytes += image.data.byteLength;
+      const picture: ContextPicture = {
+        pin: budget.firstPin + budget.sent.length,
+        path: shown,
+        note: file.path,
+        mediaType: image.mediaType,
+        data: Buffer.from(image.data).toString("base64"),
+      };
+      budget.sent.push(picture);
+      shows.push(picture);
+    }
+    withEach.push(shows.length ? { ...file, pictures: shows } : file);
+  }
+  return withEach;
 }
 
 // Read through the doorway, so a private note's links stay unread too:

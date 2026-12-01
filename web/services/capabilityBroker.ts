@@ -88,7 +88,7 @@ const PROMPT_ACTIONS: Record<string, string> = {
   writeDocument: "write",
   generateText: "run an AI generation",
   readCurrentDocument: "read the currently open document",
-  searchContext: "send files to an AI model from",
+  sendContext: "send files to an AI model from",
   generateImage: "Generate Image in",
   generateVideo: "Generate Video in",
   readColumn: "read every file named in",
@@ -102,11 +102,11 @@ const PROMPT_ACTIONS: Record<string, string> = {
 const GENERATION_NOTE =
   "Each generation consumes AI credits. Images are sent to the model provider for processing. Each provider handles them according to its own data retention and privacy policies.";
 const CONTEXT_NOTE =
-  "Each run sends the model provider this folder's AGENTS.md, the README nearest the connected document and the notes that document names. The model may also search the folder and read any other file in it. Private files are never sent.";
+  "Each run sends the model provider this folder's AGENTS.md, the README nearest the connected document, the notes that document names and the pictures those notes show. The model may also search the folder and read any other file in it, with its pictures. Private files are never sent.";
 const PROMPT_NOTES: Record<string, string> = {
   generateImage: GENERATION_NOTE,
   generateVideo: GENERATION_NOTE,
-  searchContext: CONTEXT_NOTE,
+  sendContext: CONTEXT_NOTE,
 };
 
 // The Permissions panel's row labels. The panel's title names the document,
@@ -117,7 +117,7 @@ const ROW_ACTIONS: Record<string, string> = {
   writeDocument: "Write",
   generateText: "Generate with AI",
   readCurrentDocument: "Read the open document",
-  searchContext: "Send files to AI from",
+  sendContext: "Send files to AI from",
   generateImage: "Generate images into",
   generateVideo: "Generate videos into",
   readColumn: "Read every file named in",
@@ -130,7 +130,7 @@ const ROW_ACTIONS: Record<string, string> = {
 const LIST_ACTIONS: Record<string, string> = {
   readFile: "Read",
   writeDocument: "Write",
-  searchContext: "Send to AI",
+  sendContext: "Send to AI",
   generateImage: "Generate Image",
   generateVideo: "Generate Video",
   readColumn: "Read",
