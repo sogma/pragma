@@ -2458,12 +2458,17 @@ describe("a node's color", () => {
     document.body.replaceChildren();
   });
 
-  it("is its default with none of its own: the Table kind's on a node naming a Table, AI's violet, none for the rest", () => {
+  it("is its default with none of its own: the Table kind's on a node naming a Table, AI's violet, the number pin's on a node handing on only numbers, none for the rest", () => {
     const { cards } = setup();
     expect(color(cards.build(node("generateImage", { outputFolderPath: "art" })))).toBe("var(--type-prompt)");
     for (const type of ["loadRow", "loadRandomRow", "loadTableRows", "makeObject", "addRow", "updateRow"]) {
       const el = cards.build(node(type));
       expect(color(el)).toBe("var(--kind-table)");
+      expect(el.classList.contains("tinted")).toBe(true);
+    }
+    for (const type of ["int", "mathExpression"]) {
+      const el = cards.build(node(type));
+      expect(color(el)).toBe("var(--type-number)");
       expect(el.classList.contains("tinted")).toBe(true);
     }
     for (const plain of [
@@ -2472,7 +2477,7 @@ describe("a node's color", () => {
       node("loadVideo"),
       node("applet"),
       node("prompt", { text: "" }),
-      node("int"),
+      node("numberToText"),
       node("getField"),
     ]) {
       const el = cards.build(plain);

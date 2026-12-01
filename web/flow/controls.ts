@@ -47,6 +47,10 @@ export function defaultNodeColor(type: string): string | undefined {
   if (definition?.configKeys.includes("tablePath")) return "var(--kind-table)";
   // A For Each and its End wear their zone's cyan, the Flow's own.
   if (type === "forEach" || type === "forEachEnd") return "var(--kind-flow)";
+  // A node that hands on only numbers wears the number pin's color. The
+  // length check keeps out an Applet, whose outputs come from its file.
+  const outputs = definition?.outputs ?? [];
+  if (outputs.length > 0 && outputs.every((port) => port.type === "number")) return "var(--type-number)";
   return definition && CATEGORY_COLORS[definition.category];
 }
 
