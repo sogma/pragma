@@ -1839,6 +1839,61 @@ describe("the Generate Image node", () => {
     expect(ensureCapability).not.toHaveBeenCalled();
   });
 
+  it("sends a prompt's own images as its first references", async () => {
+    const generateImage = vi.fn(async () => answer);
+    const keeper = { mediaType: "image/png", data: PNG_BASE64 };
+    const tower = { mediaType: "image/jpeg", data: PNG_BASE64 };
+    await NODE_EXECUTORS.generateImage(
+      imageNode(),
+      { prompt: { type: "prompt", text: "@image_1 climbs @image_2", images: [keeper, tower] } },
+      context({
+        sandbox: {
+          read: sandboxRead,
+          write: vi.fn(),
+          addRow: vi.fn(),
+          updateRow: vi.fn(),
+          addToNote: vi.fn(),
+          generate: vi.fn(),
+          generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
+          generateImage,
+          generateVideo: vi.fn(),
+        },
+      }),
+    );
+    expect(generateImage).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({
+        prompt: "@image_1 climbs @image_2",
+        references: [
+          { pin: 1, ...keeper },
+          { pin: 2, ...tower },
+        ],
+      }),
+      undefined,
+    );
+  });
+
+  // `@image_1` would name two images.
+  it("refuses a prompt's images beside wired ones, and a mention past them, before asking for the grant", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
+    const carried = {
+      type: "prompt" as const,
+      text: "@image_2 at dusk",
+      images: [{ mediaType: "image/png", data: PNG_BASE64 }],
+    };
+    const run = (inputs: Record<string, PortValue>) =>
+      NODE_EXECUTORS.generateImage(imageNode(), inputs, context({ ensureCapability }));
+    await expect(run({ prompt: carried, image_2: picture, image_5: picture })).rejects.toThrow(
+      "The prompt brings its own images, so the image pins must stay empty. Disconnect image_2 and image_5",
+    );
+    await expect(run({ prompt: carried })).rejects.toThrow("The prompt names @image_2, but it brings 1 image");
+    expect(ensureCapability).not.toHaveBeenCalled();
+  });
+
   it("takes a decimal ratio, as Load Image writes one", async () => {
     const generateImage = vi.fn(async () => answer);
     await NODE_EXECUTORS.generateImage(
@@ -1954,6 +2009,39 @@ describe("the Generate Text node's images", () => {
       ),
     ).rejects.toThrow("The prompt names @image_3, but no image is connected to image_3");
     expect(ensureCapability).not.toHaveBeenCalled();
+  });
+
+  it("sends a prompt's own images under the first pins' ids", async () => {
+    const generate = vi.fn(async () => ({ reply: "Alike.", model: "m" }));
+    const image = { mediaType: "image/png", data: PNG_BASE64 };
+    await NODE_EXECUTORS.generateText(
+      textNode,
+      { prompt: { type: "prompt", text: "Compare @image_1 with @image_2", images: [image, image] } },
+      context({
+        sandbox: {
+          read: sandboxRead,
+          write: vi.fn(),
+          addRow: vi.fn(),
+          updateRow: vi.fn(),
+          addToNote: vi.fn(),
+          generate,
+          generateOptions: vi.fn(),
+          generateObjects: vi.fn(),
+          writeTable: vi.fn(),
+          generateImage: vi.fn(),
+          generateVideo: vi.fn(),
+        },
+      }),
+    );
+    expect(generate).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({
+        instruction: "Compare @image_1 with @image_2",
+        images: { image_1: image, image_2: image },
+      }),
+      undefined,
+    );
   });
 });
 
@@ -2136,6 +2224,22 @@ describe("the Generate Video node", () => {
       "The prompt names @image_2, but no image is connected to image_2",
     );
     expect(ensureCapability).not.toHaveBeenCalled();
+  });
+
+  it("sends a prompt's images as references, and refuses them beside a frame", async () => {
+    const generateVideo = vi.fn(async () => answer);
+    const image = { mediaType: "image/png", data: PNG_BASE64 };
+    const carried = { type: "prompt" as const, text: "@image_1 walks in", images: [image] };
+    await NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried }, context({ sandbox: sandbox(generateVideo) }));
+    expect(generateVideo).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({ prompt: "@image_1 walks in", references: [{ pin: 1, ...image }] }),
+      undefined,
+    );
+    await expect(
+      NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried, start_frame: frame }, context()),
+    ).rejects.toThrow("Generate Video sends frames or references, not both. Put the frame in the prompt instead");
   });
 
   it("sends no frame it wasn't given, and says when it collected a clip an earlier run started", async () => {

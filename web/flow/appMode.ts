@@ -1014,6 +1014,15 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       el.appendChild(img);
       return;
     }
+    if (value.type === "prompt") {
+      el.replaceChildren(value.text);
+      for (const image of value.images) {
+        const img = document.createElement("img");
+        img.src = `data:${image.mediaType};base64,${image.data}`;
+        el.appendChild(img);
+      }
+      return;
+    }
     if (portType === "object") {
       el.textContent = JSON.stringify(value.value, null, 2);
       return;

@@ -246,6 +246,10 @@ function videoPort(id: string, description?: string): FlowPort {
   return builtInPort(id, "video", description);
 }
 
+function promptPort(id: string, description?: string): FlowPort {
+  return builtInPort(id, "prompt", description);
+}
+
 function configString(config: Record<string, unknown>, key: string): string {
   const value = config[key];
   return typeof value === "string" ? value : "";
@@ -839,7 +843,7 @@ const generateText: FlowNodeTypeDefinition = {
   version: "1.0",
   reuse: "optional",
   inputs: [
-    textPort("prompt", "It can name an image as @image_1."),
+    promptPort("prompt", "It can name an image as @image_1."),
     {
       ...textPort(CONTEXT_PORT, "A path, such as a Button's: the files around it go with the prompt."),
       required: false,
@@ -885,7 +889,7 @@ const generateImage: FlowNodeTypeDefinition = {
   version: "1.0",
   reuse: "always",
   inputs: [
-    textPort("prompt", "It can name a reference as @image_1."),
+    promptPort("prompt", "It can name a reference as @image_1."),
     ...imageReferencePorts(),
     textPort("model"),
     textPort("aspect_ratio"),
@@ -941,7 +945,7 @@ const generateVideo: FlowNodeTypeDefinition = {
   version: "1.0",
   reuse: "always",
   inputs: [
-    textPort("prompt", "It can name a reference as @image_1 or @video_1."),
+    promptPort("prompt", "It can name a reference as @image_1 or @video_1."),
     { ...imagePort("start_frame"), required: false },
     { ...imagePort("end_frame"), required: false },
     ...imageReferencePorts(),

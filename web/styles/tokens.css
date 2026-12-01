@@ -180,13 +180,18 @@
      Class field's icon by the port type it becomes. Never borrowed from a
      token with another job, and never a data colour a user picks. Each
      clears 4.5:1 on the node card, since an exposed field's label is text,
-     except image: an orange dark enough for that reads as brown. */
+     except image: an orange dark enough for that reads as brown.
+
+     Prompt is the AI nodes' violet in both themes, the nodes reading it from
+     here: a prompt pin wears the colour of the nodes it feeds, so in the
+     dark theme its label falls short of 4.5:1. */
   --type-text: #1d4ed8;
   --type-number: #737300;
   --type-boolean: #15803d;
   --type-image: #ff9b2e;
   --type-object: #7c3aed;
   --type-video: #db2777;
+  --type-prompt: #7c3aed;
   /* Code colors, one per kind of token: a widely used code editor's default
      light theme here and its dark one in the dark block, so an applet's code
      reads as it does there. */
@@ -321,6 +326,7 @@ html[data-theme="dark"] {
   --type-image: #fb923c;
   --type-object: #a78bfa;
   --type-video: #f472b6;
+  --type-prompt: #7c3aed;
   --syntax-bracket: #808080;
   --syntax-tag: #569cd6;
   --syntax-attribute: #9cdcfe;

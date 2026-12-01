@@ -2242,7 +2242,7 @@ describe("a node's color", () => {
 
   it("is its default with none of its own: the Table kind's on a node naming a Table, AI's violet, none for the rest", () => {
     const { cards } = setup();
-    expect(color(cards.build(node("generateImage", { outputFolderPath: "art" })))).toBe("#7c3aed");
+    expect(color(cards.build(node("generateImage", { outputFolderPath: "art" })))).toBe("var(--type-prompt)");
     for (const type of ["loadRow", "loadRandomRow", "loadTableRows", "makeObject", "addRow", "updateRow"]) {
       const el = cards.build(node(type));
       expect(color(el)).toBe("var(--kind-table)");
@@ -2277,10 +2277,10 @@ describe("a node's color", () => {
     document.body.append(el);
     openColor(deps, el);
     expect(firstSwatch().getAttribute("aria-label")).toBe("Default");
-    expect(firstSwatch().style.getPropertyValue("--swatch")).toBe("#7c3aed");
+    expect(firstSwatch().style.getPropertyValue("--swatch")).toBe("var(--type-prompt)");
     firstSwatch().click();
     expect(flowNode.color).toBeUndefined();
-    expect(color(el)).toBe("#7c3aed");
+    expect(color(el)).toBe("var(--type-prompt)");
     expect(el.classList.contains("tinted")).toBe(true);
     expect(deps.persistGraph).toHaveBeenCalled();
   });

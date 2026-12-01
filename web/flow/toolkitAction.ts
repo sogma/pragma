@@ -156,6 +156,10 @@ function display(value: PortValue): string {
   if (value.type === "text") return value.value;
   if (value.type === "image") return "(image)";
   if (value.type === "video") return value.path;
+  if (value.type === "prompt") {
+    const count = value.images.length;
+    return count ? `${value.text}\n(${count} image${count === 1 ? "" : "s"})` : value.text;
+  }
   if (value.type === "object") return JSON.stringify(value.value, null, 2);
   return String(value.value);
 }

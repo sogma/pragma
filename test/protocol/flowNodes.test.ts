@@ -441,7 +441,7 @@ describe("computeFlowCapabilities", () => {
 });
 
 describe("flowPortTypesCompatible", () => {
-  const types: FlowPortType[] = ["text", "image", "boolean", "object", "number"];
+  const types: FlowPortType[] = ["text", "image", "boolean", "object", "number", "video", "prompt"];
 
   it("allows every exact type-to-itself match", () => {
     for (const type of types) {
@@ -459,10 +459,17 @@ describe("flowPortTypesCompatible", () => {
     expect(flowPortTypesCompatible("text", "object")).toBe(false);
   });
 
-  it("rejects every mismatched pairing, with no exceptions", () => {
+  // A text is a prompt with no images; a prompt into a text pin would drop
+  // its images.
+  it("lets text into a prompt pin, never a prompt into a text pin", () => {
+    expect(flowPortTypesCompatible("text", "prompt")).toBe(true);
+    expect(flowPortTypesCompatible("prompt", "text")).toBe(false);
+  });
+
+  it("rejects every other mismatched pairing", () => {
     for (const source of types) {
       for (const target of types) {
-        if (source === target) continue;
+        if (source === target || (source === "text" && target === "prompt")) continue;
         expect(flowPortTypesCompatible(source, target)).toBe(false);
       }
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GenerateResponse } from "../../src/protocol/api.ts";
+import { shortDigest } from "../../src/protocol/canonical.ts";
 import type { NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import { type Recall, runFlow } from "../../src/protocol/flowRuntime.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
@@ -184,6 +185,15 @@ describe("known outputs", () => {
   });
 });
 
+describe("a prompt on a wire", () => {
+  // Only a graph written outside the editor holds one: the editor refuses it.
+  it("fails a node whose text pin is given a prompt, naming the wire", async () => {
+    const known = new Map([["load-1", { raw: { type: "prompt" as const, text: "a", images: [] } }]]);
+    const ran = await runFlow(noteThenShow, context(), undefined, known);
+    expect(ran.errors.get("show-1")).toBe("edge type mismatch: load-1.raw (prompt) is wired to text (text)");
+  });
+});
+
 describe("a wire naming a missing port", () => {
   const promptThenShow = (sourcePort: string, targetPort: string): FlowGraph => ({
     nodes: [
@@ -321,6 +331,21 @@ describe("holding a result", () => {
     expect(ran.outputs.get("gen-1")).toEqual({ text: { type: "text", value: "first" } });
     expect(report).toHaveBeenCalledWith("gen-1", ["Held: its inputs and settings repeated."]);
     expect(onNodeStart).not.toHaveBeenCalledWith("gen-1");
+  });
+
+  // A Generate node's prompt pin takes prompts, and the text arriving there
+  // is fingerprinted as it came, so a reply held before stays found.
+  it("fingerprints a text wire into a prompt pin by its text", async () => {
+    const { sandbox } = generating("first");
+    const ran = await runFlow(
+      promptToGenerate("a", "true"),
+      context({ sandbox }),
+      undefined,
+      undefined,
+      () => undefined,
+    );
+    const inputs = { prompt: { type: "text", value: "a" } };
+    expect(ran.fingerprints.get("gen-1")).toBe(shortDigest({ type: "generateText", config: {}, inputs }));
   });
 
   // Config alone can't say: the Prompt's text reaches Generate Text on a wire.

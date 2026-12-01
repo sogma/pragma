@@ -15,9 +15,9 @@ interface RunOptions {
   timeout?: string;
 }
 
-// A PortValue rendered for a terminal. Image and object values are described
-// rather than dumped: a base64 payload on stdout helps nobody, and a reader
-// who wants the real value has --json.
+// A PortValue rendered for a terminal. Images, a prompt's included, and
+// object values are described rather than dumped: a base64 payload on stdout
+// helps nobody, and a reader who wants the real value has --json.
 function formatValue(value: PortValue): string {
   switch (value.type) {
     case "text":
@@ -30,6 +30,10 @@ function formatValue(value: PortValue): string {
       return `<${value.mediaType}, ${Math.ceil((value.data.length * 3) / 4)} bytes>`;
     case "video":
       return value.path;
+    case "prompt": {
+      const count = value.images.length;
+      return count ? `${value.text}\n<${count} image${count === 1 ? "" : "s"}>` : value.text;
+    }
     default:
       return JSON.stringify(value.value);
   }

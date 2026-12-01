@@ -939,16 +939,16 @@ export interface GenerateObjectsEnvelope {
 
 /** A Flow port's type — see docs/protocol.md's "Ports and types" section.
  * `object` and `number` carry real runtime values, never pre-stringified
- * text. Edges match types exactly, with no coercion: converting is a node's
- * job, visible in the graph, never an implicit edge behavior. */
-export type FlowPortType = "text" | "image" | "boolean" | "object" | "number" | "video";
+ * text. Edges match types exactly, with one exception below: converting is
+ * a node's job, visible in the graph, never an implicit edge behavior. */
+export type FlowPortType = "text" | "image" | "boolean" | "object" | "number" | "video" | "prompt";
 
 // The one place "can this pin connect to that one" is decided by type, for
-// the editor's drag validation. Exact match, no coercion (see FlowPortType
-// above); a named function rather than an inline `===` so a conversion rule
-// has one place to land.
+// the editor's drag check, Problems and a run alike. Exact match, except
+// that text goes into a prompt pin, as a prompt with no images. Never the
+// reverse: a prompt's images would be dropped without a word.
 export function flowPortTypesCompatible(sourceType: FlowPortType, targetType: FlowPortType): boolean {
-  return sourceType === targetType;
+  return sourceType === targetType || (sourceType === "text" && targetType === "prompt");
 }
 
 export interface FlowPort {

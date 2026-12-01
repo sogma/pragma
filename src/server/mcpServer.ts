@@ -31,9 +31,10 @@ import { pragmaVersion } from "./version.ts";
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 const refusal = (value: string) => ({ ...text(value), isError: true });
 
-// A run's results as MCP content: the JSON summary, with each image result
-// replaced by a pointer to an image block after it, since a base64 payload in
-// text is unreadable to a model that could simply be shown the image.
+// A run's results as MCP content: the JSON summary, with each image result,
+// a prompt's images included, replaced by a pointer to an image block after
+// it, since a base64 payload in text is unreadable to a model that could
+// simply be shown the image.
 function runContent(outcome: FlowRunOutcome) {
   const images: { type: "image"; data: string; mimeType: string }[] = [];
   const results = outcome.results.map(({ nodeId, port, value }) => {
@@ -41,6 +42,13 @@ function runContent(outcome: FlowRunOutcome) {
     if (value.type === "video") {
       const { type: _type, ...clip } = value;
       return { name, value: clip };
+    }
+    if (value.type === "prompt") {
+      const attached = value.images.map((image) => {
+        images.push({ type: "image", data: image.data, mimeType: image.mediaType });
+        return `(image ${images.length}, attached below)`;
+      });
+      return { name, value: { text: value.text, images: attached } };
     }
     if (value.type !== "image") return { name, value: value.value };
     images.push({ type: "image", data: value.data, mimeType: value.mediaType });

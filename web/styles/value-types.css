@@ -26,6 +26,10 @@
   --type-color: var(--type-video);
 }
 
+.type-prompt {
+  --type-color: var(--type-prompt);
+}
+
 /* A Table column's or Class field's type: the glyph names the field type, the
    colour the port type it becomes in a Flow, so an integer column matches
    the number pin it wires into. The glyph is set on anything carrying a

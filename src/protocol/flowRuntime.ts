@@ -21,12 +21,13 @@ import {
 } from "./flowNodes.ts";
 import { type FlowZone, flowZones, itemWord, zoneProblems } from "./flowZones.ts";
 import { type SetupNeed, setupNeedOf } from "./setupNeed.ts";
-import type {
-  FlowCapabilityDeclaration,
-  FlowEdgeInstance,
-  FlowGraph,
-  FlowNodeInstance,
-  FlowPortType,
+import {
+  type FlowCapabilityDeclaration,
+  type FlowEdgeInstance,
+  type FlowGraph,
+  type FlowNodeInstance,
+  type FlowPortType,
+  flowPortTypesCompatible,
 } from "./types.ts";
 
 // The editor only lets matching pins connect (see types.ts), so a type
@@ -35,7 +36,7 @@ import type {
 // headless run) is worse than a run that stops and names the bad edge. See
 // docs/architecture.md's Compatibility section.
 function portTypeMismatch(value: PortValue, targetType: FlowPortType | undefined): boolean {
-  return targetType !== undefined && value.type !== targetType;
+  return targetType !== undefined && !flowPortTypesCompatible(value.type, targetType);
 }
 
 // A saved wire naming a port its node lacks, as after a port is renamed. Run

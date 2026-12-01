@@ -189,7 +189,23 @@ export type PortValue =
   | { type: "number"; value: number }
   // A clip by its address from the root, never its bytes: whoever uses the
   // bytes asks the host, which reads them under the Flow's grant there.
-  | ({ type: "video"; path: string } & ClipFacts);
+  | ({ type: "video"; path: string } & ClipFacts)
+  // `@image_N` in the text names the Nth image.
+  | { type: "prompt"; text: string; images: PromptImage[] };
+
+export interface PromptImage {
+  mediaType: string;
+  data: string;
+}
+
+/** A prompt input's text and images. A text value reaching a prompt pin
+ * stays a text value, never turned into a prompt on the way: a held reply is
+ * found again by its inputs' values, so converting would lose every reply
+ * already held. */
+export function promptOf(value: PortValue | undefined): { text: string; images: readonly PromptImage[] } {
+  if (value?.type === "prompt") return { text: value.text, images: value.images };
+  return { text: value?.type === "text" ? value.value : "", images: [] };
+}
 
 /** Runtime-only state a node executor needs beyond the graph itself. */
 export interface NodeExecutionContext {
@@ -462,27 +478,57 @@ function wiredVideoReferences(inputs: Record<string, PortValue>): VideoReference
   return references;
 }
 
+// The images a Generate node sends: the prompt's own, in order, as if wired
+// into its first pins, so mentions, spelling and caps treat both alike; or
+// those wired into its pins. Never both, since `@image_1` would name two.
+function imageReferences(inputs: Record<string, PortValue>): {
+  references: ReferenceImagePayload[];
+  fromPrompt: boolean;
+} {
+  const wired = wiredReferences(inputs);
+  const carried = promptOf(inputs.prompt).images;
+  if (!carried.length) return { references: wired, fromPrompt: false };
+  if (carried.length > IMAGE_REFERENCES_MAX) {
+    throw new Error(`The prompt brings ${carried.length} images, more than the ${IMAGE_REFERENCES_MAX} a node takes`);
+  }
+  if (wired.length) {
+    const pins = wired.map((reference) => IMAGE_REFERENCE_SLOTS.portId(reference.pin));
+    const list = pins.length === 1 ? pins[0] : `${pins.slice(0, -1).join(", ")} and ${pins.at(-1)}`;
+    throw new Error(`The prompt brings its own images, so the image pins must stay empty. Disconnect ${list}`);
+  }
+  const references = carried.map((image, index) => ({ pin: index + 1, mediaType: image.mediaType, data: image.data }));
+  return { references, fromPrompt: true };
+}
+
 // Fails a mention of an empty pin before anything is asked or spent.
-function checkMentions(text: string, kind: MentionKind, references: readonly { pin: number }[]): void {
+function checkMentions(
+  text: string,
+  kind: MentionKind,
+  references: readonly { pin: number }[],
+  fromPrompt = false,
+): void {
   const noun = kind === "image" ? "image" : "clip";
   for (const pin of mentionedPins(text, kind)) {
-    if (!references.some((reference) => reference.pin === pin)) {
-      throw new Error(`The prompt names @${kind}_${pin}, but no ${noun} is connected to ${kind}_${pin}`);
+    if (references.some((reference) => reference.pin === pin)) continue;
+    if (fromPrompt) {
+      const count = references.length;
+      throw new Error(`The prompt names @${kind}_${pin}, but it brings ${count} ${noun}${count === 1 ? "" : "s"}`);
     }
+    throw new Error(`The prompt names @${kind}_${pin}, but no ${noun} is connected to ${kind}_${pin}`);
   }
 }
 
 const generateImage: NodeExecutor = async (node, inputs, context) => {
   const folder = configString(node, "outputFolderPath");
   if (!folder) throw new Error("Drag the folder for results onto this node");
-  const prompt = inputs.prompt?.type === "text" ? inputs.prompt.value : "";
+  const prompt = promptOf(inputs.prompt).text;
   if (!prompt.trim()) throw new Error("Generate Image has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
     throw new Error(`Aspect ratio "${aspectRatio}" isn't width:height, such as 16:9`);
   }
-  const references = wiredReferences(inputs);
-  checkMentions(prompt, "image", references);
+  const { references, fromPrompt } = imageReferences(inputs);
+  checkMentions(prompt, "image", references, fromPrompt);
   const newTake = context.regenerating === node.id;
   const take = newTake ? undefined : configuredTake(node);
 
@@ -545,7 +591,7 @@ function configuredTake(node: FlowNodeInstance): string | undefined {
 const generateVideo: NodeExecutor = async (node, inputs, context) => {
   const folder = configString(node, "outputFolderPath");
   if (!folder) throw new Error("Drag the folder for results onto this node");
-  const prompt = inputs.prompt?.type === "text" ? inputs.prompt.value : "";
+  const prompt = promptOf(inputs.prompt).text;
   if (!prompt.trim()) throw new Error("Generate Video has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
@@ -567,16 +613,17 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   };
   const startFrame = frame("start_frame");
   const endFrame = frame("end_frame");
-  const references = wiredReferences(inputs);
+  const { references, fromPrompt } = imageReferences(inputs);
   const videoReferences = wiredVideoReferences(inputs);
   // A video model's call takes frames or references, never both, as a model
   // maker's docs split a first-frame task from a reference task.
   if ((startFrame || endFrame) && (references.length || videoReferences.length)) {
+    const instead = fromPrompt ? "Put the frame in the prompt instead" : "Connect the frame to a reference pin instead";
     throw new Error(
-      'Generate Video sends frames or references, not both. Connect the frame to a reference pin instead, and say what it is in the prompt, such as "@image_1 is the first frame"',
+      `Generate Video sends frames or references, not both. ${instead}, and say what it is in the prompt, such as "@image_1 is the first frame"`,
     );
   }
-  checkMentions(prompt, "image", references);
+  checkMentions(prompt, "image", references, fromPrompt);
   checkMentions(prompt, "video", videoReferences);
   const modelSettings = modelSettingValues(node.config.modelSettings);
   const conflict = modeConflict(typeof modelSettings.mode === "string" ? modelSettings.mode : undefined, {
@@ -991,10 +1038,10 @@ async function generationRequest(
   inputs: Record<string, PortValue>,
   context: NodeExecutionContext,
 ): Promise<GenerateRequestBody> {
-  const prompt = inputs.prompt?.type === "text" ? inputs.prompt.value : "";
+  const prompt = promptOf(inputs.prompt).text;
   if (!prompt.trim()) throw new Error(`${node.type} node has no prompt connected`);
-  const references = wiredReferences(inputs);
-  checkMentions(prompt, "image", references);
+  const { references, fromPrompt } = imageReferences(inputs);
+  checkMentions(prompt, "image", references, fromPrompt);
 
   const granted = await context.ensureCapability({ type: "generateText" });
   if (!granted) throw new Error("Permission denied to run an AI generation");

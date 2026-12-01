@@ -620,7 +620,7 @@ describe("App mode tiles", () => {
     expect(image.querySelector(".flow-app-node-title > .flow-node-dot")).not.toBeNull();
     expect(image.querySelector(".flow-app-node-name")?.textContent).toBe("Load Image");
     expect(image.style.getPropertyValue("--node-color")).toBe("#0b6e99");
-    expect(generate.style.getPropertyValue("--node-color")).toBe("#7c3aed");
+    expect(generate.style.getPropertyValue("--node-color")).toBe("var(--type-prompt)");
     expect(prompt.style.getPropertyValue("--node-color")).toBe("");
     expect(plainImage.style.getPropertyValue("--node-color")).toBe("");
   });

@@ -36,7 +36,9 @@ export function applyNodeColor(cardEl: HTMLElement, color: string | undefined): 
 // have none: a green card for every Applet pulls the eye from the rest of the
 // Flow.
 const CATEGORY_COLORS: Partial<Record<FlowNodeCategory, string>> = {
-  AI: "#7c3aed", // violet, the de facto "AI" color
+  // Violet, the de facto "AI" color, kept as the prompt pin's token, since a
+  // prompt pin wears the color of the nodes it feeds.
+  AI: "var(--type-prompt)",
 };
 
 /** The color a node of `type` shows with none of its own, if any. */
