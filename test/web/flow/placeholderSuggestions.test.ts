@@ -141,8 +141,8 @@ describe("what a box offers", () => {
     ]);
   });
 
-  // A Generate node takes no image on its pins beside a prompt's own.
-  it("offers a Prompt holding images those images alone, each by name", () => {
+  // A Generate node counts its pins on from the images a prompt brings.
+  it("offers a Prompt holding images those images, each by name, then the Generate pins after them", () => {
     const prompt = nodeOf("prompt-1", "prompt");
     prompt.config = { imagePaths: ["art/keeper.png", "lib:stills/tower.jpg"] };
     const graph: FlowGraph = {
@@ -152,6 +152,7 @@ describe("what a box offers", () => {
     expect(promptPins(graph, "prompt-1")).toEqual([
       { text: "@image_1", detail: "keeper" },
       { text: "@image_2", detail: "tower" },
+      { text: "@image_4", detail: "Wired into Generate Image (AI)" },
     ]);
   });
 

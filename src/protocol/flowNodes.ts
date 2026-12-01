@@ -300,7 +300,8 @@ export type FrameKind = (typeof FRAME_KINDS)[number];
 
 // The Generate nodes' reference images: real ports up to the most any model
 // takes in the host's model support file, shown one "+" at a time and none
-// at first. A port's id is also the mention a prompt names it by, `@image_2`.
+// at first. A port's id is also the mention a prompt names it by, `@image_2`,
+// counted after the images a prompt brings.
 export const IMAGE_REFERENCES_MAX = 30;
 
 export const IMAGE_REFERENCE_SLOTS: SlotSpec = {
@@ -313,7 +314,10 @@ export const IMAGE_REFERENCE_SLOTS: SlotSpec = {
 function imageReferencePorts(): FlowPort[] {
   return Array.from({ length: IMAGE_REFERENCES_MAX }, (_, index) => {
     const id = IMAGE_REFERENCE_SLOTS.portId(index + 1);
-    return { ...imagePort(id, `The prompt can name it as @${id}.`), required: false };
+    return {
+      ...imagePort(id, `The prompt can name it as @${id}, counted after any images the prompt brings.`),
+      required: false,
+    };
   });
 }
 
@@ -832,8 +836,9 @@ const reuseField: FlowNodeConfigField = {
 
 /** Calls the model through the host's generation call
  * (docs/flow-nodes.md's "generateText" section). Each image port's id
- * (`image_1`…) is also the mention text inserted before that image in the
- * model call, so a prompt can name one as `@image_2`.
+ * (`image_1`…), counted after the images a prompt brings, is also the
+ * mention inserted before that image in the model call, so a prompt can
+ * name one as `@image_2`.
  *
  * Renaming a port id orphans every saved edge naming it; the run fails such
  * a node rather than dropping the wire unseen. */

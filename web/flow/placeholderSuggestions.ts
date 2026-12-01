@@ -105,65 +105,74 @@ function pinImages(graph: FlowGraph, nodeId: string, from: string): BroughtImage
   return images;
 }
 
-/** What a Prompt's text offers after `@`: its own images, each by name,
- * then those a wired prompt brings. Else what the text names where it goes:
- * through a Template Variables, a Prompt's images, its wired prompt's first,
- * as it hands them on, or with none, the reference pins, images and clips,
- * wired into each Generate node it reaches. */
-export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[] {
-  const prompt = graph.nodes.find((node) => node.id === nodeId);
-  const held = prompt ? promptImagePaths(prompt.config) : [];
-  const brought = prompt?.type === "prompt" ? broughtImages(graph, nodeId).images : [];
-  if (held.length || brought.length) {
-    const own = held.map((path) => promptImageName(path));
-    const theirs = brought.map((image) => `${image.name}, from ${image.from}`);
-    return [...own, ...theirs].map((detail, index) => ({
-      text: `@${IMAGE_REFERENCE_SLOTS.portId(index + 1)}`,
-      detail,
-    }));
-  }
+// The reference pins wired into each Generate node a Prompt's `prompt`
+// reaches, each image pin counted after the `before` images it brings.
+function generatePins(graph: FlowGraph, promptId: string, before: number): PlaceholderChoice[] {
   const pins: PlaceholderChoice[] = [];
+  for (const edge of graph.edges) {
+    if (edge.source !== promptId || edge.sourcePort !== "prompt" || edge.targetPort !== "prompt") continue;
+    const target = graph.nodes.find((node) => node.id === edge.target);
+    const definition = target && FLOW_NODE_REGISTRY[target.type];
+    if (!target || !definition?.referenceSlots) continue;
+    const slots = [
+      { spec: definition.referenceSlots, shift: before },
+      { spec: definition.videoReferenceSlots, shift: 0 },
+    ];
+    for (const { spec, shift } of slots) {
+      for (let pin = 1; spec && pin <= spec.max; pin++) {
+        const port = spec.portId(pin);
+        if (!graph.edges.some((other) => other.target === target.id && other.targetPort === port)) continue;
+        const text = `@${spec.portId(pin + shift)}`;
+        if (!pins.some((choice) => choice.text === text)) pins.push({ text, detail: `Wired into ${definition.label}` });
+      }
+    }
+  }
+  return pins;
+}
+
+/** What a Prompt's text offers after `@`: its own images, each by name, then
+ * those a wired prompt brings, then the pins of the Generate nodes it feeds,
+ * counted after them all. A text offers what it names in the Prompt it goes
+ * into, through a Template Variables too: that Prompt's images, its wired
+ * prompt's first, as it hands them on, then those pins. */
+export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[] {
+  const start = graph.nodes.find((node) => node.id === nodeId);
+  const choices: PlaceholderChoice[] = [];
+  const add = (choice: PlaceholderChoice): void => {
+    if (!choices.some((each) => each.text === choice.text)) choices.push(choice);
+  };
+  const named = (details: readonly string[]): void => {
+    for (const [index, detail] of details.entries())
+      add({ text: `@${IMAGE_REFERENCE_SLOTS.portId(index + 1)}`, detail });
+  };
+  const theirs = (image: BroughtImage) => `${image.name}, from ${image.from}`;
+  if (start?.type === "prompt") {
+    const brought = broughtImages(graph, nodeId);
+    const own = promptImagePaths(start.config).map((path) => promptImageName(path));
+    named([...own, ...brought.images.map(theirs)]);
+    if (brought.complete) generatePins(graph, nodeId, choices.length).forEach(add);
+    if (choices.length || !brought.complete) return choices;
+  }
   const reach = (from: string, visited: Set<string>): void => {
     for (const edge of graph.edges) {
-      const out = edge.sourcePort === "text" || edge.sourcePort === "prompt";
-      if (edge.source !== from || !out || visited.has(edge.target)) continue;
+      if (edge.source !== from || edge.sourcePort !== "text" || visited.has(edge.target)) continue;
       const target = graph.nodes.find((node) => node.id === edge.target);
-      if (!target) continue;
-      if (target.type === "templateVariables" && edge.targetPort === "source") {
+      if (target?.type === "templateVariables" && edge.targetPort === "source") {
         reach(target.id, new Set([...visited, target.id]));
-        continue;
-      }
-      if (target.type === "prompt" && edge.targetPort === "text") {
+      } else if (target?.type === "prompt" && edge.targetPort === "text") {
         const brought = broughtImages(graph, target.id);
-        const held = brought.complete ? promptImagePaths(target.config) : [];
-        if (!brought.images.length && !held.length && brought.complete) {
-          reach(target.id, new Set([...visited, target.id]));
-          continue;
-        }
-        const theirs = brought.images.map((image) => `${image.name}, from ${image.from}`);
-        const own = held.map((path) => `${promptImageName(path)}, in ${nodeLabel(target)}`);
-        for (const [index, detail] of [...theirs, ...own].entries()) {
-          const text = `@${IMAGE_REFERENCE_SLOTS.portId(index + 1)}`;
-          if (!pins.some((choice) => choice.text === text)) pins.push({ text, detail });
-        }
-        continue;
-      }
-      const definition = FLOW_NODE_REGISTRY[target.type];
-      if (!definition?.referenceSlots || edge.targetPort !== "prompt") continue;
-      for (const spec of [definition.referenceSlots, definition.videoReferenceSlots]) {
-        for (let pin = 1; spec && pin <= spec.max; pin++) {
-          const port = spec.portId(pin);
-          const text = `@${port}`;
-          const wired = graph.edges.some((other) => other.target === target.id && other.targetPort === port);
-          if (wired && !pins.some((choice) => choice.text === text)) {
-            pins.push({ text, detail: `Wired into ${definition.label}` });
-          }
-        }
+        const own = brought.complete ? promptImagePaths(target.config) : [];
+        const details = [
+          ...brought.images.map(theirs),
+          ...own.map((path) => `${promptImageName(path)}, in ${nodeLabel(target)}`),
+        ];
+        named(details);
+        if (brought.complete) generatePins(graph, target.id, details.length).forEach(add);
       }
     }
   };
   reach(nodeId, new Set([nodeId]));
-  return pins;
+  return choices;
 }
 
 /** The placeholder the text before the caret begins: where its `{{` sits,

@@ -494,41 +494,40 @@ function wiredVideoReferences(inputs: Record<string, PortValue>): VideoReference
   return references;
 }
 
-// The images a Generate node sends: the prompt's own, in order, as if wired
-// into its first pins, so mentions, spelling and caps treat both alike; or
-// those wired into its pins. Never both, since `@image_1` would name two.
+// The images a Generate node sends: the prompt's own first, as if wired into
+// its first pins, then those wired into its pins, counted on from them, so a
+// prompt bringing two names `image_1`'s as `@image_3`. Mentions, spelling
+// and caps treat them all alike.
 function imageReferences(inputs: Record<string, PortValue>): {
   references: ReferenceImagePayload[];
-  fromPrompt: boolean;
+  brought: number;
 } {
-  const wired = wiredReferences(inputs);
   const carried = promptOf(inputs.prompt).images;
-  if (!carried.length) return { references: wired, fromPrompt: false };
-  if (carried.length > IMAGE_REFERENCES_MAX) {
-    throw new Error(`The prompt brings ${carried.length} images, more than the ${IMAGE_REFERENCES_MAX} a node takes`);
+  const brought = carried.length;
+  if (brought > IMAGE_REFERENCES_MAX) {
+    throw new Error(`The prompt brings ${brought} images, more than the ${IMAGE_REFERENCES_MAX} a node takes`);
   }
-  if (wired.length) {
-    const pins = wired.map((reference) => IMAGE_REFERENCE_SLOTS.portId(reference.pin));
-    const list = pins.length === 1 ? pins[0] : `${pins.slice(0, -1).join(", ")} and ${pins.at(-1)}`;
-    throw new Error(`The prompt brings its own images, so the image pins must stay empty. Disconnect ${list}`);
+  const wired = wiredReferences(inputs).map((reference) => ({ ...reference, pin: brought + reference.pin }));
+  if (brought + wired.length > IMAGE_REFERENCES_MAX) {
+    throw new Error(
+      `The prompt brings ${brought} images and ${wired.length} more ${wired.length === 1 ? "is" : "are"} wired in, more than the ${IMAGE_REFERENCES_MAX} a node takes`,
+    );
   }
-  const references = carried.map((image, index) => ({ pin: index + 1, mediaType: image.mediaType, data: image.data }));
-  return { references, fromPrompt: true };
+  const own = carried.map((image, index) => ({ pin: index + 1, mediaType: image.mediaType, data: image.data }));
+  return { references: [...own, ...wired], brought };
 }
 
-// Fails a mention of an empty pin before anything is asked or spent.
-function checkMentions(
-  text: string,
-  kind: MentionKind,
-  references: readonly { pin: number }[],
-  fromPrompt = false,
-): void {
+// Fails a mention of an empty pin before anything is asked or spent. Past
+// the images a prompt brings, a mention names a pin counted on from them.
+function checkMentions(text: string, kind: MentionKind, references: readonly { pin: number }[], brought = 0): void {
   const noun = kind === "image" ? "image" : "clip";
   for (const pin of mentionedPins(text, kind)) {
     if (references.some((reference) => reference.pin === pin)) continue;
-    if (fromPrompt) {
-      const count = references.length;
-      throw new Error(`The prompt names @${kind}_${pin}, but it brings ${count} ${noun}${count === 1 ? "" : "s"}`);
+    if (brought) {
+      const images = `${brought} image${brought === 1 ? "" : "s"}`;
+      throw new Error(
+        `The prompt names @${kind}_${pin}, but it brings ${images} and no ${noun} is connected to ${kind}_${pin - brought}`,
+      );
     }
     throw new Error(`The prompt names @${kind}_${pin}, but no ${noun} is connected to ${kind}_${pin}`);
   }
@@ -543,8 +542,8 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
     throw new Error(`Aspect ratio "${aspectRatio}" isn't width:height, such as 16:9`);
   }
-  const { references, fromPrompt } = imageReferences(inputs);
-  checkMentions(prompt, "image", references, fromPrompt);
+  const { references, brought } = imageReferences(inputs);
+  checkMentions(prompt, "image", references, brought);
   const newTake = context.regenerating === node.id;
   const take = newTake ? undefined : configuredTake(node);
 
@@ -629,17 +628,17 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   };
   const startFrame = frame("start_frame");
   const endFrame = frame("end_frame");
-  const { references, fromPrompt } = imageReferences(inputs);
+  const { references, brought } = imageReferences(inputs);
   const videoReferences = wiredVideoReferences(inputs);
   // A video model's call takes frames or references, never both, as a model
   // maker's docs split a first-frame task from a reference task.
   if ((startFrame || endFrame) && (references.length || videoReferences.length)) {
-    const instead = fromPrompt ? "Put the frame in the prompt instead" : "Connect the frame to a reference pin instead";
+    const instead = brought ? "Put the frame in the prompt instead" : "Connect the frame to a reference pin instead";
     throw new Error(
       `Generate Video sends frames or references, not both. ${instead}, and say what it is in the prompt, such as "@image_1 is the first frame"`,
     );
   }
-  checkMentions(prompt, "image", references, fromPrompt);
+  checkMentions(prompt, "image", references, brought);
   checkMentions(prompt, "video", videoReferences);
   const modelSettings = modelSettingValues(node.config.modelSettings);
   const conflict = modeConflict(typeof modelSettings.mode === "string" ? modelSettings.mode : undefined, {
@@ -1056,8 +1055,8 @@ async function generationRequest(
 ): Promise<GenerateRequestBody> {
   const prompt = promptOf(inputs.prompt).text;
   if (!prompt.trim()) throw new Error(`${node.type} node has no prompt connected`);
-  const { references, fromPrompt } = imageReferences(inputs);
-  checkMentions(prompt, "image", references, fromPrompt);
+  const { references, brought } = imageReferences(inputs);
+  checkMentions(prompt, "image", references, brought);
 
   const granted = await context.ensureCapability({ type: "generateText" });
   if (!granted) throw new Error("Permission denied to run an AI generation");
@@ -1126,13 +1125,17 @@ async function reported<T extends GenerateResponse | GenerateOptionsResponse | G
 // What Generate Text hands on by prompt: its reply and every image it was
 // given, whether or not the reply names it, since what was wired in was the
 // person's choice, then each picture its context sent that the reply names,
-// the model's choice. Its pins' images go in pin order, every mention
-// renumbered to its image's place.
+// the model's choice. The prompt's images go first, then its pins' in pin
+// order, every mention renumbered to its image's place.
 function handedOn(reply: string, inputs: Record<string, PortValue>, named: readonly ContextPicture[]): PortValue {
   const carried = promptOf(inputs.prompt).images;
-  const given = carried.length
-    ? carried.map((image, index) => ({ image, pin: index + 1 }))
-    : wiredReferences(inputs).map(({ pin, mediaType, data }) => ({ image: { mediaType, data, pin }, pin }));
+  const given = [
+    ...carried.map((image, index) => ({ image, pin: index + 1 })),
+    ...wiredReferences(inputs).map(({ pin, mediaType, data }) => ({
+      image: { mediaType, data, pin },
+      pin: carried.length + pin,
+    })),
+  ];
   const pictures = named.map(({ pin, path, note, mediaType, data }) => ({
     image: { mediaType, data, path, note },
     pin,

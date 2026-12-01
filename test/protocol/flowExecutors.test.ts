@@ -1876,8 +1876,31 @@ describe("the Generate Image node", () => {
     );
   });
 
-  // `@image_1` would name two images.
-  it("refuses a prompt's images beside wired ones, and a mention past them, before asking for the grant", async () => {
+  // A prompt bringing one image names image_2's as @image_3.
+  it("sends its pins' images after a prompt's own, counted on from them", async () => {
+    const generateImage = vi.fn(async () => answer);
+    const keeper = { mediaType: "image/png", data: PNG_BASE64 };
+    const picture = { type: "image" as const, mediaType: "image/jpeg", data: PNG_BASE64 };
+    await NODE_EXECUTORS.generateImage(
+      imageNode(),
+      { prompt: { type: "prompt", text: "@image_1 by @image_3", images: [keeper] }, image_2: picture },
+      context({ sandbox: { ...context().sandbox, read: sandboxRead, generateImage } }),
+    );
+    expect(generateImage).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({
+        prompt: "@image_1 by @image_3",
+        references: [
+          { pin: 1, ...keeper },
+          { pin: 3, mediaType: "image/jpeg", data: PNG_BASE64 },
+        ],
+      }),
+      undefined,
+    );
+  });
+
+  it("refuses a mention of an empty pin past a prompt's images, and too many images, before asking for the grant", async () => {
     const ensureCapability = vi.fn(async () => true);
     const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
     const carried = {
@@ -1887,10 +1910,13 @@ describe("the Generate Image node", () => {
     };
     const run = (inputs: Record<string, PortValue>) =>
       NODE_EXECUTORS.generateImage(imageNode(), inputs, context({ ensureCapability }));
-    await expect(run({ prompt: carried, image_2: picture, image_5: picture })).rejects.toThrow(
-      "The prompt brings its own images, so the image pins must stay empty. Disconnect image_2 and image_5",
+    await expect(run({ prompt: carried, image_2: picture })).rejects.toThrow(
+      "The prompt names @image_2, but it brings 1 image and no image is connected to image_1",
     );
-    await expect(run({ prompt: carried })).rejects.toThrow("The prompt names @image_2, but it brings 1 image");
+    const many = { ...carried, text: "@image_1", images: Array.from({ length: 30 }, () => carried.images[0]) };
+    await expect(run({ prompt: many, image_1: picture })).rejects.toThrow(
+      "The prompt brings 30 images and 1 more is wired in, more than the 30 a node takes",
+    );
     expect(ensureCapability).not.toHaveBeenCalled();
   });
 
@@ -2207,6 +2233,32 @@ describe("what Generate Text hands on by prompt", () => {
       ],
     });
     expect(outputs.text).toEqual({ type: "text", value: "@image_12 is darker than @image_2" });
+  });
+
+  it("hands a prompt's images on first, then its pins', each mention renumbered to match", async () => {
+    const picture = { type: "image" as const, mediaType: "image/jpeg", data: PNG_BASE64 };
+    const generate = vi.fn(async () => ({ reply: "@image_3 stands beside @image_1", model: "m" }));
+    const outputs = await NODE_EXECUTORS.generateText(
+      textNode,
+      { prompt: { type: "prompt", text: "Place @image_1 by @image_3", images: [keeper] }, image_2: picture },
+      context({ sandbox: { ...answering(""), generate } }),
+    );
+    expect(generate.mock.calls[0]).toEqual([
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({
+        images: {
+          image_1: { mediaType: "image/png", data: PNG_BASE64 },
+          image_3: { mediaType: "image/jpeg", data: PNG_BASE64 },
+        },
+      }),
+      undefined,
+    ]);
+    expect(outputs.prompt).toEqual({
+      type: "prompt",
+      text: "@image_2 stands beside @image_1",
+      images: [keeper, { mediaType: "image/jpeg", data: PNG_BASE64, pin: 2 }],
+    });
   });
 
   // What was wired goes on whatever the reply says; a context's picture only when named.
