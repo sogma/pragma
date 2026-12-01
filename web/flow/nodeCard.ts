@@ -30,6 +30,7 @@ import {
   isFieldOutput,
   nodePorts,
   promptImagePaths,
+  resultPort,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../../src/protocol/flowNodes.ts";
@@ -110,7 +111,7 @@ import {
   promptPins,
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
-import { createPromptImages, heldImageCount, type PromptImages } from "./promptImages.ts";
+import { createPromptImages, heldImageCount, type PromptImages, renderPromptText } from "./promptImages.ts";
 
 export const NODE_WIDTH = 240;
 // An Applet brings its own interface, which needs the room.
@@ -369,7 +370,7 @@ interface HeldView {
 
 // A held result as a card shows it: the reply, or a list one entry a line.
 function heldText(node: FlowNodeInstance, outputs: Record<string, PortValue | undefined> | undefined): string {
-  const value = outputs?.[nodePorts(node).outputs[0]?.id ?? ""];
+  const value = outputs?.[resultPort(node)?.id ?? ""];
   if (value?.type === "text") return value.value;
   if (value?.type === "object" && Array.isArray(value.value)) return value.value.join("\n");
   return value?.type === "object" ? JSON.stringify(value.value, null, 2) : "";
@@ -2177,10 +2178,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const textarea = document.createElement("textarea");
     textarea.className = "form-input nodrag";
     textarea.readOnly = true;
+    // A reply handed on with images shows each where it names it.
+    const pictured = document.createElement("div");
+    pictured.className = "form-input flow-node-held-reply nodrag";
+    pictured.hidden = true;
     const report = document.createElement("p");
     report.className = "flow-node-report nodrag";
     report.hidden = true;
-    result.append(label, textarea, report);
+    result.append(label, textarea, pictured, report);
     const regenerate = createRegenerateButton(node.type, () => deps.regenerate(node.id));
     wrap.append(result, regenerate);
     let held = false;
@@ -2194,6 +2199,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       show(outputs, lines) {
         held = outputs !== undefined;
         textarea.value = heldText(node, outputs);
+        const handed = outputs?.prompt;
+        const withImages = handed?.type === "prompt" && handed.images.length > 0;
+        textarea.hidden = withImages;
+        pictured.hidden = !withImages;
+        pictured.replaceChildren(...(withImages ? renderPromptText(handed) : []));
         report.hidden = lines.length === 0;
         report.textContent = lines.join("\n");
         refresh();

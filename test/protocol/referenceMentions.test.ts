@@ -4,6 +4,7 @@ import {
   DEFAULT_MENTIONS,
   mentionedPins,
   referenceMentions,
+  renumberMentions,
   spellMentions,
 } from "../../src/protocol/referenceMentions.ts";
 
@@ -65,5 +66,18 @@ describe("spellMentions", () => {
 
   it("leaves a prompt with no mention as it is", () => {
     expect(spellMentions("A lighthouse at dusk", "image", [1], "Image {n}")).toBe("A lighthouse at dusk");
+  });
+});
+
+// A reply naming a node's sparse pins, handed on as a prompt's own images.
+describe("renumberMentions", () => {
+  it("writes each mention of the given pins as its place among them", () => {
+    expect(renumberMentions("@image_12 beside @image_2, then @image_12", "image", [2, 12])).toBe(
+      "@image_2 beside @image_1, then @image_2",
+    );
+  });
+
+  it("leaves a mention of any other pin as written, for the next reader to refuse", () => {
+    expect(renumberMentions("@image_5 and @image_3", "image", [3])).toBe("@image_5 and @image_1");
   });
 });

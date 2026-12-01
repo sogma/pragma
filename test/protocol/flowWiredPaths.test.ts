@@ -553,7 +553,7 @@ describe("a path wired into a generation's context", () => {
       failed: false,
       result: { reply: "Shot 1", model: "m", context: sent },
     });
-    expect(outputs).toEqual({ text: text("Shot 1") });
+    expect(outputs.text).toEqual(text("Shot 1"));
   });
 
   it("reads the path from the Flow's folder, and one in no inner scope asks for the space's own", async () => {

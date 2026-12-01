@@ -289,11 +289,11 @@ Has no ports and does nothing at run time.
 **Generate Text (AI)**: a model's reply to a prompt.
 
 - **Inputs:** `prompt: prompt`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
-- **Outputs:** `text: text`
+- **Outputs:** `prompt: prompt`, `text: text`
 - **Config:** `reuse`, `imageSlots`, `effort`
 - **Capability:** generateText, and searchContext while `context` is wired
 
-Makes the host's generation call: the prompt, each connected image with its pin's mention before it, such as `@image_2`, so the prompt can name it, and the chosen model. Unconnected `model` falls back to the host default. An editor shows the image pins one at a time; `imageSlots` lists those it shows, as numbers, and a run reads every pin whatever it holds. A prompt naming an empty pin fails the node. A prompt that brings images sends them as the first pins' would, its first as `@image_1`, and a node given both those and an image on a pin fails.
+Makes the host's generation call: the prompt, each connected image with its pin's mention before it, such as `@image_2`, so the prompt can name it, and the chosen model. Unconnected `model` falls back to the host default. An editor shows the image pins one at a time; `imageSlots` lists those it shows, as numbers, and a run reads every pin whatever it holds. A prompt naming an empty pin fails the node. A prompt that brings images sends them as the first pins' would, its first as `@image_1`, and a node given both those and an image on a pin fails. `prompt` hands the reply on with every image the node was given, the prompt's or its pins', in that order, each `@image_N` the reply writes for a pin renumbered to name that image there; `text` is the reply alone.
 
 A path wired into `context`, such as a [`button`](#button)'s, sends that path's [context](protocol.md#context-of-a-path) ahead of the prompt and lets the model look further in its scope before it replies, asked for once per scope. What went and what the model searched for are reported to whoever started the run, and while `context` is wired the node never reuses.
 

@@ -1989,8 +1989,8 @@ describe("the Prompt node's images", () => {
       type: "prompt",
       text: "@image_1 climbs @image_2",
       images: [
-        { mediaType: "image/png", data: PNG_BASE64 },
-        { mediaType: "image/jpeg", data: PNG_BASE64 },
+        { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" },
+        { mediaType: "image/jpeg", data: PNG_BASE64, path: "lib:stills/tower.jpg" },
       ],
     });
   });
@@ -2111,6 +2111,58 @@ describe("the Generate Text node's images", () => {
       }),
       undefined,
     );
+  });
+});
+
+describe("what Generate Text hands on by prompt", () => {
+  const textNode: FlowNodeInstance = { id: "text-1", type: "generateText", position: { x: 0, y: 0 }, config: {} };
+  const answering = (reply: string) => ({
+    ...context().sandbox,
+    read: sandboxRead,
+    generate: vi.fn(async () => ({ reply, model: "m" })),
+  });
+  const keeper = { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" };
+
+  // The person wired them in, so they go on whether the reply names them or not.
+  it("hands its reply on with every image its prompt brought, named as it named them", async () => {
+    const outputs = await NODE_EXECUTORS.generateText(
+      textNode,
+      { prompt: { type: "prompt", text: "Write a shot for @image_1", images: [keeper, keeper] } },
+      context({ sandbox: answering("@image_2 waits as @image_1 climbs") }),
+    );
+    expect(outputs.prompt).toEqual({
+      type: "prompt",
+      text: "@image_2 waits as @image_1 climbs",
+      images: [keeper, keeper],
+    });
+    expect(outputs.text).toEqual({ type: "text", value: "@image_2 waits as @image_1 climbs" });
+  });
+
+  it("hands its pins' images on in pin order, each mention of one renumbered to match, keeping its pin", async () => {
+    const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
+    const outputs = await NODE_EXECUTORS.generateText(
+      textNode,
+      { prompt: { type: "text", value: "Compare them" }, image_2: picture, image_12: picture },
+      context({ sandbox: answering("@image_12 is darker than @image_2") }),
+    );
+    expect(outputs.prompt).toEqual({
+      type: "prompt",
+      text: "@image_2 is darker than @image_1",
+      images: [
+        { mediaType: "image/png", data: PNG_BASE64, pin: 2 },
+        { mediaType: "image/png", data: PNG_BASE64, pin: 12 },
+      ],
+    });
+    expect(outputs.text).toEqual({ type: "text", value: "@image_12 is darker than @image_2" });
+  });
+
+  it("hands a reply given no images on as a prompt with none", async () => {
+    const outputs = await NODE_EXECUTORS.generateText(
+      textNode,
+      { prompt: { type: "text", value: "Name a kite." } },
+      context({ sandbox: answering("Skylark") }),
+    );
+    expect(outputs.prompt).toEqual({ type: "prompt", text: "Skylark", images: [] });
   });
 });
 

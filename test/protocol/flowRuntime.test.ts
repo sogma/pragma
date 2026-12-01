@@ -6,6 +6,12 @@ import { type Recall, runFlow } from "../../src/protocol/flowRuntime.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 
+// Generate Text's outputs for a reply given no images.
+const reply = (value: string) => ({
+  prompt: { type: "prompt", text: value, images: [] },
+  text: { type: "text", value },
+});
+
 function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionContext {
   return {
     flowPath: "t.flow.html",
@@ -265,7 +271,7 @@ describe("the finish hook", () => {
 
     release({ reply: "ok", model: "m" });
     await running;
-    expect(finished.get("gen-1")).toEqual({ text: { type: "text", value: "ok" } });
+    expect(finished.get("gen-1")).toEqual(reply("ok"));
   });
 });
 
@@ -328,7 +334,7 @@ describe("holding a result", () => {
     );
 
     expect(generate).not.toHaveBeenCalled();
-    expect(ran.outputs.get("gen-1")).toEqual({ text: { type: "text", value: "first" } });
+    expect(ran.outputs.get("gen-1")).toEqual(reply("first"));
     expect(report).toHaveBeenCalledWith("gen-1", ["Held: its inputs and settings repeated."]);
     expect(onNodeStart).not.toHaveBeenCalledWith("gen-1");
   });
@@ -355,7 +361,7 @@ describe("holding a result", () => {
     const ran = await runFlow(promptToGenerate("b", "true"), context({ sandbox }), undefined, undefined, recall);
 
     expect(generate).toHaveBeenCalledTimes(1);
-    expect(ran.outputs.get("gen-1")).toEqual({ text: { type: "text", value: "second" } });
+    expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
   });
 
   it("runs a node with hold off, fingerprinting it all the same", async () => {
@@ -396,7 +402,7 @@ describe("holding a result", () => {
     expect(recall).not.toHaveBeenCalled();
     expect(generate).toHaveBeenCalledTimes(1);
     expect(ran.fingerprints.has("gen-1")).toBe(false);
-    expect(ran.outputs.get("gen-1")).toEqual({ text: { type: "text", value: "fresh" } });
+    expect(ran.outputs.get("gen-1")).toEqual(reply("fresh"));
   });
 
   it("fingerprints nothing for a run with no memory, and asks only about nodes that reuse on request", async () => {

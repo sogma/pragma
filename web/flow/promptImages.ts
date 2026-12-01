@@ -18,6 +18,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import type { PromptImage } from "../../src/protocol/flowExecutors.ts";
 import {
   IMAGE_REFERENCE_SLOTS,
   IMAGE_REFERENCES_MAX,
@@ -104,17 +105,42 @@ class ImageChip extends WidgetType {
   }
 
   toDOM(): HTMLElement {
-    const chip = document.createElement("span");
-    chip.className = "flow-prompt-chip";
-    chip.classList.toggle("missing", this.image.missing !== undefined);
-    chip.dataset.tooltip = this.image.missing ?? `@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`;
-    chip.appendChild(pictureOf(this.image));
-    const name = document.createElement("span");
-    name.className = "flow-prompt-chip-name";
-    name.textContent = this.image.name;
-    chip.appendChild(name);
-    return chip;
+    return chipOf(this.image, this.image.missing ?? `@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`);
   }
+}
+
+// One image drawn where its text names it: its picture and its name.
+function chipOf(image: HeldImage, tooltip: string): HTMLElement {
+  const chip = document.createElement("span");
+  chip.className = "flow-prompt-chip";
+  chip.classList.toggle("missing", image.missing !== undefined);
+  chip.dataset.tooltip = tooltip;
+  chip.appendChild(pictureOf(image));
+  const name = document.createElement("span");
+  name.className = "flow-prompt-chip-name";
+  name.textContent = image.name;
+  chip.appendChild(name);
+  return chip;
+}
+
+/** A prompt's text with each of its images drawn where the text names it,
+ * read only, and where each came from shown on hover: a file a Prompt held,
+ * or the pin a Generate Text was given it on. */
+export function renderPromptText(prompt: { text: string; images: readonly PromptImage[] }): Node[] {
+  const nodes: Node[] = [];
+  let from = 0;
+  for (const { start, end, pin } of referenceMentions(prompt.text, "image")) {
+    const image = prompt.images[pin - 1];
+    if (!image) continue;
+    if (start > from) nodes.push(document.createTextNode(prompt.text.slice(from, start)));
+    const wiredInto = image.pin === undefined ? undefined : IMAGE_REFERENCE_SLOTS.portId(image.pin);
+    const name = image.path ? promptImageName(image.path) : (wiredInto ?? IMAGE_REFERENCE_SLOTS.portId(pin));
+    const origin = image.path ? `From the prompt\n${image.path}` : wiredInto ? `Wired into ${wiredInto}` : "";
+    nodes.push(chipOf({ name, src: `data:${image.mediaType};base64,${image.data}` }, origin));
+    from = end;
+  }
+  if (from < prompt.text.length) nodes.push(document.createTextNode(prompt.text.slice(from)));
+  return nodes;
 }
 
 // A picture once read, else the image glyph in its place.

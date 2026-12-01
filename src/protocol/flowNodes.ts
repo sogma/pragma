@@ -852,7 +852,7 @@ const generateText: FlowNodeTypeDefinition = {
     ...imageReferencePorts(),
     textPort("model"),
   ],
-  outputs: [textPort("text")],
+  outputs: [promptPort("prompt", "The reply, and every image the node was given."), textPort("text")],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [reuseField],
   configKeys: ["reuse", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
@@ -1760,6 +1760,13 @@ export function closesLoop(graph: FlowGraph, source: string, target: string): bo
  * would close a loop, or leave a For Each zone unrunnable. */
 export function refusesWire(graph: FlowGraph, source: string, target: string): boolean {
   return closesLoop(graph, source, target) || breaksZone(graph, source, target);
+}
+
+/** The output a reusing node's result is: what its card shows as held and
+ * Regenerate sits on. A reply's text, never the prompt beside it, which
+ * hands the same reply on with its images. */
+export function resultPort(node: FlowNodeInstance): FlowPort | undefined {
+  return nodePorts(node).outputs.find((port) => port.type !== "prompt");
 }
 
 /** Every capability a node's config declares: none, one, or several, as a

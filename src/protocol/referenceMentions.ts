@@ -53,3 +53,19 @@ export function spellMentions(text: string, kind: MentionKind, sent: readonly nu
   }
   return spelled + text.slice(from);
 }
+
+/** The text with each mention of one of `pins` written as `@<kind>_N`, N its
+ * pin's place among them: how a reply naming a node's sparse pins names the
+ * same references once they are handed on as a prompt's own. A mention of
+ * any other pin stays as written, for whoever reads it next to refuse. */
+export function renumberMentions(text: string, kind: MentionKind, pins: readonly number[]): string {
+  let renumbered = "";
+  let from = 0;
+  for (const { start, end, pin } of referenceMentions(text, kind)) {
+    const place = pins.indexOf(pin) + 1;
+    if (!place) continue;
+    renumbered += `${text.slice(from, start)}@${kind}_${place}`;
+    from = end;
+  }
+  return renumbered + text.slice(from);
+}

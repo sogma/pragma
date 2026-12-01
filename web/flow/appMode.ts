@@ -20,6 +20,7 @@ import {
   nodePorts,
   nodesLeftOut,
   promptImagePaths,
+  resultPort,
 } from "../../src/protocol/flowNodes.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -53,7 +54,7 @@ import type { FlowElements } from "./flowElements.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createPickers, folderPickKey, type PathPicker, type PickerDeps, type Pickers, sourceIn } from "./pickers.ts";
-import { createPromptImages } from "./promptImages.ts";
+import { createPromptImages, renderPromptText } from "./promptImages.ts";
 import { createResultClip, type ResultClip } from "./resultClip.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -331,10 +332,10 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     entry.button.hidden = !entry.shown || !holds;
   }
 
-  // Regenerate sits on a reusing type's result, its first output.
+  // Regenerate sits on a reusing type's result.
   function buildAppModeRegenerate(node: FlowNodeInstance, port: FlowPort): HTMLButtonElement | undefined {
     const reuse = FLOW_NODE_REGISTRY[node.type]?.reuse;
-    if (!reuse || port.id !== nodePorts(node).outputs[0]?.id) return undefined;
+    if (!reuse || port.id !== resultPort(node)?.id) return undefined;
     const button = createRegenerateButton(node.type, () => deps.regenerate(node.id));
     appModeRegenerates.set(node.id, { button, node, shown: false });
     syncAppModeRegenerate(node.id);
@@ -1029,12 +1030,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return;
     }
     if (value.type === "prompt") {
-      el.replaceChildren(value.text);
-      for (const image of value.images) {
-        const img = document.createElement("img");
-        img.src = `data:${image.mediaType};base64,${image.data}`;
-        el.appendChild(img);
-      }
+      el.replaceChildren(...renderPromptText(value));
       return;
     }
     if (portType === "object") {
@@ -1084,7 +1080,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       }
       for (const [nodeId, { node }] of appModeRegenerates) {
         if (!included(nodeId)) continue;
-        const result = outcome.outputs.get(nodeId)?.[nodePorts(node).outputs[0]?.id ?? ""];
+        const result = outcome.outputs.get(nodeId)?.[resultPort(node)?.id ?? ""];
         syncAppModeRegenerate(nodeId, !outcome.errors.has(nodeId) && result !== undefined);
       }
       for (const [nodeId, view] of appModeChartViews) {

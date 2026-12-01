@@ -60,7 +60,7 @@ import {
 import { parseFrontmatter } from "./frontmatter.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { embedPromptImages } from "./promptImages.ts";
-import { type MentionKind, mentionedPins } from "./referenceMentions.ts";
+import { type MentionKind, mentionedPins, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import {
   basenameOf,
@@ -198,6 +198,11 @@ export type PortValue =
 export interface PromptImage {
   mediaType: string;
   data: string;
+  // Where it came from, for a surface to show beside it, never sent to a
+  // model: the file it was read from, by its path from the root, or the
+  // image pin a Generate Text was given it on.
+  path?: string;
+  pin?: number;
 }
 
 /** A prompt input's text and images. A text value reaching a prompt pin
@@ -1109,12 +1114,25 @@ async function reported<T extends GenerateResponse | GenerateOptionsResponse | G
   }
 }
 
+// What Generate Text hands on by prompt: its reply and every image it was
+// given, whether or not the reply names it, since what was wired in was the
+// person's choice. Its pins' images go in pin order, the reply's mentions of
+// them renumbered to match, each keeping the pin it came in on.
+function handedOn(reply: string, inputs: Record<string, PortValue>): PortValue {
+  const carried = promptOf(inputs.prompt).images;
+  if (carried.length) return { type: "prompt", text: reply, images: [...carried] };
+  const wired = wiredReferences(inputs);
+  const images = wired.map(({ pin, mediaType, data }) => ({ mediaType, data, pin }));
+  const pins = wired.map((reference) => reference.pin);
+  return { type: "prompt", text: renumberMentions(reply, "image", pins), images };
+}
+
 const generateText: NodeExecutor = async (node, inputs, context) => {
   const request = await generationRequest(node, inputs, context);
   const result = await reported(node, context, request.model, () =>
     context.sandbox.generate("flow", context.flowPath, request, context.signal),
   );
-  return { text: { type: "text", value: result.reply } };
+  return { prompt: handedOn(result.reply, inputs), text: { type: "text", value: result.reply } };
 };
 
 // A count the config can't read as a whole number falls back to the
@@ -1175,7 +1193,7 @@ const prompt: NodeExecutor = async (node, _inputs, context, wired) => {
       }
       const result = await context.sandbox.read("flow", context.flowPath, path);
       if (result.kind !== "image") throw new Error(`"${path}" is no longer an image`);
-      images.push({ mediaType: result.mediaType, data: result.data });
+      images.push({ mediaType: result.mediaType, data: result.data, path: rootPathOf(context.flowPath, path) });
     }
   }
   const targets = paths.map((path) => resolveDeclaredPath(dirnameOf(context.flowPath), path));

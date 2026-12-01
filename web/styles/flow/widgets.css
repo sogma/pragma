@@ -309,6 +309,16 @@
   mask: var(--icon-image) center / contain no-repeat;
 }
 
+/* A held reply handed on with images: read as the text box beside it is,
+   each picture where the reply names it. */
+.flow-node-held-reply {
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .flow-prompt-image.missing > figcaption,
 .flow-prompt-chip.missing > .flow-prompt-chip-name {
   color: var(--color-danger);

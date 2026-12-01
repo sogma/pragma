@@ -11,6 +11,7 @@ import {
   moveOnAfterRun,
   nodeCapabilities,
   nodesLeftOut,
+  resultPort,
   runCapabilities,
   stepInt,
   TEMPLATE_VARIABLES_MAX,
@@ -490,6 +491,17 @@ describe("flowPortTypesCompatible", () => {
         expect(flowPortTypesCompatible(source, target)).toBe(false);
       }
     }
+  });
+});
+
+// A reply's text, never the prompt that hands the same reply on.
+describe("resultPort", () => {
+  const of = (type: string) => resultPort({ id: "n", type, position: { x: 0, y: 0 }, config: {} })?.id;
+
+  it("is a reusing node's result: Generate Text's text, past its prompt, and another's first output", () => {
+    expect(of("generateText")).toBe("text");
+    expect(of("generateOptions")).toBe("options");
+    expect(of("generateImage")).toBe("image");
   });
 });
 
