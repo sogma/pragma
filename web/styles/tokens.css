@@ -34,9 +34,10 @@
   --toggle-knob: #fff;
   --color-accent-bg: #dbeafe;
   --color-accent-bg-faint: #f5f9ff;
-  /* A primary action's fill (Run, a dialog's confirm), and a count badge's.
-     One value each in both themes, so an action or a count looks the same
-     in either. Neither is the accent, which marks what is selected or on. */
+  /* A primary action's fill (Run, a dialog's confirm), a ticked checkbox's
+     and a count badge's. One value each in both themes, so each looks the
+     same in either and white reads on it. The accent marks every other
+     selected or on state. */
   --color-primary: #1d7aef;
   --color-primary-hover: #1668d6;
   --text-on-primary: #fff;

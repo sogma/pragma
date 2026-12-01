@@ -264,6 +264,61 @@ input.toggle-switch:checked::after {
   inset-inline-start: 18px;
 }
 
+/* Every checkbox but the switch above, which is one too. The browser's
+   margin stays: the rows around each box were spaced with it. */
+input[type="checkbox"]:not(.toggle-switch) {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  border: 1px solid var(--border-input);
+  border-radius: 3px;
+  background: var(--bg-primary);
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s;
+}
+
+input[type="checkbox"]:not(.toggle-switch, :checked, :indeterminate, :disabled):hover {
+  border-color: var(--text-muted);
+}
+
+input[type="checkbox"]:not(.toggle-switch):is(:checked, :indeterminate) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+input[type="checkbox"]:not(.toggle-switch)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--text-on-primary);
+  mask: var(--icon-check-filled) center / 65% no-repeat;
+  opacity: 0;
+}
+
+input[type="checkbox"]:not(.toggle-switch):checked::after {
+  opacity: 1;
+}
+
+input[type="checkbox"]:not(.toggle-switch):indeterminate::after {
+  mask-image: var(--icon-dash-filled);
+  opacity: 1;
+}
+
+input[type="checkbox"]:not(.toggle-switch):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:not(.toggle-switch):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* The soft filled action button: Add (a row), Add column, Add field, Publish. A
    component overrides by class (the components layer wins), so it states
    only its own placement or density, never these declarations again. */

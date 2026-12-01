@@ -363,7 +363,3 @@ html:not(.bright-selection) #editor .cm-md-highlight {
 html.bright-selection #editor .cm-md-bullet:has(.cm-selected-text) {
   --md-bullet-color: var(--selection-bright-fg);
 }
-
-#editor .cm-md-task {
-  cursor: pointer;
-}

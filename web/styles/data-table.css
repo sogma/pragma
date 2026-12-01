@@ -117,10 +117,6 @@
   color: var(--text-muted);
 }
 
-.data-table-cell-checkbox {
-  cursor: pointer;
-}
-
 /* A color cell: a color chip that opens the colour-picker popover. */
 .data-table-cell-color {
   display: inline-flex;
@@ -338,7 +334,6 @@
    row of the listing is selected. */
 .row-select-box {
   margin: 0;
-  cursor: pointer;
   opacity: 0;
 }
 
