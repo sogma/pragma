@@ -459,8 +459,10 @@ describe("tablePane find", () => {
 
     type("take");
     expect(count()).toBe("1 of 1");
-    // Editing, the value is in a field, which is filled whole.
-    expect(pane.element.querySelector<HTMLInputElement>("input.data-table-cell-text")?.dataset.find).toBe("current");
+    // Editing draws values as text too, so the match is marked in it, never
+    // a whole field.
+    expect(pane.element.querySelector("tbody .is-settable")).not.toBeNull();
+    expect(pane.element.querySelector("[data-find]")).toBeNull();
 
     type("approved");
     expect(count()).toBe("1 of 1");

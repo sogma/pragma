@@ -16,6 +16,7 @@ import { createMenus, type MenuOpenOptions } from "../../../../web/services/menu
 import { classPane, createClassPane } from "../../../../web/view/panes/classPane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
 import { testFormats } from "../../support/formats.ts";
+import { openValue } from "../../support/inPlace.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 import { testPreviewSources } from "../../support/previewSources.ts";
 import { testContextMenu } from "../../support/testContextMenu.ts";
@@ -807,25 +808,27 @@ describe("classPane: values and new notes", () => {
 
   it("writes one key of one note as its field types it, and says which note", async () => {
     const { pane, deps, edited } = await setup();
-    const status = cellOf(pane, 0, 1).querySelector("select") as HTMLSelectElement;
+    const status = openValue<HTMLSelectElement>(cellOf(pane, 0, 1).querySelector(".is-settable"));
     status.value = "draft";
     status.dispatchEvent(new Event("change"));
     expect(deps.editProperties).toHaveBeenCalledWith("shots/wide.md", expect.any(Function));
     expect(edited).toEqual({ status: "draft" });
     await vi.waitFor(() => expect(deps.reportReadout).toHaveBeenCalledWith("Saved Status in wide.md"));
 
-    const take = cellOf(pane, 2, 2).querySelector("input") as HTMLInputElement;
+    // Typed text is written once, as the edit ends.
+    const take = openValue(cellOf(pane, 2, 2).querySelector(".is-settable"));
     take.value = "7";
     take.dispatchEvent(new Event("input"));
     expect(deps.editProperties).toHaveBeenCalledTimes(1);
-    take.dispatchEvent(new Event("change"));
+    take.dispatchEvent(new Event("blur"));
     expect(edited).toEqual({ status: "draft", take: 7 });
   });
 
   it("shows a value that isn't its field's type as written, until the field is set", async () => {
     const { pane, deps, edited } = await setup();
-    const status = cellOf(pane, 1, 1).querySelector("select") as HTMLSelectElement;
-    expect(status.selectedOptions[0].textContent).toBe("wip · not an option");
+    const shown = cellOf(pane, 1, 1).querySelector(".is-settable");
+    expect(shown?.textContent).toBe("wip");
+    expect(openValue<HTMLSelectElement>(shown).selectedOptions[0].textContent).toBe("wip · not an option");
     const take = cellOf(pane, 1, 2).querySelector<HTMLButtonElement>(".class-unfit");
     expect(take?.textContent).toBe("two · not integer");
     expect(deps.editProperties).not.toHaveBeenCalled();
@@ -849,7 +852,7 @@ describe("classPane: values and new notes", () => {
   it("takes a value back, and says so, when its note can't be written", async () => {
     const { pane, deps } = await setup();
     deps.editProperties.mockRejectedValueOnce(new Error("disk full"));
-    const status = cellOf(pane, 0, 1).querySelector("select") as HTMLSelectElement;
+    const status = openValue<HTMLSelectElement>(cellOf(pane, 0, 1).querySelector(".is-settable"));
     status.value = "draft";
     status.dispatchEvent(new Event("change"));
     await vi.waitFor(() =>
@@ -857,7 +860,7 @@ describe("classPane: values and new notes", () => {
         "Couldn't save Status in wide.md: disk full",
       ),
     );
-    expect((cellOf(pane, 0, 1).querySelector("select") as HTMLSelectElement).value).toBe("approved");
+    expect(cellOf(pane, 0, 1).querySelector(".is-settable")?.textContent).toBe("approved");
   });
 
   it("makes a new note in the first folder, titled, with what keeps it in view, past a taken name", async () => {
@@ -1193,19 +1196,19 @@ describe("classPane: screenplays, Tables and media as rows", () => {
     const values = (row: number) => [1, 2, 3].map((column) => cellOf(pane, row, column).textContent?.trim());
     expect(values(1)).toEqual(["approved", "fountain", "64"]);
     expect(values(2).slice(1)).toEqual(["png", "2048"]);
-    expect(cellOf(pane, 1, 1).querySelector("select, input")).toBeNull();
-    expect(cellOf(pane, 0, 2).querySelector("select, input")).toBeNull();
+    expect(cellOf(pane, 1, 1).querySelector("select, input, .is-settable")).toBeNull();
+    expect(cellOf(pane, 0, 2).querySelector("select, input, .is-settable")).toBeNull();
     // A note's own value can still be set.
-    expect(cellOf(pane, 0, 1).querySelector("select")).not.toBeNull();
+    expect(cellOf(pane, 0, 1).querySelector(".is-settable")).not.toBeNull();
   });
 
   it("shows a Table's metadata, sets none of it, and opens the Table from its title", async () => {
     const cast: ClassRow = { ...note("cast.table.html", "Cast", { status: "approved", take: 4 }), kind: "table" };
     const { pane, deps } = await setup(classFile({ views: [] }), [rows[0], cast]);
     expect(cellOf(pane, 1, 1).textContent?.trim()).toBe("approved");
-    expect(cellOf(pane, 1, 1).querySelector("select, input")).toBeNull();
-    expect(cellOf(pane, 1, 2).querySelector("select, input")).toBeNull();
-    expect(cellOf(pane, 0, 1).querySelector("select")).not.toBeNull();
+    expect(cellOf(pane, 1, 1).querySelector("select, input, .is-settable")).toBeNull();
+    expect(cellOf(pane, 1, 2).querySelector("select, input, .is-settable")).toBeNull();
+    expect(cellOf(pane, 0, 1).querySelector(".is-settable")).not.toBeNull();
     const title = [...pane.element.querySelectorAll<HTMLButtonElement>(".class-row-title")].find(
       (each) => each.textContent === "Cast",
     );
@@ -1425,7 +1428,7 @@ describe("classPane: a row's card", () => {
     open(pane, 0);
     expect(pane.element.querySelector(".row-card-value :is(input, select, textarea)")).toBeNull();
     expect(tile(pane, "Take").querySelector(".row-card-value")?.textContent).toBe("2");
-    expect(pane.element.querySelector("tbody select")).not.toBeNull();
+    expect(pane.element.querySelector("tbody .is-settable")).not.toBeNull();
 
     pane.design?.toggle();
     expect(tile(pane, "Take").querySelector("input")?.value).toBe("2");

@@ -8,8 +8,9 @@ import { isListFrontmatterKey, PUBLICATION_DATE_KEY } from "../../src/protocol/f
 import type { FieldDefinition, FieldValueType, TableColumn } from "../../src/protocol/types.ts";
 import { normalizeHexColor, scoreOf } from "../../src/protocol/types.ts";
 import { createColorChip, paintColorChip } from "./colorChip.ts";
+import { createInPlaceValue, type InPlaceOpening } from "./inPlaceValue.ts";
 import { createScoreControl } from "./scoreControl.ts";
-import { createTimestampField, timestampLabel } from "./timestampField.ts";
+import { createTimestampField, openTimestampPicker, timestampLabel } from "./timestampField.ts";
 
 /** The cell controls that live above `lib/`, which a pane hands in: a
  * media value's slot, a path value's, and the color picker's popover. */
@@ -30,6 +31,9 @@ export interface CellOptions {
   // Text wraps over several lines, as a tall tile of a row's card has room
   // for.
   multiline?: boolean;
+  // The value shows as content and builds its control only when a click or
+  // Tab reaches it, for a listing whose every row would otherwise carry one.
+  inPlace?: boolean;
 }
 
 interface CellContext {
@@ -45,6 +49,10 @@ interface FieldControl {
   // in.
   show(el: HTMLElement, field: FieldDefinition, value: string): void;
   cell(column: TableColumn, value: string, context: CellContext): HTMLElement;
+  // How the value opens where it is drawn in place. Absent, the cell is its
+  // control even there: a checkbox draws its own state, and a media or path
+  // slot already shows its value as content.
+  inPlace?(column: TableColumn, context: Pick<CellContext, "controls" | "options">): InPlaceOpening;
   // Whether a note's properties draw a key of the type with these controls.
   // Text keeps the Properties tab's own wrapping field, and a media or path
   // value is read from its Class's folder, which a note's properties don't
@@ -80,6 +88,25 @@ function numberInput(value: string): HTMLInputElement {
   if (input.type === "number") input.step = "1";
   input.value = value;
   return input;
+}
+
+function selectField(column: TableColumn, value: string, asHeld: boolean | undefined): HTMLSelectElement {
+  const select = document.createElement("select");
+  const listed = column.options ?? [];
+  if (asHeld && !listed.includes(value)) {
+    const held = document.createElement("option");
+    held.value = value;
+    held.textContent = value ? `${value} · not an option` : "";
+    select.appendChild(held);
+  }
+  for (const option of listed) {
+    const optionEl = document.createElement("option");
+    optionEl.value = option;
+    optionEl.textContent = option;
+    select.appendChild(optionEl);
+  }
+  select.value = value;
+  return select;
 }
 
 const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
@@ -127,11 +154,13 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
       });
       return button;
     }),
+    inPlace: (_column, { controls }) => ({ pick: controls.pickColor }),
     property: true,
   },
   integer: {
     show: showText,
     cell: lockable((_column, value, context) => textInput("number", value, context)),
+    inPlace: () => ({ over: numberInput }),
     property: true,
   },
   // A media or path value is always its slot, which takes the lock itself.
@@ -153,30 +182,20 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     cell: lockable((column, value, { onChange }) =>
       createScoreControl({ field: column, value, label: column.label, onChange }),
     ),
+    inPlace: (column) => ({
+      swap: (value, set) => createScoreControl({ field: column, value, label: column.label, onChange: set }),
+    }),
     property: true,
   },
   select: {
     show: showText,
     cell: lockable((column, value, { onChange, options }) => {
-      const select = document.createElement("select");
+      const select = selectField(column, value, options.asHeld);
       select.className = "form-input form-input-quiet data-table-cell-select";
-      const listed = column.options ?? [];
-      if (options.asHeld && !listed.includes(value)) {
-        const held = document.createElement("option");
-        held.value = value;
-        held.textContent = value ? `${value} · not an option` : "";
-        select.appendChild(held);
-      }
-      for (const option of listed) {
-        const optionEl = document.createElement("option");
-        optionEl.value = option;
-        optionEl.textContent = option;
-        select.appendChild(optionEl);
-      }
-      select.value = value;
       select.addEventListener("change", () => onChange(select.value));
       return select;
     }),
+    inPlace: (column, { options }) => ({ over: (value) => selectField(column, value, options.asHeld) }),
     property: true,
   },
   // A one-line input strips a value's line breaks as it is filled, and the
@@ -194,6 +213,15 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
       area.addEventListener(context.options.commit ?? "input", () => context.onChange(area.value));
       return area;
     }),
+    // Opened, a value takes its line breaks with it: Shift+Enter adds one.
+    inPlace: () => ({
+      over(value) {
+        const area = document.createElement("textarea");
+        area.rows = 1;
+        area.value = value;
+        return area;
+      },
+    }),
     property: false,
   },
   timestamp: {
@@ -203,6 +231,7 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
       el.dataset.tooltip = label.title;
     },
     cell: lockable((_column, value, { onChange }) => createTimestampField({ value, onChange })),
+    inPlace: () => ({ pick: openTimestampPicker }),
     property: true,
   },
 };
@@ -238,9 +267,9 @@ export function createFieldValue(field: FieldDefinition, value: string): HTMLEle
   return el;
 }
 
-/** One cell, by its column's type: its editor, or the value as content
- * wherever values are locked. A media or path cell is always its slot,
- * which takes the lock itself. */
+/** One cell, by its column's type: its editor, the value opening in place
+ * where `inPlace` asks, or the value as content wherever values are locked.
+ * A media or path cell is always its slot, which takes the lock itself. */
 export function createCell(
   column: TableColumn,
   value: string,
@@ -249,5 +278,16 @@ export function createCell(
   controls: CellControls,
   options: CellOptions = {},
 ): HTMLElement {
-  return FIELD_CONTROLS[column.type].cell(column, value, { onChange, readOnly, controls, options });
+  const control = FIELD_CONTROLS[column.type];
+  const opening = options.inPlace && !readOnly ? control.inPlace?.(column, { controls, options }) : undefined;
+  if (!opening) return control.cell(column, value, { onChange, readOnly, controls, options });
+  return createInPlaceValue({
+    type: column.type,
+    value,
+    label: column.label,
+    show: (el, shown) => control.show(el, column, shown),
+    opening,
+    commit: options.commit ?? "input",
+    onChange,
+  });
 }

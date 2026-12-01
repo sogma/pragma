@@ -365,8 +365,9 @@ export function ignoreStrayFileDrops(): void {
   window.addEventListener("drop", (event) => event.preventDefault());
 }
 
-// How far a press on a link-like button may travel and still open it.
-const LINK_PRESS_TRAVEL_PX = 4;
+/** How far a press may travel and still be a click on what it pressed:
+ * one that travels further drags or selects text. */
+export const PRESS_TRAVEL_PX = 4;
 
 /** A button that opens something, in text that selects, pressed as a link
  * is: a press opens it and starts no selection, though one started beside
@@ -381,7 +382,7 @@ export function onLinkClick(button: HTMLElement, open: () => void): void {
   button.addEventListener("selectstart", (event) => event.preventDefault());
   button.addEventListener("click", (event) => {
     const travel = pressedAt ? Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) : 0;
-    if (event.detail > 0 && travel >= LINK_PRESS_TRAVEL_PX) return;
+    if (event.detail > 0 && travel >= PRESS_TRAVEL_PX) return;
     open();
   });
 }

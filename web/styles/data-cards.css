@@ -206,6 +206,17 @@
   text-overflow: ellipsis;
 }
 
+/* Opened, its editor keeps to the one line too, scrolling along it, and its
+   border may show past the value's box. */
+.data-cards-tile:not(.is-tall) .data-table-value.is-editing {
+  overflow: visible;
+}
+
+.data-cards-tile:not(.is-tall) .data-table-value.is-editing::before,
+.data-cards-tile:not(.is-tall) .data-table-value-editor {
+  white-space: pre;
+}
+
 .data-cards-heading {
   display: flex;
   align-items: flex-end;

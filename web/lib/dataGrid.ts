@@ -5,8 +5,9 @@ import type { DocumentLock } from "../../src/protocol/api.ts";
 import type { FieldValueType, SmallCardTile, TableColumn, TableLayout, TableRow } from "../../src/protocol/types.ts";
 import { currentPlatform } from "../services/keybindings.ts";
 import type { MenuItem } from "../services/menus.ts";
-import { buildLockNotice, el, iconButton } from "./dom.ts";
+import { buildLockNotice, el, iconButton, PRESS_TRAVEL_PX } from "./dom.ts";
 import { fieldTypeIcon } from "./fieldTypeIcon.ts";
+import { SETTABLE_VALUE, VALUE_EDITOR } from "./inPlaceValue.ts";
 import type { RowPick, RowSelection } from "./rowSelection.ts";
 import { createArrangedCard, resolveSmallCard } from "./smallCard.ts";
 import { leadTextMenu } from "./textMenu.ts";
@@ -130,10 +131,11 @@ export function rowSelectColumn<Row>(selection: RowSelection<Row>): GridColumn<R
 
 // A row's checkbox is a control, never a field to type in or go back to.
 const FIELDS = "input:not(.row-select-box), select, textarea, [contenteditable='true']";
+// What a row's Escape leaves and its Enter goes back into: a field, or a
+// value that opens in place.
+const ENTERED = `${FIELDS}, ${SETTABLE_VALUE}`;
 // What keeps its own click on a row: a click anywhere else ticks the row.
 const CONTROLS = `button, a, label, input, ${FIELDS}`;
-// A press that travels this far drags or selects text, and ticks nothing.
-const TRAVEL = 4;
 
 /** The registered menu under Open card on a row's right-click, reading the
  * row's argument. */
@@ -199,9 +201,10 @@ export interface RowGestures<Row> {
 }
 
 /** Keys and clicks on the rows under `root` that open a card. Escape in a
- * field selects its row. On a selected row, Up and Down move the selection,
- * Shift extending it, Escape clears it, Space opens the row's card and Enter
- * goes back into the field left, the caret at its end.
+ * field selects its row, and so does Enter ending an edit in place. On a
+ * selected row, Up and Down move the selection, Shift extending it, Escape
+ * clears it, Space opens the row's card and Enter goes back into the field
+ * left, the caret at its end.
  *
  * While values are locked, a click selects a row as the file tree selects a
  * file, Shift for a range and Ctrl or Cmd to add or remove one, and a
@@ -237,13 +240,18 @@ export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<R
   const onKey = (event: KeyboardEvent) => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const tr = target.closest<HTMLTableRowElement>("tbody > tr");
+    // From the event's path: an edit in place that the key ended has taken
+    // its editor out of the row before the key reaches here.
+    const path = event.composedPath();
+    const tr = path.find((node): node is HTMLTableRowElement => node instanceof Element && node.matches("tbody > tr"));
     if (!tr || !root.contains(tr) || !tr.querySelector(GUTTER_OPEN)) return;
     if (target !== tr) {
-      if (event.key !== "Escape" || !target.matches(FIELDS)) return;
+      const ended = event.key === "Enter" && target.matches(VALUE_EDITOR) && !target.isConnected;
+      if (!ended && (event.key !== "Escape" || !target.matches(ENTERED))) return;
       event.preventDefault();
       event.stopPropagation();
-      left = { tr, cell: target.closest("td")?.cellIndex ?? -1 };
+      const td = path.find((node): node is HTMLTableCellElement => node instanceof HTMLTableCellElement);
+      left = { tr, cell: td?.cellIndex ?? -1 };
       target.blur();
       land(tr);
       return;
@@ -262,7 +270,7 @@ export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<R
     } else if (event.key === "Enter") {
       event.preventDefault();
       const cell = left?.tr === tr ? tr.cells[left.cell] : undefined;
-      const field = (cell ?? tr).querySelector<HTMLElement>(FIELDS);
+      const field = (cell ?? tr).querySelector<HTMLElement>(ENTERED);
       field?.focus();
       if (field instanceof HTMLInputElement && field.type === "text")
         field.setSelectionRange(field.value.length, field.value.length);
@@ -283,7 +291,8 @@ export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<R
   const onClick = (event: MouseEvent) => {
     const tr = freeRow(event);
     if (!tr || event.defaultPrevented) return;
-    const travelled = press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= TRAVEL;
+    const travelled =
+      press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= PRESS_TRAVEL_PX;
     if (travelled || document.getSelection()?.isCollapsed === false) return;
     const toggle = currentPlatform() === "mac" ? event.metaKey : event.ctrlKey;
     land(tr, { range: event.shiftKey, toggle });

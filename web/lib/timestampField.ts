@@ -50,10 +50,10 @@ export function createTimestampField(spec: TimestampFieldSpec): HTMLButtonElemen
   return button;
 }
 
-// The browser's date-and-time control, with Now and Clear. A change applies
-// at once and leaves the picker open, since a date and its time are set one
-// part after the other; Now and Clear apply and close.
-function openTimestampPicker(anchor: HTMLElement, value: string, onPick: (value: string) => void): void {
+/** The browser's date-and-time control, with Now and Clear, beside `anchor`.
+ * A change applies at once and leaves the picker open, since a date and its
+ * time are set one part after the other; Now and Clear apply and close. */
+export function openTimestampPicker(anchor: HTMLElement, value: string, onPick: (value: string) => void): void {
   const popover = document.createElement("div");
   popover.className = "popover timestamp-picker";
   popover.setAttribute("role", "dialog");

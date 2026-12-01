@@ -37,12 +37,11 @@ test("opens a .table.html document as a table pane", async ({ page }) => {
   const tablePane = page.locator(".editor-table");
   await expect(tablePane).toBeVisible();
   await expect(tablePane).toContainText("Prompt"); // column header, plain text
-  // Row cells render as editable <input>s (data-table-form), so their
-  // content lives in the value property, not text nodes — toContainText
-  // above wouldn't see it. Scoped to the data table body specifically:
-  // .editor-table also hosts its group's title bar, whose .editor-title-input
-  // is an <input> too.
-  await expect(tablePane.locator(".data-table tbody input").first()).toHaveValue("A locked door with no key");
+  // Edit draws each value as text, and a click lays its editor over it.
+  const value = tablePane.locator(".data-table tbody .is-settable").first();
+  await expect(value).toHaveText("A locked door with no key");
+  await value.click();
+  await expect(value.locator(".data-table-value-editor")).toHaveValue("A locked door with no key");
 });
 
 test("renames a note from its tab's menu, the name typed in a dialog", async ({ page, request }) => {

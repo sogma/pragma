@@ -4,6 +4,7 @@ import { parseTableFile } from "../../../../src/protocol/tableFile.ts";
 import { changeTableColumnId, type TableFileResponse } from "../../../../web/core/apiClient.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import { createTableView } from "../../../../web/view/panes/tablePane.ts";
+import { openValue } from "../../support/inPlace.ts";
 import { testContextMenu } from "../../support/testContextMenu.ts";
 
 vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -118,7 +119,7 @@ describe("editing a cell persists", () => {
   it("editing a text cell schedules a save with re-serialized content", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(sampleFile());
-    const textInput = editorTable.querySelector(".data-table-cell-text") as HTMLInputElement;
+    const textInput = openValue<HTMLTextAreaElement>(editorTable.querySelector("tbody .is-settable"));
     textInput.value = "Gadget";
     textInput.dispatchEvent(new Event("input", { bubbles: true }));
     expect(scheduleSave).toHaveBeenCalledTimes(1);
@@ -241,11 +242,7 @@ describe("row add/delete", () => {
     expect(overlay.querySelector(".dialog-title")?.textContent).toBe("Delete 2 entries?");
     (overlay.querySelector(".dialog-primary") as HTMLButtonElement).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(
-      [...editorTable.querySelectorAll("tbody .data-table-cell-text")].map(
-        (input) => (input as HTMLInputElement).value,
-      ),
-    ).toEqual(["Two"]);
+    expect([...editorTable.querySelectorAll("tbody .is-settable")].map((value) => value.textContent)).toEqual(["Two"]);
     expect(scheduleSave).toHaveBeenCalledTimes(1);
     expect(reportReadout).toHaveBeenLastCalledWith("");
   });
@@ -781,7 +778,7 @@ describe("design mode", () => {
     expect(editorTable.querySelector(".data-table-add-column")).toBeNull();
     expect(editorTable.querySelector(".data-table-add-row")).not.toBeNull();
     expect(editorTable.querySelector("tbody .row-select-box")).not.toBeNull();
-    expect((editorTable.querySelector(".data-table-cell-text") as HTMLInputElement).readOnly).toBe(false);
+    expect(editorTable.querySelector("tbody .data-table-value.is-settable")?.textContent).toBe("Widget");
     expect(editorTable.querySelectorAll("thead .type-icon")).toHaveLength(2);
 
     tableView.setDesigning(true);
@@ -792,6 +789,7 @@ describe("design mode", () => {
     expect(editorTable.querySelector(".data-table-add-row")).toBeNull();
     expect(editorTable.querySelector(".data-cards-remove")).toBeNull();
     expect(editorTable.querySelectorAll("tbody input, tbody select, tbody button")).toHaveLength(0);
+    expect(editorTable.querySelector("tbody .is-settable")).toBeNull();
     expect(editorTable.querySelector("tbody .data-table-value")?.textContent).toBe("Widget");
   });
 
@@ -885,8 +883,9 @@ describe("layouts", () => {
     tableView.render({ ...mediaFile(), layout: "cards" });
     const card = editorTable.querySelector(".data-cards-card") as HTMLElement;
     expect(card.querySelector(".data-cards-picture .media-field video")).not.toBeNull();
-    expect((card.querySelector(".data-cards-title input") as HTMLInputElement).value).toBe("BR2-001");
-    expect((card.querySelector(".data-cards-badge select") as HTMLSelectElement).value).toBe("complete");
+    expect(card.querySelector(".data-cards-title .is-settable")?.textContent).toBe("BR2-001");
+    expect(card.querySelector(".data-cards-badge .is-settable")?.textContent).toBe("complete");
+    expect(openValue<HTMLSelectElement>(card.querySelector(".data-cards-badge .is-settable")).value).toBe("complete");
     expect([...card.querySelectorAll(".data-cards-field-label")].map((l) => l.textContent)).toEqual(["Note"]);
     // Editing: the row's delete ends the card, drawn on its corner, and Add
     // is below.
@@ -913,7 +912,7 @@ describe("layouts", () => {
     ]);
     expect(tiles.map((tile) => tile.style.getPropertyValue("--tile-columns"))).toEqual(["4", "3", "4", "2"]);
     expect(tiles.map((tile) => tile.style.getPropertyValue("--tile-rows"))).toEqual(["3", "1", "1", "1"]);
-    expect((tiles[1].querySelector("input") as HTMLInputElement).value).toBe("BR2-001");
+    expect(tiles[1].querySelector(".is-settable")?.textContent).toBe("BR2-001");
     expect(card.lastElementChild?.classList.contains("data-cards-remove")).toBe(true);
     expect(tiles[2].textContent).toBe("Notes");
     // Status, the badge, is off this card; the blank note keeps its tile.
@@ -937,8 +936,8 @@ describe("layouts", () => {
     tableView.render({ ...mediaFirst, layout: "cards" });
     const card = editorTable.querySelector(".data-cards-card") as HTMLElement;
     expect(card.querySelector(".data-cards-picture .media-field video")).not.toBeNull();
-    expect((card.querySelector(".data-cards-title input") as HTMLInputElement).value).toBe("BR2-001");
-    expect((card.querySelector(".data-cards-badge select") as HTMLSelectElement).value).toBe("queued");
+    expect(card.querySelector(".data-cards-title .is-settable")?.textContent).toBe("BR2-001");
+    expect(card.querySelector(".data-cards-badge .is-settable")?.textContent).toBe("queued");
     expect(card.querySelectorAll(".data-cards-field")).toHaveLength(0);
 
     tableView.render({
@@ -1108,7 +1107,7 @@ describe("timestamp columns", () => {
   it("shows a stored instant as local text, and stores a time picked for it as UTC", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(stampedFile("2026-10-07T12:32:05Z"));
-    const cell = editorTable.querySelector(".data-table-cell-timestamp") as HTMLButtonElement;
+    const cell = editorTable.querySelector('.is-settable[data-type="timestamp"]') as HTMLElement;
     expect(cell.textContent).toBe(display("2026-10-07T12:32:05Z"));
 
     cell.click();
@@ -1124,7 +1123,7 @@ describe("timestamp columns", () => {
     pickerButton("Clear").click();
     expect(document.querySelector(".timestamp-picker")).toBeNull();
     expect(lastSaved(scheduleSave)).toContain("<td>Widget</td><td></td>");
-    expect(cell.textContent).toBe("None");
+    expect(cell.textContent).toBe("");
   });
 
   it("stamps the time it is now from the picker", () => {
@@ -1132,7 +1131,7 @@ describe("timestamp columns", () => {
     try {
       const { tableView, editorTable, scheduleSave } = setup(false, false);
       tableView.render(stampedFile("", false));
-      (editorTable.querySelector(".data-table-cell-timestamp") as HTMLButtonElement).click();
+      (editorTable.querySelector('.is-settable[data-type="timestamp"]') as HTMLElement).click();
       pickerButton("Now").click();
       expect(lastSaved(scheduleSave)).toContain("<td>2026-10-07T12:32:05Z</td>");
     } finally {
@@ -1143,7 +1142,7 @@ describe("timestamp columns", () => {
   it("shows a value that isn't a timestamp as the text it is, and keeps it", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(stampedFile("last Tuesday"));
-    const cell = editorTable.querySelector(".data-table-cell-timestamp") as HTMLButtonElement;
+    const cell = editorTable.querySelector('.is-settable[data-type="timestamp"]') as HTMLElement;
     expect(cell.textContent).toBe("last Tuesday");
     expect(cell.dataset.tooltip).toBe("Not a time Pragma can read, kept as written");
     expect(scheduleSave).not.toHaveBeenCalled();
@@ -1283,8 +1282,7 @@ describe("a Table's links and a toolkit click", () => {
   it("keeps the Table's links through a save of anything else", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(sampleFile({ links: ["tools/make.flow.html"] }));
-    const input = editorTable.querySelector<HTMLInputElement>("tbody .data-table-cell-text");
-    if (!input) throw new Error("no text cell");
+    const input = openValue<HTMLTextAreaElement>(editorTable.querySelector("tbody .is-settable"));
     input.value = "Gadget";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     const content = scheduleSave.mock.calls.at(-1)?.[1] as string;
@@ -1359,8 +1357,7 @@ describe("a Table's links and a toolkit click", () => {
     expect(at?.private).toBe(true);
     expect(parseTableFile(at?.content ?? "")?.rows).toHaveLength(3);
     // A copy: an edit after the click leaves what the click took.
-    const input = editorTable.querySelector<HTMLInputElement>("tbody .data-table-cell-text");
-    if (!input) throw new Error("no text cell");
+    const input = openValue<HTMLTextAreaElement>(editorTable.querySelector("tbody .is-settable"));
     input.value = "Changed";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(at?.rows[0].values.name).toBe("One");

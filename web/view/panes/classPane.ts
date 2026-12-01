@@ -346,7 +346,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     card: () => open?.file.card,
     cell(field, index, { multiline }) {
       const row = displayed[index];
-      return row ? buildCell(field, row, multiline, designing) : document.createElement("span");
+      return row ? buildCell(field, row, { multiline, locked: designing }) : document.createElement("span");
     },
     title: (index) => displayed[index]?.title ?? "",
     source: () => open?.file.name || basenameOf(open?.file.path ?? "").replace(/\.class\.html$/, ""),
@@ -522,7 +522,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
           if (!row) return undefined;
           if (tile.part === "title") return buildTitle(row);
           if (tile.part === "picture") return cardPicture(row, tile.field, true);
-          return tile.field && buildCell(tile.field, row, tile.size.rows > 1, true);
+          return tile.field && buildCell(tile.field, row, { multiline: tile.size.rows > 1, locked: true });
         },
         contextMenu: deps.contextMenu,
       }),
@@ -680,7 +680,17 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
 
   // `locked` holds a value that could otherwise be set: a card's, in Design
   // mode.
-  function buildCell(defined: TableColumn, row: ClassRow, multiline = false, locked = false): HTMLElement {
+  // A listing's values open in place; a row's card keeps its fields
+  // controls, and a tall tile's text wraps.
+  function buildCell(
+    defined: TableColumn,
+    row: ClassRow,
+    {
+      multiline = false,
+      locked = false,
+      inPlace = false,
+    }: { multiline?: boolean; locked?: boolean; inPlace?: boolean } = {},
+  ): HTMLElement {
     const field = fieldAsRead(defined);
     const value = cellValue(field, rowValue(row, field.id));
     const canSet = editable() && !locked && settable(row, field);
@@ -722,6 +732,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       commit: "change",
       asHeld: true,
       multiline,
+      inPlace,
     });
   }
 
@@ -1180,7 +1191,10 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       [
         rowGutterColumn<ClassRow>(openCard),
         { header: createColumnHeader("Title", undefined).element, cell: buildTitle },
-        ...fields.map((field) => ({ header: buildHeader(field), cell: (row: ClassRow) => buildCell(field, row) })),
+        ...fields.map((field) => ({
+          header: buildHeader(field),
+          cell: (row: ClassRow) => buildCell(field, row, { inPlace: true }),
+        })),
         rowSelectColumn(selection),
       ],
       (tr, row) => selection.bind(tr, row),
@@ -1215,7 +1229,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   // or with none (no field's key is empty), else the picture field's value.
   function cardPicture(row: ClassRow, picture: TableColumn | undefined, locked = false): HTMLElement | undefined {
     if (row.kind === "image" || row.kind === "video" || row.kind === "pdf") return ownPicture(row, picture?.id ?? "");
-    return picture && buildCell(picture, row, false, locked);
+    return picture && buildCell(picture, row, { locked, inPlace: true });
   }
 
   // A Table's card, with the row's title for its title. A badge or line
@@ -1243,7 +1257,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
                   ? buildTitle(row)
                   : part === "picture"
                     ? pictureOf(row)
-                    : field && buildCell(field, row),
+                    : field && buildCell(field, row, { inPlace: true }),
             })),
             openButton,
             remove,
@@ -1251,11 +1265,11 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
         : createCard({
             picture: pictureOf(row),
             title: buildTitle(row),
-            badge: badge && filled(badge, row) ? buildCell(badge, row) : undefined,
+            badge: badge && filled(badge, row) ? buildCell(badge, row, { inPlace: true }) : undefined,
             open: openButton,
             lines: lines
               .filter((field) => filled(field, row))
-              .map((field) => ({ label: field.label, control: buildCell(field, row) })),
+              .map((field) => ({ label: field.label, control: buildCell(field, row, { inPlace: true }) })),
             remove,
           });
       list.appendChild(card);

@@ -818,7 +818,9 @@ export function createTableView(deps: TableViewDeps): TableView {
       version: file.version,
       editable,
       readOnly,
-      cell: (column, row) => buildTableCell(column, row, persistActiveTable, readOnly),
+      // Drawn as content, each value builds its control when it is used: a
+      // row's card stays a form, its few fields controls from the start.
+      cell: (column, row) => buildTableCell(column, row, persistActiveTable, readOnly, { inPlace: true }),
       header: (column) => {
         const header = createColumnHeader(column.label, editable ? column.type : undefined);
         // Rename and delete are reachable only via the "⋮" menu, never a

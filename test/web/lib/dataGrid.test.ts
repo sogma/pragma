@@ -12,6 +12,7 @@ import {
   type TableFormSpec,
   wireRowSelection,
 } from "../../../web/lib/dataGrid.ts";
+import { type CellControls, createCell } from "../../../web/lib/fieldValue.ts";
 import { createRowSelection } from "../../../web/lib/rowSelection.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
@@ -22,6 +23,12 @@ const column = (id: string, type: TableColumn["type"], options?: string[]): Tabl
   label: id,
   ...(options ? { options } : {}),
 });
+
+const cellControls: CellControls = {
+  media: () => document.createElement("figure"),
+  path: () => document.createElement("a"),
+  pickColor: () => undefined,
+};
 
 describe("cardParts", () => {
   it("claims the picture before the title, then the first select as the badge", () => {
@@ -297,6 +304,36 @@ describe("a row's card from the grid", () => {
     expect(document.activeElement).toBe(field);
     expect([field.selectionStart, field.selectionEnd]).toEqual([4, 4]);
     expect(selected(list)).toBe(2);
+  });
+
+  it("selects a row as Enter or Escape ends an edit in place, and opens the value again on the row's Enter", () => {
+    const onChange = vi.fn();
+    const list = form({
+      openRow: vi.fn(),
+      cell: (each, row) =>
+        createCell(each, row.values[each.id] ?? "", onChange, false, cellControls, { inPlace: true }),
+    });
+    wireRowSelection(list);
+    const value = list.querySelectorAll("tbody > tr")[1].querySelectorAll<HTMLElement>(".is-settable")[0];
+    value.click();
+    const editor = value.querySelector("textarea") as HTMLTextAreaElement;
+    editor.value = "closer";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    key(editor, "Enter");
+    expect(selected(list)).toBe(1);
+    expect(document.activeElement).toBe(list.querySelectorAll("tbody > tr")[1]);
+    expect(value.textContent).toBe("closer");
+
+    key(document.activeElement as Element, "Enter");
+    const again = value.querySelector("textarea") as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(again);
+    expect(again.selectionStart).toBe("closer".length);
+    again.value = "closest";
+    again.dispatchEvent(new Event("input", { bubbles: true }));
+    key(again, "Escape");
+    expect(selected(list)).toBe(1);
+    expect(value.textContent).toBe("closer");
+    expect(onChange.mock.calls).toEqual([["closer"], ["closest"], ["closer"]]);
   });
 
   it("keeps the selection while a field takes focus", () => {
