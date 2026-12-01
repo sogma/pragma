@@ -2814,6 +2814,42 @@ describe("Template Variables", () => {
     );
     expect(outputs).toEqual({ text: textOf("2026-11-09") });
   });
+
+  describe("with a record wired in", () => {
+    const row = { name: "111A", duration: 3, insert: false, lens: null, action: "She wakes {{name}}.", takes: [1, 2] };
+    const fill = (source: string, inputs: Record<string, PortValue> = {}, node = slots()) =>
+      NODE_EXECUTORS.templateVariables(
+        node,
+        { source: textOf(source), object: { type: "object", value: row }, ...inputs },
+        context(),
+      );
+
+    // A field's text is never read for placeholders, as a slot's isn't.
+    it("fills each placeholder from the field of that name, as Get Field hands one on", async () => {
+      expect(
+        await fill("{{name}}, {{duration}}s, insert {{insert}}, [{{lens}}]: {{action}} {{Name}} {{$date}}"),
+      ).toEqual({
+        text: textOf("111A, 3s, insert false, []: She wakes {{name}}. {{Name}} 2026-11-09"),
+      });
+    });
+
+    it("lets a named, wired slot win over the field of its name", async () => {
+      expect(await fill("{{name}} at {{duration}}s", { var_1: textOf("111B") }, slots("name"))).toEqual({
+        text: textOf("111B at 3s"),
+      });
+    });
+
+    it("fails on a placeholder naming a list field, and on an input that isn't a record", async () => {
+      await expect(fill("{{takes}}")).rejects.toThrow('Field "takes" is a list, not a single value');
+      await expect(
+        NODE_EXECUTORS.templateVariables(
+          slots(),
+          { source: textOf("{{name}}"), object: { type: "object", value: [row] } },
+          context(),
+        ),
+      ).rejects.toThrow("Its object input isn't a record of fields");
+    });
+  });
 });
 
 describe("Number to Text", () => {

@@ -198,11 +198,11 @@ Lists its folder non-recursively and reads the currently selected child, giving 
 
 **Template Variables**: a text with its `{{name}}` placeholders filled in.
 
-- **Inputs:** `source: text`, `var_1`–`var_10: text`
+- **Inputs:** `source: text`, `object: object` (optional), `var_1`–`var_10: text`
 - **Outputs:** `text: text`
 - **Config:** `var{N}Name` (one per slot), `varSlots`
 
-Replaces each `{{name}}` in `source` with the value wired into the slot whose name is `name`, and the [date placeholders](protocol.md#date-placeholders) with the run's moment, in one pass: text a slot puts in is never read for placeholders. Names are `\w+`, and the first of two slots with one name wins. A placeholder with no matching, wired slot is left as-is. `varSlots` lists the slots past the first that an editor shows, as numbers; a run reads every slot whatever it holds.
+Replaces each `{{name}}` in `source` with the value wired into the slot whose name is `name`, else with the field of that name, matched exactly, in a record wired into `object`, such as a Table row, and the [date placeholders](protocol.md#date-placeholders) with the run's moment, in one pass: text a slot or field puts in is never read for placeholders. Names are `\w+`, and the first of two slots with one name wins. A field is written as [`getField`](#getfield) hands one on, and one holding a list or a record fails the node. A placeholder with no matching, wired slot or field is left as-is. `varSlots` lists the slots past the first that an editor shows, as numbers; a run reads every slot whatever it holds.
 
 ### `joinText`
 

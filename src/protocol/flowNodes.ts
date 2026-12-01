@@ -1452,10 +1452,10 @@ function templateVariablePorts(): FlowPort[] {
   return ports;
 }
 
-/** Splices slot values into `source`'s `{{name}}` placeholders — rules in
- * docs/flow-nodes.md's "templateVariables" section. `source` has no
- * fallback widget, so a graph's static text is authored in one place, a
- * `prompt` upstream.
+/** Splices slot values, else a wired record's fields, into `source`'s
+ * `{{name}}` placeholders — rules in docs/flow-nodes.md's
+ * "templateVariables" section. `source` has no fallback widget, so a
+ * graph's static text is authored in one place, a Text upstream.
  *
  * A slot's `config.var{N}Name` labels its pin rather than standing in for its
  * value, so it renders unboxed, in place of the port's own `label`. Names are
@@ -1468,7 +1468,17 @@ const templateVariables: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["substitute", "replace", "mustache", "variable"],
   version: "1.0",
-  inputs: [textPort("source"), ...templateVariablePorts()],
+  inputs: [
+    textPort("source"),
+    {
+      ...objectPort(
+        "object",
+        "A record, such as a Table row: each {{name}} no slot fills takes its field of that name.",
+      ),
+      required: false,
+    },
+    ...templateVariablePorts(),
+  ],
   outputs: [textPort("text")],
   configFields: [],
   configKeys: [...slotKeys(TEMPLATE_VARIABLE_SLOTS), TEMPLATE_VARIABLE_SLOTS.slotsKey],

@@ -90,10 +90,12 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
     });
   }
 
-  it("gives templateVariables exactly TEMPLATE_VARIABLES_MAX numbered variable ports plus source", () => {
-    const ids = FLOW_NODE_REGISTRY.templateVariables?.inputs.map((p) => p.id) ?? [];
-    expect(ids[0]).toBe("source");
-    expect(ids.slice(1)).toEqual(Array.from({ length: TEMPLATE_VARIABLES_MAX }, (_, i) => `var_${i + 1}`));
+  it("gives templateVariables source, an optional object, then exactly TEMPLATE_VARIABLES_MAX numbered variable ports", () => {
+    const inputs = FLOW_NODE_REGISTRY.templateVariables?.inputs ?? [];
+    const ids = inputs.map((p) => p.id);
+    expect(ids.slice(0, 2)).toEqual(["source", "object"]);
+    expect(inputs[1]?.required).toBe(false);
+    expect(ids.slice(2)).toEqual(Array.from({ length: TEMPLATE_VARIABLES_MAX }, (_, i) => `var_${i + 1}`));
   });
 
   // One name per pin: what the card shows is what a wire stores.

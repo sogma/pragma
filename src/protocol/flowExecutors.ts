@@ -1534,6 +1534,18 @@ const showObject: NodeExecutor = async (_node, inputs) => {
   return { object: inputs.object ?? { type: "object", value: {} } };
 };
 
+// A record's field as one text: a number in figures, a boolean as true or
+// false, nothing as "". A list or a group of fields is no one text, so it
+// fails, naming the field, rather than reading as "[object Object]".
+function fieldText(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  if (Array.isArray(value)) throw new Error(`Field "${key}" is a list, not a single value`);
+  if (typeof value === "object" && value !== null) {
+    throw new Error(`Field "${key}" is a group of fields, not a single value`);
+  }
+  return value == null ? "" : String(value);
+}
+
 // Top-level fields only, and a nested one fails rather than being written
 // out as JSON: that dump is the object-to-text conversion FlowPortType's
 // exact-match rule keeps out of the graph. A missing key names the ones the
@@ -1556,12 +1568,7 @@ const getField: NodeExecutor = async (node, inputs) => {
         keys.length > 0 ? `No field "${key}" (it has ${keys.join(", ")})` : `No field "${key}" (its input is empty)`,
       );
     }
-    const value = (record as Record<string, unknown>)[key];
-    if (Array.isArray(value)) throw new Error(`Field "${key}" is a list, not a single value`);
-    if (typeof value === "object" && value !== null) {
-      throw new Error(`Field "${key}" is a group of fields, not a single value`);
-    }
-    outputs[`field_${i}`] = { type: "text", value: value == null ? "" : String(value) };
+    outputs[`field_${i}`] = { type: "text", value: fieldText(record as Record<string, unknown>, key) };
   }
   if (Object.keys(outputs).length === 0) throw new Error("Choose a field to read");
   return outputs;
@@ -1608,6 +1615,9 @@ const zoneOnly: NodeExecutor = async (node) => {
 // a wired note that mentions `{{$date}}` keeps it. A slot fills only with a
 // name of word characters and a connected value, the first of a repeated
 // name winning, so no slot can take a value the host fills.
+//
+// A named, wired slot wins over the record's field of that name, so one
+// value can be overridden while the rest come from the record.
 const templateVariables: NodeExecutor = async (node, inputs, context) => {
   const source = inputs.source?.type === "text" ? inputs.source.value : "";
   const slots = new Map<string, string>();
@@ -1616,9 +1626,22 @@ const templateVariables: NodeExecutor = async (node, inputs, context) => {
     const value = inputs[`var_${i}`];
     if (/^\w+$/.test(name) && value?.type === "text" && !slots.has(name)) slots.set(name, value.value);
   }
+  let record: Record<string, unknown> | undefined;
+  if (inputs.object) {
+    const value = inputs.object.type === "object" ? inputs.object.value : undefined;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw new Error("Its object input isn't a record of fields");
+    }
+    record = value as Record<string, unknown>;
+  }
   const dates = dateFill(context.clock);
-  const fill = (name: string, format: string | undefined) =>
-    (format === undefined ? slots.get(name) : undefined) ?? dates(name, format);
+  const fill = (name: string, format: string | undefined) => {
+    if (format !== undefined) return dates(name, format);
+    const slot = slots.get(name);
+    if (slot !== undefined) return slot;
+    if (record && Object.hasOwn(record, name)) return fieldText(record, name);
+    return dates(name, format);
+  };
   return { text: { type: "text", value: fillPlaceholders(source, fill) } };
 };
 
