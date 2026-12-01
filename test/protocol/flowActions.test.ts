@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { assert, describe, expect, it, vi } from "vitest";
 import { actionGraph, flowActions, runAction, upstreamGraph } from "../../src/protocol/flowActions.ts";
-import type { NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
+import { type NodeExecutionContext, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
@@ -264,8 +264,9 @@ describe("runAction", () => {
     assert.isDefined(button);
 
     const picked = [table.rows[0], table.rows[2]];
+    // A client's copy of the Table and its Flow, as the README copies them.
     const run = context(false);
-    run.flowPath = `projects/translation/${toolkit}`;
+    run.flowPath = `clients/Lodge/${toolkit}`;
     run.document = {
       path: "clients/Lodge/passages.table.html",
       hasSelection: false,
@@ -285,11 +286,8 @@ describe("runAction", () => {
     const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
-    expect(run.sandbox.read).toHaveBeenCalledExactlyOnceWith(
-      "flow",
-      run.flowPath,
-      "space:clients/Lodge/style-guide.md",
-    );
+    expect(run.sandbox.read).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, "../style-guide.md");
+    expect(rootPathOf(run.flowPath, "../style-guide.md")).toBe("/clients/Lodge/style-guide.md");
     const prompts = generate.mock.calls.map(([, , request]) => request.instruction);
     expect(prompts).toHaveLength(picked.length);
     for (const [index, prompt] of prompts.entries()) {
@@ -337,8 +335,9 @@ describe("the template query sheet's glossary button", () => {
     clock: { year: 2026, month: 11, day: 10, hour: 9, minute: 0, second: 0, offset: 0 },
   });
 
-  // Run from the example's own query sheet and from a client's copy beside
-  // its own guide: the guide and the row are always the ones beside the click.
+  // Run from the example's own query sheet and from a client's copy, its
+  // Flow copied beside it as the README says: the guide and the row are
+  // always the ones beside the click.
   it.each(["projects/translation", "clients/Lodge"])(
     "adds an answered query's term to the guide beside the sheet in %s, and marks the query",
     async (folder) => {
@@ -356,7 +355,7 @@ describe("the template query sheet's glossary button", () => {
       const answered = table.rows.filter((row) => row.values.status === "Answered");
       expect(answered).toHaveLength(1);
       const run = context();
-      run.flowPath = `projects/translation/${toolkit}`;
+      run.flowPath = `${folder}/${toolkit}`;
       run.document = {
         path: `${folder}/queries.table.html`,
         hasSelection: false,
@@ -382,10 +381,11 @@ describe("the template query sheet's glossary button", () => {
       expect(run.sandbox.addToNote).toHaveBeenCalledExactlyOnceWith(
         "flow",
         run.flowPath,
-        `space:${folder}/style-guide.md`,
+        "../style-guide.md",
         line,
         "append",
       );
+      expect(rootPathOf(run.flowPath, "../style-guide.md")).toBe(`/${folder}/style-guide.md`);
       // Found at its place as it was read, and handed the guide's path,
       // which also makes it wait for the glossary write.
       expect(updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${folder}/queries.table.html`, {

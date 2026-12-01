@@ -7,7 +7,7 @@ description: "A translator's job: a hotel's spring brochure from English into La
 Translate a hotel's spring brochure from English into Latin American Spanish. Use the client's style guide to draft several passages together, then review the wording in the brochure paragraph by paragraph.
 
 - [[brochure]]: the job. Each paragraph of the client's English is quoted, with a copy below it to translate over. It's tagged `#translate`, which gives it both toolkits in its Tools tab.
-- [[passages.table.html]] holds the brochure's four English passages. Its **Translate selected passages** button writes a Spanish draft into the Draft column of each row you tick, and marks the row Drafted.
+- [[passages.table.html]] holds the brochure's four English passages. Its **Translate selected passages** button writes a Spanish draft into the Translation column of each row you tick, and marks the row Drafted.
 - [[style-guide]]: the client's languages, voice, typographic conventions and glossary. The translation and review buttons read the guide beside the brochure or passage Table on each run. **Query client** works from the selected passage alone.
 - [[queries.table.html]]: the query sheet, a Table with a row per question: the passage, the question, the client's answer, its status, the document, when it was asked and where its answer was added. Its **Add answers to the glossary** button adds what each answered query you tick settles to the style guide's glossary.
 - [[jobs.class.html]]: the job list, a Class holding every document tagged `#translate`, with its client, languages, status and due date. It links both toolkits, which is what puts their buttons on each document it holds.
