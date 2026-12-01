@@ -1048,6 +1048,15 @@ export async function postSetFolderState(collapsedFolders: string[], expandedFol
   });
 }
 
+/** The folder the Space tree is zoomed into, "" for the whole space. */
+export async function postZoomedFolder(zoomedFolder: string): Promise<void> {
+  await requestVoid("/api/space/layout", {
+    method: "POST",
+    body: { zoomedFolder } satisfies LayoutRequestBody,
+    fallback: "Saving the layout failed",
+  });
+}
+
 export async function postSetGroups(groups: LayoutGroup[], focusedGroup: number): Promise<void> {
   await requestVoid("/api/space/layout", {
     method: "POST",

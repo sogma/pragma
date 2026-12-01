@@ -3,7 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, globalLayoutPath, loadGlobalConfig } from "../../src/config/loadConfig.ts";
-import { readFolderState, readLayoutGroups, writeFolderState, writeLayoutGroups } from "../../src/server/layout.ts";
+import {
+  readFolderState,
+  readLayoutGroups,
+  readZoomedFolder,
+  writeFolderState,
+  writeLayoutGroups,
+} from "../../src/server/layout.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
@@ -227,5 +233,66 @@ describe("the layout route", () => {
       expect(await post(root, [{ tabs: [{ ...tab, viewport }], activeTabIndex: 0 }])).toBe(400);
     }
     expect(await readLayoutGroups(root)).toEqual({ groups: [viewed], focusedGroup: 0 });
+  });
+});
+
+describe("the zoomed folder", () => {
+  const routes = (root: string) => spaceRoutes(createServedSpace(root), { ownMachine: true })();
+  const post = (root: string, route: string, body: unknown) =>
+    routes(root).request(route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const answered = async (root: string) =>
+    (await (await routes(root).request("/api/space/layout")).json()).zoomedFolder;
+
+  it("is the whole space until a folder is zoomed into, and again once zoomed out", async () => {
+    const root = space();
+    await mkdir(path.join(root, "projects", "translation"), { recursive: true });
+    expect(await answered(root)).toBeUndefined();
+    expect((await post(root, "/api/space/layout", { zoomedFolder: "projects/translation" })).status).toBe(204);
+    expect(await answered(root)).toBe("projects/translation");
+    expect((await post(root, "/api/space/layout", { zoomedFolder: "" })).status).toBe(204);
+    expect(await answered(root)).toBeUndefined();
+    expect(await readZoomedFolder(root)).toBe("");
+  });
+
+  it("keeps the folds and the groups across a zoom, and the zoom across their writes", async () => {
+    const root = space();
+    await mkdir(path.join(root, "a", "b"), { recursive: true });
+    await writeFolderState(root, { collapsedFolders: ["a/b"] });
+    await post(root, "/api/space/layout", { zoomedFolder: "a" });
+    await writeLayoutGroups(root, { groups: [readme], focusedGroup: 0 });
+    await writeFolderState(root, { collapsedFolders: [] });
+    expect(await readZoomedFolder(root)).toBe("a");
+    expect(await readLayoutGroups(root)).toEqual({ groups: [readme], focusedGroup: 0 });
+    expect(await readFolderState(root)).toEqual({ collapsedFolders: [], expandedFolders: [] });
+  });
+
+  it("refuses anything but a folder in the space", async () => {
+    const root = space();
+    await mkdir(path.join(root, "a"));
+    await writeFile(path.join(root, "a", "note.md"), "# Note\n");
+    for (const zoomedFolder of ["gone", "a/note.md", "lib:footage", "../outside", 3, null]) {
+      expect((await post(root, "/api/space/layout", { zoomedFolder })).status).toBe(400);
+    }
+    expect(await readZoomedFolder(root)).toBe("");
+  });
+
+  it("follows its folder through a move, a folder above it included, and zooms out with a delete", async () => {
+    const root = space();
+    for (const folder of ["projects/translation/tools", "projects/translations-old"]) {
+      await mkdir(path.join(root, folder), { recursive: true });
+    }
+    await post(root, "/api/space/layout", { zoomedFolder: "projects/translation/tools" });
+    const moved = await post(root, "/api/space/move", { from: "projects/translation", to: "projects/localization" });
+    expect(moved.status).toBe(200);
+    expect(await readZoomedFolder(root)).toBe("projects/localization/tools");
+    // A folder whose name only starts the same is another folder.
+    await post(root, "/api/space/move", { from: "projects/translations-old", to: "projects/localization-old" });
+    expect(await readZoomedFolder(root)).toBe("projects/localization/tools");
+    expect((await post(root, "/api/space/delete", { path: "projects/localization" })).status).toBe(200);
+    expect(await readZoomedFolder(root)).toBe("");
   });
 });

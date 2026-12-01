@@ -66,6 +66,8 @@ import {
   readFolderState,
   readLayoutGroups,
   readLocalSorts,
+  readZoomedFolder,
+  updateZoomedFolder,
   writeFolderState,
   writeLayoutGroups,
 } from "../layout.ts";
@@ -577,14 +579,35 @@ export function mountSpaceRoutes(
     );
   }
 
+  // Only the Space tree zooms, so a library's folder is refused.
+  async function isSpaceFolder(folder: string): Promise<boolean> {
+    try {
+      const resolved = resolveRootedPath(spaceRoot, folder, "read");
+      return isSpaceTarget(resolved) && (await stat(resolved.filePath)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   app.all("/api/space/layout", async (c) => {
     if (c.req.method === "GET") {
-      return c.json<LayoutResponse>({ ...(await readFolderState(spaceRoot)), ...(await readLayoutGroups(spaceRoot)) });
+      const zoomedFolder = await readZoomedFolder(spaceRoot);
+      return c.json<LayoutResponse>({
+        ...(await readFolderState(spaceRoot)),
+        ...(zoomedFolder ? { zoomedFolder } : {}),
+        ...(await readLayoutGroups(spaceRoot)),
+      });
     }
 
     if (c.req.method !== "POST") return c.body(null, 405);
 
     const body = (await c.req.json()) as Incoming<LayoutRequestBody>;
+
+    const zoomed = body.zoomedFolder;
+    if (zoomed !== undefined && (typeof zoomed !== "string" || (zoomed !== "" && !(await isSpaceFolder(zoomed))))) {
+      return c.text('zoomedFolder must be a folder in the space, or "" for the whole space', 400);
+    }
+    if (typeof zoomed === "string") await updateZoomedFolder(spaceRoot, () => zoomed);
 
     const folders: Partial<FolderState> = {};
     for (const key of ["collapsedFolders", "expandedFolders"] as const) {

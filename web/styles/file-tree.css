@@ -173,7 +173,8 @@
   outline: none;
 }
 
-.file-tree .node-label.drag-over {
+/* The zoom line's buttons and crumbs take a drop into their folder, too. */
+.file-tree :is(.node-label, .tree-zoom-out, .folder-crumb, .folder-crumb-current).drag-over {
   background: var(--color-accent-bg);
   outline: 1px dashed var(--color-accent);
   outline-offset: -1px;

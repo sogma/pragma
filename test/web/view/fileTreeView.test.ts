@@ -119,6 +119,43 @@ describe("createTreeView — basic structure", () => {
     expect(guides()).toEqual([0, 1, 2]);
   });
 
+  // Zoomed into a folder, the tree lists that folder's entries at its top:
+  // a row it keeps sits shallower, and its guides follow.
+  it("draws a kept row's guides again when the folder at its top changes", () => {
+    let top = "";
+    const tree = createTreeView(() => top);
+    const row = (path: string) => tree.element.querySelector(`.node-label[data-path="${path}"]`)?.parentElement;
+    const lines = (path: string) =>
+      [...(row(path)?.querySelectorAll<HTMLElement>(":scope > .tree-guides > span") ?? [])].map(
+        (line) => line.dataset.folder,
+      );
+    tree.render([NESTED], baseCtx());
+    const kept = row("a/b/c.md");
+    expect(lines("a/b/c.md")).toEqual(["a", "a/b"]);
+
+    top = "a";
+    tree.render(NESTED.children ?? [], baseCtx());
+    expect(row("a/b/c.md")).toBe(kept);
+    expect(row("a/b/c.md")?.style.getPropertyValue("--depth")).toBe("1");
+    expect(lines("a/b/c.md")).toEqual(["a/b"]);
+
+    top = "a/b";
+    tree.render(NESTED.children?.[0].children ?? [], baseCtx());
+    expect(row("a/b/c.md")?.querySelector(".tree-guides")).toBeNull();
+
+    top = "";
+    tree.render([NESTED], baseCtx());
+    expect(lines("a/b/c.md")).toEqual(["a", "a/b"]);
+  });
+
+  it("lists a create row at the top when it lands in the folder the tree is zoomed into", () => {
+    const tree = createTreeView(() => "a");
+    tree.render(NESTED.children ?? [], baseCtx({ pendingCreate: { parentPath: "a", type: "file" } }));
+    const first = tree.element.querySelector<HTMLElement>(":scope > li.tree-row");
+    expect(first?.querySelector("input")).not.toBeNull();
+    expect(first?.style.getPropertyValue("--depth")).toBe("0");
+  });
+
   it("names each guide for its folder, rooted, and darkens the open file's", () => {
     const tree = createTreeView("lib:footage", { active: activeAt("lib:footage/a/b/c.md") });
     tree.render([NESTED], baseCtx({ root: { library: "footage" } }));

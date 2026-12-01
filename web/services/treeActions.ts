@@ -172,6 +172,8 @@ export interface TreeActions {
 export type TreeTarget = {
   root?: PathRoot;
   node: SpaceTreeNode | null;
+  /** The folder a zoomed tree lists at its top, which its empty space stands for. */
+  top?: string;
   naming?: NamingSurface;
   selection?: SpaceTreeNode[];
 };
@@ -184,6 +186,12 @@ export function parentPathOf(node: SpaceTreeNode | null, root: PathRoot = "space
 }
 
 const rootOf = (arg?: TreeTarget): PathRoot => arg?.root ?? "space";
+
+/** The folder a create on `arg` lands in. */
+export function targetFolder(arg: TreeTarget): string {
+  return arg.node === null && arg.top !== undefined ? arg.top : parentPathOf(arg.node, rootOf(arg));
+}
+
 export const notFile = (_: CommandContext, arg?: TreeTarget) => arg?.node?.type !== "file";
 export const isDirectory = (_: CommandContext, arg: TreeTarget) => arg.node?.type === "directory";
 const isRow = (_: CommandContext, arg: TreeTarget) => arg.node !== null;
@@ -192,7 +200,7 @@ const isRow = (_: CommandContext, arg: TreeTarget) => arg.node !== null;
 export const inSpace = (arg?: TreeTarget) => !isLibraryRoot(rootOf(arg));
 // A copy made in a preset folder would count as a preset, never as the
 // space's content.
-export const amongPresets = (arg?: TreeTarget) => isPresetPath(parentPathOf(arg?.node ?? null, rootOf(arg)));
+export const amongPresets = (arg?: TreeTarget) => isPresetPath(arg ? targetFolder(arg) : parentPathOf(null));
 
 // New ▸ Table/Class/Flow's seed content. A table gets one starter "Name"
 // text column, written by the same serializer every real save uses. A
@@ -552,7 +560,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     return target?.node?.type === "file" && writable(target) ? target.node : undefined;
   };
   const creates = (type: "file" | "directory", kind?: CreateKind) => (context: CommandContext, arg?: TreeTarget) => {
-    const parentPath = parentPathOf(arg ? arg.node : focusedEntry(context), rootOf(arg));
+    const parentPath = arg ? targetFolder(arg) : parentPathOf(focusedEntry(context));
     if (arg?.naming) {
       const pending = { parentPath, type, kind };
       arg.naming.create(pending, (name) => void createNamed(pending, name, isListed));
@@ -581,7 +589,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     target: TreeTarget,
   ): Promise<void> {
     const initialName = await fetchTemplateStartingName(template.path, template.source).catch(() => "");
-    const pending: PendingCreate = { parentPath: parentPathOf(target.node, rootOf(target)), type, template };
+    const pending: PendingCreate = { parentPath: targetFolder(target), type, template };
     if (initialName) pending.initialName = initialName;
     if (target.naming) target.naming.create(pending, (name) => void createNamed(pending, name, isListed));
     else beginCreate(pending);
@@ -673,6 +681,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "gallery.openFolder", group: "view", when: isDirectory },
     { command: "gallery.openFolderInNewTab", group: "view" },
     { command: "gallery.openFolderToSide", group: "view" },
+    { command: "tree.zoomIn", group: "view" },
     { command: "tree.rename", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.add", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.remove", group: "folder-bookmark", when: isFolderRow },

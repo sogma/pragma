@@ -457,6 +457,8 @@ export interface LayoutGroup {
 export interface LayoutResponse {
   collapsedFolders: string[];
   expandedFolders: string[];
+  /** The space folder the Space tree is zoomed into, absent for the whole space. */
+  zoomedFolder?: string;
   groups: LayoutGroup[];
   focusedGroup: number;
 }
@@ -1646,11 +1648,12 @@ export interface SwitchSpaceRequestBody {
   path: string;
 }
 
-// Each folder list and the groups may be sent alone; the server writes
-// whichever are present.
+// Each folder list, the zoomed folder ("" for the whole space) and the
+// groups may be sent alone; the server writes whichever are present.
 export interface LayoutRequestBody {
   collapsedFolders?: string[];
   expandedFolders?: string[];
+  zoomedFolder?: string;
   groups?: LayoutGroup[];
   focusedGroup?: number;
 }

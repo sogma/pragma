@@ -24,6 +24,7 @@
 @import "./styles/frame.css" layer(components);
 @import "./styles/sidebar.css" layer(components);
 @import "./styles/file-tree.css" layer(components);
+@import "./styles/tree-zoom.css" layer(components);
 @import "./styles/quick-open.css" layer(components);
 @import "./styles/context-menu.css" layer(primitives);
 @import "./styles/context-menu-slider.css" layer(primitives);
@@ -119,6 +120,7 @@
 @import "./styles/wrapping-field.css" layer(primitives);
 @import "./styles/key-label.css" layer(primitives);
 @import "./styles/path-label.css" layer(primitives);
+@import "./styles/folder-crumbs.css" layer(primitives);
 @import "./styles/count-badge.css" layer(primitives);
 @import "./styles/pill.css" layer(primitives);
 @import "./styles/popover.css" layer(primitives);

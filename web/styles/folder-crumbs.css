@@ -1,0 +1,62 @@
+/* A trail of folders down to the one a view shows (web/lib/folderCrumbs.ts).
+   It takes the room its line leaves it, so its width never follows what it
+   shows: that is the width it folds to. */
+.folder-crumbs {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--control-font-size);
+}
+
+/* Block, not the flat button's flex: a flex box never draws an ellipsis. */
+.folder-crumb {
+  display: block;
+  flex: none;
+  max-width: 8em;
+  overflow: hidden;
+  padding: 1px 4px;
+  border-radius: var(--control-radius);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.folder-crumb-separator {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background-color: var(--text-muted);
+  mask: var(--icon-chevron-right) center / contain no-repeat;
+}
+
+/* The shown folder gives way last. The trail measures it at its whole width,
+   so it is cut short only once every folder above it has folded. */
+.folder-crumb-current {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 1px 4px;
+  border-radius: var(--control-radius);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.folder-crumbs.measuring .folder-crumb-current {
+  flex-shrink: 0;
+}
+
+.folder-crumb-current > [data-entry-icon] {
+  width: 14px;
+  height: 14px;
+}
+
+.folder-crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

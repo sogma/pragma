@@ -18,6 +18,7 @@ import {
   dirnameOf,
   formatRootedPath,
   isLibraryPath,
+  isWithin,
   type PathRoot,
   parseRootedPath,
 } from "../../../src/protocol/rootedPath.ts";
@@ -35,6 +36,7 @@ import type { TemplateEntry } from "../../../src/protocol/templates.ts";
 import { isLutFile, isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
   fetchFile,
+  fetchLayout,
   fetchLibraryTree,
   fetchPragmaTemplates,
   fetchSpaceInfo,
@@ -44,6 +46,7 @@ import {
   postEmptyTrash,
   postFindContext,
   postMoveFromTrash,
+  postZoomedFolder,
   type SpaceTreeNode,
   type TrashEntry,
 } from "../../core/apiClient.ts";
@@ -64,14 +67,15 @@ import {
 import { changePresets, onPresetsChanged, presetFoldersOf, presets } from "../../core/presets.ts";
 import * as spaceTree from "../../core/spaceTree.ts";
 import { onWritten } from "../../core/written.ts";
-import { countText, must, renderTreeIcon } from "../../lib/dom.ts";
+import { countText, el, iconButton, must, renderTreeIcon } from "../../lib/dom.ts";
 import { createDragHold } from "../../lib/dragHold.ts";
 import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
+import { createFolderCrumbs, type FolderCrumb, takeDrops } from "../../lib/folderCrumbs.ts";
 import { oneAtATime } from "../../lib/oneAtATime.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
-import { SPACE_ICON } from "../../lib/spaceIcon.ts";
+import { createSpaceIcon, SPACE_ICON } from "../../lib/spaceIcon.ts";
 import { toggleSettingRow } from "../../lib/toggleRow.ts";
 import { LOOKS } from "../../lib/videoLut.ts";
 import type { CollapsedFolders } from "../../services/collapsedFolders.ts";
@@ -103,10 +107,10 @@ import {
   inSpace,
   isDirectory,
   notFile,
-  parentPathOf,
   type TreeActions,
   type TreeActionsDeps,
   type TreeTarget,
+  targetFolder,
 } from "../../services/treeActions.ts";
 import type { ContextMenu } from "../contextMenu.ts";
 import type { TreeRenderContext, TreeView } from "../fileTreeView.ts";
@@ -186,9 +190,11 @@ export interface SpaceView
   renderContext(): TreeRenderContext;
   hasRow(path: string): boolean;
   /** Expands every ancestor and redraws, so `path`'s row exists to be
-   * highlighted; false if the tree has no such path. */
+   * highlighted; false if the tree has no such path. A path outside the
+   * zoomed folder draws nothing, and the zoom stays. */
   reveal(path: string): boolean;
-  /** Brings this view up with the folder at `path` open, its row in view. */
+  /** Brings this view up with the folder at `path` open, its row in view,
+   * zooming out as far as that takes. */
   revealFolder(path: string): void;
   /** A write just landed: redraws the tree if it moved the document within a
    * folder ordered by property, or changed an AGENTS.md's icon. */
@@ -259,7 +265,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   const trashDrag = createDragHold<TrashEntry>();
   let trashEntries: TrashEntry[] = [];
 
-  const tree = deps.createTree("");
+  // The folder the tree is zoomed into, whose entries it lists at its top;
+  // "" for the whole space.
+  let zoomed = "";
+  const tree = deps.createTree(() => zoomed);
   elements.nodes.appendChild(tree.element);
   const actions = createTreeActions({
     ...deps,
@@ -271,8 +280,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     hasRow,
     render,
     refresh,
+    // A create's folder, or a renamed entry, outside the zoom: the field is
+    // typed into a row there.
     bringIntoView: (path) => {
       deps.show();
+      if (path !== zoomed && !listsPath(path)) zoomTo(holding(path));
       collapsed.reveal(path);
     },
     expand: (path) => collapsed.expand(path),
@@ -376,6 +388,82 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   });
   onPresetsChanged(() => renderPresets());
 
+  // ---- zoom --------------------------------------------------------------
+
+  // Kept per space on this install. A move or delete made through the server
+  // carries the saved folder along (src/server/routes/entries.ts).
+  const zoomLoaded = fetchLayout().then(
+    ({ zoomedFolder }) => {
+      zoomed = zoomedFolder ?? "";
+    },
+    () => undefined,
+  );
+  // The folders above the zoomed one, each a way back out, between two that
+  // zoom out of all of them. Each takes a drop into its folder, as a row does.
+  const zoomLine = el("div", "tree-zoom");
+  zoomLine.hidden = true;
+  const zoomOut = iconButton("tree-zoom-out", "Zoom out");
+  zoomOut.append(createSpaceIcon());
+  const zoomClose = iconButton("tree-zoom-close", "Zoom out");
+  for (const button of [zoomOut, zoomClose]) button.addEventListener("click", () => zoomTo(""));
+  takeDrops(zoomOut, actions.acceptDrag, (event) => actions.dropInto(event, ""));
+  const crumbs = createFolderCrumbs({
+    go: zoomTo,
+    goLabel: (name) => `Zoom out to ${name}`,
+    dragOver: actions.acceptDrag,
+    drop: actions.dropInto,
+  });
+  zoomLine.append(zoomOut, crumbs.element, zoomClose);
+  elements.nodes.before(zoomLine);
+
+  // The zoomed folder itself has no row, only its crumb.
+  const listsPath = (path: string) => isWithin(zoomed, path) && path !== zoomed;
+  const topNodes = () => (zoomed ? (spaceTree.findDirectoryChildren(zoomed) ?? []) : spaceTree.getTree());
+
+  // The nearest folder at or above the zoomed one whose list holds `path`.
+  function holding(path: string): string {
+    let folder = zoomed;
+    while (folder !== "" && !(isWithin(folder, path) && path !== folder)) folder = dirnameOf(folder);
+    return folder;
+  }
+
+  function zoomTo(folder: string): void {
+    if (folder === zoomed) return;
+    const left = zoomed;
+    zoomed = folder;
+    void postZoomedFolder(folder).catch(() => undefined);
+    elements.nodes.scrollTop = 0;
+    render();
+    // Out of a folder, its row comes into view, so the place isn't lost.
+    if (!left || !listsPath(left)) return;
+    if (collapsed.reveal(left)) render();
+    tree.reveal(left);
+  }
+
+  // A zoomed folder gone from the listing was moved or deleted. A move made
+  // through the server took the saved folder along, so that is read back;
+  // anything else zooms out.
+  async function settleZoom(): Promise<void> {
+    if (zoomed === "" || spaceTree.findDirectoryNode(zoomed)) return;
+    const saved = await fetchLayout().then(
+      ({ zoomedFolder }) => zoomedFolder ?? "",
+      () => "",
+    );
+    zoomed = saved !== "" && spaceTree.findDirectoryNode(saved) ? saved : "";
+    if (zoomed !== saved) void postZoomedFolder(zoomed).catch(() => undefined);
+  }
+
+  function renderZoom(): void {
+    zoomLine.hidden = zoomed === "";
+    if (zoomed === "") return;
+    const folders: FolderCrumb[] = [];
+    for (let folder = zoomed; folder !== ""; folder = dirnameOf(folder)) {
+      folders.unshift({ path: folder, name: basenameOf(folder) });
+    }
+    const node = spaceTree.findDirectoryNode(zoomed);
+    crumbs.show(folders, node ? entryIcon(node) : { glyph: "folder" });
+  }
+
   function hasRow(path: string): boolean {
     return tree.hasRow(path);
   }
@@ -424,7 +512,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   }
 
   function render(): void {
-    tree.render(spaceTree.getTree(), { ...renderContext(), pinsFolders: true });
+    tree.render(topNodes(), { ...renderContext(), pinsFolders: true });
+    renderZoom();
     renderPresets();
     renderTrash();
     deps.onRendered();
@@ -717,7 +806,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   }
 
   async function refresh(): Promise<void> {
-    await Promise.all([spaceTree.refresh(), loadTrash()]);
+    await Promise.all([spaceTree.refresh(), loadTrash(), zoomLoaded]);
+    await settleZoom();
     // Read closed too: the headers count the tags and the files with history.
     deps.tagsSection.refresh();
     history.refresh();
@@ -760,7 +850,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     const path = unrevealed;
     if (path === undefined || !listed || elements.nodes.clientHeight === 0) return;
     unrevealed = undefined;
-    if (spaceTree.findEntry(path) === undefined) return;
+    // Outside the zoomed folder the file has no row, and the zoom stays.
+    if (spaceTree.findEntry(path) === undefined || !listsPath(path)) return;
     if (collapsed.reveal(path)) render();
     tree.reveal(path);
   }
@@ -772,6 +863,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   function revealEntry(path: string): void {
     unrevealed = undefined;
     deps.show();
+    if (!listsPath(path)) zoomTo(holding(path));
     if (spaceTree.findEntry(path)?.type === "directory") collapsed.expand(path);
     collapsed.reveal(path);
     render();
@@ -798,7 +890,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         walk(node.children ?? []);
       }
     };
-    walk(spaceTree.getTree());
+    walk(topNodes());
     collapsed.foldAll(folders);
     render();
   }
@@ -892,10 +984,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     return true;
   }
   elements.nodes.addEventListener("dragover", (event) => actions.acceptDrag(event));
-  elements.nodes.addEventListener("drop", (event) => actions.dropInto(event, ""));
+  elements.nodes.addEventListener("drop", (event) => actions.dropInto(event, zoomed));
   elements.nodes.addEventListener("contextmenu", (event) => openMenu(event, null));
-  elements.newFile.addEventListener("click", () => actions.startCreate("", "file", "note"));
-  elements.newFolder.addEventListener("click", () => actions.startCreate("", "directory"));
+  elements.newFile.addEventListener("click", () => actions.startCreate(zoomed, "file", "note"));
+  elements.newFolder.addEventListener("click", () => actions.startCreate(zoomed, "directory"));
   elements.refresh.addEventListener("click", () => void refresh());
   must<HTMLButtonElement>("#tree-collapse-all", elements.panel).addEventListener("click", collapseAll);
   deps.moveToTrash.subscribe(() => renderTrash());
@@ -1023,13 +1115,23 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     label: "New Site…",
     when: (context, arg: TreeTarget) =>
       notFile(context, arg) && inSpace(arg) && deps.hasPublishers() && !amongPresets(arg),
-    run: (_, arg: TreeTarget) => deps.newSite(parentPathOf(arg.node)),
+    run: (_, arg: TreeTarget) => deps.newSite(targetFolder(arg)),
   });
   commands.register({
     id: "tree.findContext",
     label: "Find in context…",
     when: (context, arg: TreeTarget) => isDirectory(context, arg) && inSpace(arg),
     run: onRow((node) => openFindContext(node.path)),
+  });
+  // Any tree's or gallery's folder zooms this one, which comes up to show it.
+  commands.register({
+    id: "tree.zoomIn",
+    label: "Zoom In",
+    when: (context, arg: TreeTarget) => isDirectory(context, arg) && inSpace(arg) && arg.node?.path !== zoomed,
+    run: onRow((node) => {
+      deps.show();
+      zoomTo(node.path);
+    }),
   });
   // A folder's AGENTS.md offers its folder's Context… too. The space root's
   // never does: the space is always a context, so there is nothing to switch.
@@ -1106,7 +1208,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     deps.beforeMenu();
     deps.contextMenu.open({
       menu: selection ? "tree-selection" : "tree",
-      arg: { node, selection } satisfies TreeTarget,
+      arg: { node, selection, ...(zoomed ? { top: zoomed } : {}) } satisfies TreeTarget,
       at: { x: event.clientX, y: event.clientY },
       ariaLabel: "Tree actions",
     });
@@ -1471,6 +1573,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     renderContext,
     hasRow,
     reveal(path) {
+      // Outside the zoomed folder the entry is there, only not shown.
+      if (!listsPath(path)) return spaceTree.findEntry(path) !== undefined;
       collapsed.reveal(path);
       render();
       return hasRow(path);

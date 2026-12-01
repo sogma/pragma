@@ -1,8 +1,8 @@
-// Each space's remembered layout on this install: open tabs, folded and
-// sorted folders, each Table's layout, which Flows show App mode, and each
-// context's frame folder, guides and look. Host state, kept by the space's
-// id and never inside the space (docs/architecture.md, Space identity and
-// state ownership).
+// Each space's remembered layout on this install: open tabs, folded, sorted
+// and zoomed-into folders, each Table's layout, which Flows show App mode,
+// and each context's frame folder, guides and look. Host state, kept by the
+// space's id and never inside the space (docs/architecture.md, Space
+// identity and state ownership).
 import {
   HostStateParseError,
   readHostStateFile,
@@ -41,6 +41,10 @@ export interface ContextViewRecord {
 export interface LayoutStore {
   folders(spaceId: string): Promise<SavedFolders>;
   setFolders(spaceId: string, folders: SavedFolders): Promise<void>;
+  // The space folder the Space tree is zoomed into, absent for none. A
+  // change returning "" zooms out.
+  zoomedFolder(spaceId: string): Promise<string | undefined>;
+  updateZoomedFolder(spaceId: string, change: (current: string | undefined) => string | undefined): Promise<void>;
   groups(spaceId: string): Promise<SavedGroups>;
   setGroups(spaceId: string, groups: Required<SavedGroups>): Promise<void>;
   // Keyed by the folder's rooted path.
@@ -72,6 +76,7 @@ export function layoutStore(): LayoutStore {
 }
 
 interface LayoutFile extends SavedFolders, SavedGroups {
+  zoomedFolder?: unknown;
   localSorts?: Record<string, unknown>;
   tableLayouts?: Record<string, unknown>;
   flowAppModes?: Record<string, unknown>;
@@ -81,6 +86,9 @@ interface LayoutFile extends SavedFolders, SavedGroups {
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+const zoomedFolderOf = (file: LayoutFile): string | undefined =>
+  typeof file.zoomedFolder === "string" && file.zoomedFolder !== "" ? file.zoomedFolder : undefined;
 
 // An entry that doesn't parse is dropped, as if never set.
 function sortsOf(file: LayoutFile): Record<string, LocalSort> {
@@ -142,6 +150,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
       const {
         collapsedFolders,
         expandedFolders,
+        zoomedFolder,
         groups,
         focusedGroup,
         localSorts,
@@ -153,6 +162,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
       return {
         collapsedFolders,
         expandedFolders,
+        zoomedFolder,
         groups,
         focusedGroup,
         localSorts,
@@ -180,6 +190,14 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
       };
     },
     setFolders: (spaceId, folders) => change(spaceId, (file) => ({ ...file, ...folders })),
+    zoomedFolder: async (spaceId) => zoomedFolderOf(read(spaceId)),
+    updateZoomedFolder: (spaceId, edit) =>
+      change(spaceId, (file) => {
+        const next = edit(zoomedFolderOf(file));
+        if (next === undefined) return undefined;
+        const { zoomedFolder: _previous, ...rest } = file;
+        return next ? { ...rest, zoomedFolder: next } : rest;
+      }),
     async groups(spaceId) {
       const { groups, focusedGroup } = read(spaceId);
       return {

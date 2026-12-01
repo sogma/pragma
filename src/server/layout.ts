@@ -46,6 +46,22 @@ export async function writeFolderState(spaceRoot: string, state: Partial<FolderS
   await layoutStore().setFolders(registered(spaceRoot), state);
 }
 
+/** The space folder the Space tree is zoomed into on this install, "" for
+ * the whole space. */
+export async function readZoomedFolder(spaceRoot: string): Promise<string> {
+  const id = spaceIdOf(spaceRoot);
+  return (id === undefined ? undefined : await layoutStore().zoomedFolder(id)) ?? "";
+}
+
+/** Rewrites the zoomed folder through `change`, which returns the new one,
+ * "" for the whole space, or undefined to write nothing. */
+export async function updateZoomedFolder(
+  spaceRoot: string,
+  change: (folder: string) => string | undefined,
+): Promise<void> {
+  await layoutStore().updateZoomedFolder(registered(spaceRoot), (folder) => change(folder ?? ""));
+}
+
 export type GroupState = Pick<LayoutResponse, "groups" | "focusedGroup">;
 
 /** Groups never saved open the space's root README.md, the page that says

@@ -361,7 +361,8 @@
   height: 26px;
 }
 
-#tree-toolbar-actions button:hover {
+#tree-toolbar-actions button:hover,
+.tree-zoom .icon-button:hover {
   background: var(--color-accent-bg);
   color: var(--color-accent);
 }

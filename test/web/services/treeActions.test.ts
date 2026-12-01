@@ -214,6 +214,17 @@ describe("creating", () => {
     expect(hidden.deps.openBeside).not.toHaveBeenCalled();
   });
 
+  it("creates from a zoomed tree's empty space in the folder it lists at its top", () => {
+    const { commands, actions, tree } = harness();
+    commands.run("tree.newNote", emptyContext, { node: null, top: "notes" } satisfies TreeTarget);
+    expect(actions.editing().pendingCreate).toEqual({ parentPath: "notes", type: "file", kind: "note" });
+    commands.run("tree.newFolder", emptyContext, { node: other, top: "notes" } satisfies TreeTarget);
+    expect(actions.editing().pendingCreate).toEqual({ parentPath: "other", type: "directory" });
+    commands.run("tree.newFolder", emptyContext, { node: null } satisfies TreeTarget);
+    expect(actions.editing().pendingCreate).toEqual({ parentPath: "", type: "directory" });
+    expect(tree.bringIntoView).not.toHaveBeenCalled();
+  });
+
   it("creates in the focused file's folder when no row is named, bringing that folder into view", () => {
     const { commands, actions, tree } = harness();
     commands.run("tree.newNote", tabOn("notes/a.md"));

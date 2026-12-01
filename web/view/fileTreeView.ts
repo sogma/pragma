@@ -321,8 +321,8 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   // handlers and for taking a row off the page.
   const rows = new Map<string, Row>();
   const rowOf = new WeakMap<Element, Row>();
-  // Each item's indent guides, drawn once: an item is keyed by its path, so
-  // its depth never changes.
+  // Each item's indent guides, drawn again only when its depth changes, as
+  // every row's does when the tree's top folder does.
   const guidesOf = new WeakMap<HTMLLIElement, HTMLSpanElement>();
   const loadingItems = new Map<string, HTMLLIElement>();
   // What is on the page, by slot index.
@@ -575,8 +575,13 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   // Marked on every paint: the input and loading rows keep their items off
   // the page, where moving the highlight never finds them.
   function drawGuides(item: HTMLLIElement, slot: Slot): void {
-    if (slot.depth === 0) return;
     let guides = guidesOf.get(item);
+    if (guides && guides.childElementCount !== slot.depth) {
+      guides.remove();
+      guidesOf.delete(item);
+      guides = undefined;
+    }
+    if (slot.depth === 0) return;
     if (!guides) {
       guides = document.createElement("span");
       guides.className = "tree-guides";

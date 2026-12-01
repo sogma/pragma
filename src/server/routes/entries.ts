@@ -33,9 +33,9 @@ import { parseSortChoice, toSortValue } from "../../protocol/folderSort.ts";
 import { isPrivate, parseFrontmatter, withoutPublishState } from "../../protocol/frontmatter.ts";
 import { presetsAfterDelete, presetsAfterMove } from "../../protocol/presets.ts";
 import { deleteSogmaDocument } from "../../protocol/publisher.ts";
-import { sameRoot } from "../../protocol/rootedPath.ts";
+import { isLibraryPath, sameRoot } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile, rawFileTypeForPath } from "../../protocol/types.ts";
-import { forgottenContexts, movedContexts } from "../contextMemory.ts";
+import { followMove, forgottenContexts, isAtOrUnder, movedContexts } from "../contextMemory.ts";
 import { documentIndex } from "../documentIndex.ts";
 import { readFolderProperties, writeFolderProperties } from "../folderProperties.ts";
 import { forgottenFrameFolders, movedFrameFolders } from "../frameFolders.ts";
@@ -46,6 +46,7 @@ import {
   updateFrameFolders,
   updateLocalSorts,
   updateTableLayouts,
+  updateZoomedFolder,
 } from "../layout.ts";
 import {
   duplicatedLocalSorts,
@@ -153,6 +154,16 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   const keepContextViews = async (change: Parameters<typeof updateContextViews>[1]): Promise<void> => {
     try {
       await updateContextViews(spaceRoot, change);
+    } catch {
+      // best-effort only — the entry already changed
+    }
+  };
+
+  // And the folder the Space tree is zoomed into, which zooms out once it
+  // leaves the space.
+  const keepZoomedFolder = async (change: Parameters<typeof updateZoomedFolder>[1]): Promise<void> => {
+    try {
+      await updateZoomedFolder(spaceRoot, change);
     } catch {
       // best-effort only — the entry already changed
     }
@@ -361,6 +372,11 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     await keepContextViews((views) =>
       movedContexts(views, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
+    await keepZoomedFolder((folder) => {
+      const [moved, landed] = [formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)];
+      if (!folder || !isAtOrUnder(folder, moved)) return undefined;
+      return isLibraryPath(landed) ? "" : followMove(folder, moved, landed);
+    });
     // A bookmark follows its entry, in any root, as a sort does.
     await keepSpaceBookmarks(spaceRoot, (file) =>
       bookmarksAfterMove(file, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
@@ -489,6 +505,9 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     await keepFlowAppModes((modes) => forgottenByPath(modes, formatWithinRoot(target, targetPath)));
     await keepFrameFolders((folders) => forgottenFrameFolders(folders, formatWithinRoot(target, targetPath)));
     await keepContextViews((views) => forgottenContexts(views, formatWithinRoot(target, targetPath)));
+    await keepZoomedFolder((folder) =>
+      folder && isAtOrUnder(folder, formatWithinRoot(target, targetPath)) ? "" : undefined,
+    );
     await keepSpaceBookmarks(spaceRoot, (file) => bookmarksAfterDelete(file, formatWithinRoot(target, targetPath)));
     await keepSpacePresets(spaceRoot, (file) => presetsAfterDelete(file, formatWithinRoot(target, targetPath)));
 
