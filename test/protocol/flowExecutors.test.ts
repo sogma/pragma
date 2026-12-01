@@ -2852,6 +2852,31 @@ describe("Template Variables", () => {
   });
 });
 
+describe("Math Expression", () => {
+  const numberOf = (value: number) => ({ type: "number" as const, value });
+  const run = (expression: string, inputs: Record<string, PortValue>) =>
+    NODE_EXECUTORS.mathExpression(nodeOf("mathExpression", { expression }), inputs, context());
+
+  it("works out its expression from the numbers wired into a, b and c", async () => {
+    expect(await run("round(a / b * 100) + c", { a: numberOf(16), b: numberOf(9), c: numberOf(1) })).toEqual({
+      number: numberOf(179),
+    });
+  });
+
+  it("needs a wire only into the variables its expression names", async () => {
+    expect(await run("a - 1", { a: numberOf(3) })).toEqual({ number: numberOf(2) });
+    await expect(run("a + b", { a: numberOf(3) })).rejects.toThrow(
+      "The expression uses b, and nothing is wired into it",
+    );
+  });
+
+  it("fails with a blank expression", async () => {
+    await expect(NODE_EXECUTORS.mathExpression(nodeOf("mathExpression", {}), {}, context())).rejects.toThrow(
+      "Write an expression",
+    );
+  });
+});
+
 describe("Number to Text", () => {
   const run = (value: number, digits?: string) =>
     NODE_EXECUTORS.numberToText(

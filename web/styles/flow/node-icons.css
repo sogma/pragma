@@ -103,6 +103,11 @@
   --node-glyph: var(--icon-hash);
 }
 
+/* A variable in parentheses: arithmetic on a, b and c. */
+[data-node-type="mathExpression"] {
+  --node-glyph: var(--icon-parentheses-x);
+}
+
 /* Letters, against Int's hash: a number written as text. */
 [data-node-type="numberToText"] {
   --node-glyph: var(--icon-case-sensitive);

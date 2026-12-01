@@ -142,6 +142,16 @@ Writes `rows`, a list of records keyed by column id such as [`generateObjects`](
 
 Gives `value`, a whole number written as text, `0` when blank; any other text, or a number beyond ±9007199254740991, fails the node. A run gives `value` as it finds it, and once a run an editor started has run the node, that editor moves `value` on by `control` and saves it: `increment` adds 1, `decrement` subtracts 1, `randomize` picks a whole number from 1 to 2147483646, and `fixed`, a blank `control` or any other leaves it. A run started anywhere else, by a toolkit button or a caller outside the host, moves nothing (see [Execution](protocol.md#execution)).
 
+### `mathExpression`
+
+**Math Expression**: a number, worked out from a, b and c.
+
+- **Inputs:** `a: number` (optional), `b: number` (optional), `c: number` (optional)
+- **Outputs:** `number: number`
+- **Config:** `expression`
+
+Works out `expression` in double precision, with each of `a`, `b` and `c` it names standing for the number wired into it; a blank expression, or one naming a variable with nothing wired, fails the node. An expression holds numbers written in decimal (`2`, `0.5`, `.5`), the lowercase names `a`, `b` and `c`, parentheses, function calls and these operators, the tightest first: `^` for a power, a sign (`-` or `+`) in front of a value, then `*`, `/` and `%`, then `+` and `-`. A power groups from the right and its exponent may carry a sign, so `2^3^2` is `2^9`, `2^-1` is `0.5` and `-2^2` is `-4`; the other operators group from the left. `x % y` is the remainder of `x / y` with the sign of `y`: `-7 % 3` is `2`. The functions, lowercase, are `abs`, `sqrt`, `floor`, `ceil` and `round` of one number, and `min` and `max` of two or more, separated by commas; `round` takes a half away from zero, so `round(-2.5)` is `-3`. White space may go between any two of these, and anything else fails the node, as does a step whose result isn't a finite number, a division by zero included.
+
 ## Text
 
 ### `prompt`

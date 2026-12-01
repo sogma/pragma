@@ -4,6 +4,7 @@ import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
 import { columnIdOf } from "./columnId.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
+import { MATH_VARIABLES } from "./mathExpression.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
 import type {
@@ -1161,6 +1162,28 @@ const int: FlowNodeTypeDefinition = {
   afterRun: { key: "value", next: intAfterRun },
 };
 
+// The expression is a config field, not a text widget: a widget's text could
+// come by wire and would have its date placeholders filled.
+const mathExpression: FlowNodeTypeDefinition = {
+  type: "mathExpression",
+  label: "Math Expression",
+  description: "A number, worked out from a, b and c.",
+  category: "Data",
+  keywords: ["math", "arithmetic", "calculate", "formula", "add", "multiply", "divide", "round", "number"],
+  version: "1.0",
+  inputs: MATH_VARIABLES.map((name) => ({ ...numberPort(name), required: false })),
+  outputs: [numberPort("number")],
+  configFields: [
+    {
+      key: "expression",
+      label: "Expression",
+      type: "text",
+      description: "Arithmetic on the numbers wired into a, b and c, such as round(a * 100 / b).",
+    },
+  ],
+  configKeys: ["expression"],
+};
+
 /** The count of digits Number to Text pads a whole number to: a whole number
  * from 1 to 20, written as text. Blank or anything else pads nothing. */
 export function numberToTextDigits(config: Record<string, unknown>): number {
@@ -1696,6 +1719,7 @@ const REGISTERED = {
   text: textNode,
   choice,
   int,
+  mathExpression,
   numberToText,
   comment,
   writeNote,

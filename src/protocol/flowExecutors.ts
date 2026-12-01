@@ -60,6 +60,7 @@ import {
 } from "./flowNodes.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
+import { evaluateMathExpression } from "./mathExpression.ts";
 import { embedPromptImages } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
@@ -1318,6 +1319,17 @@ const int: NodeExecutor = async (node) => {
   return { int: { type: "number", value } };
 };
 
+// Only the variables the expression names need a wire, so one using a and
+// b leaves c free.
+const mathExpression: NodeExecutor = async (node, inputs) => {
+  const value = evaluateMathExpression(configString(node, "expression"), (name) => {
+    const input = inputs[name];
+    if (input?.type !== "number") throw new Error(`The expression uses ${name}, and nothing is wired into it`);
+    return input.value;
+  });
+  return { number: { type: "number", value } };
+};
+
 // The sign stays in front of the zeros, so -7 at three digits is -007. Only a
 // whole number pads: a fraction's digits have no count to pad to.
 const numberToText: NodeExecutor = async (node, inputs) => {
@@ -1812,6 +1824,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   text: textSource,
   choice,
   int,
+  mathExpression,
   numberToText,
   comment,
   writeNote,

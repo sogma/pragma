@@ -1094,6 +1094,7 @@ The source map below is the only part of this document that names implementation
 | Context of a path, and the look further | `src/server/pathContext.ts`, `src/server/contextLook.ts` |
 | Descriptions, and the Fountain lines they read | `src/protocol/fountainSynopsis.ts`, `src/protocol/fountainLines.ts` |
 | Date placeholders, and the clock reading they take | `src/protocol/datePlaceholders.ts` |
+| Math Expression nodes: the expression grammar | `src/protocol/mathExpression.ts` |
 | HTTP routes for all of the above | `src/server/routes/file.ts` (`/api/file`, `/api/prompt/save`), `src/server/routes/sandbox.ts` (`/api/sandbox/*`), `src/server/routes/tags.ts` (`/api/space/tags`) |
 | HTTP request and response shapes, shared by the routes and the web client | `src/protocol/api.ts` |
 | Worked examples of each kind | `templates/space/` |
