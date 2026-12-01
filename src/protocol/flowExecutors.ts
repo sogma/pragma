@@ -53,6 +53,7 @@ import {
   modelSettingValues,
   numberToTextDigits,
   promptImagePaths,
+  seedForTake,
   TEMPLATE_VARIABLES_MAX,
   VIDEO_REFERENCE_SLOTS,
   VIDEO_REFERENCES_MAX,
@@ -533,6 +534,11 @@ function checkMentions(text: string, kind: MentionKind, references: readonly { p
   }
 }
 
+// A Generate node's `details`: its fields as its port lists them, each a
+// text, a number, a boolean or null, so Add Row takes the record whole.
+type Details = Record<string, string | number | boolean | null>;
+const detailsOf = (record: Details): PortValue => ({ type: "object", value: record });
+
 const generateImage: NodeExecutor = async (node, inputs, context) => {
   const folder = configString(node, "outputFolderPath");
   if (!folder) throw new Error("Drag the folder for results onto this node");
@@ -581,10 +587,21 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
       ...result.warnings,
     ];
     if (lines.length) context.report?.(node.id, lines);
+    const path = outputPath(context, result.path);
     return {
       image: { type: "image", mediaType: result.image.mediaType, data: result.image.data },
-      path: outputPath(context, result.path),
+      path,
       file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
+      details: detailsOf({
+        model: result.model,
+        take: result.take,
+        seed: seedForTake(request.seed, result.take) ?? null,
+        aspect_ratio: aspectRatio || null,
+        reused: result.reused,
+        cost: result.cost?.amount ?? null,
+        cost_unit: result.cost?.unit ?? null,
+        path: path.type === "text" ? path.value : null,
+      }),
     };
   } finally {
     context.endLlmActivity(model ?? "");
@@ -688,9 +705,21 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
       ...result.warnings,
     ];
     if (lines.length) context.report?.(node.id, lines);
+    const path = outputPath(context, result.path);
     return {
-      path: outputPath(context, result.path),
+      path,
       file_name: { type: "text", value: stripExtension(fileNameOf(result.path)) },
+      details: detailsOf({
+        model: result.model,
+        take: result.take,
+        aspect_ratio: aspectRatio || null,
+        resolution: resolution || null,
+        duration: duration ? Number(duration) : null,
+        reused: result.reused,
+        cost: result.quote?.amount ?? null,
+        cost_unit: result.quote?.unit ?? null,
+        path: path.type === "text" ? path.value : null,
+      }),
     };
   } finally {
     context.endLlmActivity(model ?? "");
@@ -1154,7 +1183,11 @@ const generateText: NodeExecutor = async (node, inputs, context) => {
   const result = await reported(node, context, request.model, () =>
     context.sandbox.generate("flow", context.flowPath, request, context.signal),
   );
-  return { prompt: handedOn(result.reply, inputs, result.pictures ?? []), text: { type: "text", value: result.reply } };
+  return {
+    prompt: handedOn(result.reply, inputs, result.pictures ?? []),
+    text: { type: "text", value: result.reply },
+    details: detailsOf({ model: result.model, effort: result.effort ?? null }),
+  };
 };
 
 // A count the config can't read as a whole number falls back to the
@@ -1173,7 +1206,10 @@ const generateOptions: NodeExecutor = async (node, inputs, context) => {
   const result = await reported(node, context, request.model, () =>
     context.sandbox.generateOptions("flow", context.flowPath, body, context.signal),
   );
-  return { options: { type: "object", value: result.options } };
+  return {
+    options: { type: "object", value: result.options },
+    details: detailsOf({ model: result.model, effort: result.effort ?? null }),
+  };
 };
 
 // Unlike Options' count, one that isn't a whole number asks for none: how
@@ -1193,7 +1229,10 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   const result = await reported(node, context, request.model, () =>
     context.sandbox.generateObjects("flow", context.flowPath, body, context.signal),
   );
-  return { objects: { type: "object", value: result.objects } };
+  return {
+    objects: { type: "object", value: result.objects },
+    details: detailsOf({ model: result.model, effort: result.effort ?? null }),
+  };
 };
 
 // Where a prompt is put together (docs/flow-nodes.md, prompt). Its own text

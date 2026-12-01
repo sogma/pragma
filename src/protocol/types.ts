@@ -989,6 +989,9 @@ export interface FlowPort {
   required?: boolean;
   // One line on what the pin carries, shown over it. Absent means none.
   description?: string;
+  // The keys an object output's record always holds, in order, which Get
+  // Field offers before a run. Absent for a record no node knows ahead.
+  fields?: readonly string[];
 }
 
 /** A tile's span on App mode's grid, in whole cells. A hint: the host owns

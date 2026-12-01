@@ -13,6 +13,7 @@ import {
   nodesLeftOut,
   resultPort,
   runCapabilities,
+  seedForTake,
   stepInt,
   TEMPLATE_VARIABLES_MAX,
   wiredPathAccess,
@@ -455,6 +456,16 @@ describe("computeFlowCapabilities", () => {
       "story.flow.html",
     );
     expect(caps).toEqual([]);
+  });
+});
+
+describe("the seed a Generate Image take sends", () => {
+  it("is the typed seed plus the take less one, and none for a blank or unreadable seed", () => {
+    expect(seedForTake("7", 1)).toBe(7);
+    expect(seedForTake("7", 3)).toBe(9);
+    expect(seedForTake("", 2)).toBeUndefined();
+    expect(seedForTake("seven", 2)).toBeUndefined();
+    expect(seedForTake(undefined, 1)).toBeUndefined();
   });
 });
 

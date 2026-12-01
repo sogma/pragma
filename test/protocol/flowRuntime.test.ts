@@ -10,6 +10,7 @@ import type { FlowGraph } from "../../src/protocol/types.ts";
 const reply = (value: string) => ({
   prompt: { type: "prompt", text: value, images: [] },
   text: { type: "text", value },
+  details: { type: "object", value: { model: "m", effort: null } },
 });
 
 function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionContext {

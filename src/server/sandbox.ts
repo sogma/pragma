@@ -43,6 +43,7 @@ import {
   computeFlowCapabilities,
   modelSettingValues,
   rowColumnUses,
+  seedForTake,
   type WiredAccess,
   type WiredPin,
   wiredCapability,
@@ -1119,13 +1120,6 @@ async function readVideoReferences(
 export type StartedImage =
   | { found: GenerateImageResponse }
   | { job: JobRecord; resumed: boolean; folder: string; model: string; take: number };
-
-// The seed take N sends: the node's seed plus N - 1, so each take differs on
-// a model that follows a seed. A blank seed sends none and the provider picks
-// one, since most providers warn about a seed they don't take.
-function seedForTake(seed: string | undefined, take: number): number | undefined {
-  return seed && /^\d+$/.test(seed) ? Number(seed) + take - 1 : undefined;
-}
 
 /** Generates an image into the folder the document declares and has been
  * granted, or hands back the one already there for the same inputs and take.

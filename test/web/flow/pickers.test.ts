@@ -992,6 +992,28 @@ describe("pickers", () => {
     ]);
   });
 
+  // A Generate node's details hold the same keys every run, so they list
+  // before any run, with nothing to read.
+  it("the Get Field picker lists the keys a wired record's node declares", async () => {
+    const generate = node("generateImage", { outputFolderPath: "renders" });
+    const { deps, pickers } = setup({ sourceOf: vi.fn(() => ({ node: generate, portId: "details" })) });
+    const picker = pickers.createGetFieldPicker(node("getField", { field1Key: "model" }));
+    const control = picker.control(1);
+    await tick();
+    expect([...selectOf(control).options].map((o) => o.value)).toEqual([
+      "model",
+      "take",
+      "seed",
+      "aspect_ratio",
+      "reused",
+      "cost",
+      "cost_unit",
+      "path",
+    ]);
+    expect(selectOf(control).value).toBe("model");
+    expect(deps.read).not.toHaveBeenCalled();
+  });
+
   it("the Get Field picker is a text box for a source whose keys aren't known until it runs", async () => {
     const sourceOf = vi.fn((): ReturnType<PickerDeps["sourceOf"]> => undefined);
     const { deps, pickers } = setup({ sourceOf });

@@ -1700,6 +1700,20 @@ describe("the Generate Image node", () => {
       image: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
       path: { type: "text", value: `/${answer.path}` },
       file_name: { type: "text", value: "shot-12-0123456789ab" },
+      // What the call used and got, the seed as the host sends it for the take.
+      details: {
+        type: "object",
+        value: {
+          model: "higgsfield/soul_2",
+          take: 1,
+          seed: 7,
+          aspect_ratio: "16:10",
+          reused: false,
+          cost: 0.12,
+          cost_unit: "credits",
+          path: `/${answer.path}`,
+        },
+      },
     });
     // The card shows what changed of what it sent; the record keeps every note.
     expect(report).toHaveBeenCalledWith("gen-1", ["Spent 0.12 credits.", "aspect_ratio: asked for 16:10, used 3:2"]);
@@ -2193,6 +2207,70 @@ describe("the Generate Text node's images", () => {
   });
 });
 
+describe("a Generate node's details", () => {
+  it("records the model that ran and the effort it ran at, null for the model's own", async () => {
+    const node = (type: string): FlowNodeInstance => ({ id: "gen-1", type, position: { x: 0, y: 0 }, config: {} });
+    const sandbox = {
+      ...context().sandbox,
+      read: sandboxRead,
+      generate: vi.fn(async () => ({ reply: "Shot 1", model: "openai/gpt-5", effort: "high" as const })),
+      generateOptions: vi.fn(async () => ({ options: ["a"], model: "openai/gpt-5" })),
+      generateObjects: vi.fn(async () => ({
+        objects: [],
+        model: "anthropic/claude-haiku-4-5",
+        effort: "low" as const,
+      })),
+    };
+    const prompt = { prompt: { type: "prompt" as const, text: "Go", images: [] } };
+    const details = async (type: "generateText" | "generateOptions" | "generateObjects") =>
+      (await NODE_EXECUTORS[type](node(type), prompt, context({ sandbox }))).details;
+    expect(await details("generateText")).toEqual({ type: "object", value: { model: "openai/gpt-5", effort: "high" } });
+    expect(await details("generateOptions")).toEqual({
+      type: "object",
+      value: { model: "openai/gpt-5", effort: null },
+    });
+    expect(await details("generateObjects")).toEqual({
+      type: "object",
+      value: { model: "anthropic/claude-haiku-4-5", effort: "low" },
+    });
+  });
+
+  it("records a reused image as reused, with no cost, and no seed when none was typed", async () => {
+    const image: FlowNodeInstance = {
+      id: "gen-1",
+      type: "generateImage",
+      position: { x: 0, y: 0 },
+      config: { outputFolderPath: "art", take: "3" },
+    };
+    const generateImage = vi.fn(async () => ({
+      image: { mediaType: "image/png" as const, data: PNG_BASE64 },
+      path: "art/shot_0003.png",
+      model: "openai/gpt-image-1",
+      take: 3,
+      reused: true,
+      warnings: [],
+    }));
+    const outputs = await NODE_EXECUTORS.generateImage(
+      image,
+      { prompt: { type: "prompt", text: "A lighthouse", images: [] } },
+      context({ sandbox: { ...context().sandbox, read: sandboxRead, generateImage } }),
+    );
+    expect(outputs.details).toEqual({
+      type: "object",
+      value: {
+        model: "openai/gpt-image-1",
+        take: 3,
+        seed: null,
+        aspect_ratio: "1:1",
+        reused: true,
+        cost: null,
+        cost_unit: null,
+        path: "/art/shot_0003.png",
+      },
+    });
+  });
+});
+
 describe("what Generate Text hands on by prompt", () => {
   const textNode: FlowNodeInstance = { id: "text-1", type: "generateText", position: { x: 0, y: 0 }, config: {} };
   const answering = (reply: string) => ({
@@ -2438,6 +2516,20 @@ describe("the Generate Video node", () => {
     expect(outputs).toEqual({
       path: { type: "text", value: `/${answer.path}` },
       file_name: { type: "text", value: "shot-12-0123456789ab" },
+      details: {
+        type: "object",
+        value: {
+          model: "higgsfield/seedance1_5",
+          take: 1,
+          aspect_ratio: "21:9",
+          resolution: "1080p",
+          duration: 4,
+          reused: false,
+          cost: 2.4,
+          cost_unit: "credits",
+          path: `/${answer.path}`,
+        },
+      },
     });
     expect(report).toHaveBeenCalledWith("clip-1", ["Quoted 2.4 credits.", answer.warnings[0]]);
     expect(spent).toHaveBeenCalledWith("clip-1", {

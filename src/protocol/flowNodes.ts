@@ -241,6 +241,27 @@ function objectPort(id: string, description?: string): FlowPort {
   return builtInPort(id, "object", description);
 }
 
+// What a Generate node's call used and got, as one flat record a log can
+// take whole or a field at a time (docs/flow-nodes.md). Flat, since Add Row
+// refuses a list or record in a field.
+function detailsPort(fields: readonly string[]): FlowPort {
+  return { ...objectPort("details", "What the call used and got, such as its model."), fields };
+}
+
+const TEXT_DETAILS = ["model", "effort"] as const;
+const IMAGE_DETAILS = ["model", "take", "seed", "aspect_ratio", "reused", "cost", "cost_unit", "path"] as const;
+const VIDEO_DETAILS = [
+  "model",
+  "take",
+  "aspect_ratio",
+  "resolution",
+  "duration",
+  "reused",
+  "cost",
+  "cost_unit",
+  "path",
+] as const;
+
 function numberPort(id: string, description?: string): FlowPort {
   return builtInPort(id, "number", description);
 }
@@ -859,7 +880,11 @@ const generateText: FlowNodeTypeDefinition = {
     ...imageReferencePorts(),
     textPort("model"),
   ],
-  outputs: [promptPort("prompt", "The reply, and every image the node was given."), textPort("text")],
+  outputs: [
+    promptPort("prompt", "The reply, and every image the node was given."),
+    textPort("text"),
+    detailsPort(TEXT_DETAILS),
+  ],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [reuseField],
   configKeys: ["reuse", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
@@ -872,6 +897,14 @@ const generateText: FlowNodeTypeDefinition = {
 // One a model lacks is changed or ignored and the node says so, so the list
 // needn't follow the model.
 const ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"];
+
+/** The seed Generate Image's take N sends: its `seed` plus N - 1, so each
+ * take differs on a model that follows a seed. A blank seed sends none and
+ * the provider picks one, since most providers warn about a seed they don't
+ * take. */
+export function seedForTake(seed: string | undefined, take: number): number | undefined {
+  return seed && /^\d+$/.test(seed) ? Number(seed) + take - 1 : undefined;
+}
 
 // Int's randomize. Under 2^31, since many models take a seed as a signed
 // 32-bit number.
@@ -903,7 +936,12 @@ const generateImage: FlowNodeTypeDefinition = {
     textPort("aspect_ratio"),
     textPort("prefix", "The start of the result's file name. Never a path, so it stays in the folder."),
   ],
-  outputs: [imagePort("image"), textPort("path"), textPort("file_name", "Without its extension.")],
+  outputs: [
+    imagePort("image"),
+    textPort("path"),
+    textPort("file_name", "Without its extension."),
+    detailsPort(IMAGE_DETAILS),
+  ],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [
     {
@@ -964,7 +1002,7 @@ const generateVideo: FlowNodeTypeDefinition = {
     textPort("duration", "In whole seconds."),
     textPort("prefix", "The start of the clip's file name. Never a path, so it stays in the folder."),
   ],
-  outputs: [textPort("path"), textPort("file_name", "Without its extension.")],
+  outputs: [textPort("path"), textPort("file_name", "Without its extension."), detailsPort(VIDEO_DETAILS)],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
   videoReferenceSlots: VIDEO_REFERENCE_SLOTS,
   framePorts: { start: "start_frame", end: "end_frame" },
@@ -1579,7 +1617,7 @@ const generateOptions: FlowNodeTypeDefinition = {
   version: "1.0",
   reuse: "optional",
   inputs: generateText.inputs,
-  outputs: [objectPort("options")],
+  outputs: [objectPort("options"), detailsPort(TEXT_DETAILS)],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [
     {
@@ -1612,7 +1650,7 @@ const generateObjects: FlowNodeTypeDefinition = {
   version: "1.0",
   reuse: "optional",
   inputs: generateText.inputs,
-  outputs: [objectPort("objects")],
+  outputs: [objectPort("objects"), detailsPort(TEXT_DETAILS)],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [
     {

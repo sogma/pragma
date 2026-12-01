@@ -11,7 +11,7 @@
 import type { ClipFacts } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
-import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import { basenameOf, formatRootedPath, isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import {
   CHART_TYPES,
@@ -1508,6 +1508,9 @@ export function createPickers(deps: PickerDeps): Pickers {
     }
     if (!source) return undefined;
     const { node, portId } = source;
+    // A record whose keys its node declares, such as a Generate node's details.
+    const declared = nodePorts(node).outputs.find((port) => port.id === portId)?.fields;
+    if (declared) return declared.map((key) => ({ key, name: key }));
     const isRow =
       ((node.type === "loadRow" || node.type === "loadRandomRow") && portId === "row") ||
       (node.type === "loadTableRows" && portId === "rows");
