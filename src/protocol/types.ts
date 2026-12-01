@@ -957,16 +957,25 @@ export interface GenerateObjectsEnvelope {
 
 /** A Flow port's type — see docs/protocol.md's "Ports and types" section.
  * `object` and `number` carry real runtime values, never pre-stringified
- * text. Edges match types exactly, with one exception below: converting is
- * a node's job, visible in the graph, never an implicit edge behavior. */
+ * text. Edges match types exactly: converting is a node's job, visible in
+ * the graph, never an implicit edge behavior. */
 export type FlowPortType = "text" | "image" | "boolean" | "object" | "number" | "video" | "prompt";
 
 // The one place "can this pin connect to that one" is decided by type, for
-// the editor's drag check, Problems and a run alike. Exact match, except
-// that text goes into a prompt pin, as a prompt with no images. Never the
-// reverse: a prompt's images would be dropped without a word.
+// the editor's drag check, Problems and a run alike: an exact match. Text
+// reaches a prompt pin through a Prompt, which says where it goes among the
+// images.
 export function flowPortTypesCompatible(sourceType: FlowPortType, targetType: FlowPortType): boolean {
-  return sourceType === targetType || (sourceType === "text" && targetType === "prompt");
+  return sourceType === targetType;
+}
+
+/** What to wire instead, said where a run or a check refuses a wire of
+ * `sourceType` into a pin of `targetType`; empty for a mismatch with no
+ * node to turn one into the other. */
+export function mismatchHint(sourceType: FlowPortType, targetType: FlowPortType): string {
+  return sourceType === "text" && targetType === "prompt"
+    ? " Wire the text into a Prompt's text, and that Prompt's prompt here."
+    : "";
 }
 
 export interface FlowPort {

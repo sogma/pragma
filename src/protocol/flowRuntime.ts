@@ -28,6 +28,7 @@ import {
   type FlowNodeInstance,
   type FlowPortType,
   flowPortTypesCompatible,
+  mismatchHint,
 } from "./types.ts";
 
 // The editor only lets matching pins connect (see types.ts), so a type
@@ -161,9 +162,10 @@ function gatherInputs(
     if (!value) continue;
     const targetType = nodePorts(node).inputs.find((p) => p.id === edge.targetPort)?.type;
     if (portTypeMismatch(value, targetType)) {
+      const hint = targetType ? mismatchHint(value.type, targetType) : "";
       return {
         inputs,
-        mismatch: `${edge.source}.${edge.sourcePort} (${value.type}) is wired to ${edge.targetPort} (${targetType})`,
+        mismatch: `${edge.source}.${edge.sourcePort} (${value.type}) is wired to ${edge.targetPort} (${targetType})${hint ? `.${hint}` : ""}`,
       };
     }
     inputs[edge.targetPort] = value;

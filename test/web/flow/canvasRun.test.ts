@@ -56,7 +56,7 @@ const node = (id: string, type: string, config: Record<string, unknown> = {}): F
 function promptToText(prompt: string): FlowGraph {
   return {
     nodes: [node("prompt-1", "prompt", { text: prompt }), node("generate-2", "generateText")],
-    edges: [{ id: "e1", source: "prompt-1", sourcePort: "text", target: "generate-2", targetPort: "prompt" }],
+    edges: [{ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "generate-2", targetPort: "prompt" }],
   };
 }
 
@@ -66,7 +66,7 @@ function promptToVideo(): FlowGraph {
       node("prompt-1", "prompt", { text: "a kite" }),
       node("video-2", "generateVideo", { outputFolderPath: "clips" }),
     ],
-    edges: [{ id: "e1", source: "prompt-1", sourcePort: "text", target: "video-2", targetPort: "prompt" }],
+    edges: [{ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "video-2", targetPort: "prompt" }],
   };
 }
 
@@ -545,6 +545,7 @@ describe("canvasRun For Each zones", () => {
       node("rows-1", "loadTableRows", { tablePath: "shots.table.html" }),
       node("each-2", "forEach"),
       node("field-3", "getField", { field1Key: "title" }),
+      node("ask-7", "prompt"),
       node("gen-4", "generateText"),
       node("end-5", "forEachEnd", { forEach: "each-2" }),
       node("join-6", "joinText", { separator: ", " }),
@@ -552,7 +553,8 @@ describe("canvasRun For Each zones", () => {
     edges: [
       { id: "e1", source: "rows-1", sourcePort: "rows", target: "each-2", targetPort: "list" },
       { id: "e2", source: "each-2", sourcePort: "item", target: "field-3", targetPort: "object" },
-      { id: "e3", source: "field-3", sourcePort: "field_1", target: "gen-4", targetPort: "prompt" },
+      { id: "e3", source: "field-3", sourcePort: "field_1", target: "ask-7", targetPort: "text" },
+      { id: "e6", source: "ask-7", sourcePort: "prompt", target: "gen-4", targetPort: "prompt" },
       { id: "e4", source: "gen-4", sourcePort: "text", target: "end-5", targetPort: "value_1" },
       { id: "e5", source: "end-5", sourcePort: "list_1", target: "join-6", targetPort: "list" },
     ],
@@ -621,7 +623,7 @@ describe("canvasRun For Each zones", () => {
     vi.mocked(deps.cards.showRunResult).mockClear();
     lastView(deps)?.step(0);
     const [shown, ids] = vi.mocked(deps.cards.showRunResult).mock.calls[0] ?? [];
-    expect(ids).toEqual(["field-3", "gen-4"]);
+    expect(ids).toEqual(["field-3", "ask-7", "gen-4"]);
     expect(shown?.outputs.get("gen-4")?.text).toEqual({ type: "text", value: "one" });
     expect(lastView(deps)?.shown).toBe(0);
   });

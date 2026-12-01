@@ -153,7 +153,7 @@ function imageFlow(prompt: string): FlowFileResponse {
   const wire: FlowEdgeInstance = {
     id: "e1",
     source: "prompt-1",
-    sourcePort: "text",
+    sourcePort: "prompt",
     target: "generateImage-2",
     targetPort: "prompt",
   };
@@ -184,7 +184,7 @@ function heldFlow(prompt: string): FlowFileResponse {
   const wire: FlowEdgeInstance = {
     id: "e1",
     source: "prompt-1",
-    sourcePort: "text",
+    sourcePort: "prompt",
     target: "generate-2",
     targetPort: "prompt",
   };
@@ -867,10 +867,14 @@ describe("flowView wiring", () => {
     onTestFinished(() => pointerDown.mockRestore());
     const { view, elements } = runnableView();
     const file = imageFlow("a fox");
-    file.graph.nodes.push({ id: "joinText-3", type: "joinText", position: { x: 150, y: 0 }, config: {} });
+    file.graph.nodes.push(
+      { id: "joinText-3", type: "joinText", position: { x: 150, y: 0 }, config: {} },
+      { id: "prompt-4", type: "prompt", position: { x: 220, y: 0 }, config: {} },
+    );
     file.graph.edges = [
       { id: "e1", source: "prompt-1", sourcePort: "text", target: "joinText-3", targetPort: "text_1" },
-      { id: "e2", source: "joinText-3", sourcePort: "text", target: "generateImage-2", targetPort: "prompt" },
+      { id: "e2", source: "joinText-3", sourcePort: "text", target: "prompt-4", targetPort: "text" },
+      { id: "e3", source: "prompt-4", sourcePort: "prompt", target: "generateImage-2", targetPort: "prompt" },
     ];
     view.render(file);
     const pin = elements.pane.querySelector('[data-id="null-generateImage-2-file_name-source"]');

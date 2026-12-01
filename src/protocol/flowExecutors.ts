@@ -209,10 +209,8 @@ export interface PromptImage {
   note?: string;
 }
 
-/** A prompt input's text and images. A text value reaching a prompt pin
- * stays a text value, never turned into a prompt on the way: a held reply is
- * found again by its inputs' values, so converting would lose every reply
- * already held. */
+/** A prompt's text and images, or a text value's text with none: a Prompt
+ * reads its two inputs alike. */
 export function promptOf(value: PortValue | undefined): { text: string; images: readonly PromptImage[] } {
   if (value?.type === "prompt") return { text: value.text, images: value.images };
   return { text: value?.type === "text" ? value.value : "", images: [] };

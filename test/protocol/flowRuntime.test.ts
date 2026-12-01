@@ -97,7 +97,7 @@ describe("a stopped run", () => {
         { id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text: "hi" } },
         { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: {} },
       ],
-      edges: [{ id: "e1", source: "prompt-1", sourcePort: "text", target: "gen-1", targetPort: "prompt" }],
+      edges: [{ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" }],
     };
     await runFlow(
       graph,
@@ -130,7 +130,7 @@ describe("a failure a setting fixes", () => {
       { id: "show-1", type: "showText", position: { x: 0, y: 0 }, config: {} },
     ],
     edges: [
-      { id: "e1", source: "prompt-1", sourcePort: "text", target: "gen-1", targetPort: "prompt" },
+      { id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" },
       { id: "e2", source: "gen-1", sourcePort: "text", target: "show-1", targetPort: "text" },
     ],
   };
@@ -237,11 +237,13 @@ describe("the finish hook", () => {
       nodes: [
         { id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text: "hi" } },
         { id: "show-1", type: "showText", position: { x: 0, y: 0 }, config: {} },
+        { id: "prompt-2", type: "prompt", position: { x: 0, y: 0 }, config: {} },
         { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: {} },
       ],
       edges: [
         { id: "e1", source: "prompt-1", sourcePort: "text", target: "show-1", targetPort: "text" },
-        { id: "e2", source: "show-1", sourcePort: "text", target: "gen-1", targetPort: "prompt" },
+        { id: "e2", source: "show-1", sourcePort: "text", target: "prompt-2", targetPort: "text" },
+        { id: "e3", source: "prompt-2", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" },
       ],
     };
     const finished = new Map<string, unknown>();
@@ -283,7 +285,7 @@ describe("holding a result", () => {
         { id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text } },
         { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: { reuse } },
       ],
-      edges: [{ id: "e1", source: "prompt-1", sourcePort: "text", target: "gen-1", targetPort: "prompt" }],
+      edges: [{ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" }],
     };
   }
 
@@ -339,9 +341,7 @@ describe("holding a result", () => {
     expect(onNodeStart).not.toHaveBeenCalledWith("gen-1");
   });
 
-  // A Generate node's prompt pin takes prompts, and the text arriving there
-  // is fingerprinted as it came, so a reply held before stays found.
-  it("fingerprints a text wire into a prompt pin by its text", async () => {
+  it("fingerprints a node by the prompt its wire brings", async () => {
     const { sandbox } = generating("first");
     const ran = await runFlow(
       promptToGenerate("a", "true"),
@@ -350,8 +350,20 @@ describe("holding a result", () => {
       undefined,
       () => undefined,
     );
-    const inputs = { prompt: { type: "text", value: "a" } };
+    const inputs = { prompt: { type: "prompt", text: "a", images: [] } };
     expect(ran.fingerprints.get("gen-1")).toBe(shortDigest({ type: "generateText", config: {}, inputs }));
+  });
+
+  // A saved one breaks the editor's rule; the node fails, saying what to wire.
+  it("fails a node a text wire goes into the prompt pin of, naming what to wire instead", async () => {
+    const { generate, sandbox } = generating("first");
+    const graph = promptToGenerate("a", "false");
+    graph.edges[0].sourcePort = "text";
+    const ran = await runFlow(graph, context({ sandbox }));
+    expect(generate).not.toHaveBeenCalled();
+    expect(ran.errors.get("gen-1")).toBe(
+      "edge type mismatch: prompt-1.text (text) is wired to prompt (prompt). Wire the text into a Prompt's text, and that Prompt's prompt here.",
+    );
   });
 
   // Config alone can't say: the Prompt's text reaches Generate Text on a wire.
@@ -477,7 +489,7 @@ describe("a disabled node", () => {
           { id: "image-1", type: "loadImage", position: at, config: { imagePath: "fox.png" }, mode: "disabled" },
           { id: "generate-1", type: "generateImage", position: at, config: { outputFolderPath: "out" } },
         ],
-        edges: [wire("prompt-1", "text", "generate-1", "prompt"), wire("image-1", "image", "generate-1", "image_1")],
+        edges: [wire("prompt-1", "prompt", "generate-1", "prompt"), wire("image-1", "image", "generate-1", "image_1")],
       },
       context({
         sandbox: {

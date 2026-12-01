@@ -105,22 +105,40 @@ describe("what a box offers", () => {
     expect(offered.slice(0, 2)).toEqual(["{{date}}", "{{$date}}"]);
   });
 
-  it("offers a Prompt the image pins wired into each Generate node it reaches, through Template Variables too", () => {
+  it("offers a text the image pins wired into each Generate node it reaches, through Template Variables and a Prompt", () => {
     const graph: FlowGraph = {
       nodes: [
-        nodeOf("prompt-1", "prompt"),
+        nodeOf("text-1", "text"),
         nodeOf("vars", "templateVariables"),
+        nodeOf("prompt-1", "prompt"),
         nodeOf("gen", "generateImage"),
         nodeOf("pic", "loadImage"),
       ],
       edges: [
-        wire("prompt-1", "text", "vars", "source"),
-        wire("vars", "text", "gen", "prompt"),
+        wire("text-1", "text", "vars", "source"),
+        wire("vars", "text", "prompt-1", "text"),
+        wire("prompt-1", "prompt", "gen", "prompt"),
         wire("pic", "image", "gen", "image_2"),
       ],
     };
-    expect(promptPins(graph, "prompt-1")).toEqual([{ text: "@image_2", detail: "Wired into Generate Image (AI)" }]);
-    expect(promptPins({ ...graph, edges: graph.edges.slice(2) }, "prompt-1")).toEqual([]);
+    expect(promptPins(graph, "text-1")).toEqual([{ text: "@image_2", detail: "Wired into Generate Image (AI)" }]);
+    expect(promptPins({ ...graph, edges: graph.edges.slice(3) }, "text-1")).toEqual([]);
+  });
+
+  // A wired text names them in the order the Prompt hands them on.
+  it("offers a text going into a Prompt that Prompt's images, its wired prompt's first", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        nodeOf("first", "prompt", { imagePaths: ["art/keeper.png"] }),
+        nodeOf("text-1", "text"),
+        nodeOf("prompt-1", "prompt", { imagePaths: ["art/lamp.png"] }),
+      ],
+      edges: [wire("first", "prompt", "prompt-1", "prompt"), wire("text-1", "text", "prompt-1", "text")],
+    };
+    expect(promptPins(graph, "text-1")).toEqual([
+      { text: "@image_1", detail: "keeper, from Prompt" },
+      { text: "@image_2", detail: "lamp, in Prompt" },
+    ]);
   });
 
   // A Generate node takes no image on its pins beside a prompt's own.

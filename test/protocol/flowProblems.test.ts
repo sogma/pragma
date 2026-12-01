@@ -64,7 +64,7 @@ describe("flowAuthoringProblems", () => {
     expect(
       flowAuthoringProblems({
         nodes: [node("p", "prompt", { text: "hi" }), node("g", "generateText", { model: "m" }), node("s", "showText")],
-        edges: [wire("p", "text", "g", "prompt"), wire("g", "text", "s", "text")],
+        edges: [wire("p", "prompt", "g", "prompt"), wire("g", "text", "s", "text")],
       }),
     ).toEqual([]);
   });
@@ -84,6 +84,17 @@ describe("flowAuthoringProblems", () => {
     ).toEqual([
       'Show Text "s": a wire brings object into "text", which takes text; a wire joins pins of one type.',
       'Show Text "s": two wires go into "text"; an input takes one.',
+    ]);
+  });
+
+  it("says what to wire instead of a text into a prompt pin", () => {
+    expect(
+      flowAuthoringProblems({
+        nodes: [node("t", "text"), node("g", "generateText", { model: "m" })],
+        edges: [wire("t", "text", "g", "prompt")],
+      }),
+    ).toEqual([
+      'Generate Text (AI) "g": a wire brings text into "prompt", which takes prompt; a wire joins pins of one type. Wire the text into a Prompt\'s text, and that Prompt\'s prompt here.',
     ]);
   });
 

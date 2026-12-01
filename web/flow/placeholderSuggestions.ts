@@ -106,10 +106,10 @@ function pinImages(graph: FlowGraph, nodeId: string, from: string): BroughtImage
 }
 
 /** What a Prompt's text offers after `@`: its own images, each by name,
- * then those a wired prompt brings, numbered after them as its text names
- * them. With none of either, the reference pins, images and clips, wired
- * into each Generate node it reaches, straight or through a Template
- * Variables. */
+ * then those a wired prompt brings. Else what the text names where it goes:
+ * through a Template Variables, a Prompt's images, its wired prompt's first,
+ * as it hands them on, or with none, the reference pins, images and clips,
+ * wired into each Generate node it reaches. */
 export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[] {
   const prompt = graph.nodes.find((node) => node.id === nodeId);
   const held = prompt ? promptImagePaths(prompt.config) : [];
@@ -131,6 +131,21 @@ export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[
       if (!target) continue;
       if (target.type === "templateVariables" && edge.targetPort === "source") {
         reach(target.id, new Set([...visited, target.id]));
+        continue;
+      }
+      if (target.type === "prompt" && edge.targetPort === "text") {
+        const brought = broughtImages(graph, target.id);
+        const held = brought.complete ? promptImagePaths(target.config) : [];
+        if (!brought.images.length && !held.length && brought.complete) {
+          reach(target.id, new Set([...visited, target.id]));
+          continue;
+        }
+        const theirs = brought.images.map((image) => `${image.name}, from ${image.from}`);
+        const own = held.map((path) => `${promptImageName(path)}, in ${nodeLabel(target)}`);
+        for (const [index, detail] of [...theirs, ...own].entries()) {
+          const text = `@${IMAGE_REFERENCE_SLOTS.portId(index + 1)}`;
+          if (!pins.some((choice) => choice.text === text)) pins.push({ text, detail });
+        }
         continue;
       }
       const definition = FLOW_NODE_REGISTRY[target.type];

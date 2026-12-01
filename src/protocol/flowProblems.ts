@@ -2,7 +2,13 @@
 // and is reported as one of its problems (docs/architecture.md, Feedback and
 // interaction), worded for the person fixing it.
 import { FLOW_NODE_REGISTRY, type FlowNodeTypeDefinition, intValue, nodePorts } from "./flowNodes.ts";
-import { type FlowEdgeInstance, type FlowGraph, type FlowNodeInstance, flowPortTypesCompatible } from "./types.ts";
+import {
+  type FlowEdgeInstance,
+  type FlowGraph,
+  type FlowNodeInstance,
+  flowPortTypesCompatible,
+  mismatchHint,
+} from "./types.ts";
 
 /** The ids wires name on `node` that it has no port for, as after a port is
  * renamed: inputs for "target", outputs for "source". */
@@ -76,7 +82,7 @@ export function flowAuthoringProblems(graph: FlowGraph): string[] {
     const into = nodePorts(target).inputs.find((port) => port.id === edge.targetPort);
     if (from && into && !flowPortTypesCompatible(from.type, into.type)) {
       problems.push(
-        `${nodeName(target, targetDefinition)}: a wire brings ${from.type} into "${into.id}", which takes ${into.type}; a wire joins pins of one type.`,
+        `${nodeName(target, targetDefinition)}: a wire brings ${from.type} into "${into.id}", which takes ${into.type}; a wire joins pins of one type.${mismatchHint(from.type, into.type)}`,
       );
     }
     const input = `${edge.target}\0${edge.targetPort}`;

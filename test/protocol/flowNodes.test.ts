@@ -19,7 +19,7 @@ import {
   writeTake,
 } from "../../src/protocol/flowNodes.ts";
 import type { FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
-import { flowCapabilityKey, flowPortTypesCompatible } from "../../src/protocol/types.ts";
+import { flowCapabilityKey, flowPortTypesCompatible, mismatchHint } from "../../src/protocol/types.ts";
 
 function node(overrides: Partial<FlowNodeInstance> & Pick<FlowNodeInstance, "id" | "type">): FlowNodeInstance {
   return { position: { x: 0, y: 0 }, config: {}, ...overrides };
@@ -477,20 +477,26 @@ describe("flowPortTypesCompatible", () => {
     expect(flowPortTypesCompatible("text", "object")).toBe(false);
   });
 
-  // A text is a prompt with no images; a prompt into a text pin would drop
-  // its images.
-  it("lets text into a prompt pin, never a prompt into a text pin", () => {
-    expect(flowPortTypesCompatible("text", "prompt")).toBe(true);
+  // Text reaches a prompt pin through a Prompt, which places it among the
+  // images; a prompt into a text pin would drop its images.
+  it("lets no text into a prompt pin, and no prompt into a text pin", () => {
+    expect(flowPortTypesCompatible("text", "prompt")).toBe(false);
     expect(flowPortTypesCompatible("prompt", "text")).toBe(false);
   });
 
   it("rejects every other mismatched pairing", () => {
     for (const source of types) {
       for (const target of types) {
-        if (source === target || (source === "text" && target === "prompt")) continue;
+        if (source === target) continue;
         expect(flowPortTypesCompatible(source, target)).toBe(false);
       }
     }
+  });
+
+  it("says what to wire instead of a text into a prompt pin, and nothing for another mismatch", () => {
+    expect(mismatchHint("text", "prompt")).toBe(" Wire the text into a Prompt's text, and that Prompt's prompt here.");
+    expect(mismatchHint("prompt", "text")).toBe("");
+    expect(mismatchHint("object", "text")).toBe("");
   });
 });
 

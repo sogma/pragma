@@ -189,9 +189,14 @@ describe("a For Each zone", () => {
 });
 
 describe("a zone with a Generate node", () => {
+  // Each row's field reaches the model through a Prompt.
   const generating = {
-    nodes: [node("gen", "generateText")],
-    edges: [wire("field", "field_1", "gen", "prompt"), wire("gen", "text", "end", "value_1")],
+    nodes: [node("ask", "prompt"), node("gen", "generateText")],
+    edges: [
+      wire("field", "field_1", "ask", "text"),
+      wire("ask", "prompt", "gen", "prompt"),
+      wire("gen", "text", "end", "value_1"),
+    ],
   };
 
   it("runs one row, then asks before the rest; Stop ends the run with nothing after the zone", async () => {
@@ -239,8 +244,12 @@ describe("a zone with a Generate node", () => {
 
   it("asks with the files the row's Generate nodes made", async () => {
     const graph = zone("title", {
-      nodes: [node("gen", "generateImage", { outputFolderPath: "renders" })],
-      edges: [wire("field", "field_1", "gen", "prompt"), wire("gen", "path", "end", "value_1")],
+      nodes: [node("ask", "prompt"), node("gen", "generateImage", { outputFolderPath: "renders" })],
+      edges: [
+        wire("field", "field_1", "ask", "text"),
+        wire("ask", "prompt", "gen", "prompt"),
+        wire("gen", "path", "end", "value_1"),
+      ],
     });
     const generateImage = vi.fn(async () => ({
       path: "renders/A.png",

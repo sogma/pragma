@@ -109,10 +109,15 @@ function answer(status: number, body: unknown): void {
 const asking: FlowGraph = {
   nodes: [
     node("ask", "button", 0, { label: "Ask" }),
+    node("say", "prompt", 0),
     node("gen", "generateText", 0, { label: "Answer", config: { model: "anthropic/claude-haiku-4-5" } }),
     node("put", "replaceSelection", 0),
   ],
-  edges: [edge("ask", "selection", "gen", "prompt"), edge("gen", "text", "put", "text")],
+  edges: [
+    edge("ask", "selection", "say", "text"),
+    edge("say", "prompt", "gen", "prompt"),
+    edge("gen", "text", "put", "text"),
+  ],
 };
 
 describe("runToolkitAction", () => {
@@ -270,11 +275,13 @@ describe("runToolkitAction", () => {
         graph: {
           nodes: [
             node("ask", "button", 0, { label: "Ask" }),
+            node("say", "prompt", 0),
             node("gen", "generateText", 0),
             node("show", "showResult", 0),
           ],
           edges: [
-            edge("ask", "selection", "gen", "prompt"),
+            edge("ask", "selection", "say", "text"),
+            edge("say", "prompt", "gen", "prompt"),
             edge("ask", "path", "gen", "context"),
             edge("gen", "text", "show", "text"),
           ],
@@ -367,10 +374,15 @@ describe("runToolkitAction", () => {
         graph: {
           nodes: [
             node("rhyme", "button", 0, { label: "Rhyme match", config: { requireSelection: "true" } }),
+            node("say", "prompt", 0),
             node("opts", "generateOptions", 0, { config: { count: "2" } }),
             node("put", "replaceSelection", 0),
           ],
-          edges: [edge("rhyme", "selection", "opts", "prompt"), edge("opts", "options", "put", "options")],
+          edges: [
+            edge("rhyme", "selection", "say", "text"),
+            edge("say", "prompt", "opts", "prompt"),
+            edge("opts", "options", "put", "options"),
+          ],
         },
       });
 
@@ -405,13 +417,15 @@ describe("runToolkitAction", () => {
             node("rhyme", "button", 0, { label: "Rhyme match", config: { requireSelection: "true" } }),
             node("guide", "loadNote", 0, { config: { notePath: "space:style-guide.md" } }),
             node("ask", "joinText", 0, { config: { separator: "" } }),
+            node("say", "prompt", 0),
             node("opts", "generateOptions", 0),
             node("put", "replaceSelection", 0),
           ],
           edges: [
             edge("guide", "body", "ask", "text_1"),
             edge("rhyme", "selection", "ask", "text_2"),
-            edge("ask", "text", "opts", "prompt"),
+            edge("ask", "text", "say", "text"),
+            edge("say", "prompt", "opts", "prompt"),
             edge("opts", "options", "put", "options"),
           ],
         },
@@ -578,13 +592,15 @@ describe("runToolkitAction in a Table", () => {
           node("go", "button", 0, { label: "Write" }),
           node("each", "forEach", 0),
           node("field", "getField", 0, { config: { field1Key: "title" } }),
+          node("say", "prompt", 0),
           node("gen", "generateText", 0, { config: { model: "anthropic/claude-haiku-4-5" } }),
           node("end", "forEachEnd", 0, { config: { forEach: "each" } }),
         ],
         edges: [
           edge("go", "selected_rows", "each", "list"),
           edge("each", "item", "field", "object"),
-          edge("field", "field_1", "gen", "prompt"),
+          edge("field", "field_1", "say", "text"),
+          edge("say", "prompt", "gen", "prompt"),
           edge("gen", "text", "end", "value_1"),
         ],
       });

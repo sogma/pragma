@@ -27,7 +27,7 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Us
 6. Open [[queries.table.html]], tick the answered query about the terrace, and click **Add answers to the glossary**. Tick only answered queries: the button can't tell an open one from an answered one, and would add a line from an empty answer. Allow it to read and write the style guide, write to the query sheet and use AI when asked. A line for *terraza* joins the end of the glossary in [[style-guide]], and the query moves to In glossary, as the one about the restaurant's name did.
 7. Open [[jobs.class.html]] to see the job, and change its status there.
 
-To change what the AI is told, open a toolkit in [[tools/]]: each button's prompt is the text of a Prompt node.
+To change what the AI is told, open a toolkit in [[tools/]]: each button's prompt is written in a Text node.
 
 ## Use it for another client
 
