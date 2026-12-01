@@ -360,24 +360,26 @@ textarea.data-table-cell-text {
 }
 
 /* A hovered row lies in one very muted band across its cells, the margins
-   either side left clear. Its fields keep their outline but not their
-   fill, so the band shows through; the field being typed in keeps its own. */
+   either side left clear: halfway from the page to a selected row's fill,
+   so a row under the pointer never reads as selected. Its fields keep their
+   outline but not their fill, so the band shows through; the field being
+   typed in keeps its own. */
 .data-table tbody tr:hover > td:not(.row-gutter, .row-select) {
-  background: var(--bg-secondary);
+  background: color-mix(in srgb, var(--bg-secondary) 50%, var(--bg-primary));
 }
 
 .data-table tbody tr:hover .form-input-quiet:not(:focus) {
   background: transparent;
 }
 
-/* A selected row wears the file tree's selected fill across its cells, and
-   keeps it under the pointer. */
+/* A selected row wears the hover band at full strength across its cells,
+   and keeps it under the pointer. */
 .data-table tbody tr.is-selected {
   outline: none;
 }
 
 .data-table tbody tr.is-selected > td:not(.row-gutter, .row-select) {
-  background: var(--bg-selected);
+  background: var(--bg-secondary);
 }
 
 .data-table tbody tr.is-selected .form-input-quiet:not(:focus) {
