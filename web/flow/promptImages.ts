@@ -39,6 +39,7 @@ import { draggedPathInFlight, isEntryDrop, readDraggedPath } from "../core/paths
 import type { ChipTarget } from "./flowMenus.ts";
 import { flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { isMissingFile } from "./pickers.ts";
+import { spacedAt } from "./textDrop.ts";
 
 export interface PromptImagesDeps {
   flowPath(): string;
@@ -201,13 +202,6 @@ const chipPlugin = ViewPlugin.fromClass(
 // and a delete takes it whole.
 const atomicChips = EditorView.atomicRanges.of((view) => view.plugin(chipPlugin)?.decorations ?? Decoration.none);
 
-// The mention a drop writes, a space set apart from the words either side.
-function spacedMention(state: EditorState, at: number, mention: string): string {
-  const before = at > 0 ? state.sliceDoc(at - 1, at) : "";
-  const after = state.sliceDoc(at, at + 1);
-  return `${before && !/\s/.test(before) ? " " : ""}${mention}${after && !/\s/.test(after) ? " " : ""}`;
-}
-
 export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDeps): PromptImages {
   const strip = document.createElement("div");
   strip.className = "flow-prompt-images nodrag";
@@ -325,7 +319,7 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
       pin = paths.length + 1;
     }
     const at = editor.posAtCoords({ x: event.clientX, y: event.clientY }) ?? editor.state.selection.main.head;
-    const insert = spacedMention(editor.state, at, `@${IMAGE_REFERENCE_SLOTS.portId(pin)}`);
+    const insert = spacedAt(editor.state, at, `@${IMAGE_REFERENCE_SLOTS.portId(pin)}`);
     editor.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
     editor.focus();
     render();

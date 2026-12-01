@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { embedPromptImages, promptImageName, withoutPromptImage } from "../../src/protocol/promptImages.ts";
+import { embedPromptImages, promptImageName, rootLink, withoutPromptImage } from "../../src/protocol/promptImages.ts";
 
 describe("a Prompt's text as its text output writes it", () => {
   const keeper = { root: "space" as const, path: "art/keeper.png" };
@@ -41,5 +41,21 @@ describe("a Prompt's text once one of its images goes", () => {
   it("drops the space a mention leaves doubled, never one between words", () => {
     expect(withoutPromptImage("Show @image_1 here", 1)).toBe("Show here");
     expect(withoutPromptImage("@image_1, there", 1)).toBe(", there");
+  });
+});
+
+describe("a link to an entry by its path from the root", () => {
+  it("embeds an image, and links any other file by its name without the extension", () => {
+    expect(rootLink({ root: "space", path: "art/keeper.png" })).toBe("![keeper](/art/keeper.png)");
+    expect(rootLink({ root: "space", path: "world/Lina [old].md" })).toBe(
+      "[Lina \\[old\\]](/world/Lina%20%5Bold%5D.md)",
+    );
+    expect(rootLink({ root: { library: "stills" }, path: "notes/shots.table.html" })).toBe(
+      "[shots](lib:stills/notes/shots.table.html)",
+    );
+  });
+
+  it("links a folder by its name, its path ending in a slash", () => {
+    expect(rootLink({ root: "space", path: "world/characters" }, true)).toBe("[characters](/world/characters/)");
   });
 });

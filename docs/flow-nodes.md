@@ -154,6 +154,15 @@ Gives `value`, a whole number written as text, `0` when blank; any other text, o
 
 Its `text` output passes on its own value, its [date placeholders](protocol.md#date-placeholders) filled, so exposing it makes a run input, not a result (see [Execution](protocol.md#execution)). Its images are the files `imagePaths` lists, at most 30, each a raster image of the space or a library dragged in, and `@image_N` in its text names the Nth. `prompt` passes on the text and its images, read only while `prompt` has a wire. `text` writes each mention of one as a Markdown embed of it by its path from the root, `![name](/path)`, and a mention past them as typed. An editor shows `prompt` while the node holds an image or `prompt` has a wire.
 
+### `text`
+
+**Text**: a fixed text, typed on the node.
+
+- **Outputs:** `text: text`
+- **Config:** `text`
+
+Gives its text, its [date placeholders](protocol.md#date-placeholders) filled. As a Prompt's does, its `text` output passes on its own value, so exposing it makes a run input, not a result. It holds no images and reads no file.
+
 ### `choice`
 
 **Choice**: one pick from a fixed list.

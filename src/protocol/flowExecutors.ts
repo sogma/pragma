@@ -1223,6 +1223,11 @@ const prompt: NodeExecutor = async (node, _inputs, context, wired) => {
   };
 };
 
+// A static source with no inputs: the typed-in text, its dates filled.
+const textSource: NodeExecutor = async (node, _inputs, context) => ({
+  text: { type: "text", value: fillDates(configString(node, "text"), context.clock) },
+});
+
 // The card and App mode only ever store one of the options, so a pick that
 // isn't one came from a caller outside the app, or a hand edit. Refused
 // rather than passed on: it's a value the form could never have given.
@@ -1716,6 +1721,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadVideo,
   generateText,
   prompt,
+  text: textSource,
   choice,
   int,
   numberToText,

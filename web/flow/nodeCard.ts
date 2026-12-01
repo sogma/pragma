@@ -112,6 +112,7 @@ import {
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
 import { createPromptImages, heldImageCount, type PromptImages, renderPromptText } from "./promptImages.ts";
+import { textDrop } from "./textDrop.ts";
 
 export const NODE_WIDTH = 240;
 // An Applet brings its own interface, which needs the room.
@@ -174,11 +175,11 @@ function pinValueText(value: string): string {
   return line.length > PIN_VALUE_MAX ? `${line.slice(0, PIN_VALUE_MAX - 1)}…` : line;
 }
 
-// The values a Prompt, a Choice or an Int keeps in its config, by output
-// port, as a run hands them on; undefined for a node that keeps none there.
+// The values a Prompt, a Text, a Choice or an Int keeps in its config, by
+// output port, as a run hands them on; undefined for a node that keeps none.
 function configPinValues(node: FlowNodeInstance): Record<string, string | undefined> | undefined {
   const text = (key: string) => (typeof node.config[key] === "string" ? (node.config[key] as string) : "");
-  if (node.type === "prompt") return { text: text("text") };
+  if (node.type === "prompt" || node.type === "text") return { text: text("text") };
   if (node.type === "choice") return { text: text("text") || choiceOptions(node.config)[0] };
   if (node.type !== "int") return undefined;
   const value = intValue(text("value"));
@@ -1997,7 +1998,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
           selectedTextMark,
           spelling.of([]),
           extra,
-          node.type === "prompt"
+          node.type === "prompt" || node.type === "text"
             ? promptSuggestions(
                 () => promptChoices(deps.graph(), node.id, new Date()),
                 () => promptPins(deps.graph(), node.id),
@@ -2641,6 +2642,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(picker.el);
     } else if (flowNode.type === "prompt" || flowNode.type === "comment") {
       contentEl.appendChild(createEditableTextbox(flowNode, promptImages?.editor));
+    } else if (flowNode.type === "text") {
+      contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
     } else if (definition.configFields.length > 0) {
       const configEl = document.createElement("div");
       configEl.className = "flow-node-config";
@@ -2663,10 +2666,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(createChartDrawing(flowNode, rowsPortLabelEl));
 
     // Error display only: the show nodes' results live in the
-    // read-only textbox above. A Comment gets no result box at all: it has
-    // no inputs to inherit an upstream failure from, and its executor never
-    // throws, so there is no error it could ever show.
-    if (flowNode.type !== "comment") {
+    // read-only textbox above. Text and Comment get no result box at all:
+    // neither has inputs to inherit an upstream failure from, and neither
+    // executor throws, so there is no error it could ever show.
+    if (flowNode.type !== "comment" && flowNode.type !== "text") {
       const resultEl = document.createElement("div");
       resultEl.className = "flow-node-result";
       resultEl.hidden = true;

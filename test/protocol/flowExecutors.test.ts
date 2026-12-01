@@ -2556,6 +2556,12 @@ describe("dates in typed text", () => {
     expect(generateImage.mock.lastCall?.[2]).toMatchObject({ prefix: "{{$date}}_wired" });
   });
 
+  it("gives a Text's typed text, its dates filled", async () => {
+    const text = nodeOf("text", { text: "Shot on {{$date:%b %-d}}, {{starter}} kept" });
+    expect(await NODE_EXECUTORS.text(text, {}, context())).toEqual({ text: textOf("Shot on Nov 9, {{starter}} kept") });
+    expect(await NODE_EXECUTORS.text(nodeOf("text", {}), {}, context())).toEqual({ text: textOf("") });
+  });
+
   it("fills a Choice's pick after checking it against the options", async () => {
     const choice = nodeOf("choice", { options: "Wide\nShot on {{$date:%b %-d}}", text: "Shot on {{$date:%b %-d}}" });
     expect(await NODE_EXECUTORS.choice(choice, {}, context())).toEqual({ text: textOf("Shot on Nov 9") });

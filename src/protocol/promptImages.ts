@@ -4,12 +4,22 @@ import { markdownLinkText } from "./markdownLinks.ts";
 import { referenceMentions } from "./referenceMentions.ts";
 import { formatRootPath } from "./relativeReference.ts";
 import { basenameOf, type RootedPath } from "./rootedPath.ts";
-import { splitDocumentName } from "./types.ts";
+import { imageMediaTypeForPath, splitDocumentName } from "./types.ts";
 
 /** An image's name as a Prompt shows it: its file name without the
  * extension. */
 export function promptImageName(path: string): string {
   return splitDocumentName(basenameOf(path)).stem;
+}
+
+/** A Markdown link to an entry by its path from the root, an embed for an
+ * image: unlike a note's own links, it names the same entry in whatever
+ * document the text is written into. */
+export function rootLink(target: RootedPath, folder = false): string {
+  const path = formatRootPath(target, folder, "markdown");
+  if (imageMediaTypeForPath(target.path)) return `![${markdownLinkText(promptImageName(target.path))}](${path})`;
+  const name = basenameOf(target.path) || target.path;
+  return `[${markdownLinkText(folder ? name : splitDocumentName(name).stem)}](${path})`;
 }
 
 /** The text with each mention of one of its images written as a Markdown
@@ -22,8 +32,7 @@ export function embedPromptImages(text: string, images: readonly RootedPath[]): 
   for (const { start, end, pin } of referenceMentions(text, "image")) {
     const image = images[pin - 1];
     if (!image) continue;
-    const name = markdownLinkText(promptImageName(image.path));
-    spelled += `${text.slice(from, start)}![${name}](${formatRootPath(image, false, "markdown")})`;
+    spelled += `${text.slice(from, start)}${rootLink(image)}`;
     from = end;
   }
   return spelled + text.slice(from);

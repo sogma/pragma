@@ -1023,6 +1023,24 @@ const prompt: FlowNodeTypeDefinition = {
     promptImagePaths(config).map((path): FlowReadFileCapability => ({ type: "readFile", path })),
 };
 
+/** Plain text typed on the node, in the Prompt's card-sized box. It holds no
+ * images and reads no file, so it declares no capability: an entry dropped
+ * on it goes in as a link, and what the link names is read, if ever, by the
+ * node the text reaches. */
+const textNode: FlowNodeTypeDefinition = {
+  type: "text",
+  label: "Text",
+  description: "A fixed text, typed on the node.",
+  category: "Text",
+  keywords: ["static", "string", "field", "input", "words", "template"],
+  version: "1.0",
+  inputs: [],
+  outputs: [textPort("text")],
+  configFields: [],
+  configKeys: ["text"],
+  fieldOutput: "text",
+};
+
 /** One of a fixed list typed into the card, a line each: what a `<select>`
  * with hand-written options gives a form. `config.text` is the pick, and an
  * empty one is the first option, as a dropdown shows with nothing chosen. */
@@ -1616,6 +1634,7 @@ const REGISTERED = {
   loadVideo,
   generateText,
   prompt,
+  text: textNode,
   choice,
   int,
   numberToText,

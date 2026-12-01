@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "../../../src/protocol/types.ts";
 import { ApiError } from "../../../web/core/apiClient.ts";
-import { noteDragInFlight } from "../../../web/core/paths.ts";
+import { DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "../../../web/flow/nodeCard.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
@@ -2266,6 +2266,53 @@ describe("a Prompt's images", () => {
     cards.showRunResult({ outputs: new Map(), errors: new Map([["prompt-1", denied]]) });
     const line = el.querySelector(".flow-node-error") as HTMLElement;
     expect([line.hidden, line.textContent]).toEqual([false, denied]);
+  });
+});
+
+describe("a Text", () => {
+  // A tree row's drop, as the tree hands it over: its path, and its kind.
+  function dropOn(el: HTMLElement, path: string, kind: "file" | "directory" = "file"): Event {
+    noteDragInFlight(path);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    const data: Record<string, string> = { "text/plain": path, [DRAGGED_ENTRY_TYPE]: kind };
+    Object.defineProperties(drop, {
+      dataTransfer: { value: { getData: (type: string) => data[type] ?? "", types: Object.keys(data) } },
+      clientX: { value: 0 },
+      clientY: { value: 0 },
+    });
+    (el.querySelector(".cm-content") as HTMLElement).dispatchEvent(drop);
+    noteDragInFlight(undefined);
+    return drop;
+  }
+
+  it("is its typed text and one text output, with no images and no error line", () => {
+    const { cards, graph } = setup();
+    const text = node("text", { text: "Expand {{starter}}" });
+    graph.nodes.push(text);
+    const el = cards.build(text);
+    const outputs = [...el.querySelectorAll<HTMLElement>(".flow-node-outputs .handle.source")];
+    expect(outputs.map((handle) => handle.dataset.handleid)).toEqual(["text"]);
+    expect(el.querySelector(".flow-node-inputs .handle, .flow-prompt-images")).toBeNull();
+    expect(el.querySelector(".cm-content")?.textContent).toBe("Expand {{starter}}");
+    expect(el.querySelector(".flow-node-result, .flow-node-error")).toBeNull();
+  });
+
+  it("writes an entry dragged from the tree as a link by its path from the root, and asks nothing", () => {
+    const { cards, deps, graph } = setup();
+    const image = { ...node("text", { text: "Lina" }), id: "text-1" };
+    const folder = { ...node("text", { text: "Look in" }), id: "text-2" };
+    graph.nodes.push(image, folder);
+    const imageEl = cards.build(image);
+    const folderEl = cards.build(folder);
+    document.body.append(imageEl, folderEl);
+
+    expect(dropOn(imageEl, "world/Lina.png").defaultPrevented).toBe(true);
+    expect(image.config.text).toMatch(/^!\[Lina\]\(\/world\/Lina\.png\) Lina$|^Lina !\[Lina\]\(\/world\/Lina\.png\)$/);
+    dropOn(folderEl, "world/characters", "directory");
+    expect(folder.config.text).toMatch(/\[characters\]\(\/world\/characters\/\)/);
+    expect(deps.ensureCapability).not.toHaveBeenCalled();
+    imageEl.remove();
+    folderEl.remove();
   });
 });
 

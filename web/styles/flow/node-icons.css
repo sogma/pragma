@@ -89,6 +89,10 @@
   --node-glyph: var(--icon-message);
 }
 
+[data-node-type="text"] {
+  --node-glyph: var(--icon-text-lines);
+}
+
 /* A dropdown: a field holding a value, with its chevron. */
 [data-node-type="choice"] {
   --node-glyph: var(--icon-dropdown);

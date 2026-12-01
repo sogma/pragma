@@ -340,10 +340,10 @@
   cursor: text;
 }
 
-/* A Prompt resized by hand may come down to two lines: two 16.8px lines, the
-   box's 12px of padding and its border. One never resized keeps the four
-   lines above, so the cards of a Flow already drawn keep their height. */
-.flow-node.is-sized[data-node-type="prompt"] .flow-node-textbox-area {
+/* A Prompt or Text resized by hand may come down to two lines: two 16.8px
+   lines, the box's 12px of padding and its border. One never resized keeps
+   the four lines above, so the cards of a Flow already drawn keep their height. */
+.flow-node.is-sized:is([data-node-type="prompt"], [data-node-type="text"]) .flow-node-textbox-area {
   min-height: 48px;
 }
 
