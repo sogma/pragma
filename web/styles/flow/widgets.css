@@ -237,33 +237,81 @@
   color: var(--color-accent);
 }
 
-/* Prompt's mention-syntax hint: same icon-only shape as the copy button, but
-   purely a hover/focus target for its title tooltip. */
-.flow-node-textbox-info {
-  width: 22px;
-  height: 22px;
-  cursor: default;
+/* A Prompt's images, above its text, in the input column beside its output
+   rows. .flow-node-body has no horizontal padding (handles bleed to the card
+   edge), so the strip carries its own inset: 10px, the textbox's left edge. */
+.flow-prompt-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 4px 10px;
 }
 
-/* .flow-node-body has no horizontal padding (handles bleed to the card edge),
-   so every row supplies its own inset. This row has no label to carry it:
-   10px lands under the title bar and textbox's left edge, not the port rows'
-   14px. */
-.flow-node-mention-info-row {
-  padding-left: 10px;
+.flow-prompt-images:empty {
+  display: none;
 }
 
-/* Nudged down from the row's vertical center, closer to the textbox
-   directly below it. */
-.flow-node-mention-info-row .flow-node-textbox-info {
-  transform: translateY(4px);
+.flow-prompt-image {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  margin: 0;
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+  cursor: pointer;
 }
 
-.flow-node-textbox-info-icon {
-  width: 13px;
-  height: 13px;
-  background-color: currentColor;
-  mask: var(--icon-info) center / contain no-repeat;
+.flow-prompt-image > img,
+.flow-prompt-image > .flow-prompt-picture-glyph {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+  object-fit: cover;
+}
+
+/* Each mention of one of its images, drawn as that image: its picture and
+   name, one unit the caret steps over. */
+.flow-prompt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  margin: 0 1px;
+  padding: 0 5px 0 1px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+  background: var(--bg-secondary);
+  vertical-align: -4px;
+  white-space: nowrap;
+}
+
+.flow-prompt-chip > img,
+.flow-prompt-chip > .flow-prompt-picture-glyph {
+  width: 15px;
+  height: 15px;
+  border-radius: calc(var(--control-radius) / 2);
+  object-fit: cover;
+}
+
+/* A picture not read yet, or gone: the image glyph in its place. */
+.flow-prompt-picture-glyph {
+  display: inline-block;
+  position: relative;
+  background: var(--bg-secondary);
+}
+
+.flow-prompt-picture-glyph::after {
+  content: "";
+  position: absolute;
+  inset: 20%;
+  background-color: var(--text-muted);
+  mask: var(--icon-image) center / contain no-repeat;
+}
+
+.flow-prompt-image.missing > figcaption,
+.flow-prompt-chip.missing > .flow-prompt-chip-name {
+  color: var(--color-danger);
 }
 
 /* flex-basis 0, not auto: a <textarea>'s natural size ignores its content,

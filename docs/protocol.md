@@ -887,7 +887,7 @@ A **widget input** is an input port that also has an inline fallback control (a 
 
 The built-in node types are specified in [Flow nodes](flow-nodes.md), each under its type id: its ports, config, capability, and the rules it runs by. An Applet node's ports are its Applet's, not the registry's (see [Applet nodes](#applet-nodes)).
 
-**Paths in config come only from a drag off a tree**, never typed, and are re-read fresh on every run. Every node but `loadImage`, `loadVideo`, `generateImage` and `generateVideo` takes space paths only and refuses a path naming another root. A node may also take its path from a wire (see [Wired paths](#wired-paths)).
+**Paths in config come only from a drag off a tree**, never typed, and are re-read fresh on every run. Every node but `loadImage`, `loadVideo`, `prompt`, `generateImage` and `generateVideo` takes space paths only and refuses a path naming another root. A node may also take its path from a wire (see [Wired paths](#wired-paths)).
 
 #### App mode
 

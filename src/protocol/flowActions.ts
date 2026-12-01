@@ -3,7 +3,7 @@
 // what its wires reach and what those need.
 import type { NodeExecutionContext } from "./flowExecutors.ts";
 import { nodeLabel } from "./flowInputs.ts";
-import { FLOW_NODE_REGISTRY, nodesLeftOut } from "./flowNodes.ts";
+import { FLOW_NODE_REGISTRY, nodeCapabilities, nodesLeftOut } from "./flowNodes.ts";
 import { type RunResult, runFlow } from "./flowRuntime.ts";
 import type { FlowGraph, FlowNodeInstance } from "./types.ts";
 
@@ -26,9 +26,9 @@ export interface FlowAction {
 function writes(node: FlowNodeInstance): boolean {
   const definition = FLOW_NODE_REGISTRY[node.type];
   if (definition?.pathInput?.access === "write") return true;
-  const capability = definition?.capabilityFor?.(node.config);
-  return (
-    capability?.type === "writeDocument" || capability?.type === "generateImage" || capability?.type === "generateVideo"
+  return nodeCapabilities(node).some(
+    (capability) =>
+      capability.type === "writeDocument" || capability.type === "generateImage" || capability.type === "generateVideo",
   );
 }
 

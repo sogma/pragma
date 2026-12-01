@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
-import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, nodeCapabilities } from "../../src/protocol/flowNodes.ts";
 
 // docs/flow-nodes.md against the registry it documents. The copilot and the
 // agent API hand the doc to models that write Flows from it, so an entry
@@ -205,13 +205,16 @@ describe("docs/flow-nodes.md", () => {
         }
         const claims = [...(line ?? "").matchAll(CAPABILITY)];
         expect(claims).not.toHaveLength(0);
+        const derived = (config: Record<string, unknown>) => nodeCapabilities({ type: definition.type, config });
         for (const [, kind, key] of claims) {
           if (!key) {
-            expect(definition.capabilityFor({})).toEqual({ type: kind });
+            expect(derived({})).toEqual([{ type: kind }]);
             continue;
           }
+          // A key holding a list, as a Prompt's images, asks once for each.
           const path = "probe/probe.md";
-          expect(definition.capabilityFor({ [key]: path })).toEqual({ type: kind, path });
+          const one = derived({ [key]: path });
+          expect(one.length ? one : derived({ [key]: [path] })).toEqual([{ type: kind, path }]);
         }
       });
 

@@ -55,6 +55,12 @@ export interface MarkdownReference {
   isImage: boolean;
 }
 
+/** A link's or embed's text as Markdown holds it: a bracket or backslash
+ * would end it early or escape what follows, so each is escaped. */
+export function markdownLinkText(text: string): string {
+  return text.replace(/[[\]\\]/g, "\\$&");
+}
+
 const isAngled = (written: string): boolean => written.length >= 2 && written.startsWith("<") && written.endsWith(">");
 
 /** A link destination's text, without the angle brackets that may enclose it

@@ -17,6 +17,7 @@ import {
   FLOW_NODE_REGISTRY,
   FOR_EACH_END_SLOTS,
   GET_FIELD_SLOTS,
+  nodeCapabilities,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../protocol/flowNodes.ts";
@@ -262,21 +263,23 @@ async function pathProblems(spaceRoot: string, flowDir: string, graph: FlowGraph
   const problems: string[] = [];
   for (const node of graph.nodes) {
     const definition = FLOW_NODE_REGISTRY[node.type];
-    const capability = definition?.capabilityFor?.(node.config);
     // An Add Row's or Update Row's Table was read to fill the node in.
-    if (!capability || !("path" in capability) || Object.hasOwn(WRITES_TO, node.type)) continue;
-    const generates = capability.type === "generateImage" || capability.type === "generateVideo";
-    const writes = capability.type === "writeDocument" || generates;
-    const found = await findEntry(
-      spaceRoot,
-      flowDir,
-      capability.path,
-      writes ? "write" : "read",
-      capability.type === "writeDocument",
-    );
-    if (typeof found === "string") problems.push(`${nodeName(node, definition)}: ${found}`);
-    else if (generates && !found.isDirectory) {
-      problems.push(`${nodeName(node, definition)}: "${capability.path}" isn't a folder.`);
+    if (Object.hasOwn(WRITES_TO, node.type)) continue;
+    for (const capability of nodeCapabilities(node)) {
+      if (!("path" in capability)) continue;
+      const generates = capability.type === "generateImage" || capability.type === "generateVideo";
+      const writes = capability.type === "writeDocument" || generates;
+      const found = await findEntry(
+        spaceRoot,
+        flowDir,
+        capability.path,
+        writes ? "write" : "read",
+        capability.type === "writeDocument",
+      );
+      if (typeof found === "string") problems.push(`${nodeName(node, definition)}: ${found}`);
+      else if (generates && !found.isDirectory) {
+        problems.push(`${nodeName(node, definition)}: "${capability.path}" isn't a folder.`);
+      }
     }
   }
   return problems;

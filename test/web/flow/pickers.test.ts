@@ -433,7 +433,9 @@ describe("pickers", () => {
     drop(zone, "notes/a.md");
     expect(zone.textContent).toBe("Not a folder: notes/a.md");
     drop(zone, "lib:footage");
-    expect(zone.textContent).toBe("A library file can only go in a note, a media field or a Load Image node.");
+    expect(zone.textContent).toBe(
+      "A library file can only go in a note, a media field, a Load Image node or a Prompt.",
+    );
     expect(folderNode.config.folderPath).toBeUndefined();
 
     drop(zone, "notes");
@@ -916,13 +918,17 @@ describe("pickers", () => {
     const tableNode = node("loadRow");
     const tableZone = zoneOf(pickers.createLoadTablePicker(tableNode, document.createElement("span")).el);
     drop(tableZone, "lib:footage/rows.table.html");
-    expect(tableZone.textContent).toBe("A library file can only go in a note, a media field or a Load Image node.");
+    expect(tableZone.textContent).toBe(
+      "A library file can only go in a note, a media field, a Load Image node or a Prompt.",
+    );
     expect(tableNode.config.tablePath).toBeUndefined();
 
     const noteNode = node("loadNote");
     const noteZone = zoneOf(pickers.createLoadNotePicker(noteNode).el);
     drop(noteZone, "lib:footage/notes.md");
-    expect(noteZone.textContent).toBe("A library file can only go in a note, a media field or a Load Image node.");
+    expect(noteZone.textContent).toBe(
+      "A library file can only go in a note, a media field, a Load Image node or a Prompt.",
+    );
     expect(noteNode.config.notePath).toBeUndefined();
 
     // The folder pickers would otherwise have said "Not a folder", which is
@@ -930,7 +936,9 @@ describe("pickers", () => {
     const folderNode = node("loadFolderImage");
     const folderZone = zoneOf(pickers.createFolderPicker(folderNode).el);
     drop(folderZone, "lib:footage");
-    expect(folderZone.textContent).toBe("A library file can only go in a note, a media field or a Load Image node.");
+    expect(folderZone.textContent).toBe(
+      "A library file can only go in a note, a media field, a Load Image node or a Prompt.",
+    );
     expect(folderNode.config.folderPath).toBeUndefined();
     expect(deps.persistGraph).not.toHaveBeenCalled();
   });

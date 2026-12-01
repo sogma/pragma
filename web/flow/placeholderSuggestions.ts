@@ -1,8 +1,8 @@
 // The suggester for text a Flow's run fills: once `{{` is typed, the
 // placeholders that box's run fills, each with what it gives now or where
-// its value comes from, and in a Prompt whose text reaches a Generate node,
-// once `@` is, the image pins wired there. A box offers only what its run
-// fills, so nothing picked is left standing as written.
+// its value comes from, and in a Prompt, once `@` is, its own images, or the
+// image pins wired into the Generate nodes its text reaches. A box offers
+// only what its run fills, so nothing picked is left standing as written.
 //
 // A text box and a Prompt's editor share the list and its keys; only how
 // each reads the text before its caret and writes a pick differs.
@@ -10,7 +10,14 @@
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { DATE_OFFERS, fillDates, readClock } from "../../src/protocol/datePlaceholders.ts";
-import { FLOW_NODE_REGISTRY, TEMPLATE_VARIABLE_SLOTS, TEMPLATE_VARIABLES_MAX } from "../../src/protocol/flowNodes.ts";
+import {
+  FLOW_NODE_REGISTRY,
+  IMAGE_REFERENCE_SLOTS,
+  promptImagePaths,
+  TEMPLATE_VARIABLE_SLOTS,
+  TEMPLATE_VARIABLES_MAX,
+} from "../../src/protocol/flowNodes.ts";
+import { promptImageName } from "../../src/protocol/promptImages.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 import { createSuggestionList, type SuggestionAnchor, type SuggestionRow } from "../lib/suggestionList.ts";
 
@@ -46,14 +53,24 @@ export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): Plac
   return [...slots, ...dateChoices(now)];
 }
 
-/** What a Prompt's text offers after `@`: the reference pins, images and
- * clips, wired into each Generate node it reaches, straight or through a
- * Template Variables. */
+/** What a Prompt's text offers after `@`: its own images, each by name,
+ * when it holds any, since a Generate node takes no pins beside them. Else
+ * the reference pins, images and clips, wired into each Generate node it
+ * reaches, straight or through a Template Variables. */
 export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[] {
+  const prompt = graph.nodes.find((node) => node.id === nodeId);
+  const held = prompt ? promptImagePaths(prompt.config) : [];
+  if (held.length) {
+    return held.map((path, index) => ({
+      text: `@${IMAGE_REFERENCE_SLOTS.portId(index + 1)}`,
+      detail: promptImageName(path),
+    }));
+  }
   const pins: PlaceholderChoice[] = [];
   const reach = (from: string, visited: Set<string>): void => {
     for (const edge of graph.edges) {
-      if (edge.source !== from || edge.sourcePort !== "text" || visited.has(edge.target)) continue;
+      const out = edge.sourcePort === "text" || edge.sourcePort === "prompt";
+      if (edge.source !== from || !out || visited.has(edge.target)) continue;
       const target = graph.nodes.find((node) => node.id === edge.target);
       if (!target) continue;
       if (target.type === "templateVariables" && edge.targetPort === "source") {

@@ -19,6 +19,7 @@ import {
   isFieldOutput,
   nodePorts,
   nodesLeftOut,
+  promptImagePaths,
 } from "../../src/protocol/flowNodes.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -52,6 +53,7 @@ import type { FlowElements } from "./flowElements.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createPickers, folderPickKey, type PathPicker, type PickerDeps, type Pickers, sourceIn } from "./pickers.ts";
+import { createPromptImages } from "./promptImages.ts";
 import { createResultClip, type ResultClip } from "./resultClip.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -563,6 +565,18 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return wrap;
     }
 
+    // A Prompt's images show above its text, offering nothing: what it holds
+    // is the graph's, as a Load Row's Table is.
+    if (node.type === "prompt" && promptImagePaths(node.config).length) {
+      const images = createPromptImages(node, {
+        flowPath: deps.flowPath,
+        persistGraph: () => persistAppModeEdit(node.id),
+        saveGraphNow: deps.saveGraphNow,
+        ensureCapability: deps.ensureCapability,
+        read: deps.read,
+      });
+      wrap.appendChild(images.strip);
+    }
     const textarea = document.createElement("textarea");
     textarea.className = "form-input";
     textarea.rows = 3;

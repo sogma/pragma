@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "../../../src/protocol/types.ts";
 import { ApiError } from "../../../web/core/apiClient.ts";
+import { noteDragInFlight } from "../../../web/core/paths.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "../../../web/flow/nodeCard.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
@@ -2134,6 +2135,98 @@ describe("nodeCard spellcheck", () => {
     spellcheck.set(false);
     expect(dispatch).not.toHaveBeenCalled();
     dispatch.mockRestore();
+  });
+});
+
+describe("a Prompt's images", () => {
+  const picture = { kind: "image" as const, mediaType: "image/png", data: "AAAA" };
+  const outputRow = (el: HTMLElement, id: string) =>
+    el.querySelector(`.handle.source[data-handleid="${id}"]`)?.closest(".flow-port-row") as HTMLElement;
+  const outputIds = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>(".flow-node-outputs .handle.source")].map((handle) => handle.dataset.handleid);
+
+  it("shows its images above its text, draws each of their mentions as the picture, and has no info button", async () => {
+    const { cards, deps, graph } = setup();
+    vi.mocked(deps.read).mockResolvedValue(picture);
+    const prompt = node("prompt", {
+      text: "@image_1 climbs @image_3",
+      imagePaths: ["art/keeper.png", "art/tower.png"],
+    });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    await vi.waitFor(() => expect(el.querySelectorAll(".flow-prompt-image > img")).toHaveLength(2));
+    expect([...el.querySelectorAll(".flow-prompt-image figcaption")].map((caption) => caption.textContent)).toEqual([
+      "image_1",
+      "image_2",
+    ]);
+    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "art/keeper.png" }, false);
+    expect(el.querySelector(".flow-node-textbox-info")).toBeNull();
+    expect([...el.querySelectorAll(".flow-prompt-chip-name")].map((name) => name.textContent)).toEqual(["keeper"]);
+    expect(el.querySelector(".flow-prompt-chip > img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    // Past its images, a mention names a Generate node's pin, marked as ever.
+    expect([...el.querySelectorAll(".cm-image-mention")].map((mention) => mention.textContent)).toEqual(["@image_3"]);
+  });
+
+  it("shows its prompt output above text, while it holds an image or the pin has a wire", () => {
+    const { cards, graph } = setup();
+    const plain = node("prompt", { text: "hello" });
+    const holding = { ...node("prompt", { imagePaths: ["art/keeper.png"] }), id: "prompt-2" };
+    graph.nodes.push(plain, holding);
+    const el = cards.build(plain);
+    expect(outputIds(el)).toEqual(["prompt", "text"]);
+    expect(outputRow(el, "prompt").hidden).toBe(true);
+    expect(outputRow(cards.build(holding), "prompt").hidden).toBe(false);
+
+    graph.edges.push({ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen", targetPort: "prompt" });
+    cards.updateOutputHandleVisibility("prompt-1", "prompt");
+    expect(outputRow(el, "prompt").hidden).toBe(false);
+  });
+
+  it("takes an image dragged from the tree as its mention, the drag its consent to read it", async () => {
+    const { cards, deps, graph } = setup();
+    vi.mocked(deps.read).mockResolvedValue(picture);
+    const prompt = node("prompt", { text: "climbs" });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    document.body.appendChild(el);
+    noteDragInFlight("art/keeper.png");
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperties(drop, {
+      dataTransfer: {
+        value: { getData: (type: string) => (type === "text/plain" ? "art/keeper.png" : ""), types: [] },
+      },
+      clientX: { value: 0 },
+      clientY: { value: 0 },
+    });
+    (el.querySelector(".cm-content") as HTMLElement).dispatchEvent(drop);
+    noteDragInFlight(undefined);
+
+    expect(drop.defaultPrevented).toBe(true);
+    expect(prompt.config.imagePaths).toEqual(["art/keeper.png"]);
+    expect(prompt.config.text).toMatch(/^@image_1 climbs$|^climbs @image_1$/);
+    expect(outputRow(el, "prompt").hidden).toBe(false);
+    await vi.waitFor(() =>
+      expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "art/keeper.png" }, true),
+    );
+    expect(deps.saveGraphNow).toHaveBeenCalled();
+    el.remove();
+  });
+
+  it("lets an image go from its thumbnail's menu, with its mentions, and moves later ones down", () => {
+    const { cards, deps, graph } = setup();
+    const prompt = node("prompt", {
+      text: "@image_1 climbs @image_2",
+      imagePaths: ["art/keeper.png", "art/tower.png"],
+    });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    contextMenuOn(el.querySelector(".flow-prompt-image") as HTMLElement);
+    const [, , target, clear] = vi.mocked(deps.menus.openChipMenu).mock.calls[0];
+    expect(target).toEqual({ file: "art/keeper.png" });
+    clear?.();
+    expect(prompt.config.imagePaths).toEqual(["art/tower.png"]);
+    expect(prompt.config.text).toBe("climbs @image_1");
+    expect(el.querySelectorAll(".flow-prompt-image")).toHaveLength(1);
   });
 });
 

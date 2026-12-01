@@ -1,0 +1,342 @@
+// A Prompt's own images on its card and in App mode (docs/flow-nodes.md,
+// prompt): the thumbnails above its text, each of their mentions drawn as
+// its picture, and a tree drop onto the text that adds one.
+import {
+  type EditorState,
+  type Extension,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  Transaction,
+} from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  dropCursor,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
+} from "@codemirror/view";
+import {
+  IMAGE_REFERENCE_SLOTS,
+  IMAGE_REFERENCES_MAX,
+  PROMPT_IMAGES_KEY,
+  promptImagePaths,
+} from "../../src/protocol/flowNodes.ts";
+import { promptImageName, withoutPromptImage } from "../../src/protocol/promptImages.ts";
+import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
+import {
+  type FlowCapabilityDeclaration,
+  type FlowNodeInstance,
+  notARasterImage,
+  rasterImageMediaTypeForPath,
+} from "../../src/protocol/types.ts";
+import type { SandboxReadResult } from "../core/apiClient.ts";
+import { draggedPathInFlight, isEntryDrop, readDraggedPath } from "../core/paths.ts";
+import type { ChipTarget } from "./flowMenus.ts";
+import { flowStoredPath, flowTreePath } from "./flowPaths.ts";
+import { isMissingFile } from "./pickers.ts";
+
+export interface PromptImagesDeps {
+  flowPath(): string;
+  persistGraph(): void;
+  saveGraphNow(): Promise<boolean>;
+  ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
+  read(path: string): Promise<SandboxReadResult | undefined>;
+  // App mode passes none: its thumbnails offer nothing.
+  openChipMenu?(clientX: number, clientY: number, target: ChipTarget, clear?: () => void): void;
+  previewResult?(path: string): void;
+  // The list changed: the card shows or hides its prompt output.
+  changed?(): void;
+  // A drop it won't take, said where the card says a run's failure.
+  refuse?(message: string): void;
+  // An image found gone, in the run's words, or found again.
+  fileMissing?(message: string | undefined): void;
+}
+
+export interface PromptImages {
+  // The thumbnails, one per image in list order, captioned with its mention.
+  strip: HTMLElement;
+  // For the Prompt's text editor: mentions drawn as pictures, and the drop.
+  editor: Extension;
+  dispose(): void;
+}
+
+// What the editor knows of each image: its name, and its picture once read.
+interface HeldImage {
+  name: string;
+  src?: string;
+  missing?: string;
+}
+
+const setHeld = StateEffect.define<readonly HeldImage[]>();
+
+const heldField = StateField.define<readonly HeldImage[]>({
+  create: () => [],
+  update: (held, transaction) => {
+    for (const effect of transaction.effects) if (effect.is(setHeld)) return effect.value;
+    return held;
+  },
+});
+
+/** How many images the editor's Prompt holds: their mentions are drawn as
+ * pictures, never marked as a Generate node's pins. */
+export function heldImageCount(state: EditorState): number {
+  return state.field(heldField, false)?.length ?? 0;
+}
+
+class ImageChip extends WidgetType {
+  constructor(
+    readonly pin: number,
+    readonly image: HeldImage,
+  ) {
+    super();
+  }
+
+  eq(other: ImageChip): boolean {
+    return (
+      other.pin === this.pin &&
+      other.image.name === this.image.name &&
+      other.image.src === this.image.src &&
+      other.image.missing === this.image.missing
+    );
+  }
+
+  toDOM(): HTMLElement {
+    const chip = document.createElement("span");
+    chip.className = "flow-prompt-chip";
+    chip.classList.toggle("missing", this.image.missing !== undefined);
+    chip.dataset.tooltip = this.image.missing ?? `@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`;
+    chip.appendChild(pictureOf(this.image));
+    const name = document.createElement("span");
+    name.className = "flow-prompt-chip-name";
+    name.textContent = this.image.name;
+    chip.appendChild(name);
+    return chip;
+  }
+}
+
+// A picture once read, else the image glyph in its place.
+function pictureOf(image: HeldImage): HTMLElement {
+  if (!image.src) {
+    const glyph = document.createElement("span");
+    glyph.className = "flow-prompt-picture-glyph";
+    return glyph;
+  }
+  const img = document.createElement("img");
+  img.alt = "";
+  img.src = image.src;
+  img.draggable = false;
+  return img;
+}
+
+function chipDecorations(view: EditorView): DecorationSet {
+  const held = view.state.field(heldField, false) ?? [];
+  const builder = new RangeSetBuilder<Decoration>();
+  if (!held.length) return builder.finish();
+  for (const { from, to } of view.visibleRanges) {
+    const text = view.state.doc.sliceString(from, to);
+    for (const { start, end, pin } of referenceMentions(text, "image")) {
+      const image = held[pin - 1];
+      if (image) builder.add(from + start, from + end, Decoration.replace({ widget: new ImageChip(pin, image) }));
+    }
+  }
+  return builder.finish();
+}
+
+const chipPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = chipDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.startState.field(heldField, false) !== update.state.field(heldField, false)
+      ) {
+        this.decorations = chipDecorations(update.view);
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
+// A mention drawn as its picture is one thing to the caret: it steps over it
+// and a delete takes it whole.
+const atomicChips = EditorView.atomicRanges.of((view) => view.plugin(chipPlugin)?.decorations ?? Decoration.none);
+
+// The mention a drop writes, a space set apart from the words either side.
+function spacedMention(state: EditorState, at: number, mention: string): string {
+  const before = at > 0 ? state.sliceDoc(at - 1, at) : "";
+  const after = state.sliceDoc(at, at + 1);
+  return `${before && !/\s/.test(before) ? " " : ""}${mention}${after && !/\s/.test(after) ? " " : ""}`;
+}
+
+export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDeps): PromptImages {
+  const strip = document.createElement("div");
+  strip.className = "flow-prompt-images nodrag";
+  // Pictures by stored path, read once: a drop or a removal draws again.
+  const read = new Map<string, HeldImage>();
+  let view: EditorView | undefined;
+  let disposed = false;
+  // Takes back only a message it handed on: the card shows it in the line a
+  // run's failure takes, and a run's own failure stays until the next run.
+  let reportedMissing = false;
+  function reportMissing(): void {
+    const message = promptImagePaths(node.config)
+      .map((path) => read.get(path)?.missing)
+      .find((each) => each !== undefined);
+    if (message === undefined && !reportedMissing) return;
+    reportedMissing = message !== undefined;
+    deps.fileMissing?.(message);
+  }
+
+  const shown = (stored: string): string => flowTreePath(deps.flowPath(), stored);
+  const heldImages = (): HeldImage[] =>
+    promptImagePaths(node.config).map((path) => read.get(path) ?? { name: promptImageName(path) });
+
+  function render(): void {
+    strip.replaceChildren(
+      ...promptImagePaths(node.config).map((path, index) => {
+        const held = read.get(path) ?? { name: promptImageName(path) };
+        const figure = document.createElement("figure");
+        figure.className = "flow-prompt-image";
+        figure.classList.toggle("missing", held.missing !== undefined);
+        figure.dataset.tooltip = held.missing ?? shown(path);
+        figure.appendChild(pictureOf(held));
+        const caption = document.createElement("figcaption");
+        caption.textContent = IMAGE_REFERENCE_SLOTS.portId(index + 1);
+        figure.appendChild(caption);
+        if (deps.previewResult) figure.addEventListener("click", () => deps.previewResult?.(shown(path)));
+        if (deps.openChipMenu) {
+          figure.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            deps.openChipMenu?.(event.clientX, event.clientY, { file: shown(path) }, () => remove(index + 1));
+          });
+        }
+        return figure;
+      }),
+    );
+    view?.dispatch({ effects: setHeld.of(heldImages()) });
+  }
+
+  // Through the grant a run asks for, so a drop's Allow is the run's too.
+  async function load(path: string, consented = false): Promise<void> {
+    if (!rasterImageMediaTypeForPath(path)) {
+      read.set(path, { name: promptImageName(path), missing: notARasterImage(path) });
+      reportMissing();
+      render();
+      return;
+    }
+    if (!(await deps.ensureCapability({ type: "readFile", path }, consented)) || disposed) return;
+    try {
+      const result = await deps.read(path);
+      if (result?.kind !== "image") return;
+      read.set(path, { name: promptImageName(path), src: `data:${result.mediaType};base64,${result.data}` });
+    } catch (error) {
+      if (!isMissingFile(error)) return;
+      read.set(path, { name: promptImageName(path), missing: error.message });
+    }
+    if (disposed) return;
+    reportMissing();
+    render();
+  }
+
+  function setPaths(paths: string[]): void {
+    if (paths.length) node.config[PROMPT_IMAGES_KEY] = paths;
+    else delete node.config[PROMPT_IMAGES_KEY];
+  }
+
+  // Its mentions go with it and later ones step down, kept out of the text's
+  // undo, which would bring back a mention its list no longer holds.
+  function remove(pin: number): void {
+    const paths = promptImagePaths(node.config);
+    paths.splice(pin - 1, 1);
+    setPaths(paths);
+    const text = view ? view.state.doc.toString() : typeof node.config.text === "string" ? node.config.text : "";
+    const next = withoutPromptImage(text, pin);
+    if (view && next !== text) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: next },
+        annotations: Transaction.addToHistory.of(false),
+      });
+    } else {
+      node.config.text = next;
+    }
+    render();
+    reportMissing();
+    deps.changed?.();
+    deps.persistGraph();
+  }
+
+  // A raster image dragged from a tree: written where it lands as its
+  // mention, the one it has if the Prompt holds it already.
+  function drop(event: DragEvent, editor: EditorView): boolean {
+    const dragged = readDraggedPath(event);
+    if (!dragged || !rasterImageMediaTypeForPath(dragged.path)) return false;
+    event.preventDefault();
+    const consented = isEntryDrop(event);
+    const stored = flowStoredPath(deps.flowPath(), dragged);
+    const paths = promptImagePaths(node.config);
+    let pin = paths.findIndex((path) => shown(path) === shown(stored)) + 1;
+    if (!pin) {
+      if (paths.length >= IMAGE_REFERENCES_MAX) {
+        deps.refuse?.(`A Prompt holds at most ${IMAGE_REFERENCES_MAX} images`);
+        return true;
+      }
+      setPaths([...paths, stored]);
+      pin = paths.length + 1;
+    }
+    const at = editor.posAtCoords({ x: event.clientX, y: event.clientY }) ?? editor.state.selection.main.head;
+    const insert = spacedMention(editor.state, at, `@${IMAGE_REFERENCE_SLOTS.portId(pin)}`);
+    editor.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
+    editor.focus();
+    render();
+    deps.changed?.();
+    deps.persistGraph();
+    void (async () => {
+      // Recording the grant needs the graph on disk to ask for it already.
+      if (await deps.saveGraphNow()) await load(stored, consented);
+    })();
+    return true;
+  }
+
+  const editor: Extension = [
+    heldField.init(heldImages),
+    chipPlugin,
+    atomicChips,
+    dropCursor(),
+    ViewPlugin.define((editorView) => {
+      view = editorView;
+      return {
+        destroy: () => {
+          if (view === editorView) view = undefined;
+        },
+      };
+    }),
+    EditorView.domEventHandlers({
+      dragover: (event) => {
+        const dragged = draggedPathInFlight();
+        if (!dragged || !rasterImageMediaTypeForPath(dragged.path)) return false;
+        event.preventDefault();
+        return false;
+      },
+      drop: (event, editorView) => drop(event, editorView),
+    }),
+  ];
+
+  render();
+  for (const path of promptImagePaths(node.config)) void load(path);
+
+  return {
+    strip,
+    editor,
+    dispose: () => {
+      disposed = true;
+    },
+  };
+}

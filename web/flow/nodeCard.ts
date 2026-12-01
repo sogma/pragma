@@ -3,7 +3,7 @@
 // cards, and supplies through deps the few things a card needs from it.
 // The per-node registrations a run and an edge change consult live here
 // too, keyed by node id (and port id where a node has several).
-import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, placeholder, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { HandleType as XYHandleType } from "@xyflow/system";
 import { minimalSetup } from "codemirror";
@@ -29,6 +29,7 @@ import {
   intValue,
   isFieldOutput,
   nodePorts,
+  promptImagePaths,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../../src/protocol/flowNodes.ts";
@@ -109,6 +110,7 @@ import {
   promptPins,
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
+import { createPromptImages, heldImageCount, type PromptImages } from "./promptImages.ts";
 
 export const NODE_WIDTH = 240;
 // An Applet brings its own interface, which needs the room.
@@ -252,8 +254,11 @@ function buildMentionDecorations(view: EditorView): DecorationSet {
     // adding — RangeSetBuilder requires strictly increasing positions, which
     // one matchAll pass gets for free but combining two doesn't.
     const matches: { start: number; end: number; className: string }[] = [];
+    // A Prompt's own images are drawn as their pictures (promptImages.ts).
+    const held = heldImageCount(view.state);
     for (const kind of ["image", "video"] as const) {
       for (const mention of referenceMentions(text, kind)) {
+        if (kind === "image" && mention.pin <= held) continue;
         const className = kind === "image" ? "cm-image-mention" : "cm-video-mention";
         matches.push({ start: from + mention.start, end: from + mention.end, className });
       }
@@ -291,7 +296,7 @@ export interface NodeCardDeps {
   graph(): FlowGraph;
   persistGraph(): void;
   saveGraphNow(): Promise<boolean>;
-  ensureCapability(capability: FlowCapabilityDeclaration): Promise<boolean>;
+  ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
@@ -447,6 +452,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const unnamedDots = new WeakMap<HTMLElement, string>();
   // Each Load Video's clip, by node id, so its player goes with the card.
   const clipPickers = new Map<string, ClipPicker>();
+  // Each Prompt's images, and its prompt output's row, which shows while it
+  // holds one or has a wire.
+  const promptImageViews = new Map<string, PromptImages>();
+  const promptOutputRows = new Map<string, HTMLElement>();
   // Each Add Row's Table chip, by node id, read again when a wire into its
   // path comes or goes: its stat line says what the Table still gives.
   const tablePickers = new Map<string, AddRowPicker>();
@@ -863,6 +872,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // means at least one. Same call sites as the input version.
   function updateOutputHandleVisibility(nodeId: string, portId: string): void {
     dropMissingPin(nodeId, portId, "source");
+    if (portId === "prompt" && syncPromptOutput(nodeId)) deps.onLayoutChange(nodeId);
     const key = `${nodeId}:${portId}`;
     const connected = deps.graph().edges.some((e) => e.source === nodeId && e.sourcePort === portId);
     outputHandleEls.get(key)?.classList.toggle("unconnected", !connected);
@@ -1924,23 +1934,43 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return row;
   }
 
-  // Prompt's only hint that the @image_N vocabulary does anything. Docked
-  // in the input column, which Prompt otherwise leaves empty, so it sits
-  // inline with the "text" output row instead of a dedicated row pushing
-  // the textbox down.
-  function createMentionInfoRow(): HTMLDivElement {
-    const row = document.createElement("div");
-    row.className = "flow-port-row flow-node-mention-info-row";
-    const info = document.createElement("button");
-    info.type = "button";
-    info.className = "icon-button flow-node-textbox-info nodrag";
-    info.dataset.tooltip = "Type @image_1 to reference the image connected to a Generate node's image_1";
-    info.setAttribute("aria-label", "Mention syntax help");
-    const infoIcon = document.createElement("span");
-    infoIcon.className = "flow-node-textbox-info-icon";
-    info.appendChild(infoIcon);
-    row.appendChild(info);
-    return row;
+  // A Prompt's images: thumbnails in the input column, which a Prompt
+  // otherwise leaves empty, so they sit beside its output rows.
+  function createCardPromptImages(node: FlowNodeInstance): PromptImages {
+    promptImageViews.get(node.id)?.dispose();
+    const images = createPromptImages(node, {
+      flowPath: deps.flowPath,
+      persistGraph,
+      saveGraphNow: deps.saveGraphNow,
+      ensureCapability: deps.ensureCapability,
+      read: deps.read,
+      openChipMenu: deps.menus.openChipMenu,
+      previewResult: deps.previewResult,
+      changed: () => {
+        syncPromptOutput(node.id);
+        deps.onLayoutChange(node.id);
+      },
+      refuse: (message) => showError(node.id, message),
+      fileMissing: (message) => {
+        showError(node.id, message);
+        deps.fileMissing(node.id, message);
+      },
+    });
+    promptImageViews.set(node.id, images);
+    return images;
+  }
+
+  // Shown while the Prompt holds an image or the pin has a wire, so a Prompt
+  // of text alone shows the one output it gives.
+  function syncPromptOutput(nodeId: string): boolean {
+    const row = promptOutputRows.get(nodeId);
+    const node = deps.graph().nodes.find((each) => each.id === nodeId);
+    if (!row || !node) return false;
+    const wired = deps.graph().edges.some((edge) => edge.source === nodeId && edge.sourcePort === "prompt");
+    const hidden = !wired && promptImagePaths(node.config).length === 0;
+    if (row.hidden === hidden) return false;
+    row.hidden = hidden;
+    return true;
   }
 
   // Prompt's and Note's whole config: one flex:1 CodeMirror editor on the
@@ -1948,7 +1978,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // <textarea> so the mention chips are real editable text — a colored
   // overlay on an invisible textarea drifts out of sync once a chip's
   // padding makes it wider than the characters beneath.
-  function createEditableTextbox(node: FlowNodeInstance): HTMLDivElement {
+  function createEditableTextbox(node: FlowNodeInstance, extra: Extension = []): HTMLDivElement {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-textbox";
 
@@ -1965,6 +1995,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
           mentionHighlighter,
           selectedTextMark,
           spelling.of([]),
+          extra,
           node.type === "prompt"
             ? promptSuggestions(
                 () => promptChoices(deps.graph(), node.id, new Date()),
@@ -2399,7 +2430,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     bodyEl.className = "flow-node-body";
     const inputsEl = document.createElement("div");
     inputsEl.className = "flow-node-inputs";
-    if (flowNode.type === "prompt") inputsEl.appendChild(createMentionInfoRow());
+    const promptImages = flowNode.type === "prompt" ? createCardPromptImages(flowNode) : undefined;
+    if (promptImages) inputsEl.appendChild(promptImages.strip);
     const ports = nodePorts(flowNode);
     const columns =
       flowNode.type === MAKE_OBJECT_NODE_TYPE
@@ -2476,6 +2508,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (port.id === "rows") rowsPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "text") textPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "path" && LOADER_TYPES.has(flowNode.type)) pathOutput = { port, row };
+      if (flowNode.type === "prompt" && port.id === "prompt") promptOutputRows.set(flowNode.id, row);
       outputsEl.appendChild(row);
     }
     if (flowNode.type === "getField") {
@@ -2491,6 +2524,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       inputsEl.appendChild(createAddSlotRow(flowNode, FOR_EACH_END_VIEW, inputsEl, buildRow));
     }
     outputsEl.append(...createMissingPinRows(flowNode, "source"));
+    if (flowNode.type === "prompt") syncPromptOutput(flowNode.id);
     bodyEl.append(inputsEl, outputsEl);
     showConfigPinValues(flowNode);
 
@@ -2596,7 +2630,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       sourceRefreshers.set(flowNode.id, picker.refresh);
       contentEl.appendChild(picker.el);
     } else if (flowNode.type === "prompt" || flowNode.type === "comment") {
-      contentEl.appendChild(createEditableTextbox(flowNode));
+      contentEl.appendChild(createEditableTextbox(flowNode, promptImages?.editor));
     } else if (definition.configFields.length > 0) {
       const configEl = document.createElement("div");
       configEl.className = "flow-node-config";
@@ -2747,6 +2781,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       titleEls.delete(nodeId);
       clipPickers.get(nodeId)?.dispose();
       clipPickers.delete(nodeId);
+      promptImageViews.get(nodeId)?.dispose();
+      promptImageViews.delete(nodeId);
+      promptOutputRows.delete(nodeId);
       tablePickers.delete(nodeId);
       heldViews.delete(nodeId);
       contextReports.delete(nodeId);
@@ -2772,6 +2809,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       appletFrames.clear();
       for (const editor of textEditors.values()) editor.dispose();
       textEditors.clear();
+      for (const images of promptImageViews.values()) images.dispose();
+      promptImageViews.clear();
+      promptOutputRows.clear();
       for (const map of [
         resultEls,
         textboxEls,

@@ -52,12 +52,14 @@ import {
   intValue,
   modelSettingValues,
   numberToTextDigits,
+  promptImagePaths,
   TEMPLATE_VARIABLES_MAX,
   VIDEO_REFERENCE_SLOTS,
   VIDEO_REFERENCES_MAX,
 } from "./flowNodes.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
+import { embedPromptImages } from "./promptImages.ts";
 import { type MentionKind, mentionedPins } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import {
@@ -1154,10 +1156,33 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   return { objects: { type: "object", value: result.objects } };
 };
 
-// A pure static text source — no upstream inputs at all, just the typed-in
-// config value, its dates filled. See FLOW_NODE_REGISTRY's prompt entry.
-const prompt: NodeExecutor = async (node, _inputs, context) => {
-  return { text: { type: "text", value: fillDates(configString(node, "text"), context.clock) } };
+// A static source with no upstream inputs: the typed-in text, its dates
+// filled, and the images it holds. See FLOW_NODE_REGISTRY's prompt entry.
+const prompt: NodeExecutor = async (node, _inputs, context, wired) => {
+  const text = fillDates(configString(node, "text"), context.clock);
+  const paths = promptImagePaths(node.config);
+  if (paths.length > IMAGE_REFERENCES_MAX) {
+    throw new Error(`A Prompt holds at most ${IMAGE_REFERENCES_MAX} images, and this one names ${paths.length}`);
+  }
+  const images: PromptImage[] = [];
+  // Its images go only by `prompt`: a Prompt wired by its text reads none.
+  if (!wired || wired.has("prompt")) {
+    for (const path of paths) {
+      // Before anything is asked: a grant to read what the node refuses is no use.
+      if (!rasterImageMediaTypeForPath(path)) throw new Error(notARasterImage(path));
+      if (!(await context.ensureCapability({ type: "readFile", path }))) {
+        throw new Error(`Permission denied to read "${path}"`);
+      }
+      const result = await context.sandbox.read("flow", context.flowPath, path);
+      if (result.kind !== "image") throw new Error(`"${path}" is no longer an image`);
+      images.push({ mediaType: result.mediaType, data: result.data });
+    }
+  }
+  const targets = paths.map((path) => resolveDeclaredPath(dirnameOf(context.flowPath), path));
+  return {
+    prompt: { type: "prompt", text, images },
+    text: { type: "text", value: embedPromptImages(text, targets) },
+  };
 };
 
 // The card and App mode only ever store one of the options, so a pick that

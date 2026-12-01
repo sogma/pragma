@@ -14,7 +14,7 @@ import {
   type HandleType as XYHandleType,
 } from "@xyflow/system";
 import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
-import { FLOW_NODE_REGISTRY, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, nodeCapabilities, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowEdgeInstance,
@@ -547,8 +547,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     // A seeded path is a file the writer just dragged in. The grant and the
     // picker's first read are both checked against the graph on disk, so the
     // file must name this node first; the drag is the consent (protocol.md).
-    const dragged = seed !== undefined && (await saveGraphNow()) ? definition.capabilityFor?.(config) : undefined;
-    if (dragged) await ensureFlowCapability(dragged, true);
+    const dragged = seed !== undefined && (await saveGraphNow()) ? nodeCapabilities(flowNode) : [];
+    for (const capability of dragged) await ensureFlowCapability(capability, true);
     for (const node of added) mountNode(node);
     renderEdges();
     persistGraph();

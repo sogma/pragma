@@ -9,6 +9,7 @@ import {
   intValue,
   modelSettingValues,
   moveOnAfterRun,
+  nodeCapabilities,
   nodesLeftOut,
   runCapabilities,
   stepInt,
@@ -302,6 +303,22 @@ describe("computeFlowCapabilities", () => {
       graphOf([node({ id: "n1", type: "loadRow", config: { tablePath: "writing-prompts.table.html" } })]),
     );
     expect(caps).toEqual([{ type: "readFile", path: "space:writing-prompts.table.html" }]);
+  });
+
+  // The grant a drop gives is checked against the graph on disk, so a
+  // Prompt asks for its images whatever its outputs are wired to.
+  it("derives a readFile capability for each image a Prompt holds, however it is wired", () => {
+    const prompt = node({
+      id: "p1",
+      type: "prompt",
+      config: { text: "@image_1 by @image_2", imagePaths: ["art/keeper.png", "lib:stills/tower.jpg"] },
+    });
+    expect(capabilitiesOf(graphOf([prompt]))).toEqual([
+      { type: "readFile", path: "space:art/keeper.png" },
+      { type: "readFile", path: "lib:stills/tower.jpg" },
+    ]);
+    expect(nodeCapabilities(prompt, new Set(["text"]))).toHaveLength(2);
+    expect(nodeCapabilities({ type: "prompt", config: { text: "hello" } })).toEqual([]);
   });
 
   it("contributes nothing for a loadRow node with no tablePath configured", () => {

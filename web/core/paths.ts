@@ -462,7 +462,8 @@ export function isEntryDrop(event: DragEvent): boolean {
  * handed a library path. One message in one place, because every such target
  * refuses for the identical reason and a person dragging between panels
  * should not get a different explanation per drop zone. */
-export const LIBRARY_DROP_REFUSAL = "A library file can only go in a note, a media field or a Load Image node.";
+export const LIBRARY_DROP_REFUSAL =
+  "A library file can only go in a note, a media field, a Load Image node or a Prompt.";
 
 /** Reads a drag for a target that resolves paths against the space only:
  * the space-relative path, or undefined — after passing LIBRARY_DROP_REFUSAL

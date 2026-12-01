@@ -1960,6 +1960,75 @@ describe("the Generate Image node", () => {
   });
 });
 
+describe("the Prompt node's images", () => {
+  const promptNode = (config: Record<string, unknown>): FlowNodeInstance => ({
+    id: "prompt-1",
+    type: "prompt",
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const held = promptNode({ text: "@image_1 climbs @image_2", imagePaths: ["art/keeper.png", "lib:stills/tower.jpg"] });
+  const reading = () =>
+    vi.fn(async (_kind: string, _flow: string, path: string) => ({
+      kind: "image" as const,
+      mediaType: path.endsWith(".png") ? "image/png" : "image/jpeg",
+      data: PNG_BASE64,
+    }));
+
+  it("hands its text and images on by prompt, each read under its own grant", async () => {
+    const read = reading();
+    const ensureCapability = vi.fn(async () => true);
+    const sandbox = { ...context().sandbox, read };
+    const outputs = await NODE_EXECUTORS.prompt(held, {}, context({ sandbox, ensureCapability }), new Set(["prompt"]));
+    expect(ensureCapability.mock.calls).toEqual([
+      [{ type: "readFile", path: "art/keeper.png" }],
+      [{ type: "readFile", path: "lib:stills/tower.jpg" }],
+    ]);
+    expect(read.mock.calls.map((call) => call[2])).toEqual(["art/keeper.png", "lib:stills/tower.jpg"]);
+    expect(outputs.prompt).toEqual({
+      type: "prompt",
+      text: "@image_1 climbs @image_2",
+      images: [
+        { mediaType: "image/png", data: PNG_BASE64 },
+        { mediaType: "image/jpeg", data: PNG_BASE64 },
+      ],
+    });
+  });
+
+  // What a note holds, so no Generate node reads one as its own pin's.
+  it("writes each image in its text output as an embed, reading none while only text is wired", async () => {
+    const read = reading();
+    const ensureCapability = vi.fn(async () => true);
+    const sandbox = { ...context().sandbox, read };
+    const outputs = await NODE_EXECUTORS.prompt(held, {}, context({ sandbox, ensureCapability }), new Set(["text"]));
+    expect(outputs.text).toEqual({
+      type: "text",
+      value: "![keeper](/art/keeper.png) climbs ![tower](lib:stills/tower.jpg)",
+    });
+    expect(outputs.prompt).toEqual({ type: "prompt", text: "@image_1 climbs @image_2", images: [] });
+    expect(read).not.toHaveBeenCalled();
+    expect(ensureCapability).not.toHaveBeenCalled();
+  });
+
+  it("refuses a file that isn't a raster image before asking, and a read it isn't let make", async () => {
+    const ensureCapability = vi.fn(async () => false);
+    await expect(
+      NODE_EXECUTORS.prompt(promptNode({ imagePaths: ["art/logo.svg"] }), {}, context({ ensureCapability })),
+    ).rejects.toThrow("art/logo.svg");
+    expect(ensureCapability).not.toHaveBeenCalled();
+    await expect(
+      NODE_EXECUTORS.prompt(promptNode({ imagePaths: ["art/keeper.png"] }), {}, context({ ensureCapability })),
+    ).rejects.toThrow('Permission denied to read "art/keeper.png"');
+  });
+
+  it("holds at most as many images as a Generate node takes", async () => {
+    const many = Array.from({ length: 31 }, (_, index) => `art/${index}.png`);
+    await expect(NODE_EXECUTORS.prompt(promptNode({ imagePaths: many }), {}, context())).rejects.toThrow(
+      "A Prompt holds at most 30 images, and this one names 31",
+    );
+  });
+});
+
 describe("the Generate Text node's images", () => {
   const textNode: FlowNodeInstance = { id: "text-1", type: "generateText", position: { x: 0, y: 0 }, config: {} };
   const picture = { type: "image" as const, mediaType: "image/png", data: PNG_BASE64 };
@@ -2363,6 +2432,7 @@ describe("dates in typed text", () => {
     expect(
       await NODE_EXECUTORS.prompt(nodeOf("prompt", { text: "Log {{$date}} at {{$date:%H:%M}}" }), {}, context()),
     ).toEqual({
+      prompt: { type: "prompt", text: "Log 2026-11-09 at 14:30", images: [] },
       text: textOf("Log 2026-11-09 at 14:30"),
     });
     const join = nodeOf("joinText", {

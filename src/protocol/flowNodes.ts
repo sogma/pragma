@@ -170,11 +170,12 @@ export interface FlowNodeTypeDefinition {
   inputWidgets?: FlowNodeInputWidget[];
   // `wired` is the node's outputs that have a wire, where the caller knows
   // the graph: a type whose need depends on what it hands on reads it.
-  // Without it, the most the node may need is derived.
+  // Without it, the most the node may need is derived. Read through
+  // nodeCapabilities, since a type may declare several.
   capabilityFor?: (
     config: Record<string, unknown>,
     wired?: ReadonlySet<string>,
-  ) => FlowCapabilityDeclaration | undefined;
+  ) => FlowCapabilityDeclaration | FlowCapabilityDeclaration[] | undefined;
   // The node's path may also arrive on a wire: `inputs` holds the pin, and
   // a wired value wins over `config[configKey]`. The capability it asks for
   // is not derived from config but asked at run time, per resolved path.
@@ -990,21 +991,36 @@ const generateVideo: FlowNodeTypeDefinition = {
   },
 };
 
-/** A static text source. `configFields` is deliberately empty: `config.text`
- * gets the editor's dedicated card-sized textarea, special-cased on
- * `type === "prompt"`, rather than the generic cramped config textarea. */
+// A Prompt's own images, each a path from a drag, named in its text as
+// `@image_N` by its place in the list, as a Generate node's pins are.
+export const PROMPT_IMAGES_KEY = "imagePaths";
+
+export function promptImagePaths(config: Record<string, unknown>): string[] {
+  const value = config[PROMPT_IMAGES_KEY];
+  return Array.isArray(value) ? value.filter((path): path is string => typeof path === "string" && path !== "") : [];
+}
+
+/** A static text source, and the images dropped into it. `configFields` is
+ * deliberately empty: `config.text` gets the editor's dedicated card-sized
+ * textarea, special-cased on `type === "prompt"`, rather than the generic
+ * cramped config textarea.
+ *
+ * It asks to read its images however it is wired, as Load Image does: the
+ * grant a drop gives needs the graph on disk to ask for it already. */
 const prompt: FlowNodeTypeDefinition = {
   type: "prompt",
   label: "Prompt",
-  description: "A fixed text, typed on the node.",
+  description: "A fixed text, typed on the node, with any images dropped into it.",
   category: "Text",
-  keywords: ["static", "text", "field", "input"],
+  keywords: ["static", "text", "field", "input", "image", "reference"],
   version: "1.0",
   inputs: [],
-  outputs: [textPort("text")],
+  outputs: [promptPort("prompt", "The text and the images it names."), textPort("text")],
   configFields: [],
-  configKeys: ["text"],
+  configKeys: ["text", PROMPT_IMAGES_KEY],
   fieldOutput: "text",
+  capabilityFor: (config) =>
+    promptImagePaths(config).map((path): FlowReadFileCapability => ({ type: "readFile", path })),
 };
 
 /** One of a fixed list typed into the card, a line each: what a `<select>`
@@ -1746,6 +1762,17 @@ export function refusesWire(graph: FlowGraph, source: string, target: string): b
   return closesLoop(graph, source, target) || breaksZone(graph, source, target);
 }
 
+/** Every capability a node's config declares: none, one, or several, as a
+ * Prompt asks to read each image it holds. */
+export function nodeCapabilities(
+  node: Pick<FlowNodeInstance, "type" | "config">,
+  wired?: ReadonlySet<string>,
+): FlowCapabilityDeclaration[] {
+  const declared = FLOW_NODE_REGISTRY[node.type]?.capabilityFor?.(node.config, wired);
+  if (declared === undefined) return [];
+  return Array.isArray(declared) ? declared : [declared];
+}
+
 /** Derives a Flow graph's capability set from its nodes' config, resolved
  * and deduped by key — a Flow never declares one (docs/protocol.md's
  * "Capabilities and grants" section). A path that names nothing asks for
@@ -1779,8 +1806,7 @@ export function runCapabilities(
   };
   for (const node of graph.nodes) {
     if (leftOut.has(node.id) || skip?.has(node.id)) continue;
-    const capability = FLOW_NODE_REGISTRY[node.type]?.capabilityFor?.(node.config, wired.get(node.id) ?? new Set());
-    if (capability) declared(node.id, capability);
+    for (const capability of nodeCapabilities(node, wired.get(node.id) ?? new Set())) declared(node.id, capability);
   }
   for (const [nodeId, capability] of pathColumns(graph, rowsTable)) {
     if (!leftOut.has(nodeId) && !skip?.has(nodeId)) declared(nodeId, capability);

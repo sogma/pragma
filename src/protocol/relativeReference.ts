@@ -193,14 +193,14 @@ export function formatWrittenPath(docDir: string, target: RootedPath, options: W
   return `/${joinSegments(path, form)}${slash}`;
 }
 
-/** An entry written from its root, unencoded: `/a/b.md` in the space,
- * `lib:<id>/a/b.md` in a library, `/` for the space itself. A folder ends in
- * `/`. The same spelling from any folder, so a path a node hands on names one
- * entry wherever it is read. */
-export function formatRootPath(target: RootedPath, folder = false): string {
+/** An entry written from its root: `/a/b.md` in the space, `lib:<id>/a/b.md`
+ * in a library, `/` for the space itself. A folder ends in `/`. The same
+ * spelling from any folder, so a path a node hands on names one entry
+ * wherever it is read. Unencoded, unless `form` is "markdown". */
+export function formatRootPath(target: RootedPath, folder = false, form: PathForm = "wikilink"): string {
   const slash = folder && target.path !== "" ? "/" : "";
-  if (isLibraryRoot(target.root)) return `${libraryPath(target.root.library, target.path, "wikilink")}${slash}`;
-  return `/${target.path}${slash}`;
+  if (isLibraryRoot(target.root)) return `${libraryPath(target.root.library, target.path, form)}${slash}`;
+  return `/${joinSegments(target.path, form)}${slash}`;
 }
 
 /** Whether a `/`-separated path names an entry a listing hides, one with a

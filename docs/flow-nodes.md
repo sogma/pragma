@@ -146,12 +146,13 @@ Gives `value`, a whole number written as text, `0` when blank; any other text, o
 
 ### `prompt`
 
-**Prompt**: a fixed text, typed on the node.
+**Prompt**: a fixed text, typed on the node, with any images dropped into it.
 
-- **Outputs:** `text: text`
-- **Config:** `text`
+- **Outputs:** `prompt: prompt`, `text: text`
+- **Config:** `text`, `imagePaths`
+- **Capability:** readFile(`imagePaths`), one for each image
 
-Its `text` output passes on its own value, its [date placeholders](protocol.md#date-placeholders) filled, so exposing it makes a run input, not a result (see [Execution](protocol.md#execution)).
+Its `text` output passes on its own value, its [date placeholders](protocol.md#date-placeholders) filled, so exposing it makes a run input, not a result (see [Execution](protocol.md#execution)). Its images are the files `imagePaths` lists, at most 30, each a raster image of the space or a library dragged in, and `@image_N` in its text names the Nth. `prompt` passes on the text and its images, read only while `prompt` has a wire. `text` writes each mention of one as a Markdown embed of it by its path from the root, `![name](/path)`, and a mention past them as typed. An editor shows `prompt` while the node holds an image or `prompt` has a wire.
 
 ### `choice`
 

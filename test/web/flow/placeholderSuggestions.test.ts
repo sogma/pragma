@@ -121,6 +121,20 @@ describe("what a box offers", () => {
     expect(promptPins(graph, "prompt-1")).toEqual([{ text: "@image_2", detail: "Wired into Generate Image (AI)" }]);
     expect(promptPins({ ...graph, edges: graph.edges.slice(2) }, "prompt-1")).toEqual([]);
   });
+
+  // A Generate node takes no image on its pins beside a prompt's own.
+  it("offers a Prompt holding images those images alone, each by name", () => {
+    const prompt = nodeOf("prompt-1", "prompt");
+    prompt.config = { imagePaths: ["art/keeper.png", "lib:stills/tower.jpg"] };
+    const graph: FlowGraph = {
+      nodes: [prompt, nodeOf("gen", "generateImage"), nodeOf("pic", "loadImage")],
+      edges: [wire("prompt-1", "prompt", "gen", "prompt"), wire("pic", "image", "gen", "image_2")],
+    };
+    expect(promptPins(graph, "prompt-1")).toEqual([
+      { text: "@image_1", detail: "keeper" },
+      { text: "@image_2", detail: "tower" },
+    ]);
+  });
 });
 
 describe("a text box", () => {

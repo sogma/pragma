@@ -2,16 +2,13 @@
 // beside the document, and writing the embed or link that names a file. Each
 // is written by the one writing rule a move rewrites with, so it survives the
 // note moving; a library file is named outright as `lib:<id>/…`.
+import { markdownLinkText } from "../../src/protocol/markdownLinks.ts";
 import { basenameOf, dirnameOf, parseRootedPath, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import { extensionForMediaType, IMAGE_EXTENSIONS, imageMediaTypeForPath } from "../../src/protocol/types.ts";
 import { formatWikilink, wikilinkName } from "../../src/protocol/wikilink.ts";
 import { postUploadFile } from "./apiClient.ts";
 import { stripExtension } from "./paths.ts";
 import { scopesOf, writePathFrom } from "./spaceTree.ts";
-
-// A bracket or backslash in a link's text would end it early or escape what
-// follows, so each is escaped rather than dropped.
-const linkText = (text: string): string => text.replace(/[[\]\\]/g, "\\$&");
 
 /** The Markdown embed for `imagePath`, as written inside the document at
  * `docPath`, or undefined when that document can't name the file — a library
@@ -21,7 +18,7 @@ const linkText = (text: string): string => text.replace(/[[\]\\]/g, "\\$&");
 export function imageEmbedFor(docPath: string, imagePath: string, scopes = scopesOf(docPath)): string | undefined {
   const reference = writePathFrom(dirnameOf(docPath), parseRootedPath(imagePath), { scopes });
   if (reference === undefined) return undefined;
-  return `![${linkText(stripExtension(basenameOf(imagePath)))}](${reference})`;
+  return `![${markdownLinkText(stripExtension(basenameOf(imagePath)))}](${reference})`;
 }
 
 /** What a tree row dropped into the note at `docPath` writes when it isn't an
@@ -40,7 +37,7 @@ export function droppedLinkFor(
   const path = writePathFrom(dirnameOf(docPath), target, { form, scopes, folder });
   if (path === undefined) return undefined;
   if (wikilinks) return formatWikilink(path, undefined);
-  return `[${linkText(wikilinkName(folder ? `${target.path}/` : target.path))}](${path})`;
+  return `[${markdownLinkText(wikilinkName(folder ? `${target.path}/` : target.path))}](${path})`;
 }
 
 /** The name a pasted image gets. A clipboard image arrives unnamed or as the

@@ -525,7 +525,7 @@ function picturePinValues(
   };
 }
 
-function isMissingFile(error: unknown): error is ApiError {
+export function isMissingFile(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 404;
 }
 
