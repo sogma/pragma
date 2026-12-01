@@ -1793,15 +1793,15 @@ describe("an Update Row node's card", () => {
   const updateNode = (config: Record<string, unknown> = {}) =>
     node("updateRow", { tablePath: "space:shots/shots.table.html", columns, ...config });
 
-  it("takes the row to find and the row to set beside its column pins", () => {
+  it("takes the row to change and the values to set beside its column pins", () => {
     const { cards } = setup();
     const el = cards.build(updateNode());
     const pin = el.querySelector('.handle.target[data-handleid="path"]') as HTMLElement;
     expect(pin.closest(".flow-path-row")?.querySelector(".flow-space-drop")).not.toBeNull();
     const labels = [...el.querySelectorAll(".flow-node-inputs .flow-port-row .flow-port-label")];
-    expect(labels.map((label) => label.textContent)).toEqual(["match", "row", "Shot", "Keep", "Status", "Added"]);
-    const match = el.querySelector('.handle.target[data-handleid="match"]');
-    expect(match?.classList.contains("unconnected")).toBe(false);
+    expect(labels.map((label) => label.textContent)).toEqual(["row", "values", "Shot", "Keep", "Status", "Added"]);
+    const row = el.querySelector('.handle.target[data-handleid="row"]');
+    expect(row?.classList.contains("unconnected")).toBe(false);
   });
 
   // A blank keeps the cell, so no control may show a value it wouldn't write.

@@ -9,9 +9,9 @@ function updateRowNode(config: Record<string, unknown>): FlowNodeInstance {
 }
 
 describe("an Update Row node's ports", () => {
-  // `match` is the one input a run can't go without, so its pin isn't marked
+  // `row` is the one input a run can't go without, so its pin isn't marked
   // optional as the others are.
-  it("are the path pin, the row to match and the row to set, then a pin per column", () => {
+  it("are the path pin, the row to change and the values to set, then a pin per column", () => {
     const columns = recordColumns([
       { id: "shot", label: "Shot", type: "text" },
       { id: "keep", label: "Keep", type: "checkbox" },
@@ -19,8 +19,8 @@ describe("an Update Row node's ports", () => {
     const { inputs, outputs } = nodePorts(updateRowNode({ tablePath: "shots.table.html", columns }));
     expect(inputs.map(({ id, type, required }) => [id, type, required])).toEqual([
       ["path", "text", false],
-      ["match", "object", undefined],
-      ["row", "object", false],
+      ["row", "object", undefined],
+      ["values", "object", false],
       ["shot", "text", false],
       ["keep", "boolean", false],
     ]);
@@ -30,8 +30,8 @@ describe("an Update Row node's ports", () => {
   it("leave a column named for one of its own inputs without a pin", () => {
     const columns = recordColumns([
       { id: "path", label: "Path", type: "path" },
-      { id: "match", label: "Match", type: "text" },
       { id: "row", label: "Row", type: "text" },
+      { id: "values", label: "Values", type: "text" },
       { id: "note", label: "Note", type: "text" },
     ]);
     expect(updateRowColumns({ columns }).map((column) => column.id)).toEqual(["note"]);
@@ -51,11 +51,11 @@ describe("an Update Row node's ports", () => {
 describe("the row an Update Row finds", () => {
   // A field no cell could hold is left out rather than failing a row from
   // Load Row or For Each.
-  it("reads the match's single values as cell text, leaving out the rest", () => {
+  it("reads the row's single values as cell text, leaving out the rest", () => {
     expect(
       matchTexts({ shot: "12A", take: 3, keep: false, tags: ["wide"], frame: { path: "a.png" }, gone: null }),
     ).toEqual({ shot: "12A", take: "3", keep: "false" });
-    expect(() => matchTexts(["12A"])).toThrow("Its match input isn't a record of fields");
-    expect(() => matchTexts("12A")).toThrow("Its match input isn't a record of fields");
+    expect(() => matchTexts(["12A"])).toThrow("Its row input isn't a record of fields");
+    expect(() => matchTexts("12A")).toThrow("Its row input isn't a record of fields");
   });
 });

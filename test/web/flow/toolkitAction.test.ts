@@ -503,7 +503,7 @@ describe("runToolkitAction in a Table", () => {
           ],
           edges: [
             edge("go", "selected_rows", "each", "list"),
-            edge("each", "item", "set", "match"),
+            edge("each", "item", "set", "row"),
             edge("go", "path", "set", "path"),
           ],
         },

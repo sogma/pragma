@@ -491,8 +491,9 @@ const addRow: FlowNodeTypeDefinition = {
 };
 
 /** Changes one row of a Table (updateRowNode.ts), the one dragged in or the
- * one a wired path names: a row read from it by its id or its place, else by
- * every field of `match`. Add Row's pins, with `match` beside `row`. */
+ * one a wired path names: the row wired in, by its id or its place when read
+ * from that Table, else by every field. Add Row's pins, with the values on
+ * `values` and the row to change on `row`. */
 const updateRow: FlowNodeTypeDefinition = {
   type: UPDATE_ROW_NODE_TYPE,
   label: "Update Row",

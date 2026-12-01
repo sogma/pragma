@@ -92,7 +92,7 @@ import {
   type TableShape,
   videoMediaTypeForPath,
 } from "./types.ts";
-import { matchTexts, UPDATE_ROW_INPUT, UPDATE_ROW_MATCH_INPUT, updateRowColumns } from "./updateRowNode.ts";
+import { matchTexts, UPDATE_ROW_INPUT, UPDATE_ROW_VALUES_INPUT, updateRowColumns } from "./updateRowNode.ts";
 import { modeConflict } from "./videoModes.ts";
 import { resolutionShortSide } from "./videoResolution.ts";
 import { recordedShape } from "./writeTableNode.ts";
@@ -1245,21 +1245,21 @@ const addRow: NodeExecutor = async (node, inputs, context) => {
 // The row is found where the Table is written: by its id when it was read
 // from this Table with one, so it is found wherever it moved and however it
 // changed, unless `onlyUnchanged` refuses a changed one; else by every field
-// of `match`, at the place it was read first. A column takes what Add Row's
+// of `row`, at the place it was read first. A column takes what Add Row's
 // would; one given nothing keeps what the row holds.
 const updateRow: NodeExecutor = async (node, inputs, context) => {
   const { path: tablePath, wired } = nodePath(node, inputs, context);
   if (!tablePath) throw new Error(wired ? "Nothing reached its path input" : "Drag the Table to update onto this node");
   if (!isTableFile(tablePath)) throw new Error(`"${tablePath}" is no longer a table`);
-  const found = inputs[UPDATE_ROW_MATCH_INPUT];
-  if (!found) throw new Error("Nothing to match: wire the row to find into its match input");
-  if (found.type !== "object") throw new Error("Its match input isn't a record of fields");
+  const found = inputs[UPDATE_ROW_INPUT];
+  if (!found) throw new Error("No row to change: wire one into its row input");
+  if (found.type !== "object") throw new Error("Its row input isn't a record of fields");
   const match = matchTexts(found.value);
   const { values } = columnPinsConfig(node.config);
   const columns = updateRowColumns(node.config);
   const row: Record<string, string> = {};
   for (const column of columns) if (values[column.id]) row[column.id] = fillDates(values[column.id], context.clock);
-  const input = inputs[UPDATE_ROW_INPUT];
+  const input = inputs[UPDATE_ROW_VALUES_INPUT];
   if (input?.type === "object") Object.assign(row, cellTexts(input.value));
   for (const column of columns) {
     const pinned = inputs[column.id];

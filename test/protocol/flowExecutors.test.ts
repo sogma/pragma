@@ -1542,16 +1542,16 @@ describe("Update Row", () => {
     { id: "note", label: "Note", type: "text" },
   ];
 
-  // As Add Row's: a column's pin, then the row's field, then what the card
-  // holds. A typed blank sets nothing, so the cell keeps what it holds.
-  it("sends every field of the row to find, and sets what its pins, row and card give", async () => {
+  // As Add Row's: a column's pin, then its field in `values`, then what the
+  // card holds. A typed blank sets nothing, so the cell keeps what it holds.
+  it("sends every field of the row to change, and sets what its pins, values and card give", async () => {
     const updateRow = vi.fn(async () => ({ path: "renders/log.table.html" }));
     const wrote = vi.fn();
     const outputs = await NODE_EXECUTORS.updateRow(
       updateNode({ columns, values: { status: "Framed", note: "", keep: "{{$date}}" } }),
       {
-        match: object({ shot: "12A", take: 3, approved: false, tags: ["wide"], gone: null }),
-        row: object({ keep: true, status: "Draft" }),
+        row: object({ shot: "12A", take: 3, approved: false, tags: ["wide"], gone: null }),
+        values: object({ keep: true, status: "Draft" }),
         frame: { type: "text", value: "renders/12a.png" },
       },
       context({ sandbox: sandboxWith(updateRow), wrote }),
@@ -1576,9 +1576,9 @@ describe("Update Row", () => {
     placeRow(theirs, "space:renders/other.table.html", 4);
     const run = context({ sandbox: sandboxWith(updateRow) });
     const set = updateNode({ columns, values: { status: "Framed" } });
-    await NODE_EXECUTORS.updateRow(set, { match: object(ours) }, run);
-    await NODE_EXECUTORS.updateRow(set, { match: object(theirs) }, run);
-    await NODE_EXECUTORS.updateRow(set, { match: object({ ...ours }) }, run);
+    await NODE_EXECUTORS.updateRow(set, { row: object(ours) }, run);
+    await NODE_EXECUTORS.updateRow(set, { row: object(theirs) }, run);
+    await NODE_EXECUTORS.updateRow(set, { row: object({ ...ours }) }, run);
     expect(updateRow.mock.calls.map(([, , , request]) => request)).toEqual([
       { match: { shot: "12A" }, values: { status: "Framed" }, place: 4, id: "r_0000002a" },
       { match: { shot: "12A" }, values: { status: "Framed" } },
@@ -1591,11 +1591,7 @@ describe("Update Row", () => {
       path: "renders/log.table.html",
     }));
     const set = updateNode({ columns, values: { status: "Framed" }, onlyUnchanged: "true" });
-    await NODE_EXECUTORS.updateRow(
-      set,
-      { match: object({ shot: "12A" }) },
-      context({ sandbox: sandboxWith(updateRow) }),
-    );
+    await NODE_EXECUTORS.updateRow(set, { row: object({ shot: "12A" }) }, context({ sandbox: sandboxWith(updateRow) }));
     expect(updateRow.mock.calls[0][3]).toEqual({
       match: { shot: "12A" },
       values: { status: "Framed" },
@@ -1603,23 +1599,23 @@ describe("Update Row", () => {
     });
   });
 
-  it("changes nothing with no row to find, nothing to set, or a denied grant", async () => {
+  it("changes nothing with no row to change, nothing to set, or a denied grant", async () => {
     const updateRow = vi.fn();
     const granted = context({ sandbox: sandboxWith(updateRow) });
-    const match = { match: object({ shot: "12A" }) };
+    const row = { row: object({ shot: "12A" }) };
     await expect(NODE_EXECUTORS.updateRow(updateNode({ columns }), {}, granted)).rejects.toThrow(
-      "Nothing to match: wire the row to find into its match input",
+      "No row to change: wire one into its row input",
     );
-    await expect(
-      NODE_EXECUTORS.updateRow(updateNode({ columns }), { match: object(["12A"]) }, granted),
-    ).rejects.toThrow("Its match input isn't a record of fields");
-    await expect(
-      NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "" } }), match, granted),
-    ).rejects.toThrow("Nothing to set: give a column a value, wired or typed");
+    await expect(NODE_EXECUTORS.updateRow(updateNode({ columns }), { row: object(["12A"]) }, granted)).rejects.toThrow(
+      "Its row input isn't a record of fields",
+    );
+    await expect(NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "" } }), row, granted)).rejects.toThrow(
+      "Nothing to set: give a column a value, wired or typed",
+    );
     const denied = context({ sandbox: sandboxWith(updateRow), ensureCapability: vi.fn(async () => false) });
-    await expect(
-      NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "x" } }), match, denied),
-    ).rejects.toThrow('Permission denied to write "renders/log.table.html"');
+    await expect(NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "x" } }), row, denied)).rejects.toThrow(
+      'Permission denied to write "renders/log.table.html"',
+    );
     expect(updateRow).not.toHaveBeenCalled();
   });
 

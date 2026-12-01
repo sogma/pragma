@@ -1,5 +1,5 @@
 // A Flow's Update Row node: its pins, and the fields it reads from the row
-// to find.
+// it changes.
 import { columnInputs, columnPinsConfig } from "./columnPins.ts";
 import type { FlowPort, TableColumn } from "./types.ts";
 
@@ -8,23 +8,23 @@ export const UPDATE_ROW_NODE_TYPE = "updateRow";
 /** The input a wired path arrives on, as on every node that takes one. */
 export const UPDATE_ROW_PATH_INPUT = "path";
 
-/** The input the row to find arrives on, such as For Each's item. */
-export const UPDATE_ROW_MATCH_INPUT = "match";
-
-/** The input the values to set arrive on, an object keyed by column id. */
+/** The input the row to change arrives on, such as For Each's item. */
 export const UPDATE_ROW_INPUT = "row";
 
-const OWN_INPUTS: ReadonlySet<string> = new Set([UPDATE_ROW_PATH_INPUT, UPDATE_ROW_MATCH_INPUT, UPDATE_ROW_INPUT]);
+/** The input the values to set arrive on, an object keyed by column id. */
+export const UPDATE_ROW_VALUES_INPUT = "values";
+
+const OWN_INPUTS: ReadonlySet<string> = new Set([UPDATE_ROW_PATH_INPUT, UPDATE_ROW_INPUT, UPDATE_ROW_VALUES_INPUT]);
 
 /** The Table's columns the node gives pins. A column named for one of the
  * node's own inputs has no pin, since its wires would be read as that
- * input's; `row` can still set it. */
+ * input's; `values` can still set it. */
 export function updateRowColumns(config: Record<string, unknown>): TableColumn[] {
   return columnPinsConfig(config).columns.filter(({ id }) => !OWN_INPUTS.has(id));
 }
 
-/** The path pin, the row to find and the values to set, then a pin per
- * column of the Table dragged in. `match` is the one input a run needs. */
+/** The path pin, the row to change and the values to set, then a pin per
+ * column of the Table dragged in. `row` is the one input a run needs. */
 export function updateRowPorts(config: Record<string, unknown>): { inputs: FlowPort[]; outputs: FlowPort[] } {
   return {
     inputs: [
@@ -36,15 +36,15 @@ export function updateRowPorts(config: Record<string, unknown>): { inputs: FlowP
         description: "The Table's path in the space.",
       },
       {
-        id: UPDATE_ROW_MATCH_INPUT,
-        type: "object",
-        label: UPDATE_ROW_MATCH_INPUT,
-        description: "The row to find, such as For Each's item: its fields must all match.",
-      },
-      {
         id: UPDATE_ROW_INPUT,
         type: "object",
         label: UPDATE_ROW_INPUT,
+        description: "The row to change, such as For Each's item or Load Row's row.",
+      },
+      {
+        id: UPDATE_ROW_VALUES_INPUT,
+        type: "object",
+        label: UPDATE_ROW_VALUES_INPUT,
         required: false,
         description: "The values to set, keyed by column id, such as Make Object's.",
       },
@@ -59,7 +59,7 @@ export function updateRowPorts(config: Record<string, unknown>): { inputs: FlowP
  * the node, since no cell could hold it. */
 export function matchTexts(record: unknown): Record<string, string> {
   if (typeof record !== "object" || record === null || Array.isArray(record)) {
-    throw new Error("Its match input isn't a record of fields");
+    throw new Error("Its row input isn't a record of fields");
   }
   const texts: Record<string, string> = {};
   for (const [id, value] of Object.entries(record)) {
