@@ -294,13 +294,18 @@ describe("runAction", () => {
     expect(prompts).toHaveLength(picked.length);
     for (const [index, prompt] of prompts.entries()) {
       expect(prompt).toContain(guide);
-      expect(table.rows.filter((row) => prompt.includes(row.values.passage))).toEqual([picked[index]]);
+      expect(table.rows.filter((row) => prompt.includes(row.values.source))).toEqual([picked[index]]);
     }
     // Each found at its place in the Table the click was in, as it was read.
     expect(updateRow.mock.calls.map(([, , target, request]) => [target, request])).toEqual(
       picked.map((row, index) => [
         "space:clients/Lodge/passages.table.html",
-        { match: row.values, place: [0, 2][index], id: row.id, values: { status: "Drafted", draft: drafts[index] } },
+        {
+          match: row.values,
+          place: [0, 2][index],
+          id: row.id,
+          values: { status: "Drafted", translation: drafts[index] },
+        },
       ]),
     );
     expect(run.document.showResult).not.toHaveBeenCalled();
