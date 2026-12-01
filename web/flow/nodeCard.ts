@@ -2663,10 +2663,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(createChartDrawing(flowNode, rowsPortLabelEl));
 
     // Error display only: the show nodes' results live in the
-    // read-only textbox above. prompt/note get no result box at all —
-    // neither has inputs to inherit an upstream failure from, and neither
-    // executor throws, so there is no error it could ever show.
-    if (flowNode.type !== "prompt" && flowNode.type !== "comment") {
+    // read-only textbox above. A Comment gets no result box at all: it has
+    // no inputs to inherit an upstream failure from, and its executor never
+    // throws, so there is no error it could ever show.
+    if (flowNode.type !== "comment") {
       const resultEl = document.createElement("div");
       resultEl.className = "flow-node-result";
       resultEl.hidden = true;

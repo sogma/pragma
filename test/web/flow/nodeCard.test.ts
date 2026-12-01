@@ -2255,6 +2255,18 @@ describe("a Prompt's images", () => {
     expect(prompt.config.text).toBe("climbs @image_1");
     expect(el.querySelectorAll(".flow-prompt-image")).toHaveLength(1);
   });
+
+  // Reading its images can fail, so a Prompt keeps the error line a run fills.
+  it("shows a run's failure in its error line", () => {
+    const { cards, graph } = setup();
+    const prompt = node("prompt", { text: "hello" });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    const denied = 'Permission denied to read "art/keeper.png"';
+    cards.showRunResult({ outputs: new Map(), errors: new Map([["prompt-1", denied]]) });
+    const line = el.querySelector(".flow-node-error") as HTMLElement;
+    expect([line.hidden, line.textContent]).toEqual([false, denied]);
+  });
 });
 
 describe("a disabled node's card", () => {
