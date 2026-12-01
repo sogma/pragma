@@ -2050,7 +2050,7 @@ describe("nodeCard Reuse result on repeat", () => {
   });
 
   it("draws a reply handed on with images where the reply names each, saying where it came from", () => {
-    const { cards } = setup();
+    const { cards, deps } = setup();
     const flowNode = node("generateText", { reuse: "true" });
     const el = cards.build(flowNode);
     const prompt = {
@@ -2074,6 +2074,11 @@ describe("nodeCard Reuse result on repeat", () => {
       ["lighthouse", "From context, in Lighthouse.md\n/world/lighthouse.png"],
     ]);
     expect(pictured?.textContent).toBe("keeper climbs past image_3 into lighthouse");
+    // One read from a file opens it; one given on a pin has none to open.
+    chips[0].click();
+    chips[1].click();
+    expect(vi.mocked(deps.previewResult).mock.calls).toEqual([["art/keeper.png"]]);
+    expect(chips[1].classList.contains("is-previewable")).toBe(false);
   });
 
   // A run fills the view while the switch hides it.
@@ -2192,6 +2197,25 @@ describe("a Prompt's images", () => {
     expect(el.querySelector(".flow-prompt-chip > img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
     // Past its images, a mention names a Generate node's pin, marked as ever.
     expect([...el.querySelectorAll(".cm-image-mention")].map((mention) => mention.textContent)).toEqual(["@image_3"]);
+  });
+
+  // A generated file's name ends in an id: the chip keeps the start.
+  it("names a chip by the first 16 characters of its file's name, giving the whole path on hover", async () => {
+    const { cards, deps, graph } = setup();
+    vi.mocked(deps.read).mockResolvedValue(picture);
+    const prompt = node("prompt", {
+      text: "@image_1 at dusk",
+      imagePaths: ["art/tester_movie_still_award_winner_cba87d5e.png"],
+    });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    await vi.waitFor(() => expect(el.querySelector(".flow-prompt-chip > img")).not.toBeNull());
+    const chip = el.querySelector(".flow-prompt-chip") as HTMLElement;
+    expect(chip.querySelector(".flow-prompt-chip-name")?.textContent).toBe("tester_movie_sti…");
+    expect(chip.dataset.tooltip).toBe("@image_1\nart/tester_movie_still_award_winner_cba87d5e.png");
+    // A click opens its preview, as its thumbnail does.
+    chip.click();
+    expect(deps.previewResult).toHaveBeenCalledWith("art/tester_movie_still_award_winner_cba87d5e.png");
   });
 
   it("always shows its prompt output, above text", () => {

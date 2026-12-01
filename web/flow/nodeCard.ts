@@ -88,6 +88,7 @@ import {
   skippedText,
 } from "./controls.ts";
 import type { FlowMenus } from "./flowMenus.ts";
+import { flowTreePath } from "./flowPaths.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
@@ -2199,7 +2200,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         const withImages = handed?.type === "prompt" && handed.images.length > 0;
         textarea.hidden = withImages;
         pictured.hidden = !withImages;
-        pictured.replaceChildren(...(withImages ? renderPromptText(handed) : []));
+        const open = (path: string) => deps.previewResult(flowTreePath(deps.flowPath(), path));
+        pictured.replaceChildren(...(withImages ? renderPromptText(handed, open) : []));
         report.hidden = lines.length === 0;
         report.textContent = lines.join("\n");
         refresh();

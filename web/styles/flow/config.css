@@ -297,6 +297,11 @@
   display: none;
 }
 
+/* A chip opens its image's preview, as its thumbnail does. */
+.flow-prompt-chip.is-previewable {
+  cursor: pointer;
+}
+
 /* A Prompt's `text` pins, on its field's first line and unnamed, as a path
    pin is beside its file: the field shows the text. Wired into `text`, the
    field hides and the pins take their own row, named. Only the pins take

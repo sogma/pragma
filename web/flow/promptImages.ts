@@ -66,12 +66,21 @@ export interface PromptImages {
   dispose(): void;
 }
 
-// What the editor knows of each image: its name, and its picture once read.
+// What the editor knows of each image: its name and where it is, and its
+// picture once read.
 interface HeldImage {
   name: string;
+  path?: string;
   src?: string;
   missing?: string;
+  // Opens the image's preview, as its thumbnail does; absent where none can.
+  open?: () => void;
 }
+
+// A chip shows the start of an image's name, the part a person or a model
+// wrote; a generated file's name ends in an id. Hover gives the whole path.
+const CHIP_NAME_MAX = 16;
+const chipName = (name: string): string => (name.length > CHIP_NAME_MAX ? `${name.slice(0, CHIP_NAME_MAX)}…` : name);
 
 const setHeld = StateEffect.define<readonly HeldImage[]>();
 
@@ -101,34 +110,51 @@ class ImageChip extends WidgetType {
     return (
       other.pin === this.pin &&
       other.image.name === this.image.name &&
+      other.image.path === this.image.path &&
       other.image.src === this.image.src &&
       other.image.missing === this.image.missing
     );
   }
 
   toDOM(): HTMLElement {
-    return chipOf(this.image, this.image.missing ?? `@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`);
+    const mention = `@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`;
+    return chipOf(this.image, this.image.missing ?? (this.image.path ? `${mention}\n${this.image.path}` : mention));
   }
 }
 
-// One image drawn where its text names it: its picture and its name.
+// One image drawn where its text names it: its picture and its name. A
+// click opens its preview, so in an editor the cursor goes by the words
+// either side; a press is kept from moving it.
 function chipOf(image: HeldImage, tooltip: string): HTMLElement {
   const chip = document.createElement("span");
   chip.className = "flow-prompt-chip";
   chip.classList.toggle("missing", image.missing !== undefined);
   chip.dataset.tooltip = tooltip;
+  const { open } = image;
+  if (open) {
+    chip.classList.add("is-previewable");
+    chip.addEventListener("mousedown", (event) => event.preventDefault());
+    chip.addEventListener("click", (event) => {
+      event.preventDefault();
+      open();
+    });
+  }
   chip.appendChild(pictureOf(image));
   const name = document.createElement("span");
   name.className = "flow-prompt-chip-name";
-  name.textContent = image.name;
+  name.textContent = chipName(image.name);
   chip.appendChild(name);
   return chip;
 }
 
 /** A prompt's text with each of its images drawn where the text names it,
  * read only, and where each came from shown on hover: a file a Prompt held,
- * the pin a Generate Text was given it on, or the context note showing it. */
-export function renderPromptText(prompt: { text: string; images: readonly PromptImage[] }): Node[] {
+ * the pin a Generate Text was given it on, or the context note showing it.
+ * One read from a file opens it with `open`, by that path. */
+export function renderPromptText(
+  prompt: { text: string; images: readonly PromptImage[] },
+  open?: (path: string) => void,
+): Node[] {
   const nodes: Node[] = [];
   let from = 0;
   for (const { start, end, pin } of referenceMentions(prompt.text, "image")) {
@@ -144,7 +170,9 @@ export function renderPromptText(prompt: { text: string; images: readonly Prompt
         : wiredInto
           ? `Wired into ${wiredInto}`
           : "";
-    nodes.push(chipOf({ name, src: `data:${image.mediaType};base64,${image.data}` }, origin));
+    const { path } = image;
+    const opens = open && path ? () => open(path) : undefined;
+    nodes.push(chipOf({ name, src: `data:${image.mediaType};base64,${image.data}`, open: opens }, origin));
     from = end;
   }
   if (from < prompt.text.length) nodes.push(document.createTextNode(prompt.text.slice(from)));
@@ -223,7 +251,11 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
 
   const shown = (stored: string): string => flowTreePath(deps.flowPath(), stored);
   const heldImages = (): HeldImage[] =>
-    promptImagePaths(node.config).map((path) => read.get(path) ?? { name: promptImageName(path) });
+    promptImagePaths(node.config).map((path) => ({
+      ...(read.get(path) ?? { name: promptImageName(path) }),
+      path: shown(path),
+      open: deps.previewResult ? () => deps.previewResult?.(shown(path)) : undefined,
+    }));
 
   function render(): void {
     strip.replaceChildren(

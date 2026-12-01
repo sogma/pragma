@@ -274,6 +274,8 @@
    name, one unit the caret steps over. */
 .flow-prompt-chip {
   display: inline-flex;
+  max-width: 100%;
+  overflow: hidden;
   align-items: center;
   gap: 4px;
   height: 19px;
