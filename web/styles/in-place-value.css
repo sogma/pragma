@@ -1,6 +1,8 @@
-/* A value Edit draws in place, which a click or Tab opens: boxed while its
-   row is hovered, as a quiet field is, and boxed in the focus color while
-   Tab rests on it. */
+/* A value Edit draws in place, which a click or Tab opens: boxed as a field
+   is while its row is hovered, and in the focus color while Tab rests on it.
+   The border and the recess are shadows, so the text holds still as they
+   appear, and there is no fill, so the row's band shows through. Stars stay
+   bare, as a score is outside a listing: its marks are its control. */
 .data-table-value.is-settable {
   position: relative;
   border-radius: var(--control-radius);
@@ -11,13 +13,17 @@
   cursor: text;
 }
 
-.form-input-row:hover .data-table-value.is-settable:not(.is-editing) {
-  box-shadow: inset 0 0 0 1px var(--border-input);
+.form-input-row:hover .data-table-value.is-settable:not(.is-editing, :focus-visible, [data-type="score"]) {
+  box-shadow:
+    inset 0 0 0 1px var(--border-input),
+    var(--shadow-input);
 }
 
 .data-table-value.is-settable:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1px var(--border-focus);
+  box-shadow:
+    inset 0 0 0 1px var(--border-focus),
+    var(--shadow-input);
 }
 
 /* An open value's editor lies over an invisible copy of its text, laid out
