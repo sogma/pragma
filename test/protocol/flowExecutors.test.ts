@@ -2027,6 +2027,59 @@ describe("the Prompt node's images", () => {
       "A Prompt holds at most 30 images, and this one names 31",
     );
   });
+
+  describe("with text and a prompt wired in", () => {
+    const keeper = { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" };
+    // An image a Generate Text was given on a pin: read from no file.
+    const still = { mediaType: "image/png", data: PNG_BASE64, pin: 1 };
+    const brought = { type: "prompt" as const, text: "@image_1 waits by @image_2", images: [keeper, still] };
+    const sandbox = () => ({ ...context().sandbox, read: reading() });
+
+    it("takes a wired text in place of its own, as written", async () => {
+      const outputs = await NODE_EXECUTORS.prompt(
+        promptNode({ text: "typed" }),
+        { text: textOf("wired {{$date}}") },
+        context(),
+        new Set(["prompt"]),
+      );
+      expect(outputs.prompt).toEqual({ type: "prompt", text: "wired {{$date}}", images: [] });
+    });
+
+    it("hands a wired prompt on while its own text is blank, the prompt's images first", async () => {
+      const tower = promptNode({ text: " ", imagePaths: ["lib:stills/tower.jpg"] });
+      const outputs = await NODE_EXECUTORS.prompt(
+        tower,
+        { prompt: brought },
+        context({ sandbox: sandbox() }),
+        new Set(["prompt", "text"]),
+      );
+      expect(outputs.prompt).toEqual({
+        type: "prompt",
+        text: "@image_1 waits by @image_2",
+        images: [keeper, still, { mediaType: "image/jpeg", data: PNG_BASE64, path: "lib:stills/tower.jpg" }],
+      });
+      expect(outputs.text).toEqual({ type: "text", value: "![keeper](/art/keeper.png) waits by @image_2" });
+    });
+
+    // Its editor names its own images first, then the prompt's.
+    it("renumbers its own text's mentions to where the images go", async () => {
+      const lamp = promptNode({ text: "@image_1 lights @image_2; @image_4 stays", imagePaths: ["art/lamp.png"] });
+      const outputs = await NODE_EXECUTORS.prompt(
+        lamp,
+        { prompt: brought },
+        context({ sandbox: sandbox() }),
+        new Set(["prompt"]),
+      );
+      expect(outputs.prompt).toMatchObject({ text: "@image_3 lights @image_1; @image_4 stays" });
+    });
+
+    it("holds at most 30 images with those a wired prompt brings", async () => {
+      const thirty = { ...brought, images: Array.from({ length: 30 }, () => keeper) };
+      await expect(
+        NODE_EXECUTORS.prompt(promptNode({ imagePaths: ["art/lamp.png"] }), { prompt: thirty }, context()),
+      ).rejects.toThrow("The prompt wired in brings 30 images and this Prompt holds 1, past the 30 a prompt can carry");
+    });
+  });
 });
 
 describe("the Generate Text node's images", () => {

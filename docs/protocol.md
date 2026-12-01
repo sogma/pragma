@@ -895,7 +895,7 @@ The built-in node types are specified in [Flow nodes](flow-nodes.md), each under
 
 A Flow has two views over the same graph: the **graph canvas** and **App mode**, a form of exactly the fields marked exposed, on the nodes a run doesn't leave out. Marking is per field, and only for fields that hold a value by themselves — widget inputs, outputs, config fields, and the folder/Table/image/video pickers — never for a connect-only socket. `exposed` on the node instance is the persisted list.
 
-- **Inputs are editable; outputs are read-only and filled by a run.** A field output is the exception: a Prompt's or Choice's `text` passes on the node's own value, so exposing it gives a text box or dropdown for that value.
+- **Inputs are editable; outputs are read-only and filled by a run.** A field output is the exception: a Prompt's, Text's or Choice's `text` passes on the node's own value, so exposing it gives a text box or dropdown for that value. A wire into the node's own `text` stands in for that value, and the output is then a result.
 - **An exposed Applet node's `state` shows the Applet itself**, in a frame as tall as its item. The Applet fits itself to that frame.
 - **Each node's exposed fields form one item**, ordered by `appModeOrder`. Run is another item, ordered by `runAppModeOrder`. Missing orders sort last in array order.
 - **Editing a field edits the same `config` the canvas reads.** Run is the shared action in both views.

@@ -297,6 +297,49 @@
   display: none;
 }
 
+/* A Prompt's `text` pins, on its field's first line and unnamed, as a path
+   pin is beside its file: the field shows the text. Wired into `text`, the
+   field hides and the pins take their own row, named. Only the pins take
+   the pointer, so a click or a drop still reaches the field. */
+.flow-prompt-field {
+  position: relative;
+}
+
+.flow-prompt-field:not(.wired) > .flow-port-row {
+  position: absolute;
+  top: 8px;
+  pointer-events: none;
+}
+
+.flow-prompt-field:not(.wired) > .flow-port-row.input {
+  left: 0;
+}
+
+.flow-prompt-field:not(.wired) > .flow-port-row.output {
+  right: 0;
+}
+
+.flow-prompt-field:not(.wired) > .flow-port-row > .flow-port-label {
+  display: none;
+}
+
+.flow-prompt-field:not(.wired) .handle {
+  pointer-events: auto;
+}
+
+.flow-prompt-field.wired {
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 0 0 4px;
+}
+
+/* CodeMirror's own sheet sets `.cm-editor { display: flex !important }`, so
+   neither [hidden] nor a plain display hides the field; only this does. */
+.flow-prompt-field.wired > .cm-editor {
+  /* biome-ignore lint/complexity/noImportantStyles: see the CodeMirror note above. */
+  display: none !important;
+}
+
 /* Reuse result on repeat's last result and Regenerate, under the switch,
    spaced like the fields above them. */
 .flow-node-held {

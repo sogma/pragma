@@ -2170,7 +2170,7 @@ describe("a Prompt's images", () => {
   const outputRow = (el: HTMLElement, id: string) =>
     el.querySelector(`.handle.source[data-handleid="${id}"]`)?.closest(".flow-port-row") as HTMLElement;
   const outputIds = (el: HTMLElement) =>
-    [...el.querySelectorAll<HTMLElement>(".flow-node-outputs .handle.source")].map((handle) => handle.dataset.handleid);
+    [...el.querySelectorAll<HTMLElement>(".handle.source")].map((handle) => handle.dataset.handleid);
 
   it("shows its images above its text, draws each of their mentions as the picture, and has no info button", async () => {
     const { cards, deps, graph } = setup();
@@ -2194,19 +2194,34 @@ describe("a Prompt's images", () => {
     expect([...el.querySelectorAll(".cm-image-mention")].map((mention) => mention.textContent)).toEqual(["@image_3"]);
   });
 
-  it("shows its prompt output above text, while it holds an image or the pin has a wire", () => {
+  it("always shows its prompt output, above text", () => {
     const { cards, graph } = setup();
     const plain = node("prompt", { text: "hello" });
-    const holding = { ...node("prompt", { imagePaths: ["art/keeper.png"] }), id: "prompt-2" };
-    graph.nodes.push(plain, holding);
+    graph.nodes.push(plain);
     const el = cards.build(plain);
     expect(outputIds(el)).toEqual(["prompt", "text"]);
-    expect(outputRow(el, "prompt").hidden).toBe(true);
-    expect(outputRow(cards.build(holding), "prompt").hidden).toBe(false);
-
-    graph.edges.push({ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen", targetPort: "prompt" });
-    cards.updateOutputHandleVisibility("prompt-1", "prompt");
     expect(outputRow(el, "prompt").hidden).toBe(false);
+  });
+
+  it("takes a prompt in its input column, its text pins on its field's first line, named once text is wired", () => {
+    const { cards, deps, graph } = setup();
+    const prompt = node("prompt", { text: "hello" });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    const inputs = [...el.querySelectorAll<HTMLElement>(".flow-node-inputs .handle.target")];
+    expect(inputs.map((handle) => handle.dataset.handleid)).toEqual(["prompt"]);
+    const field = el.querySelector(".flow-prompt-field") as HTMLElement;
+    const pin = field.querySelector<HTMLElement>(':scope > .flow-port-row > .handle.target[data-handleid="text"]');
+    const output = field.querySelector<HTMLElement>(':scope > .flow-port-row > .handle.source[data-handleid="text"]');
+    expect([pin?.dataset.tooltip, output?.dataset.tooltip]).toEqual(["Takes the place of the typed text.", "hello"]);
+    expect(field.classList.contains("wired")).toBe(false);
+
+    graph.edges.push({ id: "e1", source: "text-1", sourcePort: "text", target: "prompt-1", targetPort: "text" });
+    cards.updateInputWidgetVisibility("prompt-1", "text");
+    expect(field.classList.contains("wired")).toBe(true);
+    expect(deps.onLayoutChange).toHaveBeenCalledWith("prompt-1");
+    // The wire stands in for the typed text, so the dot names its pin.
+    expect(output?.dataset.tooltip).toBe("text");
   });
 
   it("takes an image dragged from the tree as its mention, the drag its consent to read it", async () => {

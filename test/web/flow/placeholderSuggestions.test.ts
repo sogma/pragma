@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   attachPlaceholderSuggestions,
+  broughtImages,
   dateChoices,
   matchingChoices,
   openPlaceholder,
@@ -134,6 +135,42 @@ describe("what a box offers", () => {
       { text: "@image_1", detail: "keeper" },
       { text: "@image_2", detail: "tower" },
     ]);
+  });
+
+  // Its own text names its own images first, then those a wired prompt brings.
+  it("offers a Prompt the images a wired prompt brings, after its own", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        nodeOf("first", "prompt", { imagePaths: ["art/keeper.png"] }),
+        nodeOf("prompt-1", "prompt", { imagePaths: ["art/lamp.png"] }),
+      ],
+      edges: [wire("first", "prompt", "prompt-1", "prompt")],
+    };
+    expect(promptPins(graph, "prompt-1")).toEqual([
+      { text: "@image_1", detail: "lamp" },
+      { text: "@image_2", detail: "keeper, from Prompt" },
+    ]);
+  });
+
+  it("offers Generate Text's given images as a wired prompt's, never the context pictures it may name", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        nodeOf("pic", "loadImage", { imagePath: "art/tower.jpg" }),
+        nodeOf("gen", "generateText"),
+        nodeOf("button", "button"),
+        nodeOf("prompt-1", "prompt"),
+      ],
+      edges: [
+        wire("pic", "image", "gen", "image_1"),
+        wire("button", "path", "gen", "context"),
+        wire("gen", "prompt", "prompt-1", "prompt"),
+      ],
+    };
+    expect(broughtImages(graph, "prompt-1")).toEqual({
+      images: [{ name: "tower", from: "Generate Text (AI)" }],
+      complete: false,
+    });
+    expect(promptPins(graph, "prompt-1")).toEqual([{ text: "@image_1", detail: "tower, from Generate Text (AI)" }]);
   });
 });
 

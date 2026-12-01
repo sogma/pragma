@@ -116,7 +116,7 @@ export function placeExposedNode(graph: FlowGraph, node: FlowNodeInstance): void
   if (!ordered) return;
   const outputs = nodePorts(node).outputs;
   const onlyOutputs = (node.exposed ?? []).every(
-    (id) => outputs.some((port) => port.id === id) && !isFieldOutput(node, id),
+    (id) => outputs.some((port) => port.id === id) && !isFieldOutput(node, id, graph),
   );
   const at = onlyOutputs ? items.length : items.findIndex((item) => item.kind === "run");
   items.splice(at, 0, { kind: "node", node });
@@ -660,7 +660,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const field = (el: HTMLElement, kind: AppModeField["kind"]): AppModeField => ({ el, kind });
 
     if (node.type === APPLET_NODE_TYPE && id === "state") return field(buildAppModeAppletField(node), "applet");
-    if (isFieldOutput(node, id)) {
+    if (isFieldOutput(node, id, deps.graph())) {
       return field(buildAppModeFieldOutput(node), node.type === "choice" ? "line" : "textBox");
     }
     const outputPort = nodePorts(node).outputs.find((p) => p.id === id);

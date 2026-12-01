@@ -29,7 +29,6 @@ import {
   intValue,
   isFieldOutput,
   nodePorts,
-  promptImagePaths,
   resultPort,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
@@ -413,10 +412,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // than one (toggleText has two), so nodeId alone isn't enough. Hidden
   // once something is wired into the port it backs.
   const inputWidgetEls = new Map<string, HTMLElement>();
-  // The picker holding a path pin, keyed as inputWidgetEls, marked `wired`
-  // while a wire brings the path, when it shows only the pin. A class, not
-  // [hidden]: the picker hides and shows its own parts, and a wire must not
-  // undo that.
+  // What a pin's wire stands in for, a picker holding a path pin or a
+  // Prompt's field, keyed as inputWidgetEls, marked `wired` while the wire
+  // brings the value, when it shows only the pins. A class, not [hidden]:
+  // the picker hides and shows its own parts, and a wire must not undo that.
   const pathPickerEls = new Map<string, HTMLElement>();
   // The pin for each *optional* input — a widget input (same keying as
   // inputWidgetEls) or a plain port marked `required: false` (e.g.
@@ -454,10 +453,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const unnamedDots = new WeakMap<HTMLElement, string>();
   // Each Load Video's clip, by node id, so its player goes with the card.
   const clipPickers = new Map<string, ClipPicker>();
-  // Each Prompt's images, and its prompt output's row, which shows while it
-  // holds one or has a wire.
+  // Each Prompt's images.
   const promptImageViews = new Map<string, PromptImages>();
-  const promptOutputRows = new Map<string, HTMLElement>();
   // Each Add Row's Table chip, by node id, read again when a wire into its
   // path comes or goes: its stat line says what the Table still gives.
   const tablePickers = new Map<string, AddRowPicker>();
@@ -694,10 +691,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   }
 
   // The values Prompt, Choice and Int keep in their config, shown again on
-  // each edit that changes them.
+  // each edit that changes them. None while a wire stands in for the value.
   function showConfigPinValues(node: FlowNodeInstance): void {
     const values = configPinValues(node);
-    if (values) showPinValues(node, values);
+    const field = FLOW_NODE_REGISTRY[node.type]?.fieldOutput;
+    if (values) showPinValues(node, field && !isFieldOutput(node, field, deps.graph()) ? {} : values);
   }
 
   function createPortRow(node: FlowNodeInstance, port: FlowPort, type: XYHandleType): HTMLDivElement {
@@ -768,6 +766,19 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
     fileRow.appendChild(pin.row);
     nameInTooltip(pin);
+  }
+
+  // A Prompt's `text` pins, moved beside the field they stand for: on its
+  // first line and unnamed while it shows the text, named on a row of their
+  // own once a wire into `text` hides it.
+  function placePromptTextPins(node: FlowNodeInstance, field: HTMLElement, pin: PlacedPin, output: PlacedPin): void {
+    field.classList.add("flow-prompt-field");
+    field.prepend(pin.row);
+    field.append(output.row);
+    pathPickerEls.set(`${node.id}:${pin.port.id}`, field);
+    nameInTooltip(pin);
+    nameInTooltip(output);
+    showConfigPinValues(node);
   }
 
   function createConfigField(node: FlowNodeInstance, field: FlowNodeConfigField): HTMLDivElement {
@@ -848,9 +859,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (picker && picker.classList.contains("wired") !== connected) {
       picker.classList.toggle("wired", connected);
       deps.onLayoutChange(nodeId);
+      const node = deps.graph().nodes.find((each) => each.id === nodeId);
       const table = tablePickers.get(nodeId);
-      const node = table && deps.graph().nodes.find((each) => each.id === nodeId);
       if (table && node) void syncTableColumns(node, table);
+      if (node) showConfigPinValues(node);
     }
     // A wired model is unknown until the run, so the "+" stops at the ceiling,
     // and a frame wired or unwired shows or hides with it.
@@ -874,7 +886,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // means at least one. Same call sites as the input version.
   function updateOutputHandleVisibility(nodeId: string, portId: string): void {
     dropMissingPin(nodeId, portId, "source");
-    if (portId === "prompt" && syncPromptOutput(nodeId)) deps.onLayoutChange(nodeId);
     const key = `${nodeId}:${portId}`;
     const connected = deps.graph().edges.some((e) => e.source === nodeId && e.sourcePort === portId);
     outputHandleEls.get(key)?.classList.toggle("unconnected", !connected);
@@ -978,7 +989,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       // offered only to take back an exposure made before it joined one.
       const perItem =
         nodePorts(node).outputs.some((port) => port.id === id) &&
-        !isFieldOutput(node, id) &&
+        !isFieldOutput(node, id, deps.graph()) &&
         perItemNodes(deps.graph()).has(node.id);
       const offered = isExposed(node, id) || !perItem ? toggle : undefined;
       deps.menus.openExposeMenu(event.clientX, event.clientY, portType, isExposed(node, id), offered, actions());
@@ -1948,10 +1959,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       read: deps.read,
       openChipMenu: deps.menus.openChipMenu,
       previewResult: deps.previewResult,
-      changed: () => {
-        syncPromptOutput(node.id);
-        deps.onLayoutChange(node.id);
-      },
+      changed: () => deps.onLayoutChange(node.id),
       refuse: (message) => showError(node.id, message),
       fileMissing: (message) => {
         showError(node.id, message);
@@ -1960,19 +1968,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     });
     promptImageViews.set(node.id, images);
     return images;
-  }
-
-  // Shown while the Prompt holds an image or the pin has a wire, so a Prompt
-  // of text alone shows the one output it gives.
-  function syncPromptOutput(nodeId: string): boolean {
-    const row = promptOutputRows.get(nodeId);
-    const node = deps.graph().nodes.find((each) => each.id === nodeId);
-    if (!row || !node) return false;
-    const wired = deps.graph().edges.some((edge) => edge.source === nodeId && edge.sourcePort === "prompt");
-    const hidden = !wired && promptImagePaths(node.config).length === 0;
-    if (row.hidden === hidden) return false;
-    row.hidden = hidden;
-    return true;
   }
 
   // Prompt's and Note's whole config: one flex:1 CodeMirror editor on the
@@ -2442,7 +2437,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const inputsEl = document.createElement("div");
     inputsEl.className = "flow-node-inputs";
     const promptImages = flowNode.type === "prompt" ? createCardPromptImages(flowNode) : undefined;
-    if (promptImages) inputsEl.appendChild(promptImages.strip);
     const ports = nodePorts(flowNode);
     const columns =
       flowNode.type === MAKE_OBJECT_NODE_TYPE
@@ -2453,6 +2447,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       spec ? Array.from({ length: spec.max }, (_, i) => spec.portId(i + 1)) : [];
     const referencePorts = new Set([...slotPorts(referenceSlots), ...slotPorts(definition.videoReferenceSlots)]);
     let pathPin: PlacedPin | undefined;
+    let promptTextPin: PlacedPin | undefined;
     let prefixRow: HTMLDivElement | undefined;
     const setOnceRows: HTMLDivElement[] = [];
     for (const port of ports.inputs) {
@@ -2487,6 +2482,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const widget = definition.inputWidgets?.find((w) => w.portId === port.id);
       const row = widget ? createWidgetPortRow(flowNode, port, widget) : createPortRow(flowNode, port, "target");
       if (port.id === definition.pathInput?.portId) pathPin = { port, row };
+      if (flowNode.type === "prompt" && port.id === "text") promptTextPin = { port, row };
       if (port.id === "prefix") prefixRow = row;
       if (SET_ONCE_PORTS.includes(port.id)) setOnceRows.push(row);
       inputsEl.appendChild(row);
@@ -2501,6 +2497,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         ),
       );
     }
+    if (promptImages) inputsEl.appendChild(promptImages.strip);
     inputsEl.append(...createMissingPinRows(flowNode, "target"));
     const outputsEl = document.createElement("div");
     outputsEl.className = "flow-node-outputs";
@@ -2511,6 +2508,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     let rowsPortLabelEl: HTMLElement | undefined;
     let textPortLabelEl: HTMLElement | undefined;
     let pathOutput: PlacedPin | undefined;
+    let promptTextOutput: PlacedPin | undefined;
     for (const port of ports.outputs) {
       // Get Field's field1-field10 are its slot rows, rendered below.
       if (flowNode.type === "getField" || flowNode.type === "forEachEnd") continue;
@@ -2519,7 +2517,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (port.id === "rows") rowsPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "text") textPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "path" && LOADER_TYPES.has(flowNode.type)) pathOutput = { port, row };
-      if (flowNode.type === "prompt" && port.id === "prompt") promptOutputRows.set(flowNode.id, row);
+      if (flowNode.type === "prompt" && port.id === "text") promptTextOutput = { port, row };
       outputsEl.appendChild(row);
     }
     if (flowNode.type === "getField") {
@@ -2535,7 +2533,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       inputsEl.appendChild(createAddSlotRow(flowNode, FOR_EACH_END_VIEW, inputsEl, buildRow));
     }
     outputsEl.append(...createMissingPinRows(flowNode, "source"));
-    if (flowNode.type === "prompt") syncPromptOutput(flowNode.id);
     bodyEl.append(inputsEl, outputsEl);
     showConfigPinValues(flowNode);
 
@@ -2641,7 +2638,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       sourceRefreshers.set(flowNode.id, picker.refresh);
       contentEl.appendChild(picker.el);
     } else if (flowNode.type === "prompt" || flowNode.type === "comment") {
-      contentEl.appendChild(createEditableTextbox(flowNode, promptImages?.editor));
+      const field = contentEl.appendChild(createEditableTextbox(flowNode, promptImages?.editor));
+      if (promptTextPin && promptTextOutput) placePromptTextPins(flowNode, field, promptTextPin, promptTextOutput);
     } else if (flowNode.type === "text") {
       contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
     } else if (definition.configFields.length > 0) {
@@ -2796,7 +2794,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       clipPickers.delete(nodeId);
       promptImageViews.get(nodeId)?.dispose();
       promptImageViews.delete(nodeId);
-      promptOutputRows.delete(nodeId);
       tablePickers.delete(nodeId);
       heldViews.delete(nodeId);
       contextReports.delete(nodeId);
@@ -2824,7 +2821,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       textEditors.clear();
       for (const images of promptImageViews.values()) images.dispose();
       promptImageViews.clear();
-      promptOutputRows.clear();
       for (const map of [
         resultEls,
         textboxEls,

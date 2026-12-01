@@ -55,7 +55,7 @@ export function nodeLabel(node: FlowNodeInstance): string {
   return node.label?.trim() || FLOW_NODE_REGISTRY[node.type]?.label || node.type;
 }
 
-function inputFor(node: FlowNodeInstance, id: string): FlowRunInput | undefined {
+function inputFor(graph: FlowGraph, node: FlowNodeInstance, id: string): FlowRunInput | undefined {
   const definition = FLOW_NODE_REGISTRY[node.type];
   if (!definition) return undefined;
   const entry = (label: string, type: FlowRunInputType): FlowRunInput => ({
@@ -74,7 +74,9 @@ function inputFor(node: FlowNodeInstance, id: string): FlowRunInput | undefined 
     return entry(port.label, type);
   }
   // A field output's value is config[id], so the input sets that key.
-  const fieldOutput = isFieldOutput(node, id) ? definition.outputs.find((candidate) => candidate.id === id) : undefined;
+  const fieldOutput = isFieldOutput(node, id, graph)
+    ? definition.outputs.find((candidate) => candidate.id === id)
+    : undefined;
   if (fieldOutput) return entry(fieldOutput.label, "text");
   const field = definition.configFields.find((candidate) => candidate.key === id);
   if (field) return entry(field.label, FIELD_INPUT_TYPES[field.type] ?? "text");
@@ -93,7 +95,7 @@ function exposedNodes(graph: FlowGraph): FlowNodeInstance[] {
 }
 
 export function flowRunInputs(graph: FlowGraph): FlowRunInput[] {
-  return exposedNodes(graph).flatMap((node) => (node.exposed ?? []).flatMap((id) => inputFor(node, id) ?? []));
+  return exposedNodes(graph).flatMap((node) => (node.exposed ?? []).flatMap((id) => inputFor(graph, node, id) ?? []));
 }
 
 export function flowRunOutputs(graph: FlowGraph): FlowRunOutput[] {
@@ -102,7 +104,7 @@ export function flowRunOutputs(graph: FlowGraph): FlowRunOutput[] {
     if (perItem.has(node.id)) return [];
     const outputs = nodePorts(node).outputs;
     return (node.exposed ?? []).flatMap((id) => {
-      const port = isFieldOutput(node, id) ? undefined : outputs.find((candidate) => candidate.id === id);
+      const port = isFieldOutput(node, id, graph) ? undefined : outputs.find((candidate) => candidate.id === id);
       return port
         ? [{ name: `${node.id}.${id}`, nodeId: node.id, port: id, label: `${nodeLabel(node)} · ${port.label}` }]
         : [];

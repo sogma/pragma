@@ -25,8 +25,8 @@ export function rootLink(target: RootedPath, folder = false): string {
 /** The text with each mention of one of its images written as a Markdown
  * embed of that image by its path from the root: a note written from it
  * shows the pictures, and a Generate node reads none as its own pin's. A
- * mention past the images stays as typed. */
-export function embedPromptImages(text: string, images: readonly RootedPath[]): string {
+ * mention past the images, or of one read from no file, stays as typed. */
+export function embedPromptImages(text: string, images: readonly (RootedPath | undefined)[]): string {
   let spelled = "";
   let from = 0;
   for (const { start, end, pin } of referenceMentions(text, "image")) {

@@ -1,8 +1,8 @@
 // The suggester for text a Flow's run fills: once `{{` is typed, the
 // placeholders that box's run fills, each with what it gives now or where
-// its value comes from, and in a Prompt, once `@` is, its own images, or the
-// image pins wired into the Generate nodes its text reaches. A box offers
-// only what its run fills, so nothing picked is left standing as written.
+// it comes from, and in a Prompt, once `@` is, its images and a wired
+// prompt's, or the image pins of the Generate nodes its text reaches. A box
+// offers only what its run fills, so nothing picked is left as written.
 //
 // A text box and a Prompt's editor share the list and its keys; only how
 // each reads the text before its caret and writes a pick differs.
@@ -10,6 +10,7 @@
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { DATE_OFFERS, fillDates, readClock } from "../../src/protocol/datePlaceholders.ts";
+import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   FLOW_NODE_REGISTRY,
   IMAGE_REFERENCE_SLOTS,
@@ -53,17 +54,72 @@ export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): Plac
   return [...slots, ...dateChoices(now)];
 }
 
+// An image a prompt brings, by its name, and the node it is first seen on.
+interface BroughtImage {
+  name: string;
+  from: string;
+}
+
+/** The images the prompt wired into a node's `prompt` brings, as far as the
+ * graph tells before a run, and whether that is all of them: a Prompt's,
+ * its own after those it is brought, and Generate Text's given images, but
+ * never the context pictures its reply may name. */
+export function broughtImages(
+  graph: FlowGraph,
+  nodeId: string,
+  seen: ReadonlySet<string> = new Set([nodeId]),
+): { images: BroughtImage[]; complete: boolean } {
+  const edge = graph.edges.find((each) => each.target === nodeId && each.targetPort === "prompt");
+  if (!edge) return { images: [], complete: true };
+  const source = graph.nodes.find((node) => node.id === edge.source);
+  const port = source && FLOW_NODE_REGISTRY[source.type]?.outputs.find((each) => each.id === edge.sourcePort);
+  if (!source || !port || seen.has(source.id)) return { images: [], complete: false };
+  if (port.type === "text") return { images: [], complete: true };
+  const from = nodeLabel(source);
+  const next = new Set([...seen, source.id]);
+  if (source.type === "prompt") {
+    const before = broughtImages(graph, source.id, next);
+    if (!before.complete) return before;
+    const own = promptImagePaths(source.config).map((path) => ({ name: promptImageName(path), from }));
+    return { images: [...before.images, ...own], complete: true };
+  }
+  if (source.type !== "generateText") return { images: [], complete: false };
+  const given = broughtImages(graph, source.id, next);
+  const images = given.complete && given.images.length === 0 ? pinImages(graph, source.id, from) : given.images;
+  const context = graph.edges.some((each) => each.target === source.id && each.targetPort === "context");
+  return { images, complete: given.complete && !context };
+}
+
+// The images on a Generate Text's pins, in pin order, by the file a Load
+// Image wired into each names, else by the pin.
+function pinImages(graph: FlowGraph, nodeId: string, from: string): BroughtImage[] {
+  const images: BroughtImage[] = [];
+  for (let pin = 1; pin <= IMAGE_REFERENCE_SLOTS.max; pin++) {
+    const port = IMAGE_REFERENCE_SLOTS.portId(pin);
+    const edge = graph.edges.find((each) => each.target === nodeId && each.targetPort === port);
+    if (!edge) continue;
+    const source = graph.nodes.find((node) => node.id === edge.source);
+    const path = source?.type === "loadImage" ? source.config.imagePath : undefined;
+    images.push({ name: typeof path === "string" && path ? promptImageName(path) : port, from });
+  }
+  return images;
+}
+
 /** What a Prompt's text offers after `@`: its own images, each by name,
- * when it holds any, since a Generate node takes no pins beside them. Else
- * the reference pins, images and clips, wired into each Generate node it
- * reaches, straight or through a Template Variables. */
+ * then those a wired prompt brings, numbered after them as its text names
+ * them. With none of either, the reference pins, images and clips, wired
+ * into each Generate node it reaches, straight or through a Template
+ * Variables. */
 export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[] {
   const prompt = graph.nodes.find((node) => node.id === nodeId);
   const held = prompt ? promptImagePaths(prompt.config) : [];
-  if (held.length) {
-    return held.map((path, index) => ({
+  const brought = prompt?.type === "prompt" ? broughtImages(graph, nodeId).images : [];
+  if (held.length || brought.length) {
+    const own = held.map((path) => promptImageName(path));
+    const theirs = brought.map((image) => `${image.name}, from ${image.from}`);
+    return [...own, ...theirs].map((detail, index) => ({
       text: `@${IMAGE_REFERENCE_SLOTS.portId(index + 1)}`,
-      detail: promptImageName(path),
+      detail,
     }));
   }
   const pins: PlaceholderChoice[] = [];

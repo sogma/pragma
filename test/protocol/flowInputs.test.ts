@@ -99,6 +99,18 @@ describe("a field output", () => {
     expect(applied.nodes[0].config).toEqual({ text: "A racing driver" });
     expect(applied.nodes[1].config).toEqual({ options: "Wide\nClose-up", text: "Wide" });
   });
+
+  // The wire stands in for the typed value, so there is none to set.
+  it("is a result once a wire into the node's own text stands in for its value", () => {
+    const wired: FlowGraph = {
+      nodes: [{ ...fields.nodes[0] }, { id: "text-1", type: "text", position: { x: 0, y: 0 }, config: {} }],
+      edges: [{ id: "e", source: "text-1", sourcePort: "text", target: "prompt-1", targetPort: "text" }],
+    };
+    expect(flowRunInputs(wired)).toEqual([]);
+    expect(flowRunOutputs(wired)).toEqual([
+      { name: "prompt-1.text", nodeId: "prompt-1", port: "text", label: "Description · text" },
+    ]);
+  });
 });
 
 describe("an Int's fields", () => {

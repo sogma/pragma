@@ -69,6 +69,7 @@ import {
   formatRootedPath,
   isLibraryRoot,
   parseRootedPath,
+  type RootedPath,
 } from "./rootedPath.ts";
 import { placeRow, rowPlace, soleRowId } from "./rowPlaces.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
@@ -1194,16 +1195,32 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   return { objects: { type: "object", value: result.objects } };
 };
 
-// A static source with no upstream inputs: the typed-in text, its dates
-// filled, and the images it holds. See FLOW_NODE_REGISTRY's prompt entry.
-const prompt: NodeExecutor = async (node, _inputs, context, wired) => {
-  const text = fillDates(configString(node, "text"), context.clock);
+// Where a prompt is put together (docs/flow-nodes.md, prompt). Its own text
+// names its own images first, then the wired prompt's, as its editor offers
+// them, so a run renumbers those mentions to where the images go: the wired
+// prompt's first. A wired text was written in those places already.
+const prompt: NodeExecutor = async (node, inputs, context, wired) => {
+  const brought = inputs.prompt ? promptOf(inputs.prompt) : undefined;
+  const broughtImages = brought?.images ?? [];
+  const typed = fillDates(configString(node, "text"), context.clock);
   const paths = promptImagePaths(node.config);
   if (paths.length > IMAGE_REFERENCES_MAX) {
     throw new Error(`A Prompt holds at most ${IMAGE_REFERENCES_MAX} images, and this one names ${paths.length}`);
   }
-  const images: PromptImage[] = [];
-  // Its images go only by `prompt`: a Prompt wired by its text reads none.
+  if (paths.length + broughtImages.length > IMAGE_REFERENCES_MAX) {
+    throw new Error(
+      `The prompt wired in brings ${broughtImages.length} images and this Prompt holds ${paths.length}, past the ${IMAGE_REFERENCES_MAX} a prompt can carry`,
+    );
+  }
+  const wiredText = inputs.text ? promptOf(inputs.text).text : undefined;
+  const ownText = wiredText === undefined && (typed.trim() !== "" || !brought);
+  let text = wiredText ?? (ownText ? typed : (brought?.text ?? ""));
+  if (ownText && broughtImages.length) {
+    const own = paths.map((_, index) => index + 1);
+    text = renumberMentions(text, "image", [...broughtImages.map((_, index) => paths.length + index + 1), ...own]);
+  }
+  const images: PromptImage[] = [...broughtImages];
+  // Its own images go only by `prompt`: a Prompt wired by its text reads none.
   if (!wired || wired.has("prompt")) {
     for (const path of paths) {
       // Before anything is asked: a grant to read what the node refuses is no use.
@@ -1216,10 +1233,18 @@ const prompt: NodeExecutor = async (node, _inputs, context, wired) => {
       images.push({ mediaType: result.mediaType, data: result.data, path: rootPathOf(context.flowPath, path) });
     }
   }
-  const targets = paths.map((path) => resolveDeclaredPath(dirnameOf(context.flowPath), path));
+  const folder = dirnameOf(context.flowPath);
+  const located = (path: string | undefined): RootedPath | undefined => {
+    try {
+      return path ? resolveDeclaredPath(folder, path) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const files = [...broughtImages.map((image) => located(image.path)), ...paths.map((path) => located(path))];
   return {
     prompt: { type: "prompt", text, images },
-    text: { type: "text", value: embedPromptImages(text, targets) },
+    text: { type: "text", value: embedPromptImages(text, files) },
   };
 };
 
