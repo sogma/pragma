@@ -18,7 +18,7 @@ Classes connect documents to tools. A Class selects documents by folder, tag, or
 
 ## What you can do
 
-- **Build visual workflows.** Connect nodes on a canvas to load your documents and rows, call models, and save the results in your space. Run a Flow from its canvas or the command line.
+- **Build visual workflows.** Connect nodes on a canvas to orchestrate text, image, and video models over your documents and rows, and save the results in your space. Run a Flow from its canvas or the command line.
 - **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Approvals are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require their own approval; permissions stay with the host that granted them.
 - **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
