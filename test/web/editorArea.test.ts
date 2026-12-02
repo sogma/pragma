@@ -11,6 +11,7 @@ import { CHIP_MENU, CLEAR_CHIP } from "../../web/flow/flowMenus.ts";
 import { COPY_PATH, COPY_PRAGMA_URL, COPY_SYSTEM_PATH, installCopyPath } from "../../web/lib/copyPath.ts";
 import { ROW_MENU } from "../../web/lib/dataGrid.ts";
 import type { NamingSurface } from "../../web/lib/inlineEdit.ts";
+import { LINKS_POPOVER_MENU } from "../../web/lib/linksPopover.ts";
 import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
 import { ROW_CARD_MENU } from "../../web/rowCard.ts";
 import type { CommandContext } from "../../web/services/commands.ts";
@@ -23,6 +24,7 @@ import { MEDIA_MENU } from "../../web/services/videoMenu.ts";
 import { CHAT_LINK_MENU } from "../../web/view/chat.ts";
 import type { ContextMenu } from "../../web/view/contextMenu.ts";
 import type { DocumentPane } from "../../web/view/panes/documentPane.ts";
+import { TOOLKIT_FILE_MENU } from "../../web/view/toolkitPanel.ts";
 import { polyfillRangeRects } from "./support/codemirrorJsdom.ts";
 import { testLayout } from "./support/editorLayout.ts";
 import { testFormats } from "./support/formats.ts";
@@ -828,6 +830,29 @@ describe("editor area", () => {
       "Open",
       "Open in new tab",
       "Open to the side",
+    ]);
+  });
+
+  it("offers a Links popover's file Open, Open in new tab and Open to the side", async () => {
+    const { tabs, workspace, area, menus } = await setup();
+    await tabs.openEntry("a.md");
+    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
+    expect(menus.resolve(LINKS_POPOVER_MENU, context, { file: "make.flow.html" }).map((item) => item.label)).toEqual([
+      "Open",
+      "Open in new tab",
+      "Open to the side",
+    ]);
+  });
+
+  it("offers a toolkit's Flow or Class, right-clicked in its section's menu, Open, Open in new tab and Open to the side", async () => {
+    const { tabs, workspace, area, menus } = await setup();
+    await tabs.openEntry("a.md");
+    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
+    const items = menus.resolve(TOOLKIT_FILE_MENU, context, { file: "songs/lyrics.class.html" });
+    expect(items.map((item) => [item.label, item.command])).toEqual([
+      ["Open", "editor.open"],
+      ["Open in new tab", "editor.openInNewTab"],
+      ["Open to the side", "editor.openToSide"],
     ]);
   });
 

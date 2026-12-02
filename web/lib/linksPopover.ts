@@ -3,9 +3,17 @@
 // remove button, then a file picked or dragged in from the tree to add one.
 // The owner keeps the file and saves each change; what the links give is
 // worded here, by owner, so the two popovers say it the same way.
+//
+// A linked file's row opens it as a Links tab row does: a click where it
+// asks (lib/openPlace.ts), a right-click for the menu every file link has.
 import type { ClassLinkUse } from "../../src/protocol/class.ts";
 import type { EntryIcon } from "../core/paths.ts";
+import type { ContextMenuService } from "../services/menus.ts";
 import { el, setEntryIcon } from "./dom.ts";
+import { listenForOpens, type OpenPlace } from "./openPlace.ts";
+
+/** A linked file's menu, given `{ file }`. */
+export const LINKS_POPOVER_MENU = "linksPopover.file";
 
 export type LinksOwner = "class" | "table";
 
@@ -14,6 +22,11 @@ export interface LinksPopoverDeps {
   // The links as the file writes them, in its order.
   links(): readonly string[];
   change(edit: (links: string[]) => void): void;
+  // Opens a linked file where a click on its row asks.
+  open(path: string, place?: OpenPlace): void;
+  contextMenu: Pick<ContextMenuService, "open">;
+  // Closes the popover, once one of its files opens.
+  close(): void;
   // Offers the files the owner can link at `anchor`, handing the one picked
   // to `pick` written from the owner's folder.
   pickFile(anchor: HTMLElement, pick: (link: string) => void): void;
@@ -83,10 +96,30 @@ export function createLinksPopover(deps: LinksPopoverDeps): HTMLElement {
       body.appendChild(title);
       for (const { index, icon, name, path } of shown) {
         const row = el("div", "class-link");
+        const file = el("button", "class-link-open");
+        file.type = "button";
+        file.dataset.tooltip = path;
         const glyph = el("span");
         setEntryIcon(glyph, icon);
-        const label = el("span", "class-link-name", name);
-        label.dataset.tooltip = path;
+        file.append(glyph, el("span", "class-link-name", name));
+        listenForOpens(
+          file,
+          () => file,
+          (_, place) => {
+            deps.close();
+            deps.open(path, place);
+          },
+        );
+        file.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+          deps.contextMenu.open({
+            menu: LINKS_POPOVER_MENU,
+            arg: { file: path },
+            at: { x: event.clientX, y: event.clientY },
+            ariaLabel: "Link actions",
+            picked: () => deps.close(),
+          });
+        });
         const remove = el("button", "icon-button class-icon-button");
         remove.type = "button";
         remove.setAttribute("aria-label", "Remove this link");
@@ -95,7 +128,7 @@ export function createLinksPopover(deps: LinksPopoverDeps): HTMLElement {
           deps.change((each) => each.splice(index, 1));
           draw();
         });
-        row.append(glyph, label, remove);
+        row.append(file, remove);
         body.appendChild(row);
       }
     }

@@ -602,6 +602,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
         path,
       };
     },
+    openPath: deps.openPath,
+    contextMenu: deps.contextMenu,
   });
   const resizing =
     typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => toolbar.fitTo(frame.clientWidth));

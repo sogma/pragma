@@ -27,10 +27,12 @@ import {
   type TableColumn,
 } from "../../src/protocol/types.ts";
 import type { EntryIcon } from "../core/paths.ts";
+import type { ContextMenuService } from "../services/menus.ts";
 import { el } from "./dom.ts";
 import { createFieldPopover } from "./fieldPopover.ts";
 import { type Flyout, openFlyout } from "./flyout.ts";
 import { createLinksPopover } from "./linksPopover.ts";
+import type { OpenPlace } from "./openPlace.ts";
 
 // "rows" marks a change to which rows the Class holds, its own filter,
 // which the host reads again once the file is written.
@@ -56,6 +58,9 @@ export interface ClassToolbarDeps {
   // A link as Links shows it: what it gives the rows, and its file's icon,
   // name and path.
   describeLink(link: string): { use: ClassLinkUse; icon: EntryIcon; name: string; path: string };
+  // Opens a linked file, by its rooted path, where a click asks.
+  openPath(path: string, place?: OpenPlace): void;
+  contextMenu: Pick<ContextMenuService, "open">;
   // Layout's popover, which the pane builds from its rows; disposed once it
   // closes.
   layoutPanel(): { element: HTMLElement; dispose(): void };
@@ -667,6 +672,9 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
       owner: "class",
       links: () => deps.current()?.file.links ?? [],
       change: (edit) => deps.change((file) => edit(file.links), "view"),
+      open: deps.openPath,
+      contextMenu: deps.contextMenu,
+      close,
       pickFile: deps.pickFile,
       droppedFile: deps.droppedFile,
       describeLink: deps.describeLink,

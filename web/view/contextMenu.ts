@@ -57,7 +57,13 @@ interface RenderedSlider {
 export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   const store = new DisposableStore();
   let open:
-    | { element: HTMLElement; anchor?: HTMLElement; returnTo: Element | null; session: DisposableStore }
+    | {
+        element: HTMLElement;
+        anchor?: HTMLElement;
+        returnTo: Element | null;
+        session: DisposableStore;
+        picked?: () => void;
+      }
     | undefined;
   // Names the highlighted row of a focused list to a screen reader.
   let rowIds = 0;
@@ -91,6 +97,13 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     element.remove();
     anchor?.setAttribute("aria-expanded", "false");
     if (refocus && returnTo instanceof HTMLElement) returnTo.focus({ preventScroll: true });
+  }
+
+  function pick(run: () => void): void {
+    const picked = open?.picked;
+    close();
+    run();
+    picked?.();
   }
 
   store.add(
@@ -206,22 +219,32 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
             if (event.button === 1) event.preventDefault();
           });
           button.addEventListener("auxclick", (event) => {
-            if (event.button !== 1) return;
-            close();
-            openAt("tab");
+            if (event.button === 1) pick(() => openAt("tab"));
           });
         }
         button.addEventListener("click", (event) => {
           const place = openAt && openPlaceOf(event);
-          close();
-          if (place) openAt(place);
-          else if (item.run) void item.run(context, item.arg);
-          else if (item.command !== undefined) void deps.commands.run(item.command, context, item.arg);
+          pick(() => {
+            if (place) openAt(place);
+            else if (item.run) void item.run(context, item.arg);
+            else if (item.command !== undefined) void deps.commands.run(item.command, context, item.arg);
+          });
         });
         row = button;
       }
       if (checkable && !item.submenu && !item.tiles) row.append(el("span", "menu-item-check"));
       if (item.preview) previews.set(row, item.preview);
+      const { rightClickMenu } = item;
+      if (rightClickMenu) {
+        row.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+          // A key's right-click has no pointer, so the row's corner stands in.
+          const box = row.getBoundingClientRect();
+          const pointed = event.clientX !== 0 || event.clientY !== 0;
+          const at = pointed ? { x: event.clientX, y: event.clientY } : { x: box.left, y: box.bottom };
+          menu.open({ ...rightClickMenu, at, ariaLabel: item.label });
+        });
+      }
       decorate(row, item);
       if (separated) row.classList.add("menu-item-separated");
       into.append(row);
@@ -542,10 +565,8 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         const row = rows()[highlighted];
         const openAt = row && opensAt.get(row);
         const place = openAt && event.key === "Enter" ? openPlaceOf(event) : undefined;
-        if (openAt && place) {
-          close();
-          openAt(place);
-        } else row?.click();
+        if (openAt && place) pick(() => openAt(place));
+        else row?.click();
       } else if (onList && event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
         jump(event.key);
@@ -834,7 +855,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       );
       options.anchor?.setAttribute("aria-expanded", "true");
       const returnTo = options.at === undefined ? (options.anchor ?? opener) : opener;
-      open = { element, anchor: options.anchor, returnTo, session };
+      open = { element, anchor: options.anchor, returnTo, session, picked: options.picked };
     },
     close,
     isOpen: (anchor) => open !== undefined && (anchor === undefined || open.anchor === anchor),

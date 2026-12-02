@@ -16,6 +16,7 @@ import { entryIconAt } from "../core/spaceTree.ts";
 import type { ToolkitInvocation, ToolkitRow, ToolkitSource } from "../flow/toolkitAction.ts";
 import { createToolkitRuns } from "../flow/toolkitRuns.ts";
 import { readableTextColor } from "../lib/color.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import { createOutcomeLine } from "../lib/outcomeLine.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
@@ -23,6 +24,10 @@ import type { ModelLists } from "../services/modelLists.ts";
 import * as settings from "../services/settings.ts";
 import type { Tabs } from "../services/tabs.ts";
 import type { StartedToolkitRun } from "./toolkitRunner.ts";
+
+/** The menu a right-click on a file's row in a section's menu opens, given
+ * `{ file }`. */
+export const TOOLKIT_FILE_MENU = "toolkit.file";
 
 export interface ToolkitPanelElements {
   buttons: HTMLDivElement;
@@ -39,10 +44,7 @@ export interface ToolkitPanelDeps {
    * so a stale run's failure can't overwrite what that group shows. */
   activePath(group: string): string | undefined;
   /** The tab session, read when it is used: it is built after the panel. */
-  tabs(): Pick<
-    Tabs,
-    "onActivate" | "onGroupClosed" | "openEntryBeside" | "openBeside" | "openSpacePath" | "reloadPath"
-  >;
+  tabs(): Pick<Tabs, "onActivate" | "onGroupClosed" | "openBeside" | "openSpacePath" | "reloadPath">;
   /** Brings the panel back into view. What a run draws lands where its
    * button was, and the user may have switched away while it ran. */
   reveal(): void;
@@ -176,18 +178,22 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       if (toolkit.name) toggle.dataset.tooltip = toolkit.path;
       toggle.append(chevron, title);
 
-      // Beside the document, never in its place: the document's tab is what
-      // the panel shows the toolkit for. The Class that gave it opens too, so
-      // where the buttons come from is a click away; a Table's own links'
-      // come from the Table itself, already open.
-      const openItem = (path: string): MenuItem => ({
-        label: displayName({ name: basenameOf(path), type: "file" }, settings.showExtensions.get()),
-        icon: true,
-        entryIcon: entryIconAt(path, "file"),
-        run: () => void deps.tabs().openEntryBeside(path),
-      });
-      const items: MenuItem[] = [openItem(toolkit.path)];
-      if (!isTableFile(toolkit.classPath)) items.push(openItem(toolkit.classPath));
+      // The Class that gave the buttons rides along, so where they come from
+      // is a click away; a Table's own links come from the Table, already open.
+      const fileRow = (path: string): MenuItem => {
+        const open = (place?: OpenPlace) => void deps.tabs().openSpacePath(path, { place });
+        return {
+          label: displayName({ name: basenameOf(path), type: "file" }, settings.showExtensions.get()),
+          icon: true,
+          entryIcon: entryIconAt(path, "file"),
+          run: () => open(),
+          openAt: open,
+          rightClickMenu: { menu: TOOLKIT_FILE_MENU, arg: { file: path } },
+        };
+      };
+      const items = [fileRow(toolkit.path)];
+      if (!isTableFile(toolkit.classPath)) items.push(fileRow(toolkit.classPath));
+      const menu = { items, ariaLabel: "Toolkit" };
       const menuButton = document.createElement("button");
       menuButton.type = "button";
       menuButton.className = "icon-button toolkit-section-menu";
@@ -199,12 +205,12 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       menuButton.append(menuIcon);
       menuButton.addEventListener("click", () => {
         if (deps.contextMenu.isOpen(menuButton)) deps.contextMenu.close();
-        else deps.contextMenu.open({ items, anchor: menuButton, align: "end", ariaLabel: "Toolkit" });
+        else deps.contextMenu.open({ ...menu, anchor: menuButton, align: "end" });
       });
       header.append(toggle, menuButton);
       header.addEventListener("contextmenu", (event) => {
         event.preventDefault();
-        deps.contextMenu.open({ items, at: { x: event.clientX, y: event.clientY }, ariaLabel: "Toolkit" });
+        deps.contextMenu.open({ ...menu, at: { x: event.clientX, y: event.clientY } });
       });
 
       const body = document.createElement("div");

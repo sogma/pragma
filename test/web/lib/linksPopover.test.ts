@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { ClassLinkUse } from "../../../src/protocol/class.ts";
-import { createLinksPopover, type LinksOwner } from "../../../web/lib/linksPopover.ts";
+import { createLinksPopover, LINKS_POPOVER_MENU, type LinksOwner } from "../../../web/lib/linksPopover.ts";
+import type { OpenPlace } from "../../../web/lib/openPlace.ts";
+import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 
 // The popover a Links button opens on a Class's toolbar or a Table's: each
 // link under what it gives, worded by its owner, and a file added or removed.
@@ -13,10 +15,16 @@ function setup(owner: LinksOwner, initial: string[] = []) {
   const change = vi.fn((edit: (links: string[]) => void) => edit(links));
   let picked: ((link: string) => void) | undefined;
   const droppedFile = vi.fn<(event: DragEvent) => { link: string } | { refused: string } | undefined>();
+  const open = vi.fn<(path: string, place?: OpenPlace) => void>();
+  const menuOpen = vi.fn<(options: MenuOpenOptions) => void>();
+  const close = vi.fn();
   const panel = createLinksPopover({
     owner,
     links: () => links,
     change,
+    open,
+    contextMenu: { open: menuOpen },
+    close,
     pickFile: (_anchor, pick) => {
       picked = pick;
     },
@@ -36,7 +44,8 @@ function setup(owner: LinksOwner, initial: string[] = []) {
   };
   const headings = () => [...panel.querySelectorAll(".class-popover-heading")].map((each) => each.textContent);
   const names = () => [...panel.querySelectorAll(".class-link-name")].map((each) => each.textContent);
-  return { panel, links, change, pick, droppedFile, headings, names };
+  const rows = () => [...panel.querySelectorAll<HTMLButtonElement>(".class-link-open")];
+  return { panel, links, change, pick, droppedFile, headings, names, open, menuOpen, close, rows };
 }
 
 describe("createLinksPopover", () => {
@@ -69,6 +78,37 @@ describe("createLinksPopover", () => {
     panel.querySelector<HTMLButtonElement>(".class-link .class-icon-button")?.click();
     expect(links).toEqual(["cut.flow"]);
     expect(names()).toEqual(["cut"]);
+  });
+
+  it("opens a linked file where a click asks, in place, in a new tab or to the side, closing the popover", () => {
+    const { rows, open, close } = setup("class", ["make.flow", "intro.md"]);
+    rows()[1].click();
+    expect(open).toHaveBeenLastCalledWith("intro.md", undefined);
+    expect(close).toHaveBeenCalledTimes(1);
+    rows()[0].dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    expect(open).toHaveBeenLastCalledWith("make.flow", "tab");
+    rows()[0].dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, metaKey: true, altKey: true }));
+    expect(open).toHaveBeenLastCalledWith("make.flow", "side");
+    expect(close).toHaveBeenCalledTimes(3);
+  });
+
+  it("opens a linked file's menu on a right-click, a pick there closing the popover, and the remove button opens nothing", () => {
+    const { panel, rows, open, menuOpen, close } = setup("table", ["make.flow"]);
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 20 });
+    rows()[0].dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    const { picked, ...options } = menuOpen.mock.calls[0][0];
+    expect(options).toEqual({
+      menu: LINKS_POPOVER_MENU,
+      arg: { file: "make.flow" },
+      at: { x: 10, y: 20 },
+      ariaLabel: "Link actions",
+    });
+    expect(close).not.toHaveBeenCalled();
+    picked?.();
+    expect(close).toHaveBeenCalledTimes(1);
+    panel.querySelector<HTMLButtonElement>(".class-link .class-icon-button")?.click();
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("adds a file dropped from the tree, and says why one is refused", () => {

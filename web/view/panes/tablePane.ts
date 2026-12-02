@@ -647,6 +647,9 @@ export function createTableView(deps: TableViewDeps): TableView {
         persistActiveTable();
         showToolbar();
       },
+      open: deps.openPath,
+      contextMenu: deps.contextMenu,
+      close: () => linksFlyout?.close(),
       pickFile: (anchor, pick) =>
         pickFile(deps.contextMenu, {
           files: offeredFiles().filter((path) => isFlowFile(path)),

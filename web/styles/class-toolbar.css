@@ -131,7 +131,30 @@
   gap: 8px;
 }
 
-.class-link > [data-entry-icon] {
+/* Its hover box reaches past the heading's edge, so the icon stays in line
+   with the heading above it. */
+.class-link-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: -4px;
+  padding: 3px 4px;
+  border: none;
+  border-radius: var(--control-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.class-link-open:hover {
+  background: var(--bg-hover);
+}
+
+.class-link-open > [data-entry-icon] {
   flex-shrink: 0;
 }
 

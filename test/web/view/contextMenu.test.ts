@@ -345,6 +345,52 @@ describe("contextMenu", () => {
     expect(menu()).toBeNull();
   });
 
+  it("tells whoever opened a menu once a picked row has run, and not when it closes unpicked", () => {
+    const { contextMenu, ran } = setup();
+    const picked = vi.fn(() => ran.length);
+    contextMenu.open({ menu: "tree", arg: "a", at: { x: 0, y: 0 }, picked });
+    contextMenu.close();
+    expect(picked).not.toHaveBeenCalled();
+
+    contextMenu.open({ menu: "tree", arg: "a", at: { x: 0, y: 0 }, picked });
+    menu()?.querySelector<HTMLButtonElement>("button")?.click();
+    expect(picked).toHaveBeenCalledTimes(1);
+    expect(picked).toHaveReturnedWith(1);
+    expect(menu()).toBeNull();
+
+    // A later menu opened without one hears nothing of the first's.
+    contextMenu.open({ menu: "tree", arg: "a", at: { x: 0, y: 0 } });
+    menu()?.querySelector<HTMLButtonElement>("button")?.click();
+    expect(picked).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a row's own menu in this one's place on a right-click, at the pointer or else under the row", async () => {
+    const { contextMenu, ran } = setup();
+    const row = { label: "notes", run: () => void ran.push(["opened", undefined]) };
+    contextMenu.open({
+      at: { x: 0, y: 0 },
+      items: [
+        { ...row, rightClickMenu: { menu: "tree", arg: { file: "notes.md" } } },
+        { label: "plain", run: () => {} },
+      ],
+    });
+    const [own, plain] = [...(menu()?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const unclaimed = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 });
+    plain.dispatchEvent(unclaimed);
+    expect(unclaimed.defaultPrevented).toBe(false);
+
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 40 });
+    own.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    const replaced = menu() as HTMLElement;
+    expect(document.querySelectorAll(".context-menu")).toHaveLength(1);
+    expect(replaced.getAttribute("aria-label")).toBe("notes");
+    expect([replaced.style.left, replaced.style.top]).toEqual(["30px", "40px"]);
+    replaced.querySelector<HTMLButtonElement>("button")?.click();
+    await tick();
+    expect(ran).toEqual([["new", { file: "notes.md" }]]);
+  });
+
   it("centres a menu opened at the top", () => {
     const { contextMenu } = setup();
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1000);

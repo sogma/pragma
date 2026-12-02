@@ -5,7 +5,7 @@ import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import type { ToolkitInvocation, ToolkitRow, ToolkitRun } from "../../../web/flow/toolkitAction.ts";
 import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { ContextMenuService, MenuOpenOptions } from "../../../web/services/menus.ts";
-import { createToolkitPanel } from "../../../web/view/toolkitPanel.ts";
+import { createToolkitPanel, TOOLKIT_FILE_MENU } from "../../../web/view/toolkitPanel.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -52,15 +52,14 @@ function setup() {
     set.add(listener);
     return () => set.delete(listener);
   };
-  const openFlow = vi.fn(async (_path: string) => {});
   const openBeside = vi.fn(async (_path: string, _group: string) => {});
   const reloadPath = vi.fn(async (_path: string) => {});
+  const openSpacePath = vi.fn(async (_path: string, _options?: { place?: string }) => {});
   const tabs = {
     onActivate: watch(listeners.activate),
     onGroupClosed: watch(listeners.closed),
-    openEntryBeside: openFlow,
     openBeside,
-    openSpacePath: vi.fn(),
+    openSpacePath,
     reloadPath,
   } as never;
   const menuOpen = vi.fn<(options: MenuOpenOptions) => void>();
@@ -100,9 +99,9 @@ function setup() {
     menuOpen,
     menuIsOpen,
     menuClose,
-    openFlow,
     openBeside,
     reloadPath,
+    openSpacePath,
   };
 }
 
@@ -245,8 +244,8 @@ describe("createToolkitPanel", () => {
     expect(toggles[1].dataset.tooltip).toBeUndefined();
   });
 
-  it("opens a section's Flow, and the Class that gave it, each by its name beside its icon, from its header's right-click menu", () => {
-    const { panel, buttons, menuOpen, openFlow } = setup();
+  it("lists a section's Flow and the Class that gave it alike from its header's right-click, each opening where asked", () => {
+    const { panel, buttons, menuOpen, openSpacePath } = setup();
     panel.setToolkits([{ ...rewrite, classPath: "songs/tools/lyrics.class.html" }], "draft.md");
     const header = buttons.querySelectorAll<HTMLElement>(".toolkit-section-header")[0];
     const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 20 });
@@ -254,15 +253,20 @@ describe("createToolkitPanel", () => {
     expect(event.defaultPrevented).toBe(true);
     const options = menuOpen.mock.calls[0][0];
     expect(options.at).toEqual({ x: 10, y: 20 });
-    expect(options.items?.map((item) => item.label)).toEqual(["rewrite", "lyrics"]);
-    expect(options.items?.map((item) => item.icon && item.entryIcon?.glyph)).toEqual(["flow", "class"]);
-    void options.items?.[0].run?.({} as never, undefined);
-    expect(openFlow).toHaveBeenCalledWith("tools/rewrite.flow.html");
-    void options.items?.[1].run?.({} as never, undefined);
-    expect(openFlow).toHaveBeenCalledWith("songs/tools/lyrics.class.html");
+    const rows = options.items ?? [];
+    expect(rows.map((row) => [row.label, row.icon && row.entryIcon?.glyph, row.rightClickMenu])).toEqual([
+      ["rewrite", "flow", { menu: TOOLKIT_FILE_MENU, arg: { file: "tools/rewrite.flow.html" } }],
+      ["lyrics", "class", { menu: TOOLKIT_FILE_MENU, arg: { file: "songs/tools/lyrics.class.html" } }],
+    ]);
+    void rows[0].run?.({} as never, undefined);
+    expect(openSpacePath).toHaveBeenLastCalledWith("tools/rewrite.flow.html", { place: undefined });
+    rows[1].openAt?.("tab");
+    expect(openSpacePath).toHaveBeenLastCalledWith("songs/tools/lyrics.class.html", { place: "tab" });
+    rows[1].openAt?.("side");
+    expect(openSpacePath).toHaveBeenLastCalledWith("songs/tools/lyrics.class.html", { place: "side" });
   });
 
-  it("offers no Class to open for a Table's own toolkit, and the Class for one a Class gives it", () => {
+  it("lists no Class for a Table's own toolkit, and the Class for one a Class gives it", () => {
     const { panel, buttons, menuOpen } = setup();
     const given = { ...rewrite, path: "tools/polish.flow.html", classPath: "shots/boards.class.html" };
     panel.setToolkits([{ ...rewrite, classPath: "shots.table.html" }, given], "shots.table.html");

@@ -38,6 +38,7 @@ import { ROW_MENU } from "./lib/dataGrid.ts";
 import { DisposableStore, listen } from "./lib/disposable.ts";
 import { flash } from "./lib/flash.ts";
 import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inlineEdit.ts";
+import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
 import { pixelToken, wirePanelResize } from "./lib/panelResize.ts";
 import { PREVIEW_OPEN_MENU } from "./notePreview.ts";
 import { ROW_CARD_MENU } from "./rowCard.ts";
@@ -75,6 +76,7 @@ import { versionPane } from "./view/panes/versionPane.ts";
 import { type AppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "./view/statusbar.ts";
 import { createTabDrag, type TabDragStrip } from "./view/tabDrag.ts";
 import { installTabPreview } from "./view/tabPreview.ts";
+import { TOOLKIT_FILE_MENU } from "./view/toolkitPanel.ts";
 
 export interface EditorAreaDeps {
   // The row the groups sit in, and the header's tab area their strips go in.
@@ -700,6 +702,8 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "editor.showInLinks", group: "links" },
   ]);
   deps.menus.register(CHAT_LINK_MENU, opens);
+  deps.menus.register(LINKS_POPOVER_MENU, opens);
+  deps.menus.register(TOOLKIT_FILE_MENU, opens);
   deps.commands.register({
     id: CLEAR_CHIP,
     label: "Clear",

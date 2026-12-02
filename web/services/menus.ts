@@ -19,6 +19,9 @@ export interface MenuItem {
   // A row that opens a file: a click or Enter asking for a new tab or the
   // side (lib/openPlace.ts) runs this with where, in place of `run`.
   openAt?(place: OpenPlace): void;
+  // The menu a right-click on this row opens in this one's place, at the
+  // pointer: a file row's own ways to open its file.
+  rightClickMenu?: { menu: string; arg?: unknown };
   // Defaults to the command's label.
   label?: string | ((context: CommandContext, arg: unknown) => string);
   // Passed to the command in place of the menu's own argument.
@@ -88,6 +91,7 @@ export interface ResolvedMenuItem {
   command?: string;
   run?(context: CommandContext, arg: unknown): void | Promise<void>;
   openAt?(place: OpenPlace): void;
+  rightClickMenu?: { menu: string; arg?: unknown };
   arg: unknown;
   group?: string;
   danger: boolean;
@@ -205,6 +209,10 @@ export interface MenuOpenOptions {
   slider?: MenuSlider;
   // Added to the menu element, for a surface that sizes itself.
   className?: string;
+  // Heard once a picked row has run. A pick leaves the popover a menu was
+  // opened from open (lib/flyout.ts), so one whose rows open files closes
+  // itself here.
+  picked?(): void;
   // A picker's menu, of the values its anchor names: at least as wide as
   // the anchor, as a select's list is, and holding focus itself when it has
   // no search box, so its rows answer the arrow keys, Enter and Escape.
@@ -271,6 +279,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         command: item.command,
         run: item.run,
         openAt: item.openAt,
+        rightClickMenu: item.rightClickMenu,
         arg,
         group: item.group,
         danger: item.danger ?? false,
