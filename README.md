@@ -36,9 +36,6 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 > [!NOTE]
 > Pragma is in beta. APIs, the protocol, and CLI commands can change between releases.
 
-> [!IMPORTANT]
-> History keeps what each save replaced on this computer only. Keep a separate backup, or use a git repository and push it to a remote through the Source Control view.
-
 ### Desktop app
 
 Download the Mac disk image, Windows installer, or Linux AppImage from the [latest release](https://github.com/sogma/pragma/releases/latest).
@@ -81,12 +78,6 @@ Run each command as `pragma <command>`, or from a clone as `npm run pragma -- <c
 | `passphrase` | Save the passphrase for `start --external-url` |
 | `run <flow>` | Run a `.flow.html` graph without the editor and print its results; `--json` prints the whole run |
 
-## Updates and links
-
-The desktop app checks for updates at launch; you can also use Settings → General → Check for updates. On a Mac, Pragma offers the new disk image to download, and you install it yourself.
-
-The desktop app opens Pragma links, `pragma://<space>/<path>`, which Copy path → as Pragma URL copies. On Linux, an AppImage opens them once it's integrated into your desktop.
-
 ## Configuration
 
 Use Settings → AI Models to manage providers and Settings → Publishing to manage publishers. These settings and the list of known spaces live in a global `config.json`:
@@ -107,9 +98,9 @@ Use Settings → AI Models to manage providers and Settings → Publishing to ma
 
 API keys stay outside this file. Settings stores them separately, encrypted with the OS keychain in the desktop app; desktop and command-line credentials are kept apart. Providers without a custom `baseURL` can also read their vendor's `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `AI_GATEWAY_API_KEY` from the environment when you leave the key blank.
 
-Settings manages the other fields on every host, and a key the provider rejects changes nothing:
+Settings manages the other fields on every host:
 
-- `modelProviders`: `{ id, kind, label?, baseURL?, textModels?, imageModels?, videoModels?, maxTokens? }`. `kind` is `anthropic`, `openai`, `google`, `vercel` (Vercel's AI Gateway) or `chatgpt`, which signs in instead of taking a key. A `baseURL` points an `openai` entry at any OpenAI-compatible endpoint, such as LM Studio, Ollama, OpenRouter or vLLM, and a local one may be keyless; only an entry without a `baseURL` reads its vendor's variable. `imageModels` and `videoModels` are the ones Generate Image and Generate Video offer, kept apart so no text picker lists one, so a vendor serving several is one entry with one key. `maxTokens` sets a floor on each call's token budget, for verbose local reasoning models. None is built in, so an empty file offers no models.
+- `modelProviders`: `{ id, kind, label?, baseURL?, textModels?, imageModels?, videoModels?, maxTokens? }`. `kind` is `anthropic`, `openai`, `google`, `vercel` (Vercel's AI Gateway) or `chatgpt`, which signs in instead of taking a key. A `baseURL` points an `openai` entry at any OpenAI-compatible endpoint, such as LM Studio, Ollama, OpenRouter or vLLM, and a local one may be keyless. `imageModels` and `videoModels` are the ones Generate Image and Generate Video offer. `maxTokens` sets a floor on each call's token budget, for verbose local reasoning models. None is built in, so an empty file offers no models.
 - `defaultTextModel`, `defaultImageModel`, `defaultVideoModel`: the model a call that names none runs on, a run with no browser included. `<providerId>/<model>` names a provider; a bare text-model id works when exactly one provider lists it, and an image or video model always names its provider. With none set, such a call fails.
 - `mcpServers`: `{ id, label?, url, copilot?, flows? }`, each a Streamable HTTP endpoint reached with a bearer token, an OAuth sign-in or neither. `copilot` gives the copilot its tools; `flows` lets Pragma's own nodes use it, offered only for a server Pragma has an adapter for.
 - `sharing`: `{ kind: "s3", endpoint, bucket, region?, accessKeyId }`, an S3-compatible bucket (Settings → Files → Sharing) that frames and references go through for a provider that takes them only as links. Each file is reached by a link that expires after a day and deleted when its job ends. Its secret access key rests with the API keys.
