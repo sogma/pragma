@@ -13,7 +13,7 @@ import { el, keyLabel, setEntryIcon } from "../lib/dom.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { installTextMenu } from "../lib/textMenu.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
-import type { KeybindingRegistry } from "../services/keybindings.ts";
+import { currentPlatform, formatChord, type KeybindingRegistry, normalizeChord } from "../services/keybindings.ts";
 import type {
   ContextMenuService,
   MenuOpenOptions,
@@ -25,6 +25,7 @@ import type {
   MenuTileSection,
   ResolvedMenuItem,
 } from "../services/menus.ts";
+import { menuClickHints } from "../services/settings.ts";
 
 export interface ContextMenu extends ContextMenuService {
   dispose(): void;
@@ -45,6 +46,15 @@ const VIEWPORT_MARGIN = 4;
 // How long the pointer may stray from a menu after a tile pick before the
 // menu closes, so an overshoot past its edge comes back to it still open.
 const LEAVE_GRACE_MS = 300;
+
+// A click hint as the platform writes a chord: "Ctrl + Alt + Click", or
+// "⌥⌘Click" on macOS.
+function clickHint(clicks: readonly string[]): string {
+  const mac = currentPlatform() === "mac";
+  return clicks
+    .map((click) => (click.includes("+") ? formatChord(normalizeChord(click, mac), mac) : click))
+    .join(" or ");
+}
 
 // A slider under the list: `row` takes the keyboard highlight, `footer` is
 // what the menu pins.
@@ -117,15 +127,18 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   store.add(deps.keybindings.register({ key: "Escape", command: CLOSE_CONTEXT_MENU, weight: 100 }));
 
   // A row's tooltip sits beside it, where one below would cover the next
-  // row, and waits out the delay, so sliding down the list flashes none.
+  // row, and waits out the delay, so sliding down the list flashes none. A
+  // click hint takes the same place, unless Settings turned hints off.
   function decorate(row: HTMLElement, item: ResolvedMenuItem): void {
     if (item.className) row.classList.add(...item.className.split(/\s+/).filter(Boolean));
     for (const [key, value] of Object.entries(item.data ?? {})) row.dataset[key] = value;
     for (const [property, value] of Object.entries(item.style ?? {})) row.style.setProperty(property, value);
-    if (item.tooltip) {
-      row.dataset.tooltip = item.tooltip;
+    const hint = item.clicks?.length && menuClickHints.get() ? clickHint(item.clicks) : undefined;
+    if (item.tooltip ?? hint) {
+      row.dataset.tooltip = item.tooltip ?? hint;
       row.dataset.tooltipSide = "right";
       row.dataset.tooltipWait = "";
+      if (!item.tooltip) row.dataset.tooltipHint = "";
     }
   }
 

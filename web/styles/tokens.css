@@ -142,6 +142,8 @@
   /* A tooltip's fill, inverted against the page: the text colour here, and
      a step lighter in the dark theme, whose text grey reads dim as a fill. */
   --tooltip-bg: var(--text-primary);
+  /* A click hint's fill: the page, a step lighter in the dark theme. */
+  --tooltip-hint-bg: var(--bg-primary);
   /* A modal's close disc under the pointer. One value for both themes: the
      X on it, in the panel's colour, clears 3:1 in either. */
   --color-dialog-close-hover: #f85249;
@@ -309,6 +311,7 @@ html[data-theme="dark"] {
   --text-faint: #5a5a5a;
   --indent-guide: #3d3d3d;
   --tooltip-bg: #e2e2e2;
+  --tooltip-hint-bg: var(--bg-hover);
   --color-danger: #c70c2a;
   --color-danger-bg: rgba(251, 70, 76, 0.18);
   --color-warning: #e2a336;

@@ -15,6 +15,9 @@ import { type Disposable, DisposableStore, listen } from "./disposable.ts";
 
 const SELECTOR = "[data-tooltip], [data-tooltip-overflow], .icon-button[aria-label]";
 export const TOOLTIP_DELAY_MS = 500;
+// A click hint (data-tooltip-hint), naming a click that does what its
+// element does, waits longer and draws quieter.
+export const HINT_DELAY_MS = 1000;
 // After a tooltip closes because the pointer moved on, the next one opens at
 // once, so sliding along a row of icons reads each without waiting again.
 const WARM_MS = 300;
@@ -122,6 +125,7 @@ export function installTooltips(): Disposable {
     if (!text) return;
     tip.textContent = text;
     tip.classList.toggle("is-instant", instant);
+    tip.classList.toggle("is-hint", next.hasAttribute("data-tooltip-hint"));
     tip.hidden = false;
     place(tip, next);
     anchor = next;
@@ -157,7 +161,8 @@ export function installTooltips(): Disposable {
       show(next, true);
     } else {
       pending = next;
-      timer = window.setTimeout(() => show(next), TOOLTIP_DELAY_MS);
+      const delay = next.hasAttribute("data-tooltip-hint") ? HINT_DELAY_MS : TOOLTIP_DELAY_MS;
+      timer = window.setTimeout(() => show(next), delay);
     }
   }
 
@@ -186,15 +191,20 @@ export function installTooltips(): Disposable {
   }
   store.add(listen(window, "blur", close));
 
-  // Keyboard focus shows a control's own hint at once; a click's focus does
-  // not, since :focus-visible is false for it.
+  // Keyboard focus shows a control's own hint at once, and a click hint
+  // after its wait; a click's focus does not, since :focus-visible is false
+  // for it.
   store.add(
     listen(document, "focusin", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement) || !target.matches(":focus-visible")) return;
       if (!target.matches(SELECTOR) || !tooltipText(target)) return;
       close();
-      show(target);
+      if (!target.hasAttribute("data-tooltip-hint")) show(target);
+      else {
+        pending = target;
+        timer = window.setTimeout(() => show(target), HINT_DELAY_MS);
+      }
     }),
   );
   store.add(

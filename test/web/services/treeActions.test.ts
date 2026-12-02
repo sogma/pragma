@@ -743,3 +743,29 @@ describe("a key on a library's tab", () => {
     expect(actions.editing().pendingCreate).toEqual({ parentPath: "", type: "file", kind: "note" });
   });
 });
+
+describe("the clicks a row's menu names", () => {
+  it("names the middle button for a new tab on a tree row, Mod+click too on a tile, and Alt+click only on a row", () => {
+    const { commands, menus } = harness();
+    for (const id of ["editor.openInNewTab", "editor.openToSide", "gallery.openFolderInNewTab", "tree.zoomIn"]) {
+      if (!commands.get(id)) commands.register({ id, label: id, run: () => undefined });
+    }
+    const clicks = (target: TreeTarget) =>
+      Object.fromEntries(
+        menus
+          .resolve("tree", emptyContext, target)
+          .filter((item) => item.clicks)
+          .map((item) => [item.command, item.clicks]),
+      );
+    const naming = {} as NonNullable<TreeTarget["naming"]>;
+    expect(clicks({ node: file("notes/a.md") })).toMatchObject({
+      "editor.openInNewTab": ["Middle-click"],
+      "editor.openToSide": ["Mod+Alt+Click"],
+    });
+    expect(clicks({ node: file("notes/a.md"), naming })).toMatchObject({
+      "editor.openInNewTab": ["Mod+Click", "Middle-click"],
+    });
+    expect(clicks({ node: folder("notes") })["tree.zoomIn"]).toEqual(["Alt+Click"]);
+    expect(clicks({ node: folder("notes"), naming })["tree.zoomIn"]).toBeUndefined();
+  });
+});

@@ -57,6 +57,7 @@ import { copyPathItem } from "../lib/copyPath.ts";
 import { countText } from "../lib/dom.ts";
 import { createDragHold } from "../lib/dragHold.ts";
 import type { CreateKind, NamingSurface, PendingCreate } from "../lib/inlineEdit.ts";
+import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_MOD_SELECTS, SIDE_CLICKS } from "../lib/openPlace.ts";
 import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 import type { DialogService } from "./dialog.ts";
@@ -646,9 +647,14 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   });
   const isFolderRow = (context: CommandContext, arg: unknown) => isDirectory(context, arg as TreeTarget);
   const notFolderRow = (context: CommandContext, arg: unknown) => !isFolderRow(context, arg);
+  // A gallery tile opens this menu too (`naming`), where Mod+click opens a
+  // new tab and Alt+click zooms nothing.
+  const onTile = (arg: unknown) => (arg as TreeTarget | undefined)?.naming !== undefined;
+  const newTabClicks = (_: CommandContext, arg: unknown) =>
+    onTile(arg) ? NEW_TAB_CLICKS : NEW_TAB_CLICKS_WHERE_MOD_SELECTS;
   menus.register("tree", [
-    { command: "editor.openInNewTab", group: "open" },
-    { command: "editor.openToSide", group: "open" },
+    { command: "editor.openInNewTab", group: "open", clicks: newTabClicks },
+    { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS },
     { command: "editor.editToSide", group: "open" },
     // A file's Duplicate, Rename… and Bookmark sit after the ways to open it,
     // and a folder's Rename… and Bookmark after its own.
@@ -679,9 +685,9 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     },
     { command: "tree.newSite", group: "site" },
     { command: "gallery.openFolder", group: "view", when: isDirectory },
-    { command: "gallery.openFolderInNewTab", group: "view" },
-    { command: "gallery.openFolderToSide", group: "view" },
-    { command: "tree.zoomIn", group: "view" },
+    { command: "gallery.openFolderInNewTab", group: "view", clicks: newTabClicks },
+    { command: "gallery.openFolderToSide", group: "view", clicks: SIDE_CLICKS },
+    { command: "tree.zoomIn", group: "view", clicks: (_, arg) => (onTile(arg) ? undefined : ["Alt+Click"]) },
     { command: "tree.rename", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.add", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.remove", group: "folder-bookmark", when: isFolderRow },

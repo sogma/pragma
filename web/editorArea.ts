@@ -39,6 +39,7 @@ import { DisposableStore, listen } from "./lib/disposable.ts";
 import { flash } from "./lib/flash.ts";
 import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
+import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_CLICK_DOES, SIDE_CLICKS } from "./lib/openPlace.ts";
 import { pixelToken, wirePanelResize } from "./lib/panelResize.ts";
 import { PREVIEW_OPEN_MENU } from "./notePreview.ts";
 import { ROW_CARD_MENU } from "./rowCard.ts";
@@ -686,22 +687,37 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "gallery.openFolderInNewTab", group: "open" },
     { command: "gallery.openFolderToSide", group: "open" },
   ];
+  // Where a click opens a new tab or the side, the menu names it.
+  const clicking = (newTab: MenuItem["clicks"], side: MenuItem["clicks"] = SIDE_CLICKS): MenuItem[] =>
+    opens.map((item) => {
+      if (item.command === "editor.openInNewTab" || item.command === "gallery.openFolderInNewTab") {
+        return { ...item, clicks: newTab };
+      }
+      const toSide = item.command === "editor.openToSide" || item.command === "gallery.openFolderToSide";
+      return toSide ? { ...item, clicks: side } : item;
+    });
+  const linkOpens = clicking(NEW_TAB_CLICKS);
+  // A screenplay's names open nothing on a click while it is edited.
+  const editingScreenplay = ({ tab, pane }: CommandContext) =>
+    tab.kind === "document" && tab.documentType === "screenplay" && !!pane && isDocumentPane(pane) && !pane.isReading();
+  const nameClicks = (clicks: readonly string[]) => (context: CommandContext) =>
+    editingScreenplay(context) ? undefined : clicks;
   deps.menus.register(LINKED_FILE_MENU, [
-    ...opens,
+    ...linkOpens,
     { command: "editor.editToSide", group: "open" },
     { command: "editor.showInEditor", group: "links" },
   ]);
   deps.menus.register(LINKED_FROM_MENU, [
-    ...opens,
+    ...linkOpens,
     { command: "editor.editToSide", group: "open" },
     { command: "editor.showLinkingMention", group: "links" },
   ]);
   deps.menus.register(LINKED_NAME_MENU, [
-    ...opens,
+    ...clicking(nameClicks(NEW_TAB_CLICKS), nameClicks(SIDE_CLICKS)),
     { command: "editor.editToSide", group: "open" },
     { command: "editor.showInLinks", group: "links" },
   ]);
-  deps.menus.register(CHAT_LINK_MENU, opens);
+  deps.menus.register(CHAT_LINK_MENU, clicking(NEW_TAB_CLICKS_WHERE_CLICK_DOES));
   deps.menus.register(LINKS_POPOVER_MENU, opens);
   deps.menus.register(TOOLKIT_FILE_MENU, opens);
   deps.commands.register({
@@ -744,12 +760,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "bookmarks.add", group: "bookmark" },
     { command: "bookmarks.remove", group: "bookmark" },
   ]);
-  deps.menus.register(GRAPH_NODE_MENU, opens);
+  deps.menus.register(GRAPH_NODE_MENU, linkOpens);
   // A click already opens the folder in place, so the menu holds the other
   // two ways; a library's folder adds the way to it in the Libraries view.
   deps.menus.register(PATH_FOLDER_MENU, [
-    { command: "gallery.openFolderInNewTab", group: "open" },
-    { command: "gallery.openFolderToSide", group: "open" },
+    { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS },
+    { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS },
     { command: "library.show", group: "library" },
   ]);
   deps.keybindings.register({ key: "Mod+\\", command: "editor.split" });

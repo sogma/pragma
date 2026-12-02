@@ -4,6 +4,7 @@ import type { OpenPlace } from "../../../web/lib/openPlace.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
+import { menuClickHints } from "../../../web/services/settings.ts";
 import { createContextMenu } from "../../../web/view/contextMenu.ts";
 import { asStyled } from "../support/styled.ts";
 
@@ -389,6 +390,35 @@ describe("contextMenu", () => {
     replaced.querySelector<HTMLButtonElement>("button")?.click();
     await tick();
     expect(ran).toEqual([["new", { file: "notes.md" }]]);
+  });
+
+  it("names a row's clicks in a hint beside it, unless hints are off", () => {
+    const { contextMenu } = setup();
+    const show = () => {
+      contextMenu.open({
+        at: { x: 0, y: 0 },
+        items: [
+          { label: "Open to the side", run: () => undefined, clicks: ["Mod+Alt+Click"] },
+          { label: "Open in new tab", run: () => undefined, clicks: ["Mod+Click", "Middle-click"] },
+          { label: "Sort", run: () => undefined, tooltip: "By name", clicks: ["Alt+Click"] },
+        ],
+      });
+      return [...(menu() as HTMLElement).querySelectorAll<HTMLElement>("button")];
+    };
+    const [side, tab, sort] = show();
+    expect(side.dataset.tooltip).toBe("Ctrl + Alt + Click");
+    expect(tab.dataset.tooltip).toBe("Ctrl + Click or Middle-click");
+    expect(side.dataset).toMatchObject({ tooltipSide: "right", tooltipWait: "", tooltipHint: "" });
+    // A row's own tooltip says what it does, and wins.
+    expect(sort.dataset.tooltip).toBe("By name");
+    expect(sort.dataset.tooltipHint).toBeUndefined();
+
+    menuClickHints.set(false);
+    try {
+      expect(show()[0].dataset.tooltip).toBeUndefined();
+    } finally {
+      menuClickHints.set(true);
+    }
   });
 
   it("centres a menu opened at the top", () => {

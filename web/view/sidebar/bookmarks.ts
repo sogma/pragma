@@ -15,7 +15,7 @@ import { displayName, fileTypeLabel, noteDragInFlight, writeEntryDrag } from "..
 import { entryIconAt, fileTypeAt } from "../../core/spaceTree.ts";
 import { copyPathItem } from "../../lib/copyPath.ts";
 import { el, renderTreeIcon } from "../../lib/dom.ts";
-import { listenForOpens, type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
+import { listenForOpens, NEW_TAB_CLICKS, type OpenPlace, openPlaceOf, SIDE_CLICKS } from "../../lib/openPlace.ts";
 import { type Bookmarks, bookmarkTargetOf, bookmarks as spaceBookmarks } from "../../services/bookmarks.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { COMMAND_PALETTE, type ContextMenuService, type MenuRegistry } from "../../services/menus.ts";
@@ -283,11 +283,11 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   });
   deps.menus.register(COMMAND_PALETTE, [{ command: "bookmarks.add" }, { command: "bookmarks.remove" }]);
   deps.menus.register(BOOKMARK_MENU, [
-    { command: "editor.openInNewTab", group: "open" },
-    { command: "editor.openToSide", group: "open" },
+    { command: "editor.openInNewTab", group: "open", clicks: NEW_TAB_CLICKS },
+    { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS },
     { command: "editor.editToSide", group: "open" },
-    { command: "gallery.openFolderInNewTab", group: "open" },
-    { command: "gallery.openFolderToSide", group: "open" },
+    { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS },
+    { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS },
     copyPathItem({ group: "copy" }),
     { command: "bookmarks.remove", group: "remove" },
   ]);

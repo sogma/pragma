@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Disposable } from "../../../web/lib/disposable.ts";
-import { installTooltips, TOOLTIP_DELAY_MS } from "../../../web/lib/tooltip.ts";
+import { HINT_DELAY_MS, installTooltips, TOOLTIP_DELAY_MS } from "../../../web/lib/tooltip.ts";
 
 let installed: Disposable;
 
@@ -38,6 +38,21 @@ function cutOff(el: HTMLElement, cut: boolean): void {
 }
 
 describe("installTooltips", () => {
+  it("waits longer for a click hint, and draws it quieter", () => {
+    const hint = hinted("Ctrl + Alt + Click");
+    hint.dataset.tooltipHint = "";
+    over(hint);
+    vi.advanceTimersByTime(HINT_DELAY_MS - 1);
+    expect(shown()).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(shown()).toBe("Ctrl + Alt + Click");
+    expect(document.querySelector(".tooltip")?.classList.contains("is-hint")).toBe(true);
+
+    over(hinted("Flow"));
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+    expect(document.querySelector(".tooltip")?.classList.contains("is-hint")).toBe(false);
+  });
+
   it("shows an element's data-tooltip after the hover delay, not before", () => {
     over(hinted("Flow"));
     vi.advanceTimersByTime(TOOLTIP_DELAY_MS - 1);
@@ -247,6 +262,18 @@ describe("installTooltips", () => {
     expect(shown()).toBe("A");
     a.blur();
     expect(shown()).toBeNull();
+  });
+
+  it("waits out a click hint's delay on keyboard focus too", () => {
+    const hint = hinted("Middle-click");
+    hint.dataset.tooltipHint = "";
+    vi.spyOn(hint, "matches").mockImplementation((selector) =>
+      selector === ":focus-visible" ? true : Element.prototype.matches.call(hint, selector),
+    );
+    hint.focus();
+    expect(shown()).toBeNull();
+    vi.advanceTimersByTime(HINT_DELAY_MS);
+    expect(shown()).toBe("Middle-click");
   });
 
   it("sits below its element, above where it would leave the window, inside the side edges", () => {

@@ -52,6 +52,10 @@ export const spellcheck = createBooleanSetting("pragma:spellcheck", (stored) => 
 // in both themes.
 export const brightSelection = createBooleanSetting("pragma:bright-selection", (stored) => stored === "true");
 
+// On by default: a menu row whose action a click also does names the click
+// in a hint beside it. Read as each menu opens.
+export const menuClickHints = createBooleanSetting("pragma:menu-click-hints", (stored) => stored !== "false");
+
 export const sidebarHidden = createBooleanSetting("pragma:sidebar-hidden", (stored) => stored === "true");
 
 // The Format column beside a note being edited, in every group: a way of

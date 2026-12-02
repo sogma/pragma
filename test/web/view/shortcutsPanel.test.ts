@@ -12,6 +12,7 @@ const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
 function setup() {
   const root = document.createElement("div");
   root.innerHTML = `
+    <button id="setting-menu-click-hints" role="switch" aria-checked="false"></button>
     <input id="shortcuts-filter" />
     <button id="shortcuts-by-key" aria-pressed="false"></button>
     <div id="shortcuts-list"></div>`;
@@ -40,6 +41,12 @@ function setup() {
     subscribe: (listener) => stored.subscribe(listener),
   };
   shortcuts.subscribe((chords) => keybindings.setUserChords(chords));
+  const hints = new Emitter(true);
+  const clickHints: Setting<boolean> = {
+    get: () => hints.get(),
+    set: (value) => hints.set(value),
+    subscribe: (listener) => hints.subscribe(listener),
+  };
 
   const show = wireShortcutsPanel(root, {
     menus,
@@ -48,6 +55,7 @@ function setup() {
     shortcuts,
     platform: "windows",
     editorChords: new Set(["Ctrl+D"]),
+    clickHints,
   });
   show();
 
@@ -78,10 +86,32 @@ function setup() {
   };
   const filter = root.querySelector<HTMLInputElement>("#shortcuts-filter") as HTMLInputElement;
   const byKey = root.querySelector<HTMLButtonElement>("#shortcuts-by-key") as HTMLButtonElement;
-  return { root, keybindings, shortcuts, row, chips, labels, press, recorder, startRecording, filter, byKey };
+  return {
+    root,
+    keybindings,
+    shortcuts,
+    clickHints,
+    row,
+    chips,
+    labels,
+    press,
+    recorder,
+    startRecording,
+    filter,
+    byKey,
+  };
 }
 
 describe("Settings → Shortcuts", () => {
+  it("turns the menus' click hints on and off from its switch", () => {
+    const { root, clickHints } = setup();
+    const button = root.querySelector<HTMLButtonElement>("#setting-menu-click-hints") as HTMLButtonElement;
+    expect(button.getAttribute("aria-checked")).toBe("true");
+    button.click();
+    expect(clickHints.get()).toBe(false);
+    expect(button.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("lists the palette's commands by name, each with its chords, marking one another command shares", () => {
     const { labels, chips, row } = setup();
     expect(labels()).toEqual(["Alpha", "Mid", "Zeta"]);
