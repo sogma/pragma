@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  type DiscoverModelsResponse,
   fetchProviderSignInStatus,
   fetchProviders,
   type ProviderRow,
@@ -73,12 +74,12 @@ beforeEach(() => {
           <button id="providers-form-allow-plan" type="button"></button><button id="providers-form-sign-out" type="button"></button>
         </div>
         <p id="providers-form-sign-in-status"></p>
-        <div id="providers-form-models"><div id="providers-form-models-list"></div><input id="providers-form-model-add" /></div>
+        <div id="providers-form-models"><input id="providers-form-model-search" /><div id="providers-form-models-list"></div></div>
         <div id="providers-form-image-models">
-          <div id="providers-form-image-models-list"></div><input id="providers-form-image-model-add" />
+          <input id="providers-form-image-model-search" /><div id="providers-form-image-models-list"></div>
         </div>
         <div id="providers-form-video-models">
-          <div id="providers-form-video-models-list"></div><input id="providers-form-video-model-add" />
+          <input id="providers-form-video-model-search" /><div id="providers-form-video-models-list"></div>
         </div>
         <button id="providers-form-refresh" type="button"></button>
       </form>
@@ -293,6 +294,113 @@ describe("Settings → AI Models' Set", () => {
     await vi.waitFor(() => expect(line().textContent).toBe('Provider "anthropic" answered 401.'));
     expect(line().classList.contains("inline-error")).toBe(true);
     expect(line().classList.contains("inline-success")).toBe(false);
+  });
+});
+
+describe("Settings → AI Models' model search", () => {
+  const search = () => byId<HTMLInputElement>("providers-form-model-search");
+  const pills = () => [...byId("providers-form-models-list").querySelectorAll<HTMLButtonElement>("button")];
+  const shown = () => pills().flatMap((pill) => (pill.hidden ? [] : [pill.textContent]));
+  const noMatch = () => byId("providers-form-models-list").nextElementSibling as HTMLElement;
+  const type = (text: string) => {
+    search().value = text;
+    search().dispatchEvent(new Event("input"));
+  };
+  const enter = () => {
+    const event = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    search().dispatchEvent(event);
+    return event;
+  };
+
+  // A reopened provider with one model selected: its page starts on that one alone.
+  async function reopen(listing: string[] | Promise<DiscoverModelsResponse>) {
+    vi.mocked(fetchProviders).mockResolvedValue({
+      providers: [row({ id: "lmstudio", label: "LM Studio", kind: "openai", textModels: ["model-old"] })],
+      store: { kind: "plain-files", encrypted: false, available: true },
+      signInAllowed: true,
+    });
+    vi.mocked(postDiscoverProviderModels).mockReturnValueOnce(
+      Array.isArray(listing) ? Promise.resolve({ textModels: listing, imageModels: [], videoModels: [] }) : listing,
+    );
+    wire();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    rows()[0].click();
+    expect(shown()).toEqual(["model-old"]);
+  }
+
+  it("lists the provider's models on the first keystroke only, and hides what the text isn't part of", async () => {
+    await reopen(["Model-New", "model-new-fast", "model-old"]);
+    type("NEW");
+    await vi.waitFor(() => expect(pills()).toHaveLength(3));
+    expect(shown()).toEqual(["Model-New", "model-new-fast"]);
+    type("new-f");
+    expect(shown()).toEqual(["model-new-fast"]);
+    expect(postDiscoverProviderModels).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns on the only match, or the model the text names, in the listing's order", async () => {
+    await reopen(["model-new", "model-new-fast", "model-old"]);
+    type("fast");
+    await vi.waitFor(() => expect(pills()).toHaveLength(3));
+    enter();
+    expect(postSaveProviderModels).toHaveBeenLastCalledWith("lmstudio", {
+      textModels: ["model-new-fast", "model-old"],
+    });
+    type("model-new");
+    expect(shown()).toEqual(["model-new", "model-new-fast"]);
+    enter();
+    expect(postSaveProviderModels).toHaveBeenLastCalledWith("lmstudio", {
+      textModels: ["model-new", "model-new-fast", "model-old"],
+    });
+  });
+
+  it("does nothing on Enter over several matches, and never lets Enter submit the form", async () => {
+    await reopen(["model-new", "model-new-fast", "model-old"]);
+    type("model");
+    await vi.waitFor(() => expect(pills()).toHaveLength(3));
+    expect(enter().defaultPrevented).toBe(true);
+    expect(postSaveProviderModels).not.toHaveBeenCalled();
+  });
+
+  it("offers to add a text nothing matches, then adds it last, keeping the provider's list", async () => {
+    await reopen(["model-new", "model-old"]);
+    type("typed-model");
+    await vi.waitFor(() => expect(pills()).toHaveLength(2));
+    expect(shown()).toEqual([]);
+    expect(byId("providers-form-models-list").hidden).toBe(true);
+    expect(noMatch().hidden).toBe(false);
+    expect(noMatch().textContent).toBe("No models match “typed-model”. Press Enter to add it by id.");
+    enter();
+    expect(postSaveProviderModels).toHaveBeenLastCalledWith("lmstudio", { textModels: ["model-old", "typed-model"] });
+    expect(pills().map((pill) => pill.textContent)).toEqual(["model-new", "model-old", "typed-model"]);
+    expect(shown()).toEqual(["typed-model"]);
+    expect(noMatch().hidden).toBe(true);
+  });
+
+  it("adds nothing while the provider's list is still loading", async () => {
+    let finish: (listing: DiscoverModelsResponse) => void = () => {};
+    await reopen(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    type("model-new");
+    expect(noMatch().hidden).toBe(false);
+    expect(noMatch().textContent).toBe("Loading…");
+    enter();
+    expect(postSaveProviderModels).not.toHaveBeenCalled();
+    finish({ textModels: ["model-new", "model-old"], imageModels: [], videoModels: [] });
+    await vi.waitFor(() => expect(shown()).toEqual(["model-new"]));
+    expect(noMatch().hidden).toBe(true);
+  });
+
+  it("starts each visit with an empty search, and a provider being added with no pills", async () => {
+    await reopen(["model-new", "model-old"]);
+    type("new");
+    await vi.waitFor(() => expect(pills()).toHaveLength(2));
+    byId("providers-add").click();
+    expect(search().value).toBe("");
+    expect(pills()).toHaveLength(0);
   });
 });
 

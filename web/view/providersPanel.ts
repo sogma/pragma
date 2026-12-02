@@ -16,7 +16,7 @@ import {
   type SaveProviderRequestBody,
 } from "../core/apiClient.ts";
 import { defaultModels, PROVIDER_PRESETS as PRESETS, PROVIDER_PRESET_IDS } from "../core/providerPresets.ts";
-import { buildOpenRow, countText, must, replaceRows } from "../lib/dom.ts";
+import { buildOpenRow, countText, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { type PickerChoice, wireChoicePicker } from "../lib/picker.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
@@ -107,13 +107,13 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   const setButton = must<HTMLButtonElement>("#providers-form-set", root);
   const modelsBlock = must<HTMLDivElement>("#providers-form-models", root);
   const modelsList = must<HTMLDivElement>("#providers-form-models-list", root);
-  const modelAddInput = must<HTMLInputElement>("#providers-form-model-add", root);
+  const modelSearch = must<HTMLInputElement>("#providers-form-model-search", root);
   const imageModelsBlock = must<HTMLDivElement>("#providers-form-image-models", root);
   const imageModelsList = must<HTMLDivElement>("#providers-form-image-models-list", root);
-  const imageModelAddInput = must<HTMLInputElement>("#providers-form-image-model-add", root);
+  const imageModelSearch = must<HTMLInputElement>("#providers-form-image-model-search", root);
   const videoModelsBlock = must<HTMLDivElement>("#providers-form-video-models", root);
   const videoModelsList = must<HTMLDivElement>("#providers-form-video-models-list", root);
-  const videoModelAddInput = must<HTMLInputElement>("#providers-form-video-model-add", root);
+  const videoModelSearch = must<HTMLInputElement>("#providers-form-video-model-search", root);
   const refreshButton = must<HTMLButtonElement>("#providers-form-refresh", root);
   const message = createSettingsMessage(must<HTMLParagraphElement>("#providers-form-message", root));
   const formTitle = must<HTMLHeadingElement>("#providers-form-title", root);
@@ -127,15 +127,32 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   const signOutButton = must<HTMLButtonElement>("#providers-form-sign-out", root);
   const signInStatus = must<HTMLParagraphElement>("#providers-form-sign-in-status", root);
 
-  // The model lists, each saving only its own config field.
+  // The model lists, each saving only its own config field. Each has a search
+  // box over it, and a line under it for when the search hides every pill.
   interface ModelList {
     field: "textModels" | "imageModels" | "videoModels";
     container: HTMLDivElement;
+    search: HTMLInputElement;
+    noMatch: HTMLParagraphElement;
     enabled: string[];
   }
-  const textModels: ModelList = { field: "textModels", container: modelsList, enabled: [] };
-  const imageModels: ModelList = { field: "imageModels", container: imageModelsList, enabled: [] };
-  const videoModels: ModelList = { field: "videoModels", container: videoModelsList, enabled: [] };
+  function modelList(field: ModelList["field"], container: HTMLDivElement, search: HTMLInputElement): ModelList {
+    const noMatch = el("p", "settings-intro");
+    noMatch.hidden = true;
+    container.after(noMatch);
+    return { field, container, search, noMatch, enabled: [] };
+  }
+  const textModels = modelList("textModels", modelsList, modelSearch);
+  const imageModels = modelList("imageModels", imageModelsList, imageModelSearch);
+  const videoModels = modelList("videoModels", videoModelsList, videoModelSearch);
+  const modelLists = [textModels, imageModels, videoModels];
+
+  // What the provider listed on this visit to its page. Set, Refresh and a
+  // search's first keystroke ask; until then the lists show only what's
+  // selected. `listing` is the ask still on its way, if one is.
+  let catalog: DiscoverModelsResponse | undefined;
+  let catalogAsked = false;
+  let listing: Promise<DiscoverModelsResponse> | undefined;
 
   let formProviderId = "";
   let formLabel = "";
@@ -213,8 +230,8 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   // A list always shows the union of what's discovered and what's already
   // enabled, so an enabled model a Refresh didn't return (an unloaded LM
   // Studio model) stays visible and can be turned off.
-  function renderModelList(list: ModelList, discovered: string[]): void {
-    const ids = [...new Set([...discovered, ...list.enabled])];
+  function renderModelList(list: ModelList): void {
+    const ids = [...new Set([...(catalog?.[list.field] ?? []), ...list.enabled])];
     list.container.replaceChildren(
       ...ids.map((id) => {
         const pill = document.createElement("button");
@@ -234,14 +251,27 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
         return pill;
       }),
     );
+    filterModelList(list);
   }
 
-  function renderModelLists(
-    discovered: DiscoverModelsResponse = { textModels: [], imageModels: [], videoModels: [] },
-  ): void {
-    renderModelList(textModels, discovered.textModels);
-    renderModelList(imageModels, discovered.imageModels);
-    renderModelList(videoModels, discovered.videoModels);
+  // Without a listing, the lists show only what's selected.
+  function renderModelLists(discovered?: DiscoverModelsResponse): void {
+    catalog = discovered;
+    for (const list of modelLists) renderModelList(list);
+  }
+
+  // Hides the pills the box's text isn't part of, ignoring case as the model
+  // menus' search does. When that hides them all, the line under the list
+  // says what Enter will do, or that the provider's list is still loading.
+  function filterModelList(list: ModelList): void {
+    const typed = list.search.value.trim();
+    const needle = typed.toLowerCase();
+    const pills = [...list.container.children] as HTMLElement[];
+    for (const pill of pills) pill.hidden = !(pill.textContent ?? "").toLowerCase().includes(needle);
+    const shown = pills.some((pill) => !pill.hidden);
+    list.container.hidden = !shown;
+    list.noMatch.hidden = shown || !typed;
+    list.noMatch.textContent = listing ? "Loading…" : `No models match “${typed}”. Press Enter to add it by id.`;
   }
 
   // Anthropic makes no images, and a ChatGPT plan covers text only, so
@@ -252,7 +282,31 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   }
 
   async function discover(): Promise<DiscoverModelsResponse> {
-    return postDiscoverProviderModels(formProviderId);
+    catalogAsked = true;
+    const asked = postDiscoverProviderModels(formProviderId);
+    listing = asked;
+    try {
+      return await asked;
+    } finally {
+      if (listing === asked) listing = undefined;
+    }
+  }
+
+  // Lists the provider's models into the lists. A reply that lands after the
+  // form moved to another provider is dropped.
+  async function relist(): Promise<boolean> {
+    const id = formProviderId;
+    try {
+      const discovered = await discover();
+      if (id !== formProviderId) return false;
+      renderModelLists(discovered);
+      return true;
+    } catch (error) {
+      if (id !== formProviderId) return false;
+      for (const list of modelLists) filterModelList(list);
+      message.show(error instanceof Error ? error.message : "Couldn't list models");
+      return false;
+    }
   }
 
   // A provider's preset can't change once created, so the picker is just
@@ -433,6 +487,9 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
     keyInput.disabled = false;
     setButton.textContent = "Set";
     formTitle.textContent = row ? row.label : "Add provider";
+    catalogAsked = false;
+    listing = undefined;
+    for (const list of modelLists) list.search.value = "";
 
     if (row) {
       // A provider carrying a preset's own id (`openai`, `anthropic`,
@@ -470,6 +527,9 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       textModels.enabled = [];
       imageModels.enabled = [];
       videoModels.enabled = [];
+      // Emptied now, or the last provider's pills show, and take clicks,
+      // while Set waits on this one's listing.
+      renderModelLists();
       setEditingMode(false);
       applyPreset();
     }
@@ -650,29 +710,39 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   // A Refresh that works says nothing, so it clears what the last attempt
   // said, a Set's confirmation too.
   refreshButton.addEventListener("click", () => {
-    void discover()
-      .then((discovered) => {
-        renderModelLists(discovered);
-        message.clear();
-      })
-      .catch((error: unknown) => message.show(error instanceof Error ? error.message : "Couldn't list models"));
+    void relist().then((listed) => {
+      if (listed) message.clear();
+    });
   });
 
-  for (const [input, list] of [
-    [modelAddInput, textModels],
-    [imageModelAddInput, imageModels],
-    [videoModelAddInput, videoModels],
-  ] as const) {
-    input.addEventListener("keydown", (event) => {
+  for (const list of modelLists) {
+    const { search } = list;
+    // A reopened provider shows only what's selected, so the first keystroke
+    // asks for the rest, once a visit.
+    search.addEventListener("input", () => {
+      if (!catalogAsked && search.value.trim()) void relist();
+      filterModelList(list);
+    });
+    // Enter turns on the model the text names, or the only one it matches.
+    // Matching none, once the provider's list is in, it adds the text as an
+    // id. Over several matches it does nothing, so Enter in a search never
+    // saves half a name. Every Enter stops here: it would submit the form,
+    // which is Set.
+    search.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
       event.preventDefault();
-      const id = input.value.trim();
-      if (id && !list.enabled.includes(id)) {
+      const id = search.value.trim();
+      if (!id) return;
+      const shown = [...list.container.querySelectorAll<HTMLButtonElement>(".providers-model-pill:not([hidden])")];
+      const named = shown.find((pill) => pill.textContent === id) ?? (shown.length === 1 ? shown[0] : undefined);
+      if (named) {
+        // Through the click, so the model takes its place in the listing's order.
+        if (named.getAttribute("aria-pressed") !== "true") named.click();
+      } else if (shown.length === 0 && !listing) {
         list.enabled = [...list.enabled, id];
-        renderModelList(list, []);
+        renderModelList(list);
         void saveModels(list);
       }
-      input.value = "";
     });
   }
 
