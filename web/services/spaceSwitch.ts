@@ -28,14 +28,19 @@ export async function loadRecentSpaces(fetch: () => ReturnType<typeof fetchSpace
   }
 }
 
+/** A space row's icon, gray (styles/sidebar.css) on every row but the open
+ * space's. */
+export function spaceRowIcon(current: boolean): Pick<MenuItem, "icon" | "entryIcon" | "className"> {
+  return { icon: true, entryIcon: { glyph: "space" }, ...(current ? {} : { className: "space-switch-inactive" }) };
+}
+
 /** A row per space, the current one checked; picking one switches to it. */
 export function recentSpaceRows(spaces: RecentSpaces): MenuItem[] {
   if (spaces.failed) return [{ label: "Failed to load spaces" }];
   return spaces.entries.map((space) => ({
     command: "space.switch",
     label: space.name,
-    icon: true,
-    entryIcon: { glyph: "space" },
+    ...spaceRowIcon(space.current),
     arg: space,
     checked: () => space.current,
     group: "spaces",

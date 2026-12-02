@@ -61,7 +61,7 @@ describe("spaceSwitcher", () => {
     expect(atPoint).toEqual({ ...clicked, at: { x: 12, y: 34 } });
   });
 
-  it("draws the space icon before each space, and none on More… or Manage Spaces…", async () => {
+  it("draws the space icon before each space and More…, gray but for the open space's", async () => {
     const other = { id: "spc_other", name: "Other", path: "/spaces/other" };
     const unlisted = { id: "spc_unlisted", name: "Unlisted", path: "/spaces/unlisted" };
     const { anchor, commands, contextMenu, menus } = setup({
@@ -73,11 +73,12 @@ describe("spaceSwitcher", () => {
     await tick();
     const [{ menu, arg }] = contextMenu.open.mock.calls.map(([options]) => options);
     const rows = menus.resolve(menu as string, emptyContext, arg);
-    expect(rows.map((row) => [row.label, row.icon, row.entryIcon?.glyph, row.detail])).toEqual([
-      ["Current", true, "space", undefined],
-      ["Other", true, "space", undefined],
-      ["More…", false, undefined, "1"],
-      ["Manage Spaces…", false, undefined, undefined],
+    const gray = "space-switch-inactive";
+    expect(rows.map((row) => [row.label, row.icon, row.entryIcon?.glyph, row.className, row.detail])).toEqual([
+      ["Current", true, "space", undefined, undefined],
+      ["Other", true, "space", gray, undefined],
+      ["More…", true, "space", gray, "1"],
+      ["Manage Spaces…", false, undefined, undefined, undefined],
     ]);
   });
 });

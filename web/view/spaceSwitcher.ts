@@ -5,7 +5,13 @@
 import type { fetchSpaceList } from "../core/apiClient.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { MenuItem, MenuRegistry } from "../services/menus.ts";
-import { loadRecentSpaces, type RecentSpaces, recentSpaceRows, type SpaceEntry } from "../services/spaceSwitch.ts";
+import {
+  loadRecentSpaces,
+  type RecentSpaces,
+  recentSpaceRows,
+  type SpaceEntry,
+  spaceRowIcon,
+} from "../services/spaceSwitch.ts";
 import type { ContextMenu } from "./contextMenu.ts";
 
 export interface SpaceSwitcherDeps {
@@ -41,7 +47,7 @@ export function createSpaceSwitcher(deps: SpaceSwitcherDeps): SpaceSwitcher {
     // below is always present, so its presence reports nothing. This appears
     // only on overflow, counting the spaces *not* shown above.
     const more: MenuItem[] = hidden
-      ? [{ command: "space.manage", label: "More…", detail: String(hidden), group: "spaces" }]
+      ? [{ command: "space.manage", label: "More…", ...spaceRowIcon(false), detail: String(hidden), group: "spaces" }]
       : [];
     return [...recentSpaceRows(arg as RecentSpaces), ...more, { command: "space.manage", group: "manage" }];
   });

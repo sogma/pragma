@@ -349,6 +349,12 @@
   mask: var(--icon-chevrons-up-down) center / contain no-repeat;
 }
 
+/* The switcher's rows for spaces other than the open one: a gray icon, so the
+   open space's is the only one in color. The hover's --row-ink still wins. */
+.context-menu .space-switch-inactive [data-entry-icon] {
+  background-color: var(--row-ink, var(--text-muted));
+}
+
 #tree-toolbar-actions {
   display: flex;
   flex-shrink: 0;
