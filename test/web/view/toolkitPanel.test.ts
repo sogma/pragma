@@ -234,14 +234,13 @@ describe("createToolkitPanel", () => {
     expect(without.dataset.tooltip).toBeUndefined();
   });
 
-  it("gives a named section its Flow's path as a tooltip", () => {
+  it("titles a nameless section with its Flow's file name, and gives every section its path as a tooltip", () => {
     const { panel, buttons } = setup();
     panel.setToolkits([rewrite, { ...rewrite, name: "", path: "tools/plain.flow.html" }], "draft.md");
     const toggles = buttons.querySelectorAll<HTMLElement>(".toolkit-section-toggle");
     expect(toggles[0].dataset.tooltip).toBe("tools/rewrite.flow.html");
-    // A nameless Flow already shows its path as the title.
-    expect(toggles[1].querySelector(".toolkit-section-title")?.textContent).toBe("tools/plain.flow.html");
-    expect(toggles[1].dataset.tooltip).toBeUndefined();
+    expect(toggles[1].querySelector(".toolkit-section-title")?.textContent).toBe("plain");
+    expect(toggles[1].dataset.tooltip).toBe("tools/plain.flow.html");
   });
 
   it("lists a section's Flow and the Class that gave it alike from its header's right-click, each opening where asked", () => {

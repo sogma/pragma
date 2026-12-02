@@ -173,9 +173,9 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       chevron.className = "disclosure toolkit-section-chevron";
       const title = document.createElement("span");
       title.className = "toolkit-section-title";
-      title.textContent = toolkit.name || toolkit.path;
-      // A nameless Flow's title is already its path.
-      if (toolkit.name) toggle.dataset.tooltip = toolkit.path;
+      title.textContent =
+        toolkit.name || displayName({ name: basenameOf(toolkit.path), type: "file" }, settings.showExtensions.get());
+      toggle.dataset.tooltip = toolkit.path;
       toggle.append(chevron, title);
 
       // The Class that gave the buttons rides along, so where they come from
