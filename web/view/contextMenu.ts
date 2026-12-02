@@ -203,11 +203,15 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       previousGroup = item.group;
       let row: HTMLElement;
       if (item.submenu || item.tiles) {
-        row = el("div", "context-menu-item has-submenu");
-        fill(row, item);
+        const parent = el("div", "context-menu-item has-submenu");
+        fill(parent, item);
         const flyout = el("div", "context-submenu");
         renderFlyout(item, flyout, context, picker);
-        row.append(flyout);
+        parent.append(flyout);
+        // The pointer reaching the row shows the flyout; this runs before it
+        // is drawn.
+        parent.addEventListener("mouseenter", () => placeFlyout(parent, flyout));
+        row = parent;
       } else if (item.command === undefined && item.run === undefined) {
         row = el("div", "context-menu-item context-menu-label");
         fill(row, item);
@@ -693,26 +697,52 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     if (element.classList.contains("has-search")) {
       keepSearchWidth(element, element.offsetWidth, window.innerWidth - left - VIEWPORT_MARGIN);
     }
-    // A flyout opens to the right, which a menu at the viewport's right edge
-    // (the editor's own ⋮ button) has no room for, and one that would run
-    // past the bottom edge is lifted to end at it. Decided here, once, so
-    // the flyout never moves under the pointer; it is hidden until hovered,
-    // so it is shown for the measurement alone.
-    const right = left + element.offsetWidth;
-    for (const flyout of element.querySelectorAll<HTMLElement>(".has-submenu > .context-submenu")) {
-      flyout.style.display = "flex";
-      const { offsetWidth: width, offsetTop: lifted } = flyout;
-      const box = flyout.getBoundingClientRect();
-      flyout.style.removeProperty("display");
-      const opensLeft = right + width + VIEWPORT_MARGIN > window.innerWidth;
-      flyout.parentElement?.classList.toggle("opens-left", opensLeft);
-      if (flyout.classList.contains("has-search")) {
-        const room = opensLeft ? left - VIEWPORT_MARGIN : window.innerWidth - right - VIEWPORT_MARGIN;
-        keepSearchWidth(flyout, width, room);
-      }
-      const overflow = Math.min(box.bottom - (window.innerHeight - VIEWPORT_MARGIN), box.top - VIEWPORT_MARGIN);
-      if (overflow > 0) flyout.style.top = `${lifted - overflow}px`;
+  }
+
+  // A flyout is placed as it appears, from where its row is then, so a
+  // flyout inside a flyout is measured at its real size: beside the row on
+  // the side the row's own list opened to, else the other side, else the
+  // roomier one, moved in over its parent. One taller than the window is
+  // held to it and scrolls. Shown, it moves only with its row.
+  function placeFlyout(row: HTMLElement, flyout: HTMLElement): void {
+    const { style } = flyout;
+    // Measured from the window's corner, where nothing squeezes it.
+    Object.assign(style, { left: "0px", right: "auto", top: "0px", maxHeight: "" });
+    const width = flyout.offsetWidth;
+    const height = flyout.offsetHeight;
+    const box = row.getBoundingClientRect();
+    const room = { left: box.left - VIEWPORT_MARGIN, right: window.innerWidth - VIEWPORT_MARGIN - box.right };
+    const leftward = row.parentElement?.closest(".has-submenu")?.classList.contains("opens-left") ?? false;
+    const fits = (left: boolean) => width <= (left ? room.left : room.right);
+    const opensLeft = fits(leftward) ? leftward : fits(!leftward) ? !leftward : room.left > room.right;
+    row.classList.toggle("opens-left", opensLeft);
+    let widen: number;
+    if (opensLeft) {
+      // Held by its right edge, so a search's wider matches grow it away
+      // from its parent.
+      const edge = Math.min(window.innerWidth - VIEWPORT_MARGIN, Math.max(box.left, VIEWPORT_MARGIN + width));
+      Object.assign(style, { left: "auto", right: `${window.innerWidth - edge}px` });
+      widen = edge - VIEWPORT_MARGIN;
+    } else {
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(box.right, window.innerWidth - VIEWPORT_MARGIN - width));
+      style.left = `${left}px`;
+      widen = window.innerWidth - VIEWPORT_MARGIN - left;
     }
+    if (flyout.classList.contains("has-search")) {
+      keepSearchWidth(flyout, Number.parseFloat(style.minWidth) || width, widen);
+    }
+    const tallest = window.innerHeight - 2 * VIEWPORT_MARGIN;
+    if (height > tallest) style.maxHeight = `${tallest}px`;
+    levelFlyout(row, flyout);
+  }
+
+  // Its first row level with the row it opens from, up by its own border
+  // and padding, then kept inside the window.
+  function levelFlyout(row: HTMLElement, flyout: HTMLElement): void {
+    const inset = flyout.clientTop + (Number.parseFloat(getComputedStyle(flyout).paddingTop) || 0);
+    const height = Math.min(flyout.offsetHeight, window.innerHeight - 2 * VIEWPORT_MARGIN);
+    const top = Math.min(row.getBoundingClientRect().top - inset, window.innerHeight - VIEWPORT_MARGIN - height);
+    flyout.style.top = `${Math.max(VIEWPORT_MARGIN, top)}px`;
   }
 
   const menu: ContextMenu = {
@@ -779,6 +809,22 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       }, 0);
       session.add(() => window.clearTimeout(arm));
       session.add(listen(window, "resize", close));
+      // A list scrolling under a shown flyout's row takes the flyout along:
+      // fixed to the window, it would stay where it was put.
+      session.add(
+        listen(
+          element,
+          "scroll",
+          (event) => {
+            if (!(event.target instanceof HTMLElement)) return;
+            for (const row of event.target.querySelectorAll<HTMLElement>(".has-submenu")) {
+              const flyout = row.querySelector<HTMLElement>(":scope > .context-submenu");
+              if (flyout && getComputedStyle(flyout).display !== "none") levelFlyout(row, flyout);
+            }
+          },
+          true,
+        ),
+      );
       // Pointing at a row previews it, and any other row, or leaving the
       // menu, ends that. A flyout's search box or slider gives up its focus
       // to a row outside its flyout, which then closes as any flyout does.

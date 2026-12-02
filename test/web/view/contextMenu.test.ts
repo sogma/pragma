@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenPlace } from "../../../web/lib/openPlace.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
@@ -703,34 +703,137 @@ describe("contextMenu", () => {
     });
   });
 
-  it("lifts a flyout that would run past the bottom of the viewport to end at it", () => {
-    const { contextMenu } = setup();
-    vi.spyOn(window, "innerHeight", "get").mockReturnValue(400);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const box = this.classList.contains("context-submenu") ? { top: 300, bottom: 500 } : { top: 0, bottom: 0 };
-      return { ...box, left: 0, right: 0, width: 0, height: box.bottom - box.top, x: 0, y: box.top } as DOMRect;
+  // jsdom lays nothing out: each flyout's size and each row's box come from
+  // stubs, in a 1000-by-600 window. A flyout is placed as it shows, when the
+  // pointer reaches its row.
+  describe("a flyout's place", () => {
+    // An open menu keeps listening for keys on the window.
+    let opened: ReturnType<typeof setup>["contextMenu"] | undefined;
+    afterEach(() => {
+      opened?.dispose();
+      vi.restoreAllMocks();
     });
-    contextMenu.open({ menu: "tree", at: { x: 0, y: 0 } });
-    // 104px past the 4px margin; jsdom puts the flyout's own top at 0.
-    expect(menu()?.querySelector<HTMLElement>(".context-submenu")?.style.top).toBe("-104px");
-  });
 
-  // jsdom lays nothing out, so widths come from the stub: a 160-wide menu
-  // and a 140-wide flyout in a 400-wide viewport.
-  it("a flyout opens to the left only when there is no room for it on the right", () => {
-    const { contextMenu } = setup();
-    vi.spyOn(window, "innerWidth", "get").mockReturnValue(400);
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains("context-submenu") ? 140 : 160;
+    function openNested(search = false) {
+      const { contextMenu } = setup();
+      opened = contextMenu;
+      vi.spyOn(window, "innerWidth", "get").mockReturnValue(1000);
+      vi.spyOn(window, "innerHeight", "get").mockReturnValue(600);
+      const sizes = new Map<Element, { width: number; height: number }>();
+      const boxes = new Map<Element, DOMRect>();
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return sizes.get(this)?.width ?? 160;
+      });
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return sizes.get(this)?.height ?? 100;
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        return boxes.get(this) ?? new DOMRect(0, 0, 0, 0);
+      });
+      const bundle = { label: "Bundle", submenu: [{ label: "300", run() {} }] };
+      contextMenu.open({
+        at: { x: 0, y: 0 },
+        items: [
+          {
+            label: "Looks",
+            submenu: [bundle, { label: "Warm", run() {} }],
+            ...(search ? { search: { placeholder: "Search looks", filter: () => [] } } : {}),
+          },
+          { label: "Bookmark", group: "bookmark", run() {} },
+        ],
+      });
+      const looks = menu()?.querySelector<HTMLElement>(":scope > .has-submenu") as HTMLElement;
+      const inner = looks.querySelector<HTMLElement>(".context-submenu .has-submenu") as HTMLElement;
+      const flyoutOf = (row: HTMLElement) => row.querySelector<HTMLElement>(":scope > .context-submenu") as HTMLElement;
+      // Where a row is, how big its flyout is, and the pointer reaching it.
+      const show = (row: HTMLElement, box: DOMRect, flyout: { width: number; height: number }) => {
+        boxes.set(row, box);
+        sizes.set(flyoutOf(row), flyout);
+        row.dispatchEvent(new MouseEvent("mouseenter"));
+        const { left, right, top, maxHeight } = flyoutOf(row).style;
+        return { left, right, top, maxHeight, opensLeft: row.classList.contains("opens-left") };
+      };
+      return { looks, inner, show, flyoutOf, sizes };
+    }
+
+    it("opens beside its row to the right, its first row level with it", () => {
+      const { looks, show } = openNested();
+      expect(show(looks, new DOMRect(104, 50, 152, 25), { width: 200, height: 120 })).toEqual({
+        left: "256px",
+        right: "auto",
+        top: "50px",
+        maxHeight: "",
+        opensLeft: false,
+      });
     });
-    const flyoutRow = () => menu()?.querySelector(".has-submenu");
 
-    contextMenu.open({ menu: "tree", at: { x: 0, y: 0 } });
-    expect(flyoutRow()?.classList.contains("opens-left")).toBe(false);
-    expect(flyoutRow()?.querySelector<HTMLElement>(".context-submenu")?.style.display).toBe("");
+    it("opens to the left where the right has no room, held by its right edge", () => {
+      const { looks, show } = openNested();
+      expect(show(looks, new DOMRect(748, 50, 152, 25), { width: 200, height: 120 })).toMatchObject({
+        left: "auto",
+        right: "252px",
+        opensLeft: true,
+      });
+    });
 
-    contextMenu.open({ menu: "tree", at: { x: 120, y: 0 } });
-    expect(flyoutRow()?.classList.contains("opens-left")).toBe(true);
+    it("opens a flyout inside one that opened left to the left too, though the right has room", () => {
+      const { looks, inner, show } = openNested();
+      show(looks, new DOMRect(748, 50, 152, 25), { width: 200, height: 120 });
+      expect(show(inner, new DOMRect(552, 50, 192, 25), { width: 200, height: 120 })).toMatchObject({
+        right: "448px",
+        opensLeft: true,
+      });
+    });
+
+    it("switches a flyout inside one that opened left to the right where the left has no room", () => {
+      const { looks, inner, show } = openNested();
+      show(looks, new DOMRect(400, 50, 152, 25), { width: 200, height: 120 });
+      expect(show(inner, new DOMRect(150, 50, 192, 25), { width: 300, height: 120 })).toMatchObject({
+        left: "342px",
+        opensLeft: false,
+      });
+    });
+
+    // 316px of room on the left and 276 on the right, for a 450-wide flyout.
+    it("takes the roomier side where neither holds it, moved in to fit over its parent", () => {
+      const { looks, show } = openNested();
+      expect(show(looks, new DOMRect(320, 50, 400, 25), { width: 450, height: 120 })).toMatchObject({
+        left: "auto",
+        right: "546px",
+        opensLeft: true,
+      });
+    });
+
+    it("is lifted to end inside the window, and held to its height to scroll when taller", () => {
+      const { looks, show } = openNested();
+      expect(show(looks, new DOMRect(104, 500, 152, 25), { width: 200, height: 200 })).toMatchObject({
+        top: "396px",
+        maxHeight: "",
+      });
+      expect(show(looks, new DOMRect(104, 500, 152, 25), { width: 200, height: 900 })).toMatchObject({
+        top: "4px",
+        maxHeight: "592px",
+      });
+    });
+
+    it("follows its row when the list holding the row scrolls, leaving the flyouts outside that list", () => {
+      const { looks, inner, show, flyoutOf } = openNested();
+      show(looks, new DOMRect(104, 50, 152, 25), { width: 200, height: 120 });
+      show(inner, new DOMRect(260, 90, 192, 25), { width: 200, height: 120 });
+      looks.getBoundingClientRect = () => new DOMRect(104, 10, 152, 25);
+      inner.getBoundingClientRect = () => new DOMRect(260, 82, 192, 25);
+      flyoutOf(looks).dispatchEvent(new Event("scroll"));
+      expect([flyoutOf(looks).style.top, flyoutOf(inner).style.top]).toEqual(["50px", "82px"]);
+    });
+
+    it("keeps a search flyout at the width it first showed at, widening only into the room on its side", () => {
+      const { looks, show, flyoutOf, sizes } = openNested(true);
+      show(looks, new DOMRect(104, 50, 152, 25), { width: 200, height: 120 });
+      expect([flyoutOf(looks).style.minWidth, flyoutOf(looks).style.maxWidth]).toEqual(["200px", "740px"]);
+      sizes.set(flyoutOf(looks), { width: 320, height: 120 });
+      looks.dispatchEvent(new MouseEvent("mouseenter"));
+      expect([flyoutOf(looks).style.minWidth, flyoutOf(looks).style.maxWidth]).toEqual(["200px", "740px"]);
+    });
   });
 
   // A 160-by-100 menu, its anchor's top 30px above the bottom of a 400-tall

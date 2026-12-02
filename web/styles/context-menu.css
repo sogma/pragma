@@ -104,15 +104,23 @@
   color: var(--row-ink, var(--text-muted));
 }
 
-/* Inside its parent row, whose fill would hand the flyout its white ink. */
+/* Inside its parent row, whose fill would hand the flyout its white ink.
+
+   Fixed where the menu puts it as it shows (view/contextMenu.ts), so a list
+   that scrolls never clips the flyouts it opens; a wheel stops at its edge,
+   or the list it hangs from would scroll its row away from it.
+
+   Above its own menu's rows: a group's first row is positioned for its line,
+   and positioned rows paint in page order, so a later one would cover it. */
 .context-submenu {
   --row-ink: initial;
   --row-ink-faint: initial;
   display: none;
-  position: absolute;
-  left: 100%;
-  top: -4px;
+  position: fixed;
+  z-index: 1;
   flex-direction: column;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   color: var(--text-primary);
 }
 
@@ -129,9 +137,22 @@
 
 /* A flyout led by a search box hugs its rows, and its matches widen it as far
    as the menu lets it (view/contextMenu.ts), a long folder cut short before
-   a name. */
+   a name. Held to the window's height, it scrolls its rows under the box, as
+   Quick Open does. */
 .context-submenu.has-search {
   width: max-content;
+  overflow: hidden;
+}
+
+.context-submenu.has-search > :is(.context-menu-items, .context-menu-results) {
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+/* Held to the window's height, a list scrolls rather than squeezing rows. */
+.context-submenu:not(.has-search) > *,
+.context-submenu.has-search > * > * {
+  flex-shrink: 0;
 }
 
 /* A row under a heading row sits a tree's step (10px) in from it, as a
@@ -163,13 +184,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Set by the menu when it opens, whenever the viewport has no room to the
-   right of it; the flyout's side is never decided by the stylesheet alone. */
-.context-menu-item.has-submenu.opens-left > .context-submenu {
-  left: auto;
-  right: 100%;
 }
 
 /* At the right edge of every row of a list with a checkable row, after any
