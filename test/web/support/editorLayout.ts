@@ -53,7 +53,10 @@ export function memoryViews(): { views: (context: string) => ContextView; of: (c
   const of = (context: string) => {
     let view = held.get(context);
     if (!view) {
-      view = { guides: memorySetting(NO_GUIDES), look: Object.assign(memoryLook(), { tryLook: vi.fn() }) };
+      view = {
+        guides: memorySetting(NO_GUIDES),
+        look: Object.assign(memoryLook(), { tryLook: vi.fn(), endTry: vi.fn() }),
+      };
       held.set(context, view);
     }
     return view;

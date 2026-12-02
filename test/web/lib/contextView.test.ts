@@ -19,6 +19,8 @@ describe("a surface's guides and look", () => {
     expect(held.of("").look.get()).toEqual(NO_LOOK);
     view.look.tryLook("orthochromatic");
     expect(held.of("projects/film").look.tryLook).toHaveBeenCalledWith("orthochromatic");
+    view.look.endTry();
+    expect(held.of("projects/film").look.endTry).toHaveBeenCalledTimes(1);
   });
 
   it("tell a listener as it subscribes, as the bound context's change, and as another is bound", () => {

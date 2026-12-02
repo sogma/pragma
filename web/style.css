@@ -29,6 +29,7 @@
 @import "./styles/context-menu.css" layer(primitives);
 @import "./styles/context-menu-slider.css" layer(primitives);
 @import "./styles/context-menu-tiles.css" layer(primitives);
+@import "./styles/preset-menu.css" layer(primitives);
 @import "./styles/entry-icons.css" layer(primitives);
 @import "./styles/source-control.css" layer(components);
 @import "./styles/search.css" layer(components);

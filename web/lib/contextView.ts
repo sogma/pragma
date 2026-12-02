@@ -5,9 +5,11 @@
 import type { Guides, GuidesChoice } from "./videoGuides.ts";
 import type { Look, LutChoice } from "./videoLut.ts";
 
-/** A look a menu can try on the picture before it is picked. */
+/** A look a menu can try on the picture before it is picked: a LUT, or no
+ * look for null, shown until a pick or the try's end. */
 export interface LookChoice extends LutChoice {
   tryLook(lut: string | null): void;
+  endTry(): void;
 }
 
 /** One context's guides and look, shared by everything seen in it. */
@@ -93,6 +95,7 @@ export function createViewBinding(views: (context: string) => ContextView): View
       trying: () => view().look.trying?.() ?? false,
       missing: () => view().look.missing?.() ?? false,
       tryLook: (lut) => view().look.tryLook(lut),
+      endTry: () => view().look.endTry(),
     },
   };
 }

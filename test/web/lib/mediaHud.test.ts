@@ -12,7 +12,8 @@ import {
   thumbnailHud,
 } from "../../../web/lib/mediaHud.ts";
 import { NO_GUIDES } from "../../../web/lib/videoGuides.ts";
-import { NO_LOOK } from "../../../web/lib/videoLut.ts";
+import { type Look, NO_LOOK } from "../../../web/lib/videoLut.ts";
+import { createLookChoice } from "../../../web/services/looks.ts";
 import { memoryLook, memorySetting } from "../support/editorLayout.ts";
 
 const noMenu = () => {};
@@ -210,6 +211,27 @@ describe("a clip's LOOK badge", () => {
       false,
       false,
     ]);
+  });
+
+  // None pointed at in Looks.
+  it("names the kept look, off, while no look is tried over it, and stays empty with none kept", () => {
+    const look = createLookChoice(memorySetting<Look>({ lut: "panchromatic", on: true }));
+    const { element } = lookBadge(look, noMenu);
+    look.tryLook(null);
+    const said = () => [element.textContent, element.getAttribute("aria-pressed"), element.dataset.tooltip];
+    expect([...said(), element.getAttribute("aria-label")]).toEqual([
+      "LOOK",
+      "false",
+      "Trying no look",
+      "Panchromatic look",
+    ]);
+    look.endTry();
+    expect(said()).toEqual(["LOOK", "true", "[Panchromatic] on, click to turn off (D)"]);
+
+    const none = createLookChoice(memorySetting<Look>(NO_LOOK));
+    const empty = lookBadge(none, noMenu).element;
+    none.tryLook(null);
+    expect(empty.textContent).toBe("");
   });
 
   it("turns the look off and back on at each click, a press leaving focus where it was, until disposed", () => {

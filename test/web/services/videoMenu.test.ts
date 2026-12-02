@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { NO_GUIDES } from "../../../web/lib/videoGuides.ts";
+import { NO_LOOK } from "../../../web/lib/videoLut.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { MenuRange, MenuTileSection } from "../../../web/services/menus.ts";
 import {
@@ -128,8 +129,8 @@ describe("lutsMenuItem", () => {
     const arg = { file: "takes/a.mp4", bookmark: "takes/a.mp4", context: "projects/film" };
     const rows = typeof submenu === "function" ? submenu(context, arg) : (submenu ?? []);
     expect(label).toBe("Looks");
-    expect(rows.map((row) => row.label)).toEqual(["Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"]);
-    const [, panchromatic, orthochromatic] = rows;
+    expect(rows.map((row) => row.label)).toEqual(["None", "Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"]);
+    const [, , panchromatic, orthochromatic] = rows;
     expect(panchromatic.checked?.(context, undefined)).toBe(false);
 
     panchromatic.run?.(context, undefined);
@@ -169,6 +170,29 @@ describe("lutsMenuItem", () => {
     expect(box?.filter("a").map((row) => row.label)).toEqual(["Panchromatic", "Orthochromatic"]);
     expect(box?.filter("manage")).toEqual([]);
   });
+
+  it("heads Looks with None over a line, lit while the context keeps no look, and forgets the kept one when picked", () => {
+    const held = memoryViews();
+    const lut = held.of("projects/film").look;
+    const { submenu, search } = lutsMenuItem(held.views);
+    const arg = { file: "takes/a.mp4", bookmark: "takes/a.mp4", context: "projects/film" };
+    const rows = typeof submenu === "function" ? submenu(context, arg) : (submenu ?? []);
+    const [none, , panchromatic] = rows;
+    expect(none).toMatchObject({ label: "None", icon: true, className: "preset-menu-none" });
+    expect(none.group).not.toBe(rows[1].group);
+    expect(none.checked?.(context, undefined)).toBe(true);
+
+    panchromatic.run?.(context, undefined);
+    expect(none.checked?.(context, undefined)).toBe(false);
+    // Turned off, the look is still kept for the badge, so None stays unlit.
+    panchromatic.run?.(context, undefined);
+    expect([lut.get(), none.checked?.(context, undefined)]).toEqual([{ lut: "panchromatic", on: false }, false]);
+
+    none.run?.(context, undefined);
+    expect([lut.get(), none.checked?.(context, undefined)]).toEqual([NO_LOOK, true]);
+    const box = typeof search === "function" ? search(context, arg) : search;
+    expect(box?.filter("none")).toEqual([]);
+  });
 });
 
 describe("lutsMenuItem's preview", () => {
@@ -177,10 +201,21 @@ describe("lutsMenuItem's preview", () => {
     const lut = held.of("").look;
     const { submenu } = lutsMenuItem(held.views);
     const rows = typeof submenu === "function" ? submenu(context, undefined) : (submenu ?? []);
-    rows[1].preview?.show();
+    rows[2].preview?.show();
     expect(lut.tryLook).toHaveBeenLastCalledWith("panchromatic");
-    rows[1].preview?.end();
+    rows[2].preview?.end();
+    expect(lut.endTry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the picture with no look while None is pointed at", () => {
+    const held = memoryViews();
+    const lut = held.of("").look;
+    const { submenu } = lutsMenuItem(held.views);
+    const rows = typeof submenu === "function" ? submenu(context, undefined) : (submenu ?? []);
+    rows[0].preview?.show();
     expect(lut.tryLook).toHaveBeenLastCalledWith(null);
+    rows[0].preview?.end();
+    expect(lut.endTry).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -341,11 +376,11 @@ describe("badgeMenus", () => {
     const rows = typeof submenu === "function" ? submenu(context, listOpen?.arg) : (submenu ?? []);
     expect([listOpen?.flyoutOf?.label, rows.map((row) => row.label), guides.getAttribute("aria-expanded")]).toEqual([
       "Looks",
-      ["Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"],
+      ["None", "Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"],
       "false",
     ]);
     expect(typeof listOpen?.flyoutOf?.search).toBe("function");
-    rows[1].run?.(context, undefined);
+    rows[2].run?.(context, undefined);
     expect(held.of("projects/social").look.get()).toEqual({ lut: "panchromatic", on: true });
   });
 

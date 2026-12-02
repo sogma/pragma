@@ -96,6 +96,23 @@ describe("each context's guides and look", () => {
       { lut: "panchromatic", on: true },
     ]);
   });
+
+  it("try no look over the kept one, which shows again as the try ends", () => {
+    const look = contextView("plain").look;
+    look.set({ lut: "panchromatic", on: true });
+    const heard: unknown[] = [];
+    look.subscribe((shown) => heard.push(shown));
+    heard.length = 0;
+
+    look.tryLook(null);
+    expect([look.get(), look.trying?.(), look.kept?.()]).toEqual([NO_LOOK, true, { lut: "panchromatic", on: true }]);
+    look.endTry();
+    expect([look.get(), look.trying?.()]).toEqual([{ lut: "panchromatic", on: true }, false]);
+    expect(heard).toEqual([NO_LOOK, { lut: "panchromatic", on: true }]);
+    // Nothing tried, ending tells no one.
+    look.endTry();
+    expect(heard).toHaveLength(2);
+  });
 });
 
 describe("each context's card mode", () => {

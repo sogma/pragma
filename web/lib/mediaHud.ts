@@ -83,7 +83,8 @@ export function lookBadge(choice: LutChoice, menu: BadgeMenu): LookBadge {
     const trying = choice.trying?.() ?? false;
     const missing = choice.missing?.() ?? false;
     const kept = choice.kept?.() ?? { lut, on };
-    const named = trying ? lut : kept.lut;
+    // None tried still names the kept look, shown off.
+    const named = trying ? (lut ?? kept.lut) : kept.lut;
     element.classList.toggle("is-missing", missing);
     element.textContent = named === null ? "" : "LOOK";
     // A viewer moved to a context with no look keeps no word of the last.
@@ -98,7 +99,9 @@ export function lookBadge(choice: LutChoice, menu: BadgeMenu): LookBadge {
     // from the hint around it.
     const tag = `[${name}]`;
     element.dataset.tooltip = trying
-      ? `Trying ${tag}`
+      ? lut === null
+        ? "Trying no look"
+        : `Trying ${tag}`
       : missing
         ? `${tag}'s file is missing, so the picture shows no look`
         : `${tag} ${kept.on ? "on, click to turn off" : "off, click to turn on"} (D)`;

@@ -12,7 +12,7 @@ import { fetchFileRaw } from "../core/apiClient.ts";
 import { onPresetsChanged, presetFoldersOf, presets } from "../core/presets.ts";
 import type { LookChoice } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
-import { builtInCube, isBuiltInLook, type Look } from "../lib/videoLut.ts";
+import { builtInCube, isBuiltInLook, type Look, NO_LOOK } from "../lib/videoLut.ts";
 import type { Setting } from "./settings.ts";
 
 const files = new Map<string, Lut | "loading" | "unreadable">();
@@ -76,9 +76,11 @@ function cube(lut: string): Lut | undefined {
 
 /** The look of a context whose kept look is `kept`. */
 export function createLookChoice(kept: Setting<Look>): LookChoice {
-  let trying: string | null = null;
+  // What a pointed-at row shows in place of the kept look: a LUT, or no look
+  // for null; undefined while nothing is tried.
+  let trying: string | null | undefined;
   const shown = (): Look => {
-    if (trying !== null) return { lut: trying, on: true };
+    if (trying !== undefined) return trying === null ? NO_LOOK : { lut: trying, on: true };
     const look = kept.get();
     if (look.lut !== null && !isBuiltInLook(look.lut) && !listed.has(entryNameKey(look.lut))) {
       return { ...look, on: false };
@@ -103,7 +105,7 @@ export function createLookChoice(kept: Setting<Look>): LookChoice {
   return {
     get: shown,
     set(look) {
-      trying = null;
+      trying = undefined;
       picking = true;
       kept.set(look);
       picking = false;
@@ -112,11 +114,16 @@ export function createLookChoice(kept: Setting<Look>): LookChoice {
     subscribe: (listener) => changes.subscribe(listener),
     cube,
     kept: () => kept.get(),
-    trying: () => trying !== null,
-    missing: () => trying === null && isMissing(kept.get()),
+    trying: () => trying !== undefined,
+    missing: () => trying === undefined && isMissing(kept.get()),
     tryLook(lut) {
       if (lut === trying) return;
       trying = lut;
+      announce();
+    },
+    endTry() {
+      if (trying === undefined) return;
+      trying = undefined;
       announce();
     },
   };

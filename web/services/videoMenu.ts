@@ -25,7 +25,7 @@ import {
   SOCIAL_FRAMES,
   toggleFrame,
 } from "../lib/videoGuides.ts";
-import { LOOKS, lookLabel } from "../lib/videoLut.ts";
+import { LOOKS, lookLabel, NO_LOOK } from "../lib/videoLut.ts";
 import type { FrameGrab } from "../lib/videoPlayer.ts";
 import { contextView } from "./contextViews.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
@@ -162,11 +162,11 @@ const PRAGMA_LOOKS: PresetRow[] = LOOKS.map(({ lut, label }) => ({
   pragma: true,
 }));
 
-/** The Looks row under Guides: the LUTs a viewer with a LOOK badge shows
- * its picture through, as its context's look, searched by name, then
- * Manage LUTs. Pointing at one tries it; picking the one on turns it off
- * and keeps it, for the badge to turn back on. A vector image has no pixels
- * to grade, so its menu leaves the row out, as does a viewer with no badge. */
+/** The Looks row under Guides: None, the LUTs a LOOK badge's picture shows
+ * through as its context's look, searched by name, and Manage LUTs. Pointing
+ * at one tries it; picking the one on turns it off but keeps it for the badge,
+ * where None forgets it. A vector image has no pixels to grade, so its menu
+ * leaves the row out, as does a viewer with no badge. */
 export function lutsMenuItem(views: (context: string) => ContextView = contextView): MenuItem {
   const sources = () => presetSources("luts", PRAGMA_LOOKS);
   const look = (arg: unknown) => views(menuContext(arg)).look;
@@ -176,6 +176,7 @@ export function lutsMenuItem(views: (context: string) => ContextView = contextVi
     when: (_, arg) => showsLooks(arg),
     search: (_, arg) => presetSearch(sources(), "Search looks", lookLeaf(look(arg))),
     submenu: (_, arg) => [
+      noLook(look(arg)),
       ...missingLook(look(arg)),
       ...presetMenuItems(sources(), lookLeaf(look(arg))),
       managePresetsItem("luts"),
@@ -190,9 +191,23 @@ function lookLeaf(lut: LookChoice): (row: PresetRow) => MenuItem {
     label: row.label,
     checked: () => isOn(row.path),
     run: () => lut.set({ lut: row.path, on: !isOn(row.path) }),
-    preview: { show: () => lut.tryLook(row.path), end: () => lut.tryLook(null) },
+    preview: { show: () => lut.tryLook(row.path), end: () => lut.endTry() },
     ...(row.pragma ? {} : { tooltip: row.path }),
   });
+}
+
+// None, lit while the context keeps no look: picked, it forgets the kept
+// one, which the badge then has none to turn back on.
+function noLook(lut: LookChoice): MenuItem {
+  return {
+    label: "None",
+    icon: true,
+    className: "preset-menu-none",
+    group: "none",
+    checked: () => (lut.kept?.() ?? lut.get()).lut === null,
+    run: () => lut.set(NO_LOOK),
+    preview: { show: () => lut.tryLook(null), end: () => lut.endTry() },
+  };
 }
 
 // A kept look whose file is gone heads the list, saying so.
