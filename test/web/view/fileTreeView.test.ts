@@ -921,6 +921,43 @@ describe("createTreeView — opening in a new tab or to the side", () => {
   });
 });
 
+describe("createTreeView — zooming in", () => {
+  const altClick = (list: HTMLElement, path: string) =>
+    list
+      .querySelector<HTMLElement>(`.node-label[data-path="${path}"]`)
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }));
+
+  it("hands an Alt+clicked row to the zoom, folding and opening nothing", () => {
+    const ctx = baseCtx({ onZoomIn: vi.fn() });
+    const list = drawTree([FILE, DIR], "", ctx);
+    altClick(list, "projects");
+    expect(ctx.onZoomIn).toHaveBeenCalledWith(DIR);
+    altClick(list, "projects/a.md");
+    expect(ctx.onZoomIn).toHaveBeenLastCalledWith(expect.objectContaining({ path: "projects/a.md", type: "file" }));
+    expect(ctx.onToggleCollapse).not.toHaveBeenCalled();
+    expect(ctx.onOpen).not.toHaveBeenCalled();
+  });
+
+  it("takes an Alt+click as a plain click in a tree that doesn't zoom", () => {
+    const ctx = baseCtx();
+    const list = drawTree([FILE], "", ctx);
+    altClick(list, "note.md");
+    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement), undefined);
+  });
+
+  it("names the cursor's entry only while the list has focus", () => {
+    const tree = createTreeView("");
+    document.body.append(tree.element);
+    tree.render([FILE, DIR], baseCtx());
+    tree.reveal("projects/a.md");
+    expect(tree.cursorEntry()).toBeUndefined();
+    tree.element.tabIndex = 0;
+    tree.element.focus();
+    expect(tree.cursorEntry()).toMatchObject({ path: "projects/a.md", type: "file" });
+    tree.element.remove();
+  });
+});
+
 describe("createTreeView — several rows selected", () => {
   const FILES: SpaceTreeNode[] = ["a", "b", "c", "d", "e"].map((name) => ({
     name: `${name}.md`,

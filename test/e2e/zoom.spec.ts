@@ -46,3 +46,32 @@ test("zooms the tree into a folder from its menu, keeps it on reload, and zooms 
   await expect(line).toBeHidden();
   await treeRow(page, "README.md");
 });
+
+test("zooms with Alt+click and Alt+↓ in the tree, out with Alt+↑, and from the palette on the open file", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const line = page.locator(".tree-zoom");
+  const shown = line.locator(".folder-crumb-current");
+  await (await treeRow(page, "projects/translation")).click({ modifiers: ["Alt"] });
+  await expect(shown).toHaveText("translation");
+
+  // Out of a folder, its row holds the cursor, so ↓ goes back into it.
+  await page.locator("#tree-nodes > ul").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(shown).toHaveText("projects");
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(shown).toHaveText("translation");
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(line).toBeHidden();
+
+  await page.keyboard.press("Control+p");
+  await page.keyboard.type("brochure");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText("brochure");
+  await page.keyboard.press("F1");
+  await page.keyboard.type("Zoom In on Folder");
+  await page.keyboard.press("Enter");
+  await expect(shown).toHaveText("translation");
+});

@@ -86,7 +86,7 @@ import type { DialogService } from "../../services/dialog.ts";
 import { openFolderChooser } from "../../services/folderChooser.ts";
 import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSorts.ts";
 import type { ScopeSettingWords } from "../../services/formats.ts";
-import type { KeybindingRegistry } from "../../services/keybindings.ts";
+import { chordOf, type KeybindingRegistry } from "../../services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "../../services/menus.ts";
 import type { ModelConsole } from "../../services/modelConsole.ts";
 import { createPathField } from "../../services/pathField.ts";
@@ -417,6 +417,15 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   zoomLine.append(zoomOut, crumbs.element, zoomClose);
   elements.nodes.before(zoomLine);
 
+  // A zoom into a file shows the folder holding it.
+  const zoomFolderOf = (node: SpaceTreeNode) => (node.type === "directory" ? node.path : dirnameOf(node.path));
+  function zoomTarget({ tab }: CommandContext): string | undefined {
+    if (tab.kind === "empty") return undefined;
+    const folder = tab.kind === "gallery" || tab.kind === "find-context" ? tab.path : dirnameOf(tab.path);
+    if (folder === "" || folder === zoomed || isLibraryPath(folder)) return undefined;
+    return spaceTree.findDirectoryNode(folder) ? folder : undefined;
+  }
+
   // The zoomed folder itself has no row, only its crumb.
   const listsPath = (path: string) => isWithin(zoomed, path) && path !== zoomed;
   const topNodes = () => (zoomed ? (spaceTree.findDirectoryChildren(zoomed) ?? []) : spaceTree.getTree());
@@ -473,6 +482,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     return {
       onOpen: (filePath, label, place) => void deps.open(filePath, { from: { anchor: label, marked: true }, place }),
       onOpenDirectory: (path, place) => deps.openDirectory(path, place),
+      onZoomIn: (node) => zoomTo(zoomFolderOf(node)),
       onContextMenu: openMenu,
       ...actions.editing(),
       isCollapsed: collapsed.isCollapsed,
@@ -1125,14 +1135,44 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     run: onRow((node) => openFindContext(node.path)),
   });
   // Any tree's or gallery's folder zooms this one, which comes up to show it.
+  // A key or the palette hands no row, so the entry open in the focused
+  // group stands in, as for every palette command.
   commands.register({
     id: "tree.zoomIn",
     label: "Zoom In",
-    when: (context, arg: TreeTarget) => isDirectory(context, arg) && inSpace(arg) && arg.node?.path !== zoomed,
-    run: onRow((node) => {
+    when: (context, arg?: TreeTarget) =>
+      arg ? isDirectory(context, arg) && inSpace(arg) && arg.node?.path !== zoomed : zoomTarget(context) !== undefined,
+    run: (context, arg?: TreeTarget) => {
+      const folder = arg ? arg.node?.path : zoomTarget(context);
+      if (folder === undefined) return;
       deps.show();
-      zoomTo(node.path);
-    }),
+      zoomTo(folder);
+    },
+  });
+  commands.register({
+    id: "tree.zoomOut",
+    label: "Zoom Out",
+    when: () => zoomed !== "",
+    run: () => {
+      deps.show();
+      zoomTo(dirnameOf(zoomed));
+    },
+  });
+  // Alt+Up is a gallery's way up a folder too. These hold only in the tree;
+  // a person's own chords for them hold anywhere.
+  const inTree = () => tree.element.contains(document.activeElement);
+  deps.keybindings.register({ key: "Alt+ArrowDown", command: "tree.zoomIn", when: inTree });
+  deps.keybindings.register({ key: "Alt+ArrowUp", command: "tree.zoomOut", when: inTree });
+  // In the tree, Zoom In's chords take the cursor's row, whichever chords
+  // they are now. The palette hands focus back to the tree before its
+  // command runs, so the command can't tell the two apart by focus.
+  tree.element.addEventListener("keydown", (event) => {
+    if (event.target !== tree.element || !deps.keybindings.chordsFor("tree.zoomIn").includes(chordOf(event))) return;
+    const node = tree.cursorEntry();
+    if (!node) return;
+    event.preventDefault();
+    const folder = zoomFolderOf(node);
+    if (folder !== "") zoomTo(folder);
   });
   // A folder's AGENTS.md offers its folder's Context… too. The space root's
   // never does: the space is always a context, so there is nothing to switch.
@@ -1202,7 +1242,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       when: (_, arg) => !(arg as TrashTarget).entry,
     },
   ]);
-  menus.register(COMMAND_PALETTE, [{ command: "trash.empty" }]);
+  menus.register(COMMAND_PALETTE, [
+    { command: "trash.empty" },
+    { command: "tree.zoomIn", label: "Zoom In on Folder" },
+    { command: "tree.zoomOut", label: "Zoom Out of Folder" },
+  ]);
 
   function openMenu(event: MouseEvent, node: SpaceTreeNode | null, selection?: SpaceTreeNode[]): void {
     event.preventDefault();

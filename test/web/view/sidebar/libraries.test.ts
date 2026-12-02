@@ -107,7 +107,14 @@ function deps(overrides: Partial<LibrariesViewDeps> = {}): TestDeps {
       const element = document.createElement("ul");
       element.className = "rendered";
       const render = (nodes: SpaceTreeNode[], ctx: TreeRenderContext) => renderTree(nodes, listPath, ctx);
-      return { element, render, hasRow: (path: string) => drawn.has(path), reveal: () => false, dispose: vi.fn() };
+      return {
+        element,
+        render,
+        hasRow: (path: string) => drawn.has(path),
+        reveal: () => false,
+        cursorEntry: () => undefined,
+        dispose: vi.fn(),
+      };
     }),
     renderTree,
     showExtensions: () => false,
@@ -466,7 +473,7 @@ describe("createLibrariesView", () => {
     const createTree = vi.fn(() => {
       const element = document.createElement("ul");
       element.append(label);
-      return { element, render, hasRow: () => true, reveal, dispose: vi.fn() };
+      return { element, render, hasRow: () => true, reveal, cursorEntry: () => undefined, dispose: vi.fn() };
     });
     const d = deps({ fetchLibraryFolder, collapsed, createTree });
     const libraries = await shown(d);
@@ -509,7 +516,7 @@ describe("createLibrariesView", () => {
     const createTree = vi.fn(() => {
       const element = document.createElement("ul");
       element.append(label);
-      return { element, render: vi.fn(), hasRow: () => true, reveal, dispose: vi.fn() };
+      return { element, render: vi.fn(), hasRow: () => true, reveal, cursorEntry: () => undefined, dispose: vi.fn() };
     });
     const d = deps({ fetchLibraryFolder, collapsed, createTree });
     const libraries = await shown(d);

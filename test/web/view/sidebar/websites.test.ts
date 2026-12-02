@@ -33,6 +33,7 @@ function deps(overrides: Partial<WebsitesViewDeps> = {}): TestDeps {
         render: () => renderSiteTree(listPath, element.parentElement),
         hasRow: () => false,
         reveal: () => false,
+        cursorEntry: () => undefined,
         dispose: vi.fn(),
       };
     }),

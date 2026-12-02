@@ -69,6 +69,8 @@ export interface TreeRenderContext {
   // A folder's row draws its Open button, and opens in a new tab or to the
   // side, only in a tree given this.
   onOpenDirectory?: (rootedPath: string, place?: OpenPlace) => void;
+  // Alt+click on a row zooms the tree into it, only in a tree given this.
+  onZoomIn?: (node: SpaceTreeNode) => void;
   // `selection` comes only with a right-click on one of several selected
   // rows: every entry selected, the clicked one among them.
   onContextMenu: (event: MouseEvent, node: SpaceTreeNode, selection?: SpaceTreeNode[]) => void;
@@ -223,6 +225,8 @@ export interface TreeView {
   /** Moves the keyboard cursor to `rootedPath`'s row and, when the row is not
    * wholly in view, scrolls it to the middle; false if it has no row. */
   reveal(rootedPath: string): boolean;
+  /** The entry under the keyboard cursor while the list has focus. */
+  cursorEntry(): SpaceTreeNode | undefined;
   /** Stops following the element the tree scrolls in. */
   dispose(): void;
 }
@@ -1090,6 +1094,11 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       context.onOpenDirectory?.(hit.row.rootedPath, place);
       return;
     }
+    if (event.altKey && !place && !event.shiftKey && context.onZoomIn) {
+      finishTransition();
+      context.onZoomIn(handed(hit.row));
+      return;
+    }
     // Shift and Ctrl only select: nothing opens or folds. Ctrl+Alt opens to
     // the side.
     if (context.selectsMany && (event.shiftKey || ((mac ? event.metaKey : event.ctrlKey) && !event.altKey))) {
@@ -1286,6 +1295,10 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       centerSlot(index);
       paint();
       return true;
+    },
+    cursorEntry() {
+      const row = cursor === undefined ? undefined : rows.get(cursor);
+      return row && element.contains(document.activeElement) ? handed(row) : undefined;
     },
     dispose() {
       disposed = true;
