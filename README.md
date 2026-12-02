@@ -2,7 +2,7 @@
 
 Pragma is an open protocol and an open-source, local-first editor for AI-assisted work in a space you own. A space is a folder that keeps your writing, data, workflows, and sandboxed applications together as plain Markdown and HTML files, so there's no lock-in.
 
-We call Pragma a *creative operating environment* because you can shape the tools alongside the work. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
+We call Pragma a *creative operating environment* because you can shape the tools alongside the work: on a canvas, by chatting with the copilot, or in code. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
 
 ## What a space holds
 
@@ -20,7 +20,7 @@ Classes connect documents to tools. A Class selects documents by folder, tag, or
 
 - **Build visual workflows.** Connect nodes on a canvas to load your documents and rows, call models, and save the results in your space. Run a Flow from its canvas or the command line.
 - **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Approvals are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require their own approval; permissions stay with the host that granted them.
-- **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can read and search the space and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
+- **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
 - **Work across your space.** Write in two side-by-side editor groups, follow wikilinks, browse folders as galleries, and view images, video, and PDFs. Jump with Quick Open (`Mod+P`) or the command palette (`Mod+Shift+P`).
 - **Work with a copilot.** Chat about what is on screen. By default, edits and new documents wait for your approval. Editing mode applies them immediately with Undo; Viewing mode changes nothing.
