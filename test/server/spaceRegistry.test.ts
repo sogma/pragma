@@ -1,6 +1,12 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import {
+  findSpaceId,
+  loadGlobalConfig,
+  registerSpace,
+  rememberSpace,
+  saveGlobalConfig,
+} from "../../src/config/loadConfig.ts";
 import type { SpaceListResponse } from "../../src/protocol/api.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
@@ -78,6 +84,14 @@ describe("the space registry on the host's own machine", () => {
     expect((await list()).spaces.map((space) => space.id).sort()).toEqual([idOf(served), idOf(other)].sort());
     expect((await post("/api/space/switch", { path: other })).status).toBe(204);
     expect(await servedName()).toBe(path.basename(other));
+  });
+
+  it("fills the switcher's list past the recents with spaces never opened, up to ten", async () => {
+    const added = Array.from({ length: 10 }, (_, index) => tempDir(`pragma-registry-added-${index}-`));
+    saveGlobalConfig(added.reduce((config, space) => registerSpace(config, space), loadGlobalConfig()));
+    const { spaces, recent } = await routesFor(true).list();
+    expect(spaces).toHaveLength(12);
+    expect(recent.map((space) => space.id)).toEqual([served, other, ...added.slice(0, 8)].map(idOf));
   });
 
   it("refuses a path that is not a registered space", async () => {

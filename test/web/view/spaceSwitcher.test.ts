@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { createCommands } from "../../../web/services/commands.ts";
+import type { SpaceRef } from "../../../src/protocol/api.ts";
+import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { type ContextMenuService, createMenus } from "../../../web/services/menus.ts";
 import { createSpaceSwitcher } from "../../../web/view/spaceSwitcher.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const emptyContext: CommandContext = { tab: { kind: "empty" }, pane: undefined };
+const current = { id: "spc_current", name: "Current", path: "/spaces/current" };
 
-function setup() {
+function setup(list: { spaces: SpaceRef[]; recent: SpaceRef[] } = { spaces: [current], recent: [current] }) {
   const contextMenu = {
     open: vi.fn<ContextMenuService["open"]>(),
     close: vi.fn<ContextMenuService["close"]>(),
@@ -15,16 +18,16 @@ function setup() {
   };
   const anchor = document.createElement("button");
   const commands = createCommands();
-  const current = { id: "spc_current", name: "Current", path: "/spaces/current" };
+  const menus = createMenus(commands);
   const switcher = createSpaceSwitcher({
     commands,
-    menus: createMenus(commands),
+    menus,
     contextMenu,
     anchor,
-    fetchSpaceList: vi.fn(async () => ({ current, spaces: [current], recent: [current] })),
+    fetchSpaceList: vi.fn(async () => ({ current, ...list })),
     switchSpace: vi.fn(async () => undefined),
   });
-  return { anchor, contextMenu, switcher };
+  return { anchor, commands, contextMenu, menus, switcher };
 }
 
 describe("spaceSwitcher", () => {
@@ -56,5 +59,25 @@ describe("spaceSwitcher", () => {
     const [{ anchor: clickAnchor, ...clicked }, atPoint] = contextMenu.open.mock.calls.map(([options]) => options);
     expect(clickAnchor).toBe(anchor);
     expect(atPoint).toEqual({ ...clicked, at: { x: 12, y: 34 } });
+  });
+
+  it("draws the space icon before each space, and none on More… or Manage Spaces…", async () => {
+    const other = { id: "spc_other", name: "Other", path: "/spaces/other" };
+    const unlisted = { id: "spc_unlisted", name: "Unlisted", path: "/spaces/unlisted" };
+    const { anchor, commands, contextMenu, menus } = setup({
+      spaces: [current, other, unlisted],
+      recent: [current, other],
+    });
+    commands.register({ id: "space.manage", label: "Manage Spaces…", run: vi.fn() });
+    anchor.click();
+    await tick();
+    const [{ menu, arg }] = contextMenu.open.mock.calls.map(([options]) => options);
+    const rows = menus.resolve(menu as string, emptyContext, arg);
+    expect(rows.map((row) => [row.label, row.icon, row.entryIcon?.glyph, row.detail])).toEqual([
+      ["Current", true, "space", undefined],
+      ["Other", true, "space", undefined],
+      ["More…", false, undefined, "1"],
+      ["Manage Spaces…", false, undefined, undefined],
+    ]);
   });
 });

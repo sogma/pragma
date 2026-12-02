@@ -5,10 +5,12 @@ import type { Context, Hono } from "hono";
 import {
   findSpaceId,
   loadGlobalConfig,
+  MAX_RECENT_SPACES,
   type PragmaGlobalConfig,
   rememberKnownSpace,
   saveGlobalConfig,
   showsAllFileTypes,
+  spaceIdsByRecency,
 } from "../../config/loadConfig.ts";
 import type {
   ClassRowsResponse,
@@ -140,9 +142,11 @@ export function mountSpaceRoutes(
     });
   });
 
-  // Every registered space (Manage Spaces) and the capped recents (the
-  // switcher) in one read, so the two agree about which space is open.
-  // `current` comes from the live spaceRoot, not config, which may be stale.
+  // Every registered space (Manage Spaces) and the switcher's short list in
+  // one read, so the two agree about which space is open. The short list
+  // fills past the recents with spaces never opened, so "More…" appears only
+  // when the registry outgrows it. `current` comes from the live spaceRoot,
+  // not config, which may be stale.
   app.all("/api/space/list", (c) => {
     const config = loadGlobalConfig();
     const spaces = config.spaces ?? {};
@@ -157,8 +161,9 @@ export function mountSpaceRoutes(
         trusted: currentId ? spaces[currentId]?.trusted : undefined,
       },
       spaces: registeredSpaces(config).filter((ref) => knownSpace(config, ref.id)),
-      recent: (config.recentSpaceIds ?? [])
+      recent: spaceIdsByRecency(config)
         .filter((id) => knownSpace(config, id))
+        .slice(0, MAX_RECENT_SPACES)
         .map((id) => spaceRef(config, id))
         .filter(isRef),
     });

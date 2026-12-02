@@ -9,8 +9,8 @@ export type SpaceEntry = { name: string; path: string; current: boolean };
 // hidden: registered spaces the cap left out, which is what "More…" counts.
 export type RecentSpaces = { entries: SpaceEntry[]; hidden: number; failed: boolean };
 
-/** The most recently opened spaces (capped in loadConfig.ts), the one this
- * server serves marked current. Deliberately the short list, not the whole
+/** The server's short list (recently opened first, filled and capped there),
+ * the one this server serves marked current. Deliberately not the whole
  * registry: this is navigation, and Manage Spaces holds the complete list. */
 export async function loadRecentSpaces(fetch: () => ReturnType<typeof fetchSpaceList>): Promise<RecentSpaces> {
   try {
@@ -34,6 +34,8 @@ export function recentSpaceRows(spaces: RecentSpaces): MenuItem[] {
   return spaces.entries.map((space) => ({
     command: "space.switch",
     label: space.name,
+    icon: true,
+    entryIcon: { glyph: "space" },
     arg: space,
     checked: () => space.current,
     group: "spaces",

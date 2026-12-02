@@ -615,7 +615,8 @@ export function removeMcpServerConfig(id: string): void {
   saveGlobalConfig({ ...config, mcpServers: config.mcpServers.filter((entry) => entry.id !== id) });
 }
 
-const MAX_RECENT_SPACES = 10;
+// The recents kept, and the length of the switcher's short list.
+export const MAX_RECENT_SPACES = 10;
 
 /** The registry id for a space at this path, or undefined if it isn't
  * registered. Path equality is the only way in — a space carries no id of its
@@ -726,6 +727,14 @@ export function relocateSpace(
   return { config: { ...config, spaces, ...(config.spacePath === record.path && { spacePath }) } };
 }
 
+/** Every registered space's id, the most recently opened first, then the
+ * ones never opened (or aged out of the recents) in the order they were added. */
+export function spaceIdsByRecency(config: PragmaGlobalConfig): string[] {
+  const registered = Object.keys(config.spaces ?? {});
+  const recent = (config.recentSpaceIds ?? []).filter((id) => registered.includes(id));
+  return [...recent, ...registered.filter((id) => !recent.includes(id))];
+}
+
 /** The configured `spacePath` if its folder still exists, else the most
  * recently opened registered space that does, else any other registered one.
  * Undefined is a first run, not an error: offer to make or pick a space.
@@ -735,12 +744,8 @@ export function relocateSpace(
  * reachable by other machines, or a scripted run whose paths are relative to
  * one space, resolves its own path instead. */
 export function resolveOpenableSpace(config: PragmaGlobalConfig): string | undefined {
-  const registered = config.spaces ?? {};
-  const recent = (config.recentSpaceIds ?? []).map((id) => registered[id]?.path);
-  const rest = Object.keys(registered)
-    .filter((id) => !(config.recentSpaceIds ?? []).includes(id))
-    .map((id) => registered[id]?.path);
-  return [config.spacePath, ...recent, ...rest].find(
+  const registered = spaceIdsByRecency(config).map((id) => config.spaces?.[id]?.path);
+  return [config.spacePath, ...registered].find(
     (candidate): candidate is string =>
       typeof candidate === "string" && existsSync(candidate) && statSync(candidate).isDirectory(),
   );

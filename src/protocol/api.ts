@@ -153,8 +153,9 @@ export interface SpaceListResponse {
   // surfaces list: a space that has aged out of `recent` still holds
   // approvals keyed to its id, so it must stay reachable here.
   spaces: SpaceRef[];
-  // The switcher dropdown's short list, most-recently-opened first and
-  // capped. A subset of `spaces`, never a different set.
+  // The switcher dropdown's short list, capped: the most recently opened
+  // first, then spaces never opened in the order they were added. A subset
+  // of `spaces`, never a different set.
   recent: SpaceRef[];
 }
 
