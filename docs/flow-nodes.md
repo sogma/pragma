@@ -358,7 +358,7 @@ Makes the host's image call: `prompt`, the connected images as references in pin
 
 **Generate Video (AI)**: a clip from a video model, saved into a folder.
 
-- **Inputs:** `prompt: prompt`, `start_frame: image` (optional), `end_frame: image` (optional), `image_1`–`image_30: image` (optional), `video_1`–`video_10: video` (optional), `model: text` (video-model select widget), `aspect_ratio: text` (`"1:1"` in a new node, select widget: `16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `21:9`), `resolution: text` (`"480p"` in a new node, select widget: `480p`, `720p`, `1080p`, `4K`), `duration: text` (`"3"` in a new node, select widget: `3`, `4`, `5`, `6`, `8`, `10`, `12`, `15`), `prefix: text` (text widget, `"{{$date:%y%m%d}}"` in a new node)
+- **Inputs:** `prompt: prompt`, `start_frame: image` (optional), `end_frame: image` (optional), `image_1`–`image_30: image` (optional), `video_1`–`video_10: video` (optional), `model: text` (video-model select widget), `aspect_ratio: text` (`"1:1"` in a new node, select widget: `16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `21:9`), `resolution: text` (`"480p"` in a new node, select widget: `480p`, `720p`, `1080p`, `4K`), `duration: number` (`"3"` in a new node, select widget: `3`, `4`, `5`, `6`, `8`, `10`, `12`, `15`, `20`, `25`, `30`), `prefix: text` (text widget, `"{{$date:%y%m%d}}"` in a new node)
 - **Outputs:** `path: text`, `file_name: text`, `details: object` (a record)
 - **Config:** `outputFolderPath`, `take`, `imageSlots`, `videoSlots`, `removedFrames`, `modelSettings`
 - **Capability:** generateVideo(`outputFolderPath`)

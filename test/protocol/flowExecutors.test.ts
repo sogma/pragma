@@ -2653,8 +2653,8 @@ describe("the Generate Video node", () => {
     const generateVideo = vi.fn(async () => ({ ...answer, warnings: [] }));
     const blank = { type: "text" as const, value: "" };
     await NODE_EXECUTORS.generateVideo(
-      videoNode({ aspect_ratio: "", resolution: "" }),
-      { ...prompt, duration: blank },
+      videoNode({ aspect_ratio: "", duration: "" }),
+      { ...prompt, resolution: blank },
       context({ sandbox: sandbox(generateVideo) }),
     );
     expect(generateVideo).toHaveBeenCalledWith(
@@ -2663,6 +2663,31 @@ describe("the Generate Video node", () => {
       expect.objectContaining({ aspectRatio: "1:1", resolution: "480p", duration: "3" }),
       undefined,
     );
+  });
+
+  // The digits, as a pick sends them, so a clip made from a pick is found
+  // again from the same number on a wire.
+  it("sends a wired duration as the digits a pick would, and refuses one that isn't whole seconds", async () => {
+    const generateVideo = vi.fn(async () => ({ ...answer, warnings: [] }));
+    await NODE_EXECUTORS.generateVideo(
+      videoNode({ duration: "4" }),
+      { ...prompt, duration: { type: "number", value: 30 } },
+      context({ sandbox: sandbox(generateVideo) }),
+    );
+    expect(generateVideo).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({ duration: "30" }),
+      undefined,
+    );
+    await expect(
+      NODE_EXECUTORS.generateVideo(
+        videoNode(),
+        { ...prompt, duration: { type: "number", value: 7.5 } },
+        context({ sandbox: sandbox(generateVideo) }),
+      ),
+    ).rejects.toThrow('Duration "7.5" isn\'t a whole number of seconds, such as 5');
+    expect(generateVideo).toHaveBeenCalledTimes(1);
   });
 
   it("says when a clip was found again rather than generated", async () => {

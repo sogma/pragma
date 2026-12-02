@@ -977,8 +977,9 @@ const VIDEO_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // The sizes most models name; one a model lacks goes to the nearest it
 // lists, and is said.
 const VIDEO_RESOLUTIONS = ["480p", "720p", "1080p", "4K"];
-// Lengths most models offer, in seconds; another goes to the nearest one.
-const VIDEO_DURATIONS = ["3", "4", "5", "6", "8", "10", "12", "15"];
+// Lengths models offer, in seconds, up to the longest some take; a model
+// given one it doesn't make uses the nearest it does.
+const VIDEO_DURATIONS = ["3", "4", "5", "6", "8", "10", "12", "15", "20", "25", "30"];
 
 /** Generates a clip into a folder dragged onto the node, as generateImage
  * does an image (docs/flow-nodes.md's "generateVideo" section). The clip
@@ -1001,7 +1002,7 @@ const generateVideo: FlowNodeTypeDefinition = {
     textPort("model"),
     textPort("aspect_ratio"),
     textPort("resolution", "The clip's short side."),
-    textPort("duration", "In whole seconds."),
+    numberPort("duration", "In whole seconds."),
     textPort("prefix", "The start of the clip's file name. Never a path, so it stays in the folder."),
   ],
   outputs: [textPort("path"), textPort("file_name", "Without its extension."), detailsPort(VIDEO_DETAILS)],
@@ -1029,6 +1030,8 @@ const generateVideo: FlowNodeTypeDefinition = {
     { portId: "model", type: "videoModel" },
     { portId: "aspect_ratio", type: "select", options: VIDEO_ASPECT_RATIOS, defaultValue: "1:1" },
     { portId: "resolution", type: "select", options: VIDEO_RESOLUTIONS, defaultValue: "480p" },
+    // A number pin's select keeps its pick as digits, as every field keeps
+    // text; a run reads them as the number.
     { portId: "duration", type: "select", options: VIDEO_DURATIONS, defaultValue: "3" },
     { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
   ],

@@ -612,6 +612,21 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
 // Whole seconds; a model snaps a length it doesn't make to the nearest it does.
 const WHOLE_NUMBER = /^\d+$/;
 
+// A clip's length as digits: the wired number, or the select's pick, kept as
+// text. The host is sent the digits and a result's digest takes them, so a
+// clip made from a pick is found again from the same number on a wire.
+function videoDuration(inputs: Record<string, PortValue>, node: FlowNodeInstance): string {
+  const input = inputs.duration;
+  const duration =
+    input?.type === "number"
+      ? String(input.value)
+      : blankAsDefault(node.type, "duration", configString(node, "duration")).trim();
+  if (duration && !(WHOLE_NUMBER.test(duration) && Number(duration) > 0)) {
+    throw new Error(`Duration "${duration}" isn't a whole number of seconds, such as 5`);
+  }
+  return duration;
+}
+
 // The take a node asks for, none for take 1.
 function configuredTake(node: FlowNodeInstance): string | undefined {
   const take = configString(node, "take").trim();
@@ -634,10 +649,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   if (resolution && resolutionShortSide(resolution) === undefined) {
     throw new Error(`Resolution "${resolution}" isn't a video size, such as 720p`);
   }
-  const duration = resolveTextInput(inputs, node, "duration", context).trim();
-  if (duration && !(WHOLE_NUMBER.test(duration) && Number(duration) > 0)) {
-    throw new Error(`Duration "${duration}" isn't a whole number of seconds, such as 5`);
-  }
+  const duration = videoDuration(inputs, node);
   const newTake = context.regenerating === node.id;
   const take = newTake ? undefined : configuredTake(node);
   const frame = (portId: string) => {
