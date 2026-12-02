@@ -235,6 +235,11 @@
      logo's colours, never a mask. Its two halves never touch. */
   --icon-mark-pragma: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='8.2' cy='5.42' r='3.1' fill='%23cc004e'/%3E%3Ccircle cx='15.8' cy='5.42' r='3.1' fill='%230db14c'/%3E%3Ccircle cx='19.6' cy='12' r='3.1' fill='%234dc4ca'/%3E%3Ccircle cx='15.8' cy='18.58' r='3.1' fill='%230189d2'/%3E%3Ccircle cx='8.2' cy='18.58' r='3.1' fill='%23ecb72b'/%3E%3Ccircle cx='4.4' cy='12' r='3.1' fill='%23f3701f'/%3E%3C/svg%3E");
 
+  /* The mark's six dots in one color round a smaller center dot: Manage
+     Spaces in the space switcher. The center dot keeps the one-color ring
+     from reading as a loading spinner. */
+  --icon-manage-spaces: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black'%3E%3Ccircle cx='8.2' cy='5.42' r='3.1'/%3E%3Ccircle cx='15.8' cy='5.42' r='3.1'/%3E%3Ccircle cx='19.6' cy='12' r='3.1'/%3E%3Ccircle cx='15.8' cy='18.58' r='3.1'/%3E%3Ccircle cx='8.2' cy='18.58' r='3.1'/%3E%3Ccircle cx='4.4' cy='12' r='3.1'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3C/svg%3E");
+
   /* Not a mask but a background image, so it carries --text-primary's value
      in its stroke and is redrawn for the dark theme below; flow/toolbar.css
      says why its one user can't take a mask. */

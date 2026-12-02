@@ -355,6 +355,15 @@
   background-color: var(--row-ink, var(--text-muted));
 }
 
+/* Manage Spaces… below them: its own glyph, in the icon slot's default gray,
+   the same as theirs. Sized in em as their entry icons are, or the slot's
+   16px would set its label 2px right of the space names. */
+.context-menu .space-switch-manage .context-menu-icon {
+  width: 1em;
+  height: 1em;
+  mask-image: var(--icon-manage-spaces);
+}
+
 #tree-toolbar-actions {
   display: flex;
   flex-shrink: 0;

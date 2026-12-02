@@ -49,7 +49,11 @@ export function createSpaceSwitcher(deps: SpaceSwitcherDeps): SpaceSwitcher {
     const more: MenuItem[] = hidden
       ? [{ command: "space.manage", label: "More…", ...spaceRowIcon(false), detail: String(hidden), group: "spaces" }]
       : [];
-    return [...recentSpaceRows(arg as RecentSpaces), ...more, { command: "space.manage", group: "manage" }];
+    return [
+      ...recentSpaceRows(arg as RecentSpaces),
+      ...more,
+      { command: "space.manage", icon: true, className: "space-switch-manage", group: "manage" },
+    ];
   });
 
   // Fetched fresh on every open, so it can't show a stale list after a
