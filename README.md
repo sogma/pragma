@@ -1,6 +1,6 @@
 <img src="web/public/images/logo.svg" alt="Pragma" width="240">
 
-Pragma is an open protocol and an open-source, local-first editor for AI-assisted work in a space you own. A space is a folder that keeps your writing, data, workflows, and sandboxed applications together as plain Markdown and HTML files.
+Pragma is an open protocol and an open-source, local-first editor for AI-assisted work in a space you own. A space is a folder that keeps your writing, data, workflows, and sandboxed applications together as plain Markdown and HTML files, so there's no lock-in.
 
 We call Pragma a *creative operating environment* because you can shape the tools alongside the work. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
 
@@ -11,20 +11,25 @@ We call Pragma a *creative operating environment* because you can shape the tool
 | Text | `.md`, `.fountain` | Markdown notes and Fountain screenplays |
 | Table | `.table.html` | Rows with typed columns, edited as a grid |
 | Class | `.class.html` | Notes, screenplays, and media from chosen folders, selected by a filter and shown as rows |
-| Flow | `.flow.html` | A node-based workflow that can load documents or rows, transform text, and call models to generate text, images, or video |
+| Flow | `.flow.html` | A visual workflow that can load documents or rows, transform text, and call models to generate text, images, or video |
 | Applet | `.applet.html` | A small sandboxed app with its own interface |
 
 Classes connect documents to tools. A Class selects documents by folder, tag, or another value; its linked Flows become buttons in each document's Tools tab. Flows also run from their canvas, the command line, or an agent. The [protocol](docs/protocol.md) specifies every format.
 
 ## What you can do
 
+- **Build visual workflows.** Connect nodes on a canvas to load your documents and rows, call models, and save the results in your space. Run a Flow from its canvas or the command line.
+- **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Approvals are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require their own approval; permissions stay with the host that granted them.
+- **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can read and search the space and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
+- **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
 - **Work across your space.** Write in two side-by-side editor groups, follow wikilinks, browse folders as galleries, and view images, video, and PDFs. Jump with Quick Open (`Mod+P`) or the command palette (`Mod+Shift+P`).
 - **Work with a copilot.** Chat about what is on screen. By default, edits and new documents wait for your approval. Editing mode applies them immediately with Undo; Viewing mode changes nothing.
-- **Choose your model.** Use Anthropic, OpenAI, Google Gemini, your ChatGPT plan through Continue with ChatGPT, or an OpenAI-compatible server, such as LM Studio or Ollama for local models.
-- **Control what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Approvals are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require their own approval; permissions stay with the host that granted them.
-- **Connect an agent.** Let Claude Code, Cursor, or another MCP client read and search the space and run approved Flows. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Keep work in git.** Commit, pull, and push a space that is already a git repository.
 - **Publish your writing.** Turn a folder of Markdown notes into a website through a service implementing the Sogma CMS API. See [publishing](docs/publishing.md).
+
+## For teams
+
+Pragma lets a team standardize how its work gets done. Flows, Classes, and Tables are files, so the team reviews and versions its workflows in git, and every document a Class selects gets the same tools. Approvals stay on each computer: when a teammate's change alters what a Flow does, the Flow asks again before it runs on yours. Work stays in your folders, and models run through your own accounts or on your own machines.
 
 ## Get started
 
@@ -52,7 +57,7 @@ npm install -g @sogma/pragma
 pragma start
 ```
 
-`npm install -g @sogma/pragma@latest` updates it. For access from other devices through an HTTPS proxy and behind a passphrase, see [deployment](docs/deployment.md).
+`npm install -g @sogma/pragma@latest` updates it. To self-host it for other devices, behind an HTTPS proxy and a passphrase, see [deployment](docs/deployment.md).
 
 ### First steps
 
