@@ -66,7 +66,7 @@ describe("the status bar's path", () => {
     expect(path.textContent).toBe("projects/forbidden/scene.fountain");
     expect(folders(path).map((button) => button.textContent)).toEqual(["projects", "forbidden"]);
     folders(path)[1].click();
-    expect(deps.openFolder).toHaveBeenCalledWith("projects/forbidden");
+    expect(deps.openFolder).toHaveBeenCalledWith("projects/forbidden", undefined);
   });
 
   // A drag across part of a folder's name ends in a click on that folder.
@@ -121,9 +121,9 @@ describe("the status bar's path", () => {
     statusbar.setPath("lib:footage/day 1/take.mp4");
     const [root, day] = folders(path);
     root.click();
-    expect(deps.openFolder).toHaveBeenCalledWith("lib:footage");
+    expect(deps.openFolder).toHaveBeenCalledWith("lib:footage", undefined);
     day.click();
-    expect(deps.openFolder).toHaveBeenLastCalledWith("lib:footage/day 1");
+    expect(deps.openFolder).toHaveBeenLastCalledWith("lib:footage/day 1", undefined);
     await vi.waitFor(() => expect(path.textContent).toBe("Footage/day 1/take.mp4"));
   });
 

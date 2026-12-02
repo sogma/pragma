@@ -46,6 +46,7 @@ function setup(initial: SpaceBookmarksResponse) {
   let moveHighlight: ((path: string | undefined) => void) | undefined;
   const open = vi.fn();
   const revealFolder = vi.fn();
+  const openFolder = vi.fn();
   const view = createBookmarksView({
     bookmarks,
     commands,
@@ -57,7 +58,7 @@ function setup(initial: SpaceBookmarksResponse) {
         return () => undefined;
       },
     },
-    open,
+    tabs: () => ({ openEntry: open, openFolder }),
     revealFolder,
     showExtensions: () => false,
   });
@@ -74,6 +75,7 @@ function setup(initial: SpaceBookmarksResponse) {
     contextMenu,
     open,
     revealFolder,
+    openFolder,
     rows,
     message,
     highlight: (path?: string) => moveHighlight?.(path),
@@ -153,7 +155,7 @@ describe("the Bookmarks view", () => {
     });
     settle();
     rows()[0].click();
-    expect(open).toHaveBeenCalledWith("notes/a.md", { anchor: rows()[0] });
+    expect(open).toHaveBeenCalledWith("notes/a.md", { from: { anchor: rows()[0] }, place: undefined });
     rows()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(revealFolder).toHaveBeenCalledWith("projects");
     rows()[2].click();

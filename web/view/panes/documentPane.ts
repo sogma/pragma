@@ -113,6 +113,7 @@ import { type Disposable, DisposableStore, listen, toDisposable } from "../../li
 import { createTitleBar, el } from "../../lib/dom.ts";
 import { editorFlash, flash, flashRange } from "../../lib/flash.ts";
 import { indentGuides, wrappedLineIndent } from "../../lib/indentGuides.ts";
+import { listenForOpens } from "../../lib/openPlace.ts";
 import { selectedTextMark } from "../../lib/selection.ts";
 import { checkSpelling, unchecked } from "../../lib/spellcheck.ts";
 import { syntaxHighlighters } from "../../lib/syntax.ts";
@@ -144,7 +145,7 @@ import {
   type Setting,
   spellcheck,
 } from "../../services/settings.ts";
-import type { OpenSource } from "../../services/tabs.ts";
+import type { PlacedOpenOptions } from "../../services/tabs.ts";
 import type { createLinksList } from "../linksList.ts";
 import type { createPropertyEditor } from "../propertyEditor.ts";
 
@@ -189,9 +190,9 @@ export interface DocumentPaneDeps {
   describe: (path: string) => Promise<string | undefined>;
   // Linked files in the order the file tree draws them, for Links.
   treeOrder: (paths: readonly string[]) => string[];
-  // A space-relative link clicked in reading view, or a row in Links; done
-  // once the group shows it.
-  openPath: (path: string, from?: OpenSource) => Promise<void> | void;
+  // A space-relative link clicked in reading view, or a row in Links, where
+  // the click asks; done once the group shows it.
+  openPath: (path: string, options?: PlacedOpenOptions) => Promise<void> | void;
   // A link preview's open button: the file in a new tab after this one.
   openBeside: (path: string) => void;
   // Draws LINKED_FILE_MENU and LINKED_FROM_MENU; the pane never builds a
@@ -576,7 +577,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   propertiesSection.append(properties);
   const links = store.add(
     deps.createLinksList({
-      open: deps.openPath,
+      open: (path, from, place) => deps.openPath(path, { from, place }),
       showMenu: (file, at) => showLinkedFileMenu(file, at),
       showLinkingMenu: (file, at) => showLinkingNoteMenu(file, at),
       openMention: (file, mention) => void openMention(file, mention),
@@ -609,7 +610,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   const formatContext: FormatContext = {
     path: () => current?.tab.path,
-    openPath: (path, anchor) => deps.openPath(path, { anchor }),
+    openPath: (path, anchor, place) => deps.openPath(path, { from: { anchor }, place }),
     searchTag: (name) => deps.runCommand("search.forTag", { tag: name }),
   };
 
@@ -1562,14 +1563,19 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // click on it, or on a tag, into in-app navigation.
   store.add(
     listen(readingContent, "click", (event) => {
-      const target = event.target as HTMLElement;
-      const tag = target.closest<HTMLElement>(".inline-tag");
+      const tag = (event.target as HTMLElement).closest<HTMLElement>(".inline-tag");
       if (tag?.dataset.tag) deps.runCommand("search.forTag", { tag: tag.dataset.tag });
-      const link = target.closest<HTMLElement>("a[data-space-path]");
-      if (!link) return;
-      event.preventDefault();
-      deps.openPath(link.dataset.spacePath ?? "", { anchor: link });
     }),
+  );
+  store.add(
+    listenForOpens(
+      readingContent,
+      (target) => target.closest<HTMLElement>("a[data-space-path]") ?? undefined,
+      (link, place, event) => {
+        event.preventDefault();
+        deps.openPath(link.dataset.spacePath ?? "", { from: { anchor: link }, place });
+      },
+    ),
   );
   // A right-click on a link, edited or read and in every format, puts the
   // link's menu above the text menu's items. Left uncancelled for the text
@@ -1599,7 +1605,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       loadFile: deps.loadFile,
       readingResolvers,
       formats: deps.formats,
-      openPath: (path) => deps.openPath(path),
+      openPath: (path, place) => deps.openPath(path, { place }),
       openBeside: deps.openBeside,
       area: element,
       runs: "right",

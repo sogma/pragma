@@ -323,7 +323,7 @@ describe("a folder's open commands", () => {
     await commands.run("gallery.openFolder", context, target);
     expect(tabs.openFolder).toHaveBeenLastCalledWith("lib:footage/day 1");
     await commands.run("gallery.openFolderInNewTab", context, target);
-    expect(tabs.openFolder).toHaveBeenLastCalledWith("lib:footage/day 1", true);
+    expect(tabs.openFolder).toHaveBeenLastCalledWith("lib:footage/day 1", "tab");
     await commands.run("gallery.openFolderToSide", context, { node: null });
     expect(tabs.openFolderToSide).toHaveBeenCalledWith("");
   });
@@ -906,16 +906,33 @@ describe("the gallery pane", () => {
     expect(deps.openFolder).not.toHaveBeenCalled();
   });
 
+  it("opens a tile in a new tab or to the side on Ctrl+click, Ctrl+Alt+click, the middle button or Ctrl+Enter", async () => {
+    const { pane, deps } = setup([folder("day 2"), file("notes.md")]);
+    await open(pane);
+    const mouse = (name: string, type: string, init: MouseEventInit) =>
+      tileNamed(pane, name).dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
+    mouse("notes", "click", { ctrlKey: true });
+    expect(deps.openEntry).toHaveBeenLastCalledWith("lib:footage/notes.md", expect.anything(), "tab");
+    mouse("day 2", "click", { ctrlKey: true, altKey: true });
+    expect(deps.openFolder).toHaveBeenLastCalledWith("lib:footage/day 2", "side");
+    mouse("notes", "auxclick", { button: 1 });
+    expect(deps.openEntry).toHaveBeenCalledTimes(2);
+    // The tile a placed click opened is the one selected, which Enter opens.
+    pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    expect(deps.openFolder).toHaveBeenLastCalledWith("lib:footage/day 2", "tab");
+  });
+
   it("opens a folder or a file on a double-click", async () => {
     const { pane, deps } = setup([folder("day 2"), file("notes.md")]);
     await open(pane);
     tileNamed(pane, "day 2").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(deps.openFolder).toHaveBeenCalledWith("lib:footage/day 2");
+    expect(deps.openFolder).toHaveBeenCalledWith("lib:footage/day 2", undefined);
     tileNamed(pane, "notes").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/notes.md", {
-      anchor: expect.any(HTMLElement),
-      marked: true,
-    });
+    expect(deps.openEntry).toHaveBeenCalledWith(
+      "lib:footage/notes.md",
+      { anchor: expect.any(HTMLElement), marked: true },
+      undefined,
+    );
   });
 
   // A click opens the preview, so the preview is where a picture is opened
@@ -928,10 +945,11 @@ describe("the gallery pane", () => {
 
     tileNamed(pane, "frame").click();
     pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    expect(deps.openEntry).toHaveBeenLastCalledWith("lib:footage/frame.png", {
-      anchor: expect.any(HTMLElement),
-      marked: true,
-    });
+    expect(deps.openEntry).toHaveBeenLastCalledWith(
+      "lib:footage/frame.png",
+      { anchor: expect.any(HTMLElement), marked: true },
+      undefined,
+    );
 
     preview.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
     expect(preview.hidden).toBe(false);
@@ -1104,7 +1122,7 @@ describe("the gallery pane", () => {
       press(img, "click", 2);
       press(img, "dblclick", 2);
       expect(frame.classList.contains("is-zoomed")).toBe(false);
-      expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/frame.png", expect.anything());
+      expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/frame.png", expect.anything(), undefined);
     });
 
     it("steps to the next picture fitted", async () => {
@@ -1161,7 +1179,11 @@ describe("the gallery pane", () => {
     expect(tileNamed(pane, "d").classList.contains("is-selected")).toBe(true);
 
     key("Enter");
-    expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/d.png", { anchor: expect.any(HTMLElement), marked: true });
+    expect(deps.openEntry).toHaveBeenCalledWith(
+      "lib:footage/d.png",
+      { anchor: expect.any(HTMLElement), marked: true },
+      undefined,
+    );
   });
 
   it("points the copilot at the selected tile, saying while the preview shows it", async () => {
@@ -1547,7 +1569,7 @@ describe("the gallery pane", () => {
     expect(preview.hidden).toBe(false);
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
     expect(deps.openEntry).toHaveBeenCalledTimes(1);
-    expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/frame.png", expect.anything());
+    expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/frame.png", expect.anything(), undefined);
   });
 
   it("offers the previewed file's menu from its ⋮, keeping the preview", async () => {
@@ -1700,7 +1722,7 @@ describe("a previewed note", () => {
     const followed = click(pageOf(pane).querySelector("a[data-space-path]") as HTMLAnchorElement);
     expect(followed.defaultPrevented).toBe(true);
     expect(deps.readingResolvers).toHaveBeenCalledWith("notes/scene.md");
-    expect(deps.openPath).toHaveBeenCalledWith("notes/keeper.md");
+    expect(deps.openPath).toHaveBeenCalledWith("notes/keeper.md", undefined);
   });
 
   // A double-click on a tile opens it: its first click opened the preview,
@@ -1789,7 +1811,11 @@ describe("a previewed note", () => {
     pane.refresh();
     await settle();
     press(pane.element, "Enter");
-    expect(deps.openEntry).toHaveBeenLastCalledWith("notes/b.md", { anchor: expect.any(HTMLElement), marked: true });
+    expect(deps.openEntry).toHaveBeenLastCalledWith(
+      "notes/b.md",
+      { anchor: expect.any(HTMLElement), marked: true },
+      undefined,
+    );
 
     const elsewhere = document.createElement("input");
     document.body.append(elsewhere);
@@ -1852,7 +1878,7 @@ describe("a previewed Table", () => {
     expect(previewOf(pane).hidden).toBe(false);
 
     (pageOf(pane).querySelector(".path-field-entry") as HTMLButtonElement).click();
-    expect(deps.openPath).toHaveBeenCalledWith("lib:footage/z.png");
+    expect(deps.openPath).toHaveBeenCalledWith("lib:footage/z.png", undefined);
 
     press(pane.element, "ArrowRight");
     expect(previewOf(pane).querySelector("img")?.getAttribute("src")).toBe("/raw?path=lib:footage/z.png");

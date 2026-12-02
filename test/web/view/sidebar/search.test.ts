@@ -164,7 +164,7 @@ describe("search view", () => {
     await type("fox");
     q(".search-match")[2].click();
     await flush();
-    expect(openPath).toHaveBeenCalledWith("cast.table.html");
+    expect(openPath).toHaveBeenCalledWith("cast.table.html", { place: undefined });
     expect(revealLine).not.toHaveBeenCalled();
   });
 

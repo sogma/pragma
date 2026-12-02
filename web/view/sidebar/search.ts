@@ -14,6 +14,7 @@ import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNod
 import { displayName } from "../../core/paths.ts";
 import { entryIconAt } from "../../core/spaceTree.ts";
 import { countText, el, setEntryIcon } from "../../lib/dom.ts";
+import { listenForOpens, type OpenPlace } from "../../lib/openPlace.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import type { EditorPane } from "../../services/editorPanes.ts";
 import type { KeybindingRegistry } from "../../services/keybindings.ts";
@@ -99,10 +100,10 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
   // Files whose matches are folded, kept across re-runs of one query.
   const folded = new Set<string>();
 
-  async function openMatch(path: string, hit: SpaceSearchHit): Promise<void> {
+  async function openMatch(path: string, hit: SpaceSearchHit, place?: OpenPlace): Promise<void> {
     const tabs = deps.tabs();
-    if (!("line" in hit)) return tabs.openSpacePath(path);
-    await tabs.openSpacePath(path, { view: "code" });
+    if (!("line" in hit)) return tabs.openSpacePath(path, { place });
+    await tabs.openSpacePath(path, { view: "code", place });
     if (tabs.activePath() === path) deps.activePane()?.revealLine?.(hit.line, marked);
   }
 
@@ -137,7 +138,11 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
       const text = el("span", "search-match-text");
       text.append(highlightedSnippet(match.text, marked));
       row.append(text);
-      row.addEventListener("click", () => void openMatch(file.path, match));
+      listenForOpens(
+        row,
+        () => row,
+        (_, place) => void openMatch(file.path, match, place),
+      );
       list.append(row);
     }
     group.append(header, list);

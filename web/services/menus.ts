@@ -7,6 +7,7 @@
 // expressed once, next to the action, never in DOM toggling.
 import type { EntryIcon } from "../core/paths.ts";
 import { type Disposable, toDisposable } from "../lib/disposable.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 
 export interface MenuItem {
@@ -15,6 +16,9 @@ export interface MenuItem {
   command?: string;
   // A local action, in place of a command.
   run?(context: CommandContext, arg: unknown): void | Promise<void>;
+  // A row that opens a file: a click or Enter asking for a new tab or the
+  // side (lib/openPlace.ts) runs this with where, in place of `run`.
+  openAt?(place: OpenPlace): void;
   // Defaults to the command's label.
   label?: string | ((context: CommandContext, arg: unknown) => string);
   // Passed to the command in place of the menu's own argument.
@@ -83,6 +87,7 @@ export interface ResolvedMenuItem {
   label: string;
   command?: string;
   run?(context: CommandContext, arg: unknown): void | Promise<void>;
+  openAt?(place: OpenPlace): void;
   arg: unknown;
   group?: string;
   danger: boolean;
@@ -265,6 +270,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         label,
         command: item.command,
         run: item.run,
+        openAt: item.openAt,
         arg,
         group: item.group,
         danger: item.danger ?? false,

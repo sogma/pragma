@@ -78,7 +78,7 @@ describe("the Links tab's list", () => {
     list.render({ found: [{ path: "world/Lina.md", mentions: [] }], missing: [] });
     const row = list.element.querySelector<HTMLElement>("button.inspector-link");
     row?.click();
-    expect(deps.open).toHaveBeenCalledWith("world/Lina.md", { anchor: expect.any(HTMLElement) });
+    expect(deps.open).toHaveBeenCalledWith("world/Lina.md", { anchor: expect.any(HTMLElement) }, undefined);
     row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 3, clientY: 4 }));
     expect(deps.showMenu).toHaveBeenCalledWith("world/Lina.md", { x: 3, y: 4 });
   });
@@ -100,7 +100,7 @@ describe("the Links tab's list", () => {
     expect(list.element.hasAttribute("data-empty")).toBe(false);
     expect(groups(list.element)).toEqual([["From the Lyrics Class", "voice", "rhymes"]]);
     (list.element.querySelector(".inspector-link") as HTMLElement).click();
-    expect(deps.open).toHaveBeenCalledWith("songs/voice.md", expect.anything());
+    expect(deps.open).toHaveBeenCalledWith("songs/voice.md", expect.anything(), undefined);
   });
 
   it("says so when there is nothing to list, and marks itself empty until there is", () => {
@@ -243,7 +243,7 @@ describe("Backlinks", () => {
     list.render({ found: [], missing: [] }, [], backlinks);
     const row = list.element.querySelector<HTMLElement>(".inspector-link");
     row?.click();
-    expect(deps.open).toHaveBeenCalledWith("drafts/a.md", expect.objectContaining({ anchor: row }));
+    expect(deps.open).toHaveBeenCalledWith("drafts/a.md", expect.objectContaining({ anchor: row }), undefined);
     row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 4, clientY: 8 }));
     expect(deps.showLinkingMenu).toHaveBeenCalledWith("drafts/a.md", { x: 4, y: 8 });
     expect(deps.showMenu).not.toHaveBeenCalled();

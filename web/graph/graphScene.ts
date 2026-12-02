@@ -8,6 +8,7 @@
 // scope's files round its AGENTS.md.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import type { ShownGraph, ShownNode } from "./graphData.ts";
 import { FORCES } from "./graphSettings.ts";
 import type { FromWorker, ToWorker } from "./graphSim.worker.ts";
@@ -44,7 +45,8 @@ export interface SceneDeps {
   // node in both stays put and the view eases over rather than jumping.
   start?: ReadonlyMap<string, Place>;
   view?: { position: Place; target: Place };
-  open(node: ShownNode): void;
+  // In place, unless the click asks for a new tab or the side.
+  open(node: ShownNode, place?: OpenPlace): void;
   // A right-click's menu, at the click's client point.
   menu(node: ShownNode, at: { x: number; y: number }): void;
 }
@@ -556,8 +558,9 @@ export function createGraphScene(host: HTMLElement, graph: ShownGraph, deps: Sce
     canvas.style.cursor = hit === -1 ? "" : "pointer";
     wake();
   };
-  // A click opens what the node stands for, as a tree click does; a tag or a
-  // missing file opens nothing and has no menu.
+  // A click opens what the node stands for, as a tree click does, a middle
+  // click in a new tab; a tag or a missing file opens nothing and has no
+  // menu.
   //
   // The menu opens on the right button's release, never on `contextmenu`: a
   // right-drag pans, and macOS and Linux send that event on the press,
@@ -567,8 +570,12 @@ export function createGraphScene(host: HTMLElement, graph: ShownGraph, deps: Sce
     if (dragged !== -1) {
       if (simIndex[dragged] !== -1) send({ type: "release", index: simIndex[dragged] });
       const node = nodes[dragged];
-      if (!moved && opens(node)) deps.open(node);
+      if (!moved && opens(node)) deps.open(node, openPlaceOf(event));
       dragged = -1;
+    } else if (pressed && !moved && event.button === 1) {
+      const p = point(event);
+      const hit = pick(p.x, p.y);
+      if (hit !== -1 && opens(nodes[hit])) deps.open(nodes[hit], "tab");
     } else if (pressed && !moved && event.button === 2) {
       const p = point(event);
       const hit = pick(p.x, p.y);

@@ -702,7 +702,7 @@ describe("openFolder", () => {
   it("opens beside the current tab when asked, leaving it as it was", async () => {
     const { tabs, workspace, deps } = await setup();
     await tabs.openEntry("a.md");
-    await tabs.openFolder("notes", true);
+    await tabs.openFolder("notes", "tab");
     expect(workspace.focusedGroup().tabs).toMatchObject([
       { kind: "document", path: "a.md" },
       { kind: "gallery", path: "notes" },
@@ -716,7 +716,7 @@ describe("openFolder", () => {
     await tabs.openFolder("notes");
     await tabs.openNew(GROUP);
     log.length = 0;
-    await tabs.openFolder("notes", true);
+    await tabs.openFolder("notes", "tab");
     expect(workspace.focusedGroup().tabs).toEqual([{ kind: "gallery", path: "notes" }, { kind: "empty" }]);
     expect(workspace.focusedGroup().activeTabIndex).toBe(0);
     expect(log).toEqual(["flush", "activate gallery", "strip", "mount gallery notes"]);
@@ -772,13 +772,13 @@ describe("openSpacePath", () => {
   it("opens beside the current tab when asked, a folder's gallery too", async () => {
     const { tabs, workspace } = await setup();
     await tabs.openFolder("stills");
-    await tabs.openSpacePath("notes.md", { beside: true });
+    await tabs.openSpacePath("notes.md", { place: "tab" });
     expect(workspace.focusedGroup().tabs).toEqual([
       { kind: "gallery", path: "stills" },
       { kind: "document", documentType: "note", path: "notes.md" },
     ]);
     await tabs.switchTo(GROUP, 0);
-    await tabs.openSpacePath("projects/a/", { beside: true });
+    await tabs.openSpacePath("projects/a/", { place: "tab" });
     expect(workspace.focusedGroup().tabs.map((tab) => ("path" in tab ? tab.path : tab.kind))).toEqual([
       "stills",
       "projects/a",
@@ -1255,6 +1255,27 @@ describe("two groups", () => {
     expect(right.tabs.map((tab) => ("path" in tab ? tab.path : ""))).toEqual(["b.md", "c.md"]);
     expect(right.activeTabIndex).toBe(1);
     expect(workspace.focusedGroup()).toBe(right);
+  });
+
+  // A click or key asking for the side lands every open there: a tree
+  // row's, a link's and a folder's.
+  it("opens where `place` asks, the side included", async () => {
+    const { tabs, workspace } = await withGroups();
+    await tabs.openEntry("a.md");
+    await tabs.openEntry("b.md", { place: "side" });
+    const [left, right] = workspace.groups();
+    expect(right.tabs).toEqual([{ kind: "document", path: "b.md", documentType: "note" }]);
+    expect(workspace.focusedGroup()).toBe(right);
+
+    await tabs.openEntry("c.md", { place: "tab" });
+    expect(right.tabs.map((tab) => ("path" in tab ? tab.path : ""))).toEqual(["b.md", "c.md"]);
+    await tabs.openSpacePath("notes.md", { place: "side" });
+    expect(left.tabs.map((tab) => ("path" in tab ? tab.path : ""))).toEqual(["a.md", "notes.md"]);
+    await tabs.openSpacePath("projects/a/", { place: "side" });
+    expect(right.tabs.at(-1)).toEqual({ kind: "gallery", path: "projects/a" });
+    await tabs.openFolder("stills", "side");
+    expect(left.tabs.at(-1)).toEqual({ kind: "gallery", path: "stills" });
+    expect(workspace.focusedGroup()).toBe(left);
   });
 
   it("opens to the side from the right group into the left one", async () => {

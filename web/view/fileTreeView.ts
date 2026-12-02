@@ -26,6 +26,7 @@ import { cursorRing } from "../lib/cursorRing.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { countText, renderTreeIcon, renderTreeLoading } from "../lib/dom.ts";
 import { attachEditInputHandlers, createPlaceholder, type PendingCreate } from "../lib/inlineEdit.ts";
+import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { describeSort } from "../services/folderSorts.ts";
 import { currentPlatform } from "../services/keybindings.ts";
 import type { ActiveRowMarker } from "./treeRows.ts";
@@ -62,9 +63,12 @@ function isDeleteKey(event: KeyboardEvent, mac: boolean): boolean {
 }
 
 export interface TreeRenderContext {
-  onOpen: (filePath: string, labelEl: HTMLElement) => void;
-  // A folder's row draws its Open button only in a tree given this.
-  onOpenDirectory?: (rootedPath: string) => void;
+  // A row opens where its click or Enter asks (lib/openPlace.ts), in place
+  // when `place` is absent.
+  onOpen: (filePath: string, labelEl: HTMLElement, place?: OpenPlace) => void;
+  // A folder's row draws its Open button, and opens in a new tab or to the
+  // side, only in a tree given this.
+  onOpenDirectory?: (rootedPath: string, place?: OpenPlace) => void;
   // `selection` comes only with a right-click on one of several selected
   // rows: every entry selected, the clicked one among them.
   onContextMenu: (event: MouseEvent, node: SpaceTreeNode, selection?: SpaceTreeNode[]) => void;
@@ -72,7 +76,8 @@ export interface TreeRenderContext {
   onDragStart: (nodes: SpaceTreeNode[]) => void;
   onDrop: (event: DragEvent, node: SpaceTreeNode, zone: DropZone) => void;
   // Shift+click and Ctrl+click (Cmd+click on macOS) select several rows only
-  // in a tree given this; elsewhere they are plain clicks.
+  // in a tree given this; elsewhere Shift+click is a plain click, and
+  // Ctrl+click opens a new tab.
   selectsMany?: boolean;
   // Delete, or Cmd+Backspace on macOS, in the focused list: the selection's
   // entries, else the cursor's row's.
@@ -1037,21 +1042,35 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     return together;
   }
 
-  function activate(context: TreeRenderContext, row: Row, label: HTMLElement): void {
+  function activate(context: TreeRenderContext, row: Row, label: HTMLElement, place?: OpenPlace): void {
     if (row.node.type === "file") {
-      context.onOpen(row.rootedPath, label);
+      context.onOpen(row.rootedPath, label, place);
       return;
     }
     // A folder only folds. Opening it is its Open button's, so expanding a
-    // folder to reach a file never replaces the tab being read.
+    // folder to reach a file never replaces the tab being read; an open in a
+    // new tab or to the side replaces nothing.
+    if (place) {
+      context.onOpenDirectory?.(row.rootedPath, place);
+      return;
+    }
     toggle(context, row);
     context.onToggleCollapse(row.rootedPath, !row.open);
   }
 
   // A press on the Open button takes no focus off the list, and starts no
-  // drag of its row.
+  // drag of its row. A middle press on a row starts no autoscroll.
   element.addEventListener("mousedown", (event) => {
     if (event.target instanceof Element && event.target.closest(".node-open")) event.preventDefault();
+    else if (event.button === 1 && rowAt(event)) event.preventDefault();
+  });
+
+  // The middle button opens a row in a new tab, and leaves the selection.
+  element.addEventListener("auxclick", (event) => {
+    const hit = event.button === 1 ? rowAt(event) : undefined;
+    if (!hit || !ctx) return;
+    event.preventDefault();
+    activate(ctx, hit.row, hit.label, "tab");
   });
 
   const ring = cursorRing(element);
@@ -1066,12 +1085,14 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     }
     // The Open button only opens: the folder stays folded or open, the
     // cursor stays put, and a pinned row stays pinned.
+    const place = openPlaceOf(event, mac);
     if (event.target instanceof Element && event.target.closest(".node-open")) {
-      context.onOpenDirectory?.(hit.row.rootedPath);
+      context.onOpenDirectory?.(hit.row.rootedPath, place);
       return;
     }
-    // Shift and Ctrl only select: nothing opens or folds.
-    if (context.selectsMany && (event.shiftKey || (mac ? event.metaKey : event.ctrlKey))) {
+    // Shift and Ctrl only select: nothing opens or folds. Ctrl+Alt opens to
+    // the side.
+    if (context.selectsMany && (event.shiftKey || ((mac ? event.metaKey : event.ctrlKey) && !event.altKey))) {
       finishTransition();
       const at = slotOf(hit.row.rootedPath);
       if (at === -1) return;
@@ -1088,12 +1109,13 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     // A plain click lets go of any selection, and starts the next at its row.
     selection = new Set([hit.row.rootedPath]);
     placeCursor(slotOf(hit.row.rootedPath));
-    if (!revealsOnly) activate(context, hit.row, hit.label);
+    if (place || !revealsOnly) activate(context, hit.row, hit.label, place);
   });
 
   // A modified key is left to the app's shortcuts, but for Shift with an
-  // arrow, which selects, and the delete chord. An arrow's default is
-  // prevented because the scroller would otherwise scroll by itself as well.
+  // arrow, which selects, the delete chord, and Mod+Enter or Mod+Alt+Enter,
+  // which open in a new tab or to the side. An arrow's default is prevented
+  // because the scroller would otherwise scroll by itself as well.
   element.addEventListener("keydown", (event) => {
     const context = ctx;
     if (!context || event.target !== element) return;
@@ -1115,7 +1137,8 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       return;
     }
     const extending = event.shiftKey && context.selectsMany === true;
-    if (event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && !extending)) return;
+    const place = event.key === "Enter" ? openPlaceOf(event, mac) : undefined;
+    if (!place && (event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && !extending))) return;
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step === 0 && (event.key !== "Enter" || extending)) return;
     event.preventDefault();
@@ -1136,7 +1159,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       // A file opened selects its row, as a click does. A folder only folds,
       // and the ring is all that marks the cursor on it.
       if (slot.row.node.type === "file") ring.hide();
-      activate(context, slot.row, slot.row.label);
+      activate(context, slot.row, slot.row.label, place);
       return;
     }
     let next = at + step;

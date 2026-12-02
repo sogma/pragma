@@ -25,6 +25,7 @@ import type { ProposalOutcome } from "../editProposal.ts";
 import { addCodeBlockCopyButtons, countText, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
+import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { settingLinks } from "../lib/settingLink.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
@@ -129,7 +130,7 @@ export interface ChatDeps {
   revealCreatedEntry(created: CreateEntryResponse): Promise<void>;
   /** Where a file the copilot changed opens, in the tab's place, and a link
    * in a reply, in a new tab, so the chat and what it is about both stay. */
-  tabs: Pick<Tabs, "openSpacePath" | "openEntryBeside" | "openFolder">;
+  tabs: Pick<Tabs, "openSpacePath" | "openEntry" | "openFolder">;
   /** What a link's preview reads its file with, draws it by and opens its
    * menus and dialogs in. */
   loadFile(path: string): Promise<FileResponse>;
@@ -314,17 +315,19 @@ export function wireChat(deps: ChatDeps): Chat {
   messages.addEventListener("wheel", stopGlide, { passive: true });
   messages.addEventListener("pointerdown", stopGlide);
 
-  // A link in a reply opens in a new tab, and shows its file while the
-  // pointer rests on it, the rest of the chat muted. A path ending in `/`
-  // names a folder, as a link writes one.
-  const openBeside = (path: string) =>
-    void (path.endsWith("/") ? deps.tabs.openFolder(path.slice(0, -1), true) : deps.tabs.openEntryBeside(path));
-  messages.addEventListener("click", (event) => {
-    const link = event.target instanceof Element ? event.target.closest<HTMLElement>("a[data-space-path]") : null;
-    if (!link) return;
-    event.preventDefault();
-    openBeside(link.dataset.spacePath ?? "");
-  });
+  // A link in a reply opens in a new tab, or to the side when its click
+  // asks, and shows its file while the pointer rests on it, the rest of the
+  // chat muted. A path ending in `/` names a folder, as a link writes one.
+  const openBeside = (path: string, place: OpenPlace = "tab") =>
+    void (path.endsWith("/") ? deps.tabs.openFolder(path.slice(0, -1), place) : deps.tabs.openEntry(path, { place }));
+  listenForOpens(
+    messages,
+    (target) => target.closest<HTMLElement>("a[data-space-path]") ?? undefined,
+    (link, place, event) => {
+      event.preventDefault();
+      openBeside(link.dataset.spacePath ?? "", place);
+    },
+  );
   // A right-click on a link puts the link's menu above the text menu's
   // items, so it is left uncancelled for the text menu to open.
   messages.addEventListener("contextmenu", (event) => {

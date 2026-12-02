@@ -40,6 +40,7 @@ import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import type { TagDefinition } from "../../../src/protocol/tags.ts";
 import { splitWikilinkLabel } from "../../../src/protocol/wikilink.ts";
 import { hiddenSyntax, hidingSwitched, syntaxHidden } from "../../hiddenSyntax.ts";
+import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import { tagPillColors } from "../../lib/tagPill.ts";
 import { CALLOUT_TITLES, type CalloutType, quoteCallout } from "../../markdownCallouts.ts";
 import { autolinkHref, isSafeHref, type LinkLead } from "../../markdownRender.ts";
@@ -59,7 +60,7 @@ export interface FormattingLinks {
         hint?(lead: LinkLead, text: string): string | undefined;
       }
     | undefined;
-  open(path: string, anchor: HTMLElement): void;
+  open(path: string, anchor: HTMLElement, place?: OpenPlace): void;
   tags?(): readonly TagDefinition[];
   openTag?(name: string): void;
   // Calls `redraw` whenever the declared tags change; returns how to stop.
@@ -642,8 +643,9 @@ class Formatter {
   private readonly hanging: Hanging;
   // A press on a link to a space file or on a tag, kept until its click:
   // what it opens, and the selection from before the press, put back so the
-  // click leaves the cursor where it was.
-  private press: { open(): void; selection: EditorSelection } | undefined;
+  // click leaves the cursor where it was. A press asking for a new tab or
+  // the side moved no cursor, and opens whatever is selected.
+  private press: { open(): void; selection: EditorSelection; placed: boolean } | undefined;
   private readonly unwatch: (() => void) | undefined;
   // Set while a button is held: redrawing waits, so nothing moves under a
   // press or a drag, and catches up when it lets go.
@@ -688,9 +690,9 @@ class Formatter {
   mousedown(event: MouseEvent, view: EditorView): boolean {
     if (event.button === 0) this.hold();
     this.press = undefined;
-    if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
-      return false;
-    }
+    const place = openPlaceOf(event);
+    const plain = event.button === 0 && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    if (event.detail > 1 || (!plain && !place)) return false;
     const target = event.target instanceof Element ? event.target : null;
     const links = view.state.facet(formattingLinks);
     const anchor = target?.closest<HTMLElement>("[data-space-path]");
@@ -701,24 +703,30 @@ class Formatter {
     let open: (() => void) | undefined;
     if (anchor && path !== undefined) {
       span = linkAround(view.state, view.posAtDOM(anchor));
-      open = () => links?.open(path, anchor.isConnected ? anchor : view.contentDOM);
-    } else if (tag && name !== undefined && links?.openTag) {
+      open = () => links?.open(path, anchor.isConnected ? anchor : view.contentDOM, place);
+    } else if (tag && name !== undefined && links?.openTag && !place) {
       span = tagAround(view, tag);
       open = () => links.openTag?.(name);
     }
-    // A cursor in the link or tag, or just past its end, makes the click edit it, as a web link's does.
-    if (!span || !open || view.state.selection.ranges.some((range) => range.to > span.from && range.from <= span.to)) {
-      return false;
+    if (!span || !open) return false;
+    // Taken from CodeMirror, whose Mod-press adds a cursor and whose middle
+    // press pastes.
+    if (place) {
+      event.preventDefault();
+      this.press = { open, selection: view.state.selection, placed: true };
+      return true;
     }
-    this.press = { open, selection: view.state.selection };
+    // A cursor in the link or tag, or just past its end, makes the click edit it, as a web link's does.
+    if (view.state.selection.ranges.some((range) => range.to > span.from && range.from <= span.to)) return false;
+    this.press = { open, selection: view.state.selection, placed: false };
     return false;
   }
 
   click(view: EditorView): boolean {
     const press = this.press;
     this.press = undefined;
-    if (!press || !view.state.selection.main.empty) return false;
-    view.dispatch({ selection: press.selection });
+    if (!press || (!press.placed && !view.state.selection.main.empty)) return false;
+    if (!press.placed) view.dispatch({ selection: press.selection });
     press.open();
     return true;
   }
@@ -770,6 +778,9 @@ const formatter = ViewPlugin.fromClass(Formatter, {
     },
     click(_event, view) {
       return this.click(view);
+    },
+    auxclick(event, view) {
+      return event.button === 1 && this.click(view);
     },
     compositionend() {
       this.refreshSoon();

@@ -2,6 +2,7 @@ import type { DocumentLock, VideoFormatResponse } from "../../src/protocol/api.t
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { DOCUMENT_FORMAT_MAJOR } from "../../src/protocol/types.ts";
 import type { EntryIcon } from "../core/paths.ts";
+import { listenForOpens, type OpenPlace } from "./openPlace.ts";
 
 // querySelector that throws instead of returning null. Every layout element the
 // app wires up is present in web/index.html, so a miss is a build-time bug that
@@ -384,22 +385,26 @@ export function ignoreStrayFileDrops(): void {
  * one that travels further drags or selects text. */
 export const PRESS_TRAVEL_PX = 4;
 
-/** A button that opens something, in text that selects, pressed as a link
- * is: a press opens it and starts no selection, though one started beside
- * the button takes its text in. A press dragged away opens nothing: Firefox
- * still sends its click to text nested in the button, wherever it was let
- * go. A keyboard's click has no press to have travelled. */
-export function onLinkClick(button: HTMLElement, open: () => void): void {
+/** A button that opens something, where the click asks, in text that
+ * selects: a press opens it and starts no selection, though one started
+ * beside it takes its text in. A press dragged away opens nothing: Firefox
+ * sends its click to text nested in the button wherever it was let go. A
+ * keyboard's click has no press to have travelled. */
+export function onLinkClick(button: HTMLElement, open: (place?: OpenPlace) => void): void {
   let pressedAt: { x: number; y: number } | undefined;
   button.addEventListener("pointerdown", (event) => {
     pressedAt = { x: event.clientX, y: event.clientY };
   });
   button.addEventListener("selectstart", (event) => event.preventDefault());
-  button.addEventListener("click", (event) => {
-    const travel = pressedAt ? Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) : 0;
-    if (event.detail > 0 && travel >= PRESS_TRAVEL_PX) return;
-    open();
-  });
+  listenForOpens(
+    button,
+    () => button,
+    (_, place, event) => {
+      const travel = pressedAt ? Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) : 0;
+      if (event.detail > 0 && travel >= PRESS_TRAVEL_PX) return;
+      open(place);
+    },
+  );
 }
 
 const TYPED_INPUT_TYPES = new Set(["text", "search", "url", "email", "tel", "password", "number"]);

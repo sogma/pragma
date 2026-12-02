@@ -9,6 +9,7 @@ import type { JobView } from "../../src/protocol/api.ts";
 import { describeCost } from "../../src/protocol/flowExecutors.ts";
 import { cancelJob } from "../core/apiClient.ts";
 import { versionWhen } from "../lib/dateText.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
 import type { ModelLists } from "../services/modelLists.ts";
@@ -30,7 +31,7 @@ import { type JobsFeed, jobsFeed } from "./jobsFeed.ts";
 
 export interface FlowJobsDeps {
   notices: Pick<FileNotices, "add">;
-  openPath(path: string): void;
+  openPath(path: string, place?: OpenPlace): void;
   // Asks before Cancel gives up a job whose credits are spent.
   dialog: Pick<DialogService, "confirm">;
   // Where a row names a job's model from, redrawn as a list arrives.

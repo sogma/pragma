@@ -7,6 +7,7 @@ import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { versionWhen } from "../lib/dateText.ts";
 import { buildSpinner } from "../lib/dom.ts";
 import { modelNameOf } from "../lib/modelPicker.ts";
+import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 
@@ -141,7 +142,11 @@ export function confirmCancel(
 
 /** How a job ended: what it saved, as a button that opens it; a cancel, with
  * what it spent; or why it failed. */
-export function endedRow(job: JobView, openPath: (path: string) => void, models: JobModels): HTMLElement {
+export function endedRow(
+  job: JobView,
+  openPath: (path: string, place?: OpenPlace) => void,
+  models: JobModels,
+): HTMLElement {
   const saved = job.stage === "saved" && job.file !== undefined;
   const el = document.createElement(saved ? "button" : "div");
   el.className = "flow-jobs-row";
@@ -149,7 +154,11 @@ export function endedRow(job: JobView, openPath: (path: string) => void, models:
     (el as HTMLButtonElement).type = "button";
     el.setAttribute("data-tooltip", `Open the ${madeBy[job.kind].noun}`);
     const file = job.file as string;
-    el.addEventListener("click", () => openPath(file));
+    listenForOpens(
+      el,
+      () => el,
+      (_, place) => openPath(file, place),
+    );
   }
   const thumb = document.createElement("span");
   thumb.className = `flow-jobs-thumb is-${job.interrupted ? "interrupted" : job.stage}`;

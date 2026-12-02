@@ -10,6 +10,7 @@ import { fetchSpaceInfo, getSystemPath } from "../core/apiClient.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { el, keyLabel, setEntryIcon } from "../lib/dom.ts";
+import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { installTextMenu } from "../lib/textMenu.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { KeybindingRegistry } from "../services/keybindings.ts";
@@ -65,6 +66,8 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   // What a row shows while it is pointed at or reached by the keys, and the
   // one showing now, ended before the next starts.
   const previews = new WeakMap<HTMLElement, MenuPreview>();
+  // A row that opens a file where a click or Enter asks.
+  const opensAt = new WeakMap<HTMLElement, (place: OpenPlace) => void>();
   let previewing: MenuPreview | undefined;
   function preview(next: MenuPreview | undefined): void {
     if (next === previewing) return;
@@ -196,9 +199,23 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         if (item.mark !== undefined) button.setAttribute("aria-label", `${item.label}, ${item.mark}`);
         if (item.danger) button.classList.add("danger");
         if (item.disabled) button.disabled = true;
-        button.addEventListener("click", () => {
+        const { openAt } = item;
+        if (openAt) {
+          opensAt.set(button, openAt);
+          button.addEventListener("mousedown", (event) => {
+            if (event.button === 1) event.preventDefault();
+          });
+          button.addEventListener("auxclick", (event) => {
+            if (event.button !== 1) return;
+            close();
+            openAt("tab");
+          });
+        }
+        button.addEventListener("click", (event) => {
+          const place = openAt && openPlaceOf(event);
           close();
-          if (item.run) void item.run(context, item.arg);
+          if (place) openAt(place);
+          else if (item.run) void item.run(context, item.arg);
           else if (item.command !== undefined) void deps.commands.run(item.command, context, item.arg);
         });
         row = button;
@@ -522,7 +539,13 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         highlight();
       } else if ((event.key === "Enter" || (event.key === " " && !typing)) && highlighted >= 0) {
         event.preventDefault();
-        rows()[highlighted]?.click();
+        const row = rows()[highlighted];
+        const openAt = row && opensAt.get(row);
+        const place = openAt && event.key === "Enter" ? openPlaceOf(event) : undefined;
+        if (openAt && place) {
+          close();
+          openAt(place);
+        } else row?.click();
       } else if (onList && event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
         jump(event.key);

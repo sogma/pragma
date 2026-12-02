@@ -56,6 +56,7 @@ import { createFieldPopover } from "../../lib/fieldPopover.ts";
 import { type CellOptions, createCell } from "../../lib/fieldValue.ts";
 import { type Flyout, openFlyout } from "../../lib/flyout.ts";
 import { createLinksPopover } from "../../lib/linksPopover.ts";
+import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createPageFind } from "../../pageFind.ts";
@@ -216,7 +217,7 @@ export interface TableViewDeps {
   dialogHost: HTMLElement;
   // Opens what a path cell names, by its rooted path, as a link opens it: a
   // path ending in `/` as its folder.
-  openPath: (rootedPath: string) => void;
+  openPath: (rootedPath: string, place?: OpenPlace) => void;
   // Reads an open document again, after a write it didn't make: a Flow an
   // id change rewrote.
   reloadPath: (path: string) => void;
@@ -1045,7 +1046,7 @@ export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescrip
         ...deps,
         saveLayout: postTableLayout,
         previewSources: servedPreviewSources(),
-        openPath: (path) => void tabs().openSpacePath(path),
+        openPath: (path, place) => void tabs().openSpacePath(path, { place }),
         reloadPath: (path) => void tabs().reloadPath(path),
         isReadingView: () => group.isReadingView(),
         offersReadingToggle: () => group.offersReadingToggle(),

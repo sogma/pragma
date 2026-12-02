@@ -15,12 +15,13 @@ import { displayName, fileTypeLabel, noteDragInFlight, writeEntryDrag } from "..
 import { entryIconAt, fileTypeAt } from "../../core/spaceTree.ts";
 import { copyPathItem } from "../../lib/copyPath.ts";
 import { el, renderTreeIcon } from "../../lib/dom.ts";
+import { listenForOpens, type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import { type Bookmarks, bookmarkTargetOf, bookmarks as spaceBookmarks } from "../../services/bookmarks.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { COMMAND_PALETTE, type ContextMenuService, type MenuRegistry } from "../../services/menus.ts";
 import * as settings from "../../services/settings.ts";
 import type { SidebarView } from "../../services/sidebarViews.ts";
-import type { OpenSource } from "../../services/tabs.ts";
+import type { Tabs } from "../../services/tabs.ts";
 import type { ActiveRowMarker } from "../treeRows.ts";
 
 const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -33,7 +34,9 @@ export interface BookmarksViewDeps {
   contextMenu: ContextMenuService;
   // The open file's highlight, which a bookmark row carries as a tree row does.
   active: Pick<ActiveRowMarker, "subscribe">;
-  open(path: string, from: OpenSource): void;
+  // A file's row opens its file; a folder's opens only in a new tab or to
+  // the side, as a gallery.
+  tabs(): Pick<Tabs, "openEntry" | "openFolder">;
   // Brings a folder into view, open, wherever it is listed.
   revealFolder(path: string): void;
   // The app's own list, and its setting for names, unless a test hands in others.
@@ -160,11 +163,15 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     );
     const folder = showFolder ? folderName(bookmark.path) : "";
     if (folder) label.append(el("span", "bookmark-folder", folder));
-    label.addEventListener("click", () => activate(bookmark, label));
+    listenForOpens(
+      label,
+      () => label,
+      (_, place) => activate(bookmark, label, place),
+    );
     label.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
       event.preventDefault();
-      activate(bookmark, label);
+      activate(bookmark, label, openPlaceOf(event));
     });
     label.addEventListener("contextmenu", (event) => {
       event.preventDefault();
@@ -183,8 +190,9 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     return item;
   }
 
-  function activate(bookmark: SpaceBookmark, label: HTMLElement): void {
-    if (bookmark.type === "file") deps.open(bookmark.path, { anchor: label });
+  function activate(bookmark: SpaceBookmark, label: HTMLElement, place?: OpenPlace): void {
+    if (bookmark.type === "file") void deps.tabs().openEntry(bookmark.path, { from: { anchor: label }, place });
+    else if (bookmark.type === "directory" && place) void deps.tabs().openFolder(bookmark.path, place);
     else if (bookmark.type === "directory") deps.revealFolder(bookmark.path);
   }
 

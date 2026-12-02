@@ -61,7 +61,7 @@ import { createSaveQueue, guardUnload, type SaveQueueState } from "./services/sa
 import * as settings from "./services/settings.ts";
 import { createSidebarViews } from "./services/sidebarViews.ts";
 import { switchSpace } from "./services/spaceSwitch.ts";
-import { createTabs, type OpenSource } from "./services/tabs.ts";
+import { createTabs, type PlacedOpenOptions } from "./services/tabs.ts";
 import { createToolkitTargets } from "./toolkitTargets.ts";
 import { mountAnimatedMark } from "./view/animatedMark.ts";
 import { wireApiPanel } from "./view/apiPanel.ts";
@@ -281,7 +281,7 @@ async function main(): Promise<void> {
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
       openBeside: (path) => tabs.openEntryBeside(path),
-      openDirectory: (dir) => void tabs.openFolder(dir),
+      openDirectory: (dir, place) => void tabs.openFolder(dir, place),
       move: (moves, refreshTree) => moveSpaceEntries(moves, { ...entryMoveDeps(), refreshTree }),
       onDeleted: (path) => tabs.dropDeleted(path),
       moveToTrash: files.moveToTrash,
@@ -375,7 +375,7 @@ async function main(): Promise<void> {
       menus,
       contextMenu,
       active: activeRow,
-      open: (path, from) => tabs.openEntry(path, { from }),
+      tabs: () => tabs,
       revealFolder: (path) => (isLibraryPath(path) ? librariesView.revealFolder(path) : space.revealFolder(path)),
     }),
   );
@@ -396,7 +396,7 @@ async function main(): Promise<void> {
 
   wireWindowControls(window.pragmaElectron, settings.zoom);
 
-  inspectorTabs.register(createGraphTab({ open: (path) => void tabs.openSpacePath(path), contextMenu }));
+  inspectorTabs.register(createGraphTab({ tabs: () => tabs, contextMenu }));
   // The assistant column and the inspector over its chat (view/assistantPanel.ts). After the
   // sidebar, whose restored width it gives way to, and the window controls, which raise its floor.
   const inspector = wireAssistantPanel(settings, { commands, keybindings, menus });
@@ -646,7 +646,7 @@ async function main(): Promise<void> {
     saveQueue,
     treeOrder: spaceTree.inTreeOrder,
     describe: descriptions.read,
-    openPath: (path: string, from?: OpenSource) => tabs.openSpacePath(path, { from }),
+    openPath: (path: string, options?: PlacedOpenOptions) => tabs.openSpacePath(path, options),
     openBeside: (path: string) => void tabs.openEntryBeside(path),
     createPropertyEditor,
     tags: tagVocabulary,
@@ -690,7 +690,7 @@ async function main(): Promise<void> {
     }),
   );
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
-  editorPanes.register(findContextPane({ openPath: (path) => void tabs.openSpacePath(path) }));
+  editorPanes.register(findContextPane({ openPath: (path, place) => void tabs.openSpacePath(path, { place }) }));
   editorPanes.register(galleryPane({ commands, menus, contextMenu, tabs: () => tabs, dialog: () => dialog, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
   editorPanes.register(appletPane({ loadFile: fetchFile, injectRuntime: injectAppletRuntime, saveQueue }));
@@ -736,7 +736,7 @@ async function main(): Promise<void> {
     context: commandContext,
     files: spaceTree.offeredFiles,
     recentPaths: () => tabs.recentPaths(),
-    openPath: (path) => void tabs.openSpacePath(path),
+    openPath: (path, place) => void tabs.openSpacePath(path, { place }),
   });
   registerShowInFolder(window.pragmaElectron, { commands, menus });
   const menuBar = wireMenuBar({ commands, menus, keybindings, context: commandContext, tabs, files });

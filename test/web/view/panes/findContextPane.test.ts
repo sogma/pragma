@@ -63,7 +63,7 @@ describe("findContextPane", () => {
     await pane.setInput(tab(), current);
     const buttons = pane.element.querySelectorAll<HTMLButtonElement>(".find-context-open-button");
     buttons[1].click();
-    expect(deps.openPath).toHaveBeenCalledWith("notes/b.md");
+    expect(deps.openPath).toHaveBeenCalledWith("notes/b.md", undefined);
   });
 
   it("says so when the directory has no markdown files", async () => {

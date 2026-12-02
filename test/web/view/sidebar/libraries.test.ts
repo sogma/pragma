@@ -347,7 +347,7 @@ describe("createLibrariesView", () => {
     expect(ctx.readOnly).toBe(true);
 
     ctx.onOpenDirectory?.("lib:one/shots");
-    expect(d.tabs().openFolder).toHaveBeenCalledWith("lib:one/shots");
+    expect(d.tabs().openFolder).toHaveBeenCalledWith("lib:one/shots", undefined);
   });
 
   // A library's tree lists by name, so a sort picked for one of its folders

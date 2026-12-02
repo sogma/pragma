@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { OpenPlace } from "../../../web/lib/openPlace.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
@@ -315,6 +316,33 @@ describe("contextMenu", () => {
     });
     expect(menu()?.querySelector<HTMLInputElement>(".context-menu-search")?.value).toBe(">");
     expect(menu()?.querySelector(".context-menu-results button")?.textContent).toBe("match >");
+  });
+
+  it("opens a row that opens a file where Ctrl+Enter, Ctrl+Alt+Enter, a click or the middle button asks", async () => {
+    const { contextMenu } = setup();
+    const opened: string[] = [];
+    const row = (name: string) => ({
+      label: name,
+      run: () => void opened.push(`${name} here`),
+      openAt: (place: OpenPlace) => void opened.push(`${name} ${place}`),
+    });
+    const show = () => {
+      contextMenu.open({ at: "top", items: [row("A"), row("B")], search: { placeholder: "", filter: () => [] } });
+      return menu()?.querySelector<HTMLInputElement>(".context-menu-search") as HTMLInputElement;
+    };
+    const enter = (input: HTMLElement, init: KeyboardEventInit = {}) =>
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+    const second = () => (menu() as HTMLElement).querySelectorAll<HTMLElement>(".context-menu-items > button")[1];
+    enter(show(), { ctrlKey: true });
+    enter(show(), { ctrlKey: true, altKey: true });
+    enter(show());
+    show();
+    second().dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, altKey: true }));
+    show();
+    second().dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    await tick();
+    expect(opened).toEqual(["A tab", "A side", "A here", "B side", "B tab"]);
+    expect(menu()).toBeNull();
   });
 
   it("centres a menu opened at the top", () => {

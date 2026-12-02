@@ -208,7 +208,7 @@ describe("createTreeView — interaction callbacks", () => {
     const ctx = baseCtx();
     const list = drawTree([FILE], "", ctx);
     (list.querySelector(".node-label") as HTMLElement).click();
-    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement));
+    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement), undefined);
   });
 
   it("toggles the collapsed class and calls onToggleCollapse when a directory label is clicked", () => {
@@ -265,7 +265,7 @@ describe("createTreeView — interaction callbacks", () => {
     list.querySelector<HTMLElement>('[data-path="note.md"]')?.click();
 
     list.querySelector<HTMLElement>(".node-open")?.click();
-    expect(ctx.onOpenDirectory).toHaveBeenCalledWith("projects");
+    expect(ctx.onOpenDirectory).toHaveBeenCalledWith("projects", undefined);
     expect(ctx.onToggleCollapse).not.toHaveBeenCalled();
     expect(list.querySelectorAll(".node-label")).toHaveLength(3);
     expect(list.querySelector<HTMLElement>(".node-label.cursor")?.dataset.path).toBe("note.md");
@@ -555,13 +555,13 @@ describe("createTreeView — the tree's root", () => {
   it("hands onOpen the rooted path, so the caller re-roots nothing", () => {
     const ctx = baseCtx({ root: LIBRARY });
     drawTree([FILE], "", ctx).querySelector<HTMLElement>(".node-label")?.click();
-    expect(ctx.onOpen).toHaveBeenCalledWith("lib:footage/note.md", expect.anything());
+    expect(ctx.onOpen).toHaveBeenCalledWith("lib:footage/note.md", expect.anything(), undefined);
   });
 
   it("hands onOpenDirectory the rooted path too", () => {
     const ctx = baseCtx({ root: LIBRARY });
     drawTree([DIR], "", ctx).querySelector<HTMLElement>(".node-open")?.click();
-    expect(ctx.onOpenDirectory).toHaveBeenCalledWith("lib:footage/projects");
+    expect(ctx.onOpenDirectory).toHaveBeenCalledWith("lib:footage/projects", undefined);
   });
 
   it("keys collapse state by the rooted path, so one store serves every tree", () => {
@@ -826,7 +826,7 @@ describe("createTreeView — the keyboard cursor", () => {
     const list = drawTree([FILE, DIR], "", ctx);
     press(list, "ArrowDown");
     press(list, "Enter");
-    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement));
+    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement), undefined);
 
     press(list, "ArrowDown");
     press(list, "Enter");
@@ -855,6 +855,72 @@ describe("createTreeView — the keyboard cursor", () => {
 
 // Shift selects a range from the anchor and Ctrl one row more; only two or
 // more rows selected are drawn, dragged or handed over together.
+describe("createTreeView — opening in a new tab or to the side", () => {
+  const labelAt = (list: HTMLElement, path: string) =>
+    list.querySelector<HTMLElement>(`.node-label[data-path="${path}"]`) as HTMLElement;
+  const mouse = (list: HTMLElement, path: string, type: string, init: MouseEventInit = {}) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+    labelAt(list, path).dispatchEvent(event);
+    return event;
+  };
+  const press = (list: HTMLElement, key: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    list.dispatchEvent(event);
+    return event;
+  };
+  const cursorAt = (list: HTMLElement) => list.querySelector<HTMLElement>(".node-label.cursor")?.dataset.path;
+
+  it("opens a row in a new tab on a middle click, whose press starts no autoscroll, the cursor left be", () => {
+    const ctx = baseCtx({ selectsMany: true });
+    const list = drawTree([FILE, DIR], "", ctx);
+    mouse(list, "projects/a.md", "click");
+    expect(mouse(list, "note.md", "mousedown", { button: 1 }).defaultPrevented).toBe(true);
+    expect(mouse(list, "note.md", "auxclick", { button: 1 }).defaultPrevented).toBe(true);
+    expect(ctx.onOpen).toHaveBeenLastCalledWith("note.md", expect.any(HTMLElement), "tab");
+    expect(cursorAt(list)).toBe("projects/a.md");
+  });
+
+  it("opens a row to the side on Ctrl+Alt+click, in a tree where Ctrl+click selects", () => {
+    const ctx = baseCtx({ selectsMany: true });
+    const list = drawTree([FILE, DIR], "", ctx);
+    mouse(list, "note.md", "click", { ctrlKey: true, altKey: true });
+    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement), "side");
+    mouse(list, "projects/a.md", "click", { ctrlKey: true });
+    expect(ctx.onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a new tab on Ctrl+click in a tree that doesn't select with it", () => {
+    const ctx = baseCtx();
+    const list = drawTree([FILE], "", ctx);
+    mouse(list, "note.md", "click", { ctrlKey: true });
+    expect(ctx.onOpen).toHaveBeenCalledWith("note.md", expect.any(HTMLElement), "tab");
+  });
+
+  it("opens a folder's gallery there rather than folding it", () => {
+    const ctx = baseCtx();
+    const list = drawTree([DIR], "", ctx);
+    mouse(list, "projects", "click", { ctrlKey: true, altKey: true });
+    expect(ctx.onOpenDirectory).toHaveBeenCalledWith("projects", "side");
+    mouse(list, "projects", "auxclick", { button: 1 });
+    expect(ctx.onOpenDirectory).toHaveBeenLastCalledWith("projects", "tab");
+    expect(ctx.onToggleCollapse).not.toHaveBeenCalled();
+  });
+
+  it("opens the cursor's row in a new tab on Ctrl+Enter, and to the side on Ctrl+Alt+Enter", () => {
+    const ctx = baseCtx();
+    const list = drawTree([FILE, DIR], "", ctx);
+    press(list, "ArrowDown");
+    expect(press(list, "Enter", { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(ctx.onOpen).toHaveBeenLastCalledWith("note.md", expect.any(HTMLElement), "tab");
+    press(list, "Enter", { ctrlKey: true, altKey: true });
+    expect(ctx.onOpen).toHaveBeenLastCalledWith("note.md", expect.any(HTMLElement), "side");
+    press(list, "ArrowDown");
+    press(list, "Enter", { ctrlKey: true });
+    expect(ctx.onOpenDirectory).toHaveBeenCalledWith("projects", "tab");
+    expect(ctx.onToggleCollapse).not.toHaveBeenCalled();
+  });
+});
+
 describe("createTreeView — several rows selected", () => {
   const FILES: SpaceTreeNode[] = ["a", "b", "c", "d", "e"].map((name) => ({
     name: `${name}.md`,
@@ -951,7 +1017,7 @@ describe("createTreeView — several rows selected", () => {
     click(list, "c.md", { shiftKey: true });
     click(list, "e.md");
     expect(selected(list)).toEqual([]);
-    expect(ctx.onOpen).toHaveBeenLastCalledWith("e.md", expect.any(HTMLElement));
+    expect(ctx.onOpen).toHaveBeenLastCalledWith("e.md", expect.any(HTMLElement), undefined);
   });
 
   it("drops a folded folder's rows from the selection", () => {
@@ -1340,7 +1406,7 @@ describe("createTreeView — only the rows near the viewport are drawn", () => {
       click(tree, "f0.md");
       expect(shutting?.cancelled).toBe(true);
       expect(transitionRow(tree)).toBeNull();
-      expect(ctx.onOpen).toHaveBeenCalledWith("f0.md", expect.anything());
+      expect(ctx.onOpen).toHaveBeenCalledWith("f0.md", expect.anything(), undefined);
       view.remove();
     });
 

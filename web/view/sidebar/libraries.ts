@@ -230,8 +230,8 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
     const root: PathRoot = { library: libraryId };
     return {
       root,
-      onOpen: (rootedPath) => void deps.tabs().openEntry(rootedPath),
-      onOpenDirectory: (rootedPath) => void deps.tabs().openFolder(rootedPath),
+      onOpen: (rootedPath, _label, place) => void deps.tabs().openEntry(rootedPath, { place }),
+      onOpenDirectory: (rootedPath, place) => void deps.tabs().openFolder(rootedPath, place),
       // A read-only library's file rows offer nothing, so only its folders
       // open a menu — the one that opens them as a gallery.
       onContextMenu: (event, node, selection) => {

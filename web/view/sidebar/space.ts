@@ -73,6 +73,7 @@ import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
 import { createFolderCrumbs, type FolderCrumb, takeDrops } from "../../lib/folderCrumbs.ts";
 import { oneAtATime } from "../../lib/oneAtATime.ts";
+import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
 import { createSpaceIcon, SPACE_ICON } from "../../lib/spaceIcon.ts";
@@ -150,7 +151,7 @@ export interface SpaceViewDeps extends Pick<TreeActionsDeps, "open" | "openBesid
   /** Edits a note's frontmatter through its open model when it has one, as
    * the Context switch does a folder's AGENTS.md. */
   editProperties(path: string, edit: (properties: Record<string, unknown>) => void): Promise<void>;
-  openDirectory(path: string): void;
+  openDirectory(path: string, place?: OpenPlace): void;
   /** Whether Delete offers the trash, read as each menu and confirmation
    * opens, and followed by the Trash section. */
   moveToTrash: Pick<Setting<boolean>, "get" | "subscribe">;
@@ -470,8 +471,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   function renderContext(): TreeRenderContext {
     return {
-      onOpen: (filePath, label) => void deps.open(filePath, { from: { anchor: label, marked: true } }),
-      onOpenDirectory: (path) => deps.openDirectory(path),
+      onOpen: (filePath, label, place) => void deps.open(filePath, { from: { anchor: label, marked: true }, place }),
+      onOpenDirectory: (path, place) => deps.openDirectory(path, place),
       onContextMenu: openMenu,
       ...actions.editing(),
       isCollapsed: collapsed.isCollapsed,
@@ -487,8 +488,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     return {
       root,
       readOnly: true,
-      onOpen: (filePath, label) => void deps.open(filePath, { from: { anchor: label, marked: true } }),
-      onOpenDirectory: (path) => deps.openDirectory(path),
+      onOpen: (filePath, label, place) => void deps.open(filePath, { from: { anchor: label, marked: true }, place }),
+      onOpenDirectory: (path, place) => deps.openDirectory(path, place),
       onContextMenu: (event, node) => {
         if (node.type !== "directory") return;
         const folder = node.path;
@@ -1443,7 +1444,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         value: typeof own === "string" ? own : "",
         readOnly: !on.get() || unreadable,
         onChange: (next) => void writeSettingValue(row.setting, next.trim() === "" ? undefined : next),
-        openPath: (path) => void deps.open(path),
+        openPath: (path, place) => void deps.open(path, { place }),
         notify: (message) => window.alert(message),
         contextMenu: deps.contextMenu,
         folders: {

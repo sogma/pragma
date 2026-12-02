@@ -25,6 +25,7 @@ import { type Disposable, DisposableStore, listen } from "./lib/disposable.ts";
 import { addCodeBlockCopyButtons, createTitleBar } from "./lib/dom.ts";
 import { createCell } from "./lib/fieldValue.ts";
 import { createInlineError } from "./lib/inlineError.ts";
+import { listenForOpens, type OpenPlace } from "./lib/openPlace.ts";
 import { renderMarkdown } from "./markdownRender.ts";
 import type { DialogService } from "./services/dialog.ts";
 import type { FormatContext, FormatRegistry } from "./services/formats.ts";
@@ -128,7 +129,7 @@ function fillEditorPage(page: HTMLElement, path: string, file: TextFileResponse,
   const format = source.formats.get(file.documentType);
   const context: FormatContext = {
     path: () => path,
-    openPath: (target) => source.openPath(target),
+    openPath: (target, _anchor, place) => source.openPath(target, place),
     searchTag: () => undefined,
   };
   const { body } = splitDocumentProperties(file);
@@ -171,8 +172,8 @@ export interface PageSource {
   /** What draws a document of another type on its page. */
   formats: Pick<FormatRegistry, "get">;
   /** What a Table's path cell names, or the picture a media cell shows,
-   * clicked on its page. */
-  openPath(path: string): void;
+   * clicked on its page, where the click asks. */
+  openPath(path: string, place?: OpenPlace): void;
   /** Where a Table's picture that has gone says why. */
   dialog: DialogService;
   /** Draws the menus a page opens. */
@@ -278,8 +279,9 @@ export function sizePage(page: HTMLElement, span: number, room: number): number 
 }
 
 export interface LinkPreviewDeps extends PageSource {
-  /** Opens a link on the page as a click on a link in the container opens one. */
-  openPath(path: string): void;
+  /** Opens a link on the page as a click on a link in the container opens
+   * one, where the click asks. */
+  openPath(path: string, place?: OpenPlace): void;
   /** The page's open button: the file in a new tab after this one. */
   openBeside(path: string): void;
   /** What the page stays within top to bottom, and mutes while it shows.
@@ -393,9 +395,9 @@ export function installLinkPreview(container: HTMLElement, deps: LinkPreviewDeps
   }
 
   // A link or a cell followed from the page, which goes first.
-  function follow(path: string): void {
+  function follow(path: string, place?: OpenPlace): void {
     hide();
-    deps.openPath(path);
+    deps.openPath(path, place);
   }
 
   async function open(link: HTMLElement): Promise<void> {
@@ -430,12 +432,14 @@ export function installLinkPreview(container: HTMLElement, deps: LinkPreviewDeps
       contextMenu: deps.contextMenu,
     });
     frame.append(page, open);
-    frame.addEventListener("click", (event) => {
-      const target = (event.target as Element).closest<HTMLElement>("a[data-space-path]");
-      if (!target) return;
-      event.preventDefault();
-      follow(target.dataset.spacePath ?? "");
-    });
+    listenForOpens(
+      frame,
+      (target) => target.closest<HTMLElement>("a[data-space-path]") ?? undefined,
+      (target, place, event) => {
+        event.preventDefault();
+        follow(target.dataset.spacePath ?? "", place);
+      },
+    );
     return { link, frame, page };
   }
 

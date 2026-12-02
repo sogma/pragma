@@ -76,7 +76,7 @@ export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
           const path = context.path();
           return path === undefined ? undefined : deps.links.readingResolvers(path);
         },
-        open: (path, anchor) => context.openPath(path, anchor),
+        open: (path, anchor, place) => context.openPath(path, anchor, place),
         tags: () => deps.tags.known(),
         openTag: (name) => context.searchTag(name),
         watchTags: (redraw) => deps.tags.subscribe(redraw),

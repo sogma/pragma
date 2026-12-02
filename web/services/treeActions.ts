@@ -66,7 +66,7 @@ import { describeImportProblems, importDroppedFiles as importDropped } from "./m
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./menus.ts";
 import { type PresetRow, type PresetSource, presetFolderItems, presetMenuItems, presetSearch } from "./presetMenu.ts";
 import type { Setting } from "./settings.ts";
-import type { OpenOptions } from "./tabs.ts";
+import type { PlacedOpenOptions } from "./tabs.ts";
 
 /** What a tree's owner answers for the actions on its rows. Every path is
  * rooted, which for the space is the bare path. */
@@ -106,7 +106,7 @@ export interface TreeActionsDeps {
   dialog(): DialogService;
   /** Whether Delete offers the trash, read as each menu and confirmation opens. */
   moveToTrash: Pick<Setting<boolean>, "get">;
-  open(path: string, options?: OpenOptions): Promise<void>;
+  open(path: string, options?: PlacedOpenOptions): Promise<void>;
   /** Where a file just made opens: a new tab after the current one, so the
    * file the writer was in stays open (docs/architecture.md, Files and views). */
   openBeside(path: string): Promise<void>;

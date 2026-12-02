@@ -55,6 +55,7 @@ import {
   showTransparency,
 } from "./lib/mediaHud.ts";
 import { type MoreOptionsButton, moreOptionsButton } from "./lib/moreOptionsButton.ts";
+import { type OpenPlace, openPlaceOf } from "./lib/openPlace.ts";
 import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
 import { createPictureLayers, type PictureLayers } from "./lib/pictureLayers.ts";
 import { frameZoom, shownPercent } from "./lib/pictureZoom.ts";
@@ -275,8 +276,8 @@ export interface FilePreviewDeps extends PreviewSources {
   /** Where a previewed Table's picture that has gone says why. */
   dialog: DialogService;
   /** A space link, a path cell or a picture clicked on a previewed page,
-   * opened as reading view opens a link. */
-  openPath(path: string): void;
+   * opened as reading view opens a link, where the click asks. */
+  openPath(path: string, place?: OpenPlace): void;
   /** A double-click or Enter on the preview: the file at `index`, in place.
    * A pane that leaves it out opens nothing on either. */
   openInPlace?(index: number): void;
@@ -627,12 +628,19 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   // A double-click begun on an open page, on a still that zooms, on a ⋮ or
   // on a clip is theirs: it selects a word, zooms in and out, is one press of
   // the ⋮, or goes full screen. An arrow's is two steps.
+  // The middle button opens a page's link in a new tab, never the browser's.
+  preview.addEventListener("auxclick", (event) => {
+    const link = (event.target as Element).closest<HTMLElement>(".file-preview-page a[data-space-path]");
+    if (event.button !== 1 || !link) return;
+    event.preventDefault();
+    deps.openPath(link.dataset.spacePath ?? "", "tab");
+  });
   preview.addEventListener("click", (event) => {
     const target = event.target as Element;
     const link = target.closest<HTMLElement>(".file-preview-page a[data-space-path]");
     if (link) {
       event.preventDefault();
-      deps.openPath(link.dataset.spacePath ?? "");
+      deps.openPath(link.dataset.spacePath ?? "", openPlaceOf(event));
       return;
     }
     if (pressedInPreview && zoomPreview(target, event)) return;

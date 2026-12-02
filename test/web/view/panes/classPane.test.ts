@@ -250,7 +250,7 @@ describe("classPane", () => {
   it("opens a row's note in the Class's place", async () => {
     const { pane, deps } = await setup();
     pane.element.querySelector<HTMLButtonElement>(".class-row-title")?.click();
-    expect(deps.openPath).toHaveBeenCalledWith("shots/wide.md");
+    expect(deps.openPath).toHaveBeenCalledWith("shots/wide.md", undefined);
   });
 
   it("starts no selection where a row's title is pressed, and opens nothing from a press dragged off it", async () => {
@@ -1215,7 +1215,7 @@ describe("classPane: screenplays, Tables and media as rows", () => {
       (each) => each.textContent === "Cast",
     );
     title?.click();
-    expect(deps.openPath).toHaveBeenCalledWith("shots/cast.table.html");
+    expect(deps.openPath).toHaveBeenCalledWith("shots/cast.table.html", undefined);
   });
 
   it("offers no New note where a Kind rule, the Class's or the view's, leaves notes out", async () => {

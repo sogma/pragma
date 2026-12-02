@@ -376,9 +376,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         },
         shortcutFor: (direction) => deps.keybindings.labelFor(GO_COMMANDS[direction]),
         showNotices: (path, level) => deps.notices.reveal(path, level),
-        openFolder: (path) => {
+        openFolder: (path, place) => {
           tabs.focusGroup(group.id);
-          void tabs.openFolder(path);
+          void tabs.openFolder(path, place);
         },
         contextMenu: deps.contextMenu,
       },

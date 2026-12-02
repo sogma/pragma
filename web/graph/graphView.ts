@@ -12,6 +12,7 @@ import type { InspectorTab } from "../services/inspectorTabs.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { showStats } from "../services/settings.ts";
 import { spaceChanges } from "../services/spaceChanges.ts";
+import type { Tabs } from "../services/tabs.ts";
 import { EDGE_GROUPS, localGraph, type ShownNode, type ShowOptions } from "./graphData.ts";
 import type { GraphLook, GraphScene } from "./graphScene.ts";
 import { readShowOptions, SHOW_SWITCHES, writeShowOptions } from "./graphSettings.ts";
@@ -51,9 +52,9 @@ export const GRAPH_NODE_MENU = "graph.node";
 export const graphNodeTarget = linkedEntry;
 
 export interface GraphTabDeps {
-  // Opens an entry as a tree click does: in place, in the focused group. A
-  // path ending in `/` is a folder.
-  open(path: string): void;
+  // Opens an entry as a tree click does: in place, in the focused group,
+  // unless the click asks otherwise. A path ending in `/` is a folder.
+  tabs(): Pick<Tabs, "openSpacePath">;
   contextMenu: Pick<ContextMenuService, "open">;
 }
 
@@ -168,7 +169,7 @@ export function createGraphTab(deps: GraphTabDeps): InspectorTab {
       look: readLook(),
       start,
       view,
-      open: (node) => deps.open(node.id),
+      open: (node, place) => void deps.tabs().openSpacePath(node.id, { place }),
       menu: (node, at) =>
         deps.contextMenu.open({ menu: GRAPH_NODE_MENU, arg: graphNodeTarget(node.id), at, ariaLabel: node.label }),
     });

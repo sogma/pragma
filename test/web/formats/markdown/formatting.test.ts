@@ -340,8 +340,30 @@ describe("links in a note's editor", () => {
     const { view, context } = edit("see [[plan]] now", { cursor: 0 });
     const link = view.contentDOM.querySelector(".cm-md-link") as HTMLElement;
     click(view, link);
-    expect(context.openPath).toHaveBeenCalledWith("notes/plan.md", link);
+    expect(context.openPath).toHaveBeenCalledWith("notes/plan.md", link, undefined);
     expect(view.state.selection.main.head).toBe(0);
+  });
+
+  // CodeMirror's own Mod-press would add a cursor, and its middle press paste.
+  it("follows a link with Ctrl+click in a new tab, Ctrl+Alt to the side, the cursor touching it or not", () => {
+    const { view, context } = edit("see [[plan]] now", { cursor: 12, focused: true });
+    const link = view.contentDOM.querySelector(".cm-md-link") as HTMLElement;
+    const mouse = (type: string, init: MouseEventInit) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, ...init });
+      link.dispatchEvent(event);
+      return event;
+    };
+    expect(mouse("mousedown", { ctrlKey: true }).defaultPrevented).toBe(true);
+    mouse("click", { ctrlKey: true });
+    expect(context.openPath).toHaveBeenLastCalledWith("notes/plan.md", link, "tab");
+    mouse("mousedown", { ctrlKey: true, altKey: true });
+    mouse("click", { ctrlKey: true, altKey: true });
+    expect(context.openPath).toHaveBeenLastCalledWith("notes/plan.md", link, "side");
+    expect(mouse("mousedown", { button: 1 }).defaultPrevented).toBe(true);
+    mouse("auxclick", { button: 1 });
+    expect(context.openPath).toHaveBeenLastCalledWith("notes/plan.md", link, "tab");
+    expect(context.openPath).toHaveBeenCalledTimes(3);
+    expect(view.state.selection.ranges.map((range) => range.head)).toEqual([12]);
   });
 
   it("edits a link the cursor touches instead, and never opens an unresolved one", () => {

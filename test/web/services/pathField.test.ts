@@ -89,7 +89,7 @@ describe("a path field", () => {
     expect(part("name").textContent).toBe("a");
     expect(part("entry").dataset.tooltip).toBe("notes/a.md");
     part("entry").click();
-    expect(spec.openPath).toHaveBeenCalledWith("notes/a.md");
+    expect(spec.openPath).toHaveBeenCalledWith("notes/a.md", undefined);
   });
 
   it("shows a file's extension when the setting does, and always for a file of no kind", () => {
@@ -106,7 +106,7 @@ describe("a path field", () => {
     const { spec, part } = setup("../refs/");
     expect(part("name").textContent).toBe("refs");
     part("entry").click();
-    expect(spec.openPath).toHaveBeenCalledWith("refs/");
+    expect(spec.openPath).toHaveBeenCalledWith("refs/", undefined);
   });
 
   it("says when its entry is gone, or its path names nothing, and opens neither", () => {
@@ -191,7 +191,7 @@ describe("a path field", () => {
     drop(field, "refs", "directory");
     expect(spec.onChange).not.toHaveBeenCalled();
     part("entry").click();
-    expect(spec.openPath).toHaveBeenCalledWith("notes/a.md");
+    expect(spec.openPath).toHaveBeenCalledWith("notes/a.md", undefined);
   });
 });
 

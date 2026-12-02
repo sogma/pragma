@@ -114,7 +114,7 @@ describe("createFlowJobs", () => {
     expect(markJobsShown).toHaveBeenCalledWith(["b", "c", "d"], []);
 
     (element.querySelector("button.flow-jobs-row") as HTMLButtonElement).click();
-    expect(openPath).toHaveBeenCalledWith("clips/video-b.mp4");
+    expect(openPath).toHaveBeenCalledWith("clips/video-b.mp4", undefined);
   });
 
   it("tells a live job's problem once, and shows it in place of the stage", async () => {

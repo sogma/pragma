@@ -41,7 +41,7 @@ function setup(options: { tab?: Tab; recent?: string[]; showExtensions?: boolean
     context: () => context,
     files: () => ["notes/draft.md", "cast.table.html", "songs/verse.md"],
     recentPaths: () => options.recent ?? [],
-    openPath: (path) => void opened.push(path),
+    openPath: (path, place) => void opened.push(place ? `${path} (${place})` : path),
     showExtensions: () => options.showExtensions ?? false,
   });
   return { opened, ran };
@@ -99,6 +99,18 @@ describe("quick open", () => {
     await tick();
     expect(opened).toEqual(["cast.table.html"]);
     expect(menu()).toBeNull();
+  });
+
+  it("opens a file in a new tab on Ctrl+Enter, and to the side on Ctrl+Alt+Enter", async () => {
+    const { opened } = setup();
+    press({ key: "p", ctrlKey: true });
+    type("draft");
+    press({ key: "Enter", ctrlKey: true }, input());
+    press({ key: "p", ctrlKey: true });
+    type("verse");
+    press({ key: "Enter", ctrlKey: true, altKey: true }, input());
+    await tick();
+    expect(opened).toEqual(["notes/draft.md (tab)", "songs/verse.md (side)"]);
   });
 
   it("names a file as the tree does, its extension shown when the setting shows it", () => {

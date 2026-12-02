@@ -183,7 +183,7 @@ One or two editor groups each own their tabs, pane instances, chrome and viewing
 
 ### Files and views
 
-- Opens replace the focused group's current tab in place, with no preview tab and no modifier-click; only an open of a surface a person returns to, such as "+", a new file, a version from History or Open in new tab, makes a new tab.
+- Opens replace the focused group's current tab in place, with no preview tab; only an open of a surface a person returns to, such as "+", a new file, a version from History or Open in new tab, makes a new tab. A middle click or Mod+click on anything that opens a file makes a new tab, and Mod+Alt+click opens it in the other group, as Mod+Enter and Mod+Alt+Enter do from a list; where Mod+click selects, it still selects.
 - A group has at most one tab per file; historical versions have separate identities. Renames repath tabs; the last group always retains a tab.
 - An open may ask for a view, like an Applet's Source mode; a new view joins an open's options, never a new way to open.
 - Document content, metadata and Undo are shared by path; selection, folds and scroll belong to each view.

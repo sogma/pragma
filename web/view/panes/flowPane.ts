@@ -23,6 +23,7 @@ import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
 import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyflowAdapter.ts";
 import { bindFrameStats } from "../../lib/frameStats.ts";
+import type { OpenPlace } from "../../lib/openPlace.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { FileNotices } from "../../services/fileNotices.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
@@ -61,7 +62,7 @@ export interface FlowPaneDeps
   // a link on a previewed page opens a file.
   previewSources: PreviewSources & SelectedReads;
   formats: Pick<FormatRegistry, "get">;
-  openPath: (path: string) => void;
+  openPath: (path: string, place?: OpenPlace) => void;
 }
 
 export interface FlowPane extends EditorPane {
@@ -103,7 +104,7 @@ export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescripto
       createFlowPane({
         ...deps,
         previewSources: servedPreviewSources(),
-        openPath: (path) => void tabs().openSpacePath(path),
+        openPath: (path, place) => void tabs().openSpacePath(path, { place }),
         onRendered: () => group.rendered(),
         onRunCount: (count) => group.setFlowRuns(count),
         onPlaceChange: () => group.placeChanged(),

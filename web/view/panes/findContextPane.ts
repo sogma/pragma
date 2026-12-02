@@ -5,10 +5,11 @@
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import type { FindContextResponse } from "../../core/apiClient.ts";
 import { el } from "../../lib/dom.ts";
+import { listenForOpens, type OpenPlace } from "../../lib/openPlace.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 
 export interface FindContextPaneDeps {
-  openPath(path: string): void;
+  openPath(path: string, place?: OpenPlace): void;
 }
 
 export function findContextPane(deps: FindContextPaneDeps): EditorPaneDescriptor {
@@ -58,7 +59,11 @@ export function createFindContextPane(deps: FindContextPaneDeps): EditorPane {
       open.type = "button";
       open.className = "find-context-open-button";
       open.textContent = "Open";
-      open.addEventListener("click", () => deps.openPath(candidate.path));
+      listenForOpens(
+        open,
+        () => open,
+        (_, place) => deps.openPath(candidate.path, place),
+      );
       actions.append(open);
       card.append(actions);
       element.append(card);

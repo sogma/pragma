@@ -15,11 +15,12 @@ import { type DocumentLinks, entryIconAt } from "../core/spaceTree.ts";
 import type { Disposable } from "../lib/disposable.ts";
 import { createInspectorSection, must, setEntryIcon } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
+import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import type { Setting } from "../services/settings.ts";
 import type { OpenSource } from "../services/tabs.ts";
 
 export interface LinksListDeps {
-  open: (path: string, from?: OpenSource) => void;
+  open: (path: string, from?: OpenSource, place?: OpenPlace) => void;
   showMenu: (path: string, at: { x: number; y: number }) => void;
   // A linking note's menu, which acts on the note and its mentions.
   showLinkingMenu: (path: string, at: { x: number; y: number }) => void;
@@ -152,7 +153,11 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     row.append(icon, span("inspector-link-name", wikilinkName(path)));
     if (folder !== undefined) row.append(span("caption inspector-link-folder", folder));
     if (count !== undefined) row.append(span("caption inspector-link-count", String(count)));
-    row.addEventListener("click", () => deps.open(path, { anchor: row }));
+    listenForOpens(
+      row,
+      () => row,
+      (_, place) => deps.open(path, { anchor: row }, place),
+    );
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.showMenu(path, { x: event.clientX, y: event.clientY });
@@ -198,7 +203,11 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     setEntryIcon(icon, entryIconAt(path, "file"));
     row.append(icon, span("inspector-link-name", wikilinkName(path)));
     if (folder !== undefined) row.append(span("caption inspector-link-folder", folder));
-    row.addEventListener("click", () => deps.open(path, { anchor: row }));
+    listenForOpens(
+      row,
+      () => row,
+      (_, place) => deps.open(path, { anchor: row }, place),
+    );
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.showLinkingMenu(path, { x: event.clientX, y: event.clientY });

@@ -539,7 +539,19 @@ describe("documentPane", () => {
     const link = q<HTMLAnchorElement>(pane.element, "a[data-space-path]");
     link.click();
 
-    expect(deps.openPath).toHaveBeenCalledWith("resolved/other.md", { anchor: expect.any(HTMLElement) });
+    expect(deps.openPath).toHaveBeenCalledWith("resolved/other.md", {
+      from: { anchor: expect.any(HTMLElement) },
+      place: undefined,
+    });
+
+    // Ctrl+Alt asks for the side, and the middle button for a new tab, never
+    // the browser's own open of the link.
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, altKey: true }));
+    expect(deps.openPath).toHaveBeenLastCalledWith("resolved/other.md", { from: { anchor: link }, place: "side" });
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    link.dispatchEvent(middle);
+    expect(middle.defaultPrevented).toBe(true);
+    expect(deps.openPath).toHaveBeenLastCalledWith("resolved/other.md", { from: { anchor: link }, place: "tab" });
   });
 
   it("previews the note a link in the editor names while the pointer rests on it, until a key is typed", async () => {
@@ -790,7 +802,10 @@ describe("documentPane", () => {
     ]);
 
     rows()[1].click();
-    expect(deps.openPath).toHaveBeenCalledWith("deck.table.html", { anchor: expect.any(HTMLElement) });
+    expect(deps.openPath).toHaveBeenCalledWith("deck.table.html", {
+      from: { anchor: expect.any(HTMLElement) },
+      place: undefined,
+    });
     rows()[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
     expect(deps.contextMenu.open).toHaveBeenCalledWith(
       expect.objectContaining({ menu: "editor.linkedFile", arg: { file: "notes/other.md" }, at: { x: 5, y: 6 } }),
@@ -1824,7 +1839,10 @@ describe("documentPane Source mode", () => {
     pane.view.dispatch({ selection: { anchor: pane.view.posAtDOM(link) + 1 } });
     link.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, detail: 1 }));
     link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-    expect(deps.openPath).toHaveBeenCalledWith("resolved/other.md", { anchor: expect.any(HTMLElement) });
+    expect(deps.openPath).toHaveBeenCalledWith("resolved/other.md", {
+      from: { anchor: expect.any(HTMLElement) },
+      place: undefined,
+    });
   });
 });
 

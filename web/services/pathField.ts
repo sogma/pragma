@@ -20,6 +20,7 @@ import { type LinkOffer, linkOffers } from "../core/linkOffers.ts";
 import { DRAGGED_ENTRY_TYPE, displayName, readDraggedPath } from "../core/paths.ts";
 import { entryIconAt, libraryFiles, linkScope, resolvePathFrom, writePathFrom } from "../core/spaceTree.ts";
 import { onLinkClick, setEntryIcon } from "../lib/dom.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import { type InheritedSetting, settingFolderLabel } from "./contextSettings.ts";
 import { openFolderChooser } from "./folderChooser.ts";
 import type { ContextMenuService, MenuItem } from "./menus.ts";
@@ -32,7 +33,7 @@ export interface PathFieldSpec {
   readOnly: boolean;
   onChange(value: string): void;
   /** Opens a path as a link does: one ending in `/` as its folder. */
-  openPath(rootedPath: string): void;
+  openPath(rootedPath: string, place?: OpenPlace): void;
   notify(message: string): void;
   contextMenu: ContextMenuService;
   /** A setting's folder, where the whole field is a dropdown over the folders
@@ -207,8 +208,8 @@ export function createPathField(spec: PathFieldSpec): HTMLElement {
 
   if (folders) entry.addEventListener("click", chooseFolder);
   else
-    onLinkClick(entry, () => {
-      if (target?.present) spec.openPath(target.folder ? `${target.path}/` : target.path);
+    onLinkClick(entry, (place) => {
+      if (target?.present) spec.openPath(target.folder ? `${target.path}/` : target.path, place);
       else if (!spec.readOnly && value.trim() === "") void choose(entry);
     });
 

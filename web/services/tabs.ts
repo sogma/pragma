@@ -27,6 +27,7 @@ import { isForeignRootTab, isReadOnlyTab, rawTabKind } from "../core/paths.ts";
 import { type Direction, historyAfter, pruned, repathed, type Step, step } from "../core/tabHistory.ts";
 import type { EditorGroup } from "../core/workspace.ts";
 import * as workspace from "../core/workspace.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import type { DocumentModel, DocumentsService } from "./documents.ts";
 
 /** The element an open came from — a tree row, a tile, a link — which a
@@ -50,10 +51,10 @@ export interface OpenOptions {
   version?: HistoryVersion;
 }
 
-/** An open from a path, which may land in a new tab right after the current
- * one rather than in its place. */
-export interface SpacePathOptions extends OpenOptions {
-  beside?: boolean;
+/** An open that may land in a new tab right after the current one, or in
+ * the group beside, rather than in the current tab's place. */
+export interface PlacedOpenOptions extends OpenOptions {
+  place?: OpenPlace;
 }
 
 export interface TabsDeps {
@@ -173,8 +174,8 @@ export interface Tabs {
   /** The one dispatcher every tree-entry open goes through — a tree click, a
    * gallery tile, a copilot reveal — so an image is handled the same way
    * from each, and a failed open is reported rather than lost. Opens into
-   * the focused group. */
-  openEntry(filePath: string, options?: OpenOptions): Promise<void>;
+   * the focused group, unless `place` asks for a new tab or the side. */
+  openEntry(filePath: string, options?: PlacedOpenOptions): Promise<void>;
   /** The same open, into a new tab right after the current one rather than
    * in its place, so what the tab showed stays: Open in new tab and a file
    * just made both open this way. A file already open still focuses its
@@ -184,11 +185,11 @@ export interface Tabs {
    * Pragma link): the tree is expanded to it first, and a path the space
    * doesn't hold is reported. A file under another root has no row and opens
    * directly. */
-  openSpacePath(path: string, options?: SpacePathOptions): Promise<void>;
+  openSpacePath(path: string, options?: PlacedOpenOptions): Promise<void>;
   /** A folder as a gallery. A tab already showing it is focused instead;
-   * `beside` opens it in a new tab after the current one rather than in its
-   * place. */
-  openFolder(dirPath: string, beside?: boolean): Promise<void>;
+   * `place` opens it in a new tab after the current one, or in the group
+   * beside, rather than in its place. */
+  openFolder(dirPath: string, place?: OpenPlace): Promise<void>;
   /** The same, in the group beside the focused one, as `openToSide` opens
    * a file. A folder may show in both groups, so nothing elsewhere is
    * focused instead. */
@@ -547,7 +548,15 @@ export function createTabs(deps: TabsDeps): Tabs {
     await deps.mount(group, activeTabOf(group));
   }
 
-  const openFolder = (dirPath: string, beside = false) => openFolderIn(workspace.focusedGroup(), dirPath, beside);
+  async function openFolderToSide(dirPath: string): Promise<void> {
+    const target = await sideGroupOf(workspace.focusedGroup());
+    if (!alive(target)) return;
+    focusGroup(target.id);
+    await openFolderIn(target, dirPath, true);
+  }
+
+  const openFolder = (dirPath: string, place?: OpenPlace) =>
+    place === "side" ? openFolderToSide(dirPath) : openFolderIn(workspace.focusedGroup(), dirPath, place === "tab");
 
   // No /api/file round trip: there is no text to fetch, just a path for the
   // pane to read the bytes of.
@@ -705,11 +714,29 @@ export function createTabs(deps: TabsDeps): Tabs {
     await openEntryIn(partner, tab.path, false);
   }
 
-  const openEntry = (filePath: string, options?: OpenOptions) =>
-    openInPlace(workspace.focusedGroup(), filePath, undefined, options);
   const openBeside = (filePath: string, options?: OpenOptions) => {
     const group = workspace.focusedGroup();
     return openEntryIn(group, filePath, activeTabOf(group).kind !== "empty", undefined, options);
+  };
+
+  async function openToSide(path: string, options: OpenOptions = {}): Promise<void> {
+    // Before a side group opens for it, or a new group would be left empty.
+    if (!hasKnownKind(path)) return deps.openElsewhere(path, options.from);
+    const held = heldElsewhere(path, undefined, viewKind(path, options.view));
+    if (held) {
+      focusGroup(held.group.id);
+      return switchToIndex(held.group, held.index);
+    }
+    const target = await sideGroupOf(workspace.focusedGroup());
+    if (!alive(target)) return;
+    focusGroup(target.id);
+    await openEntryIn(target, path, activeTabOf(target).kind !== "empty", undefined, options);
+  }
+
+  const openEntry = (filePath: string, { place, ...options }: PlacedOpenOptions = {}) => {
+    if (place === "side") return openToSide(filePath, options);
+    if (place === "tab") return openBeside(filePath, options);
+    return openInPlace(workspace.focusedGroup(), filePath, undefined, options);
   };
 
   // A step opens its place the way that place was first opened. A Find
@@ -1030,19 +1057,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       await renderActive(group);
     },
 
-    async openToSide(path, options = {}) {
-      // Before a side group opens for it, or a new group would be left empty.
-      if (!hasKnownKind(path)) return deps.openElsewhere(path, options.from);
-      const held = heldElsewhere(path, undefined, viewKind(path, options.view));
-      if (held) {
-        focusGroup(held.group.id);
-        return switchToIndex(held.group, held.index);
-      }
-      const target = await sideGroupOf(workspace.focusedGroup());
-      if (!alive(target)) return;
-      focusGroup(target.id);
-      await openEntryIn(target, path, activeTabOf(target).kind !== "empty", undefined, options);
-    },
+    openToSide,
 
     // Never into `groupId` itself: replacing the document a toolkit run is
     // bound to there would stop the run, and taking focus would move the
@@ -1164,27 +1179,21 @@ export function createTabs(deps: TabsDeps): Tabs {
     openEntry: (filePath, options) => openEntry(filePath, options),
     openEntryBeside: openBeside,
 
-    async openSpacePath(path, { beside = false, ...options } = {}) {
-      const open = beside ? openBeside : openEntry;
+    async openSpacePath(path, options = {}) {
       // A path ending in `/` names a folder, as a link writes one.
-      if (path.endsWith("/")) return openFolder(path.slice(0, -1), beside);
-      if (isForeignRootTab({ kind: "document", path })) return open(path, options);
+      if (path.endsWith("/")) return openFolder(path.slice(0, -1), options.place);
+      if (isForeignRootTab({ kind: "document", path })) return openEntry(path, options);
       // A file of no kind is in no tree while every type isn't shown, and
       // goes where such a file goes rather than being called missing.
       if (!deps.revealInTree(path) && hasKnownKind(path)) {
         deps.notify(`File not found: ${path}`);
         return;
       }
-      await open(path, options);
+      await openEntry(path, options);
     },
 
     openFolder,
-    async openFolderToSide(dirPath) {
-      const target = await sideGroupOf(workspace.focusedGroup());
-      if (!alive(target)) return;
-      focusGroup(target.id);
-      await openFolderIn(target, dirPath, true);
-    },
+    openFolderToSide,
 
     openAppletCode: (path) => openEntry(path, { view: "code" }),
     async runApplet(path) {

@@ -9,6 +9,7 @@ import type { RootedPath } from "../../src/protocol/rootedPath.ts";
 import { type DocumentType, isDocumentType } from "../../src/protocol/types.ts";
 import type { DocumentLinks } from "../core/spaceTree.ts";
 import type { Disposable } from "../lib/disposable.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import type { DocumentModel } from "./documents.ts";
 import type { MenuItem } from "./menus.ts";
 
@@ -17,9 +18,9 @@ export interface FormatContext {
   // Read on use: an editor state outlives the tab it was built for.
   path(): string | undefined;
   // Opens a file a link in the text names, as a click in reading view opens
-  // it; `anchor` is the link's element, which carries the path as
-  // `data-space-path` for the pane's right-click menu to read.
-  openPath(path: string, anchor: HTMLElement): void;
+  // it, where the click asks; `anchor` is the link's element, which carries
+  // the path as `data-space-path` for the pane's right-click menu to read.
+  openPath(path: string, anchor: HTMLElement, place?: OpenPlace): void;
   // Opens Search narrowed to a tag written in the text.
   searchTag(name: string): void;
 }

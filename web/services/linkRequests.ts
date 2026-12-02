@@ -24,7 +24,7 @@ export function takeLinkRequests(
     if ("refusal" in request) return deps.notify(request.refusal);
     const { path, folder } = request.open;
     // A link to the space itself asks for what the window already shows.
-    if (path !== "") await deps.tabs.openSpacePath(folder ? `${path}/` : path, { beside: true });
+    if (path !== "") await deps.tabs.openSpacePath(folder ? `${path}/` : path, { place: "tab" });
   };
   const take = () => void bridge.takeLink().then(act, () => undefined);
   const stop = bridge.onLinkWaiting(take);

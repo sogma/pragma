@@ -68,6 +68,7 @@ import {
 } from "../../lib/inlineEdit.ts";
 import { createInlineError } from "../../lib/inlineError.ts";
 import { type ThumbnailHud, thumbnailHud } from "../../lib/mediaHud.ts";
+import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { contextView } from "../../services/contextViews.ts";
@@ -241,13 +242,15 @@ export interface GalleryPaneDeps {
   /** What draws a previewed document of another type on its page. */
   formats: Pick<FormatRegistry, "get">;
   renderer: ThumbnailRenderer;
-  /** A file, shown in this tab in place of the folder. */
-  openEntry(path: string, from?: OpenSource): void;
+  /** A file, shown in this tab in place of the folder, or where `place`
+   * asks. */
+  openEntry(path: string, from?: OpenSource, place?: OpenPlace): void;
   /** A space link, a path cell or a picture clicked on a previewed page,
    * opened as reading view opens a link. */
-  openPath(path: string): void;
-  /** A folder, shown in this tab in place of the one it shows now. */
-  openFolder(path: string): void;
+  openPath(path: string, place?: OpenPlace): void;
+  /** A folder, shown in this tab in place of the one it shows now, or where
+   * `place` asks. */
+  openFolder(path: string, place?: OpenPlace): void;
   /** A right-click: on a tile, the menu its tree row has, with any name it
    * asks for typed through `naming`; on the space around them, the
    * toolbar's. */
@@ -693,12 +696,12 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     }
   }
 
-  function open(index: number): void {
+  function open(index: number, place?: OpenPlace): void {
     const entry = entries[index];
     if (!entry) return;
     const tile = tiles.get(index)?.element;
-    if (entry.type === "directory") deps.openFolder(entry.path);
-    else deps.openEntry(entry.path, tile ? { anchor: tile, marked: true } : undefined);
+    if (entry.type === "directory") deps.openFolder(entry.path, place);
+    else deps.openEntry(entry.path, tile ? { anchor: tile, marked: true } : undefined, place);
   }
 
   function goUp(): void {
@@ -833,10 +836,25 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     return asked?.kind === "create" && entries[index] === asked.slot ? undefined : index;
   };
 
+  // A click asking for a new tab or the side opens the tile there, as the
+  // middle button does a new tab, whose press starts no autoscroll.
   canvas.addEventListener("click", (event) => {
     const index = tileIndexOf(event);
-    if (index !== undefined && previewable(entries[index])) preview.show(index);
+    const place = index === undefined ? undefined : openPlaceOf(event);
+    if (index !== undefined && place) {
+      select(index);
+      open(index, place);
+    } else if (index !== undefined && previewable(entries[index])) preview.show(index);
     else select(index);
+  });
+  canvas.addEventListener("mousedown", (event) => {
+    if (event.button === 1 && tileIndexOf(event) !== undefined) event.preventDefault();
+  });
+  canvas.addEventListener("auxclick", (event) => {
+    const index = event.button === 1 ? tileIndexOf(event) : undefined;
+    if (index === undefined) return;
+    event.preventDefault();
+    open(index, "tab");
   });
   canvas.addEventListener("dblclick", (event) => {
     const index = tileIndexOf(event);
@@ -914,7 +932,14 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   canvas.addEventListener("dragend", () => mark(undefined));
 
   element.addEventListener("keydown", (event) => {
-    if (event.target !== element || event.metaKey || event.ctrlKey) return;
+    if (event.target !== element) return;
+    const place = event.key === "Enter" ? openPlaceOf(event) : undefined;
+    if (place && selected !== undefined && preview.shownIndex() === undefined) {
+      event.preventDefault();
+      open(selected, place);
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) return;
     const columns = layout?.columns ?? 1;
     const last = entries.length - 1;
     const from = selected ?? -1;
@@ -1157,7 +1182,7 @@ function registerGalleryCommands(wiring: GalleryWiring): void {
     when: (_, arg) => galleryFolderOf(arg) !== undefined,
     run: (_, arg) => {
       const folder = galleryFolderOf(arg);
-      if (folder !== undefined) void wiring.tabs().openFolder(folder, true);
+      if (folder !== undefined) void wiring.tabs().openFolder(folder, "tab");
     },
   });
   commands.register({
@@ -1204,9 +1229,9 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     readingResolvers,
     formats: wiring.formats,
     renderer,
-    openEntry: (path, from) => void wiring.tabs().openEntry(path, { from }),
-    openPath: (path) => void wiring.tabs().openSpacePath(path),
-    openFolder: (path) => void wiring.tabs().openFolder(path),
+    openEntry: (path, from, place) => void wiring.tabs().openEntry(path, { from, place }),
+    openPath: (path, place) => void wiring.tabs().openSpacePath(path, { place }),
+    openFolder: (path, place) => void wiring.tabs().openFolder(path, place),
     openMenu: (at, tile) => wiring.contextMenu.open({ ...galleryMenu(tile), at }),
     contextMenu: wiring.contextMenu,
     showExtensions: settings.showExtensions,

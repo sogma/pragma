@@ -243,7 +243,7 @@ describe("a link's preview", () => {
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     inPage.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
-    expect(deps.openPath).toHaveBeenCalledWith("notes/lamp.md");
+    expect(deps.openPath).toHaveBeenCalledWith("notes/lamp.md", undefined);
     expect(preview()).toBeNull();
   });
 
@@ -381,14 +381,14 @@ describe("a link's preview", () => {
     it("opens what a path cell or a picture names, the page going first", async () => {
       await shown(deck());
       pressOnPage(".path-field-entry");
-      expect(deps.openPath).toHaveBeenCalledWith("lib:lab/keeper.md");
+      expect(deps.openPath).toHaveBeenCalledWith("lib:lab/keeper.md", undefined);
       expect(preview()).toBeNull();
 
       over(elsewhere);
       over(tableLink());
       await vi.advanceTimersByTimeAsync(300);
       pressOnPage(".media-field-thumb");
-      expect(deps.openPath).toHaveBeenLastCalledWith("lib:lab/stills/wide.png");
+      expect(deps.openPath).toHaveBeenLastCalledWith("lib:lab/stills/wide.png", undefined);
       expect(preview()).toBeNull();
     });
 

@@ -31,7 +31,7 @@ describe("taking what a Pragma link asks of the window", () => {
   it("takes a waiting link as the window comes up, opening its file beside the current tab", async () => {
     const { deps } = setup({ open: { path: "projects/a.md", folder: false } });
     await settle();
-    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("projects/a.md", { beside: true });
+    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("projects/a.md", { place: "tab" });
   });
 
   it("opens a folder as its folder, and asks nothing more for the space itself", async () => {
@@ -40,7 +40,7 @@ describe("taking what a Pragma link asks of the window", () => {
       { open: { path: "", folder: true } },
     );
     await settle();
-    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("lib:refs/Lina/", { beside: true });
+    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("lib:refs/Lina/", { place: "tab" });
     tellWaiting();
     await settle();
     expect(deps.tabs.openSpacePath).toHaveBeenCalledTimes(1);
@@ -60,7 +60,7 @@ describe("taking what a Pragma link asks of the window", () => {
     expect(deps.tabs.openSpacePath).not.toHaveBeenCalled();
     tellWaiting();
     await settle();
-    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("b.md", { beside: true });
+    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("b.md", { place: "tab" });
     taking.dispose();
     tellWaiting();
     expect(bridge.takeLink).toHaveBeenCalledTimes(2);

@@ -54,7 +54,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     revealCreatedEntry: vi.fn(async () => {}),
     tabs: {
       openSpacePath: vi.fn(async () => {}),
-      openEntryBeside: vi.fn(async () => {}),
+      openEntry: vi.fn(async () => {}),
       openFolder: vi.fn(async () => {}),
     },
     loadFile: vi.fn(
@@ -630,7 +630,9 @@ describe("links in a reply", () => {
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     anchor.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
-    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("note.md");
+    expect(deps.tabs.openEntry).toHaveBeenCalledWith("note.md", { place: "tab" });
+    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, altKey: true }));
+    expect(deps.tabs.openEntry).toHaveBeenLastCalledWith("note.md", { place: "side" });
 
     for (const type of ["pointerover", "pointermove"]) {
       anchor.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
@@ -639,6 +641,6 @@ describe("links in a reply", () => {
     expect(deps.loadFile).toHaveBeenCalledWith("note.md");
     expect(document.querySelector("#assistant-chat > .link-preview-veil")?.classList.contains("is-shown")).toBe(true);
     document.querySelector<HTMLButtonElement>(".link-preview .preview-open")?.click();
-    expect(deps.tabs.openEntryBeside).toHaveBeenLastCalledWith("note.md");
+    expect(deps.tabs.openEntry).toHaveBeenLastCalledWith("note.md", { place: "tab" });
   });
 });

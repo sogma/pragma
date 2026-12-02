@@ -108,6 +108,7 @@ import {
 import { buildLockNotice, countText, onLinkClick } from "../../lib/dom.ts";
 import { type CellControls, createCell, createFieldValue } from "../../lib/fieldValue.ts";
 import { oneAtATime } from "../../lib/oneAtATime.ts";
+import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createArrangedCard, resolveSmallCard } from "../../lib/smallCard.ts";
 import { createPill, createTagPill, paintTagPills } from "../../lib/tagPill.ts";
@@ -134,7 +135,7 @@ export interface ClassPaneDeps {
   loadRows: (path: string) => Promise<ClassRow[]>;
   // Opens a row's note, or what a media or path value names, in this tab's
   // place, as a link opens it: a path ending in `/` as its folder.
-  openPath: (rootedPath: string) => void;
+  openPath: (rootedPath: string, place?: OpenPlace) => void;
   dialog: DialogService;
   contextMenu: ContextMenuService;
   // The base the pane's next save names, and the save itself, whose
@@ -242,7 +243,7 @@ export function classPane({ menus, tabs, ...deps }: ClassPaneWiring): EditorPane
     create: (group) =>
       createClassPane({
         ...deps,
-        openPath: (path) => void tabs().openSpacePath(path),
+        openPath: (path, place) => void tabs().openSpacePath(path, { place }),
         openBeside: (path) => void tabs().openEntryBeside(path),
         previewSources: servedPreviewSources(),
         loadRows: fetchClassRows,
@@ -754,7 +755,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     title.dataset.spacePath = row.path;
     const hint = pathHint(row.path, row.title);
     if (hint) title.dataset.tooltip = hint;
-    onLinkClick(title, () => deps.openPath(row.path));
+    onLinkClick(title, (place) => deps.openPath(row.path, place));
     if (row.error === undefined) return title;
     const cell = document.createElement("div");
     const reason = document.createElement("div");

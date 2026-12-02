@@ -20,6 +20,7 @@ import type { Direction } from "../core/tabHistory.ts";
 import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { flash, unflash } from "../lib/flash.ts";
+import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ConsoleEntryLevel } from "../services/modelConsole.ts";
@@ -55,8 +56,8 @@ export interface StatusbarDeps {
   /** Opens the Console at `path`'s first notice of `level`. */
   showNotices(path: string, level: ConsoleEntryLevel): void;
   /** Opens a folder named in the path as a gallery, in the place of the
-   * bar's group's tab. */
-  openFolder(path: string): void;
+   * bar's group's tab unless `place` asks otherwise. */
+  openFolder(path: string, place?: OpenPlace): void;
   contextMenu: ContextMenuService;
 }
 
@@ -259,11 +260,15 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     const button = element("button", "editor-statusbar-path-folder");
     button.type = "button";
     button.append(...content);
-    button.addEventListener("click", (event) => {
-      const travel = pressedAt ? Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) : 0;
-      if (event.detail > 0 && travel >= SELECT_THRESHOLD_PX) return;
-      deps.openFolder(folder);
-    });
+    listenForOpens(
+      button,
+      () => button,
+      (_, place, event) => {
+        const travel = pressedAt ? Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) : 0;
+        if (event.detail > 0 && travel >= SELECT_THRESHOLD_PX) return;
+        deps.openFolder(folder, place);
+      },
+    );
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.contextMenu.open({
