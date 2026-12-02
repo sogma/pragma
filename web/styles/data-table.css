@@ -262,8 +262,9 @@ textarea.data-table-cell-text {
   user-select: text;
 }
 
-/* A row that wraps reads from its top line, not from its middle. */
-.data-table tr:has(.data-table-value) > td {
+/* A row that wraps reads from its top line, not from its middle. Its
+   margins' controls stay at its middle. */
+.data-table tr:has(.data-table-value) > td:not(.row-gutter, .row-select) {
   vertical-align: top;
 }
 
@@ -304,12 +305,21 @@ textarea.data-table-cell-text {
 /* A row's margins, drawn with no cell of their own: its gutter, before its
    values, where the button opening its full card lies, and the column
    ending it, the row's checkbox, which the header's checks every row. A
-   pane's side padding is as wide, and they hang in it (panes.css). */
+   pane's side padding is as wide, and they hang in it (panes.css). Each
+   control sits 2px in from the pane's edge and 4px off the grid. */
 .data-table :is(th, td):is(.row-gutter, .row-select) {
-  width: var(--row-margin, 28px);
-  padding: 0 2px;
+  width: var(--row-margin, 30px);
+  padding: 0;
   border: 0;
   background: transparent;
+}
+
+.data-table :is(th, td).row-gutter {
+  padding-inline: 2px 4px;
+}
+
+.data-table :is(th, td).row-select {
+  padding-inline: 4px 2px;
 }
 
 .row-open {
@@ -338,11 +348,6 @@ textarea.data-table-cell-text {
   justify-content: center;
   width: 24px;
   height: 24px;
-}
-
-/* A row read from its top line keeps its box on that line. */
-.data-table-form.is-read-only .row-select-slot {
-  height: calc(var(--cell-line-height) + 10px);
 }
 
 /* Shown on the hovered row, on a selected one, and on every row while any

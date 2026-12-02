@@ -108,7 +108,7 @@
    the same grid, read-only, so it shares the layout. */
 .editor-table,
 .editor-class {
-  --row-margin: 28px;
+  --row-margin: 30px;
   flex: 1;
   min-height: 0;
   overflow: auto;
