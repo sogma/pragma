@@ -7,7 +7,7 @@
 // Filter, Sort, Group and Fields in the floating toolbar, the views' tabs,
 // and a column header's menu. The reading view is the only lock.
 
-import type { CardMode } from "../../../src/protocol/api.ts";
+import type { CardMode, SpaceTreeNode } from "../../../src/protocol/api.ts";
 import { cardWithoutField } from "../../../src/protocol/card.ts";
 import {
   CLASS_FIELD_TYPE_OPTIONS,
@@ -41,6 +41,7 @@ import {
   basenameOf,
   dirnameOf,
   formatRootedPath,
+  isLibraryPath,
   isLibraryRoot,
   parseRootedPath,
   sameRoot,
@@ -122,7 +123,6 @@ import { contextCardMode } from "../../services/contextViews.ts";
 import type { DialogHandle, DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
-import { pickFile } from "../../services/filePicker.ts";
 import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSorts.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import { createMediaField, mediaImportFor, promptMediaFolder, resolveMediaFolder } from "../../services/mediaField.ts";
@@ -130,6 +130,7 @@ import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/
 import { createPathField } from "../../services/pathField.ts";
 import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import { linkRoots, openTreePicker } from "../../services/treePicker.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
 
 export interface ClassPaneDeps {
@@ -174,8 +175,10 @@ export interface ClassPaneDeps {
   // writes told by then, which a read started at that count holds.
   onWritten: (listener: (paths: readonly string[], through: number) => void) => () => void;
   writesNotified: () => number;
-  // Every file the Class can link, by path.
+  // Every space file the Class can link, by path.
   files: () => string[];
+  // The trees a pick of a file to link draws, for a Class in `docDir`.
+  linkRoots: (docDir: string) => Promise<SpaceTreeNode[]>;
   // A copy of the template at `template` in `folder`, titled `title`, as
   // New ▸ Template makes one.
   createFromTemplate: (template: string, folder: string, title: string) => Promise<CreateEntryResponse>;
@@ -259,6 +262,7 @@ export function classPane({ menus, tabs, ...deps }: ClassPaneWiring): EditorPane
         onWritten,
         writesNotified,
         files: classLinkFiles,
+        linkRoots,
         createFromTemplate: postCreateFromTemplate,
         isReadingView: () => group.isReadingView(),
         canLeaveReadingView: () => group.canLeaveReadingView(),
@@ -571,14 +575,25 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       }
       return { folder: folderValueOf(scope, formatRootedPath(dragged)) };
     },
+    // Offers what a drop takes: a file the space offers, or a library's but
+    // a Flow, on a tree open on the Class's folder.
     pickFile: (anchor, pick) => {
-      const written = (path: string) => writePathFrom(classDir(), parseRootedPath(path)) ?? path;
-      pickFile(deps.contextMenu, {
-        files: deps.files(),
-        anchor,
-        ariaLabel: "Link a file to this Class",
-        chosen: (path) => open?.file.links.includes(written(path)) ?? false,
-        pick: (path) => pick(written(path)),
+      const dir = classDir();
+      const written = (path: string) => writePathFrom(dir, parseRootedPath(path)) ?? path;
+      const space = new Set(deps.files());
+      void deps.linkRoots(dir).then((tree) => {
+        if (!anchor.isConnected) return;
+        openTreePicker({
+          anchor,
+          alignTo: anchor,
+          tree,
+          picks: "files",
+          offers: (path) => (isLibraryPath(path) ? !isFlowFile(path) : space.has(path)),
+          chosen: (path) => open?.file.links.includes(written(path)) ?? false,
+          reveal: dir,
+          label: "Link a file to this Class",
+          onPick: (path) => pick(written(path)),
+        });
       });
     },
     // A Flow gives buttons only from the space's own, whatever root the
@@ -749,7 +764,6 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
         onChange: (next) => setValue(row, field, next),
         openPath: deps.openPath,
         notify: (message) => window.alert(message),
-        contextMenu: deps.contextMenu,
       });
     }
     if (!canSet) return createFieldValue(value.fits ? field : { type: "text" }, value.text);

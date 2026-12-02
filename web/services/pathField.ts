@@ -20,11 +20,11 @@ import { type LinkOffer, linkOffers } from "../core/linkOffers.ts";
 import { DRAGGED_ENTRY_TYPE, displayName, readDraggedPath } from "../core/paths.ts";
 import { entryIconAt, libraryFiles, linkScope, resolvePathFrom, writePathFrom } from "../core/spaceTree.ts";
 import { onLinkClick, setEntryIcon } from "../lib/dom.ts";
+import type { Flyout } from "../lib/flyout.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import { type InheritedSetting, settingFolderLabel } from "./contextSettings.ts";
-import { openFolderChooser } from "./folderChooser.ts";
-import type { ContextMenuService, MenuItem } from "./menus.ts";
 import { showExtensions } from "./settings.ts";
+import { linkRoots, openTreePicker } from "./treePicker.ts";
 
 export interface PathFieldSpec {
   /** The document the value is written in, rooted. */
@@ -35,7 +35,6 @@ export interface PathFieldSpec {
   /** Opens a path as a link does: one ending in `/` as its folder. */
   openPath(rootedPath: string, place?: OpenPlace): void;
   notify(message: string): void;
-  contextMenu: ContextMenuService;
   /** A setting's folder, where the whole field is a dropdown over the folders
    * one context holds; absent, the name opens what it names, as a link does,
    * and its chevrons choose from what a link could name. */
@@ -45,15 +44,11 @@ export interface PathFieldSpec {
 export interface FolderSettingField {
   /** The context's folder, whose folders are offered. */
   within: string;
-  /** Whether the sidebar's tree draws a folder open. */
-  isOpen(folder: string): boolean;
   openFolder(folder: string): void;
   /** What the field shows while it holds nothing: what an enclosing context
    * gives the setting. */
   inherited?: InheritedSetting;
 }
-
-const MAX_OFFERS = 50;
 
 /** What a stored value names, read as a link in the document is: the entry,
  * rooted, and whether it is a folder; undefined for an empty or unreadable
@@ -143,44 +138,39 @@ export function createPathField(spec: PathFieldSpec): HTMLElement {
     render();
   }
 
-  // The entries a link in the document could name, the current one checked.
+  // What a link in the document could name, drawn as its tree and open on
+  // the document's folder, the current entry marked. A second press on what
+  // opened it shuts it.
+  let picker: Flyout | undefined;
   async function choose(anchor: HTMLElement): Promise<void> {
-    if (spec.contextMenu.isOpen(anchor)) {
-      spec.contextMenu.close();
+    if (picker) {
+      picker.close();
       return;
     }
     const scope = linkScope(spec.docPath);
     if (!scope) return;
     // A library document names only its own library's entries.
     const library = isLibraryPath(spec.docPath) ? [] : await libraryFiles();
+    const offers = new Map(linkOffers(scope, library, "").map((offer) => [offer.path, offer]));
     const docDir = dirnameOf(spec.docPath);
-    const item = (offer: LinkOffer): MenuItem => {
-      const folder = dirnameOf(offer.path);
-      return {
-        label: entryName(offer.path, offer.folder),
-        detail: folder === docDir ? undefined : folder || "/",
-        icon: true,
-        entryIcon: entryIconAt(offer.path, offer.folder ? "directory" : "file"),
-        checked: () => offer.path === target?.path,
-        run: () => {
-          const next = valueFor(spec.docPath, offer);
-          if (next !== undefined) set(next);
-        },
-      };
-    };
-    const offered = (query: string) => linkOffers(scope, library, query).slice(0, MAX_OFFERS).map(item);
-    spec.contextMenu.open({
-      items: offered(""),
+    const tree = await linkRoots(docDir);
+    if (!anchor.isConnected) return;
+    picker = openTreePicker({
       anchor,
-      align: "start",
-      ariaLabel: "Choose a file or folder",
-      empty: "Nothing to choose from",
-      search: {
-        placeholder: "Search files and folders",
-        filter: (query) => {
-          const found = offered(query);
-          return found.length > 0 ? found : [{ label: "No matching files or folders" }];
-        },
+      alignTo: root,
+      tree,
+      picks: "both",
+      offers: (path) => offers.has(path),
+      current: target?.present ? target.path : undefined,
+      reveal: docDir,
+      label: "Choose a file or folder",
+      onPick: (path) => {
+        const offer = offers.get(path);
+        const next = offer && valueFor(spec.docPath, offer);
+        if (next !== undefined) set(next);
+      },
+      onClose: () => {
+        picker = undefined;
       },
     });
   }
@@ -189,14 +179,13 @@ export function createPathField(spec: PathFieldSpec): HTMLElement {
   function chooseFolder(): void {
     if (!folders || spec.readOnly) return;
     entry.setAttribute("aria-expanded", "true");
-    openFolderChooser({
+    openTreePicker({
       anchor: entry,
       alignTo: root,
       within: folders.within,
       current: target?.present && target.folder ? target.path : undefined,
       reveal: folders.inherited?.path,
       label: "Choose a folder",
-      isOpen: folders.isOpen,
       openFolder: folders.openFolder,
       onPick: (folder) => {
         const next = valueFor(spec.docPath, { path: folder, folder: true });

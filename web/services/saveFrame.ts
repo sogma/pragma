@@ -5,21 +5,15 @@
 // context being the one the menu was opened in.
 import type { SpaceTreeNode } from "../../src/protocol/api.ts";
 import { entryNameKey, illegalEntryNameReason } from "../../src/protocol/entryName.ts";
-import { basenameOf, formatRootedPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { basenameOf, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { fetchFrameFolder, getVideoFormat, postFrameFolder, postUploadFile } from "../core/apiClient.ts";
-import {
-  ensureLibraryPermissions,
-  isLibraryLocated,
-  isWritableRoot,
-  libraryIds,
-  libraryName,
-} from "../core/libraries.ts";
+import { ensureLibraryPermissions, isLibraryLocated, isWritableRoot, libraryIds } from "../core/libraries.ts";
 import { stripExtension } from "../core/paths.ts";
 import { findEntry, getTree, loadLibraryTree } from "../core/spaceTree.ts";
 import { FALLBACK_FPS, type FrameGrab, timecode } from "../lib/videoPlayer.ts";
 import type { DialogService } from "./dialog.ts";
-import { createFolderField } from "./folderChooser.ts";
 import type { MenuItem } from "./menus.ts";
+import { createFolderField, libraryRow, spaceRow } from "./treePicker.ts";
 import { menuContext } from "./videoMenu.ts";
 
 const EXTENSION = ".png";
@@ -60,28 +54,12 @@ async function namesIn(folder: string): Promise<string[]> {
 }
 
 // The roots a frame can go to: the space, then each library this computer
-// has and Pragma may write to, its folders rooted as the chooser names them.
+// has and Pragma may write to.
 async function writableRoots(): Promise<SpaceTreeNode[]> {
   await ensureLibraryPermissions();
-  const rooted = (id: string, nodes: readonly SpaceTreeNode[]): SpaceTreeNode[] =>
-    nodes.map((node) => ({
-      ...node,
-      path: formatRootedPath({ root: { library: id }, path: node.path }),
-      children: node.children && rooted(id, node.children),
-    }));
   const libraries = libraryIds().filter((id) => isLibraryLocated(id) && isWritableRoot({ library: id }));
-  const trees = await Promise.all(
-    libraries.map(async (id): Promise<SpaceTreeNode> => {
-      const top = formatRootedPath({ root: { library: id }, path: "" });
-      return {
-        name: libraryName(id) ?? id,
-        path: top,
-        type: "directory",
-        children: rooted(id, await loadLibraryTree(id)),
-      };
-    }),
-  );
-  return [{ name: "Space", path: "", type: "directory", children: getTree() }, ...trees];
+  const rows = await Promise.all(libraries.map(async (id) => libraryRow(id, await loadLibraryTree(id))));
+  return [spaceRow(), ...rows];
 }
 
 function pngOf(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -108,7 +86,6 @@ async function saveFrame(deps: SaveFrameDeps, clip: string, frame: FrameGrab, co
   const field = createFolderField({
     value: folder,
     roots: writableRoots,
-    rootIcon: (root) => ({ glyph: root.path === "" ? "space" : "library" }),
     label: "Choose a folder",
   });
   await deps.dialog().form({

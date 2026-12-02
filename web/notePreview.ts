@@ -106,7 +106,6 @@ function fillTablePage(page: HTMLElement, path: string, file: TableFileResponse,
     openMedia: (target) => source.openPath(target),
     openPath: source.openPath,
     dialog: source.dialog,
-    contextMenu: source.contextMenu,
   });
   const form = createTableForm({
     columns: file.columns,

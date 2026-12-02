@@ -7,7 +7,6 @@ import type { CellControls } from "./lib/fieldValue.ts";
 import type { OpenPlace } from "./lib/openPlace.ts";
 import type { DialogService } from "./services/dialog.ts";
 import { createMediaField, mediaImportFor } from "./services/mediaField.ts";
-import type { ContextMenuService } from "./services/menus.ts";
 import { createPathField } from "./services/pathField.ts";
 
 export interface TableCellsDeps {
@@ -21,8 +20,6 @@ export interface TableCellsDeps {
   /** Where a picture that has gone says why, and a file dropped on a cell
    * shows its copy. */
   dialog: DialogService;
-  /** Offers what a path cell can name. */
-  contextMenu: ContextMenuService;
 }
 
 export function tableCellControls(deps: TableCellsDeps): CellControls {
@@ -49,7 +46,6 @@ export function tableCellControls(deps: TableCellsDeps): CellControls {
         onChange,
         openPath: deps.openPath,
         notify: (message) => window.alert(message),
-        contextMenu: deps.contextMenu,
       }),
     pickColor: (anchor, value, onPick) => openColorPicker({ anchor, value, onPick }),
   };

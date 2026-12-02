@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { SpaceTreeNode } from "../../../../src/protocol/api.ts";
 import type { ClassRow } from "../../../../src/protocol/class.ts";
 import { parseClassFile } from "../../../../src/protocol/classFile.ts";
 import { metadataText } from "../../../../src/protocol/metadata.ts";
@@ -98,6 +99,25 @@ const rows: ClassRow[] = [
   note("insert.md", "Insert", {}),
 ];
 
+// The space's tree as the Links picker draws it.
+const linkTree: SpaceTreeNode[] = [
+  {
+    name: "shots",
+    path: "shots",
+    type: "directory",
+    children: [{ name: "guide.md", path: "shots/guide.md", type: "file" }],
+  },
+  {
+    name: "tools",
+    path: "tools",
+    type: "directory",
+    children: [
+      { name: "lyrics.flow.html", path: "tools/lyrics.flow.html", type: "file" },
+      { name: "polish.flow.html", path: "tools/polish.flow.html", type: "file" },
+    ],
+  },
+];
+
 async function setup(
   file: ClassFileResponse = classFile(),
   loaded: ClassRow[] = rows,
@@ -154,6 +174,7 @@ async function setup(
     },
     writesNotified: () => writes,
     files: vi.fn(() => ["tools/lyrics.flow.html", "tools/polish.flow.html", "shots/guide.md"]),
+    linkRoots: vi.fn(async () => linkTree),
     createFromTemplate: vi.fn(async (_template: string, folder: string, title: string) => ({
       path: `${folder}/${title}.md`,
       type: "file" as const,
@@ -1065,10 +1086,9 @@ describe("classPane: its links", () => {
         button.textContent?.startsWith("Links"),
       ) as HTMLButtonElement
     ).click();
-  const fileItem = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find((button) =>
-      button.textContent?.startsWith(name),
-    );
+  const picker = () => document.querySelector<HTMLElement>(".tree-picker");
+  const pickerRow = (path: string) =>
+    [...document.querySelectorAll<HTMLElement>(".tree-picker .node-label")].find((row) => row.dataset.path === path);
   const press = (label: string) => {
     const found = [...(popover()?.querySelectorAll<HTMLElement>("button") ?? [])].find(
       (each) => each.textContent === label || each.getAttribute("aria-label") === label,
@@ -1088,9 +1108,12 @@ describe("classPane: its links", () => {
     expect(named()).toEqual(["polish", "guide"]);
 
     press("+ Add file");
-    expect(fileItem("polish")?.getAttribute("aria-checked")).toBe("true");
-    fileItem("lyrics")?.click();
+    await vi.waitFor(() => expect(pickerRow("shots/guide.md")).toBeDefined());
+    pickerRow("tools")?.click();
+    expect(pickerRow("tools/polish.flow.html")?.classList.contains("active")).toBe(true);
+    pickerRow("tools/lyrics.flow.html")?.click();
     expect(saved()?.links).toEqual(["../tools/polish.flow.html", "guide.md", "../tools/lyrics.flow.html"]);
+    expect(picker()).toBeNull();
     expect(named()).toEqual(["polish", "lyrics", "guide"]);
 
     press("Remove this link");
@@ -1098,21 +1121,21 @@ describe("classPane: its links", () => {
     expect(named()).toEqual(["lyrics", "guide"]);
   });
 
-  it("stays open while a file is picked from its menu or dragged in, and closes on a click anywhere else", async () => {
+  it("stays open while a file is picked from its picker or dragged in, and closes on a click anywhere else", async () => {
     const { pane } = await setup();
     openLinks(pane);
+    press("+ Add file");
+    await vi.waitFor(() => expect(picker()).not.toBeNull());
     // A popover hears presses a tick after it opens.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    press("+ Add file");
-    const menu = document.querySelector('.context-menu[role="menu"]') as HTMLElement;
-    menu.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    menu.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(popover()).not.toBeNull();
+    picker()?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    picker()?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect([popover(), picker()].map(Boolean)).toEqual([true, true]);
     // A press in the tree may become a drag, which ends with no click.
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     expect(popover()).not.toBeNull();
     document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(popover()).toBeNull();
+    expect([popover(), picker()].map(Boolean)).toEqual([false, false]);
   });
 
   it("takes a file dragged in from the tree, and says why it takes no folder", async () => {

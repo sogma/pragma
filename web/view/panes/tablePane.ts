@@ -66,12 +66,12 @@ import { contextCardMode } from "../../services/contextViews.ts";
 import type { DialogHandle, DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
-import { pickFile } from "../../services/filePicker.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import { promptMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import { openTreePicker } from "../../services/treePicker.ts";
 import { tableCellControls } from "../../tableCells.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
 
@@ -562,7 +562,6 @@ export function createTableView(deps: TableViewDeps): TableView {
     openMedia: deps.openMedia,
     openPath: deps.openPath,
     dialog: deps.dialog,
-    contextMenu: deps.contextMenu,
   });
 
   // One cell, by the column's type: its editor in Edit, its value as content
@@ -685,14 +684,20 @@ export function createTableView(deps: TableViewDeps): TableView {
       open: deps.openPath,
       contextMenu: deps.contextMenu,
       close: () => linksFlyout?.close(),
-      pickFile: (anchor, pick) =>
-        pickFile(deps.contextMenu, {
-          files: offeredFiles().filter((path) => isFlowFile(path)),
+      // The space's Flows, on its tree open on the Table's folder.
+      pickFile: (anchor, pick) => {
+        const flows = new Set(offeredFiles().filter((path) => isFlowFile(path)));
+        openTreePicker({
           anchor,
-          ariaLabel: "Link a Flow to this Table",
+          alignTo: anchor,
+          picks: "files",
+          offers: (path) => flows.has(path),
           chosen: (path) => activeTable?.links.includes(written(path)) ?? false,
-          pick: (path) => pick(written(path)),
-        }),
+          reveal: tableDir(),
+          label: "Link a Flow to this Table",
+          onPick: (path) => pick(written(path)),
+        });
+      },
       droppedFile: droppedFlow,
       describeLink(link) {
         const path = resolveFileReference(tableDir(), link) ?? link;

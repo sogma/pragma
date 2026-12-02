@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpaceTreeNode } from "../../../src/protocol/api.ts";
 import type { PathForm } from "../../../src/protocol/relativeReference.ts";
 import type { RootedPath } from "../../../src/protocol/rootedPath.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../../web/core/paths.ts";
 import type { WritePathOptions } from "../../../web/core/spaceTree.ts";
-import type { ContextMenuService, MenuItem, MenuOpenOptions } from "../../../web/services/menus.ts";
 import { createPathField, type PathFieldSpec } from "../../../web/services/pathField.ts";
 import { showExtensions } from "../../../web/services/settings.ts";
 
@@ -47,10 +46,39 @@ vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => {
     libraryFiles: async () => [],
     findDirectoryNode: (path: string) => listing.folders.get(path),
     findDirectoryChildren: (path: string) => listing.folders.get(path)?.children,
+    // The listing as the tree draws it, folders first, each by name.
+    getTree: () => {
+      const top: SpaceTreeNode[] = [];
+      const folders = new Map<string, SpaceTreeNode>();
+      const under = (path: string): SpaceTreeNode[] => (path === "" ? top : (folderAt(path).children ?? []));
+      const folderAt = (path: string): SpaceTreeNode => {
+        let folder = folders.get(path);
+        if (!folder) {
+          folder = { name: path.slice(path.lastIndexOf("/") + 1), path, type: "directory", children: [] };
+          folders.set(path, folder);
+          under(dirnameOf(path)).push(folder);
+        }
+        return folder;
+      };
+      for (const [path, type] of listing.entries) {
+        if (type === "directory") folderAt(path);
+        else under(dirnameOf(path)).push({ name: path.slice(path.lastIndexOf("/") + 1), path, type: "file" });
+      }
+      const sorted = (nodes: SpaceTreeNode[]): SpaceTreeNode[] =>
+        nodes
+          .sort(
+            (a, b) => Number(b.type === "directory") - Number(a.type === "directory") || a.name.localeCompare(b.name),
+          )
+          .map((node) => (node.children ? { ...node, children: sorted(node.children) } : node));
+      return sorted(top);
+    },
   };
 });
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+vi.mock("../../../web/core/libraries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../web/core/libraries.ts")>()),
+  ensureLibraryPermissions: async () => undefined,
+}));
 
 function setup(value: string, overrides: Partial<PathFieldSpec> = {}, entries: [string, "file" | "directory"][] = []) {
   listing.entries = new Map([
@@ -60,7 +88,6 @@ function setup(value: string, overrides: Partial<PathFieldSpec> = {}, entries: [
     ...entries,
   ]);
   listing.scopes = new Set();
-  const contextMenu = { open: vi.fn<(options: MenuOpenOptions) => void>(), close: vi.fn(), isOpen: vi.fn(() => false) };
   const spec: PathFieldSpec = {
     docPath: "shots/log.table.html",
     value,
@@ -68,13 +95,20 @@ function setup(value: string, overrides: Partial<PathFieldSpec> = {}, entries: [
     onChange: vi.fn(),
     openPath: vi.fn(),
     notify: vi.fn(),
-    contextMenu: contextMenu as ContextMenuService,
     ...overrides,
   };
   const field = createPathField(spec);
+  document.body.append(field);
   const part = (name: string) => field.querySelector(`.path-field-${name}`) as HTMLElement;
-  return { spec, field, contextMenu, part };
+  return { spec, field, part };
 }
+
+afterEach(() => document.body.replaceChildren());
+
+const picker = () => document.body.querySelector(".tree-picker");
+const pickerRows = () => [...(picker()?.querySelectorAll<HTMLElement>(".node-label") ?? [])];
+const pickerRow = (path: string) => pickerRows().find((row) => row.dataset.path === path);
+const pickerNames = () => pickerRows().map((row) => row.querySelector(".node-name")?.textContent);
 
 function drop(target: HTMLElement, path: string, type = "file"): void {
   const event = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent;
@@ -158,25 +192,33 @@ describe("a path field", () => {
     expect(vi.mocked(spec.onChange).mock.calls).toEqual([["../notes/a.md"], ["../refs/"], ["/notes/a.md"]]);
   });
 
-  it("offers what a link could name to choose from, the current pick checked", async () => {
-    const { spec, part, contextMenu } = setup("../refs/");
+  it("offers what a link could name as a tree, the entry it holds marked, and takes a pick", async () => {
+    const { spec, part } = setup("../refs/");
     part("choose").click();
-    await tick();
-    const items = contextMenu.open.mock.calls[0][0].items as MenuItem[];
-    expect(items.map((item) => item.label)).toEqual(["a", "refs"]);
-    const checked = (item: MenuItem) => item.checked?.(undefined as never, undefined);
-    expect(items.map(checked)).toEqual([false, true]);
-    items[0].run?.(undefined as never, undefined);
+    await vi.waitFor(() => expect(picker()).not.toBeNull());
+    expect(pickerNames()).toEqual(["notes", "refs"]);
+    expect(pickerRow("refs")?.classList.contains("active")).toBe(true);
+    pickerRow("notes")?.click();
+    pickerRow("notes/a.md")?.click();
     expect(spec.onChange).toHaveBeenCalledWith("../notes/a.md");
     expect(part("name").textContent).toBe("a");
+    expect(picker()).toBeNull();
   });
 
-  it("opens the chooser from an empty field's own slot, and clears a set one", async () => {
+  it("shuts its picker on a second press of what opened it", async () => {
+    const { part } = setup("");
+    part("choose").click();
+    await vi.waitFor(() => expect(picker()).not.toBeNull());
+    part("choose").click();
+    expect(picker()).toBeNull();
+  });
+
+  it("opens the picker from an empty field's own slot, and clears a set one", async () => {
     const empty = setup("");
     expect(empty.part("name").textContent).toBe("None");
     empty.part("entry").click();
-    await tick();
-    expect(empty.contextMenu.open).toHaveBeenCalled();
+    await vi.waitFor(() => expect(picker()).not.toBeNull());
+    picker()?.remove();
 
     const set = setup("../notes/a.md");
     set.part("clear").click();
@@ -216,7 +258,7 @@ describe("a setting's folder field", () => {
       value,
       {
         docPath: "film/AGENTS.md",
-        folders: { within: "film", isOpen: (path) => path === "film/story", openFolder, inherited },
+        folders: { within: "film", openFolder, inherited },
       },
       [
         ["film", "directory"],
@@ -226,14 +268,22 @@ describe("a setting's folder field", () => {
     return { ...result, openFolder };
   }
 
-  const chooser = () => document.body.querySelector(".folder-chooser");
+  const chooser = picker;
   const rowNames = () =>
     [...(chooser()?.querySelectorAll(".node-label") ?? [])].map((row) => row.querySelector(".node-name")?.textContent);
 
-  it("opens a chooser over the context's own folders from its whole name, open as the sidebar is", () => {
+  it("opens a chooser over the context's own folders from its whole name, every one closed", () => {
     const { part } = folderSetup("");
     part("entry").click();
+    expect(rowNames()).toEqual(["shots", "story"]);
+    chooser()?.remove();
+  });
+
+  it("opens the folders above the one it holds", () => {
+    const { part } = folderSetup("story/world/");
+    part("entry").click();
     expect(rowNames()).toEqual(["shots", "story", "screenplay", "world"]);
+    expect(chooser()?.querySelector(".node-label.active")?.getAttribute("data-path")).toBe("film/story/world");
     chooser()?.remove();
   });
 

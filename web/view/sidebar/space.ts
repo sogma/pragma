@@ -16,7 +16,6 @@ import { PRESET_KINDS, type PresetKind, presetFolderOf } from "../../../src/prot
 import {
   basenameOf,
   dirnameOf,
-  formatRootedPath,
   isLibraryPath,
   isWithin,
   type PathRoot,
@@ -83,7 +82,6 @@ import type { CollapsedFolders } from "../../services/collapsedFolders.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { contextSettingsGroups, inheritedSetting, type SettingRow } from "../../services/contextSettings.ts";
 import type { DialogService } from "../../services/dialog.ts";
-import { openFolderChooser } from "../../services/folderChooser.ts";
 import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSorts.ts";
 import type { ScopeSettingWords } from "../../services/formats.ts";
 import { chordOf, type KeybindingRegistry } from "../../services/keybindings.ts";
@@ -113,6 +111,7 @@ import {
   type TreeTarget,
   targetFolder,
 } from "../../services/treeActions.ts";
+import { libraryRow, openTreePicker } from "../../services/treePicker.ts";
 import type { ContextMenu } from "../contextMenu.ts";
 import type { TreeRenderContext, TreeView } from "../fileTreeView.ts";
 import type { ActiveRowMarker } from "../treeRows.ts";
@@ -775,12 +774,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   }
 
   function chooseFolder(kind: PresetKind, anchor: HTMLElement): void {
-    openFolderChooser({
+    openTreePicker({
       anchor,
       alignTo: anchor,
-      within: "",
       label: `Add a folder to ${KIND_NAMES[kind]}`,
-      isOpen: (folder) => !collapsed.isCollapsed(folder),
       openFolder: (folder) => deps.openDirectory(folder),
       onPick: (folder) => void addPreset(kind, folder),
     });
@@ -796,21 +793,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       window.alert(error instanceof Error ? error.message : "Couldn't read that library.");
       return;
     }
-    const rooted = (nodes: readonly SpaceTreeNode[]): SpaceTreeNode[] =>
-      nodes.map((node) => ({
-        ...node,
-        path: formatRootedPath({ root: { library: id }, path: node.path }),
-        children: node.children && rooted(node.children),
-      }));
-    const top = formatRootedPath({ root: { library: id }, path: "" });
-    openFolderChooser({
+    openTreePicker({
       anchor,
       alignTo: anchor,
-      within: "",
-      folders: [{ name: libraryName(id) ?? id, path: top, type: "directory", children: rooted(listing) }],
-      icon: (node) => (node.path === top ? { glyph: "library" } : entryIcon(node)),
+      tree: [libraryRow(id, listing)],
       label: `Add a folder to ${KIND_NAMES[kind]}`,
-      isOpen: (folder) => folder === top,
       openFolder: (folder) => deps.openDirectory(folder),
       onPick: (folder) => void addPreset(kind, folder),
     });
@@ -1490,10 +1477,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         onChange: (next) => void writeSettingValue(row.setting, next.trim() === "" ? undefined : next),
         openPath: (path, place) => void deps.open(path, { place }),
         notify: (message) => window.alert(message),
-        contextMenu: deps.contextMenu,
         folders: {
           within: node.path,
-          isOpen: (folder) => !collapsed.isCollapsed(folder),
           openFolder: (folder) => {
             handle.close();
             deps.openDirectory(folder);

@@ -143,7 +143,7 @@
 @import "./styles/folder-context.css" layer(components);
 @import "./styles/library-properties.css" layer(components);
 @import "./styles/context-settings.css" layer(components);
-@import "./styles/folder-chooser.css" layer(components);
+@import "./styles/tree-picker.css" layer(components);
 @import "./styles/dialog.css" layer(primitives);
 @import "./styles/list-item.css" layer(primitives);
 @import "./styles/manage-spaces.css" layer(components);
