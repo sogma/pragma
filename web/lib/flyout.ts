@@ -25,9 +25,9 @@ export function positionPopover(popover: HTMLElement, anchor: HTMLElement): void
   popover.style.top = `${top}px`;
 }
 
-// Outside-click and resize dismissal for an anchored flyout. The returned
-// teardown removes `el` itself and hands focus back to `anchor` when it was
-// inside.
+// Outside-click and resize dismissal for an anchored flyout, whose own
+// targets `holds` names. The returned teardown removes `el` itself and hands
+// focus back to `anchor` when it was inside.
 //
 // A press outside closes the flyout only once it ends as a click, so a
 // press that becomes a drag, a file dragged in from the tree, leaves it
@@ -37,9 +37,14 @@ export function positionPopover(popover: HTMLElement, anchor: HTMLElement): void
 // A press in a menu leaves the flyout open: anything outside closes the
 // flyout first, so a menu showing over it was opened from it, as a Flow
 // picker is from a Class's Toolkit, and a pick there is part of its use.
-function wireFlyoutDismiss(el: HTMLElement, anchor: HTMLElement, onDismiss: () => void): () => void {
+function wireFlyoutDismiss(
+  el: HTMLElement,
+  anchor: HTMLElement,
+  holds: (target: Node) => boolean,
+  onDismiss: () => void,
+): () => void {
   const outside = (target: EventTarget | null): boolean => {
-    if (!(target instanceof Node) || el.contains(target) || anchor.contains(target)) return false;
+    if (!(target instanceof Node) || holds(target)) return false;
     return !(target instanceof Element && target.closest('[role="menu"]'));
   };
   let pressedOutside = false;
@@ -77,50 +82,66 @@ export interface Flyout {
   reposition(): void;
 }
 
-// One open at a time, as a menu is: opening one closes whatever another
-// opener left open.
-let openFlyoutTeardown: (() => void) | null = null;
+interface OpenFlyout {
+  element: HTMLElement;
+  close(): void;
+}
+
+// The open popovers, each opened from inside the one before it. One opened
+// anywhere else closes them all first, as a menu does, so one stays open at
+// a time, besides one opened from inside it.
+const stack: OpenFlyout[] = [];
 
 /** Opens `element` as a popover under `anchor`, or above it where it won't
  * fit, closed by an outside click, a resize, Escape, or focus moving away.
  * `onClose` hears every way it closes. */
 export function openFlyout(anchor: HTMLElement, element: HTMLElement, onClose?: () => void): Flyout {
-  openFlyoutTeardown?.();
+  const opener = stack.findLastIndex((open) => open.element.contains(anchor));
+  for (const open of stack.slice(opener + 1).reverse()) open.close();
   document.body.appendChild(element);
   positionPopover(element, anchor);
+
+  const self: OpenFlyout = { element, close };
+  // A popover opened from inside it is part of its use, as its anchor is.
+  const holds = (target: Node): boolean =>
+    element.contains(target) ||
+    anchor.contains(target) ||
+    stack.slice(stack.indexOf(self) + 1).some((open) => open.element.contains(target));
 
   // Focus leaving closes it as an outside click does, so a keyboard move
   // into another editor group can't leave it open behind. A menu it opened,
   // or a modal dialog over it, is part of its use and leaves it open.
   const onFocusIn = (event: FocusEvent): void => {
     const target = event.target;
-    if (!(target instanceof Node) || element.contains(target) || anchor.contains(target)) return;
+    if (!(target instanceof Node) || holds(target)) return;
     if (target instanceof Element && target.closest('[role="menu"], [aria-modal="true"]')) return;
     close();
   };
   document.addEventListener("focusin", onFocusIn);
-  const unwire = wireFlyoutDismiss(element, anchor, () => close());
+  const unwire = wireFlyoutDismiss(element, anchor, holds, () => close());
   let closed = false;
   function close(): void {
     if (closed) return;
     closed = true;
+    // What it opened closes first, while it still holds focus to hand back.
+    while (stack.includes(self) && stack.at(-1) !== self) stack.at(-1)?.close();
+    if (stack.includes(self)) stack.splice(stack.indexOf(self), 1);
     document.removeEventListener("focusin", onFocusIn);
     unwire();
-    if (openFlyoutTeardown === close) openFlyoutTeardown = null;
     onClose?.();
   }
-  openFlyoutTeardown = close;
+  stack.push(self);
   return { element, close, reposition: () => positionPopover(element, anchor) };
 }
 
-/** Escape closes the open popover wherever focus is: below a dialog and a
- * menu, which claim it first, and above a pane's own transient. */
+/** Escape closes the topmost popover wherever focus is: below a dialog and
+ * a menu, which claim it first, and above a pane's own transient. */
 export function registerFlyoutEscape(commands: CommandRegistry, keybindings: KeybindingRegistry): void {
   commands.register({
     id: "flyout.close",
     label: "Close popover",
-    when: () => openFlyoutTeardown !== null,
-    run: () => openFlyoutTeardown?.(),
+    when: () => stack.length > 0,
+    run: () => stack.at(-1)?.close(),
   });
   keybindings.register({ key: "Escape", command: "flyout.close", weight: 60 });
 }

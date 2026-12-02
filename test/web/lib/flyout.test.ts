@@ -113,6 +113,58 @@ describe("one popover at a time", () => {
   });
 });
 
+// One opened from a control inside another, as a picker is from a Links popover.
+async function nested() {
+  const outer = await setup();
+  const anchor = document.createElement("button");
+  outer.panel.append(anchor);
+  const panel = document.createElement("div");
+  const onClose = vi.fn();
+  openFlyout(anchor, panel, onClose);
+  await tick();
+  return { outer, inner: { anchor, panel, onClose } };
+}
+
+describe("a popover opened from inside another", () => {
+  const shown = (...panels: HTMLElement[]) => panels.map((panel) => panel.isConnected);
+
+  it("stays over it, both open through presses and focus in the inner one", async () => {
+    const { outer, inner } = await nested();
+    expect(shown(outer.panel, inner.panel)).toEqual([true, true]);
+    press(inner.panel);
+    click(inner.panel);
+    const field = document.createElement("input");
+    inner.panel.append(field);
+    field.focus();
+    expect(shown(outer.panel, inner.panel)).toEqual([true, true]);
+  });
+
+  it("closes alone on a click in the one it opened from", async () => {
+    const { outer, inner } = await nested();
+    press(outer.panel);
+    click(outer.panel);
+    expect(shown(outer.panel, inner.panel)).toEqual([true, false]);
+    expect(outer.onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes first when the one it opened from closes, as on a click outside both", async () => {
+    const { outer, inner } = await nested();
+    const order: string[] = [];
+    inner.onClose.mockImplementation(() => order.push("inner"));
+    outer.onClose.mockImplementation(() => order.push("outer"));
+    press(outer.outside);
+    click(outer.outside);
+    expect(shown(outer.panel, inner.panel)).toEqual([false, false]);
+    expect(order).toEqual(["inner", "outer"]);
+  });
+
+  it("closes with it when a popover opens anywhere else", async () => {
+    const { outer, inner } = await nested();
+    const other = await setup();
+    expect(shown(outer.panel, inner.panel, other.panel)).toEqual([false, false, true]);
+  });
+});
+
 describe("a popover's Escape", () => {
   const context = (): CommandContext => ({ tab: {} as CommandContext["tab"], pane: undefined });
   const pressEscape = (target: Element) =>
@@ -152,6 +204,16 @@ describe("a popover's Escape", () => {
     pressEscape(anchor);
     expect(closeMenu).toHaveBeenCalledOnce();
     expect(panel.isConnected).toBe(true);
+    attached.dispose();
+  });
+
+  it("closes the one opened from inside another first", async () => {
+    const { attached } = dispatcher();
+    const { outer, inner } = await nested();
+    pressEscape(inner.anchor);
+    expect([outer.panel.isConnected, inner.panel.isConnected]).toEqual([true, false]);
+    pressEscape(outer.anchor);
+    expect(outer.panel.isConnected).toBe(false);
     attached.dispose();
   });
 });
