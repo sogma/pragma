@@ -150,8 +150,16 @@
   cursor: pointer;
 }
 
-.class-link-open:hover {
+.class-link-open:hover:not(:disabled) {
   background: var(--bg-hover);
+}
+
+.class-link-open:disabled {
+  cursor: default;
+}
+
+.class-link.is-missing .class-link-name {
+  color: var(--text-muted);
 }
 
 .class-link-open > [data-entry-icon] {

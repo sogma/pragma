@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import { parseTableFile } from "../../../../src/protocol/tableFile.ts";
 import { changeTableColumnId, type TableFileResponse } from "../../../../web/core/apiClient.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import { createTableView } from "../../../../web/view/panes/tablePane.ts";
 import { openValue } from "../../support/inPlace.ts";
+import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
 import { testContextMenu } from "../../support/testContextMenu.ts";
 
 vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -1381,7 +1382,9 @@ describe("a Table's links and a toolkit click", () => {
     expect(linksButtonOf(library.tableView).hidden).toBe(true);
   });
 
-  it("lists its Flows in Links, removes one, and reads the toolkits again once that save is written", () => {
+  it("lists its Flows in Links, removes one, and reads the toolkits again once that save is written", async () => {
+    await listSpace({ files: ["tools/make.flow.html", "tools/cut.flow.html"], folders: ["tools"], scopes: [] });
+    onTestFinished(() => unlistSpace());
     const { tableView, scheduleSave, linksWritten } = setup(false, false);
     tableView.render(sampleFile({ links: ["tools/make.flow.html", "tools/cut.flow.html"] }));
     linksButtonOf(tableView).click();

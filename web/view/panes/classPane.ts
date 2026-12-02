@@ -36,7 +36,6 @@ import {
 import { serializeClassFile } from "../../../src/protocol/classHtml.ts";
 import { entryNameForTitle } from "../../../src/protocol/entryName.ts";
 import { editFrontmatter } from "../../../src/protocol/frontmatter.ts";
-import { resolveFileReference } from "../../../src/protocol/relativeReference.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -127,7 +126,7 @@ import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSor
 import type { FormatRegistry } from "../../services/formats.ts";
 import { createMediaField, mediaImportFor, promptMediaFolder, resolveMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/menus.ts";
-import { createPathField } from "../../services/pathField.ts";
+import { createPathField, readPathValue } from "../../services/pathField.ts";
 import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { linkRoots, openTreePicker } from "../../services/treePicker.ts";
@@ -610,12 +609,14 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       return link ? { link } : { refused: "This Class can't name that file." };
     },
     describeLink: (link) => {
-      const path = resolveFileReference(classDir(), link) ?? link;
+      const target = readPathValue(open?.file.path ?? "", link);
+      const path = target?.path ?? link;
       return {
         use: classLinkUse(path, inTemplateFolders),
         icon: entryIconAt(path, "file"),
         name: stripExtension(basenameOf(path)),
         path,
+        missing: !target?.present,
       };
     },
     openPath: deps.openPath,
@@ -812,13 +813,13 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   // The templates New note starts from: the Class's links to its space's
-  // Markdown templates, in its order, as paths from the root.
+  // Markdown templates that are there, in its order, as paths from the root.
   function noteTemplates(): string[] {
     if (!open) return [];
-    const dir = classDir();
+    const classPath = open.file.path;
     return open.file.links.flatMap((link) => {
-      const path = resolveFileReference(dir, link);
-      return path !== undefined && classLinkUse(path, inTemplateFolders) === "template" ? [path] : [];
+      const target = readPathValue(classPath, link);
+      return target?.present && classLinkUse(target.path, inTemplateFolders) === "template" ? [target.path] : [];
     });
   }
 

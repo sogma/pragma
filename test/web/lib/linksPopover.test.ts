@@ -10,7 +10,8 @@ import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 
 const USES: Record<string, ClassLinkUse> = { flow: "toolkit", md: "template", png: "reference" };
 
-function setup(owner: LinksOwner, initial: string[] = []) {
+// `gone` names the linked files the space no longer has.
+function setup(owner: LinksOwner, initial: string[] = [], gone: string[] = []) {
   const links = [...initial];
   const change = vi.fn((edit: (links: string[]) => void) => edit(links));
   let picked: ((link: string) => void) | undefined;
@@ -34,6 +35,7 @@ function setup(owner: LinksOwner, initial: string[] = []) {
       icon: { glyph: "file" } as never,
       name: link.replace(/\..*$/, ""),
       path: link,
+      missing: gone.includes(link),
     }),
     resized: vi.fn(),
   });
@@ -109,6 +111,22 @@ describe("createLinksPopover", () => {
     expect(close).toHaveBeenCalledTimes(1);
     panel.querySelector<HTMLButtonElement>(".class-link .class-icon-button")?.click();
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("marks a link whose file is gone as missing: it opens nothing, and its remove button still removes it", () => {
+    const { panel, links, names, rows, open, menuOpen } = setup("class", ["make.flow", "cut.flow"], ["make.flow"]);
+    expect(names()).toEqual(["Missing: make", "cut"]);
+    const [gone, kept] = [...panel.querySelectorAll(".class-link")];
+    expect([gone.classList.contains("is-missing"), kept.classList.contains("is-missing")]).toEqual([true, false]);
+    expect([rows()[0].disabled, rows()[0].dataset.tooltip]).toEqual([true, "make.flow"]);
+    rows()[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    rows()[0].dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    rows()[0].dispatchEvent(menu);
+    expect([open.mock.calls.length, menuOpen.mock.calls.length, menu.defaultPrevented]).toEqual([0, 0, true]);
+    gone.querySelector<HTMLButtonElement>(".class-icon-button")?.click();
+    expect(links).toEqual(["cut.flow"]);
+    expect(names()).toEqual(["cut"]);
   });
 
   it("adds a file dropped from the tree, and says why one is refused", () => {

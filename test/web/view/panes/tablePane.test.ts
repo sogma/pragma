@@ -797,6 +797,22 @@ describe("a Table's toolkits", () => {
     expect(pane.shownTable()?.toolkits).toEqual([cut]);
   });
 
+  it("marks a linked Flow the space no longer has as missing", async () => {
+    await listSpace({ files: ["tools/make.flow.html"], folders: ["tools"], scopes: [] });
+    try {
+      const { pane } = setup(file({ links: ["tools/make.flow.html", "tools/cut.flow.html"], toolkits: [make] }));
+      await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+      const links = [...(pane.toolbar?.querySelectorAll<HTMLButtonElement>(".table-toolbar-button") ?? [])].find(
+        (button) => button.textContent?.startsWith("Links"),
+      );
+      links?.click();
+      const names = [...document.querySelectorAll(".class-popover .class-link-name")].map((name) => name.textContent);
+      expect(names).toEqual(["make", "Missing: cut"]);
+    } finally {
+      await unlistSpace();
+    }
+  });
+
   it("takes the Table it shows at a click, with the rows ticked", async () => {
     const { pane } = setup(
       file({

@@ -7,7 +7,6 @@
 import { cardWithField } from "../../src/protocol/card.ts";
 import {
   CLASS_FIELD_TYPE_OPTIONS,
-  type ClassLinkUse,
   canBeFieldKey,
   FILE_FIELDS,
   fieldLabel,
@@ -26,12 +25,11 @@ import {
   FILTER_TESTS,
   type TableColumn,
 } from "../../src/protocol/types.ts";
-import type { EntryIcon } from "../core/paths.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { el } from "./dom.ts";
 import { createFieldPopover } from "./fieldPopover.ts";
 import { type Flyout, openFlyout } from "./flyout.ts";
-import { createLinksPopover } from "./linksPopover.ts";
+import { createLinksPopover, type LinksPopoverDeps } from "./linksPopover.ts";
 import type { OpenPlace } from "./openPlace.ts";
 
 // "rows" marks a change to which rows the Class holds, its own filter,
@@ -55,9 +53,8 @@ export interface ClassToolbarDeps {
   // A tree's file row dropped on Links, written from the Class's folder, or
   // why it can't be one. Undefined for a drop that isn't a tree row's.
   droppedFile(event: DragEvent): { link: string } | { refused: string } | undefined;
-  // A link as Links shows it: what it gives the rows, and its file's icon,
-  // name and path.
-  describeLink(link: string): { use: ClassLinkUse; icon: EntryIcon; name: string; path: string };
+  // A link as Links shows it.
+  describeLink: LinksPopoverDeps["describeLink"];
   // Opens a linked file, by its rooted path, where a click asks.
   openPath(path: string, place?: OpenPlace): void;
   contextMenu: Pick<ContextMenuService, "open">;

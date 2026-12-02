@@ -54,7 +54,7 @@ export interface FolderSettingField {
  * rooted, and whether it is a folder; undefined for an empty or unreadable
  * value. `present` is false only for a space entry the listing lacks: a
  * library's listing may not have landed, so its entries are taken on trust. */
-function readPathValue(
+export function readPathValue(
   docPath: string,
   value: string,
 ): { path: string; folder: boolean; present: boolean } | undefined {

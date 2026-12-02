@@ -6,6 +6,9 @@
 //
 // A linked file's row opens it as a Links tab row does: a click where it
 // asks (lib/openPlace.ts), a right-click for the menu every file link has.
+//
+// A link whose file is gone stays, marked missing, until it is removed: the
+// file may come back from the Trash, and the link works again.
 import type { ClassLinkUse } from "../../src/protocol/class.ts";
 import type { EntryIcon } from "../core/paths.ts";
 import type { ContextMenuService } from "../services/menus.ts";
@@ -33,8 +36,9 @@ export interface LinksPopoverDeps {
   // A tree's file row dropped on the popover, written from the owner's
   // folder, or why it can't be one. Undefined for a drop that isn't a tree row's.
   droppedFile(event: DragEvent): { link: string } | { refused: string } | undefined;
-  // A link as the popover shows it: what it gives, and its file's icon, name and path.
-  describeLink(link: string): { use: ClassLinkUse; icon: EntryIcon; name: string; path: string };
+  // A link as the popover shows it: what it gives, its file's icon, name and
+  // path, and whether the space has that file.
+  describeLink(link: string): { use: ClassLinkUse; icon: EntryIcon; name: string; path: string; missing: boolean };
   // The popover's content changed height, so its flyout places it again.
   resized(): void;
 }
@@ -94,24 +98,29 @@ export function createLinksPopover(deps: LinksPopoverDeps): HTMLElement {
       const title = el("div", "caption class-popover-heading", heading);
       title.appendChild(el("span", "class-links-gives", ` · ${gives}`));
       body.appendChild(title);
-      for (const { index, icon, name, path } of shown) {
+      for (const { index, icon, name, path, missing } of shown) {
         const row = el("div", "class-link");
+        row.classList.toggle("is-missing", missing);
         const file = el("button", "class-link-open");
         file.type = "button";
+        file.disabled = missing;
         file.dataset.tooltip = path;
         const glyph = el("span");
         setEntryIcon(glyph, icon);
-        file.append(glyph, el("span", "class-link-name", name));
-        listenForOpens(
-          file,
-          () => file,
-          (_, place) => {
-            deps.close();
-            deps.open(path, place);
-          },
-        );
+        file.append(glyph, el("span", "class-link-name", missing ? `Missing: ${name}` : name));
+        if (!missing) {
+          listenForOpens(
+            file,
+            () => file,
+            (_, place) => {
+              deps.close();
+              deps.open(path, place);
+            },
+          );
+        }
         file.addEventListener("contextmenu", (event) => {
           event.preventDefault();
+          if (missing) return;
           deps.contextMenu.open({
             menu: LINKS_POPOVER_MENU,
             arg: { file: path },

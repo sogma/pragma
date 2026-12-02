@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SpaceTreeNode } from "../../../../src/protocol/api.ts";
 import type { ClassRow } from "../../../../src/protocol/class.ts";
 import { parseClassFile } from "../../../../src/protocol/classFile.ts";
@@ -21,6 +21,7 @@ import { testFormats } from "../../support/formats.ts";
 import { openValue } from "../../support/inPlace.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 import { testPreviewSources } from "../../support/previewSources.ts";
+import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
 import { testContextMenu } from "../../support/testContextMenu.ts";
 
 // The space lists `_templates/` for templates, for this test alone.
@@ -1078,6 +1079,23 @@ describe("classPane: a pane too narrow for its toolbar", () => {
 });
 
 describe("classPane: its links", () => {
+  // The files the space has, which a link is found among: a link to any
+  // other file is missing.
+  beforeEach(() =>
+    listSpace({
+      files: [
+        "tools/lyrics.flow.html",
+        "tools/polish.flow.html",
+        "shots/guide.md",
+        "_templates/shot.md",
+        "_templates/still.md",
+      ],
+      folders: ["tools", "shots", "_templates"],
+      scopes: [],
+    }),
+  );
+  afterEach(() => unlistSpace());
+
   const popover = () => document.querySelector<HTMLElement>('.class-popover[aria-label="Links"]');
   const named = () => texts(popover() ?? document.body, ".class-link-name");
   const openLinks = (pane: EditorPane) =>
@@ -1183,6 +1201,21 @@ describe("classPane: its links", () => {
     expect(deps.createFile).not.toHaveBeenCalled();
     expect(deps.editProperties.mock.calls[0][0]).toBe("shots/Dolly in.md");
     expect(edited).toEqual({ status: "approved" });
+  });
+
+  it("marks a link whose file is gone as missing, still removable, and starts New note from no template that's gone", async () => {
+    listTemplates();
+    const links = ["../tools/retired.flow.html", "../_templates/old.md", "../_templates/shot.md", "guide.md"];
+    const { pane, saved } = await setup(classFile({ links }));
+    pane.element.querySelector<HTMLButtonElement>(".data-table-add-row")?.click();
+    expect(pane.element.querySelector(".class-new-note-hint")?.textContent).toBe("Made in shots/ from shot.");
+    expect(pane.element.querySelector(".class-new-note-template")).toBeNull();
+
+    openLinks(pane);
+    expect(named()).toEqual(["Missing: retired", "Missing: old", "shot", "guide"]);
+    press("Remove this link");
+    expect(saved()?.links).toEqual(["../_templates/old.md", "../_templates/shot.md", "guide.md"]);
+    expect(named()).toEqual(["Missing: old", "shot", "guide"]);
   });
 
   it("asks which template a new note starts from when the Class links several", async () => {

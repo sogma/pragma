@@ -2,7 +2,6 @@ import type { CardMode, TextToolkitInfo } from "../../../src/protocol/api.ts";
 import { cardWithField, cardWithFieldRenamed, cardWithoutField } from "../../../src/protocol/card.ts";
 import { columnIdFor, columnIdOf } from "../../../src/protocol/columnId.ts";
 import { isPrivateMetadata, stampTableDates, TABLE_DATE_KEYS } from "../../../src/protocol/metadata.ts";
-import { resolveFileReference } from "../../../src/protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, isLibraryRoot, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { serializeTableFile } from "../../../src/protocol/tableHtml.ts";
 import type {
@@ -69,6 +68,7 @@ import { fieldSettingItems } from "../../services/fieldSettings.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import { promptMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
+import { readPathValue } from "../../services/pathField.ts";
 import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
@@ -700,9 +700,11 @@ export function createTableView(deps: TableViewDeps): TableView {
       },
       droppedFile: droppedFlow,
       describeLink(link) {
-        const path = resolveFileReference(tableDir(), link) ?? link;
+        const target = readPathValue(activeTable?.file.path ?? "", link);
+        const path = target?.path ?? link;
         const use = isFlowFile(path) ? "toolkit" : "reference";
-        return { use, icon: entryIconAt(path, "file"), name: stripExtension(basenameOf(path)), path };
+        const name = stripExtension(basenameOf(path));
+        return { use, icon: entryIconAt(path, "file"), name, path, missing: !target?.present };
       },
       resized: () => linksFlyout?.reposition(),
     });
