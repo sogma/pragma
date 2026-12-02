@@ -37,6 +37,7 @@ import { bytesToBase64 } from "../lib/base64.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { LlmCallOutcome } from "../services/modelConsole.ts";
 import { jobsFeed } from "./jobsFeed.ts";
+import { fitImagesForModel } from "./modelImages.ts";
 
 // The route answers once the job is recorded, and the run waits on the job
 // through the window's jobs feed, never holding a request for a result's
@@ -153,9 +154,11 @@ const browserSandbox: SandboxPort = {
   updateRow: sandboxUpdateRow,
   writeTable: sandboxWriteTable,
   addToNote: sandboxAddToNote,
-  generate: sandboxGenerate,
-  generateOptions: sandboxGenerateOptions,
-  generateObjects: sandboxGenerateObjects,
+  generate: async (kind, path, body, signal) => sandboxGenerate(kind, path, await fitImagesForModel(body), signal),
+  generateOptions: async (kind, path, body, signal) =>
+    sandboxGenerateOptions(kind, path, await fitImagesForModel(body), signal),
+  generateObjects: async (kind, path, body, signal) =>
+    sandboxGenerateObjects(kind, path, await fitImagesForModel(body), signal),
   generateImage,
   generateVideo,
 };
