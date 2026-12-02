@@ -222,7 +222,7 @@ External harnesses use Pragma's MCP server to read the space and run permitted F
 
 ### The embedded copilot
 
-The copilot runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` sends image bytes, for that turn alone; history remains text.
+The copilot runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` and `look_at_gallery` send image bytes, for that turn alone; history remains text.
 
 Session chats belong to scopes and stay while their scope is visible. Replies and proposals remain with their originating chat. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the copilot is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
 

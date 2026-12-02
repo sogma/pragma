@@ -116,7 +116,7 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
   return shown ? { view: "document", ...shown, selection } : { view: "none" };
 }
 
-export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources }: RouteContext): void {
+export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thumbnails }: RouteContext): void {
   app.all("/api/find-context", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
@@ -147,6 +147,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources }: R
         beside: beside.view === "none" ? undefined : beside,
         selected: parseSelectedFile(spaceRoot, (name) => c.req.query(name)),
         contextSources,
+        thumbnails,
       });
       return c.json<ChatResponse>(result);
     } catch (error) {

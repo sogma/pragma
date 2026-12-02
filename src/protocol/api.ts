@@ -1525,6 +1525,9 @@ export interface ChatResponse {
   // The images the copilot looked at this turn, by space path: each one was
   // sent to the model, which the writer is told under the reply.
   lookedAt?: string[];
+  // Set when the copilot looked at a gallery's thumbnails this turn: the
+  // folder, by space path ("" for the space's own), and how many were sent.
+  lookedAtGallery?: { folder: string; images: number };
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
 }

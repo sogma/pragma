@@ -382,6 +382,28 @@ describe("a turn about the screen", () => {
     expect(note?.querySelector(".chat-looked-at")?.classList.contains("is-list")).toBe(false);
     expect(note?.querySelectorAll(".chat-looked-at-paths > .path-label")).toHaveLength(1);
   });
+
+  it("says how many of a gallery's images the copilot looked at, and in which folder", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "Mostly night.",
+      lookedAtGallery: { folder: "shots", images: 20 },
+    });
+
+    await sendTurn();
+    const note = document.querySelector("#chat-messages .chat-message.assistant")?.nextElementSibling;
+    expect(note?.querySelector(".chat-looked-at-words")?.textContent).toBe("Looked at 20 images in");
+    const labels = [...(note?.querySelectorAll<HTMLElement>(".chat-looked-at-paths > .path-label") ?? [])];
+    expect(labels.map((label) => label.dataset.tooltip)).toEqual(["shots"]);
+  });
+
+  it("names the space when its own folder was the gallery", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "A cat.", lookedAtGallery: { folder: "", images: 1 } });
+
+    await sendTurn();
+    const note = document.querySelector("#chat-messages .chat-message.assistant")?.nextElementSibling;
+    expect(note?.querySelector(".chat-looked-at-words")?.textContent).toBe("Looked at 1 image in the space");
+    expect(note?.querySelector(".chat-looked-at-paths")).toBeNull();
+  });
 });
 
 // The scopes on screen: the focused tab's, then every group's.

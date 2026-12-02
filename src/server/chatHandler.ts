@@ -34,6 +34,7 @@ import {
   isFlowFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
+  thumbnailKindForPath,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
@@ -42,7 +43,7 @@ import type { ContextSourceRegistry } from "./copilotContext.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
-import { resolveRootedPath } from "./rootedFiles.ts";
+import { formatWithinRoot, type ResolvedRootedPath, resolveRootedPath } from "./rootedFiles.ts";
 import {
   findNearestReadme,
   readRasterImage,
@@ -54,6 +55,7 @@ import {
 } from "./spaceFiles.ts";
 import { createSpaceReader, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
+import { fileVersion, type ThumbnailFacts, type ThumbnailStore, thumbnailMediaType } from "./thumbnailStore.ts";
 import { buildTree, filterPrivateNodes, isPrivateFile, scopesOnDisk, spaceListing } from "./tree.ts";
 
 /** The link the copilot copies to name an entry, a folder ending in `/`;
@@ -155,6 +157,17 @@ const REASONING_OUTPUT_TOKENS = 64_000;
 const CHAT_ANSWER_LIMIT = 20_000;
 const CHAT_SEARCH_MATCHES = 50;
 const CHAT_LINE_CHARS = 200;
+
+// How many thumbnails one look at a gallery sends, and one turn at most.
+// Each rides along with every later step of the turn, and a provider may
+// refuse a request carrying more than 100 images.
+const GALLERY_LOOK_IMAGES = 20;
+const GALLERY_TURN_IMAGES = 40;
+
+// Asks for a thumbnail at low detail, a flat charge per image, of the one
+// provider that takes it per image. Another sets a resolution for a whole
+// request only, which would blur a full image looked at in the same turn.
+const LOW_DETAIL = { openai: { imageDetail: "low" } };
 
 /** An image is the one view a library's file comes in, so it also carries the
  * path it's named by: bare in the space, `lib:<id>/…` in a library. */
@@ -366,11 +379,18 @@ async function describeSelectedNode(
  * every tree a model is handed.
  *
  * A library's folder, under the library's `rootDir`, keeps no order. */
-async function describeFolder(rootDir: string, dirPath: string, library = false): Promise<string> {
-  const entries = await filterPrivateNodes(
+// A folder's entries as the copilot is told them: the folder's own order,
+// private files left out. A gallery look numbers them the same way, so a
+// position it gives is the one in this listing.
+async function folderEntries(rootDir: string, dirPath: string, library = false) {
+  return filterPrivateNodes(
     rootDir,
     await buildTree(dirPath, rootDir, library ? "library" : "space", { depth: 1, ...(library ? {} : spaceListing()) }),
   );
+}
+
+async function describeFolder(rootDir: string, dirPath: string, library = false): Promise<string> {
+  const entries = await folderEntries(rootDir, dirPath, library);
   if (entries.length === 0) return "The folder is empty.";
   if (library) return `Its entries are: ${entries.map((node) => node.name).join(", ")}.`;
   if (readStructure(dirPath)) {
@@ -381,6 +401,77 @@ async function describeFolder(rootDir: string, dirPath: string, library = false)
   }
   const names = entries.map((node) => node.name).join(", ");
   return `It has no \`_structure.json\`, so its entries come in the folder's own order: ${names}.`;
+}
+
+/** One entry a gallery look names: its line, and its thumbnail when it has one. */
+type GalleryItem = { text: string; image?: { mediaType: string; data: Uint8Array } };
+
+// A clip's length as the player shows it: 0:05, 1:02:03.
+function clipLength(seconds: number): string {
+  const whole = Math.round(seconds);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const [hours, minutes] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60)];
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(whole % 60)}` : `${minutes}:${pad(whole % 60)}`;
+}
+
+function describeThumbnail(kind: "image" | "video", { width, height, duration }: ThumbnailFacts): string {
+  return kind === "video" && duration !== undefined
+    ? `video, ${width} × ${height}, ${clipLength(duration)}`
+    : `${kind}, ${width} × ${height}`;
+}
+
+/** A look at a space gallery from position `from`: the next images and clips,
+ * each with the thumbnail the gallery made of it, sending at most `room`.
+ * One with no thumbnail yet is named as not seen, so the model doesn't take
+ * the gap for the folder's end. */
+async function lookAtGallery(
+  folder: ResolvedRootedPath,
+  store: ThumbnailStore,
+  from: number,
+  room: number,
+): Promise<GalleryItem[]> {
+  const turnLimit =
+    `That's the ${GALLERY_TURN_IMAGES} thumbnails one turn may see. Answer from those; the rest can be ` +
+    "seen in a later turn.";
+  if (room <= 0) return [{ text: turnLimit }];
+  const entries = await folderEntries(folder.rootDir, folder.filePath);
+  const items: GalleryItem[] = [];
+  let walked = 0;
+  let sent = 0;
+  for (let index = from - 1; index < entries.length; index++) {
+    const node = entries[index];
+    if (node.type !== "file") continue;
+    const file = path.join(folder.filePath, node.name);
+    const named = `${index + 1}. \`${formatWithinRoot(folder, file)}\``;
+    const kind = thumbnailKindForPath(node.name);
+    if (!kind) {
+      if (imageMediaTypeForPath(node.name)) {
+        items.push({ text: `${named}: a vector image; read_space_file reads its source.` });
+      }
+      continue;
+    }
+    if (sent === room) return [...items, { text: turnLimit }];
+    if (walked === GALLERY_LOOK_IMAGES) {
+      const next = `More follow: call look_at_gallery with from ${index + 1} for the next ${GALLERY_LOOK_IMAGES}.`;
+      return [...items, { text: next }];
+    }
+    walked++;
+    const stats = await stat(file).catch(() => undefined);
+    if (!stats) continue;
+    const key = { root: folder.rootDir, file, version: fileVersion(stats) };
+    const facts = await store.facts(key);
+    const data = facts && facts.thumbnail !== false ? await store.read(key) : undefined;
+    const mediaType = data && thumbnailMediaType(data);
+    if (!facts) {
+      items.push({ text: `${named}: ${kind}, not seen: it has no thumbnail until the gallery shows its tile.` });
+    } else if (!data || !mediaType) {
+      items.push({ text: `${named}: ${describeThumbnail(kind, facts)}, not seen: the browser couldn't draw it.` });
+    } else {
+      items.push({ text: `${named}: ${describeThumbnail(kind, facts)}`, image: { mediaType, data } });
+      sent++;
+    }
+  }
+  return items.length > 0 ? items : [{ text: `There are no images or clips from position ${from} on.` }];
 }
 
 /** The tab the writer's other editor group shows. Named, never quoted: the
@@ -678,7 +769,7 @@ export async function runChat(
   history: ChatMessage[],
   message: string,
   modelRef: string | undefined,
-  turn: ChatTurn & { contextSources?: ContextSourceRegistry } = {},
+  turn: ChatTurn & { contextSources?: ContextSourceRegistry; thumbnails?: ThumbnailStore } = {},
 ): Promise<ChatResponse> {
   if (!modelRef) throw noTextModelError();
   // Opened up front, before any space reads, so a missing or unusable key
@@ -716,11 +807,14 @@ export async function runChatOn(
     beside,
     selected,
     contextSources,
+    thumbnails,
     imagesInToolResults = false,
     reasons = false,
   }: ChatTurn & {
     external?: ExternalTools;
     contextSources?: ContextSourceRegistry;
+    // Where the galleries' thumbnails are kept; without it no gallery look.
+    thumbnails?: ThumbnailStore;
     imagesInToolResults?: boolean;
     // Whether the model takes an effort level, which is to say it thinks.
     reasons?: boolean;
@@ -853,27 +947,41 @@ export async function runChatOn(
   if (selectedOnDisk && !selectedOnDisk.folder && rasterImageMediaTypeForPath(selectedOnDisk.filePath)) {
     onScreenImages.push({ view: "image", filePath: selectedOnDisk.filePath, path: selectedOnDisk.path });
   }
+  // A gallery of the space shows its folder's images: each counts as on
+  // screen for look_at_image, and look_at_gallery shows their thumbnails.
+  const gallery =
+    context.view === "folder" && !isLibraryPath(addressOf(spaceRoot, context))
+      ? resolveRootedPath(spaceRoot, addressOf(spaceRoot, context), "read")
+      : undefined;
+  const inGallery = (filePath: string): ImageView | undefined =>
+    gallery && path.dirname(filePath) === gallery.filePath && rasterImageMediaTypeForPath(filePath)
+      ? { view: "image", filePath, path: formatWithinRoot(gallery, filePath) }
+      : undefined;
   const lookedAt: string[] = [];
-  let imagesForNextStep: Array<{ path: string; mediaType: string; data: Uint8Array }> = [];
+  let lookedAtGallery: ChatResponse["lookedAtGallery"];
+  let imagesForNextStep: Array<{ caption: string; mediaType: string; data: Uint8Array; low?: boolean }> = [];
   const imageTools: ToolSet = {};
-  if (onScreenImages.length > 0) {
+  if (onScreenImages.length > 0 || gallery) {
     imageTools.look_at_image = tool({
       description:
         "See an image the writer has on screen, by the path it's named by above. Each call " +
         "sends you the whole image, so call it only when the answer depends on what the image depicts: " +
         "never for what you're already told, such as its name or folder, nor for a task its content " +
         "doesn't change. You see it for this turn alone: for a later question about what it depicts, " +
-        "look again.",
+        "look again." +
+        (gallery ? " Every image in the gallery the writer is viewing counts as on screen." : ""),
       inputSchema: z.object({
         path: z.string().describe("Path of an image the writer has on screen, as it's named above"),
       }),
       execute: async (input) => {
         const { filePath } = resolveRootedPath(spaceRoot, input.path, "read");
-        const shown = onScreenImages.find((view) => view.filePath === filePath);
+        const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
         if (!shown) throw new Error(`\`${input.path}\` isn't an image the writer has on screen.`);
         const image = await readRasterImage(spaceRoot, shown.path);
         if (!lookedAt.includes(shown.path)) lookedAt.push(shown.path);
-        if (!imagesInToolResults) imagesForNextStep.push({ path: shown.path, ...image });
+        if (!imagesInToolResults) {
+          imagesForNextStep.push({ caption: `The image \`${shown.path}\` you asked to look at:`, ...image });
+        }
         return { path: shown.path, ...image };
       },
       toModelOutput: ({ output }) =>
@@ -886,6 +994,62 @@ export async function runChatOn(
               ],
             }
           : { type: "text", value: `The image \`${output.path}\` follows, in the next message.` },
+    });
+  }
+
+  // A gallery's images reach the model as the thumbnails the gallery made,
+  // never the files, numbered as the folder's listing above is: this
+  // install's sort stays the gallery's own (localSorts.ts).
+  if (gallery && thumbnails) {
+    const store = thumbnails;
+    let sentThisTurn = 0;
+    imageTools.look_at_gallery = tool({
+      description:
+        "See the images and clips in the gallery the writer is viewing, as its thumbnails (at most 512 px), " +
+        `${GALLERY_LOOK_IMAGES} at a time in the folder's order, each after its position and path. Call it ` +
+        "only when the answer depends on what they depict, and then without asking first. One turn sees at " +
+        `most ${GALLERY_TURN_IMAGES}. For one image in full detail, use look_at_image.`,
+      inputSchema: z.object({
+        from: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("The position to start from, as the folder's listing numbers its entries; 1 when omitted"),
+      }),
+      execute: async ({ from = 1 }) => {
+        const items = await lookAtGallery(gallery, store, from, GALLERY_TURN_IMAGES - sentThisTurn);
+        const seen = items.flatMap((item) => (item.image ? [{ caption: item.text, ...item.image }] : []));
+        sentThisTurn += seen.length;
+        if (sentThisTurn > 0) {
+          lookedAtGallery = { folder: formatWithinRoot(gallery, gallery.filePath), images: sentThisTurn };
+        }
+        if (!imagesInToolResults) imagesForNextStep.push(...seen.map((image) => ({ ...image, low: true })));
+        return items;
+      },
+      toModelOutput: ({ output }) => {
+        const shown = output.filter((item) => item.image).length;
+        if (!imagesInToolResults) {
+          const follow = shown > 0 ? [`The ${shown} thumbnails follow, in the next message.`] : [];
+          return { type: "text", value: [...output.map((item) => item.text), ...follow].join("\n") };
+        }
+        return {
+          type: "content",
+          value: output.flatMap((item) => [
+            { type: "text" as const, text: item.text },
+            ...(item.image
+              ? [
+                  {
+                    type: "file" as const,
+                    data: { type: "data" as const, data: item.image.data },
+                    mediaType: item.image.mediaType,
+                    providerOptions: LOW_DETAIL,
+                  },
+                ]
+              : []),
+          ]),
+        };
+      },
     });
   }
 
@@ -1112,7 +1276,11 @@ export async function runChatOn(
           "folder open in the gallery rather than a single document — there is nothing open to " +
           "edit right now. Use list_space_files, search_space_files, and read_space_file to look " +
           "at its entries (or anything else in the space) when answering needs more than the " +
-          "entries and descriptions already given to you below."
+          "entries and descriptions already given to you below." +
+          (imageTools.look_at_gallery
+            ? " You know its images' names, not what they depict: call look_at_gallery when the answer " +
+              "depends on what they show, and then without asking first."
+            : "")
         : "You are a writing collaborator embedded in a text editor. The writer doesn't have a text " +
           "document open right now — what they're looking at is described below — so there is " +
           "nothing open to edit. Use list_space_files, search_space_files, and read_space_file to " +
@@ -1202,8 +1370,13 @@ export async function runChatOn(
           const images = imagesForNextStep;
           imagesForNextStep = [];
           const content = images.flatMap((image) => [
-            { type: "text" as const, text: `The image \`${image.path}\` you asked to look at:` },
-            { type: "file" as const, mediaType: image.mediaType, data: image.data },
+            { type: "text" as const, text: image.caption },
+            {
+              type: "file" as const,
+              mediaType: image.mediaType,
+              data: image.data,
+              ...(image.low && { providerOptions: LOW_DETAIL }),
+            },
           ]);
           return { ...lastStep, messages: [...stepMessages, { role: "user", content }] };
         },
@@ -1229,12 +1402,15 @@ export async function runChatOn(
       if (failure) throw failure.error;
       return { text: await turn.text, steps: await turn.steps };
     } catch (error) {
-      if (lookedAt.length > 0 && refusedRequest(error)) {
-        const named = lookedAt.map((looked) => `"${looked}"`).join(" and ");
-        throw new Error(
-          `This model couldn't take ${lookedAt.length === 1 ? "the image" : "the images"} ${named}: ${error.message}`,
-          { cause: error },
-        );
+      if ((lookedAt.length > 0 || lookedAtGallery) && refusedRequest(error)) {
+        const named = [
+          ...lookedAt.map((looked) => `"${looked}"`),
+          ...(lookedAtGallery ? [`the thumbnails in "${lookedAtGallery.folder || "."}"`] : []),
+        ].join(" and ");
+        const which = lookedAt.length === 1 && !lookedAtGallery ? "the image" : lookedAt.length > 0 ? "the images" : "";
+        throw new Error(`This model couldn't take ${which ? `${which} ` : ""}${named}: ${error.message}`, {
+          cause: error,
+        });
       }
       throw error;
     } finally {
@@ -1259,6 +1435,7 @@ export async function runChatOn(
     proposedDocument,
     proposedEdit,
     lookedAt: lookedAt.length > 0 ? lookedAt : undefined,
+    lookedAtGallery,
     unanswered,
   };
 }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, tool } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
@@ -13,7 +13,14 @@ import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
 import { type EditorContext, runChat, runChatOn, type SelectedFile } from "../../src/server/chatHandler.ts";
 import { createContextSources } from "../../src/server/copilotContext.ts";
 import type { McpConnector } from "../../src/server/mcpTools.ts";
+import { resolveRootedPath } from "../../src/server/rootedFiles.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
+import {
+  fileVersion,
+  type ThumbnailFacts,
+  type ThumbnailKey,
+  type ThumbnailStore,
+} from "../../src/server/thumbnailStore.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -71,6 +78,24 @@ function toolOutput(model: MockLanguageModelV4, call: number): string {
 
 function offeredTools(model: MockLanguageModelV4, call = 0): string[] {
   return (model.doStreamCalls[call].tools ?? []).map((tool) => tool.name);
+}
+
+// Bytes a store hands back as a WebP thumbnail: its header is all a look reads.
+const WEBP = Buffer.from("RIFF\x04\x00\x00\x00WEBPVP8 ", "latin1");
+
+// Thumbnails kept in memory, under the keys the disk store files them by.
+function memoryThumbnails(): ThumbnailStore {
+  const kept = new Map<string, { facts: ThumbnailFacts; bytes: Uint8Array | null }>();
+  const id = ({ root, file, version }: ThumbnailKey) => `${root}\n${file}\n${version}`;
+  return {
+    facts: async (key) => kept.get(id(key))?.facts,
+    read: async (key) => kept.get(id(key))?.bytes ?? undefined,
+    write: async (key, bytes, facts) => {
+      kept.set(id(key), { facts, bytes });
+    },
+    usage: async () => ({ bytes: 0, count: kept.size }),
+    clear: async () => kept.clear(),
+  };
 }
 
 // A 1×1 PNG, so a look reads real image bytes.
@@ -721,6 +746,199 @@ describe("runChatOn", () => {
         expect(system).toContain('`lib:footage/` "Footage". You may read it, but not change it.');
         expect(result.lookedAt).toEqual(["lib:footage/shots/still.png"]);
       });
+    });
+  });
+
+  describe("a gallery's thumbnails", () => {
+    let shots: string;
+    let store: ReturnType<typeof memoryThumbnails>;
+    const gallery = (): EditorContext => ({ view: "folder", dirPath: shots });
+    const keep = async (relative: string, facts: ThumbnailFacts, bytes: Uint8Array | null = WEBP) => {
+      const { rootDir, filePath } = resolveRootedPath(spaceRoot, relative, "read");
+      await store.write({ root: rootDir, file: filePath, version: fileVersion(await stat(filePath)) }, bytes, facts);
+    };
+    // The content a look handed the model, read from the next call's prompt.
+    const lookOutput = (model: MockLanguageModelV4, call: number) => {
+      const part = model.doStreamCalls[call].prompt.at(-1)?.content[0];
+      return part && typeof part === "object" && part.type === "tool-result" ? part.output : undefined;
+    };
+    const texts = (output: ReturnType<typeof lookOutput>) =>
+      output?.type === "content" ? output.value.flatMap((part) => (part.type === "text" ? [part.text] : [])) : [];
+    const files = (output: ReturnType<typeof lookOutput>) =>
+      output?.type === "content" ? output.value.filter((part) => part.type === "file") : [];
+
+    beforeEach(async () => {
+      store = memoryThumbnails();
+      shots = path.join(spaceRoot, "shots");
+      await mkdir(shots);
+    });
+
+    it("offers look_at_gallery in a space gallery, beside look_at_image for its images", async () => {
+      await writeFile(path.join(shots, "a.png"), PNG);
+      const withStore = scripted([{ text: "ok" }]);
+      await runChatOn(withStore, spaceRoot, gallery(), [], "hi", { thumbnails: store });
+      expect(offeredTools(withStore)).toEqual(expect.arrayContaining(["look_at_image", "look_at_gallery"]));
+      expect(String(withStore.doStreamCalls[0].prompt[0].content)).toContain(
+        "You know its images' names, not what they depict: call look_at_gallery when",
+      );
+
+      const withoutStore = scripted([{ text: "ok" }]);
+      await runChatOn(withoutStore, spaceRoot, gallery(), [], "hi");
+      expect(offeredTools(withoutStore)).toContain("look_at_image");
+      expect(offeredTools(withoutStore)).not.toContain("look_at_gallery");
+
+      const onDocument = scripted([{ text: "ok" }]);
+      await runChatOn(onDocument, spaceRoot, { view: "document", filePath: notePath }, [], "hi", { thumbnails: store });
+      expect(offeredTools(onDocument)).not.toContain("look_at_gallery");
+    });
+
+    it("leaves a library's gallery out", async () => {
+      const model = scripted([{ text: "ok" }]);
+      await runChatOn(model, spaceRoot, { view: "folder", dirPath: shots, path: "lib:footage/shots" }, [], "hi", {
+        thumbnails: store,
+      });
+      expect(offeredTools(model)).not.toContain("look_at_gallery");
+    });
+
+    it("sends each thumbnail after its position and path, at low detail, naming what it can't show", async () => {
+      await writeFile(path.join(shots, "0-notes.md"), "---\nvisibility: private\n---\nmine\n", "utf8");
+      for (const name of ["a-wide.png", "b-clip.mp4", "c-new.png", "e-broken.mov"]) {
+        await writeFile(path.join(shots, name), PNG);
+      }
+      await writeFile(path.join(shots, "d-logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>', "utf8");
+      await keep("shots/a-wide.png", { width: 1920, height: 1080 });
+      await keep("shots/b-clip.mp4", { width: 1280, height: 720, duration: 65.2 });
+      await keep("shots/e-broken.mov", { width: 3840, height: 2160, duration: 3, thumbnail: false }, null);
+      const model = scripted([
+        { toolCall: { name: "look_at_gallery", input: {} } },
+        { text: "A wide shot and a clip." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, gallery(), [], "what's in here?", {
+        thumbnails: store,
+        imagesInToolResults: true,
+      });
+
+      const output = lookOutput(model, 1);
+      expect(texts(output)).toEqual([
+        "1. `shots/a-wide.png`: image, 1920 × 1080",
+        "2. `shots/b-clip.mp4`: video, 1280 × 720, 1:05",
+        "3. `shots/c-new.png`: image, not seen: it has no thumbnail until the gallery shows its tile.",
+        "4. `shots/d-logo.svg`: a vector image; read_space_file reads its source.",
+        "5. `shots/e-broken.mov`: video, 3840 × 2160, 0:03, not seen: the browser couldn't draw it.",
+      ]);
+      expect(files(output)).toEqual([
+        expect.objectContaining({ mediaType: "image/webp", providerOptions: { openai: { imageDetail: "low" } } }),
+        expect.objectContaining({ mediaType: "image/webp", providerOptions: { openai: { imageDetail: "low" } } }),
+      ]);
+      expect(result.lookedAtGallery).toEqual({ folder: "shots", images: 2 });
+      expect(result.lookedAt).toBeUndefined();
+    });
+
+    it("pages 20 at a time and sees at most 40 a turn", async () => {
+      for (let n = 1; n <= 45; n++) {
+        const name = `${String(n).padStart(2, "0")}.png`;
+        await writeFile(path.join(shots, name), PNG);
+        await keep(`shots/${name}`, { width: 512, height: 512 });
+      }
+      const model = scripted([
+        { toolCall: { name: "look_at_gallery", input: {} } },
+        { toolCall: { name: "look_at_gallery", input: { from: 21 } } },
+        { toolCall: { name: "look_at_gallery", input: { from: 41 } } },
+        { text: "Forty squares." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, gallery(), [], "describe them all", {
+        thumbnails: store,
+        imagesInToolResults: true,
+      });
+
+      expect(files(lookOutput(model, 1))).toHaveLength(20);
+      expect(texts(lookOutput(model, 1)).at(-1)).toBe(
+        "More follow: call look_at_gallery with from 21 for the next 20.",
+      );
+      expect(texts(lookOutput(model, 2))[0]).toBe("21. `shots/21.png`: image, 512 × 512");
+      expect(files(lookOutput(model, 2))).toHaveLength(20);
+      const turnLimit =
+        "That's the 40 thumbnails one turn may see. Answer from those; the rest can be seen in a later turn.";
+      expect(texts(lookOutput(model, 2)).at(-1)).toBe(turnLimit);
+      expect(texts(lookOutput(model, 3))).toEqual([turnLimit]);
+      expect(files(lookOutput(model, 3))).toHaveLength(0);
+      expect(result.lookedAtGallery).toEqual({ folder: "shots", images: 40 });
+    });
+
+    it("shows the thumbnails in a message after the tool's text to any other provider", async () => {
+      await writeFile(path.join(shots, "a.png"), PNG);
+      await writeFile(path.join(shots, "b.png"), PNG);
+      await keep("shots/a.png", { width: 300, height: 200 });
+      const model = scripted([{ toolCall: { name: "look_at_gallery", input: {} } }, { text: "One landscape." }]);
+
+      await runChatOn(model, spaceRoot, gallery(), [], "what's here?", { thumbnails: store });
+
+      const afterLook = model.doStreamCalls[1].prompt;
+      expect(afterLook.at(-2)).toMatchObject({
+        role: "tool",
+        content: [
+          {
+            output: {
+              type: "text",
+              value:
+                "1. `shots/a.png`: image, 300 × 200\n" +
+                "2. `shots/b.png`: image, not seen: it has no thumbnail until the gallery shows its tile.\n" +
+                "The 1 thumbnails follow, in the next message.",
+            },
+          },
+        ],
+      });
+      expect(afterLook.at(-1)).toMatchObject({
+        role: "user",
+        content: [
+          { type: "text", text: "1. `shots/a.png`: image, 300 × 200" },
+          { type: "file", mediaType: "image/webp", providerOptions: { openai: { imageDetail: "low" } } },
+        ],
+      });
+    });
+
+    it("looks at one of the gallery's images in full by its path, and at nothing outside it", async () => {
+      await writeFile(path.join(shots, "frame.png"), PNG);
+      await writeFile(path.join(spaceRoot, "elsewhere.png"), PNG);
+      const model = scripted([
+        { toolCall: { name: "look_at_image", input: { path: "elsewhere.png" } } },
+        { toolCall: { name: "look_at_image", input: { path: "shots/frame.png" } } },
+        { text: "A red dot." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, gallery(), [], "what's frame.png?", {
+        thumbnails: store,
+        imagesInToolResults: true,
+      });
+
+      expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain(
+        "`elsewhere.png` isn't an image the writer has on screen.",
+      );
+      expect(result.lookedAt).toEqual(["shots/frame.png"]);
+    });
+
+    it("names the thumbnails when the model refuses the request they went in", async () => {
+      await writeFile(path.join(shots, "a.png"), PNG);
+      await keep("shots/a.png", { width: 300, height: 200 });
+      const model = scripted([
+        { toolCall: { name: "look_at_gallery", input: {} } },
+        {
+          before: async () => {
+            throw new APICallError({
+              message: "Model does not support images.",
+              url: "http://localhost:1234/v1/chat/completions",
+              requestBodyValues: {},
+              statusCode: 400,
+            });
+          },
+        },
+      ]);
+
+      await expect(runChatOn(model, spaceRoot, gallery(), [], "what's here?", { thumbnails: store })).rejects.toThrow(
+        'This model couldn\'t take the thumbnails in "shots": Model does not support images.',
+      );
     });
   });
 

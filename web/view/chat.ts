@@ -62,6 +62,25 @@ function lookedAtRow(paths: string[]): HTMLElement {
   return row;
 }
 
+// "Looked at 20 images in" and the folder, on one line as one image is. The
+// space's own folder has no path to label, so the words name it.
+function galleryLookRow({ folder, images }: { folder: string; images: number }): HTMLElement {
+  const words = document.createElement("span");
+  words.className = "chat-looked-at-words";
+  const count = `Looked at ${images} ${images === 1 ? "image" : "images"} in`;
+  words.textContent = folder ? count : `${count} the space`;
+  const row = document.createElement("div");
+  row.className = "chat-looked-at";
+  row.append(words);
+  if (folder) {
+    const where = document.createElement("div");
+    where.className = "chat-looked-at-paths";
+    where.append(createPathLabel(folder, pathNames, { compact: true, type: "directory" }));
+    row.append(where);
+  }
+  return row;
+}
+
 // Why a turn ended without a reply, and what the writer can try. The history
 // keeps the reason alone in the reply's place, so the next turn knows.
 function unansweredReason(unanswered: ChatUnanswered): { why: string; advice: string } {
@@ -796,13 +815,8 @@ export function wireChat(deps: ChatDeps): Chat {
     try {
       await deps.flushPendingSave();
       const pick = deps.chatPick.request();
-      const { reply, unanswered, currentDocumentEdit, proposedDocument, proposedEdit, lookedAt } = await postChat(
-        focused,
-        historyBeforeThisTurn,
-        text,
-        pick,
-        beside,
-      );
+      const { reply, unanswered, currentDocumentEdit, proposedDocument, proposedEdit, lookedAt, lookedAtGallery } =
+        await postChat(focused, historyBeforeThisTurn, text, pick, beside);
       stopWaiting();
       if (unanswered) {
         const { why, advice } = unansweredReason(unanswered);
@@ -814,6 +828,7 @@ export function wireChat(deps: ChatDeps): Chat {
       }
       // Each image it looked at went to the model, which the writer is told.
       if (lookedAt) appendNote(thread, lookedAtRow(lookedAt));
+      if (lookedAtGallery) appendNote(thread, galleryLookRow(lookedAtGallery));
       // The mode the turn was sent in, not the chip's now: the model was told
       // its changes were made, so they're applied even if the chip moved. An
       // edit to another file goes over it in the editor while it's on screen.
