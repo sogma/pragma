@@ -168,8 +168,9 @@ describe("docs/flow-nodes.md", () => {
         for (const field of entry.fields.keys()) expect(FIELDS).toContain(field);
       });
 
-      // A type whose ports come from a file says so in prose instead.
-      if (!definition.portsFrom) {
+      // A type whose ports a file gives declares none and says so in prose
+      // instead; one a setting retypes is listed as a new node has it.
+      if (definition.inputs.length > 0 || definition.outputs.length > 0) {
         it("lists the registry's inputs, with their widgets, a select's options and which are optional", () => {
           const inputs = definition.inputs.map((port): Port => {
             const widget = definition.inputWidgets?.find((candidate) => candidate.portId === port.id);

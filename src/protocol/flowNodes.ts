@@ -148,10 +148,11 @@ export interface FlowNodeTypeDefinition {
   version: string;
   inputs: FlowPort[];
   outputs: FlowPort[];
-  // Ports a file gives rather than the type — an Applet's manifest, a
-  // Table's columns — taken from what the node's config keeps of that file,
-  // so a run and the canvas type edges without reading it. Such a type
-  // leaves `inputs` and `outputs` empty.
+  // Ports the node's config shapes, so a run and the canvas type edges
+  // without reading a file: those a file gives, an Applet's manifest or a
+  // Table's columns, from what the config keeps of it, where `inputs` and
+  // `outputs` stay empty; or a type's own, retyped by a setting, where they
+  // list the ports as a new node has them.
   portsFrom?: (config: Record<string, unknown>) => { inputs: FlowPort[]; outputs: FlowPort[] };
   // Reference image pins among `inputs`, which an editor shows one at a
   // time, as many as the picked model takes. A run reads every one wired.
@@ -1364,18 +1365,38 @@ export function forEachEndListPort(slot: number): string {
   return `list_${slot}`;
 }
 
-function forEachEndPorts(): { inputs: FlowPort[]; outputs: FlowPort[] } {
+/** How For Each End hands slot N on: the finished items' texts as a list,
+ * end to end as one text, or added up as a number. */
+export type ForEachEndCollect = "list" | "join" | "sum";
+
+export function forEachEndCollectKey(slot: number): string {
+  return `value${slot}Collect`;
+}
+
+/** Slot N's way, as `config.value{N}Collect` keeps it; anything else, a
+ * blank included, is a list. */
+export function forEachEndCollect(config: Record<string, unknown>, slot: number): ForEachEndCollect {
+  const value = config[forEachEndCollectKey(slot)];
+  return value === "join" || value === "sum" ? value : "list";
+}
+
+function forEachEndPorts(config: Record<string, unknown> = {}): { inputs: FlowPort[]; outputs: FlowPort[] } {
   const inputs: FlowPort[] = [];
   const outputs: FlowPort[] = [];
   for (let slot = 1; slot <= FOR_EACH_END_MAX; slot++) {
     inputs.push(textPort(FOR_EACH_END_SLOTS.portId(slot)));
-    outputs.push(objectPort(forEachEndListPort(slot), `Every finished item's value_${slot}, in item order.`));
+    const id = forEachEndListPort(slot);
+    const collect = forEachEndCollect(config, slot);
+    if (collect === "join") outputs.push(textPort(id, `Every finished item's value_${slot}, end to end.`));
+    else if (collect === "sum") outputs.push(numberPort(id, `Every finished item's value_${slot}, added up.`));
+    else outputs.push(objectPort(id, `Every finished item's value_${slot}, in item order.`));
   }
   return { inputs, outputs };
 }
 
-/** Closes a For Each's zone: what each item gave on a slot, collected into
- * that slot's list in item order. `config.forEach` names its For Each, and
+/** Closes a For Each's zone: what each item gave on a slot, collected in
+ * item order into that slot's list, or joined or summed as
+ * `config.value{N}Collect` says. `config.forEach` names its For Each, and
  * `config.value{N}Name` labels slot N's pins, as Template Variables' names
  * do. A failed item gives nothing to any list, so the lists stay aligned. */
 const forEachEnd: FlowNodeTypeDefinition = {
@@ -1383,11 +1404,17 @@ const forEachEnd: FlowNodeTypeDefinition = {
   label: "For Each End",
   description: "What each item of a For Each gave, collected into lists.",
   category: "Data",
-  keywords: ["loop", "each", "collect", "gather", "list", "zone"],
+  keywords: ["loop", "each", "collect", "gather", "list", "zone", "join", "sum", "total"],
   version: "1.0",
   ...forEachEndPorts(),
+  portsFrom: forEachEndPorts,
   configFields: [],
-  configKeys: [FOR_EACH_PAIR_KEY, ...slotKeys(FOR_EACH_END_SLOTS), FOR_EACH_END_SLOTS.slotsKey],
+  configKeys: [
+    FOR_EACH_PAIR_KEY,
+    ...slotKeys(FOR_EACH_END_SLOTS),
+    ...Array.from({ length: FOR_EACH_END_MAX }, (_, i) => forEachEndCollectKey(i + 1)),
+    FOR_EACH_END_SLOTS.slotsKey,
+  ],
 };
 
 /** Joins `text_1`…`text_3` with `separator`, literally — an empty slot still

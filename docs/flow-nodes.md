@@ -66,10 +66,10 @@ Opens a [zone](protocol.md#for-each-zones): the nodes between it and the [`forEa
 **For Each End**: what each item of a For Each gave, collected into lists.
 
 - **Inputs:** `value_1`–`value_10: text`
-- **Outputs:** `list_1`–`list_10: object` (a list of texts)
-- **Config:** `forEach`, `value{N}Name` (one per slot), `valueSlots`
+- **Outputs:** `list_1`–`list_10: object` (a list of texts by default)
+- **Config:** `forEach`, `value{N}Name` (one per slot), `value{N}Collect` (one per slot), `valueSlots`
 
-Closes the zone of the For Each its `forEach` names: each finished item's `value_{N}` joins `list_{N}` in item order, and a failed item joins no list, so the lists stay aligned. With no item finished it gives nothing. `value{N}Name` labels slot N's pins, and `valueSlots` lists the slots past the first that an editor shows, as numbers. An End naming no For Each, or one another End closes, fails.
+Closes the zone of the For Each its `forEach` names: each finished item's `value_{N}` joins `list_{N}` in item order, and a failed item joins no list, so the lists stay aligned. With no item finished it gives nothing. With `value{N}Collect` set to `join`, slot N is one `text`, the texts end to end; set to `sum`, a `number`, the texts added up. A sum fails alone, the End's other slots going on, when any item failed or a text isn't a decimal number such as `3`, `-2` or `2.5`, white space around it allowed, and a node wired to it fails, naming why. `value{N}Name` labels slot N's pins, and `valueSlots` lists the slots past the first that an editor shows, as numbers. An End naming no For Each, or one another End closes, fails.
 
 ### `showObject`
 

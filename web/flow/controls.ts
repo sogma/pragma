@@ -4,6 +4,7 @@ import {
   type FlowNodeCategory,
   type FlowNodeConfigField,
   type FlowNodeInputWidget,
+  type ForEachEndCollect,
   intValue,
   stepInt,
 } from "../../src/protocol/flowNodes.ts";
@@ -157,6 +158,29 @@ export function createSelectPicker(
   const choices = values.map((value) => ({ value, label: value || "Default", detail: detail?.(value) }));
   const role = widget ? formLabel(select.portId) : select.label;
   wireChoicePicker(button, choices, { role, contextMenu, pick: onPick }).show(shown);
+  return button;
+}
+
+const COLLECT_CHOICES: { value: ForEachEndCollect; label: string; detail: string }[] = [
+  { value: "list", label: "List", detail: "a list" },
+  { value: "join", label: "Join", detail: "one text" },
+  { value: "sum", label: "Sum", detail: "a number" },
+];
+
+// How a For Each End slot hands its items on, as the app's picker, each way
+// beside what it gives.
+export function createCollectPicker(
+  contextMenu: ContextMenuService,
+  current: ForEachEndCollect,
+  onPick: (value: ForEachEndCollect) => void,
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "form-input flow-picker flow-collect-picker";
+  const pick = (value: string) => {
+    const choice = COLLECT_CHOICES.find((each) => each.value === value);
+    if (choice) onPick(choice.value);
+  };
+  wireChoicePicker(button, COLLECT_CHOICES, { role: "Collect", contextMenu, align: "end", pick }).show(current);
   return button;
 }
 

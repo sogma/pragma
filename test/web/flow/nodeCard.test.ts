@@ -83,47 +83,81 @@ describe("an output a For Each zone gives per item", () => {
 });
 
 describe("For Each End's slots", () => {
-  const lists = (el: HTMLElement) =>
-    [...el.querySelectorAll(".flow-node-outputs .flow-port-row.output")].map((row) => [
-      (row.querySelector(".handle.source") as HTMLElement).dataset.handleid,
-      row.querySelector(".flow-port-label")?.textContent,
+  const slots = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".flow-collect-row")];
+  // Each slot's row: its two pins, its way, and its output dot's first line.
+  const rows = (el: HTMLElement) =>
+    slots(el).map((row) => [
+      row.querySelector<HTMLElement>(".handle.target")?.dataset.handleid,
+      row.querySelector(".flow-collect-picker .picker-choice.current")?.textContent,
+      row.querySelector<HTMLElement>(".handle.source")?.dataset.handleid,
+      row.querySelector<HTMLElement>(".handle.source")?.dataset.tooltip?.split("\n")[0],
     ]);
 
-  it("names a slot's pin, and gives its list the name in the plural", () => {
+  it("holds a slot's pin, name, way and output on one row, the output named on its dot, a list's in the plural", () => {
     const { cards, deps } = setup();
     const flowNode = node("forEachEnd", { forEach: "forEach-1", value1Name: "path" });
     const el = cards.build(flowNode);
-    expect(lists(el)).toEqual([["list_1", "paths"]]);
+    expect(rows(el)).toEqual([["value_1", "List", "list_1", "paths"]]);
+    expect(el.querySelectorAll(".flow-node-outputs .flow-port-row")).toHaveLength(0);
 
     const input = el.querySelector(".flow-variable-name-input") as HTMLInputElement;
     input.value = "text";
     input.dispatchEvent(new Event("input"));
-    expect(lists(el)).toEqual([["list_1", "texts"]]);
+    expect(rows(el)[0]?.[3]).toBe("texts");
     expect(flowNode.config.value1Name).toBe("text");
     expect(deps.persistGraph).toHaveBeenCalledTimes(1);
     input.value = "";
     input.dispatchEvent(new Event("input"));
-    expect(lists(el)).toEqual([["list_1", "list_1"]]);
+    expect(rows(el)[0]?.[3]).toBe("list_1");
+
+    const summed = cards.build(node("forEachEnd", { value1Name: "duration", value1Collect: "sum" }));
+    expect(rows(summed)).toEqual([["value_1", "Sum", "list_1", "duration"]]);
   });
 
-  it("grows a slot on both sides with +, and removing it drops its wires in and out", () => {
+  it("grows a slot with +, and removing it drops its wires in and out and its way", () => {
     const { cards, graph } = setup();
     const flowNode = node("forEachEnd", { forEach: "forEach-1" });
     const el = cards.build(flowNode);
-    const named = () => [...el.querySelectorAll(".flow-port-row.has-label")];
     (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
-    expect(named()).toHaveLength(2);
-    expect(lists(el).map(([id]) => id)).toEqual(["list_1", "list_2"]);
+    expect(rows(el).map(([, , output]) => output)).toEqual(["list_1", "list_2"]);
 
+    flowNode.config.value2Collect = "join";
     graph.edges.push(
       { id: "in", source: "p", sourcePort: "text", target: "forEachEnd-1", targetPort: "value_2" },
-      { id: "out", source: "forEachEnd-1", sourcePort: "list_2", target: "j", targetPort: "list" },
+      { id: "out", source: "forEachEnd-1", sourcePort: "list_2", target: "j", targetPort: "text_1" },
     );
-    (named()[1].querySelector(".flow-remove-variable-button") as HTMLElement).click();
-    expect(named()).toHaveLength(1);
-    expect(lists(el).map(([id]) => id)).toEqual(["list_1"]);
+    const second = slots(el)[1] as HTMLElement;
+    (second.querySelector(".flow-remove-variable-button") as HTMLElement).click();
+    expect(rows(el).map(([, , output]) => output)).toEqual(["list_1"]);
     expect(graph.edges).toEqual([]);
     expect(flowNode.config.valueSlots).toEqual([]);
+    expect(flowNode.config.value2Collect).toBeUndefined();
+  });
+
+  it("picks how a slot is handed on, dropping the output's wires its new type can't feed", () => {
+    const { cards, deps, graph, opened } = setup([
+      { id: "list", source: "forEachEnd-1", sourcePort: "list_1", target: "joinText-1", targetPort: "list" },
+      { id: "number", source: "forEachEnd-1", sourcePort: "list_1", target: "numberToText-1", targetPort: "number" },
+    ]);
+    const flowNode = node("forEachEnd", { forEach: "forEach-1" });
+    graph.nodes.push(flowNode, node("joinText"), node("numberToText"));
+    const el = cards.build(flowNode);
+    (el.querySelector(".flow-collect-picker") as HTMLElement).click();
+    const items = opened.at(-1)?.items ?? [];
+    expect(items.map((item) => [item.label, item.detail])).toEqual([
+      ["List", "a list"],
+      ["Join", "one text"],
+      ["Sum", "a number"],
+    ]);
+
+    items.find((item) => item.label === "Sum")?.run?.({} as CommandContext, undefined);
+    expect(flowNode.config.value1Collect).toBe("sum");
+    expect(graph.edges.map((edge) => edge.id)).toEqual(["number"]);
+    expect(deps.persistGraph).toHaveBeenCalled();
+    expect(deps.remount).toHaveBeenCalledWith("forEachEnd-1");
+
+    items.find((item) => item.label === "List")?.run?.({} as CommandContext, undefined);
+    expect(flowNode.config).not.toHaveProperty("value1Collect");
   });
 });
 

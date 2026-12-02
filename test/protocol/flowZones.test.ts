@@ -188,6 +188,70 @@ describe("a For Each zone", () => {
   });
 });
 
+describe("For Each End's ways", () => {
+  // Load Table → For Each → Get Field of title and note → For Each End, its
+  // slot 1 from the title and handed on `collect`'s way into `into`, its
+  // slot 2 a list of the notes the note column names, joined with ", ".
+  function collected(collect: string, into: FlowNodeInstance, intoPort: string): FlowGraph {
+    return {
+      nodes: [
+        node("rows", "loadTableRows", { tablePath: "shots.table.html" }),
+        node("each", "forEach"),
+        node("field", "getField", { field1Key: "title", field2Key: "note" }),
+        node("load", "loadNote"),
+        node("end", "forEachEnd", { forEach: "each", value1Name: "duration", value1Collect: collect }),
+        into,
+        node("join", "joinText", { separator: ", " }),
+      ],
+      edges: [
+        wire("rows", "rows", "each", "list"),
+        wire("each", "item", "field", "object"),
+        wire("field", "field_1", "end", "value_1"),
+        wire("field", "field_2", "load", "path"),
+        wire("load", "raw", "end", "value_2"),
+        wire("end", "list_1", into.id, intoPort),
+        wire("end", "list_2", "join", "list"),
+      ],
+    };
+  }
+
+  it("joins a slot's texts end to end, as one text", async () => {
+    const result = await runFlow(collected("join", node("show", "showText"), "text"), context(reads(["A", "B"])));
+    expect(result.errors.size).toBe(0);
+    expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "AB" });
+  });
+
+  it("sums a slot's texts as decimal numbers, white space around them allowed", async () => {
+    const graph = collected("sum", node("number", "numberToText"), "number");
+    const result = await runFlow(graph, context(reads(["3", " 2.5", "-1 "])));
+    expect(result.errors.size).toBe(0);
+    expect(result.outputs.get("end")?.list_1).toEqual({ type: "number", value: 4.5 });
+    expect(result.outputs.get("number")?.text).toEqual({ type: "text", value: "4.5" });
+  });
+
+  it("fails a sum alone when an item failed: what it feeds fails, and the End's other slots go on", async () => {
+    const graph = collected("sum", node("number", "numberToText"), "number");
+    const result = await runFlow(graph, context(reads(["3", "2", "4"], "2")));
+
+    expect(result.errors.get("load")).toBe("Row 2: no such note");
+    expect(result.errors.has("end")).toBe(false);
+    expect(result.outputs.get("end")?.list_1).toBeUndefined();
+    expect(result.outputFailures?.get("end")).toBe("Row 2 failed, so duration isn't summed");
+    expect(result.errors.get("number")).toBe(`upstream node "end" failed: row 2 failed, so duration isn't summed`);
+    expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "# 3.md, # 4.md" });
+  });
+
+  it("fails a sum on a text that isn't a number, naming its row", async () => {
+    const graph = collected("sum", node("number", "numberToText"), "number");
+    const result = await runFlow(graph, context(reads(["3", "2s", "4"])));
+
+    expect(result.errors.get("number")).toBe(
+      `upstream node "end" failed: row 2's duration is "2s", not a number, so duration isn't summed`,
+    );
+    expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "# 3.md, # 2s.md, # 4.md" });
+  });
+});
+
 describe("a zone with a Generate node", () => {
   // Each row's field reaches the model through a Prompt.
   const generating = {

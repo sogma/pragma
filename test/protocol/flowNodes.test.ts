@@ -10,6 +10,7 @@ import {
   modelSettingValues,
   moveOnAfterRun,
   nodeCapabilities,
+  nodePorts,
   nodesLeftOut,
   resultPort,
   runCapabilities,
@@ -89,6 +90,15 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
       });
     });
   }
+
+  it("types each For Each End slot's output by the way it hands the slot on", () => {
+    const typeOf = (config: Record<string, unknown>) =>
+      nodePorts(node({ id: "end", type: "forEachEnd", config })).outputs.find((port) => port.id === "list_2")?.type;
+    expect(typeOf({})).toBe("object");
+    expect(typeOf({ value2Collect: "join" })).toBe("text");
+    expect(typeOf({ value2Collect: "sum" })).toBe("number");
+    expect(typeOf({ value2Collect: "average", value1Collect: "sum" })).toBe("object");
+  });
 
   it("gives templateVariables source, an optional object, then exactly TEMPLATE_VARIABLES_MAX numbered variable ports", () => {
     const inputs = FLOW_NODE_REGISTRY.templateVariables?.inputs ?? [];

@@ -12,6 +12,8 @@ import {
 } from "./flowExecutors.ts";
 import {
   FLOW_NODE_REGISTRY,
+  FOR_EACH_END_SLOTS,
+  forEachEndCollect,
   forEachEndListPort,
   nodePorts,
   nodesLeftOut,
@@ -93,6 +95,10 @@ export interface RunResult {
   // hold, in the maps above, the latest item's outputs and their first
   // failure, named by its row.
   zones?: Map<string, ZoneRun>;
+  // Each node that gave some of its outputs but failed others, mapped to
+  // why, a line per output: an End's sum. Such a node is in no other map,
+  // and each node wired to a failed output fails with its reason.
+  outputFailures?: Map<string, string>;
 }
 
 /** A host's memory of a node that reuses on request: the outputs it gave
@@ -173,14 +179,44 @@ function gatherInputs(
   return { inputs };
 }
 
+// "rows 4 and 7", items named by their places.
+function itemsNamed(word: string, indexes: readonly number[]): string {
+  const places = indexes.map((index) => String(index + 1));
+  const list = places.length === 1 ? places[0] : `${places.slice(0, -1).join(", ")} and ${places.at(-1)}`;
+  return `${word}${indexes.length === 1 ? "" : "s"} ${list}`;
+}
+
 // "12 rows; rows 4 and 7 failed", as a zone's End reports its items.
 function itemsLine(word: string, total: number, failed: readonly number[]): string {
   const noun = (count: number) => `${word}${count === 1 ? "" : "s"}`;
   if (total === 0) return `No ${noun(0)}`;
   if (failed.length === 0) return `${total} ${noun(total)}`;
-  const places = failed.map((index) => String(index + 1));
-  const list = places.length === 1 ? places[0] : `${places.slice(0, -1).join(", ")} and ${places.at(-1)}`;
-  return `${total - failed.length} of ${total} ${noun(total)}; ${noun(failed.length)} ${list} failed`;
+  return `${total - failed.length} of ${total} ${noun(total)}; ${itemsNamed(word, failed)} failed`;
+}
+
+// A number as an End's sum reads one: decimal, signed or not, with white
+// space around it allowed.
+const SUMMED_NUMBER = /^\s*[-+]?(?:\d+(?:\.\d+)?|\.\d+)\s*$/;
+
+// A slot's sum over its finished items, or why it has none. A failed item
+// would leave it short, which a sum must never be read as.
+function sumOf(
+  values: readonly string[],
+  finished: readonly number[],
+  failed: readonly number[],
+  word: string,
+  name: string,
+): PortValue | string {
+  if (failed.length > 0) return `${itemsNamed(word, failed)} failed, so ${name} isn't summed`;
+  let sum = 0;
+  for (const [at, text] of values.entries()) {
+    if (!SUMMED_NUMBER.test(text)) {
+      const shown = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+      return `${itemsNamed(word, [finished[at] as number])}'s ${name} is "${shown}", not a number, so ${name} isn't summed`;
+    }
+    sum += Number(text);
+  }
+  return { type: "number", value: sum };
 }
 
 /** Runs the graph. A node in `known` is not executed again: its outputs are
@@ -209,6 +245,16 @@ export async function runFlow(
   const fingerprints = new Map<string, string>();
   const skipped = new Map<string, string>();
   const zoneRuns = new Map<string, ZoneRun>();
+  // Each output a node failed to give while giving the rest, by node, then
+  // port, mapped to why.
+  const failedOutputs = new Map<string, Map<string, string>>();
+  const outputFailures = (): Map<string, string> =>
+    new Map(
+      [...failedOutputs].map(([id, ports]) => [
+        id,
+        [...ports.values()].map((reason) => reason.charAt(0).toUpperCase() + reason.slice(1)).join("\n"),
+      ]),
+    );
   const progress = (): RunResult => ({
     outputs,
     errors,
@@ -216,6 +262,7 @@ export async function runFlow(
     fingerprints,
     skipped,
     ...(zoneRuns.size > 0 ? { zones: zoneRuns } : {}),
+    ...(failedOutputs.size > 0 ? { outputFailures: outputFailures() } : {}),
   });
   const done = new Set<string>();
   // Before anything is given: a node disabled since the last run gives
@@ -519,8 +566,9 @@ export async function runFlow(
       else if (item) failed.push(index);
     });
     const lists: Record<string, PortValue> = {};
+    const unsummed = new Map<string, string>();
     for (const edge of edges) {
-      const slot = /^value_(\d+)$/.exec(edge.targetPort)?.[1];
+      const slot = Number(/^value_(\d+)$/.exec(edge.targetPort)?.[1]);
       if (!slot) continue;
       const values: string[] = [];
       for (const index of finished) {
@@ -535,7 +583,17 @@ export async function runFlow(
         }
         values.push(value?.type === "text" ? value.value : "");
       }
-      lists[forEachEndListPort(Number(slot))] = { type: "object", value: values };
+      const port = forEachEndListPort(slot);
+      const collect = forEachEndCollect(endNode.config, slot);
+      if (collect === "join") lists[port] = { type: "text", value: values.join("") };
+      else if (collect === "list") lists[port] = { type: "object", value: values };
+      else {
+        const named = endNode.config[FOR_EACH_END_SLOTS.configKey?.(slot) ?? ""];
+        const name = (typeof named === "string" && named.trim()) || edge.targetPort;
+        const sum = sumOf(values, finished, failed, word.toLowerCase(), name);
+        if (typeof sum === "string") unsummed.set(port, sum);
+        else lists[port] = sum;
+      }
     }
     context.report?.(end, [itemsLine(word.toLowerCase(), total, failed)]);
     if (finished.length === 0) {
@@ -544,7 +602,21 @@ export async function runFlow(
       return;
     }
     outputs.set(end, lists);
+    if (unsummed.size > 0) failedOutputs.set(end, unsummed);
     finishEnd();
+  }
+
+  // Why a node can't run though all it waits on finished: a wire into it,
+  // or into a zone it opens, from an output its node failed to give while
+  // giving the rest.
+  function failedFeed(ids: readonly string[]): string | undefined {
+    for (const id of ids) {
+      for (const edge of incoming.get(id) ?? []) {
+        const reason = failedOutputs.get(edge.source)?.get(edge.sourcePort);
+        if (reason) return `upstream node "${edge.source}" failed: ${reason}`;
+      }
+    }
+    return undefined;
   }
 
   let progressed = true;
@@ -576,6 +648,13 @@ export async function runFlow(
         errors.set(node.id, `upstream node "${failedUpstream}" failed`);
         done.add(node.id);
         if (zone) settleOwned(zone, `upstream node "${node.id}" failed`);
+        continue;
+      }
+      const unfed = failedFeed(zone ? [node.id, ...zone.members, ...(zone.end ? [zone.end] : [])] : [node.id]);
+      if (unfed) {
+        errors.set(node.id, unfed);
+        done.add(node.id);
+        if (zone) settleOwned(zone, unfed);
         continue;
       }
       if (zone) {
@@ -652,5 +731,5 @@ export async function runFlow(
     }
   }
 
-  return { outputs, errors, needs, fingerprints, skipped, ...(zoneRuns.size > 0 ? { zones: zoneRuns } : {}) };
+  return progress();
 }

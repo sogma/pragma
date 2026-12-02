@@ -21,8 +21,11 @@ import {
   type FlowNodeConfigField,
   type FlowNodeInputWidget,
   FOR_EACH_END_SLOTS,
+  type ForEachEndCollect,
   FRAME_KINDS,
   type FrameKind,
+  forEachEndCollect,
+  forEachEndCollectKey,
   forEachEndListPort,
   GET_FIELD_SLOTS,
   holdsNewNodeValue,
@@ -47,6 +50,7 @@ import {
   type FlowNodeInstance,
   type FlowPort,
   type FlowPortType,
+  flowPortTypesCompatible,
   noFileAt,
   type TableColumn,
 } from "../../src/protocol/types.ts";
@@ -78,6 +82,7 @@ import { placeExposedNode } from "./appMode.ts";
 import {
   appendSelectOptions,
   applyNodeColor,
+  createCollectPicker,
   createIntStepper,
   createRegenerateButton,
   createSelectControl,
@@ -360,6 +365,8 @@ export interface NodeRunOutcome {
   skipped?: Map<string, string>;
   // What a node reported that isn't an output (NodeExecutionContext.report).
   reports?: Map<string, string[]>;
+  // Why a node gave some outputs but not all (RunResult.outputFailures).
+  outputFailures?: Map<string, string>;
 }
 
 // A reusing node's held result on its card.
@@ -1444,20 +1451,16 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return row;
   }
 
-  // For Each End's per-slot rows: a plain pin, named as a Template Variables
-  // slot is, and the list of the same slot on the output side, which takes
-  // the name in the plural. Removing the slot takes its list's wires too.
-  function createCollectRow(
-    node: FlowNodeInstance,
-    index: number,
-    inputsEl: HTMLDivElement,
-    outputsEl: HTMLDivElement,
-  ): HTMLDivElement {
+  // For Each End's slot, on one row: its pin, named as a Template Variables
+  // slot is, how the slot is handed on, and the output that hands it on, its
+  // own row unnamed at the end with its name in its dot's tooltip, a list's
+  // in the plural. Removing the slot takes the output's wires too.
+  function createCollectRow(node: FlowNodeInstance, index: number, inputsEl: HTMLDivElement): HTMLDivElement {
     const portId = FOR_EACH_END_SLOTS.portId(index);
     const listId = forEachEndListPort(index);
     const nameKey = `value${index}Name`;
     const row = document.createElement("div");
-    row.className = "flow-port-row input has-label";
+    row.className = "flow-port-row input has-label flow-collect-row";
     row.dataset.slot = String(index);
     const input = document.createElement("input");
     input.type = "text";
@@ -1470,13 +1473,20 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const name = document.createElement("label");
     name.className = "flow-variable-name nodrag";
     name.append(field);
-    const listPort = nodePorts(node).outputs.find((port) => port.id === listId);
-    const list = createPortRow(node, listPort ?? { id: listId, type: "object", label: listId }, "source");
-    list.dataset.slot = String(index);
-    const label = list.querySelector(".flow-port-label");
+    const collect = forEachEndCollect(node.config, index);
+    const listPort = nodePorts(node).outputs.find((port) => port.id === listId) ?? {
+      id: listId,
+      type: "object",
+      label: listId,
+    };
+    const list = createPortRow(node, listPort, "source");
+    const dot = list.querySelector<HTMLElement>(":scope > .handle");
     const named = () => {
       field.dataset.text = input.value || input.placeholder;
-      if (label) label.textContent = listLabel(input.value, listId);
+      if (!dot) return;
+      const title = collect === "list" ? listLabel(input.value, listId) : input.value || listId;
+      dot.dataset.tooltip = listPort.description ? `${title}\n${listPort.description}` : title;
+      unnamedDots.set(dot, dot.dataset.tooltip);
     };
     named();
     input.addEventListener("input", () => {
@@ -1488,26 +1498,54 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       nodePorts(node).inputs.find((port) => port.id === portId),
       input,
     );
-    row.append(createHandleEl(node.id, portId, "target", "text"), name);
-    const after = [...outputsEl.children].find(
-      (child) => child instanceof HTMLElement && Number(child.dataset.slot) > index,
-    );
-    outputsEl.insertBefore(list, after ?? null);
+    const picker = createCollectPicker(deps.contextMenu, collect, (value) => setCollect(node, index, value));
+    row.append(createHandleEl(node.id, portId, "target", "text"), name, picker);
     if (index !== 1) {
-      const removeList = () => {
+      const removeOutput = () => {
+        delete node.config[forEachEndCollectKey(index)];
         const graph = deps.graph();
         const fed = (e: FlowEdgeInstance) => e.source === node.id && e.sourcePort === listId;
         const gone = graph.edges.filter(fed);
         graph.edges = graph.edges.filter((e) => !fed(e));
-        list.remove();
         for (const edge of gone) {
           updateInputWidgetVisibility(edge.target, edge.targetPort);
           updateSourceDependents(edge.target);
         }
       };
-      row.appendChild(createRemoveSlotButton(node, FOR_EACH_END_VIEW, index, row, inputsEl, removeList));
+      row.appendChild(createRemoveSlotButton(node, FOR_EACH_END_VIEW, index, row, inputsEl, removeOutput));
+    } else {
+      const spacer = document.createElement("span");
+      spacer.className = "flow-collect-spacer";
+      row.appendChild(spacer);
     }
+    row.appendChild(list);
     return row;
+  }
+
+  // A slot's new way retypes its output: the output's wires into pins of
+  // another type go, and the card is drawn again with the new pin.
+  function setCollect(node: FlowNodeInstance, index: number, value: ForEachEndCollect): void {
+    if (value === forEachEndCollect(node.config, index)) return;
+    const key = forEachEndCollectKey(index);
+    if (value === "list") delete node.config[key];
+    else node.config[key] = value;
+    const listId = forEachEndListPort(index);
+    const type = nodePorts(node).outputs.find((port) => port.id === listId)?.type;
+    const graph = deps.graph();
+    const refused = (edge: FlowEdgeInstance) => {
+      if (edge.source !== node.id || edge.sourcePort !== listId || !type) return false;
+      const target = graph.nodes.find((each) => each.id === edge.target);
+      const takes = target ? nodePorts(target).inputs.find((port) => port.id === edge.targetPort)?.type : undefined;
+      return takes !== undefined && !flowPortTypesCompatible(type, takes);
+    };
+    const dropped = graph.edges.filter(refused);
+    graph.edges = graph.edges.filter((edge) => !dropped.includes(edge));
+    persistGraph();
+    deps.remount(node.id);
+    for (const edge of dropped) {
+      updateInputWidgetVisibility(edge.target, edge.targetPort);
+      updateSourceDependents(edge.target);
+    }
   }
 
   // Every slot but the first gets one, so a card never shrinks to zero rows.
@@ -2530,7 +2568,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       outputsEl.appendChild(createAddSlotRow(flowNode, GET_FIELD_VIEW, outputsEl, buildRow));
     }
     if (flowNode.type === "forEachEnd") {
-      const buildRow = (i: number) => createCollectRow(flowNode, i, inputsEl, outputsEl);
+      const buildRow = (i: number) => createCollectRow(flowNode, i, inputsEl);
       for (const i of revealedSlots(flowNode, FOR_EACH_END_VIEW)) inputsEl.appendChild(buildRow(i));
       inputsEl.appendChild(createAddSlotRow(flowNode, FOR_EACH_END_VIEW, inputsEl, buildRow));
     }
@@ -2774,6 +2812,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         const inputs = runInputs(deps.graph(), outcome, id);
         if (Object.keys(inputs).length > 0) frame.deliverInputs(inputs);
       }
+      for (const [id, message] of outcome.outputFailures ?? []) if (included(id)) showError(id, message);
       for (const [id, message] of outcome.errors)
         if (included(id)) showError(id, message, false, outcome.needs?.get(id));
       for (const [id, disabled] of outcome.skipped ?? []) {

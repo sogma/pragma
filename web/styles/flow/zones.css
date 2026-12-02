@@ -151,3 +151,33 @@
   color: var(--text-muted);
   font-size: var(--small-font-size);
 }
+
+/* For Each End's slot: its pin, name and way, then the output's own row,
+   only its pin, at the far end. The row drops its right inset so that pin
+   sits on the card's edge, as every output's does, and the way keeps the
+   gap an output's name would. Loaded after ports.css, whose has-label
+   inset this replaces at the same weight. */
+.flow-port-row.flow-collect-row {
+  gap: 6px;
+  padding-right: 0;
+}
+
+.flow-collect-row > .flow-picker {
+  flex: none;
+}
+
+/* Slot 1 has no Remove: a space its width keeps every slot's way in one
+   column. */
+.flow-collect-spacer {
+  flex: none;
+  width: 20px;
+}
+
+.flow-collect-row > .flow-port-row.output {
+  flex: none;
+  width: 8px;
+}
+
+.flow-collect-row > .flow-port-row.output > .flow-port-label {
+  display: none;
+}
