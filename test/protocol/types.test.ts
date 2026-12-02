@@ -269,7 +269,7 @@ describe("timestamps", () => {
   });
 });
 
-// A Table's "+ Add", a Flow's Add Row and a column added to existing rows all
+// A Table's New, a Flow's Add Row and a column added to existing rows all
 // start a cell here, so the three can't disagree.
 describe("a field's starting value", () => {
   const now = new Date("2026-10-07T12:32:05Z");

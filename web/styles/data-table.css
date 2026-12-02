@@ -278,10 +278,6 @@ textarea.data-table-cell-text {
   mask: var(--icon-check) center / contain no-repeat;
 }
 
-.data-table-add-row {
-  align-self: flex-start;
-}
-
 /* The header's own + cell, shrink-to-content so it doesn't steal width from
    real columns. */
 .data-table-add-column-cell {

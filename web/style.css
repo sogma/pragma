@@ -78,6 +78,7 @@
 @import "./styles/data-table.css" layer(components);
 @import "./styles/in-place-value.css" layer(components);
 @import "./styles/data-table-lines.css" layer(components);
+@import "./styles/data-table-add.css" layer(components);
 @import "./styles/media-field.css" layer(components);
 @import "./styles/color-chip.css" layer(components);
 @import "./styles/score.css" layer(components);

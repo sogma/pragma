@@ -155,6 +155,8 @@ describe("adding an entry in its card", () => {
 
   it("opens the new row's card to enter values, the caret in its first field, and writes nothing yet", () => {
     const { tableView, editorTable, scheduleSave } = added();
+    const add = editorTable.querySelector(".data-table-add-row") as HTMLButtonElement;
+    expect([add.textContent, add.getAttribute("aria-label")]).toEqual(["New", "New entry"]);
     expect(tableView.isCardOpen()).toBe(true);
     expect(document.activeElement).toBe(firstField());
     expect(rowCount(editorTable)).toBe(2);

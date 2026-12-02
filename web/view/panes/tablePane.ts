@@ -43,6 +43,7 @@ import type { TableAtClick } from "../../flow/toolkitAction.ts";
 import { createLayoutPanel } from "../../layoutPanel.ts";
 import {
   cardParts,
+  createAddButton,
   createColumnHeader,
   createTableForm,
   focusRowAt,
@@ -839,7 +840,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     return menuButton;
   }
 
-  // Draws editorTable from the working copy, in editing mode (inputs, "+ Add"),
+  // Draws editorTable from the working copy, in editing mode (inputs, "New"),
   // design mode (the column tools over a locked grid) or reading mode (the
   // same grid, locked) — the table's half of the reading-view toggle text
   // documents follow too.
@@ -934,11 +935,7 @@ export function createTableView(deps: TableViewDeps): TableView {
   }
 
   function addRowButton(): HTMLElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "action-button data-table-add-row";
-    button.textContent = "+ Add";
-    button.addEventListener("click", () => {
+    return createAddButton("entry", () => {
       if (!activeTable) return;
       dropPending();
       const row = newTableRow(activeTable, {}, new Date());
@@ -954,7 +951,6 @@ export function createTableView(deps: TableViewDeps): TableView {
       rowCard.open(activeTable.rows.length - 1, { editing: true });
       pending = { row, values: { ...row.values } };
     });
-    return button;
   }
 
   function showLayout(next: TableLayout): void {

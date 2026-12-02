@@ -483,6 +483,18 @@ export function valueCells(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(VALUE_CELLS)];
 }
 
+/** The button under a listing that adds to it: a Table's entry, or a
+ * Class's note. One builder, so the two read and look alike. */
+export function createAddButton(adds: "entry" | "note", onAdd: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "flat-button data-table-add-row";
+  button.textContent = adds === "entry" ? "New" : "New note";
+  if (adds === "entry") button.setAttribute("aria-label", "New entry");
+  button.addEventListener("click", onAdd);
+  return button;
+}
+
 /** The list cards sit in. */
 export function createCardList(): HTMLElement {
   const list = document.createElement("div");

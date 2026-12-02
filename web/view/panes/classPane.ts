@@ -92,6 +92,7 @@ import { type ChangeScope, type ClassTool, createClassToolbar, describeRule } fr
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import {
   cardParts,
+  createAddButton,
   createCard,
   createCardList,
   createCardRemoveButton,
@@ -892,12 +893,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     const view = currentView();
     if (!open || folder === undefined || !view) return undefined;
     if (!open.drafting || open.drafting.group !== group) {
-      const add = document.createElement("button");
-      add.type = "button";
-      add.className = "action-button data-table-add-row";
-      add.textContent = "+ New note";
-      add.addEventListener("click", () => startNote(group));
-      return add;
+      return createAddButton("note", () => startNote(group));
     }
     const box = document.createElement("div");
     box.className = "class-new-note";
