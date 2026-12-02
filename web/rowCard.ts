@@ -155,6 +155,8 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     const element = document.createElement("div");
     element.className = "row-card-tile";
     if (!field) return element;
+    const multiline = sizeOf(tile).rows > 1;
+    element.classList.toggle("is-tall", multiline);
     const label = document.createElement("div");
     label.className = "row-card-label";
     const name = document.createElement("span");
@@ -163,7 +165,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     const value = document.createElement("div");
     value.className = "row-card-value";
     value.dataset.type = field.type;
-    value.append(unquiet(deps.cell(field, index, { multiline: sizeOf(tile).rows > 1 })));
+    value.append(unquiet(deps.cell(field, index, { multiline })));
     element.append(label, value);
     return element;
   }
@@ -275,6 +277,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
         if (!tile || "heading" in tile) return;
         const resized: CardTile = { field: tile.field, columns: size.columns, rows: size.rows };
         placed.set(element, resized);
+        element.classList.toggle("is-tall", size.rows > 1);
         // A field that gains or loses lines takes the control for it, for
         // the row shown now: the rows may have moved since it was drawn.
         if (sizeOf(tile).rows > 1 !== size.rows > 1) {

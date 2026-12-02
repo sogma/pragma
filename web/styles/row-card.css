@@ -96,6 +96,20 @@
   resize: none;
 }
 
+/* A locked value keeps to its tile: a tile one row tall holds one line, cut
+   short with an ellipsis, and a taller tile scrolls the rest. Only a locked
+   value: clipping the value's box would cut an editor's focus ring. */
+.row-card-value > :is(.data-table-value, .class-pills, .class-unfit) {
+  overflow: auto;
+}
+
+.row-card-tile:not(.is-tall) > .row-card-value > :is(.data-table-value, .class-pills, .class-unfit) {
+  overflow: hidden;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* A picture fills its tile in its own shape, never cropped, as a card in a
    listing shows it. */
 .row-card-value[data-type="media"] > .media-field {

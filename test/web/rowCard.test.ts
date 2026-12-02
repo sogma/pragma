@@ -144,6 +144,8 @@ describe("createRowCard", () => {
     expect(shot?.value).toBe("12C");
     expect(shot?.className).toBe("form-input");
     expect(tileOf("Lens")?.querySelector(".row-card-value")?.getAttribute("data-type")).toBe("integer");
+    expect(tileOf("Shot")?.classList.contains("is-tall")).toBe(true);
+    expect(tileOf("Lens")?.classList.contains("is-tall")).toBe(false);
   });
 
   it("steps through the rows by its arrows and the pane's arrow keys, never a field's", () => {
@@ -222,6 +224,7 @@ describe("createRowCard", () => {
   it("sizes a tile from its keys, giving a field that gains lines the control for them", () => {
     const { deps, rowCard } = card();
     rowCard.open(1);
+    expect(tileOf("Shot")?.classList.contains("is-tall")).toBe(false);
     key(tileOf("Shot")?.querySelector(".row-card-label") as Element, "ArrowDown", { altKey: true, shiftKey: true });
     expect(deps.arrange).toHaveBeenLastCalledWith([
       { field: "frame" },
@@ -231,6 +234,7 @@ describe("createRowCard", () => {
     ]);
     expect(span(tileOf("Shot"))).toEqual(["3", "2"]);
     expect(tileOf("Shot")?.querySelector("textarea")?.value).toBe("12B");
+    expect(tileOf("Shot")?.classList.contains("is-tall")).toBe(true);
   });
 
   it("arranges nothing while it can't be arranged, its labels no stop for Tab", () => {
