@@ -359,6 +359,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       setReadingView: (on) => tabs.setReadingView(group.id, on),
       sourceMode: () => group.sourceMode,
       setSourceMode: (on) => tabs.setSourceMode(group.id, on),
+      focusEditor: () => {
+        const pane = view.activePane();
+        if (pane && isDocumentPane(pane)) pane.view.focus();
+      },
       showRuns: () => deps.inspector.show("tools"),
       announce: (text) => statusbar.announce(text),
     });

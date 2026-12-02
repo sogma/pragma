@@ -99,6 +99,9 @@ export interface EditorChromeDeps {
   // Its Source mode, held and restored the same way.
   sourceMode(): boolean;
   setSourceMode(on: boolean): void;
+  // Gives the open document's editor the keyboard, its caret and scroll
+  // left as they are; nothing for a pane with no editor.
+  focusEditor(): void;
   // What the run count shows: the open Flow's runs, in the inspector.
   showRuns(): void;
   // The group's status bar announcement (Statusbar.announce).
@@ -228,8 +231,13 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
     refreshTitle();
   }
 
+  // The user's own switch to editing hands the editor the keyboard, so a
+  // round trip from the keyboard can go on typing. Only the toggle does: a
+  // proposal that leaves reading view must not take the keyboard from the chat.
   function toggleReadingView(): void {
-    setMode(currentMode() === "read" ? "edit" : "read");
+    const mode = currentMode() === "read" ? "edit" : "read";
+    setMode(mode);
+    if (mode === "edit") deps.focusEditor();
   }
 
   elements.menuButton.addEventListener("click", () => {

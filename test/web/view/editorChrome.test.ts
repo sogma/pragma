@@ -77,6 +77,7 @@ function setup(
   const create = () => pane;
   let readingView = reading;
   let sourceMode = false;
+  const focusEditor = vi.fn();
   const formatColumn = memorySetting(false);
   const takeBack = vi.fn();
   const announce = vi.fn(() => takeBack);
@@ -116,6 +117,7 @@ function setup(
     setSourceMode: (on) => {
       sourceMode = on;
     },
+    focusEditor,
     showRuns: vi.fn(),
     announce,
   });
@@ -158,6 +160,7 @@ function setup(
     announce,
     takeBack,
     titleBar,
+    focusEditor,
   };
 }
 
@@ -204,6 +207,23 @@ describe("editorChrome modes", () => {
     readingToggle.click();
     expect(chrome.isReadingView()).toBe(false);
     expect(pane.designing).toBe(false);
+  });
+
+  // A switch made from outside, such as a proposal leaving reading view,
+  // leaves the keyboard where it is.
+  it("hands the editor the keyboard when the toggle switches to Edit, and only then", async () => {
+    const { chrome, readingToggle, commands, context, focusEditor } = setup(note);
+    readingToggle.click();
+    expect(focusEditor).not.toHaveBeenCalled();
+    readingToggle.click();
+    expect(focusEditor).toHaveBeenCalledTimes(1);
+    await commands.run("editor.toggleReadingView", context());
+    expect(focusEditor).toHaveBeenCalledTimes(1);
+    await commands.run("editor.toggleReadingView", context());
+    expect(focusEditor).toHaveBeenCalledTimes(2);
+    chrome.setMode("read");
+    chrome.setMode("edit");
+    expect(focusEditor).toHaveBeenCalledTimes(2);
   });
 
   it("draws the toggle pressed for a group already in reading view", () => {
@@ -572,6 +592,7 @@ describe("editorChrome run count", () => {
       setReadingView: vi.fn(),
       sourceMode: () => false,
       setSourceMode: vi.fn(),
+      focusEditor: vi.fn(),
       showRuns,
       announce: vi.fn(),
     });

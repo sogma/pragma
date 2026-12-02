@@ -847,6 +847,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
           schedulePlace();
         }
         if (update.docChanged) scheduleLinks();
+        if (update.docChanged || update.selectionSet) landing = undefined;
+        else if (update.geometryChanged) settleLanding();
         if (update.geometryChanged && rewrapping) {
           rewrapping = false;
           noteScroll("reflow");
@@ -1245,6 +1247,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     const switching = shown !== view.state.facet(noteView);
     const swap = switching && model ? headSwap(model, shown === "whole") : undefined;
     const place = switching && !options.restoringTab && !showRendered ? keptPlace(swap) : [];
+    // A switch between the page and the editor lands the one showing on the
+    // file line the other had at its top. Each keeps its own scroll in
+    // pixels, which don't map onto the other's, and a hidden one loses it.
+    const landOn = !options.restoringTab && reading.hidden === showRendered ? topLine() : undefined;
     element.classList.toggle("reading-view", readingActive);
     reading.hidden = !showRendered;
     editSurface.hidden = showRendered;
@@ -1269,6 +1275,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     if (switching) syncLineNumberOffset();
     refreshTitle();
     drawColumn();
+    // After the title bar moves over: it sits above the first line on both.
+    if (landOn !== undefined) scrollToLine(landOn);
+    landing =
+      landOn !== undefined && reading.hidden ? { line: landOn, scrollTop: editScroller().scrollTop } : undefined;
     noteScroll("view");
   }
 
@@ -1310,6 +1320,20 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   const scrollListeners = new Set<(change: ScrollChange) => void>();
   // A surface took a new size that CodeMirror hasn't measured yet.
   let rewrapping = false;
+  // The line the editor was put on as it showed again, and its scroll then.
+  // Lines that rewrapped while it was hidden keep their old heights until
+  // the editor measures them, and landing brings unmeasured lines into view,
+  // so it lands again on each measure until it stays put. Anything else
+  // that scrolls it, or an edit or a caret move, ends that.
+  let landing: { line: number; scrollTop: number } | undefined;
+  function settleLanding(): void {
+    if (!landing) return;
+    const scroller = editScroller();
+    const before = scroller.scrollTop;
+    editorScrollTo(landing.line);
+    if (Math.abs(scroller.scrollTop - before) < 1) landing = undefined;
+    else landing.scrollTop = scroller.scrollTop;
+  }
   function noteScroll(change: ScrollChange): void {
     for (const listener of scrollListeners) listener(change);
   }
@@ -1320,9 +1344,13 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     return editSurface.classList.contains("has-title") ? editSurface : view.scrollDOM;
   }
 
-  // Where the first line starts in `scroller`'s content.
+  // Where the first line starts in `scroller`'s content. The padding is read
+  // live: the editor's own document top adds the padding it last measured,
+  // which lags a frame behind the title bar moving back from the page.
   function documentTopIn(scroller: HTMLElement): number {
-    return view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const content = view.contentDOM;
+    const padding = (Number.parseFloat(getComputedStyle(content).paddingTop) || 0) * view.scaleY;
+    return content.getBoundingClientRect().top + padding - scroller.getBoundingClientRect().top + scroller.scrollTop;
   }
 
   // A CodeMirror block's two ends: a folded run, or the lines a format hides
@@ -1442,6 +1470,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       "scroll",
       (event) => {
         if (event.target !== reading && event.target !== editScroller()) return;
+        if (landing && Math.abs(editScroller().scrollTop - landing.scrollTop) >= 1) landing = undefined;
         noteScroll("scroll");
         schedulePlace();
       },

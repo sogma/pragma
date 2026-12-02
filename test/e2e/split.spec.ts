@@ -333,6 +333,58 @@ test("reads or edits a note on the side at the place it is open at", async ({ pa
   await left.locator(".editor-toolbar-reading-toggle").click();
 });
 
+// One group switching modes: the page and the editor keep their scroll in
+// pixels that don't map onto each other, and the editor's line heights go
+// stale while it is hidden, so a switch lands by file line.
+test("switches a note between editing and reading in one group at the place it is scrolled to", async ({
+  page,
+  request,
+}) => {
+  const name = `mode-switch-${Date.now()}.md`;
+  const words = "Words that wrap onto more rows the narrower the window. ".repeat(8);
+  const parts = Array.from({ length: 12 }, (_, part) => {
+    const items = Array.from({ length: 6 }, (_, item) => `- Item ${part + 1}.${item + 1}`).join("\n");
+    return `## Part ${part + 1}\n\n${words}\n\n${items}`;
+  });
+  const created = await request.post("/api/space/create", {
+    data: { parentPath: "", name, type: "file", content: `# Mode switch\n\n${parts.join("\n\n")}\n` },
+  });
+  expect(created.ok()).toBe(true);
+
+  await page.goto("/");
+  const group = page.locator("#editor-groups > .editor-group").first();
+  await (await treeRow(page, name)).click();
+  const toggle = group.locator(".editor-toolbar-reading-toggle");
+  const pageView = group.locator(".editor-reading");
+
+  await group.locator(".editor-document").evaluate((scroller) => {
+    scroller.scrollTop = 1500;
+  });
+  const edited = await scrollRowToTop(group, /^- Item \d+\.\d+$/);
+  await toggle.click();
+  await expect(pageView).toBeVisible();
+  await expect.poll(() => topText(group)).toBe(edited);
+
+  // Scrolled while reading, in a narrower window: the editor comes back at
+  // the page's place.
+  await pageView.evaluate((scroller) => {
+    scroller.scrollTop += 1200;
+  });
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("no viewport");
+  await page.setViewportSize({ width: 900, height: viewport.height });
+  const read = await scrollRowToTop(group, /^Item \d+\.\d+$/);
+  expect(read).not.toBe(edited);
+  await toggle.click();
+  await expect(pageView).toBeHidden();
+  await expect.poll(() => topText(group)).toBe(read);
+  // The toggle hands the editor the keyboard without scrolling to its caret.
+  await expect(group.locator(".cm-content")).toBeFocused();
+  expect(await topText(group)).toBe(read);
+
+  await page.setViewportSize(viewport);
+});
+
 // A preview covers its group, toolbar and all, but not the divider that lies
 // over the group's first pixels.
 test("resizes the groups while the right one previews a file", async ({ page }) => {
