@@ -29,7 +29,7 @@ import {
   startingSettings,
   writeSetting,
 } from "../../../src/protocol/scopeSettings.ts";
-import { isAgentsFile, opensScope } from "../../../src/protocol/scopes.ts";
+import { isAgentsFile, isScopeAgentsFile, opensScope } from "../../../src/protocol/scopes.ts";
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../../src/protocol/templates.ts";
 import { isLutFile, isMarkdownFile } from "../../../src/protocol/types.ts";
@@ -949,7 +949,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     if (!isMarkdownFile(filePath)) return;
     const { data, error } = readFrontmatter(content);
     const listed = spaceTree.findEntry(filePath);
-    if (listed && opensScope(filePath, () => data) !== (listed.opensScope === true)) {
+    const scopes = isScopeAgentsFile(filePath, () => opensScope(filePath, () => data));
+    if (listed && scopes !== (listed.opensScope === true)) {
       void refresh();
       return;
     }

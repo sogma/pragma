@@ -77,10 +77,12 @@ describe("the space graph", () => {
     ]);
     expect(node(graph, "projects/film/scene.md")?.scope).toBe("projects/film");
     expect(node(graph, "ideas/seed.md")?.scope).toBe("");
-    expect(graph.nodes.filter((each) => each.opensScope).map((each) => each.id)).toEqual([
-      "projects/film/AGENTS.md",
-      "projects/film/sub/AGENTS.md",
-    ]);
+    expect(
+      graph.nodes
+        .filter((each) => each.opensScope)
+        .map((each) => each.id)
+        .sort(),
+    ).toEqual(["AGENTS.md", "projects/film/AGENTS.md", "projects/film/sub/AGENTS.md"]);
     expect(edges(graph, ["link"])).toEqual([
       "projects/film/scene.md -> ideas/seed.md (link, crosses)",
       "projects/film/scene.md -> projects/film/cast.md (link)",

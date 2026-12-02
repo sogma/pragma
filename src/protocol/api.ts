@@ -237,8 +237,10 @@ export interface SpaceTreeNode {
   // name-as-tooltip. `assetsFolder` is where an image pasted into a
   // document under this site lands, site-relative.
   site?: { name: string; assetsFolder?: string };
-  // Only ever set, and only true, on a space's `AGENTS.md` whose frontmatter
-  // opens a scope over its folder. Its icon is then Pragma's mark.
+  // Only ever set, and only true, on a space's `AGENTS.md` that is its scope's
+  // own: the root's always, the space being the root scope, and any other
+  // whose frontmatter opens a scope over its folder. Its icon is then Pragma's
+  // mark.
   opensScope?: boolean;
   // Only ever set, and only true, on a space folder a scope's World setting
   // names (docs/protocol.md, World names). Its icon is then the world's.
@@ -657,9 +659,9 @@ export interface GraphScope {
 
 // `id` is the entry's rooted path, a folder's ending in `/`; a tag's is `#`
 // and its folded name, a missing target's `?` and the path as read. `scope`
-// is a GraphScope's id, null for a tag. `opensScope` marks the AGENTS.md
-// opening its scope, `preset` an entry in a listed preset folder; `color` is
-// a tag's, from `_tags.json`.
+// is a GraphScope's id, null for a tag. `opensScope` marks a scope's own
+// AGENTS.md, the space root's included, `preset` an entry in a listed preset
+// folder; `color` is a tag's, from `_tags.json`.
 export interface GraphNode {
   id: string;
   kind: GraphNodeKind;

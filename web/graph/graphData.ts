@@ -47,8 +47,8 @@ export interface ShownGraph {
 // The entry `focus` names, everything one link from it and the links among
 // them, the entry itself whatever the switches say. A folder's links are what
 // it holds, Folders on or off. The AGENTS.md opening the entry's scope comes too,
-// so the scope shows when the entry doesn't link to it. Empty when the entry
-// isn't in the graph.
+// so the scope shows when the entry doesn't link to it; the space's own, every
+// root entry's, comes only by a link. Empty when the entry isn't in the graph.
 export function localGraph(graph: SpaceGraphResponse, options: ShowOptions, focus: string): ShownGraph {
   const centre = graph.nodes.findIndex((node) => node.id === focus);
   if (centre === -1) return { nodes: [], links: [] };
@@ -73,7 +73,7 @@ export function localGraph(graph: SpaceGraphResponse, options: ShowOptions, focu
     if (edge.to === centre) reached.add(edge.from);
   }
   const scope = graph.nodes[centre].scope;
-  const opener = graph.nodes.findIndex((node) => node.opensScope === true && node.scope === scope);
+  const opener = scope === "" ? -1 : graph.nodes.findIndex((node) => node.opensScope === true && node.scope === scope);
   if (opener !== -1 && allowed[opener]) reached.add(opener);
 
   const nodes: ShownNode[] = [];

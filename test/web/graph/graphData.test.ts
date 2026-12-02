@@ -52,6 +52,17 @@ describe("the open entry's graph", () => {
     ]);
   });
 
+  // The space's own AGENTS.md is every root entry's, so it would join them all.
+  it("brings no AGENTS.md for an entry in the space's own scope, the space's included", () => {
+    const withRoot: SpaceGraphResponse = {
+      ...GRAPH,
+      nodes: [...GRAPH.nodes, { id: "AGENTS.md", kind: "note", label: "AGENTS", scope: "", opensScope: true }],
+    };
+    const shown = localGraph(withRoot, SHOW, "lonely.md").nodes.map((node) => node.id);
+    expect(shown).toEqual(["lonely.md"]);
+    expect(localGraph(withRoot, SHOW, "film/scene.md").nodes.map((node) => node.id)).toContain("film/AGENTS.md");
+  });
+
   it("leaves out what is two links away", () => {
     expect(ids("film/scene.md")).not.toContain("notes/far.md");
     expect(ids("film/other.md")).toContain("notes/far.md");

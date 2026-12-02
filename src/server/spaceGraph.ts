@@ -26,7 +26,7 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "../protocol/rootedPath.ts";
-import { isAgentsFile, sameScope, scopeOf } from "../protocol/scopes.ts";
+import { isScopeAgentsFile, sameScope, scopeOf } from "../protocol/scopes.ts";
 import { type TagDefinition, tagDefinition, tagKey } from "../protocol/tags.ts";
 import { fileKindForPath, splitDocumentName } from "../protocol/types.ts";
 import { classRows } from "./classRows.ts";
@@ -94,8 +94,7 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
     };
     if (isPreset(formatRootedPath(rooted))) node.preset = true;
     if (library) node.library = true;
-    if (!library && !folder && isAgentsFile(rooted.path) && scopeFolders.has(dirnameOf(rooted.path)))
-      node.opensScope = true;
+    if (!library && !folder && isScopeAgentsFile(rooted.path, (at) => scopeFolders.has(at))) node.opensScope = true;
     nodes.set(id, node);
     rootedOf.set(id, rooted);
     return node;

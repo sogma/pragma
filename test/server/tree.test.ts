@@ -94,8 +94,8 @@ describe("buildTree — scopes", () => {
     return nodes.flatMap((node) => [...(node.opensScope ? [node.path] : []), ...flagged(node.children ?? [])]);
   }
 
-  it("flags a space's AGENTS.md whose frontmatter holds a pragma key, the root's included, and nothing else", async () => {
-    writeFileSync(path.join(library, "AGENTS.md"), "---\npragma:\n---\n# Space\n");
+  it("flags the space's own AGENTS.md whatever it holds, any other whose frontmatter holds a pragma key, and nothing else", async () => {
+    writeFileSync(path.join(library, "AGENTS.md"), "# Space\n");
     writeFileSync(path.join(library, "scripts/AGENTS.md"), "---\npragma:\n  lookup: [world/]\n---\n");
     writeFileSync(path.join(library, "scripts/README.md"), "---\npragma:\n---\n");
     writeFileSync(path.join(library, "shots/AGENTS.md"), "# Stills\n");

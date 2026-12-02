@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { isAgentsFile, opensScope, sameScope, scopeOf } from "../../src/protocol/scopes.ts";
+import { isAgentsFile, isScopeAgentsFile, opensScope, sameScope, scopeOf } from "../../src/protocol/scopes.ts";
 
 describe("opensScope", () => {
   it("opens one for an AGENTS.md holding a pragma key, whatever the key holds", () => {
@@ -24,6 +24,23 @@ describe("opensScope", () => {
       expect(opensScope(path, frontmatter), path).toBe(false);
     }
     expect(frontmatter).not.toHaveBeenCalled();
+  });
+});
+
+describe("isScopeAgentsFile", () => {
+  it("takes the space's own AGENTS.md as the root scope's, whatever it holds, asking nothing", () => {
+    const opens = vi.fn(() => false);
+    expect(isScopeAgentsFile("AGENTS.md", opens)).toBe(true);
+    expect(isScopeAgentsFile("agents.MD", opens)).toBe(true);
+    expect(opens).not.toHaveBeenCalled();
+  });
+
+  it("takes another AGENTS.md as its scope's where its folder opens one, and no other document", () => {
+    const opens = vi.fn((folder: string) => folder === "projects/film");
+    expect(isScopeAgentsFile("projects/film/AGENTS.md", opens)).toBe(true);
+    expect(isScopeAgentsFile("ideas/AGENTS.md", opens)).toBe(false);
+    expect(isScopeAgentsFile("README.md", opens)).toBe(false);
+    expect(opens.mock.calls).toEqual([["projects/film"], ["ideas"]]);
   });
 });
 

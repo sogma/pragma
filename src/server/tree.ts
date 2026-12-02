@@ -13,7 +13,7 @@ import { pragmaFileRole, SITE_FILENAME } from "../protocol/pragmaFiles.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { dirnameOf } from "../protocol/rootedPath.ts";
 import { isSettingsBlock, settingFolder, settingValue, WORLD_SETTING } from "../protocol/scopeSettings.ts";
-import { isAgentsFile, opensScope, type ScopeFolders } from "../protocol/scopes.ts";
+import { isAgentsFile, isScopeAgentsFile, opensScope, type ScopeFolders } from "../protocol/scopes.ts";
 import { type FileKind, fileKindForPath, hasKnownKind, isMarkdownFile } from "../protocol/types.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
@@ -162,7 +162,8 @@ export async function buildTree(
         }
 
         if (!isVisible(entry.name)) return undefined;
-        const scope = treeRoot === "space" && opensScope(entry.name, () => documentIndex().frontmatter(absolute));
+        const opens = () => opensScope(entry.name, () => documentIndex().frontmatter(absolute));
+        const scope = treeRoot === "space" && isScopeAgentsFile(relative, opens);
         const role = treeRoot === "space" ? pragmaFileRole(entry.name, place) : undefined;
         return {
           name: entry.name,

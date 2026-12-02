@@ -22,6 +22,15 @@ export function opensScope(path: string, frontmatter: () => Record<string, unkno
   return isAgentsFile(path) && Object.hasOwn(frontmatter(), "pragma");
 }
 
+/** Whether the AGENTS.md at `path`, from the space root, is its scope's own:
+ * the space's always is, the space being the root scope whatever its
+ * AGENTS.md holds, and any other where `opens` says its folder opens one. */
+export function isScopeAgentsFile(path: string, opens: (folder: string) => boolean): boolean {
+  if (!isAgentsFile(path)) return false;
+  const folder = dirnameOf(path);
+  return folder === "" || opens(folder);
+}
+
 /** Whether `path` names a folder's AGENTS.md, its name in any case. */
 export function isAgentsFile(path: string): boolean {
   return entryNameKey(basenameOf(path)) === "agents.md";
