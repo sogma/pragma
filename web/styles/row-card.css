@@ -162,7 +162,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 18px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   background: linear-gradient(var(--media-hud-bg), var(--media-hud-bg)), var(--neutral-bg);
   color: var(--media-hud-fg);
   font-size: var(--small-font-size);
