@@ -56,7 +56,7 @@ const WORDING: Record<LinksOwner, Wording> = {
     ],
     add: "+ Add file",
     empty:
-      "A Flow gives each note its buttons, a template from _templates starts each new note, and any other file shows in each note's Links tab.",
+      "A Flow gives each note its buttons, a template from Presets starts each new note, and any other file shows in each note's Links tab.",
   },
   table: {
     sections: [

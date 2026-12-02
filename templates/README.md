@@ -17,11 +17,11 @@ One file a new space gets is *not* here: `.gitignore`. Every packager mangles th
 
 `space/projects/translation/` follows a translator working on a hotel brochure. A passage Table links a Flow that writes a draft translation into each selected row, using the client's style guide. A Class gives the brochure its translation and review buttons, including one that adds questions to the client's query sheet, and the query sheet's own button adds the client's answers to the glossary. The same two rules apply.
 
-`space/_templates/` is the space's own templates, one of each kind: a Daily Note file template, dated by `{{$date}}`, and a Project folder template, titled by `{{$title}}`, with a `README.md` explaining both. It stays true and small for the same reasons, and twins none of `builtin/`'s, or New ▸ Template would list one twice.
+`space/presets/templates/` is the space's own templates folder, listed in its `_presets.json`, with one template of each kind: a Daily Note file template, dated by `{{$date}}`, and a Project folder template, titled by `{{$title}}`, with a `README.md` explaining both. It stays true and small for the same reasons, and twins none of `builtin/`'s, or New ▸ Template would list one twice.
 
 ## `builtin/`
 
-Pragma's own templates, offered under New ▸ Template after a space's own and read by the same rule as a space's `_templates/`: a file is a file template, a folder with a README a folder template, and a folder without one a group. A file or folder added here is offered with no other change, and copied only into the folder New was chosen on, never into a new space.
+Pragma's own templates, offered under New ▸ Template after a space's own and read by the same rule as the template folders a space's `_presets.json` lists: a file is a file template, a folder with a README a folder template, and a folder without one a group. A file or folder added here is offered with no other change, and copied only into the folder New was chosen on, never into a new space.
 
 - **Each stays a skeleton.** Pragma fills in `{{$title}}` and `{{$date}}`; anything a writer fills in is a `<hint>`. Sample content, which every copy makes its writer rename or delete, earns its place only by showing how the template works, as the Screenplay's placeholder character does: its opening scene's cue links it.
 - **An empty folder holds a `.gitkeep`**, since git keeps no empty folder. A copy leaves the dotfile out and keeps the folder.
