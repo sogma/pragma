@@ -201,8 +201,23 @@ export function createTitleBar(): { bar: HTMLDivElement; input: HTMLInputElement
   return { bar, input };
 }
 
-const RUN_COUNT_SPINNER =
-  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 14" /></svg>';
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** The spinner that marks work going, the same wherever it shows: a run's
+ * row in the Tools tab and the count of runs beside Run (spinner.css). */
+export function buildSpinner(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "spinner");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const circle = document.createElementNS(SVG_NS, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "9");
+  circle.setAttribute("stroke-dasharray", "42 14");
+  svg.appendChild(circle);
+  return svg;
+}
 
 /** How many runs of a Flow are going, beside its Run on the toolbar and in
  * App mode, which stays clickable meanwhile; a click shows them. Hidden while
@@ -212,7 +227,7 @@ export function buildRunCount(show: () => void): HTMLButtonElement {
   button.type = "button";
   button.className = "toolbar-action flow-run-count";
   button.dataset.tooltip = "Show the runs in the Tools tab";
-  button.innerHTML = `${RUN_COUNT_SPINNER}<span></span>`;
+  button.append(buildSpinner(), document.createElement("span"));
   button.addEventListener("click", show);
   setRunCount(button, 0);
   return button;

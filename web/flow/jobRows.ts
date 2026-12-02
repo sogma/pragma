@@ -5,11 +5,10 @@ import type { JobSettings, JobView } from "../../src/protocol/api.ts";
 import { describeCost } from "../../src/protocol/flowExecutors.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { versionWhen } from "../lib/dateText.ts";
+import { buildSpinner } from "../lib/dom.ts";
 import { modelNameOf } from "../lib/modelPicker.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ModelLists } from "../services/modelLists.ts";
-
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 export const isLive = (job: JobView) => job.stage === "starting" || job.stage === "running";
 
@@ -61,20 +60,6 @@ export function describeSettings(model: string | undefined, settings: JobSetting
   return [model, resolution, seconds, aspectRatio].filter(Boolean).join(" · ");
 }
 
-function spinner(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", "flow-jobs-spinner");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  const circle = document.createElementNS(SVG_NS, "circle");
-  circle.setAttribute("cx", "12");
-  circle.setAttribute("cy", "12");
-  circle.setAttribute("r", "9");
-  circle.setAttribute("stroke-dasharray", "42 14");
-  svg.appendChild(circle);
-  return svg;
-}
-
 export function liveStage(job: JobView): string {
   if (job.problem !== undefined) return job.problem;
   if (job.stage === "starting") return "Starting the job";
@@ -106,7 +91,7 @@ export function liveRow(parts: LiveParts, tag: "div" | "span" = "div"): HTMLElem
   el.className = "flow-jobs-row";
   const thumb = document.createElement("span");
   thumb.className = `flow-jobs-thumb ${parts.waiting ? "is-waiting" : "is-running"}`;
-  if (!parts.waiting) thumb.appendChild(spinner());
+  if (!parts.waiting) thumb.appendChild(buildSpinner());
   const text = document.createElement("span");
   text.className = "flow-jobs-text";
   text.append(line("flow-jobs-title", parts.title));

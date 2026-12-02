@@ -131,22 +131,6 @@ button.flow-jobs-row:hover {
   background: var(--bg-inset);
 }
 
-.flow-jobs-spinner {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  animation: spin 1s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flow-jobs-spinner {
-    animation: none;
-  }
-}
-
 .flow-jobs-text {
   flex: 1 1 auto;
   min-width: 0;
