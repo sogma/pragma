@@ -12,7 +12,7 @@ const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
 function setup() {
   const root = document.createElement("div");
   root.innerHTML = `
-    <button id="setting-menu-click-hints" role="switch" aria-checked="false"></button>
+    <button id="setting-menu-hints" role="switch" aria-checked="false"></button>
     <input id="shortcuts-filter" />
     <button id="shortcuts-by-key" aria-pressed="false"></button>
     <div id="shortcuts-list"></div>`;
@@ -42,7 +42,7 @@ function setup() {
   };
   shortcuts.subscribe((chords) => keybindings.setUserChords(chords));
   const hints = new Emitter(true);
-  const clickHints: Setting<boolean> = {
+  const menuHints: Setting<boolean> = {
     get: () => hints.get(),
     set: (value) => hints.set(value),
     subscribe: (listener) => hints.subscribe(listener),
@@ -55,7 +55,7 @@ function setup() {
     shortcuts,
     platform: "windows",
     editorChords: new Set(["Ctrl+D"]),
-    clickHints,
+    menuHints,
   });
   show();
 
@@ -90,7 +90,7 @@ function setup() {
     root,
     keybindings,
     shortcuts,
-    clickHints,
+    menuHints,
     row,
     chips,
     labels,
@@ -103,12 +103,12 @@ function setup() {
 }
 
 describe("Settings → Shortcuts", () => {
-  it("turns the menus' click hints on and off from its switch", () => {
-    const { root, clickHints } = setup();
-    const button = root.querySelector<HTMLButtonElement>("#setting-menu-click-hints") as HTMLButtonElement;
+  it("turns the menus' hints on and off from its switch", () => {
+    const { root, menuHints } = setup();
+    const button = root.querySelector<HTMLButtonElement>("#setting-menu-hints") as HTMLButtonElement;
     expect(button.getAttribute("aria-checked")).toBe("true");
     button.click();
-    expect(clickHints.get()).toBe(false);
+    expect(menuHints.get()).toBe(false);
     expect(button.getAttribute("aria-checked")).toBe("false");
   });
 

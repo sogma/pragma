@@ -938,6 +938,14 @@ describe("createTreeView — zooming in", () => {
     expect(ctx.onOpen).not.toHaveBeenCalled();
   });
 
+  it("puts the cursor on a right-clicked row, so the keys its menu names act on it", () => {
+    const list = drawTree([FILE, DIR], "", baseCtx());
+    list
+      .querySelector<HTMLElement>('.node-label[data-path="projects"]')
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(list.querySelector<HTMLElement>(".node-label.cursor")?.dataset.path).toBe("projects");
+  });
+
   it("takes an Alt+click as a plain click in a tree that doesn't zoom", () => {
     const ctx = baseCtx();
     const list = drawTree([FILE], "", ctx);

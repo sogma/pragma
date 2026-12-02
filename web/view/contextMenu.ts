@@ -25,7 +25,7 @@ import type {
   MenuTileSection,
   ResolvedMenuItem,
 } from "../services/menus.ts";
-import { menuClickHints } from "../services/settings.ts";
+import { menuHints } from "../services/settings.ts";
 
 export interface ContextMenu extends ContextMenuService {
   dispose(): void;
@@ -47,13 +47,15 @@ const VIEWPORT_MARGIN = 4;
 // menu closes, so an overshoot past its edge comes back to it still open.
 const LEAVE_GRACE_MS = 300;
 
-// A click hint as the platform writes a chord: "Ctrl + Alt + Click", or
-// "⌥⌘Click" on macOS.
-function clickHint(clicks: readonly string[]): string {
+// A row's hint, a line per way, each as the platform writes a chord: "Ctrl
+// + Alt + Click", or "⌥⌘Click" on macOS. Clicks first, then keys, and no
+// more lines than a glance takes in.
+const HINT_LINES = 3;
+function menuHint(clicks: readonly string[] = [], keys: readonly string[] = []): string | undefined {
   const mac = currentPlatform() === "mac";
-  return clicks
-    .map((click) => (click.includes("+") ? formatChord(normalizeChord(click, mac), mac) : click))
-    .join(" or ");
+  const named = [...clicks, ...keys].slice(0, HINT_LINES);
+  if (named.length === 0) return undefined;
+  return named.map((way) => (way.includes("+") ? formatChord(normalizeChord(way, mac), mac) : way)).join("\n");
 }
 
 // A slider under the list: `row` takes the keyboard highlight, `footer` is
@@ -128,12 +130,12 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
 
   // A row's tooltip sits beside it, where one below would cover the next
   // row, and waits out the delay, so sliding down the list flashes none. A
-  // click hint takes the same place, unless Settings turned hints off.
+  // click or key hint takes the same place, unless Settings turned hints off.
   function decorate(row: HTMLElement, item: ResolvedMenuItem): void {
     if (item.className) row.classList.add(...item.className.split(/\s+/).filter(Boolean));
     for (const [key, value] of Object.entries(item.data ?? {})) row.dataset[key] = value;
     for (const [property, value] of Object.entries(item.style ?? {})) row.style.setProperty(property, value);
-    const hint = item.clicks?.length && menuClickHints.get() ? clickHint(item.clicks) : undefined;
+    const hint = menuHints.get() ? menuHint(item.clicks, item.keys) : undefined;
     if (item.tooltip ?? hint) {
       row.dataset.tooltip = item.tooltip ?? hint;
       row.dataset.tooltipSide = "right";

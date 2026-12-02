@@ -59,7 +59,13 @@ import { copyPathItem } from "../lib/copyPath.ts";
 import { countText } from "../lib/dom.ts";
 import { createDragHold } from "../lib/dragHold.ts";
 import type { CreateKind, NamingSurface, PendingCreate } from "../lib/inlineEdit.ts";
-import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_MOD_SELECTS, SIDE_CLICKS } from "../lib/openPlace.ts";
+import {
+  NEW_TAB_CLICKS,
+  NEW_TAB_CLICKS_WHERE_MOD_SELECTS,
+  NEW_TAB_KEYS,
+  SIDE_CLICKS,
+  SIDE_KEYS,
+} from "../lib/openPlace.ts";
 import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 import type { DialogService } from "./dialog.ts";
@@ -655,8 +661,8 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   const newTabClicks = (_: CommandContext, arg: unknown) =>
     onTile(arg) ? NEW_TAB_CLICKS : NEW_TAB_CLICKS_WHERE_MOD_SELECTS;
   menus.register("tree", [
-    { command: "editor.openInNewTab", group: "open", clicks: newTabClicks },
-    { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS },
+    { command: "editor.openInNewTab", group: "open", clicks: newTabClicks, keys: NEW_TAB_KEYS },
+    { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     { command: "editor.editToSide", group: "open" },
     // A file's Duplicate, Rename… and Bookmark sit after the ways to open it,
     // and a folder's Rename… and Bookmark after its own.
@@ -687,9 +693,15 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     },
     { command: "tree.newSite", group: "site" },
     { command: "gallery.openFolder", group: "view", when: isDirectory },
-    { command: "gallery.openFolderInNewTab", group: "view", clicks: newTabClicks },
-    { command: "gallery.openFolderToSide", group: "view", clicks: SIDE_CLICKS },
-    { command: "tree.zoomIn", group: "view", clicks: (_, arg) => (onTile(arg) ? undefined : ["Alt+Click"]) },
+    { command: "gallery.openFolderInNewTab", group: "view", clicks: newTabClicks, keys: NEW_TAB_KEYS },
+    { command: "gallery.openFolderToSide", group: "view", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+    {
+      command: "tree.zoomIn",
+      group: "view",
+      clicks: (_, arg) => (onTile(arg) ? undefined : ["Alt+Click"]),
+      // As set in Settings › Shortcuts, which may differ from the default.
+      keys: (_, arg) => (onTile(arg) ? undefined : deps.keybindings.chordsFor("tree.zoomIn")),
+    },
     { command: "tree.rename", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.add", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.remove", group: "folder-bookmark", when: isFolderRow },

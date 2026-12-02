@@ -4,7 +4,7 @@ import type { OpenPlace } from "../../../web/lib/openPlace.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
-import { menuClickHints } from "../../../web/services/settings.ts";
+import { menuHints } from "../../../web/services/settings.ts";
 import { createContextMenu } from "../../../web/view/contextMenu.ts";
 import { asStyled } from "../support/styled.ts";
 
@@ -392,7 +392,7 @@ describe("contextMenu", () => {
     expect(ran).toEqual([["new", { file: "notes.md" }]]);
   });
 
-  it("names a row's clicks in a hint beside it, unless hints are off", () => {
+  it("names a row's clicks, then its keys, a line each and three at most, unless hints are off", () => {
     const { contextMenu } = setup();
     const show = () => {
       contextMenu.open({
@@ -401,23 +401,29 @@ describe("contextMenu", () => {
           { label: "Open to the side", run: () => undefined, clicks: ["Mod+Alt+Click"] },
           { label: "Open in new tab", run: () => undefined, clicks: ["Mod+Click", "Middle-click"] },
           { label: "Sort", run: () => undefined, tooltip: "By name", clicks: ["Alt+Click"] },
+          { label: "Tile", run: () => undefined, clicks: ["Mod+Click", "Middle-click"], keys: ["Mod+Enter"] },
+          { label: "Zoom", run: () => undefined, keys: ["Alt+ArrowDown"] },
+          { label: "Many", run: () => undefined, clicks: ["Click", "Middle-click", "Right-click"], keys: ["Enter"] },
         ],
       });
       return [...(menu() as HTMLElement).querySelectorAll<HTMLElement>("button")];
     };
-    const [side, tab, sort] = show();
+    const [side, tab, sort, tile, zoom, many] = show();
     expect(side.dataset.tooltip).toBe("Ctrl + Alt + Click");
-    expect(tab.dataset.tooltip).toBe("Ctrl + Click or Middle-click");
+    expect(tab.dataset.tooltip).toBe("Ctrl + Click\nMiddle-click");
     expect(side.dataset).toMatchObject({ tooltipSide: "right", tooltipWait: "", tooltipHint: "" });
     // A row's own tooltip says what it does, and wins.
     expect(sort.dataset.tooltip).toBe("By name");
     expect(sort.dataset.tooltipHint).toBeUndefined();
+    expect(tile.dataset.tooltip).toBe("Ctrl + Click\nMiddle-click\nCtrl + Enter");
+    expect(zoom.dataset.tooltip).toBe("Alt + ↓");
+    expect(many.dataset.tooltip).toBe("Click\nMiddle-click\nRight-click");
 
-    menuClickHints.set(false);
+    menuHints.set(false);
     try {
       expect(show()[0].dataset.tooltip).toBeUndefined();
     } finally {
-      menuClickHints.set(true);
+      menuHints.set(true);
     }
   });
 

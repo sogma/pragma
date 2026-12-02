@@ -32,6 +32,19 @@ function shown(): string | null {
   return tip && !tip.hidden ? tip.textContent : null;
 }
 
+// What a click hint says, a line per way, each icon read by its name.
+function said(): string | null {
+  const tip = document.querySelector<HTMLElement>(".tooltip");
+  if (!tip || tip.hidden) return null;
+  return [...tip.querySelectorAll<HTMLElement>(":scope > .key-label")]
+    .map((line) =>
+      [...line.childNodes]
+        .map((node) => (node instanceof HTMLElement ? (node.getAttribute("aria-label") ?? "") : node.textContent))
+        .join(""),
+    )
+    .join("\n");
+}
+
 function cutOff(el: HTMLElement, cut: boolean): void {
   Object.defineProperty(el, "scrollWidth", { configurable: true, value: cut ? 200 : 100 });
   Object.defineProperty(el, "clientWidth", { configurable: true, value: 100 });
@@ -43,9 +56,9 @@ describe("installTooltips", () => {
     hint.dataset.tooltipHint = "";
     over(hint);
     vi.advanceTimersByTime(HINT_DELAY_MS - 1);
-    expect(shown()).toBeNull();
+    expect(said()).toBeNull();
     vi.advanceTimersByTime(1);
-    expect(shown()).toBe("Ctrl + Alt + Click");
+    expect(said()).toBe("Ctrl + Alt + Click");
     expect(document.querySelector(".tooltip")?.classList.contains("is-hint")).toBe(true);
 
     over(hinted("Flow"));
@@ -264,6 +277,27 @@ describe("installTooltips", () => {
     expect(shown()).toBeNull();
   });
 
+  it("draws a click hint a line per way, its clicks as the mouse, and leaves it drawn", async () => {
+    const hint = hinted("Ctrl + Click\nMiddle-click\nCtrl + Enter");
+    hint.dataset.tooltipHint = "";
+    over(hint);
+    vi.advanceTimersByTime(HINT_DELAY_MS);
+    const tip = document.querySelector<HTMLElement>(".tooltip") as HTMLElement;
+    const lines = () => [...tip.querySelectorAll<HTMLElement>(":scope > .key-label")];
+    expect(said()).toBe("Ctrl + Click\nMiddle-click\nCtrl + Enter");
+    expect(lines()[0].querySelector(".key-mouse-click")?.getAttribute("aria-label")).toBe("Click");
+    expect(lines()[1].querySelector(".key-mouse-middle")?.getAttribute("aria-label")).toBe("Middle-click");
+
+    // Its own drawing isn't a change to draw again.
+    const first = lines()[0];
+    document.body.append(document.createElement("div"));
+    await Promise.resolve();
+    expect(lines()[0]).toBe(first);
+    hint.dataset.tooltip = "Alt + Click";
+    await Promise.resolve();
+    expect(said()).toBe("Alt + Click");
+  });
+
   it("waits out a click hint's delay on keyboard focus too", () => {
     const hint = hinted("Middle-click");
     hint.dataset.tooltipHint = "";
@@ -271,9 +305,9 @@ describe("installTooltips", () => {
       selector === ":focus-visible" ? true : Element.prototype.matches.call(hint, selector),
     );
     hint.focus();
-    expect(shown()).toBeNull();
+    expect(said()).toBeNull();
     vi.advanceTimersByTime(HINT_DELAY_MS);
-    expect(shown()).toBe("Middle-click");
+    expect(said()).toBe("Middle-click");
   });
 
   it("sits below its element, above where it would leave the window, inside the side edges", () => {

@@ -32,6 +32,18 @@
    and smaller, so it reads as a side note to the menu, never a second menu.
    The margin carries it past the menu's padding and border, to the gap a
    tooltip keeps from its control. */
+/* One way per line, a dotted line between: drawn in the hint's own text
+   colour, so it is as faint on the dark fill as on the light one. */
+.tooltip.is-hint .key-label {
+  display: flex;
+}
+
+.tooltip.is-hint .key-label + .key-label {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px dotted color-mix(in srgb, currentColor 35%, transparent);
+}
+
 .tooltip.is-hint {
   margin-left: 4px;
   padding: 3px 7px;

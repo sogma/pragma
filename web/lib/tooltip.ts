@@ -12,11 +12,12 @@
 // Never `title` beside them: the browser would draw its own on top.
 
 import { type Disposable, DisposableStore, listen } from "./disposable.ts";
+import { keyLabel } from "./dom.ts";
 
 const SELECTOR = "[data-tooltip], [data-tooltip-overflow], .icon-button[aria-label]";
 export const TOOLTIP_DELAY_MS = 500;
-// A click hint (data-tooltip-hint), naming a click that does what its
-// element does, waits longer and draws quieter.
+// A click hint (data-tooltip-hint), naming the clicks and keys that do what
+// its element does, one per line, waits longer and draws quieter.
 export const HINT_DELAY_MS = 1000;
 // After a tooltip closes because the pointer moved on, the next one opens at
 // once, so sliding along a row of icons reads each without waiting again.
@@ -105,14 +106,23 @@ export function installTooltips(): Disposable {
   // moves to another one, as the browser's own does.
   let dismissed: HTMLElement | null = null;
 
+  // A click hint draws a line per way, its clicks and arrows as icons, so
+  // the tip's own text can't say what it shows: the text it drew can.
+  let shown = "";
+  function fill(next: HTMLElement, text: string): void {
+    shown = text;
+    if (next.hasAttribute("data-tooltip-hint")) tip.replaceChildren(...text.split("\n").map(keyLabel));
+    else tip.textContent = text;
+  }
+
   // While one is showing: an anchor a re-render removed takes its tooltip
   // with it, and a hint that changes underneath it (a save status) updates.
   const watcher = new MutationObserver(() => {
     if (!anchor) return;
     const text = anchor.isConnected ? tooltipText(anchor) : "";
     if (!text) close();
-    else if (text !== tip.textContent) {
-      tip.textContent = text;
+    else if (text !== shown) {
+      fill(anchor, text);
       place(tip, anchor);
     }
   });
@@ -123,7 +133,7 @@ export function installTooltips(): Disposable {
     pending = null;
     const text = tooltipText(next);
     if (!text) return;
-    tip.textContent = text;
+    fill(next, text);
     tip.classList.toggle("is-instant", instant);
     tip.classList.toggle("is-hint", next.hasAttribute("data-tooltip-hint"));
     tip.hidden = false;

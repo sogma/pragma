@@ -15,7 +15,7 @@ import {
   type Platform,
 } from "../services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuRegistry } from "../services/menus.ts";
-import { menuClickHints, type Setting, type ShortcutOverrides } from "../services/settings.ts";
+import { menuHints, type Setting, type ShortcutOverrides } from "../services/settings.ts";
 
 export interface ShortcutsPanelDeps {
   menus: MenuRegistry;
@@ -23,7 +23,7 @@ export interface ShortcutsPanelDeps {
   context(): CommandContext;
   shortcuts: Setting<ShortcutOverrides>;
   // The app's own unless a test hands in another.
-  clickHints?: Setting<boolean>;
+  menuHints?: Setting<boolean>;
   platform: Platform;
   /** The chords the document editor handles before the app sees them. */
   editorChords: ReadonlySet<string>;
@@ -49,7 +49,7 @@ export function wireShortcutsPanel(root: HTMLElement, deps: ShortcutsPanelDeps):
   const filter = must<HTMLInputElement>("#shortcuts-filter", root);
   const byKey = must<HTMLButtonElement>("#shortcuts-by-key", root);
   const list = must<HTMLDivElement>("#shortcuts-list", root);
-  bindToggle(must<HTMLElement>("#setting-menu-click-hints", root), deps.clickHints ?? menuClickHints);
+  bindToggle(must<HTMLElement>("#setting-menu-hints", root), deps.menuHints ?? menuHints);
   const { keybindings } = deps;
   const hint =
     deps.platform === "mac"

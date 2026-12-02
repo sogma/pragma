@@ -50,10 +50,14 @@ export function listenForOpens<T>(
   return store;
 }
 
-// The clicks a menu names beside Open in new tab and Open to the side.
+// The clicks a menu names beside Open in new tab and Open to the side, first
+// one first.
 // Where Mod+click selects, as in a tree, only the middle button opens a new
 // tab; where a plain click already does, as in chat, it is named first.
 export const NEW_TAB_CLICKS = ["Mod+Click", "Middle-click"] as const;
 export const NEW_TAB_CLICKS_WHERE_MOD_SELECTS = ["Middle-click"] as const;
 export const NEW_TAB_CLICKS_WHERE_CLICK_DOES = ["Click", "Middle-click"] as const;
 export const SIDE_CLICKS = ["Mod+Alt+Click"] as const;
+// The keys a list's focused row opens with, named beside the same rows.
+export const NEW_TAB_KEYS = ["Mod+Enter"] as const;
+export const SIDE_KEYS = ["Mod+Alt+Enter"] as const;

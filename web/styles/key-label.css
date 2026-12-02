@@ -1,6 +1,6 @@
-/* A shortcut's label: its text with each arrow key drawn as an icon. The
-   icon is a little larger than the text, or its stroke reads fainter than
-   the letters beside it. White space is kept as written, or the space before
+/* A shortcut's label: its text with each arrow key and click drawn as an
+   icon. The icon is a little larger than the text, or its stroke reads
+   fainter than the letters beside it. White space is kept as written, or the space before
    an icon would collapse ("Ctrl + Alt +←"). */
 .key-label {
   display: inline-flex;
@@ -29,4 +29,25 @@
 
 .key-arrow-down {
   --key-arrow: var(--icon-arrow-down);
+}
+
+/* A click's mouse, narrower than it is tall: the image is drawn the box's
+   height, and the box crops the empty sides of its square. */
+.key-mouse {
+  width: 0.8em;
+  height: 1.3em;
+  background-color: currentColor;
+  mask: var(--key-mouse) center / auto 100% no-repeat;
+}
+
+.key-mouse-click {
+  --key-mouse: var(--icon-mouse-click);
+}
+
+.key-mouse-middle {
+  --key-mouse: var(--icon-mouse-middle);
+}
+
+.key-mouse-right {
+  --key-mouse: var(--icon-mouse-right);
 }

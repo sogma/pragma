@@ -419,24 +419,27 @@ export function takesTyping(element: Element): boolean {
 }
 
 const ARROW_NAMES: Record<string, string> = { "←": "Left", "→": "Right", "↑": "Up", "↓": "Down" };
+const MOUSE_BUTTONS: Record<string, string> = { Click: "click", "Middle-click": "middle", "Right-click": "right" };
 
-/** A shortcut's label with each arrow key drawn as its icon. The label is
- * text first — the arrows are characters a title or a search box shows as
- * they are — and only here, where markup can hold an icon, do they become one. */
+/** A shortcut's label with each arrow key drawn as its icon, and each click
+ * as the mouse with that button filled. The label is text first — the arrows
+ * are characters a title or a search box shows as they are — and only here,
+ * where markup can hold an icon, do they become one. */
 export function keyLabel(text: string): HTMLElement {
   const label = document.createElement("span");
   label.className = "key-label";
-  for (const piece of text.split(/([←→↑↓])/)) {
-    const name = ARROW_NAMES[piece];
-    if (!name) {
+  for (const piece of text.split(/(Middle-click|Right-click|Click|[←→↑↓])/)) {
+    const arrow = ARROW_NAMES[piece];
+    const button = MOUSE_BUTTONS[piece];
+    if (!arrow && !button) {
       if (piece) label.append(piece);
       continue;
     }
-    const arrow = document.createElement("span");
-    arrow.className = `key-arrow key-arrow-${name.toLowerCase()}`;
-    arrow.setAttribute("role", "img");
-    arrow.setAttribute("aria-label", `${name} arrow`);
-    label.append(arrow);
+    const icon = document.createElement("span");
+    icon.className = arrow ? `key-arrow key-arrow-${arrow.toLowerCase()}` : `key-mouse key-mouse-${button}`;
+    icon.setAttribute("role", "img");
+    icon.setAttribute("aria-label", arrow ? `${arrow} arrow` : piece);
+    label.append(icon);
   }
   return label;
 }

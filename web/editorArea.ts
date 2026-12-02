@@ -718,8 +718,8 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "editor.showInLinks", group: "links" },
   ]);
   deps.menus.register(CHAT_LINK_MENU, clicking(NEW_TAB_CLICKS_WHERE_CLICK_DOES));
-  deps.menus.register(LINKS_POPOVER_MENU, opens);
-  deps.menus.register(TOOLKIT_FILE_MENU, opens);
+  deps.menus.register(LINKS_POPOVER_MENU, linkOpens);
+  deps.menus.register(TOOLKIT_FILE_MENU, linkOpens);
   deps.commands.register({
     id: CLEAR_CHIP,
     label: "Clear",

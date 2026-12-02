@@ -1178,12 +1178,14 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   });
 
   // Asking for a row's menu is a read too: what a read-only tree's menu
-  // offers is the context's to decide.
+  // offers is the context's to decide. The row takes the cursor, so the
+  // keys its menu names act on it.
   element.addEventListener("contextmenu", (event) => {
     const hit = rowAt(event);
     if (!hit || !ctx) return;
     event.preventDefault();
     event.stopPropagation();
+    placeCursor(slotOf(hit.row.rootedPath), true);
     const together = selectedWith(hit.row);
     if (together) ctx.onContextMenu(event, handed(hit.row), together.map(handed));
     else ctx.onContextMenu(event, handed(hit.row));

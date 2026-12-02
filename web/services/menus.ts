@@ -55,11 +55,12 @@ export interface MenuItem {
   // What picking the row means, shown on hover instead, for a list too long
   // to give every row a second line.
   tooltip?: string;
-  // The clicks that do what the row does on the surface the menu was opened
-  // from, as chords ("Mod+Alt+Click") or words ("Middle-click"), named in a
-  // hint beside the row. Per item, since the same command's click differs
-  // by surface.
+  // The clicks and keys that do what the row does on the surface the menu
+  // was opened from, as chords ("Mod+Alt+Click", "Mod+Enter") or words
+  // ("Middle-click"), named in a hint beside the row. Per item, since the
+  // same command's click or key differs by surface.
   clicks?: readonly string[] | ((context: CommandContext, arg: unknown) => readonly string[] | undefined);
+  keys?: readonly string[] | ((context: CommandContext, arg: unknown) => readonly string[] | undefined);
   // A chord's label, trailing like `detail`, its arrow keys drawn as icons.
   shortcut?: string;
   // A sort's direction, drawn after the label.
@@ -110,6 +111,7 @@ export interface ResolvedMenuItem {
   description?: string;
   tooltip?: string;
   clicks?: readonly string[];
+  keys?: readonly string[];
   shortcut?: string;
   direction?: "ascending" | "descending";
   data?: Record<string, string>;
@@ -299,6 +301,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         description: item.description,
         tooltip: item.tooltip,
         clicks: typeof item.clicks === "function" ? item.clicks(context, arg) : item.clicks,
+        keys: typeof item.keys === "function" ? item.keys(context, arg) : item.keys,
         shortcut: item.shortcut,
         direction: item.direction,
         data: item.data,
