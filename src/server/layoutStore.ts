@@ -1,8 +1,8 @@
 // Each space's remembered layout on this install: open tabs, folded, sorted
 // and zoomed-into folders, each Table's layout, which Flows show App mode,
-// and each context's frame folder, guides and look. Host state, kept by the
-// space's id and never inside the space (docs/architecture.md, Space
-// identity and state ownership).
+// and each context's frame folder, guides, look and card mode. Host state,
+// kept by the space's id and never inside the space (docs/architecture.md,
+// Space identity and state ownership).
 import {
   HostStateParseError,
   readHostStateFile,
@@ -10,7 +10,7 @@ import {
   writeHostStateFile,
 } from "../config/hostStateFile.ts";
 import { globalLayoutPath } from "../config/loadConfig.ts";
-import type { LayoutGroup } from "../protocol/api.ts";
+import { type CardMode, isCardMode, type LayoutGroup } from "../protocol/api.ts";
 import { type LocalSort, parseLocalSort } from "../protocol/localSort.ts";
 import { isTableLayout, type TableLayout } from "../protocol/types.ts";
 
@@ -29,10 +29,11 @@ export interface SavedGroups {
 type MapChange<T> = (current: Record<string, T>) => Record<string, T> | undefined;
 
 /** A context's guides and look, as the client sent them: it reads what it
- * doesn't know as none. */
+ * doesn't know as none. Its card mode is read here, as one of the modes. */
 export interface ContextViewRecord {
   guides?: unknown;
   look?: unknown;
+  cardMode?: CardMode;
 }
 
 /** Where layouts are kept, by space id. A list or map is replaced whole, as
@@ -129,8 +130,12 @@ function contextViewsOf(file: LayoutFile): Record<string, ContextViewRecord> {
   if (!isMap(file.contextViews)) return views;
   for (const [context, view] of Object.entries(file.contextViews)) {
     if (!isMap(view)) continue;
-    const { guides, look } = view;
-    views[context] = { ...(guides === undefined ? {} : { guides }), ...(look === undefined ? {} : { look }) };
+    const { guides, look, cardMode } = view;
+    views[context] = {
+      ...(guides === undefined ? {} : { guides }),
+      ...(look === undefined ? {} : { look }),
+      ...(isCardMode(cardMode) ? { cardMode } : {}),
+    };
   }
   return views;
 }

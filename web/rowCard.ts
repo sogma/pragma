@@ -30,15 +30,20 @@ export interface RowCardDeps {
   fields(): readonly TableColumn[];
   card(): readonly CardTile[] | undefined;
   /** A field's control for the row at `index`: the pane's own, so an edit
-   * saves as one in the grid does. */
-  cell(field: TableColumn, index: number, options: { multiline: boolean }): HTMLElement;
+   * saves as one in the grid does. `reading` is the card's own mode, which
+   * the pane's locks still override. */
+  cell(field: TableColumn, index: number, options: { multiline: boolean; reading: boolean }): HTMLElement;
   /** The row's name, heading its card. */
   title(index: number): string;
-  /** The tab's reading view, which a switch along the card's foot turns
-   * on and off as the toolbar the card covers does: undefined while the
-   * toolbar shows no switch. */
-  readingView(): boolean | undefined;
-  toggleReadingView(): void;
+  /** The mode a card opens in, true for reading view: the one a card was
+   * last switched to in the pane's context, else the listing's. */
+  readingView(): boolean;
+  /** The card was switched, for the pane to remember in its context. */
+  switched(reading: boolean): void;
+  /** Whether the card may switch between reading and editing on its own:
+   * not while its values can't be set at all, nor while Design mode
+   * arranges them. */
+  switchable(): boolean;
   /** What the rows belong to, for the facts along the card's foot. */
   source(): string;
   /** A row that is a file: its path, which the card opens in a new tab. */
@@ -59,6 +64,10 @@ export interface RowCardDeps {
 
 export interface RowCard {
   open(index: number): void;
+  /** Switches the shown card between reading and editing, apart from the
+   * pane's mode, where it may. True while a card shows, so the reading view
+   * command never reaches the listing behind it. */
+  toggleReading(): boolean;
   isOpen(): boolean;
   /** The index of the row shown, or undefined while closed. */
   shown(): number | undefined;
@@ -114,6 +123,8 @@ export function createRowCard(deps: RowCardDeps): RowCard {
   let last: number | undefined;
   // Design mode's Grid: the cell guides kept showing, from row to row.
   let guidesOn = false;
+  // The card's own mode, read at its opening; stepping keeps it.
+  let reading = false;
 
   const overlay = createPaneOverlay({
     host: deps.host,
@@ -171,7 +182,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     const value = document.createElement("div");
     value.className = "row-card-value";
     value.dataset.type = field.type;
-    value.append(unquiet(deps.cell(field, index, { multiline })));
+    value.append(unquiet(deps.cell(field, index, { multiline, reading })));
     element.append(label, value);
     return element;
   }
@@ -290,7 +301,8 @@ export function createRowCard(deps: RowCardDeps): RowCard {
           const field = deps.fields().find((each) => each.id === tile.field);
           const value = element.querySelector<HTMLElement>(":scope > .row-card-value");
           const row = overlay.shownIndex() ?? index;
-          if (field && value) value.replaceChildren(unquiet(deps.cell(field, row, { multiline: size.rows > 1 })));
+          if (field && value)
+            value.replaceChildren(unquiet(deps.cell(field, row, { multiline: size.rows > 1, reading })));
         }
         deps.arrange(arranged());
       },
@@ -336,11 +348,10 @@ export function createRowCard(deps: RowCardDeps): RowCard {
       });
     });
     facts.append(place);
-    const reading = deps.readingView();
-    if (reading !== undefined) {
+    if (deps.switchable()) {
       const toggle = createReadingToggle("row-card-reading");
       toggle.draw(reading);
-      toggle.element.addEventListener("click", () => deps.toggleReadingView());
+      toggle.element.addEventListener("click", toggleReading);
       facts.append(toggle.element);
     }
     facts.append(more.element);
@@ -387,8 +398,29 @@ export function createRowCard(deps: RowCardDeps): RowCard {
   };
   deps.host.addEventListener("keydown", onKey);
 
+  // A field being typed in is left first, so it hands its value in: the
+  // redraw takes it away, and a field taken away never fires its change.
+  function toggleReading(): boolean {
+    const index = overlay.shownIndex();
+    if (index === undefined) return false;
+    if (!deps.switchable()) return true;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && overlay.stage.contains(active)) active.blur();
+    reading = !reading;
+    deps.switched(reading);
+    const top = overlay.stage.querySelector(".row-card-page")?.scrollTop ?? 0;
+    overlay.show(index);
+    const page = overlay.stage.querySelector(".row-card-page");
+    if (page) page.scrollTop = top;
+    return true;
+  }
+
   return {
-    open: (index) => overlay.show(index),
+    open(index) {
+      reading = deps.readingView();
+      overlay.show(index);
+    },
+    toggleReading,
     isOpen: () => overlay.shownIndex() !== undefined,
     shown: () => overlay.shownIndex(),
     moved(index) {

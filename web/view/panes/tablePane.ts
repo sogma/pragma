@@ -1,4 +1,4 @@
-import type { TextToolkitInfo } from "../../../src/protocol/api.ts";
+import type { CardMode, TextToolkitInfo } from "../../../src/protocol/api.ts";
 import { cardWithField, cardWithFieldRenamed, cardWithoutField } from "../../../src/protocol/card.ts";
 import { columnIdFor, columnIdOf } from "../../../src/protocol/columnId.ts";
 import { isPrivateMetadata, stampTableDates, TABLE_DATE_KEYS } from "../../../src/protocol/metadata.ts";
@@ -61,6 +61,7 @@ import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
+import { contextCardMode } from "../../services/contextViews.ts";
 import type { DialogHandle, DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
@@ -68,6 +69,7 @@ import { pickFile } from "../../services/filePicker.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import { promptMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
+import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { tableCellControls } from "../../tableCells.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
@@ -201,10 +203,9 @@ export interface TableViewDeps {
   // Its group's reading-view toggle — session state, not a persisted
   // setting — read here to decide editable vs. locked grid.
   isReadingView: () => boolean;
-  // Its group's reading view switch, which a row's card shows on its foot
-  // while the toolbar the card covers shows it.
-  offersReadingToggle: () => boolean;
-  toggleReadingView: () => void;
+  // Whether the tab may leave reading view at all, which a row's card asks
+  // before reading or editing on its own.
+  canLeaveReadingView: () => boolean;
   // `onWritten` runs once that content is written, unless a newer save of
   // the path supersedes it first.
   scheduleSave: (path: string, content: string, onWritten?: () => void) => void;
@@ -224,8 +225,10 @@ export interface TableViewDeps {
   // A click on a media cell's picture, with the cell's field.
   openMedia: (rootedPath: string, field: HTMLElement) => void;
   // The pane's box, which a row's card lies over; without one, rows have
-  // no card.
+  // no card. Given with it, the mode a card was last switched to in the
+  // tab's context.
   overlayHost?: HTMLElement;
+  cardMode?: () => Setting<CardMode | undefined>;
   // The status bar's line of the pane's own: how many rows are ticked.
   reportReadout?: (text: string) => void;
   // A layout picked from Layout: the pane draws it and keeps it for the
@@ -268,9 +271,11 @@ export interface TableView {
   // For refreshEditorTitle's title-bar fallback (main.ts) — undefined
   // outside a table tab.
   getFileName(): string | undefined;
-  // A row's card, while one shows over the pane.
+  // A row's card, while one shows over the pane, and its own switch
+  // between reading and editing (RowCard.toggleReading).
   isCardOpen(): boolean;
   closeCard(): void;
+  toggleCardReading(): boolean;
   // The Table as a toolkit click takes it; undefined with none drawn.
   atClick(): TableAtClick | undefined;
 }
@@ -714,13 +719,19 @@ export function createTableView(deps: TableViewDeps): TableView {
         count: () => activeTable?.rows.length ?? 0,
         fields: () => activeTable?.columns ?? [],
         card: () => activeTable?.card,
-        cell(column, index, { multiline }) {
+        cell(column, index, { multiline, reading }) {
           const row = activeTable?.rows[index] ?? { values: {} };
-          return buildTableCell(column, row, persistActiveTable, valuesLocked(), { multiline });
+          const locked = reading || activeTable?.file.locked !== undefined || designing;
+          return buildTableCell(column, row, persistActiveTable, locked, { multiline });
         },
         title: rowTitle,
-        readingView: () => (deps.offersReadingToggle() ? deps.isReadingView() : undefined),
-        toggleReadingView: deps.toggleReadingView,
+        readingView() {
+          const mode = deps.cardMode?.().get();
+          return mode === undefined ? deps.isReadingView() : mode === "read";
+        },
+        switched: (reading) => deps.cardMode?.().set(reading ? "read" : "edit"),
+        switchable: () =>
+          deps.canLeaveReadingView() && activeTable !== undefined && !activeTable.file.locked && !designing,
         source: () => activeTable?.file.name || basenameOf(activeTable?.file.path ?? "").replace(/\.table\.html$/, ""),
         arrangeable,
         arrange(tiles) {
@@ -974,6 +985,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     },
     isCardOpen: () => rowCard?.isOpen() ?? false,
     closeCard: () => rowCard?.close(),
+    toggleCardReading: () => rowCard?.toggleReading() ?? false,
     atClick() {
       if (!activeTable) return undefined;
       const { rows } = activeTable;
@@ -993,8 +1005,10 @@ export function createTableView(deps: TableViewDeps): TableView {
 // The editor-group contract over createTableView above (docs/architecture.md's
 // Files and views section): the pane owns its element, loads the file, and adapts the view.
 
-export interface TablePaneDeps extends Omit<TableViewDeps, "editorTable" | "openMedia" | "linksWritten"> {
+export interface TablePaneDeps extends Omit<TableViewDeps, "editorTable" | "openMedia" | "linksWritten" | "cardMode"> {
   loadFile: (path: string) => Promise<FileResponse>;
+  // Each context's mode for row cards on this install.
+  cardModes: (context: string) => Setting<CardMode | undefined>;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
   metadataProperties: () => MetadataProperties;
@@ -1026,8 +1040,8 @@ export function isTablePane(pane: EditorPane): pane is TablePane {
 export type TablePaneWiring = Omit<
   TablePaneDeps,
   | "isReadingView"
-  | "offersReadingToggle"
-  | "toggleReadingView"
+  | "canLeaveReadingView"
+  | "cardModes"
   | "onRendered"
   | "dialogHost"
   | "saveLayout"
@@ -1045,12 +1059,12 @@ export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescrip
       createTablePane({
         ...deps,
         saveLayout: postTableLayout,
+        cardModes: contextCardMode,
         previewSources: servedPreviewSources(),
         openPath: (path, place) => void tabs().openSpacePath(path, { place }),
         reloadPath: (path) => void tabs().reloadPath(path),
         isReadingView: () => group.isReadingView(),
-        offersReadingToggle: () => group.offersReadingToggle(),
-        toggleReadingView: () => group.toggleReadingView(),
+        canLeaveReadingView: () => group.canLeaveReadingView(),
         onRendered: () => group.rendered(),
         dialogHost: group.element,
         reportReadout: (text) => group.reportReadout(text),
@@ -1087,6 +1101,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     editorTable: element,
     openMedia: media.open,
     overlayHost: frame,
+    cardMode: () => deps.cardModes(context),
     pickLayout,
     linksWritten: () => void readToolkits(),
   });
@@ -1145,6 +1160,8 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       deps.noteRevision(file.path, file.revision);
       if (shown?.path !== file.path) media.close(false);
       context = contextOfTab(tab);
+      // Asked now, so a card opened soon after finds the mode in hand.
+      deps.cardModes(context);
       view.render(file);
       shown = file;
       toolkits = file.toolkits ?? [];
@@ -1177,6 +1194,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       else if (view.isCardOpen()) view.closeCard();
       else find.close();
     },
+    toggleOwnReading: () => view.toggleCardReading(),
     selectedFile: () => previewedFile(media.shownPath()),
     findable: () => (shown ? "find" : undefined),
     openFind: () => find.open(),

@@ -46,7 +46,7 @@ import type {
   TableColumnIdResponse,
   TableLayoutRequestBody,
 } from "../../protocol/api.ts";
-import { CHANGES_HEADER, readTabPlace, readTabViewport } from "../../protocol/api.ts";
+import { CHANGES_HEADER, isCardMode, readTabPlace, readTabViewport } from "../../protocol/api.ts";
 import { columnIdOf } from "../../protocol/columnId.ts";
 import { parseFlowFile } from "../../protocol/flowFile.ts";
 import { parseSortChoice } from "../../protocol/folderSort.ts";
@@ -780,15 +780,17 @@ export function mountSpaceRoutes(
     return c.body(null, 204);
   });
 
-  // The guides and look a context's media show on this install, and a
-  // change to either. Kept as the client sent them, which reads what it
-  // doesn't know as none; the cap keeps a stray body out of the layout.
+  // The guides and look a context's media show on this install, and its row
+  // cards' mode, and a change to any of them. The guides and look are kept
+  // as the client sent them, which reads what it doesn't know as none; the
+  // cap keeps a stray body out of the layout.
   app.all("/api/space/context-view", async (c) => {
     if (c.req.method === "GET") {
       const asked = c.req.query("context");
       if (asked === undefined) return c.text(CONTEXT_REFUSAL, 400);
       const context = await readContext(spaceRoot, asked);
-      const view = context === undefined ? { guides: null, look: null } : await contextViewFor(spaceRoot, context);
+      const view =
+        context === undefined ? { guides: null, look: null, cardMode: null } : await contextViewFor(spaceRoot, context);
       return c.json<ContextViewResponse>(view);
     }
 
@@ -797,11 +799,13 @@ export function mountSpaceRoutes(
     const body = (await c.req.json()) as Incoming<ContextViewRequestBody>;
     const context = await readContext(spaceRoot, body.context);
     if (context === undefined) return c.text(CONTEXT_REFUSAL, 400);
-    const { guides, look } = body;
+    const { guides, look, cardMode } = body;
     if (!isViewValue(guides) || !isViewValue(look)) return c.text("guides and look must be small objects", 400);
+    if (cardMode !== undefined && !isCardMode(cardMode)) return c.text('cardMode must be "read" or "edit"', 400);
     await rememberContextView(spaceRoot, context, {
       ...(guides === undefined ? {} : { guides }),
       ...(look === undefined ? {} : { look }),
+      ...(cardMode === undefined ? {} : { cardMode }),
     });
     return c.body(null, 204);
   });

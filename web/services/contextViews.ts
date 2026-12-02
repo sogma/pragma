@@ -1,8 +1,9 @@
-// Each context's guides and look on this install: read from the server the
-// first time something seen in that context shows, and kept there on every
-// change. Every surface seen in one context shares its pair, so a pick in
-// one shows in all of them while another context's stay as they were. A
-// context never picked for shows none.
+// Each context's guides, look and row card mode on this install: read from
+// the server the first time something seen in that context shows, and kept
+// there on every change. Every surface seen in one context shares them, so a
+// pick in one shows in all of them while another context's stay as they
+// were. A context never picked for shows none.
+import { type CardMode, isCardMode } from "../../src/protocol/api.ts";
 import { fetchContextView, postContextView } from "../core/apiClient.ts";
 import type { ContextView } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -11,29 +12,48 @@ import { type Look, NO_LOOK, readLook } from "../lib/videoLut.ts";
 import { createLookChoice } from "./looks.ts";
 import type { Setting } from "./settings.ts";
 
-const views = new Map<string, ContextView>();
+interface Kept {
+  view: ContextView;
+  cardMode: Setting<CardMode | undefined>;
+}
+
+const contexts = new Map<string, Kept>();
 
 /** `context`'s guides and look, shared by every surface seen in it. */
 export function contextView(context: string): ContextView {
-  let view = views.get(context);
-  if (view === undefined) {
-    view = readView(context);
-    views.set(context, view);
-  }
-  return view;
+  return keptFor(context).view;
 }
 
-function readView(context: string): ContextView {
+/** The mode a row's card was last switched to in `context`, which every
+ * card seen there opens in; undefined until one is switched. */
+export function contextCardMode(context: string): Setting<CardMode | undefined> {
+  return keptFor(context).cardMode;
+}
+
+function keptFor(context: string): Kept {
+  let kept = contexts.get(context);
+  if (kept === undefined) {
+    kept = read(context);
+    contexts.set(context, kept);
+  }
+  return kept;
+}
+
+function read(context: string): Kept {
   const guides = keptOnServer<Guides>(NO_GUIDES, (value) => postContextView({ context, guides: value }));
   const look = keptOnServer<Look>(NO_LOOK, (value) => postContextView({ context, look: value }));
+  const cardMode = keptOnServer<CardMode | undefined>(undefined, (value) =>
+    postContextView({ context, cardMode: value }),
+  );
   void fetchContextView(context).then(
-    (kept) => {
-      guides.arrived(readGuides(kept.guides));
-      look.arrived(readLook(kept.look));
+    (answer) => {
+      guides.arrived(readGuides(answer.guides));
+      look.arrived(readLook(answer.look));
+      cardMode.arrived(isCardMode(answer.cardMode) ? answer.cardMode : undefined);
     },
     () => undefined,
   );
-  return { guides: guides.setting, look: createLookChoice(look.setting) };
+  return { view: { guides: guides.setting, look: createLookChoice(look.setting) }, cardMode: cardMode.setting };
 }
 
 // A setting the server keeps: a change shows at once and goes there in

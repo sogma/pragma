@@ -10,7 +10,7 @@ import { createFormats } from "../../../../web/services/formats.ts";
 import { MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
 import { createTablePane, isTablePane, tablePane } from "../../../../web/view/panes/tablePane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
-import { memoryViews } from "../../support/editorLayout.ts";
+import { memoryCardModes, memoryViews } from "../../support/editorLayout.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 import { testPreviewSources } from "../../support/previewSources.ts";
 import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
@@ -52,14 +52,15 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
   const contextMenu = testContextMenu();
   onTestFinished(() => contextMenu.dispose());
   let reading = false;
+  const cardModes = memoryCardModes();
   const pane = createTablePane({
     loadFile,
     noteRevision: vi.fn(),
     dialog: createDialogService(),
     contextMenu,
     isReadingView: () => reading,
-    offersReadingToggle: () => true,
-    toggleReadingView: vi.fn(),
+    canLeaveReadingView: () => true,
+    cardModes,
     scheduleSave,
     onRendered,
     openPath,
@@ -76,7 +77,18 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     reading = on;
     pane.refresh?.();
   };
-  return { pane, loadFile, onRendered, scheduleSave, saveLayout, openPath, contextMenu, setReadingView, toolkitsRead };
+  return {
+    pane,
+    loadFile,
+    onRendered,
+    scheduleSave,
+    saveLayout,
+    openPath,
+    contextMenu,
+    setReadingView,
+    toolkitsRead,
+    cardModes,
+  };
 }
 
 const current = { isCurrent: () => true };
@@ -530,6 +542,48 @@ describe("a row's card", () => {
     const saved = savedLast(scheduleSave);
     expect(saved.rows.map((row) => row.values.take)).toEqual(["wide", "close up"]);
     expect(saved.card).toBeUndefined();
+  });
+
+  it("reads or edits on its own, from its switch or the reading view command, the table's mode left", async () => {
+    const { pane, setReadingView } = setup(takes());
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    setReadingView(true);
+    open(pane, 1);
+    const toggle = () => pane.element.querySelector(".row-card-reading") as HTMLButtonElement;
+    expect(field(pane, "Take")).toBeNull();
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+
+    toggle().click();
+    expect(field(pane, "Take").value).toBe("close");
+    expect(pane.element.querySelector(".editor-table tbody .is-settable")).toBeNull();
+    expect(pane.toggleOwnReading?.()).toBe(true);
+    expect(field(pane, "Take")).toBeNull();
+
+    pane.dismissTransient?.();
+    expect(pane.toggleOwnReading?.()).toBe(false);
+    setReadingView(false);
+    expect(pane.element.querySelector(".editor-table tbody .is-settable")).not.toBeNull();
+    // The card last switched to reading view, so it opens there still.
+    open(pane, 0);
+    expect(field(pane, "Take")).toBeNull();
+  });
+
+  it("opens in the mode a card was last switched to in its context, kept there, whatever the table's", async () => {
+    const { pane, setReadingView, cardModes } = setup(takes());
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    setReadingView(true);
+    open(pane, 1);
+    (pane.element.querySelector(".row-card-reading") as HTMLButtonElement).click();
+    expect(cardModes("").get()).toBe("edit");
+    pane.dismissTransient?.();
+    open(pane, 0);
+    expect(field(pane, "Take").value).toBe("wide");
+
+    pane.dismissTransient?.();
+    cardModes("").set("read");
+    setReadingView(false);
+    open(pane, 0);
+    expect(field(pane, "Take")).toBeNull();
   });
 
   it("arranges in Design mode alone, its values locked there, and never while reading", async () => {

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextViewRequestBody, ContextViewResponse } from "../../../src/protocol/api.ts";
 import { NO_GUIDES } from "../../../web/lib/videoGuides.ts";
 import { NO_LOOK } from "../../../web/lib/videoLut.ts";
-import { contextView } from "../../../web/services/contextViews.ts";
+import { contextCardMode, contextView } from "../../../web/services/contextViews.ts";
 
 // The server's side, answered by hand: each context's read, and each change
 // sent, which lands when released.
@@ -39,6 +39,7 @@ describe("each context's guides and look", () => {
     api.answer.get("reads")?.({
       guides: { frames: ["2.39"], protection: 0.07 },
       look: { lut: "panchromatic", on: true },
+      cardMode: null,
     });
     await settle();
     expect(view.guides.get()).toEqual({ ...NO_GUIDES, frames: ["2.39"], protection: 0.07 });
@@ -47,7 +48,7 @@ describe("each context's guides and look", () => {
 
   it("read as none where the server keeps none or what it keeps is unknown", async () => {
     const view = contextView("unknown");
-    api.answer.get("unknown")?.({ guides: null, look: { lut: "sepia", on: true } });
+    api.answer.get("unknown")?.({ guides: null, look: { lut: "sepia", on: true }, cardMode: null });
     await settle();
     expect([view.guides.get(), view.look.get()]).toEqual([NO_GUIDES, NO_LOOK]);
   });
@@ -55,7 +56,11 @@ describe("each context's guides and look", () => {
   it("keep a pick made while the read loads, and send each pick for its own context", async () => {
     const view = contextView("picked");
     view.guides.set({ ...NO_GUIDES, title: true });
-    api.answer.get("picked")?.({ guides: { frames: ["9:16"] }, look: { lut: "panchromatic", on: true } });
+    api.answer.get("picked")?.({
+      guides: { frames: ["9:16"] },
+      look: { lut: "panchromatic", on: true },
+      cardMode: null,
+    });
     await settle();
     expect(view.guides.get()).toEqual({ ...NO_GUIDES, title: true });
     // The look wasn't picked, so the read brings it.
@@ -90,5 +95,29 @@ describe("each context's guides and look", () => {
       false,
       { lut: "panchromatic", on: true },
     ]);
+  });
+});
+
+describe("each context's card mode", () => {
+  it("comes with the context's read, none until a card is switched, and is sent for its own context", async () => {
+    const mode = contextCardMode("cards");
+    expect(contextCardMode("cards")).toBe(mode);
+    expect(contextView("cards").guides.get()).toEqual(NO_GUIDES);
+    expect(api.reads.filter((context) => context === "cards")).toHaveLength(1);
+    expect(mode.get()).toBeUndefined();
+
+    api.answer.get("cards")?.({ guides: null, look: null, cardMode: "edit" });
+    await settle();
+    expect(mode.get()).toBe("edit");
+    mode.set("read");
+    expect(api.sent.at(-1)).toEqual({ context: "cards", cardMode: "read" });
+    expect(contextCardMode("other cards").get()).toBeUndefined();
+  });
+
+  it("reads as none where what the server keeps is no mode", async () => {
+    const mode = contextCardMode("odd cards");
+    api.answer.get("odd cards")?.({ guides: null, look: null, cardMode: "design" as "read" });
+    await settle();
+    expect(mode.get()).toBeUndefined();
   });
 });

@@ -7,6 +7,7 @@
 // Filter, Sort, Group and Fields in the floating toolbar, the views' tabs,
 // and a column header's menu. The reading view is the only lock.
 
+import type { CardMode } from "../../../src/protocol/api.ts";
 import { cardWithoutField } from "../../../src/protocol/card.ts";
 import {
   CLASS_FIELD_TYPE_OPTIONS,
@@ -116,6 +117,7 @@ import type { TagSource } from "../../lib/tagSuggestions.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
+import { contextCardMode } from "../../services/contextViews.ts";
 import type { DialogHandle, DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
@@ -125,6 +127,7 @@ import type { FormatRegistry } from "../../services/formats.ts";
 import { createMediaField, mediaImportFor, promptMediaFolder, resolveMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/menus.ts";
 import { createPathField } from "../../services/pathField.ts";
+import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
 
@@ -144,10 +147,11 @@ export interface ClassPaneDeps {
   scheduleSave: (path: string, content: string, onWritten?: () => void) => void;
   // Its group's reading-view toggle.
   isReadingView: () => boolean;
-  // Its group's reading view switch, which a row's card shows on its foot
-  // while the toolbar the card covers shows it.
-  offersReadingToggle: () => boolean;
-  toggleReadingView: () => void;
+  // Whether the tab may leave reading view at all, which a row's card asks
+  // before reading or editing on its own.
+  canLeaveReadingView: () => boolean;
+  // Each context's mode for row cards on this install.
+  cardModes: (context: string) => Setting<CardMode | undefined>;
   // Called after every render, so the group re-places its title bar.
   onRendered: () => void;
   // Where a pane-scoped prompt is anchored, so a folder can be dragged in
@@ -256,8 +260,8 @@ export function classPane({ menus, tabs, ...deps }: ClassPaneWiring): EditorPane
         files: classLinkFiles,
         createFromTemplate: postCreateFromTemplate,
         isReadingView: () => group.isReadingView(),
-        offersReadingToggle: () => group.offersReadingToggle(),
-        toggleReadingView: () => group.toggleReadingView(),
+        canLeaveReadingView: () => group.canLeaveReadingView(),
+        cardModes: contextCardMode,
         onRendered: () => group.rendered(),
         dialogHost: group.element,
         reportReadout: (text) => group.reportReadout(text),
@@ -351,13 +355,17 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     count: () => displayed.length,
     fields: () => open?.file.fields ?? [],
     card: () => open?.file.card,
-    cell(field, index, { multiline }) {
+    cell(field, index, { multiline, reading }) {
       const row = displayed[index];
-      return row ? buildCell(field, row, { multiline, locked: designing }) : document.createElement("span");
+      return row ? buildCell(field, row, { multiline, reading, locked: designing }) : document.createElement("span");
     },
     title: (index) => displayed[index]?.title ?? "",
-    readingView: () => (deps.offersReadingToggle() ? deps.isReadingView() : undefined),
-    toggleReadingView: deps.toggleReadingView,
+    readingView() {
+      const mode = deps.cardModes(context).get();
+      return mode === undefined ? deps.isReadingView() : mode === "read";
+    },
+    switched: (reading) => deps.cardModes(context).set(reading ? "read" : "edit"),
+    switchable: () => deps.canLeaveReadingView() && writable() && !designing,
     source: () => open?.file.name || basenameOf(open?.file.path ?? "").replace(/\.class\.html$/, ""),
     pathOf: (index) => displayed[index]?.path,
     openBeside: deps.openBeside,
@@ -401,7 +409,12 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   function editable(): boolean {
-    return open !== undefined && open.file.locked === undefined && !deps.isReadingView();
+    return writable() && !deps.isReadingView();
+  }
+
+  // The Class's own lock, apart from any mode.
+  function writable(): boolean {
+    return open !== undefined && open.file.locked === undefined;
   }
 
   function currentView(): ClassView | undefined {
@@ -688,7 +701,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   // `locked` holds a value that could otherwise be set: a card's, in Design
-  // mode.
+  // mode. `reading` is the group's mode, or a row's card's own.
   // A listing's values open in place; a row's card keeps its fields
   // controls, and a tall tile's text wraps.
   function buildCell(
@@ -698,11 +711,12 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       multiline = false,
       locked = false,
       inPlace = false,
-    }: { multiline?: boolean; locked?: boolean; inPlace?: boolean } = {},
+      reading = deps.isReadingView(),
+    }: { multiline?: boolean; locked?: boolean; inPlace?: boolean; reading?: boolean } = {},
   ): HTMLElement {
     const field = fieldAsRead(defined);
     const value = cellValue(field, rowValue(row, field.id));
-    const canSet = editable() && !locked && settable(row, field);
+    const canSet = writable() && !reading && !locked && settable(row, field);
     // A list has no editor until there is a list type. Tags are a list even
     // written as one bare value, as Properties reads them.
     if (value.items) return pills(field, value.items);
@@ -1603,6 +1617,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       if (!ctx.isCurrent()) return;
       deps.noteRevision(file.path, file.revision);
       context = contextOfTab(tab);
+      // Asked now, so a card opened soon after finds the mode in hand.
+      deps.cardModes(context);
       // The view picked stays while the same Class is shown again.
       const another = open?.file.path !== file.path;
       if (another) {
@@ -1646,6 +1662,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       else if (rowCard.isOpen()) rowCard.close();
       else find.close();
     },
+    toggleOwnReading: () => rowCard.toggleReading(),
     selectedFile: () => previewedFile(media.shownPath()),
     findable: () => (open ? "find" : undefined),
     design: {

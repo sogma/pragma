@@ -92,13 +92,13 @@ describe("the context view route", () => {
 
   it("answers none for a context never picked for, and keeps each pick apart", async () => {
     const root = space();
-    expect(await read(root, "a")).toEqual({ guides: null, look: null });
+    expect(await read(root, "a")).toEqual({ guides: null, look: null, cardMode: null });
     expect((await post(root, "/api/space/context-view", { context: "a", guides })).status).toBe(204);
     expect((await post(root, "/api/space/context-view", { context: "a", look })).status).toBe(204);
-    expect(await read(root, "a")).toEqual({ guides, look });
+    expect(await read(root, "a")).toEqual({ guides, look, cardMode: null });
     // Another context, the space's own among them, keeps none.
-    expect(await read(root, "b")).toEqual({ guides: null, look: null });
-    expect(await read(root, "")).toEqual({ guides: null, look: null });
+    expect(await read(root, "b")).toEqual({ guides: null, look: null, cardMode: null });
+    expect(await read(root, "")).toEqual({ guides: null, look: null, cardMode: null });
     expect(await readContextViews(root)).toEqual({ a: { guides, look } });
   });
 
@@ -106,8 +106,8 @@ describe("the context view route", () => {
     const root = space();
     locate(root, "footage");
     expect((await post(root, "/api/space/context-view", { context: "lib:footage", look })).status).toBe(204);
-    expect(await read(root, "lib:footage")).toEqual({ guides: null, look });
-    expect(await read(root, "")).toEqual({ guides: null, look: null });
+    expect(await read(root, "lib:footage")).toEqual({ guides: null, look, cardMode: null });
+    expect(await read(root, "")).toEqual({ guides: null, look: null, cardMode: null });
   });
 
   it("refuses a context that is no folder of the space, and guides or a look that are no small object", async () => {
@@ -121,15 +121,29 @@ describe("the context view route", () => {
     }
     expect((await routes(root).request("/api/space/context-view")).status).toBe(400);
     // A context deleted since reads as none.
-    expect(await read(root, "gone")).toEqual({ guides: null, look: null });
+    expect(await read(root, "gone")).toEqual({ guides: null, look: null, cardMode: null });
     expect(await readContextViews(root)).toEqual({});
+  });
+
+  it("keeps a context's card mode beside its guides and look, and refuses one that is no mode", async () => {
+    const root = space();
+    expect((await post(root, "/api/space/context-view", { context: "a", cardMode: "edit" })).status).toBe(204);
+    expect((await post(root, "/api/space/context-view", { context: "a", guides })).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ guides, look: null, cardMode: "edit" });
+    expect(await read(root, "b")).toEqual({ guides: null, look: null, cardMode: null });
+    for (const value of ["design", true, null, { mode: "read" }]) {
+      expect((await post(root, "/api/space/context-view", { context: "a", cardMode: value })).status).toBe(400);
+    }
+    expect(await readContextViews(root)).toEqual({ a: { guides, cardMode: "edit" } });
+    expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
+    expect(await read(root, "film")).toEqual({ guides, look: null, cardMode: "edit" });
   });
 
   it("keeps a context's picks through a rename of its folder, and forgets them with a delete", async () => {
     const root = space();
     await post(root, "/api/space/context-view", { context: "a", guides });
     expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
-    expect(await read(root, "film")).toEqual({ guides, look: null });
+    expect(await read(root, "film")).toEqual({ guides, look: null, cardMode: null });
     expect((await post(root, "/api/space/delete", { path: "film" })).status).toBe(200);
     expect(await readContextViews(root)).toEqual({});
   });

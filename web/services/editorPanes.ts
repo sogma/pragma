@@ -80,6 +80,11 @@ export interface EditorPane {
   // kind with none.
   hasTransient?(): boolean;
   dismissTransient?(): void;
+  // A surface of the pane's own that reads or edits apart from the group,
+  // as a row's card does: while it shows, the reading view command switches
+  // it and leaves the group's mode as it is, and this returns true. Absent
+  // for a kind with none.
+  toggleOwnReading?(): boolean;
   // The file the pane points at apart from its own, which the copilot is
   // told of and may look at, and the inspector's "Selected …" section shows:
   // the one its preview shows, else a selected entry. Absent for a kind with
@@ -159,11 +164,8 @@ export interface PaneGroup {
   // Switches the group to editing. A read-only tab, which reading view never
   // lets go of, stays as it is.
   leaveReadingView(): void;
-  // The toolbar's reading view switch, for a surface of the pane's that
-  // covers the toolbar: whether the toolbar shows it for the tab, and a
-  // press of it, which leaves Design mode as well.
-  offersReadingToggle(): boolean;
-  toggleReadingView(): void;
+  // Whether the tab may leave reading view at all: never a read-only one.
+  canLeaveReadingView(): boolean;
   // The group's Source mode: text shown as written, its format's formatting
   // off. A mode of the group's, held across the files it shows.
   isSourceMode(): boolean;

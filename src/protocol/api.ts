@@ -1873,19 +1873,31 @@ export interface FrameFolderRequestBody {
   folder: string;
 }
 
+// The mode a row's card was last switched to in a context.
+export const CARD_MODES = ["read", "edit"] as const;
+export type CardMode = (typeof CARD_MODES)[number];
+
+export function isCardMode(value: unknown): value is CardMode {
+  return CARD_MODES.includes(value as CardMode);
+}
+
 // GET /api/space/context-view?context=: the guides and look this install
-// keeps for a context's media, each null where none was kept. They are the
-// client's own shapes, which it reads as none where it doesn't know them.
+// keeps for a context's media, and its row cards' mode, each null where none
+// was kept. The guides and look are the client's own shapes, which it reads
+// as none where it doesn't know them.
 export interface ContextViewResponse {
   guides: unknown;
   look: unknown;
+  cardMode: CardMode | null;
 }
 
-// POST /api/space/context-view: keeps a context's guides, its look or both.
+// POST /api/space/context-view: keeps any of a context's guides, look and
+// card mode.
 export interface ContextViewRequestBody {
   context: string;
   guides?: unknown;
   look?: unknown;
+  cardMode?: CardMode;
 }
 
 // POST /api/space/order

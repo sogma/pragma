@@ -4,6 +4,7 @@
 // host state in the space's layout (layout.ts): it follows its context's
 // folder when that moves, and goes when that is deleted.
 import { stat } from "node:fs/promises";
+import type { ContextViewResponse } from "../protocol/api.ts";
 import { isLibraryRoot } from "../protocol/rootedPath.ts";
 import { readContextViews, updateContextViews } from "./layout.ts";
 import type { ContextViewRecord } from "./layoutStore.ts";
@@ -64,13 +65,15 @@ export function forgottenContexts<T>(
   return kept.length === Object.keys(records).length ? undefined : Object.fromEntries(kept);
 }
 
-/** The guides and look kept for `context`, each null where none was. */
-export async function contextViewFor(spaceRoot: string, context: string): Promise<{ guides: unknown; look: unknown }> {
+/** The guides, look and card mode kept for `context`, each null where none
+ * was. */
+export async function contextViewFor(spaceRoot: string, context: string): Promise<ContextViewResponse> {
   const record = (await readContextViews(spaceRoot))[context];
-  return { guides: record?.guides ?? null, look: record?.look ?? null };
+  return { guides: record?.guides ?? null, look: record?.look ?? null, cardMode: record?.cardMode ?? null };
 }
 
-/** Keeps whichever of the guides and the look `change` gives for `context`. */
+/** Keeps whichever of the guides, look and card mode `change` gives for
+ * `context`. */
 export async function rememberContextView(
   spaceRoot: string,
   context: string,

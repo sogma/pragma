@@ -120,8 +120,6 @@ export interface EditorChrome {
   mountPane(pane: EditorPane | undefined): void;
   /** The sticky mode, or a tab that is read-only regardless of it. */
   isReadingView(): boolean;
-  /** Whether the toolbar shows its reading view switch for the tab. */
-  offersReadingToggle(): boolean;
   addPropertyAvailable(): boolean;
   setAddPropertyAvailable(available: boolean): void;
   /** Places and fills the title bar for the group's tab: a table's or a
@@ -280,7 +278,6 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
       else elements.below.replaceChildren();
     },
     isReadingView,
-    offersReadingToggle: () => !elements.readingToggle.element.hidden,
     addPropertyAvailable: () => addPropertyAvailable,
     setAddPropertyAvailable(available) {
       addPropertyAvailable = available;
@@ -378,7 +375,9 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     id: "editor.toggleReadingView",
     label: "Reading view",
     when: (context) => (panes.get(context.tab.kind)?.chrome.readingView ?? false) && !isReadOnlyTab(context.tab),
-    run: () => deps.focused().toggleReadingView(),
+    run: (context) => {
+      if (!context.pane?.toggleOwnReading?.()) deps.focused().toggleReadingView();
+    },
   });
   // A note's text as written, its formatting off, for the group. Offered
   // only where it changes something: a format that formats, its editor showing.

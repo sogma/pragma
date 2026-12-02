@@ -1,6 +1,6 @@
 // The switch between reading view and editing: the editor toolbar's, and
-// the one a surface covering the toolbar shows in its place. Its looks are
-// controls.css's; a caller adds its own class for where it sits.
+// the one a row's card shows for itself alone. Its looks are controls.css's;
+// a caller adds its own class for where it sits.
 import { iconButton } from "./dom.ts";
 
 export interface ReadingToggle {

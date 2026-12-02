@@ -54,15 +54,16 @@ function card(overrides: Partial<RowCardDeps> = {}, tiles?: CardTile[]) {
     count: () => rows.length,
     fields: () => FIELDS,
     card: () => arranged,
-    cell: vi.fn((field: TableColumn, index: number, { multiline }: { multiline: boolean }) => {
+    cell: vi.fn((field: TableColumn, index: number, { multiline }: { multiline: boolean; reading: boolean }) => {
       const control = document.createElement(multiline ? "textarea" : "input");
       control.className = "form-input form-input-quiet";
       control.value = rows[index]?.[field.id as keyof (typeof ROWS)[number]] ?? "";
       return control;
     }),
     title: (index: number) => rows[index]?.shot ?? "",
-    readingView: (): boolean | undefined => false,
-    toggleReadingView: vi.fn(),
+    readingView: () => false,
+    switched: vi.fn(),
+    switchable: () => true,
     source: () => "Scene 12",
     arrangeable: () => arrangeable,
     arrange: vi.fn((next: CardTile[]) => {
@@ -140,8 +141,8 @@ describe("createRowCard", () => {
   it("holds the pane's own control for each field, in its own box, and many lines in a tall tile", () => {
     const { deps, rowCard } = card({}, [{ field: "shot", rows: 3 }, { field: "lens" }]);
     rowCard.open(2);
-    expect(deps.cell).toHaveBeenCalledWith(FIELDS[1], 2, { multiline: true });
-    expect(deps.cell).toHaveBeenCalledWith(FIELDS[3], 2, { multiline: false });
+    expect(deps.cell).toHaveBeenCalledWith(FIELDS[1], 2, { multiline: true, reading: false });
+    expect(deps.cell).toHaveBeenCalledWith(FIELDS[3], 2, { multiline: false, reading: false });
     const shot = tileOf("Shot")?.querySelector("textarea");
     expect(shot?.value).toBe("12C");
     expect(shot?.className).toBe("form-input");
@@ -269,8 +270,8 @@ describe("createRowCard", () => {
     expect(menu.close).toHaveBeenCalled();
   });
 
-  it("switches reading view from beside its ⋮, as the toolbar it covers does", () => {
-    const { deps, rowCard } = card();
+  it("opens in the mode it is given, and its switch beside the ⋮ changes the card alone, row to row", () => {
+    const { deps, host, rowCard } = card({ readingView: () => true });
     rowCard.open(0);
     const bar = [...(document.querySelector(".row-card-facts")?.children ?? [])];
     expect(bar.map((each) => [...each.classList].at(-1))).toEqual([
@@ -278,22 +279,45 @@ describe("createRowCard", () => {
       "row-card-reading",
       "row-card-more",
     ]);
-    const toggle = bar[1] as HTMLButtonElement;
-    expect(toggle.getAttribute("aria-label")).toBe("Switch to reading view");
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    toggle.click();
-    expect(deps.toggleReadingView).toHaveBeenCalledOnce();
+    const toggle = () => document.querySelector(".row-card-reading") as HTMLButtonElement;
+    expect(toggle().getAttribute("aria-label")).toBe("Switch to editing");
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(deps.cell).toHaveBeenLastCalledWith(FIELDS[3], 0, { multiline: false, reading: true });
+
+    toggle().click();
+    expect(toggle().getAttribute("aria-label")).toBe("Switch to reading view");
+    expect(deps.cell).toHaveBeenLastCalledWith(FIELDS[3], 0, { multiline: false, reading: false });
+    expect(deps.switched).toHaveBeenLastCalledWith(false);
+    key(host, "ArrowRight");
+    expect(deps.cell).toHaveBeenLastCalledWith(FIELDS[3], 1, { multiline: false, reading: false });
+
+    rowCard.close();
+    rowCard.open(0);
+    expect(deps.cell).toHaveBeenLastCalledWith(FIELDS[3], 0, { multiline: false, reading: true });
   });
 
-  it("shows the switch pressed in reading view, and none where the toolbar shows none", () => {
-    card({ readingView: () => true }).rowCard.open(0);
-    const toggle = document.querySelector(".row-card-reading");
-    expect(toggle?.getAttribute("aria-label")).toBe("Switch to editing");
-    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
-    document.body.replaceChildren();
-    card({ readingView: () => undefined }).rowCard.open(0);
+  it("shows no switch where it can't switch, yet takes the reading view command while it shows", () => {
+    const { deps, rowCard } = card({ switchable: () => false });
+    expect(rowCard.toggleReading()).toBe(false);
+    rowCard.open(0);
     expect(document.querySelector(".row-card-reading")).toBeNull();
     expect(document.querySelector(".row-card-more")).not.toBeNull();
+    vi.mocked(deps.cell).mockClear();
+    expect(rowCard.toggleReading()).toBe(true);
+    expect(deps.cell).not.toHaveBeenCalled();
+    expect(deps.switched).not.toHaveBeenCalled();
+  });
+
+  it("leaves a field being typed in before it switches, so the field hands its value in", () => {
+    const { deps, rowCard } = card();
+    rowCard.open(0);
+    const shot = tileOf("Shot")?.querySelector("input") as HTMLInputElement;
+    const left = vi.fn();
+    shot.addEventListener("blur", left);
+    shot.focus();
+    expect(rowCard.toggleReading()).toBe(true);
+    expect(left).toHaveBeenCalledOnce();
+    expect(deps.switched).toHaveBeenLastCalledWith(true);
   });
 
   it("offers on its ⋮ what the pane gives for the row shown now, after the card's own items", () => {

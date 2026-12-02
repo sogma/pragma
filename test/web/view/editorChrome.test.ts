@@ -170,13 +170,12 @@ const flow: Tab = { kind: "flow", path: "a.flow.html" };
 
 describe("editorChrome modes", () => {
   it("a table's menu offers Design as a checkbox beside Layout, unchecked to start", () => {
-    const { chrome, toolbar, readingToggle } = setup(table);
+    const { toolbar, readingToggle } = setup(table);
     expect(toolbar().map((entry) => [entry.label, entry.checked, entry.disabled])).toEqual([
       ["Design mode", false, false],
       ["Layout", undefined, undefined],
     ]);
     expect(readingToggle.hidden).toBe(false);
-    expect(chrome.offersReadingToggle()).toBe(true);
   });
 
   // Reading view and Design always exclude each other, and the pane is
@@ -224,6 +223,19 @@ describe("editorChrome modes", () => {
     chrome.setMode("read");
     chrome.setMode("edit");
     expect(focusEditor).toHaveBeenCalledTimes(2);
+  });
+
+  it("the reading view command switches a surface of the pane's own while it shows, the group's mode left", async () => {
+    const { chrome, pane, commands, context } = setup(table);
+    let shows = true;
+    const toggleOwnReading = vi.fn(() => shows);
+    Object.assign(pane, { toggleOwnReading });
+    await commands.run("editor.toggleReadingView", context());
+    expect(toggleOwnReading).toHaveBeenCalledOnce();
+    expect(chrome.isReadingView()).toBe(false);
+    shows = false;
+    await commands.run("editor.toggleReadingView", context());
+    expect(chrome.isReadingView()).toBe(true);
   });
 
   it("draws the toggle pressed for a group already in reading view", () => {
@@ -307,7 +319,6 @@ describe("editorChrome modes", () => {
     const readOnly = setup(tab);
     expect(readOnly.chrome.isReadingView()).toBe(true);
     expect(readOnly.readingToggle.hidden).toBe(true);
-    expect(readOnly.chrome.offersReadingToggle()).toBe(false);
     expect(readOnly.item("Design mode")).toMatchObject({ checked: false, disabled: true });
     expect(readOnly.palette()).not.toContain("Toggle Design mode");
 

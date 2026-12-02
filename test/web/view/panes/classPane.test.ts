@@ -15,6 +15,7 @@ import type { EditorPane } from "../../../../web/services/editorPanes.ts";
 import { createMenus, type MenuOpenOptions } from "../../../../web/services/menus.ts";
 import { classPane, createClassPane } from "../../../../web/view/panes/classPane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
+import { memoryCardModes } from "../../support/editorLayout.ts";
 import { testFormats } from "../../support/formats.ts";
 import { openValue } from "../../support/inPlace.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
@@ -125,8 +126,8 @@ async function setup(
     noteRevision: vi.fn(),
     scheduleSave: vi.fn<(path: string, content: string, onWritten?: () => void) => void>(),
     isReadingView: () => reading,
-    offersReadingToggle: () => true,
-    toggleReadingView: vi.fn(),
+    canLeaveReadingView: () => true,
+    cardModes: memoryCardModes(),
     onRendered: vi.fn(),
     dialogHost: document.body,
     editProperties: vi.fn(async (_path: string, edit: (properties: Record<string, unknown>) => void) => {
@@ -1398,6 +1399,21 @@ describe("classPane: a row's card", () => {
     take.dispatchEvent(new Event("change"));
     expect(deps.editProperties).toHaveBeenCalledWith("shots/wide.md", expect.any(Function));
     expect(edited).toEqual({ take: 5 });
+  });
+
+  it("reads or edits on its own, writing an edit while the list stays in reading view", async () => {
+    const { pane, edited } = await setup(classFile(), rows, { reading: true });
+    open(pane, 0);
+    const take = () => tile(pane, "Take").querySelector("input");
+    expect(take()).toBeNull();
+    (pane.element.querySelector(".row-card-reading") as HTMLButtonElement).click();
+    const input = take() as HTMLInputElement;
+    input.value = "5";
+    input.dispatchEvent(new Event("change"));
+    expect(edited).toEqual({ take: 5 });
+    expect(pane.element.querySelector("tbody .is-settable")).toBeNull();
+    expect(pane.toggleOwnReading?.()).toBe(true);
+    expect(take()).toBeNull();
   });
 
   it("arranges in Design mode alone, writing the Class's card block, and never while reading", async () => {

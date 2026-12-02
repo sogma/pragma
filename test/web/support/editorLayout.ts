@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import type { CardMode } from "../../../src/protocol/api.ts";
 import type { Lut } from "../../../src/protocol/lutFile.ts";
 import type { ContextView, LookChoice } from "../../../web/lib/contextView.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
@@ -28,6 +29,19 @@ export function memoryLook(initial: Look = NO_LOOK, files: Record<string, Lut> =
   return Object.assign(memorySetting<Look>(initial), {
     cube: (lut: string) => (isBuiltInLook(lut) ? builtInCube(lut) : files[lut]),
   });
+}
+
+/** Each context's card mode held in memory, none until set. */
+export function memoryCardModes(): (context: string) => Setting<CardMode | undefined> {
+  const held = new Map<string, Setting<CardMode | undefined>>();
+  return (context) => {
+    let mode = held.get(context);
+    if (!mode) {
+      mode = memorySetting<CardMode | undefined>(undefined);
+      held.set(context, mode);
+    }
+    return mode;
+  };
 }
 
 type HeldView = { guides: Setting<Guides>; look: LookChoice & Setting<Look> };

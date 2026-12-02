@@ -393,8 +393,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       leaveReadingView: () => {
         if (chrome.isReadingView() && !isReadOnlyTab(workspace.activeTabOf(group))) chrome.setMode("edit");
       },
-      offersReadingToggle: () => chrome.offersReadingToggle(),
-      toggleReadingView: () => chrome.toggleReadingView(),
+      canLeaveReadingView: () => !isReadOnlyTab(workspace.activeTabOf(group)),
       isSourceMode: () => chrome.isSourceMode(),
       rendered: () => {
         chrome.refreshTitle();
