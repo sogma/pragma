@@ -301,6 +301,13 @@ export function createTableView(deps: TableViewDeps): TableView {
   let linksUnread = false;
   let layout: TableLayout = "list";
   let drawn: HTMLElement | undefined;
+  // The row Add opened its card on, left out of every save until a value is
+  // set in it, so an entry closed empty leaves the file as it was. `values`
+  // are those it was drawn with, which a select's first option fills in, so
+  // they don't count as set.
+  let pending: { row: TableRow; values: Record<string, string> } | undefined;
+  // Dropped as its card closed: focus goes back to Add, not to a row.
+  let dropped = false;
 
   // Every save bumps `modified` to today; `created` is set the same way the
   // first time a table's ever saved through pragma (there's no separate
@@ -312,6 +319,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     // Belt-and-braces against the pane's own read-only lock: re-serializing a
     // locked file drops whatever this build couldn't parse out of it.
     if (file.locked) return;
+    settlePending();
     const today = new Date().toISOString().slice(0, 10);
     const working = workingFile(activeTable);
     const content = serializeTableFile({ ...working, metadata: stampTableDates(working.metadata, today) });
@@ -329,18 +337,44 @@ export function createTableView(deps: TableViewDeps): TableView {
   // not an edit.
   function workingFile(table: NonNullable<typeof activeTable>): TableFile {
     const { file, columns, rows, card, smallCard, links } = table;
+    const unwritten = pending?.row;
     return {
       version: file.version,
       name: file.name,
       metadata: file.metadata,
       columns,
-      rows,
+      rows: unwritten ? rows.filter((row) => row !== unwritten) : rows,
       layout: file.layout,
       rowHeight: file.rowHeight,
       card,
       smallCard,
       links,
     };
+  }
+
+  // The entry Add opened is written from the first value set in it on, and
+  // stays written even if that value is taken back.
+  function settlePending(): void {
+    if (!pending) return;
+    const { row, values } = pending;
+    const keys = new Set([...Object.keys(values), ...Object.keys(row.values)]);
+    if ([...keys].some((key) => (row.values[key] ?? "") !== (values[key] ?? ""))) pending = undefined;
+  }
+
+  // As its card closes, an entry with nothing set in it goes; one set but
+  // not yet saved is saved. True where a row went.
+  function dropPending(): boolean {
+    if (!pending || !activeTable) return false;
+    settlePending();
+    if (!pending) {
+      persistActiveTable();
+      return false;
+    }
+    const at = activeTable.rows.indexOf(pending.row);
+    pending = undefined;
+    if (at < 0) return false;
+    activeTable.rows.splice(at, 1);
+    return true;
   }
 
   // Shared by both Add-column entry points (the empty-table state and the
@@ -746,7 +780,12 @@ export function createTableView(deps: TableViewDeps): TableView {
         closed(index) {
           renderActiveTablePane();
           deps.onRendered();
-          focusRowAt(deps.editorTable, index, selection);
+          if (!dropped) focusRowAt(deps.editorTable, index, selection);
+          else deps.editorTable.querySelector<HTMLElement>(".data-table-add-row")?.focus();
+          dropped = false;
+        },
+        closing() {
+          dropped = dropPending();
         },
         menuOf: rowMenu,
         contextMenu: deps.contextMenu,
@@ -901,11 +940,19 @@ export function createTableView(deps: TableViewDeps): TableView {
     button.textContent = "+ Add";
     button.addEventListener("click", () => {
       if (!activeTable) return;
-      activeTable.rows.push(newTableRow(activeTable, {}, new Date()));
-      persistActiveTable();
+      dropPending();
+      const row = newTableRow(activeTable, {}, new Date());
+      activeTable.rows.push(row);
       // A full redraw rather than the grid's own row append, since the new
       // row may be a card.
+      if (!rowCard) {
+        persistActiveTable();
+        renderActiveTablePane();
+        return;
+      }
       renderActiveTablePane();
+      rowCard.open(activeTable.rows.length - 1, { editing: true });
+      pending = { row, values: { ...row.values } };
     });
     return button;
   }
@@ -944,10 +991,14 @@ export function createTableView(deps: TableViewDeps): TableView {
       if (activeTable === undefined || another) layout = file.localLayout ?? file.layout ?? "list";
       const before = another ? [] : (activeTable?.rows ?? []);
       const ticked = before.flatMap((row, index) => (!row.id && selection.has(row) ? [index] : []));
+      // An entry being added isn't in the file yet: a fresh read keeps it,
+      // last, and a card showing it stays on it.
+      const adding = pending && before.includes(pending.row) ? pending.row : undefined;
+      const onAdding = adding !== undefined && rowCard?.shown() === before.indexOf(adding);
       activeTable = {
         file,
         columns: file.columns,
-        rows: file.rows.map((row) => ({ ...row, values: { ...row.values } })),
+        rows: [...file.rows.map((row) => ({ ...row, values: { ...row.values } })), ...(adding ? [adding] : [])],
         ...(file.card ? { card: file.card.map((tile) => ({ ...tile })) } : {}),
         ...(file.smallCard ? { smallCard: file.smallCard.map((tile) => ({ ...tile })) } : {}),
         links: [...(file.links ?? [])],
@@ -958,6 +1009,7 @@ export function createTableView(deps: TableViewDeps): TableView {
         selection.replace([...rows.filter((row) => row.id && selection.has(row)), ...carried]);
       }
       renderActiveTablePane();
+      if (onAdding) rowCard?.moved(activeTable.rows.length - 1);
       rowCard?.refresh();
       deps.onRendered(); // now that activeTable.file.name is in hand
     },
@@ -980,6 +1032,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       rowCard?.close(false);
       selection.clear();
       activeTable = undefined;
+      pending = undefined;
       designing = false;
     },
     isActive(): boolean {

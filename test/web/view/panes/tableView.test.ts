@@ -44,7 +44,7 @@ function sampleFile(overrides: Partial<TableFileResponse> = {}): TableFileRespon
 // Design on by default: most of these tests exercise the column tools,
 // which is what Design exists to show. A test of values or rows turns it
 // off, as the mode tests below do.
-function setup(readingView = false, designing = true) {
+function setup(readingView = false, designing = true, overlayHost?: HTMLElement) {
   const editorTable = document.createElement("div");
   const scheduleSave = vi.fn();
   const onRendered = vi.fn();
@@ -65,6 +65,7 @@ function setup(readingView = false, designing = true) {
     dialogHost: document.body,
     reportReadout,
     linksWritten,
+    overlayHost,
   });
   tableView.setDesigning(designing);
   return { tableView, editorTable, scheduleSave, onRendered, reportReadout, reloadPath, linksWritten };
@@ -136,6 +137,55 @@ describe("editing a cell persists", () => {
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event("change", { bubbles: true }));
     expect(scheduleSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("adding an entry in its card", () => {
+  function added() {
+    const host = document.createElement("div");
+    host.tabIndex = -1;
+    const view = setup(false, false, host);
+    document.body.append(host, view.editorTable);
+    view.tableView.render(sampleFile());
+    (view.editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
+    return view;
+  }
+  const firstField = () => document.querySelector<HTMLInputElement>(".row-card-value input");
+  const rowCount = (editorTable: HTMLElement) => editorTable.querySelectorAll("tbody tr").length;
+
+  it("opens the new row's card to enter values, the caret in its first field, and writes nothing yet", () => {
+    const { tableView, editorTable, scheduleSave } = added();
+    expect(tableView.isCardOpen()).toBe(true);
+    expect(document.activeElement).toBe(firstField());
+    expect(rowCount(editorTable)).toBe(2);
+    expect(scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("drops an entry closed with nothing set in it, focus back on Add", () => {
+    const { tableView, editorTable, scheduleSave } = added();
+    tableView.closeCard();
+    expect(rowCount(editorTable)).toBe(1);
+    expect(scheduleSave).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editorTable.querySelector(".data-table-add-row"));
+  });
+
+  it("writes the entry from its first value on, and keeps it as the card closes", () => {
+    const { tableView, editorTable, scheduleSave } = added();
+    const field = firstField() as HTMLInputElement;
+    field.value = "Gadget";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
+    expect(content).toContain("<td>Gadget</td>");
+    tableView.closeCard();
+    expect(rowCount(editorTable)).toBe(2);
+  });
+
+  it("keeps an entry being added through a fresh read of its Table, its card on it", () => {
+    const { tableView } = added();
+    const rows = [{ values: { name: "Widget", done: "false" } }, { values: { name: "Gizmo", done: "false" } }];
+    tableView.render(sampleFile({ rows }));
+    expect(tableView.isCardOpen()).toBe(true);
+    expect(firstField()?.value).toBe("");
   });
 });
 

@@ -56,6 +56,9 @@ export interface RowCardDeps {
   arrange(tiles: CardTile[]): void;
   /** The card closed on the row at `index`, for the pane to show again. */
   closed(index: number): void;
+  /** The card is closing, however it closes, even where the pane shows
+   * nothing again. */
+  closing?(): void;
   /** What the ⋮ offers for the row at `index` after the card's own items,
    * as the row's right-click does. */
   menuOf?(index: number): RowMenu;
@@ -63,7 +66,9 @@ export interface RowCardDeps {
 }
 
 export interface RowCard {
-  open(index: number): void;
+  /** `editing` opens it to enter values, whatever mode a card was last
+   * switched to and without remembering it, the caret in its first field. */
+  open(index: number, options?: { editing?: boolean }): void;
   /** Switches the shown card between reading and editing, apart from the
    * pane's mode, where it may. True while a card shows, so the reading view
    * command never reaches the listing behind it. */
@@ -143,6 +148,7 @@ export function createRowCard(deps: RowCardDeps): RowCard {
       last = index;
       deps.host.focus({ preventScroll: true });
     },
+    closing: () => deps.closing?.(),
     refocus() {
       if (last !== undefined) deps.closed(last);
     },
@@ -416,9 +422,10 @@ export function createRowCard(deps: RowCardDeps): RowCard {
   }
 
   return {
-    open(index) {
-      reading = deps.readingView();
+    open(index, { editing = false } = {}) {
+      reading = editing ? false : deps.readingView();
       overlay.show(index);
+      if (editing) overlay.stage.querySelector<HTMLElement>(`.row-card-value :is(${FIELDS})`)?.focus();
     },
     toggleReading,
     isOpen: () => overlay.shownIndex() !== undefined,

@@ -171,6 +171,23 @@ describe("createRowCard", () => {
     expect(title()).toBe("12B");
   });
 
+  it("opens to enter values whatever mode a card was last switched to, without remembering it", () => {
+    const { rowCard, deps } = card({ readingView: () => true });
+    rowCard.open(1, { editing: true });
+    expect(deps.cell).toHaveBeenCalledWith(expect.anything(), 1, expect.objectContaining({ reading: false }));
+    expect(document.activeElement).toBe(document.querySelector(".row-card-value :is(input, textarea)"));
+    expect(deps.switched).not.toHaveBeenCalled();
+  });
+
+  it("tells its pane it is closing, however it closes", () => {
+    const closing = vi.fn();
+    const { rowCard, deps } = card({ closing });
+    rowCard.open(0);
+    rowCard.close(false);
+    expect(closing).toHaveBeenCalledTimes(1);
+    expect(deps.closed).not.toHaveBeenCalled();
+  });
+
   it("closes on Space, and on a click on the backdrop, handing its row back to the pane", () => {
     const { host, deps, rowCard } = card();
     rowCard.open(1);
