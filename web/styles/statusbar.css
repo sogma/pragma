@@ -66,28 +66,12 @@
 
 /* LLM activity indicator, shown while an applet or a Flow has a generate call
    in flight. It is fed by the console reporting path, which the chat copilot
-   doesn't use, so chat never lights it. The reduced-motion reset flattens the
-   pulse to a steady icon, which still reads as working. */
+   doesn't use, so chat never lights it. It holds the spinner a run's row
+   shows (spinner.css). */
 .editor-statusbar-activity {
   flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
-  display: inline-block;
-  background-color: var(--color-accent);
-  mask: var(--icon-sparkle) center / contain no-repeat;
-  animation: statusbar-activity-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes statusbar-activity-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-    transform: scale(0.82);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1);
-  }
+  display: flex;
+  color: var(--color-accent);
 }
 
 /* Right-justified by the flex row rather than margin-left: auto, so it

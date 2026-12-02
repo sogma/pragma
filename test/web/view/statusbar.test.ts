@@ -379,6 +379,11 @@ describe("the app's indicators", () => {
     expect(other.element.contains(indicators.activity)).toBe(true);
   });
 
+  it("draws model activity as the spinner a run's row shows", () => {
+    const { indicators } = setup();
+    expect(indicators.activity.querySelector(":scope > svg.spinner")).not.toBeNull();
+  });
+
   it("shows the bar holding them while a save is failing, whatever its pane declares, and no other", () => {
     const { statusbar, indicators, deps } = setup();
     const other = createStatusbar(deps, indicators);

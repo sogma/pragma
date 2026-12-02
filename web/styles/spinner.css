@@ -1,6 +1,6 @@
 /* The spinner that marks work going (web/lib/dom.ts): one size and one pace
-   wherever it shows. Still under reduced motion, where the arc alone still
-   reads as working. */
+   wherever it shows. The reduced-motion reset stills it, and the arc alone
+   still reads as working. */
 .spinner {
   flex: none;
   width: 14px;
@@ -10,10 +10,4 @@
   stroke-width: 2.4;
   stroke-linecap: round;
   animation: spin 1s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
 }

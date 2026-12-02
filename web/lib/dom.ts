@@ -203,8 +203,8 @@ export function createTitleBar(): { bar: HTMLDivElement; input: HTMLInputElement
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** The spinner that marks work going, the same wherever it shows: a run's
- * row in the Tools tab and the count of runs beside Run (spinner.css). */
+/** The spinner that marks work going, the same wherever it shows
+ * (spinner.css). */
 export function buildSpinner(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", "spinner");

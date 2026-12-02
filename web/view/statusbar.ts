@@ -17,6 +17,7 @@ import {
 import { formatWordCount } from "../core/documentContent.ts";
 import { ensureLibraryPermissions, libraryName, onLibraryNames } from "../core/libraries.ts";
 import type { Direction } from "../core/tabHistory.ts";
+import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { flash, unflash } from "../lib/flash.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
@@ -105,6 +106,7 @@ export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
   const activity = element("div", "editor-statusbar-activity");
   activity.hidden = true;
   activity.setAttribute("aria-hidden", "true");
+  activity.append(buildSpinner());
 
   const save = element("button", "editor-statusbar-save");
   save.type = "button";
