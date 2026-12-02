@@ -3,9 +3,8 @@
 // and the path inside it, since its `lib:<id>` address is for storage and the
 // wire. A library's name can arrive, or change, after its tab shows, so the
 // title is drawn again then.
-import { isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { onLibraryNames } from "../core/libraries.ts";
-import { rootName } from "../core/paths.ts";
+import { pathTitle } from "../core/paths.ts";
 import type { Tabs } from "../services/tabs.ts";
 
 /** Draws the focused tab's path into the window title from now on. What it
@@ -24,12 +23,4 @@ export function wireWindowTitle(appName: string, tabs: Pick<Tabs, "onFocus">): (
 
 function titleFor(appName: string, path: string | undefined): string {
   return path === undefined ? appName : `${pathTitle(path)} | ${appName}`;
-}
-
-// A root is called by its name, as its tab is: the space's own folder has the
-// empty path, which would leave the title starting with "|".
-function pathTitle(path: string): string {
-  if (!isLibraryPath(path)) return path || rootName("space");
-  const { root, path: inside } = parseRootedPath(path);
-  return inside ? `${rootName(root)}: ${inside}` : rootName(root);
 }

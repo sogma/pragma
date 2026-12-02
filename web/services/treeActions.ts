@@ -3,7 +3,7 @@
 // the desktop, and delete with its confirmation, with the commands and
 // right-click menu that run them, for every root. Each tree's owner draws its
 // rows and answers what it lists; one name field and one drag are held here.
-import type { CreateEntryResponse } from "../../src/protocol/api.ts";
+import type { CreateEntryResponse, LinkedFromResponse } from "../../src/protocol/api.ts";
 import { suggestedFields, THIS_FOLDER } from "../../src/protocol/class.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { entryNameForTitle, illegalEntryNameReason } from "../../src/protocol/entryName.ts";
@@ -32,6 +32,7 @@ import {
 } from "../../src/protocol/types.ts";
 import {
   fetchFolderRows,
+  fetchLinkedFrom,
   fetchTemplateStartingName,
   postCreateEntry,
   postCreateFromTemplate,
@@ -48,6 +49,7 @@ import {
   flattenTreeFilePaths,
   isEntryDrop,
   joinSpacePath,
+  pathTitle,
   readDraggedPath,
   removalLabel,
   treeTakesDrag,
@@ -152,8 +154,8 @@ export interface TreeActions {
   confirmDelete(nodes: readonly SpaceTreeNode[]): Promise<void>;
   /** Moves `path` to the Trash for an action whose own click was the
    * confirmation: chat's Undo of something the copilot created. It asks first
-   * only when the move would also unpublish, since the click named the Trash,
-   * not taking a page offline, and resolves undefined when the writer says no. */
+   * only when the move would also unpublish or break links, since the click
+   * named the Trash, not those, and resolves undefined when the writer says no. */
   trash(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** The empty area below the rows, which takes a drop into `folder`. */
   acceptDrag(event: DragEvent): void;
@@ -749,31 +751,59 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       : `${pending} published documents couldn't be unpublished from their sites yet. They remain queued for later.`;
   }
 
-  // The entries a removal names, quoted as its title quotes one: the first
+  // Names in a removal's text, quoted as its title quotes one: the first
   // ten, then how many more.
-  function quotedNames(nodes: readonly SpaceTreeNode[]): string {
-    const names = nodes.slice(0, 10).map((node) => `"${node.name}"`);
-    const more = nodes.length - names.length;
+  function quotedNames(all: readonly string[]): string {
+    const names = all.slice(0, 10).map((name) => `"${name}"`);
+    const more = all.length - names.length;
     if (more > 0) return `${names.join(", ")} and ${more.toLocaleString()} more`;
+    if (names.length === 1) return names[0];
     return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  }
+
+  // The files left linking to what a removal takes, so the writer knows which
+  // links break. A check that fails warns of nothing: it never holds up a
+  // delete.
+  async function linksWarning(nodes: readonly SpaceTreeNode[]): Promise<string | undefined> {
+    let linked: LinkedFromResponse;
+    try {
+      linked = await fetchLinkedFrom(nodes.map((node) => node.path));
+    } catch {
+      return undefined;
+    }
+    if (linked.files.length === 0) return undefined;
+    const files = quotedNames(linked.files.map(pathTitle));
+    const breaking = linked.links === 1 ? "That link" : "Those links";
+    return `Linked from ${countText(linked.files.length, "file")}: ${files}. ${breaking} will break.`;
+  }
+
+  /** What a removal warns of besides what it takes: links it breaks, and
+   * what its owner adds, such as pages it unpublishes. */
+  interface RemovalWarnings {
+    links?: string;
+    owner?: string;
+  }
+
+  async function removalWarnings(
+    host: TreeHost,
+    nodes: readonly SpaceTreeNode[],
+    trash: boolean,
+  ): Promise<RemovalWarnings> {
+    const [links, owner] = await Promise.all([linksWarning(nodes), host.removalWarning?.(nodes, trash)]);
+    return { links, owner };
   }
 
   // What removing `nodes` asks before they go, the same from the delete
   // dialog and from chat's Undo. A tree listed a folder at a time can't count
   // a folder's files, so it says what goes without a number.
-  function removalPrompt(
-    host: TreeHost,
-    nodes: readonly SpaceTreeNode[],
-    trash: boolean,
-    unpublishWarning: string | undefined,
-  ) {
+  function removalPrompt(host: TreeHost, nodes: readonly SpaceTreeNode[], trash: boolean, also: RemovalWarnings) {
     const [node] = nodes;
     const { trashName, listsWhole } = host;
     const count = `${nodes.length.toLocaleString()} Items`;
     let message: string;
     const warnings: string[] = [];
     if (nodes.length > 1) {
-      const names = quotedNames(nodes);
+      const names = quotedNames(nodes.map((each) => each.name));
       message = trash
         ? `These ${count.toLowerCase()} will be moved to ${trashName}: ${names}.`
         : `This permanently deletes these ${count.toLowerCase()}: ${names}. This cannot be undone.`;
@@ -804,7 +834,8 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         ? `This file will be moved to ${trashName}.`
         : "This permanently deletes the file. This cannot be undone.";
     }
-    if (unpublishWarning) warnings.push(unpublishWarning);
+    if (also.links) warnings.push(also.links);
+    if (also.owner) warnings.push(also.owner);
     const target = nodes.length > 1 ? count : node.type === "directory" ? `"${node.name}" folder` : `"${node.name}"`;
     return {
       title: trash ? `Move ${target} to Trash` : `Delete ${target}`,
@@ -817,20 +848,20 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     };
   }
 
-  // Async only because of the published-document pre-check.
+  // Async only because of the links and published-document pre-checks.
   async function confirmDelete(nodes: readonly SpaceTreeNode[]): Promise<void> {
     if (nodes.length === 0) return;
     const host = hostFor(nodes[0].path);
     if (!host) return;
     const token = ++deleteConfirmToken;
     const trash = deps.moveToTrash.get();
-    const unpublishWarning = await host.removalWarning?.(nodes, trash);
+    const also = await removalWarnings(host, nodes, trash);
     if (token !== deleteConfirmToken) return; // a newer delete request has since started
 
     let pendingUnpublish = 0;
     let failed: string[] = [];
     const deleted = await deps.dialog().confirm({
-      ...removalPrompt(host, nodes, trash, unpublishWarning),
+      ...removalPrompt(host, nodes, trash, also),
       action: async () => {
         pendingUnpublish = 0;
         failed = [];
@@ -870,9 +901,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   async function trash(path: string): Promise<{ unpublishNote?: string } | undefined> {
     const host = hostFor(path);
     const node = host?.findEntry(path);
-    const unpublishWarning = host && node && (await host.removalWarning?.([node], true));
-    if (host && node && unpublishWarning) {
-      if (!(await deps.dialog().confirm(removalPrompt(host, [node], true, unpublishWarning)))) return undefined;
+    if (host && node) {
+      const also = await removalWarnings(host, [node], true);
+      if ((also.links || also.owner) && !(await deps.dialog().confirm(removalPrompt(host, [node], true, also)))) {
+        return undefined;
+      }
     }
     const result = await postDeleteEntry(path, true);
     await host?.refresh();

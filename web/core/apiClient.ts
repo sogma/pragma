@@ -83,6 +83,8 @@ import type {
   LibraryEntry,
   LibraryLabelRequestBody,
   LibraryOffer,
+  LinkedFromRequestBody,
+  LinkedFromResponse,
   LinkRequest,
   ListedSpace,
   LocalSortRequestBody,
@@ -815,6 +817,15 @@ export async function postDeleteEntry(path: string, trash: boolean): Promise<Del
     method: "POST",
     body: { path, trash } satisfies DeleteEntryRequestBody,
     fallback: "Delete failed",
+  });
+}
+
+/** What links into `paths` from outside them: what deleting them would break. */
+export async function fetchLinkedFrom(paths: readonly string[]): Promise<LinkedFromResponse> {
+  return request<LinkedFromResponse>("/api/space/linked-from", {
+    method: "POST",
+    body: { paths: [...paths] } satisfies LinkedFromRequestBody,
+    fallback: "Failed to read what links here",
   });
 }
 

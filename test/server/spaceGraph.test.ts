@@ -110,6 +110,13 @@ describe("the space graph", () => {
     expect(node(graph, "log.table.html")?.kind).toBe("table");
   });
 
+  it("joins a Table to the Flows it links", async () => {
+    const table = serializeTableFile({ version: "1.0", columns: [], rows: [], links: ["../tools/polish.flow.html"] });
+    const root = await space({ "log/shots.table.html": table, "tools/polish.flow.html": "" });
+    const graph = await buildSpaceGraph(root);
+    expect(edges(graph, ["tableLink"])).toEqual(["log/shots.table.html -> tools/polish.flow.html (tableLink)"]);
+  });
+
   it("files every entry under its folder, and marks a preset", async () => {
     const root = await space({
       "a/b/c.md": "",

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isLibraryRoot } from "../../../src/protocol/rootedPath.ts";
 import { CLASS_EXTENSION, FLOW_EXTENSION, TABLE_EXTENSION } from "../../../src/protocol/types.ts";
 import {
+  fetchLinkedFrom,
   type LibraryRow,
   postCreateEntry,
   postDeleteEntry,
@@ -29,6 +30,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postDeleteEntry: vi.fn(async () => ({ pendingUnpublish: 0 })),
   postDuplicateEntry: vi.fn(async () => ({ path: "notes/a 2.md", type: "file" })),
   fetchFolderRows: vi.fn(async () => []),
+  fetchLinkedFrom: vi.fn(async () => ({ files: [], links: 0 })),
 }));
 
 vi.mock("../../../web/services/mediaImport.ts", async (importOriginal) => ({
@@ -385,6 +387,35 @@ describe("deleting", () => {
     });
   });
 
+  it("names the files linking to what goes, before the owner's own line", async () => {
+    vi.mocked(fetchLinkedFrom).mockResolvedValueOnce({
+      files: ["projects/threads.class.html", "lib:one/x.md"],
+      links: 3,
+    });
+    const { actions, confirm } = harness({ removalWarning: async () => "It is published." });
+    await actions.confirmDelete([note]);
+    expect(fetchLinkedFrom).toHaveBeenLastCalledWith(["notes/a.md"]);
+    expect(confirm.mock.calls[0][0].warning).toBe(
+      'Linked from 2 files: "projects/threads.class.html" and "one: x.md". Those links will break. It is published.',
+    );
+
+    vi.mocked(fetchLinkedFrom).mockResolvedValueOnce({ files: ["projects/threads.class.html"], links: 1 });
+    await actions.confirmDelete([notes]);
+    expect(fetchLinkedFrom).toHaveBeenLastCalledWith(["notes"]);
+    expect(confirm.mock.calls[1][0].warning).toBe(
+      "This folder is not empty. If you continue, the 2 files inside this folder will be moved to the Trash too. " +
+        'Linked from 1 file: "projects/threads.class.html". That link will break. It is published.',
+    );
+  });
+
+  it("warns of no links when the check fails, and still asks", async () => {
+    vi.mocked(fetchLinkedFrom).mockRejectedValueOnce(new Error("offline"));
+    const { actions, confirm } = harness();
+    await actions.confirmDelete([note]);
+    expect(confirm.mock.calls[0][0].warning).toBeUndefined();
+    expect(postDeleteEntry).toHaveBeenCalledWith("notes/a.md", true);
+  });
+
   it("names the first ten of several, then how many more", async () => {
     const many = Array.from({ length: 12 }, (_, index) => file(`notes/${index}.md`));
     const { actions, confirm } = harness();
@@ -435,7 +466,7 @@ describe("deleting", () => {
     expect(item.label).toBe("Move 3 Items to Trash");
   });
 
-  it("moves to the Trash for chat's Undo, asking only when the owner warns", async () => {
+  it("moves to the Trash for chat's Undo, asking only when the owner warns or links break", async () => {
     const plain = harness();
     expect(await plain.actions.trash("notes/a.md")).toEqual({ unpublishNote: undefined });
     expect(plain.confirm).not.toHaveBeenCalled();
@@ -446,6 +477,12 @@ describe("deleting", () => {
     const warned = harness({ removalWarning: async () => "It is published." }, { confirmed: false });
     expect(await warned.actions.trash("notes/a.md")).toBeUndefined();
     expect(warned.confirm).toHaveBeenCalled();
+    expect(postDeleteEntry).not.toHaveBeenCalled();
+
+    vi.mocked(fetchLinkedFrom).mockResolvedValueOnce({ files: ["notes/b.md"], links: 1 });
+    const linked = harness({}, { confirmed: false });
+    expect(await linked.actions.trash("notes/a.md")).toBeUndefined();
+    expect(linked.confirm.mock.calls[0][0].warning).toBe('Linked from 1 file: "notes/b.md". That link will break.');
     expect(postDeleteEntry).not.toHaveBeenCalled();
   });
 });

@@ -530,6 +530,14 @@ export interface DeleteEntryResponse {
   pendingUnpublish: number;
 }
 
+// POST /api/space/linked-from: the documents outside `paths` holding a path
+// into one of them, rooted and in path order, and how many such paths they
+// hold all told: what a delete of `paths` would leave pointing at nothing.
+export interface LinkedFromResponse {
+  files: string[];
+  links: number;
+}
+
 // GET /api/space/trash: the top level of the space's `.trash/`, in tree order.
 export interface TrashEntry {
   name: string;
@@ -622,13 +630,14 @@ export type GraphNodeKind =
   | "missing";
 
 // How one entry reaches another: a note's link or embedded image, a Class's
-// row or link, a path a Table, Flow or Applet holds, a tag a document
-// carries, or a folder holding an entry.
+// row or link, a Table's link, a path a Table, Flow or Applet holds, a tag a
+// document carries, or a folder holding an entry.
 export type GraphEdgeKind =
   | "link"
   | "embed"
   | "member"
   | "classLink"
+  | "tableLink"
   | "tablePath"
   | "flowRead"
   | "flowWrite"
@@ -1736,6 +1745,10 @@ export interface DuplicateEntryRequestBody {
 export interface DeleteEntryRequestBody {
   path: string;
   trash?: boolean;
+}
+
+export interface LinkedFromRequestBody {
+  paths: string[];
 }
 
 // GET and POST /api/trash-settings: whether Delete offers to move to the

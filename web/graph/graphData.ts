@@ -8,6 +8,7 @@ export const EDGE_GROUPS: { key: string; label: string; kinds: readonly GraphEdg
   { key: "embed", label: "Embeds", kinds: ["embed"] },
   { key: "member", label: "Class members", kinds: ["member"] },
   { key: "classLink", label: "Class links", kinds: ["classLink"] },
+  { key: "tableLink", label: "Table links", kinds: ["tableLink"] },
   { key: "tablePath", label: "Table paths", kinds: ["tablePath"] },
   { key: "flow", label: "Flow paths", kinds: ["flowRead", "flowWrite", "flowApplet"] },
   { key: "appletImport", label: "Applet imports", kinds: ["appletImport"] },

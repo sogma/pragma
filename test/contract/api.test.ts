@@ -885,6 +885,27 @@ describe("API contract — space delete", () => {
     expect(res.status).toBe(200);
     expect(existsSync(path.join(siteDir, "_queue.json"))).toBe(false);
   });
+
+  // What the delete confirmation warns of, asked before anything goes.
+  it("linked-from names the documents linking into an entry, and only reads", async () => {
+    await createEntry("linked-test", "directory");
+    await createEntry("polish.flow.html", "file", { parentPath: "linked-test" });
+    await createEntry("uses.md", "file", { parentPath: "linked-test", content: "[[polish.flow.html]]\n" });
+    const ask = (body: unknown) =>
+      fetch(`${testServer.baseUrl}/api/space/linked-from`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const res = await ask({ paths: ["linked-test/polish.flow.html"] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ files: ["linked-test/uses.md"], links: 1 });
+    expect(existsSync(path.join(testServer.spaceRoot, "linked-test", "polish.flow.html"))).toBe(true);
+
+    expect((await ask({ paths: "linked-test/polish.flow.html" })).status).toBe(400);
+    expect((await fetch(`${testServer.baseUrl}/api/space/linked-from`)).status).toBe(405);
+  });
 });
 
 describe("API contract — trash", () => {

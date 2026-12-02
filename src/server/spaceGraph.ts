@@ -1,12 +1,11 @@
 // The space as a graph, for the inspector's Graph tab: every entry the tree
 // shows, and each path a document's own text holds, resolved by the rules the
 // Links tab and backlinks use. A note's links and embeds come from the
-// document index; a Table, Class, Flow or Applet is read here, as few spaces
+// document index; a Table, Class, Flow or Applet is read whole, as few spaces
 // hold many.
 //
 // A screenplay's world names are not read: their lines are told apart by the
 // screenplay editor's grammar, which only the browser runs.
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   GraphEdge,
@@ -17,13 +16,7 @@ import type {
   LibraryEntry,
   SpaceGraphResponse,
 } from "../protocol/api.ts";
-import { parseAppletFile } from "../protocol/appletFile.ts";
-import { APPLET_NODE_TYPE, appletNodeConfig } from "../protocol/appletNode.ts";
-import { parseClassFile } from "../protocol/classFile.ts";
-import { parseFlowFile } from "../protocol/flowFile.ts";
-import { computeFlowCapabilities } from "../protocol/flowNodes.ts";
-import { createPathIndex, findEntry, type PathIndex, resolveWrittenPath } from "../protocol/pathIndex.ts";
-import { type PathForm, readWrittenPath, resolveDeclaredPath } from "../protocol/relativeReference.ts";
+import { createPathIndex, findEntry, type PathIndex } from "../protocol/pathIndex.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -34,27 +27,15 @@ import {
   type RootedPath,
 } from "../protocol/rootedPath.ts";
 import { isAgentsFile, sameScope, scopeOf } from "../protocol/scopes.ts";
-import { parseTableFile } from "../protocol/tableFile.ts";
 import { type TagDefinition, tagDefinition, tagKey } from "../protocol/tags.ts";
-import { fileKindForPath, holdsPath, splitDocumentName } from "../protocol/types.ts";
+import { fileKindForPath, splitDocumentName } from "../protocol/types.ts";
 import { classRows } from "./classRows.ts";
 import { documentIndex } from "./documentIndex.ts";
+import { type HeldPath, readHeldPaths, resolveHeld } from "./heldPaths.ts";
 import { readLibraries } from "./libraries.ts";
 import { presetPaths } from "./presets.ts";
 import { readSpaceTags } from "./spaceTags.ts";
 import { isTreeVisibleFile, listRootPaths } from "./tree.ts";
-
-// A path a document holds, read in one pass and resolved in the next, once
-// the libraries the space names are listed. A declared path (an Applet's
-// import, a Flow's Applet) is read from the document's folder; an address (a
-// Flow's capability) is already rooted.
-interface Held {
-  from: string;
-  docDir: string;
-  written: string;
-  read: PathForm | "declared" | "address";
-  kind: GraphEdgeKind;
-}
 
 interface Listing {
   files: string[];
@@ -91,7 +72,9 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
   const nodes = new Map<string, GraphNode>();
   const edges = new Map<string, { from: string; to: string; kind: GraphEdgeKind; weight: number }>();
   const rootedOf = new Map<string, RootedPath>();
-  const held: Held[] = [];
+  // Read in one pass and resolved in the next, once the libraries the space
+  // names are listed.
+  const held: HeldPath[] = [];
 
   const scopeKey = (rooted: RootedPath): string =>
     isLibraryRoot(rooted.root) ? `lib:${rooted.root.library}` : scopeOf(scopes, rooted.path);
@@ -173,63 +156,11 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
   async function readDocument(file: string): Promise<void> {
     const node = nodes.get(file);
     if (!node) return;
-    const docDir = dirnameOf(file);
-    const absolute = path.join(spaceRoot, ...file.split("/"));
-    if (node.kind === "note") {
-      const title = index.noteHead(absolute).title;
-      if (title) node.label = title;
-      const paths = index.notePaths(absolute);
-      for (const link of paths.links)
-        held.push({ from: file, docDir, written: link.raw, read: link.form, kind: "link" });
-      for (const embed of paths.embeds)
-        held.push({ from: file, docDir, written: embed, read: "markdown", kind: "embed" });
-      return;
-    }
-    if (!["table", "class", "flow", "applet"].includes(node.kind)) return;
-    const text = await readFile(absolute, "utf8");
-    if (node.kind === "table") {
-      const table = parseTableFile(text);
-      if (!table) return;
-      if (table.name) node.label = table.name;
-      const columns = table.columns.filter((column) => holdsPath(column.type)).map((column) => column.id);
-      for (const row of table.rows) {
-        for (const column of columns) {
-          const value = row.values[column]?.trim();
-          if (value) held.push({ from: file, docDir, written: value, read: "markdown", kind: "tablePath" });
-        }
-      }
-      return;
-    }
-    if (node.kind === "class") {
-      const definition = parseClassFile(text);
-      if (!definition) return;
-      if (definition.name) node.label = definition.name;
-      for (const link of definition.links)
-        held.push({ from: file, docDir, written: link, read: "markdown", kind: "classLink" });
-      classFiles.push(file);
-      return;
-    }
-    if (node.kind === "flow") {
-      const flow = parseFlowFile(text);
-      if (!flow) return;
-      if (flow.name) node.label = flow.name;
-      for (const capability of computeFlowCapabilities(flow.graph, file)) {
-        if (!("path" in capability)) continue;
-        const kind = capability.type === "readFile" ? "flowRead" : "flowWrite";
-        held.push({ from: file, docDir, written: capability.path, read: "address", kind });
-      }
-      for (const flowNode of flow.graph.nodes) {
-        if (flowNode.type !== APPLET_NODE_TYPE) continue;
-        const appletPath = appletNodeConfig(flowNode.config).appletPath;
-        if (appletPath) held.push({ from: file, docDir, written: appletPath, read: "declared", kind: "flowApplet" });
-      }
-      return;
-    }
-    const applet = parseAppletFile(text);
-    if (applet.manifest.meta?.name) node.label = applet.manifest.meta.name;
-    for (const entry of applet.manifest.imports ?? []) {
-      held.push({ from: file, docDir, written: entry.path, read: "declared", kind: "appletImport" });
-    }
+    const read = await readHeldPaths(file, path.join(spaceRoot, ...file.split("/")));
+    if (!read) return;
+    if (read.label) node.label = read.label;
+    held.push(...read.paths);
+    if (node.kind === "class") classFiles.push(file);
   }
 
   // A file that can't be read or parsed holds no paths, as for one with none.
@@ -321,29 +252,4 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
     edgeList.push(out);
   }
   return { scopes: scopeList, nodes: nodeList, edges: edgeList };
-}
-
-// The entry a held path lands on, or the rooted path it spells when it lands
-// on nothing; undefined when it spells no path at all.
-function resolveHeld(
-  reference: Held,
-  indexOf: (root: PathRoot) => PathIndex | undefined,
-): { rooted: RootedPath; type: "file" | "directory" } | RootedPath | undefined {
-  if (reference.read === "markdown" || reference.read === "wikilink") {
-    const found = resolveWrittenPath(reference.docDir, reference.written, reference.read, indexOf);
-    if (found) return { rooted: parseRootedPath(found.path), type: found.type };
-    return readWrittenPath(reference.docDir, reference.written, reference.read)?.target;
-  }
-  let rooted: RootedPath;
-  try {
-    rooted =
-      reference.read === "address"
-        ? parseRootedPath(reference.written)
-        : resolveDeclaredPath(reference.docDir, reference.written);
-  } catch {
-    return undefined;
-  }
-  const paths = indexOf(rooted.root);
-  const found = paths && findEntry(paths, rooted.path, "any");
-  return found ? { rooted: { root: rooted.root, path: found.path }, type: found.type } : rooted;
 }

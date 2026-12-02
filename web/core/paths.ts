@@ -91,6 +91,15 @@ export function rootName(root: PathRoot): string {
   return isLibraryRoot(root) ? (libraryName(root.library) ?? root.library) : "Space";
 }
 
+/** A rooted path in text, as the window title names it: a library file by its
+ * library's name and the path inside it ("Art: shots/a.jpg"), since `lib:<id>`
+ * is for storage and the wire, and a root by its name, as its tab is. */
+export function pathTitle(path: string): string {
+  if (!isLibraryPath(path)) return path || rootName("space");
+  const { root, path: inside } = parseRootedPath(path);
+  return inside ? `${rootName(root)}: ${inside}` : rootName(root);
+}
+
 /** A folder view's title: the folder's own name, whole, since a folder has no
  * extension to drop, or a root's name. */
 export function folderTitle(dirPath: string): string {
