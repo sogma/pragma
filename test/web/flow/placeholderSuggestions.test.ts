@@ -92,6 +92,20 @@ describe("what a box offers", () => {
     expect(promptChoices(graph, "button", NOW).map((choice) => choice.text)[0]).toBe("{{$date}}");
   });
 
+  it("offers the keys of a record wired into the Template Variables it feeds, where its node declares them", () => {
+    const graph: FlowGraph = {
+      nodes: [nodeOf("text-1", "text"), nodeOf("vars", "templateVariables"), nodeOf("gen", "generateImage")],
+      edges: [wire("text-1", "text", "vars", "source"), wire("gen", "details", "vars", "object")],
+    };
+    const offered = promptChoices(graph, "text-1", NOW);
+    expect(offered.slice(0, 3)).toEqual([
+      { text: "{{model}}", detail: "From Generate Image (AI)" },
+      { text: "{{take}}", detail: "From Generate Image (AI)" },
+      { text: "{{seed}}", detail: "From Generate Image (AI)" },
+    ]);
+    expect(offered.map((choice) => choice.text)).toContain("{{path}}");
+  });
+
   it("offers a slot named date beside the host's date, which a run keeps apart", () => {
     const graph: FlowGraph = {
       nodes: [

@@ -14,6 +14,7 @@ import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   FLOW_NODE_REGISTRY,
   IMAGE_REFERENCE_SLOTS,
+  nodePorts,
   promptImagePaths,
   TEMPLATE_VARIABLE_SLOTS,
   TEMPLATE_VARIABLES_MAX,
@@ -35,23 +36,33 @@ export function dateChoices(now: Date): PlaceholderChoice[] {
 }
 
 /** What a Prompt's text offers after `{{`: the named, wired slots of each
- * Template Variables it is the source of, then the dates. */
+ * Template Variables it is the source of, then the fields of a record wired
+ * into one whose node declares them, then the dates. */
 export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): PlaceholderChoice[] {
-  const names: string[] = [];
+  const named: PlaceholderChoice[] = [];
+  const offer = (name: string, detail: string): void => {
+    if (!named.some((choice) => choice.text === `{{${name}}}`)) named.push({ text: `{{${name}}}`, detail });
+  };
+  const fields: { name: string; detail: string }[] = [];
   for (const edge of graph.edges) {
     if (edge.source !== nodeId || edge.targetPort !== "source") continue;
     const target = graph.nodes.find((node) => node.id === edge.target);
     if (target?.type !== "templateVariables") continue;
     for (let slot = 1; slot <= TEMPLATE_VARIABLES_MAX; slot++) {
-      const named = target.config[TEMPLATE_VARIABLE_SLOTS.configKey?.(slot) ?? ""];
-      const name = typeof named === "string" ? named.trim() : "";
+      const typed = target.config[TEMPLATE_VARIABLE_SLOTS.configKey?.(slot) ?? ""];
+      const name = typeof typed === "string" ? typed.trim() : "";
       const port = TEMPLATE_VARIABLE_SLOTS.portId(slot);
       const wired = graph.edges.some((other) => other.target === target.id && other.targetPort === port);
-      if (name && wired && !names.includes(name)) names.push(name);
+      if (name && wired) offer(name, "From Template Variables");
     }
+    const record = graph.edges.find((other) => other.target === target.id && other.targetPort === "object");
+    const from = record && graph.nodes.find((node) => node.id === record.source);
+    if (!record || !from) continue;
+    const declared = nodePorts(from).outputs.find((port) => port.id === record.sourcePort)?.fields ?? [];
+    for (const name of declared) fields.push({ name, detail: `From ${nodeLabel(from)}` });
   }
-  const slots = names.map((name) => ({ text: `{{${name}}}`, detail: "From Template Variables" }));
-  return [...slots, ...dateChoices(now)];
+  for (const { name, detail } of fields) offer(name, detail);
+  return [...named, ...dateChoices(now)];
 }
 
 // An image a prompt brings, by its name, and the node it is first seen on.
