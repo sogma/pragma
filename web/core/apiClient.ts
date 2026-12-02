@@ -1149,6 +1149,10 @@ export function thumbnailUrl(path: string): string {
   return `/api/file/thumbnail?path=${encodeURIComponent(path)}`;
 }
 
+export async function fetchThumbnail(path: string): Promise<Response> {
+  return fetch(thumbnailUrl(path));
+}
+
 /** Facts for a clip the browser couldn't decode, read by the host from its
  * header and kept in place of a thumbnail for `version`. */
 export async function postClipFacts(path: string, version: string): Promise<ClipFactsResponse> {

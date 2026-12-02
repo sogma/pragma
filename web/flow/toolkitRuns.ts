@@ -18,6 +18,7 @@ import { entryIconAt } from "../core/spaceTree.ts";
 import { versionWhen } from "../lib/dateText.ts";
 import { setEntryIcon } from "../lib/dom.ts";
 import type { DialogService } from "../services/dialog.ts";
+import { fileThumbnails } from "../services/fileThumbnails.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { JobStarting } from "./browserEnvironment.ts";
@@ -26,6 +27,7 @@ import {
   confirmCancel,
   endedRow,
   isLive,
+  type JobPictures,
   jobParts,
   type LiveParts,
   liveRow,
@@ -51,6 +53,7 @@ export interface ToolkitRunsDeps {
   contextMenu: ContextMenuService;
   feed?: JobsFeed;
   cancelJob?: typeof cancelJob;
+  pictures?: JobPictures;
 }
 
 /** A run as it starts: its button's label, the document it runs on, its
@@ -93,6 +96,7 @@ interface Entry extends ToolkitRunStart {
 
 export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
   const feed = deps.feed ?? jobsFeed();
+  const pictures = deps.pictures ?? fileThumbnails();
   const element = document.createElement("div");
   element.className = "flow-jobs";
   element.setAttribute("data-empty", "");
@@ -204,7 +208,7 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
       sections.push(
         section(
           "Finished",
-          done.map((job) => endedRow(job, deps.openPath, deps.modelLists)),
+          done.map((job) => endedRow(job, deps.openPath, deps.modelLists, pictures)),
         ),
       );
     element.replaceChildren(...sections);

@@ -78,6 +78,23 @@ button.flow-jobs-row:hover {
   color: var(--text-muted);
 }
 
+/* What a saved job made fills its box, cut to it, in its kind's glyph's
+   place; a file with nothing to show keeps the glyph. */
+.flow-jobs-thumb.has-picture {
+  overflow: hidden;
+}
+
+.flow-jobs-thumb.has-picture::before {
+  content: none;
+}
+
+.flow-jobs-thumb > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .flow-jobs-thumb.is-failed {
   background: var(--color-danger-bg);
   color: var(--color-danger);

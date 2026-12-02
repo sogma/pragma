@@ -12,6 +12,7 @@ import { versionWhen } from "../lib/dateText.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
+import { fileThumbnails } from "../services/fileThumbnails.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { CanvasRunInfo } from "./canvasRun.ts";
 import {
@@ -19,6 +20,7 @@ import {
   confirmCancel,
   endedRow,
   isLive,
+  type JobPictures,
   jobParts,
   type LiveParts,
   liveRow,
@@ -40,6 +42,7 @@ export interface FlowJobsDeps {
   onCount?(count: number): void;
   feed?: JobsFeed;
   cancelJob?: typeof cancelJob;
+  pictures?: JobPictures;
 }
 
 export interface FlowJobs {
@@ -65,6 +68,7 @@ const ofRun = (run: CanvasRunInfo, job: JobView) =>
 
 export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   const feed = deps.feed ?? jobsFeed();
+  const pictures = deps.pictures ?? fileThumbnails();
   const element = document.createElement("div");
   element.className = "flow-jobs";
   element.setAttribute("data-empty", "");
@@ -146,7 +150,7 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   }
 
   function row(job: JobView): HTMLElement {
-    if (!isLive(job)) return endedRow(job, deps.openPath, deps.modelLists);
+    if (!isLive(job)) return endedRow(job, deps.openPath, deps.modelLists, pictures);
     const el = liveRow(jobParts(job, deps.modelLists));
     const path = shown;
     if (path !== undefined) el.append(cancelButton("Cancel this job", () => cancelOnItsOwn(path, job)));

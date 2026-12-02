@@ -7,6 +7,7 @@ import { createJobsFeed } from "../../../web/flow/jobsFeed.ts";
 import type { ConfirmOptions } from "../../../web/services/dialog.ts";
 import type { ModelLists } from "../../../web/services/modelLists.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { stubPictures } from "../support/jobPictures.ts";
 
 // The open Flow's async jobs in the Tools tab: Running and Finished, a notice
 // for a clip saved with nobody waiting, and the ended jobs said shown.
@@ -55,7 +56,7 @@ afterEach(() => {
   jobs = undefined;
 });
 
-function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists()) {
+function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists(), pictures = stubPictures()) {
   const add = vi.fn();
   const openPath = vi.fn();
   const onCount = vi.fn();
@@ -64,7 +65,16 @@ function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists()) {
   const feed = createJobsFeed({ fetchJobs, markJobsShown });
   const confirm = vi.fn(async (_options: ConfirmOptions) => true);
   const cancelJob = vi.fn(async () => undefined);
-  jobs = createFlowJobs({ notices: { add }, openPath, onCount, feed, dialog: { confirm }, cancelJob, modelLists });
+  jobs = createFlowJobs({
+    notices: { add },
+    openPath,
+    onCount,
+    feed,
+    dialog: { confirm },
+    cancelJob,
+    modelLists,
+    pictures,
+  });
   return { add, openPath, onCount, feed, confirm, cancelJob, fetchJobs, markJobsShown, element: jobs.element };
 }
 
@@ -115,6 +125,30 @@ describe("createFlowJobs", () => {
 
     (element.querySelector("button.flow-jobs-row") as HTMLButtonElement).click();
     expect(openPath).toHaveBeenCalledWith("clips/video-b.mp4", undefined);
+  });
+
+  it("pictures what a saved job made, at once on every draw after its first, and nothing a job that failed", async () => {
+    const pictures = stubPictures(["clips/video-c.mp4"]);
+    const { element } = setUp(
+      [
+        live("b", { stage: "saved", file: "clips/video-b.mp4", endedAt: Date.now(), delivered: true }),
+        live("c", { stage: "saved", file: "clips/video-c.mp4", endedAt: Date.now(), delivered: true }),
+        live("d", { stage: "failed", endedAt: Date.now() }),
+      ],
+      emptyModelLists(),
+      pictures,
+    );
+    const pictured = () =>
+      [...element.querySelectorAll(".flow-jobs-thumb")].map((thumb) =>
+        thumb.classList.contains("has-picture") ? thumb.querySelector("img")?.getAttribute("src") : undefined,
+      );
+    jobs?.show("v.flow.html");
+    await vi.waitFor(() => expect(pictured()).toEqual(["blob:clips/video-b.mp4", undefined, undefined]));
+    expect(pictures.load.mock.calls.map(([path]) => path)).toEqual(["clips/video-b.mp4", "clips/video-c.mp4"]);
+
+    jobs?.show("other.flow.html");
+    jobs?.show("v.flow.html");
+    expect(pictured()).toEqual(["blob:clips/video-b.mp4", undefined, undefined]);
   });
 
   it("tells a live job's problem once, and shows it in place of the stage", async () => {

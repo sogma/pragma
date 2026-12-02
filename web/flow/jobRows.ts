@@ -9,6 +9,7 @@ import { buildSpinner } from "../lib/dom.ts";
 import { modelNameOf } from "../lib/modelPicker.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import type { DialogService } from "../services/dialog.ts";
+import type { FileThumbnails } from "../services/fileThumbnails.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 
 export const isLive = (job: JobView) => job.stage === "starting" || job.stage === "running";
@@ -140,12 +141,32 @@ export function confirmCancel(
   });
 }
 
-/** How a job ended: what it saved, as a button that opens it; a cancel, with
- * what it spent; or why it failed. */
+/** Where a saved job's row finds the picture of what it made. */
+export type JobPictures = Pick<FileThumbnails, "peek" | "load">;
+
+// Drawn into the row at once when it has loaded before, as it has for every
+// redraw after the first, so a poll's redraw never blanks it.
+function showPicture(thumb: HTMLElement, file: string, pictures: JobPictures): void {
+  const place = (url: string | undefined) => {
+    if (!url) return;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = url;
+    thumb.append(img);
+    thumb.classList.add("has-picture");
+  };
+  const loaded = pictures.peek(file);
+  if (loaded) place(loaded);
+  else void pictures.load(file).then(place);
+}
+
+/** How a job ended: what it saved, pictured, as a button that opens it; a
+ * cancel, with what it spent; or why it failed. */
 export function endedRow(
   job: JobView,
   openPath: (path: string, place?: OpenPlace) => void,
   models: JobModels,
+  pictures: JobPictures,
 ): HTMLElement {
   const saved = job.stage === "saved" && job.file !== undefined;
   const el = document.createElement(saved ? "button" : "div");
@@ -163,6 +184,7 @@ export function endedRow(
   const thumb = document.createElement("span");
   thumb.className = `flow-jobs-thumb is-${job.interrupted ? "interrupted" : job.stage}`;
   thumb.dataset.kind = job.kind;
+  if (saved) showPicture(thumb, job.file as string, pictures);
   const text = document.createElement("span");
   text.className = "flow-jobs-text";
   const title = document.createElement("span");

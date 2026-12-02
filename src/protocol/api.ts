@@ -964,6 +964,11 @@ export interface ClipFactsResponse {
   clip: ClipDetails;
 }
 
+// A GET of a file's thumbnail that finds none names the file's version in
+// this header, so a client that knows the file by its path alone makes one
+// and uploads it under that version, as a gallery does with its listing's.
+export const FILE_VERSION_HEADER = "X-Pragma-File-Version";
+
 // GET /api/thumbnails — what the install's thumbnails take; POST
 // /api/thumbnails/clear drops them all, to be made again as galleries show
 // their files.

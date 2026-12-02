@@ -19,6 +19,7 @@ import type {
   TableFileResponse,
   ThumbnailUsageResponse,
 } from "../../src/protocol/api.ts";
+import { FILE_VERSION_HEADER } from "../../src/protocol/api.ts";
 import type { ClassRow } from "../../src/protocol/class.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
@@ -2362,10 +2363,13 @@ describe("API contract — libraries", () => {
       });
     const before = (await readdir(libraryRoot, { recursive: true })).sort();
 
-    expect((await fetch(url(target))).status).toBe(404);
+    // A miss names the version to make one from, the one the listing gives.
+    const missed = await fetch(url(target));
+    expect(missed.status).toBe(404);
     expect((await listedNow()).thumbnail).toBe(false);
     expect((await listedNow()).width).toBeUndefined();
     const version = await versionNow();
+    expect(missed.headers.get(FILE_VERSION_HEADER)).toBe(version);
     expect((await put(webpHeader(64, 48), version)).status).toBe(204);
     expect(await listedNow()).toMatchObject({ thumbnail: true, width: 640, height: 480 });
     // With it, what the host read of the picture's header: its pixels, and no
@@ -2404,7 +2408,10 @@ describe("API contract — libraries", () => {
     // A changed file has no thumbnail until one is made from it.
     const later = new Date(Date.now() + 60_000);
     await utimes(path.join(libraryRoot, "stills", "frame.png"), later, later);
-    expect((await fetch(url(target))).status).toBe(404);
+    const changed = await fetch(url(target));
+    expect(changed.status).toBe(404);
+    expect(changed.headers.get(FILE_VERSION_HEADER)).not.toBe(version);
+    expect(changed.headers.get(FILE_VERSION_HEADER)).toBe(await versionNow());
     expect((await listedNow()).thumbnail).toBe(false);
     expect((await put(webpHeader(32, 32), await versionNow(), target, "&width=32&height=32")).status).toBe(204);
     expect((await fetch(url(target))).status).toBe(200);

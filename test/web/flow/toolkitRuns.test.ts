@@ -6,6 +6,7 @@ import { createToolkitRuns, type ToolkitRuns } from "../../../web/flow/toolkitRu
 import type { ConfirmOptions } from "../../../web/services/dialog.ts";
 import type { ContextMenuService } from "../../../web/services/menus.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { stubPictures } from "../support/jobPictures.ts";
 
 // A note's toolkit runs under its buttons: each with the async job it waits
 // on, Cancel, the job under Finished once it ends, and a stopped run's job
@@ -51,6 +52,7 @@ function setUp(answer: JobView[]) {
     cancelJob,
     modelLists: emptyModelLists(),
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() } as unknown as ContextMenuService,
+    pictures: stubPictures(),
   });
   const stop = vi.fn();
   const openToSide = vi.fn(async (_path: string) => {});
@@ -136,6 +138,9 @@ describe("createToolkitRuns", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(texts(element, ".flow-jobs-heading")).toEqual(["Finished"]);
     expect(texts(element, ".flow-jobs-title")).toEqual(["kite-3f2a.mp4"]);
+    expect(element.querySelector(".flow-jobs-thumb.has-picture img")?.getAttribute("src")).toBe(
+      "blob:renders/kite-3f2a.mp4",
+    );
   });
 });
 

@@ -27,6 +27,7 @@ import type {
   TextToolkitInfo,
   ThumbnailUsageResponse,
 } from "../../protocol/api.ts";
+import { FILE_VERSION_HEADER } from "../../protocol/api.ts";
 import { contentHashFor, readAppletFile } from "../../protocol/appletFile.ts";
 import { noteFields } from "../../protocol/class.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
@@ -208,10 +209,10 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
   });
 
   // A media file's thumbnail, from the host's cache. GET answers the one made
-  // from the file as it is now, or 404 when there is none; PUT stores one a
-  // client rendered, naming the version it rendered from and what it decoded
-  // (width, height, a video's duration), kept with what the host reads of
-  // the file's header. A stale one is refused, never filed under the newer version.
+  // from the file as it is now, or a 404 naming the file's version; PUT
+  // stores one a client rendered from the version it names, with what it
+  // decoded (width, height, a video's duration) and what the host reads of
+  // the file's header. A stale one is refused, never filed under a newer one.
   //
   // The file is resolved for reading even on PUT: the thumbnail lands in
   // host state, never in the root, so a read-only library gets one too.
@@ -233,7 +234,8 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
         const bytes = await thumbnails.read(key);
         const mediaType = bytes && thumbnailMediaType(bytes);
         // Never cached: the same URL answers once the client has made one.
-        if (!bytes || !mediaType) return c.body(null, 404, { "cache-control": "no-store" });
+        if (!bytes || !mediaType)
+          return c.body(null, 404, { "cache-control": "no-store", [FILE_VERSION_HEADER]: key.version });
         const etag = `"${key.version}"`;
         const headers = { etag, "cache-control": "no-cache", "content-security-policy": "sandbox" };
         if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
