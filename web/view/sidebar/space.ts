@@ -12,7 +12,7 @@ import type { FindContextResponse, SpaceInfoResponse } from "../../../src/protoc
 import { entryNameKey, isNamed } from "../../../src/protocol/entryName.ts";
 import { toSortValue } from "../../../src/protocol/folderSort.ts";
 import { editFrontmatter, isPrivate, readFrontmatter } from "../../../src/protocol/frontmatter.ts";
-import { PRESET_KINDS, type PresetKind, presetFolderOf } from "../../../src/protocol/presets.ts";
+import { isPresetKind, PRESET_KINDS, type PresetKind, presetFolderOf } from "../../../src/protocol/presets.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -90,7 +90,9 @@ import type { ModelConsole } from "../../services/modelConsole.ts";
 import { createPathField } from "../../services/pathField.ts";
 import {
   countPresets,
+  MANAGE_PRESETS,
   PRAGMA_SOURCE,
+  PRESET_KIND_NAMES,
   type PresetRow,
   type PresetSource,
   pragmaTemplateRows,
@@ -531,7 +533,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   // ---- presets -----------------------------------------------------------
 
-  const KIND_NAMES: Record<PresetKind, string> = { templates: "Templates", luts: "LUTs" };
   const pragmaLooks: PresetRow[] = LOOKS.map(({ lut, label }) => ({
     path: lut,
     label,
@@ -649,6 +650,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   function renderPresetKind(kind: PresetKind, keep: Set<string>, draws: (() => void)[]): HTMLElement {
     const block = document.createElement("div");
     block.className = "presets-kind";
+    block.dataset.kind = kind;
     const shut = isShut(kind);
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -656,12 +658,12 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     toggle.setAttribute("aria-expanded", String(!shut));
     const chevron = document.createElement("span");
     chevron.className = "disclosure";
-    toggle.append(chevron, KIND_NAMES[kind]);
+    toggle.append(chevron, PRESET_KIND_NAMES[kind]);
     toggle.addEventListener("click", () => {
       setShut(kind, !shut);
       renderPresets();
     });
-    const add = createSectionAction(`Add to ${KIND_NAMES[kind]}`, "plus", () => openAddMenu(kind, add));
+    const add = createSectionAction(`Add to ${PRESET_KIND_NAMES[kind]}`, "plus", () => openAddMenu(kind, add));
     const header = document.createElement("div");
     header.className = "presets-kind-header";
     header.append(toggle, add);
@@ -690,6 +692,21 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     }
     const count = PRESET_KINDS.reduce((total, kind) => total + countPresets(presetSources(kind)), 0);
     presetsSection.setCount(count > 0 ? count.toLocaleString() : "");
+  }
+
+  // A kind's heading, brought into view with its section and itself opened,
+  // and flashed. Opening the section renders it, but one already open must
+  // render again to show a kind just unfolded. The toggle is what flashes,
+  // not its header: it sets its own color, which the flash has to turn.
+  function revealPresetKind(kind: PresetKind): void {
+    deps.show();
+    setShut(kind, false);
+    if (presetsSection.isOpen()) renderPresets();
+    else presetsSection.setOpen(true);
+    const toggle = presetsBody.querySelector<HTMLElement>(`.presets-kind[data-kind="${kind}"] .presets-kind-toggle`);
+    if (!toggle) return;
+    toggle.scrollIntoView({ block: "start" });
+    flash(toggle);
   }
 
   async function addPreset(kind: PresetKind, folder: string): Promise<void> {
@@ -764,7 +781,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         run: () => void chooseLibraryFolder(kind, anchor, id),
       });
     }
-    deps.contextMenu.open({ anchor, align: "end", items, ariaLabel: `Add to ${KIND_NAMES[kind]}` });
+    deps.contextMenu.open({ anchor, align: "end", items, ariaLabel: `Add to ${PRESET_KIND_NAMES[kind]}` });
   }
 
   function newTemplate(folder: string): void {
@@ -777,7 +794,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     openTreePicker({
       anchor,
       alignTo: anchor,
-      label: `Add a folder to ${KIND_NAMES[kind]}`,
+      label: `Add a folder to ${PRESET_KIND_NAMES[kind]}`,
       openFolder: (folder) => deps.openDirectory(folder),
       onPick: (folder) => void addPreset(kind, folder),
     });
@@ -797,7 +814,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       anchor,
       alignTo: anchor,
       tree: [libraryRow(id, listing)],
-      label: `Add a folder to ${KIND_NAMES[kind]}`,
+      label: `Add a folder to ${PRESET_KIND_NAMES[kind]}`,
       openFolder: (folder) => deps.openDirectory(folder),
       onPick: (folder) => void addPreset(kind, folder),
     });
@@ -1203,6 +1220,20 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     run: (_, arg) => {
       const path = revealedEntry(arg);
       if (path !== undefined) revealEntry(path);
+    },
+  });
+  // A preset picker's Manage row, as `{ kind }`.
+  const presetKindIn = (arg: unknown): PresetKind | undefined => {
+    const kind = typeof arg === "object" && arg !== null && "kind" in arg ? arg.kind : undefined;
+    return isPresetKind(kind) ? kind : undefined;
+  };
+  commands.register({
+    id: MANAGE_PRESETS,
+    label: "Manage Presets",
+    when: (_, arg) => presetKindIn(arg) !== undefined,
+    run: (_, arg) => {
+      const kind = presetKindIn(arg);
+      if (kind) revealPresetKind(kind);
     },
   });
   type TrashTarget = { entry: TrashEntry | null };

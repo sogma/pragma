@@ -128,7 +128,7 @@ describe("lutsMenuItem", () => {
     const arg = { file: "takes/a.mp4", bookmark: "takes/a.mp4", context: "projects/film" };
     const rows = typeof submenu === "function" ? submenu(context, arg) : (submenu ?? []);
     expect(label).toBe("Looks");
-    expect(rows.map((row) => row.label)).toEqual(["Pragma", "Panchromatic", "Orthochromatic"]);
+    expect(rows.map((row) => row.label)).toEqual(["Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"]);
     const [, panchromatic, orthochromatic] = rows;
     expect(panchromatic.checked?.(context, undefined)).toBe(false);
 
@@ -150,6 +150,24 @@ describe("lutsMenuItem", () => {
     expect(lut.get()).toEqual({ lut: "panchromatic", on: true });
     // Another context's look is its own.
     expect(held.of("").look.get()).toEqual({ lut: null, on: false });
+  });
+
+  it("ends Looks with Manage LUTs under a line, opening the Presets section's LUTs, and leaves it out of a search", () => {
+    const { submenu, search } = lutsMenuItem(memoryViews().views);
+    const arg = { file: "stills/a.png", bookmark: "stills/a.png", context: "" };
+    const rows = typeof submenu === "function" ? submenu(context, arg) : (submenu ?? []);
+    const manage = rows.at(-1);
+    expect(manage).toMatchObject({
+      label: "Manage LUTs",
+      command: "presets.manage",
+      arg: { kind: "luts" },
+      icon: true,
+      className: "preset-menu-manage",
+    });
+    expect(manage?.group).not.toBe(rows.at(-2)?.group);
+    const box = typeof search === "function" ? search(context, arg) : search;
+    expect(box?.filter("a").map((row) => row.label)).toEqual(["Panchromatic", "Orthochromatic"]);
+    expect(box?.filter("manage")).toEqual([]);
   });
 });
 
@@ -323,7 +341,7 @@ describe("badgeMenus", () => {
     const rows = typeof submenu === "function" ? submenu(context, listOpen?.arg) : (submenu ?? []);
     expect([listOpen?.flyoutOf?.label, rows.map((row) => row.label), guides.getAttribute("aria-expanded")]).toEqual([
       "Looks",
-      ["Pragma", "Panchromatic", "Orthochromatic"],
+      ["Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"],
       "false",
     ]);
     expect(typeof listOpen?.flyoutOf?.search).toBe("function");

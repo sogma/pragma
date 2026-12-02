@@ -29,7 +29,7 @@ import { LOOKS, lookLabel } from "../lib/videoLut.ts";
 import type { FrameGrab } from "../lib/videoPlayer.ts";
 import { contextView } from "./contextViews.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
-import { type PresetRow, presetMenuItems, presetSearch, presetSources } from "./presetMenu.ts";
+import { managePresetsItem, type PresetRow, presetMenuItems, presetSearch, presetSources } from "./presetMenu.ts";
 
 // Each frame's glyph: its shape cut from a wider box. 1.77 is 16:9.
 const FRAME_GLYPHS: Record<GuideFrame, string> = {
@@ -163,10 +163,10 @@ const PRAGMA_LOOKS: PresetRow[] = LOOKS.map(({ lut, label }) => ({
 }));
 
 /** The Looks row under Guides: the LUTs a viewer with a LOOK badge shows
- * its picture through, as its context's look, searched by name. Pointing at
- * one tries it; picking the one on turns it off and keeps it, for the badge
- * to turn back on. A vector image has no pixels to grade, so its menu leaves
- * the row out, as does a viewer with no badge. */
+ * its picture through, as its context's look, searched by name, then
+ * Manage LUTs. Pointing at one tries it; picking the one on turns it off
+ * and keeps it, for the badge to turn back on. A vector image has no pixels
+ * to grade, so its menu leaves the row out, as does a viewer with no badge. */
 export function lutsMenuItem(views: (context: string) => ContextView = contextView): MenuItem {
   const sources = () => presetSources("luts", PRAGMA_LOOKS);
   const look = (arg: unknown) => views(menuContext(arg)).look;
@@ -175,7 +175,11 @@ export function lutsMenuItem(views: (context: string) => ContextView = contextVi
     group: "guides",
     when: (_, arg) => showsLooks(arg),
     search: (_, arg) => presetSearch(sources(), "Search looks", lookLeaf(look(arg))),
-    submenu: (_, arg) => [...missingLook(look(arg)), ...presetMenuItems(sources(), lookLeaf(look(arg)))],
+    submenu: (_, arg) => [
+      ...missingLook(look(arg)),
+      ...presetMenuItems(sources(), lookLeaf(look(arg))),
+      managePresetsItem("luts"),
+    ],
   };
 }
 

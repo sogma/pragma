@@ -183,8 +183,25 @@ export function presetSearch(
   };
 }
 
-// The words a kind of preset goes by on every surface.
-const KIND_NAMES: Record<PresetKind, string> = { templates: "Templates", luts: "LUTs" };
+/** The words a kind of preset goes by on every surface. */
+export const PRESET_KIND_NAMES: Record<PresetKind, string> = { templates: "Templates", luts: "LUTs" };
+
+/** Opens the Presets section at a kind's heading, given `{ kind }`. */
+export const MANAGE_PRESETS = "presets.manage";
+
+/** The row ending a picker of `kind`: Manage and the name the kind's
+ * heading in the Presets section shows, so the word picked is the word
+ * that lights up there, beside that section's glyph. */
+export function managePresetsItem(kind: PresetKind): MenuItem {
+  return {
+    command: MANAGE_PRESETS,
+    arg: { kind },
+    label: `Manage ${PRESET_KIND_NAMES[kind]}`,
+    icon: true,
+    className: "preset-menu-manage",
+    group: "manage",
+  };
+}
 
 /** A folder's own items, on every surface that draws one: Add to Presets,
  * by kind, or Remove from Presets once the space lists it. `folderOf` reads
@@ -223,7 +240,7 @@ export function presetFolderItems(
       group,
       when: (_, arg) => folderOf(arg) !== undefined && listedAs(arg) === undefined,
       submenu: PRESET_KINDS.map((kind) => ({
-        label: KIND_NAMES[kind],
+        label: PRESET_KIND_NAMES[kind],
         run: (_, arg) => {
           const folder = folderOf(arg);
           if (folder !== undefined) void change({ add: kind }, folder, "Couldn't add that folder.");

@@ -140,6 +140,20 @@
   padding-inline-start: calc(8px + 10px);
 }
 
+/* Manage after a preset picker's rows: the Presets section's glyph, in the
+   icon slot's gray, its label on the source headings' edge. Their marks are
+   sized in em and spaced by a heading row's 6px gap, where a button's is 8px:
+   the slot's 16px or the button's gap would set this label right of theirs. */
+.context-menu button.preset-menu-manage {
+  gap: 6px;
+}
+
+.context-menu .preset-menu-manage .context-menu-icon {
+  width: 1em;
+  height: 1em;
+  mask-image: var(--icon-template);
+}
+
 /* A row standing for something gone, a look whose file is missing. */
 .context-menu .is-missing > .context-menu-detail {
   color: var(--color-warning);
