@@ -9,7 +9,9 @@
 // and results draw below them only while its document is shown.
 import type { TextToolkitInfo } from "../../src/protocol/api.ts";
 import type { FlowAction } from "../../src/protocol/flowActions.ts";
+import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { isTableFile } from "../../src/protocol/types.ts";
+import { displayName } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
 import type { ToolkitInvocation, ToolkitRow, ToolkitSource } from "../flow/toolkitAction.ts";
 import { createToolkitRuns } from "../flow/toolkitRuns.ts";
@@ -18,6 +20,7 @@ import { createOutcomeLine } from "../lib/outcomeLine.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
+import * as settings from "../services/settings.ts";
 import type { Tabs } from "../services/tabs.ts";
 import type { StartedToolkitRun } from "./toolkitRunner.ts";
 
@@ -177,22 +180,14 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       // the panel shows the toolkit for. The Class that gave it opens too, so
       // where the buttons come from is a click away; a Table's own links'
       // come from the Table itself, already open.
-      const items: MenuItem[] = [
-        {
-          label: "Open Flow",
-          icon: true,
-          entryIcon: entryIconAt(toolkit.path, "file"),
-          run: () => void deps.tabs().openEntryBeside(toolkit.path),
-        },
-      ];
-      if (!isTableFile(toolkit.classPath)) {
-        items.push({
-          label: "Open Class",
-          icon: true,
-          entryIcon: entryIconAt(toolkit.classPath, "file"),
-          run: () => void deps.tabs().openEntryBeside(toolkit.classPath),
-        });
-      }
+      const openItem = (path: string): MenuItem => ({
+        label: displayName({ name: basenameOf(path), type: "file" }, settings.showExtensions.get()),
+        icon: true,
+        entryIcon: entryIconAt(path, "file"),
+        run: () => void deps.tabs().openEntryBeside(path),
+      });
+      const items: MenuItem[] = [openItem(toolkit.path)];
+      if (!isTableFile(toolkit.classPath)) items.push(openItem(toolkit.classPath));
       const menuButton = document.createElement("button");
       menuButton.type = "button";
       menuButton.className = "icon-button toolkit-section-menu";

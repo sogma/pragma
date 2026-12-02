@@ -245,7 +245,7 @@ describe("createToolkitPanel", () => {
     expect(toggles[1].dataset.tooltip).toBeUndefined();
   });
 
-  it("opens a section's Flow, and the Class that gave it, each beside its icon, from its header's right-click menu", () => {
+  it("opens a section's Flow, and the Class that gave it, each by its name beside its icon, from its header's right-click menu", () => {
     const { panel, buttons, menuOpen, openFlow } = setup();
     panel.setToolkits([{ ...rewrite, classPath: "songs/tools/lyrics.class.html" }], "draft.md");
     const header = buttons.querySelectorAll<HTMLElement>(".toolkit-section-header")[0];
@@ -254,7 +254,7 @@ describe("createToolkitPanel", () => {
     expect(event.defaultPrevented).toBe(true);
     const options = menuOpen.mock.calls[0][0];
     expect(options.at).toEqual({ x: 10, y: 20 });
-    expect(options.items?.map((item) => item.label)).toEqual(["Open Flow", "Open Class"]);
+    expect(options.items?.map((item) => item.label)).toEqual(["rewrite", "lyrics"]);
     expect(options.items?.map((item) => item.icon && item.entryIcon?.glyph)).toEqual(["flow", "class"]);
     void options.items?.[0].run?.({} as never, undefined);
     expect(openFlow).toHaveBeenCalledWith("tools/rewrite.flow.html");
@@ -268,9 +268,9 @@ describe("createToolkitPanel", () => {
     panel.setToolkits([{ ...rewrite, classPath: "shots.table.html" }, given], "shots.table.html");
     const menus = buttons.querySelectorAll<HTMLButtonElement>(".toolkit-section-header .toolkit-section-menu");
     menus[0].click();
-    expect(menuOpen.mock.calls[0][0].items?.map((item) => item.label)).toEqual(["Open Flow"]);
+    expect(menuOpen.mock.calls[0][0].items?.map((item) => item.label)).toEqual(["rewrite"]);
     menus[1].click();
-    expect(menuOpen.mock.calls.at(-1)?.[0].items?.map((item) => item.label)).toEqual(["Open Flow", "Open Class"]);
+    expect(menuOpen.mock.calls.at(-1)?.[0].items?.map((item) => item.label)).toEqual(["polish", "boards"]);
   });
 
   it("opens the same menu under the header's More options button, and closes it on a second click", () => {
@@ -282,7 +282,7 @@ describe("createToolkitPanel", () => {
     const options = menuOpen.mock.calls[0][0];
     expect(options.anchor).toBe(more);
     expect(options.align).toBe("end");
-    expect(options.items?.map((item) => item.label)).toEqual(["Open Flow", "Open Class"]);
+    expect(options.items?.map((item) => item.label)).toEqual(["rewrite", "drafts"]);
     // The click opens the menu and leaves the section as it was.
     expect(buttons.querySelector(".toolkit-section-toggle")?.getAttribute("aria-expanded")).toBe("true");
 
