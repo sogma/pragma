@@ -200,6 +200,10 @@ export interface TableViewDeps {
   // Its group's reading-view toggle — session state, not a persisted
   // setting — read here to decide editable vs. locked grid.
   isReadingView: () => boolean;
+  // Its group's reading view switch, which a row's card shows on its foot
+  // while the toolbar the card covers shows it.
+  offersReadingToggle: () => boolean;
+  toggleReadingView: () => void;
   // `onWritten` runs once that content is written, unless a newer save of
   // the path supersedes it first.
   scheduleSave: (path: string, content: string, onWritten?: () => void) => void;
@@ -714,6 +718,8 @@ export function createTableView(deps: TableViewDeps): TableView {
           return buildTableCell(column, row, persistActiveTable, valuesLocked(), { multiline });
         },
         title: rowTitle,
+        readingView: () => (deps.offersReadingToggle() ? deps.isReadingView() : undefined),
+        toggleReadingView: deps.toggleReadingView,
         source: () => activeTable?.file.name || basenameOf(activeTable?.file.path ?? "").replace(/\.table\.html$/, ""),
         arrangeable,
         arrange(tiles) {
@@ -1019,6 +1025,8 @@ export function isTablePane(pane: EditorPane): pane is TablePane {
 export type TablePaneWiring = Omit<
   TablePaneDeps,
   | "isReadingView"
+  | "offersReadingToggle"
+  | "toggleReadingView"
   | "onRendered"
   | "dialogHost"
   | "saveLayout"
@@ -1040,6 +1048,8 @@ export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescrip
         openPath: (path) => void tabs().openSpacePath(path),
         reloadPath: (path) => void tabs().reloadPath(path),
         isReadingView: () => group.isReadingView(),
+        offersReadingToggle: () => group.offersReadingToggle(),
+        toggleReadingView: () => group.toggleReadingView(),
         onRendered: () => group.rendered(),
         dialogHost: group.element,
         reportReadout: (text) => group.reportReadout(text),

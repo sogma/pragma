@@ -167,12 +167,13 @@ const flow: Tab = { kind: "flow", path: "a.flow.html" };
 
 describe("editorChrome modes", () => {
   it("a table's menu offers Design as a checkbox beside Layout, unchecked to start", () => {
-    const { toolbar, readingToggle } = setup(table);
+    const { chrome, toolbar, readingToggle } = setup(table);
     expect(toolbar().map((entry) => [entry.label, entry.checked, entry.disabled])).toEqual([
       ["Design mode", false, false],
       ["Layout", undefined, undefined],
     ]);
     expect(readingToggle.hidden).toBe(false);
+    expect(chrome.offersReadingToggle()).toBe(true);
   });
 
   // Reading view and Design always exclude each other, and the pane is
@@ -286,6 +287,7 @@ describe("editorChrome modes", () => {
     const readOnly = setup(tab);
     expect(readOnly.chrome.isReadingView()).toBe(true);
     expect(readOnly.readingToggle.hidden).toBe(true);
+    expect(readOnly.chrome.offersReadingToggle()).toBe(false);
     expect(readOnly.item("Design mode")).toMatchObject({ checked: false, disabled: true });
     expect(readOnly.palette()).not.toContain("Toggle Design mode");
 

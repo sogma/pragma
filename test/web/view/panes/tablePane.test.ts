@@ -58,6 +58,8 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     dialog: createDialogService(),
     contextMenu,
     isReadingView: () => reading,
+    offersReadingToggle: () => true,
+    toggleReadingView: vi.fn(),
     scheduleSave,
     onRendered,
     openPath,

@@ -12,6 +12,7 @@ import { activeTitleFor } from "../core/documentContent.ts";
 import { isReadOnlyTab } from "../core/paths.ts";
 import type { FlowView } from "../flow/xyflowAdapter.ts";
 import { buildRunCount, el, iconButton, setRunCount } from "../lib/dom.ts";
+import { createReadingToggle } from "../lib/readingToggle.ts";
 import { ROW_CARD_MENU } from "../rowCard.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -45,11 +46,7 @@ function buildToolbar() {
   const below = document.createElement("div");
   below.className = "editor-toolbar-below";
 
-  const readingToggle = iconButton("editor-toolbar-reading-toggle", "Switch to reading view");
-  readingToggle.setAttribute("aria-pressed", "false");
-  const toggleIcon = document.createElement("span");
-  toggleIcon.className = "editor-toolbar-toggle-icon";
-  readingToggle.append(toggleIcon);
+  const readingToggle = createReadingToggle("editor-toolbar-reading-toggle");
 
   // Run is Flow's primary action: a labelled
   // solid pill rather than an icon square.
@@ -79,7 +76,7 @@ function buildToolbar() {
   const paneControls = document.createElement("div");
   paneControls.className = "editor-toolbar-pane";
 
-  box.append(paneControls, readingToggle, flowRun, appModeToggle, menuButton);
+  box.append(paneControls, readingToggle.element, flowRun, appModeToggle, menuButton);
   end.append(box, below);
   toolbar.append(aside, end);
   return { toolbar, aside, box, below, paneControls, readingToggle, flowRun, appModeToggle, menuButton };
@@ -120,6 +117,8 @@ export interface EditorChrome {
   mountPane(pane: EditorPane | undefined): void;
   /** The sticky mode, or a tab that is read-only regardless of it. */
   isReadingView(): boolean;
+  /** Whether the toolbar shows its reading view switch for the tab. */
+  offersReadingToggle(): boolean;
   addPropertyAvailable(): boolean;
   setAddPropertyAvailable(available: boolean): void;
   /** Places and fills the title bar for the group's tab: a table's or a
@@ -210,10 +209,7 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
   // Also drawn on activation: a group restored in reading view never ran
   // setMode, and its toggle would show editing.
   function drawReadingToggle(): void {
-    const reading = deps.readingView();
-    elements.readingToggle.setAttribute("aria-pressed", String(reading));
-    const label = reading ? "Switch to editing" : "Switch to reading view";
-    elements.readingToggle.setAttribute("aria-label", label);
+    elements.readingToggle.draw(deps.readingView());
   }
 
   function currentMode(): EditorMode {
@@ -247,7 +243,7 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
       });
     }
   });
-  elements.readingToggle.addEventListener("click", toggleReadingView);
+  elements.readingToggle.element.addEventListener("click", toggleReadingView);
   elements.flowRun.addEventListener("click", () => void deps.activeFlowView()?.run());
   elements.appModeToggle.addEventListener("click", toggleAppMode);
 
@@ -257,7 +253,7 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
       deps.titleBar.hide();
       const chrome = panes.get(tab.kind)?.chrome ?? NO_CHROME;
       elements.box.hidden = !chrome.toolbar;
-      elements.readingToggle.hidden = !chrome.readingView || isReadOnlyTab(tab);
+      elements.readingToggle.element.hidden = !chrome.readingView || isReadOnlyTab(tab);
       drawReadingToggle();
       // Run alone is live state, not static per kind (App mode hides it), so
       // the pane that declares it shows it on render; the chrome only ever
@@ -276,6 +272,7 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
       else elements.below.replaceChildren();
     },
     isReadingView,
+    offersReadingToggle: () => !elements.readingToggle.element.hidden,
     addPropertyAvailable: () => addPropertyAvailable,
     setAddPropertyAvailable(available) {
       addPropertyAvailable = available;

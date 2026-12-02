@@ -177,13 +177,18 @@
   white-space: nowrap;
 }
 
-/* The ⋮ at the bar's end, in the bar's colours as a picture's bar draws
-   its own; the negative margin keeps the bar as thin as its text. */
-.row-card-more {
+/* The bar's buttons, the reading view switch and the ⋮ at its end, in the
+   bar's colours as a picture's bar draws its own; the negative margins keep
+   the bar as thin as its text. */
+.row-card-facts > .icon-button {
   flex: none;
-  margin: -5px -6px;
+  margin-block: -5px;
   border-radius: var(--box-radius);
   color: var(--media-hud-fg);
+}
+
+.row-card-more {
+  margin-inline: -6px;
 }
 
 .row-card-more::before {
@@ -194,8 +199,9 @@
   mask: var(--icon-more-vertical) center / contain no-repeat;
 }
 
-.row-card-more:hover,
-.row-card-more[aria-expanded="true"] {
+.row-card-facts > .icon-button:hover,
+.row-card-more[aria-expanded="true"],
+.row-card-reading[aria-pressed="true"] {
   background: color-mix(in srgb, var(--media-hud-fg) 16%, transparent);
   color: var(--media-hud-fg);
 }

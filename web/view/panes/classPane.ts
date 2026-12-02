@@ -143,6 +143,10 @@ export interface ClassPaneDeps {
   scheduleSave: (path: string, content: string, onWritten?: () => void) => void;
   // Its group's reading-view toggle.
   isReadingView: () => boolean;
+  // Its group's reading view switch, which a row's card shows on its foot
+  // while the toolbar the card covers shows it.
+  offersReadingToggle: () => boolean;
+  toggleReadingView: () => void;
   // Called after every render, so the group re-places its title bar.
   onRendered: () => void;
   // Where a pane-scoped prompt is anchored, so a folder can be dragged in
@@ -251,6 +255,8 @@ export function classPane({ menus, tabs, ...deps }: ClassPaneWiring): EditorPane
         files: classLinkFiles,
         createFromTemplate: postCreateFromTemplate,
         isReadingView: () => group.isReadingView(),
+        offersReadingToggle: () => group.offersReadingToggle(),
+        toggleReadingView: () => group.toggleReadingView(),
         onRendered: () => group.rendered(),
         dialogHost: group.element,
         reportReadout: (text) => group.reportReadout(text),
@@ -349,6 +355,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       return row ? buildCell(field, row, { multiline, locked: designing }) : document.createElement("span");
     },
     title: (index) => displayed[index]?.title ?? "",
+    readingView: () => (deps.offersReadingToggle() ? deps.isReadingView() : undefined),
+    toggleReadingView: deps.toggleReadingView,
     source: () => open?.file.name || basenameOf(open?.file.path ?? "").replace(/\.class\.html$/, ""),
     pathOf: (index) => displayed[index]?.path,
     openBeside: deps.openBeside,

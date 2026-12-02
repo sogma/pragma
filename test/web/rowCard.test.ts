@@ -61,6 +61,8 @@ function card(overrides: Partial<RowCardDeps> = {}, tiles?: CardTile[]) {
       return control;
     }),
     title: (index: number) => rows[index]?.shot ?? "",
+    readingView: (): boolean | undefined => false,
+    toggleReadingView: vi.fn(),
     source: () => "Scene 12",
     arrangeable: () => arrangeable,
     arrange: vi.fn((next: CardTile[]) => {
@@ -265,6 +267,33 @@ describe("createRowCard", () => {
     menu.isOpen.mockReturnValue(true);
     more.click();
     expect(menu.close).toHaveBeenCalled();
+  });
+
+  it("switches reading view from beside its ⋮, as the toolbar it covers does", () => {
+    const { deps, rowCard } = card();
+    rowCard.open(0);
+    const bar = [...(document.querySelector(".row-card-facts")?.children ?? [])];
+    expect(bar.map((each) => [...each.classList].at(-1))).toEqual([
+      "row-card-facts-text",
+      "row-card-reading",
+      "row-card-more",
+    ]);
+    const toggle = bar[1] as HTMLButtonElement;
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to reading view");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    toggle.click();
+    expect(deps.toggleReadingView).toHaveBeenCalledOnce();
+  });
+
+  it("shows the switch pressed in reading view, and none where the toolbar shows none", () => {
+    card({ readingView: () => true }).rowCard.open(0);
+    const toggle = document.querySelector(".row-card-reading");
+    expect(toggle?.getAttribute("aria-label")).toBe("Switch to editing");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+    document.body.replaceChildren();
+    card({ readingView: () => undefined }).rowCard.open(0);
+    expect(document.querySelector(".row-card-reading")).toBeNull();
+    expect(document.querySelector(".row-card-more")).not.toBeNull();
   });
 
   it("offers on its ⋮ what the pane gives for the row shown now, after the card's own items", () => {

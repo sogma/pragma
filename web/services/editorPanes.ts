@@ -159,6 +159,11 @@ export interface PaneGroup {
   // Switches the group to editing. A read-only tab, which reading view never
   // lets go of, stays as it is.
   leaveReadingView(): void;
+  // The toolbar's reading view switch, for a surface of the pane's that
+  // covers the toolbar: whether the toolbar shows it for the tab, and a
+  // press of it, which leaves Design mode as well.
+  offersReadingToggle(): boolean;
+  toggleReadingView(): void;
   // The group's Source mode: text shown as written, its format's formatting
   // off. A mode of the group's, held across the files it shows.
   isSourceMode(): boolean;

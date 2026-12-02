@@ -142,6 +142,21 @@
   cursor: default;
 }
 
+/* The switch between reading view and editing (lib/readingToggle.ts). Its
+   icon names where a click goes, not the mode you are in: a book while
+   editing, a pencil in reading view. Where it sits sets the highlight that
+   marks reading view. */
+.reading-toggle-icon {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-book-open) center / contain no-repeat;
+}
+
+.reading-toggle[aria-pressed="true"] > .reading-toggle-icon {
+  mask-image: var(--icon-pencil);
+}
+
 /* A labelled button with no box until pointed at: a Class's Filter, the
    chat's model and mode chips, the canvas's zoom, Settings' Back. Under the
    pointer or with its menu open it fills as an icon button does. A surface

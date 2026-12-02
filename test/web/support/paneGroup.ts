@@ -8,6 +8,8 @@ export function fakePaneGroup(overrides: Partial<PaneGroup> = {}): PaneGroup {
     element: document.createElement("div"),
     isReadingView: () => false,
     leaveReadingView: vi.fn(),
+    offersReadingToggle: () => true,
+    toggleReadingView: vi.fn(),
     isSourceMode: () => false,
     rendered: vi.fn(),
     setFlowRuns: vi.fn(),

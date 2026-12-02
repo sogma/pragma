@@ -12,6 +12,7 @@ import { type RowMenu, startLabelRename } from "./lib/dataGrid.ts";
 import { fieldTypeIcon } from "./lib/fieldTypeIcon.ts";
 import { type MoreOptionsButton, moreOptionsButton } from "./lib/moreOptionsButton.ts";
 import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
+import { createReadingToggle } from "./lib/readingToggle.ts";
 import { createTileGrid, FULL_ROW, type TileGrid, type TileSize } from "./lib/tileGrid.ts";
 import type { ContextMenuService } from "./services/menus.ts";
 
@@ -33,6 +34,11 @@ export interface RowCardDeps {
   cell(field: TableColumn, index: number, options: { multiline: boolean }): HTMLElement;
   /** The row's name, heading its card. */
   title(index: number): string;
+  /** The tab's reading view, which a switch along the card's foot turns
+   * on and off as the toolbar the card covers does: undefined while the
+   * toolbar shows no switch. */
+  readingView(): boolean | undefined;
+  toggleReadingView(): void;
   /** What the rows belong to, for the facts along the card's foot. */
   source(): string;
   /** A row that is a file: its path, which the card opens in a new tab. */
@@ -329,7 +335,15 @@ export function createRowCard(deps: RowCardDeps): RowCard {
         ariaLabel: "More options",
       });
     });
-    facts.append(place, more.element);
+    facts.append(place);
+    const reading = deps.readingView();
+    if (reading !== undefined) {
+      const toggle = createReadingToggle("row-card-reading");
+      toggle.draw(reading);
+      toggle.element.addEventListener("click", () => deps.toggleReadingView());
+      facts.append(toggle.element);
+    }
+    facts.append(more.element);
 
     if (arrangeable) page.append(head, designStrip(), grid.el, facts);
     else page.append(head, grid.el, facts);

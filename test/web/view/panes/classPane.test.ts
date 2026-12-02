@@ -125,6 +125,8 @@ async function setup(
     noteRevision: vi.fn(),
     scheduleSave: vi.fn<(path: string, content: string, onWritten?: () => void) => void>(),
     isReadingView: () => reading,
+    offersReadingToggle: () => true,
+    toggleReadingView: vi.fn(),
     onRendered: vi.fn(),
     dialogHost: document.body,
     editProperties: vi.fn(async (_path: string, edit: (properties: Record<string, unknown>) => void) => {

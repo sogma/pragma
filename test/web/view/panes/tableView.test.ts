@@ -56,6 +56,8 @@ function setup(readingView = false, designing = true) {
     dialog: createDialogService(),
     contextMenu: testContextMenu(),
     isReadingView: () => readingView,
+    offersReadingToggle: () => true,
+    toggleReadingView: vi.fn(),
     scheduleSave,
     onRendered,
     openPath: vi.fn(),

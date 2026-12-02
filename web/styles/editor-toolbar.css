@@ -77,10 +77,9 @@
   display: contents;
 }
 
-/* The icon names where a click goes, not the mode you are in: a book while
-   editing, a pencil in reading view; on a Flow, the tiles on the graph and
-   the graph's glyph in App mode. aria-pressed adds only the highlight that
-   marks reading view or App mode. */
+/* As the reading view switch (controls.css), a Flow's icon names where a
+   click goes: the tiles on the graph, the graph's glyph in App mode.
+   aria-pressed adds only the highlight that marks reading view or App mode. */
 .editor-toolbar-reading-toggle[aria-pressed="true"],
 .editor-toolbar-app-toggle[aria-pressed="true"] {
   background: var(--bg-hover);
@@ -91,15 +90,7 @@
   width: 16px;
   height: 16px;
   background-color: currentColor;
-  mask: var(--icon-book-open) center / contain no-repeat;
-}
-
-.editor-toolbar-reading-toggle[aria-pressed="true"] .editor-toolbar-toggle-icon {
-  mask-image: var(--icon-pencil);
-}
-
-.editor-toolbar-app-icon {
-  mask-image: var(--icon-tiles);
+  mask: var(--icon-tiles) center / contain no-repeat;
 }
 
 .editor-toolbar-app-toggle[aria-pressed="true"] .editor-toolbar-app-icon {
