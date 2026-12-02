@@ -78,14 +78,8 @@
 }
 
 /* As the reading view switch (controls.css), a Flow's icon names where a
-   click goes: the tiles on the graph, the graph's glyph in App mode.
-   aria-pressed adds only the highlight that marks reading view or App mode. */
-.editor-toolbar-reading-toggle[aria-pressed="true"],
-.editor-toolbar-app-toggle[aria-pressed="true"] {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
+   click goes, the tiles on the graph and the graph's glyph in App mode, and
+   no fill marks App mode. */
 .editor-toolbar-toggle-icon {
   width: 16px;
   height: 16px;

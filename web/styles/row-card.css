@@ -200,8 +200,7 @@
 }
 
 .row-card-facts > .icon-button:hover,
-.row-card-more[aria-expanded="true"],
-.row-card-reading[aria-pressed="true"] {
+.row-card-more[aria-expanded="true"] {
   background: color-mix(in srgb, var(--media-hud-fg) 16%, transparent);
   color: var(--media-hud-fg);
 }

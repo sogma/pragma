@@ -144,8 +144,8 @@
 
 /* The switch between reading view and editing (lib/readingToggle.ts). Its
    icon names where a click goes, not the mode you are in: a book while
-   editing, a pencil in reading view. Where it sits sets the highlight that
-   marks reading view. */
+   editing, a pencil in reading view. No fill marks reading view: beside an
+   icon naming the other mode, it reads as a hover that never cleared. */
 .reading-toggle-icon {
   width: 16px;
   height: 16px;
