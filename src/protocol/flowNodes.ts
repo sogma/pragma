@@ -1327,7 +1327,7 @@ const getField: FlowNodeTypeDefinition = {
   label: "Get Field",
   description: "An object's top-level fields, as text.",
   category: "Data",
-  keywords: ["key", "column", "property", "value", "extract", "pick", "row", "record", "fields"],
+  keywords: ["key", "column", "property", "value", "extract", "pick", "row", "record", "fields", "object"],
   version: "1.0",
   inputs: [objectPort("object", "A record, such as Load Row's row or Load Note's properties.")],
   outputs: getFieldPorts(),
