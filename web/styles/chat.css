@@ -92,7 +92,7 @@
    a shade off the card's in the dark theme. */
 .chat-message.card {
   --code-chip-bg: var(--bg-primary);
-  background: var(--bg-card-hover);
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 
 .chat-message.assistant :last-child {
