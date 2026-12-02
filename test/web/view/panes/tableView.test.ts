@@ -833,6 +833,26 @@ describe("design mode", () => {
 // Two layouts over one set of rows. A card is composed by convention, from
 // the grid's own controls, so nothing here tests a second widget — only
 // that the right cells land in the right places and blanks behave.
+describe("row height", () => {
+  const grid = (editorTable: HTMLElement) => editorTable.querySelector("table.data-table") as HTMLTableElement;
+
+  it("cuts each row to one line unless the file names more, and saves the file's own", () => {
+    const { tableView, editorTable, scheduleSave } = setup(false, false);
+    tableView.render(sampleFile());
+    expect(grid(editorTable).classList.contains("is-cut")).toBe(true);
+    expect(grid(editorTable).style.getPropertyValue("--row-lines")).toBe("1");
+
+    tableView.render(sampleFile({ path: "three.table.html", rowHeight: "3" }));
+    expect(grid(editorTable).style.getPropertyValue("--row-lines")).toBe("3");
+    (editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
+    const [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
+    expect(content).toContain('<table data-role="data" data-row-height="3">');
+
+    tableView.render(sampleFile({ path: "all.table.html", rowHeight: "all" }));
+    expect(grid(editorTable).classList.contains("is-cut")).toBe(false);
+  });
+});
+
 describe("layouts", () => {
   const mediaFile = () =>
     sampleFile({

@@ -2,7 +2,14 @@
 // that draws rows the same way. A pane keeps its rows and saves them; these
 // only build the controls and hand each edit back.
 import type { DocumentLock } from "../../src/protocol/api.ts";
-import type { FieldValueType, SmallCardTile, TableColumn, TableLayout, TableRow } from "../../src/protocol/types.ts";
+import {
+  type FieldValueType,
+  rowLines,
+  type SmallCardTile,
+  type TableColumn,
+  type TableLayout,
+  type TableRow,
+} from "../../src/protocol/types.ts";
 import { currentPlatform } from "../services/keybindings.ts";
 import type { MenuItem } from "../services/menus.ts";
 import { buildLockNotice, el, iconButton, PRESS_TRAVEL_PX } from "./dom.ts";
@@ -489,6 +496,8 @@ export interface TableFormSpec {
   columns: readonly TableColumn[];
   rows: TableRow[];
   layout: TableLayout;
+  /** The file's `data-row-height`, how many lines a list row shows. */
+  rowHeight?: string;
   /** The cards view's card, as the file arranges it; absent composes it. */
   smallCard?: readonly SmallCardTile[];
   /** Why the file is shown read-only, said above its rows. */
@@ -587,5 +596,10 @@ function tableGrid(spec: TableFormSpec): HTMLElement {
   if (selection) columns.push(rowSelectColumn(selection));
   const grid = createGridTable(columns, selection && ((element, row) => selection.bind(element, row)));
   grid.setRows(spec.rows);
+  const lines = rowLines(spec.rowHeight);
+  if (lines !== "all") {
+    grid.table.classList.add("is-cut");
+    grid.table.style.setProperty("--row-lines", String(lines));
+  }
   return grid.table;
 }

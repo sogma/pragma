@@ -501,6 +501,8 @@ A timestamp is an ISO 8601 date and time with `Z` or a UTC offset. Seconds are o
 
 `data-layout="cards"` on `<table data-role="data">` makes the default view one card per row. Absent means a grid. The layout a host is showing is host state and is never written back; the attribute supplies the default.
 
+`data-row-height` on `<table data-role="data">` is how many lines of each value a row of the grid shows: a whole number from 1, or `all`, in any case. Absent, or a value a host can't read, shows one, and a longer value is cut with an ellipsis. It is the Table's own, never host state, and a writer keeps it as found.
+
 A card takes its picture from the first `media` column, its title from the first column other than the picture, and its badge from the first `select` column other than the title. Every other column is a line. No additional layout attributes are required.
 
 #### Table row cards

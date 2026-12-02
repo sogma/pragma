@@ -743,6 +743,8 @@ export interface TableFileResponse {
   // The layout picked for it on this install, which it opens in over
   // `layout`; absent where none was.
   localLayout?: TableLayout;
+  // `data-row-height` as written; absent shows one line.
+  rowHeight?: string;
   // The Flows the Table links, as written, and those that resolve, in their
   // order, as its toolkits (docs/protocol.md, Toolkit resolution). Absent
   // reads as none.

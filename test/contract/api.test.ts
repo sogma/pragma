@@ -2566,15 +2566,16 @@ describe("API contract — libraries", () => {
     }
   });
 
-  it("reports a Table's own layout", async () => {
+  it("reports a Table's own layout and row height", async () => {
     await writeFile(
       path.join(testServer.spaceRoot, "cards.table.html"),
-      `<!DOCTYPE html>\n<html data-format="table" data-format-version="1.0" data-id="tbl_cards001"><head><meta charset="utf-8"><title>Cards</title></head><body><dl data-role="metadata"></dl><table data-role="data" data-layout="cards"><thead><tr><th data-field="take" data-type="text">Take</th></tr></thead><tbody><tr><td>one</td></tr></tbody></table></body></html>\n`,
+      `<!DOCTYPE html>\n<html data-format="table" data-format-version="1.0" data-id="tbl_cards001"><head><meta charset="utf-8"><title>Cards</title></head><body><dl data-role="metadata"></dl><table data-role="data" data-layout="cards" data-row-height="4"><thead><tr><th data-field="take" data-type="text">Take</th></tr></thead><tbody><tr><td>one</td></tr></tbody></table></body></html>\n`,
       "utf8",
     );
     const res = await fetch(`${testServer.baseUrl}/api/file?path=cards.table.html`);
     expect(res.status).toBe(200);
-    expect((await res.json()).layout).toBe("cards");
+    const body = await res.json();
+    expect([body.layout, body.rowHeight]).toEqual(["cards", "4"]);
   });
 
   it("an unknown library id is a 404", async () => {

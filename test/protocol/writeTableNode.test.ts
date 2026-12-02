@@ -18,6 +18,12 @@ describe("the shape a Write Table records", () => {
     });
   });
 
+  it("carries the Table's row height as written, and only text", () => {
+    expect(tableShapeOf({ columns, rowHeight: "all" })).toEqual({ columns, rowHeight: "all" });
+    expect(recordedShape({ columns, rowHeight: "4" })).toEqual({ columns, rowHeight: "4" });
+    expect(readTableShape({ columns, rowHeight: 4 })).toEqual({ columns });
+  });
+
   it("reads back what it recorded, from the node's config", () => {
     const config = {
       folderPath: "shots/",

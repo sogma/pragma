@@ -98,6 +98,7 @@ export function serializeTableFile(file: TableFile): string {
   // Only ever written for a layout other than the list, so a file that never
   // named one stays byte-identical.
   const layout = file.layout && file.layout !== "list" ? ` data-layout="${escapeHtml(file.layout)}"` : "";
+  const rowHeight = file.rowHeight === undefined ? "" : ` data-row-height="${escapeHtml(file.rowHeight)}"`;
   const bodyRows = file.rows
     .map((row) => {
       const cells = file.columns.map((column) => `<td>${escapeHtml(row.values[column.id] ?? "")}</td>`).join("");
@@ -116,7 +117,7 @@ export function serializeTableFile(file: TableFile): string {
 
 ${metadata}
 
-  <table data-role="data"${layout}>
+  <table data-role="data"${layout}${rowHeight}>
     <thead>
       <tr>
 ${headerCells}      </tr>

@@ -1,0 +1,31 @@
+/* A Table row shows its values' first lines (docs/protocol.md, Table
+   views), a longer value cut with an ellipsis. The clip runs at the
+   padding's edge, so the padding's foot is a transparent border instead:
+   padding there would show the top of the next line under the cut.
+
+   An open value shows every line, and so does the row holding find's
+   current match, which the cut would otherwise hide. */
+.data-table.is-cut > tbody > tr:not(:has([data-find-current])) .data-table-value:not(.is-editing) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--row-lines);
+  overflow: hidden;
+  padding-bottom: 0;
+  border-bottom: 5px solid transparent;
+}
+
+/* Edit's ring, an inset shadow elsewhere, stops at the padding: in a cut
+   row it is an outline, which runs past the border to the box's edge. */
+.data-table.is-cut
+  .form-input-row:hover
+  .data-table-value.is-settable:not(.is-editing, :focus-visible, [data-type="score"]) {
+  outline: 1px solid var(--border-input);
+  outline-offset: -1px;
+  box-shadow: var(--shadow-input);
+}
+
+.data-table.is-cut .data-table-value.is-settable:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+  box-shadow: var(--shadow-input);
+}

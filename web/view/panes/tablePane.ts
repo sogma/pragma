@@ -336,6 +336,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       columns,
       rows,
       layout: file.layout,
+      rowHeight: file.rowHeight,
       card,
       smallCard,
       links,
@@ -831,6 +832,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       // shows on the cards behind it. The column tools live in the list's
       // header, which cards have none of, so they show on List alone.
       layout,
+      rowHeight: file.rowHeight,
       smallCard: activeTable.smallCard,
       locked: file.locked,
       version: file.version,

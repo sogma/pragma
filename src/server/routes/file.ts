@@ -491,6 +491,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
           rows: table.rows,
           layout: table.layout,
           ...(localLayout ? { localLayout } : {}),
+          ...(table.rowHeight === undefined ? {} : { rowHeight: table.rowHeight }),
           ...(table.card ? { card: table.card } : {}),
           ...(table.smallCard ? { smallCard: table.smallCard } : {}),
           ...(links.length > 0 ? { links } : {}),

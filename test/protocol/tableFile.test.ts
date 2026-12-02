@@ -8,7 +8,7 @@ import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
 import { parseTableFile, readMetadataBlock, readTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
-import { newTableRow, rowWithId, type TableFile } from "../../src/protocol/types.ts";
+import { newTableRow, rowLines, rowWithId, type TableFile } from "../../src/protocol/types.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -85,6 +85,28 @@ describe(".table.html round-tripping", () => {
     expect(await readFile(list, "utf8")).toContain('<table data-role="data">');
     expect((await readTableFile(list)).layout).toBeUndefined();
     expect(serializeTableFile(await readTableFile(list))).toBe(serializeTableFile(base));
+  });
+
+  it("keeps data-row-height as written, and writes none where the file named none", () => {
+    const base: TableFile = {
+      version: "1.0",
+      columns: [{ id: "take", type: "text", label: "Take" }],
+      rows: [{ values: { take: "one" } }],
+    };
+    const cut = serializeTableFile({ ...base, layout: "cards", rowHeight: "4" });
+    expect(cut).toContain('<table data-role="data" data-layout="cards" data-row-height="4">');
+    expect(parseTableFile(cut)?.rowHeight).toBe("4");
+    const unread = serializeTableFile({ ...base, rowHeight: "tall" });
+    expect(serializeTableFile(parseTableFile(unread) as TableFile)).toBe(unread);
+    expect(serializeTableFile(base)).toContain('<table data-role="data">');
+    expect(parseTableFile(serializeTableFile(base))?.rowHeight).toBeUndefined();
+  });
+
+  it("reads a row height as a whole number of lines or all of them, and anything else as one", () => {
+    expect(rowLines(undefined)).toBe(1);
+    expect(rowLines("4")).toBe(4);
+    expect(rowLines(" ALL ")).toBe("all");
+    for (const unread of ["", "0", "-2", "2.5", "tall"]) expect(rowLines(unread)).toBe(1);
   });
 
   // A drop folder is written only when set, so a media column that never

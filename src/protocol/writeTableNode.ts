@@ -16,14 +16,17 @@ import {
 export const WRITE_TABLE_NODE_TYPE = "writeTable";
 
 /** The config keys the recorded shape is kept under, beside `tablePath`. */
-export const TABLE_SHAPE_KEYS = ["columns", "layout", "card", "smallCard"] as const;
+export const TABLE_SHAPE_KEYS = ["columns", "layout", "rowHeight", "card", "smallCard"] as const;
 
 /** What the node records of the Table dragged onto it: everything a column
  * says, and how the Table is laid out. */
-export function tableShapeOf(file: Pick<TableFile, "columns" | "layout" | "card" | "smallCard">): TableShape {
+export function tableShapeOf(
+  file: Pick<TableFile, "columns" | "layout" | "rowHeight" | "card" | "smallCard">,
+): TableShape {
   return {
     columns: file.columns,
     ...(file.layout === "cards" ? { layout: file.layout } : {}),
+    ...(file.rowHeight === undefined ? {} : { rowHeight: file.rowHeight }),
     ...(file.card ? { card: file.card } : {}),
     ...(file.smallCard ? { smallCard: file.smallCard } : {}),
   };
@@ -99,11 +102,13 @@ export function readTableShape(raw: unknown): TableShape {
     return value.map((tile) => readTile(tile, small));
   };
   const layout = typeof raw.layout === "string" ? parseTableLayout(raw.layout) : undefined;
+  const rowHeight = typeof raw.rowHeight === "string" ? raw.rowHeight : undefined;
   const card = tiles(raw.card, false) as CardTile[] | undefined;
   const smallCard = tiles(raw.smallCard, true);
   return {
     columns,
     ...(layout ? { layout } : {}),
+    ...(rowHeight === undefined ? {} : { rowHeight }),
     ...(card ? { card } : {}),
     ...(smallCard ? { smallCard } : {}),
   };

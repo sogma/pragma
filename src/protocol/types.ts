@@ -371,6 +371,18 @@ export function isTableLayout(value: unknown): value is TableLayout {
   return TABLE_LAYOUTS.some((layout) => layout.id === value);
 }
 
+/** How many lines of each value a row of a Table's list shows: a whole
+ * number, or every line. */
+export type RowLines = number | "all";
+
+/** Reads `data-row-height` (docs/protocol.md, Table views). Absent, or a
+ * value this build can't read, shows one line. */
+export function rowLines(raw: string | undefined): RowLines {
+  const value = raw?.trim().toLowerCase();
+  if (value === "all") return "all";
+  return value && /^[1-9]\d*$/.test(value) ? Number(value) : 1;
+}
+
 /** Whether a field's value is a path the document holds: a `media` file to
  * show, or a `path` file or folder to name. Either is read from the
  * document's folder and rewritten by a move. */
@@ -399,6 +411,9 @@ export interface TableFile {
   /** Absent means the list, and is what every file written before the
    * attribute existed says. */
   layout?: TableLayout;
+  /** `data-row-height` as written, so a value this build can't read is
+   * saved as found; `rowLines` reads it. */
+  rowHeight?: string;
   /** The tiles of a row's card. Absent shows every column, in order. */
   card?: CardTile[];
   /** The tiles of the card a cards view draws. Absent composes it from the
@@ -420,6 +435,7 @@ export function emptyTable(): TableFile {
 export interface TableShape {
   columns: TableColumn[];
   layout?: TableLayout;
+  rowHeight?: string;
   card?: CardTile[];
   smallCard?: SmallCardTile[];
 }

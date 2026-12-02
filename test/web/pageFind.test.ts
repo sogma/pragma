@@ -89,6 +89,22 @@ describe("createPageFinder", () => {
     expect(marked("find-current")).toEqual([]);
   });
 
+  it("marks the value holding the current match, and only while it is current", () => {
+    const root = page("<table><tbody><tr><td>one fish</td><td>two fish</td></tr></tbody></table>");
+    const cells = [...root.querySelectorAll("td")];
+    const finder = createPageFinder({ root, values: () => cells, card: () => undefined, changed: vi.fn() });
+    finders.push(finder);
+    const holding = () => cells.map((cell) => cell.hasAttribute("data-find-current"));
+    finder.search(query("fish"));
+    expect(holding()).toEqual([false, false]);
+    finder.fromView();
+    expect(holding()).toEqual([true, false]);
+    finder.step(false);
+    expect(holding()).toEqual([false, true]);
+    finder.dispose();
+    expect(holding()).toEqual([false, false]);
+  });
+
   it("fills a field holding a match whole, the current one apart, and reads a select by its option", () => {
     const root = page(
       '<input value="red apple"><select><option>green</option><option selected>red</option></select><input type="checkbox">',

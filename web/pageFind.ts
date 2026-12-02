@@ -278,6 +278,9 @@ export function createPageFinder(options: PageFinderOptions): Finder {
   let current = -1;
   const painted: Range[] = [];
   const marked = new Set<Field>();
+  // The value holding the current match, marked so a view that cuts its
+  // values to their first lines can show that one whole.
+  let holding: HTMLElement | undefined;
 
   function paint(): void {
     const shared = sharedMarks();
@@ -296,6 +299,9 @@ export function createPageFinder(options: PageFinderOptions): Finder {
       field.dataset.find = mark;
       marked.add(field);
     }
+    const node = matches[current]?.range?.startContainer;
+    holding = node ? options.values().find((value) => value.contains(node)) : undefined;
+    if (holding) holding.dataset.findCurrent = "";
   }
 
   function unpaint(): void {
@@ -307,6 +313,8 @@ export function createPageFinder(options: PageFinderOptions): Finder {
     painted.length = 0;
     for (const field of marked) delete field.dataset.find;
     marked.clear();
+    if (holding) delete holding.dataset.findCurrent;
+    holding = undefined;
   }
 
   // The match that starts at `pos` or after it, wrapping past the end.

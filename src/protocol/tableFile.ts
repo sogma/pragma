@@ -40,6 +40,7 @@ export function parseTableFile(raw: string): TableFile | undefined {
     const data = root.querySelector("table[data-role=data]");
     const columns = readFieldColumns(data?.querySelector("thead") ?? null);
     const layout = parseTableLayout(data?.getAttribute("data-layout"));
+    const rowHeight = data?.getAttribute("data-row-height");
     const card = readCardBlock(root.querySelector("body > ol[data-role=card]"));
     const smallCard = readSmallCardBlock(root.querySelector("body > ol[data-role=small-card]"));
     const links = root
@@ -54,6 +55,7 @@ export function parseTableFile(raw: string): TableFile | undefined {
       columns,
       rows: readRows(data?.querySelector("tbody") ?? null, columns),
       ...(layout ? { layout } : {}),
+      ...(typeof rowHeight === "string" ? { rowHeight } : {}),
       ...(card ? { card } : {}),
       ...(smallCard ? { smallCard } : {}),
       ...(links.length > 0 ? { links } : {}),
