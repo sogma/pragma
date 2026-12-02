@@ -96,6 +96,8 @@ export interface PickerChoice {
   label: string;
   // A muted hint after the label in the menu: why a choice won't do now.
   detail?: string;
+  // Shown but not pickable while this holds, asked each time the menu opens.
+  disabled?(): boolean;
 }
 
 export interface ChoicePicker {
@@ -149,6 +151,7 @@ export function wireChoicePicker(
       (choice): MenuItem => ({
         label: choice.label,
         ...(choice.detail ? { detail: choice.detail } : {}),
+        ...(choice.disabled ? { disabled: () => choice.disabled?.() === true } : {}),
         checked: () => choice.value === value,
         run: () => {
           show(choice.value);

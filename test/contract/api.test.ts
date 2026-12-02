@@ -11,7 +11,6 @@ import type {
   ClipFactsResponse,
   FlowFileResponse,
   FolderListingResponse,
-  LibraryEntry,
   SpaceInfoResponse,
   SpaceLibrariesResponse,
   SpaceRef,
@@ -28,7 +27,7 @@ import { localDayAfter } from "../../src/protocol/localDay.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../../src/server/launchTokenAuth.ts";
 import { tempDir } from "../support/isolation.ts";
-import { giveSpaceLibraries } from "../support/libraries.ts";
+import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 import { isoVideo, visualEntry } from "../support/videoFixtures.ts";
 
@@ -1572,7 +1571,7 @@ describe("API contract — libraries", () => {
   // Declared in the space, each folder on the space's entry in the test
   // server's throwaway config: merged, not replaced, since startTestServer
   // registered the space there and grants key off the id it minted.
-  async function registerLibraries(libraries: LibraryEntry[]): Promise<void> {
+  async function registerLibraries(libraries: GivenLibrary[]): Promise<void> {
     giveSpaceLibraries(testServer.configDir, testServer.spaceRoot, libraries);
   }
 
@@ -1584,7 +1583,7 @@ describe("API contract — libraries", () => {
   it("lists registered libraries and walks one rooted at its own path", async () => {
     const list = await (await fetch(`${testServer.baseUrl}/api/space/libraries`)).json();
     expect(list).toEqual({
-      libraries: [{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only", missing: false }],
+      libraries: [{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only", copilot: "none", missing: false }],
     });
 
     // Paths come back relative to the library's own root, not the space's.
@@ -2620,6 +2619,43 @@ describe("API contract — libraries", () => {
     expect(await readFile(libraryPath, "utf8")).toBe("original\n");
   });
 
+  // The copilot's level is a value from a closed set too, never above the
+  // library's own access, which lowering takes it down with.
+  it("changes what the copilot may do in a library, within the library's access", async () => {
+    const post = (route: string, body: object) =>
+      fetch(`${testServer.baseUrl}/api/space/libraries/${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const levels = async () =>
+      (
+        (await (await fetch(`${testServer.baseUrl}/api/space/libraries`)).json()) as SpaceLibrariesResponse
+      ).libraries.map((entry) => [entry.access, entry.copilot]);
+    try {
+      expect(await levels()).toEqual([["read-only", "none"]]);
+      expect((await post("lib/copilot", { copilot: "read-only" })).status).toBe(204);
+      expect(await levels()).toEqual([["read-only", "read-only"]]);
+      const above = await post("lib/copilot", { copilot: "read-write" });
+      expect(above.status).toBe(409);
+      expect(await above.text()).toBe("Set the library's access to Read & write first");
+
+      expect((await post("lib/access", { access: "read-write" })).status).toBe(204);
+      expect((await post("lib/copilot", { copilot: "read-write" })).status).toBe(204);
+      expect(await levels()).toEqual([["read-write", "read-write"]]);
+      expect((await post("lib/access", { access: "read-only" })).status).toBe(204);
+      expect(await levels()).toEqual([["read-only", "read-only"]]);
+
+      expect((await post("lib/copilot", { copilot: "all" })).status).toBe(400);
+      expect((await post("lib/copilot", {})).status).toBe(400);
+      expect((await post("nope/copilot", { copilot: "none" })).status).toBe(404);
+      const get = await fetch(`${testServer.baseUrl}/api/space/libraries/lib/copilot`);
+      expect(get.status).toBe(405);
+    } finally {
+      await registerLibraries([{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only" }]);
+    }
+  });
+
   // The third path-free write: an id and a string. Only the name changes,
   // and a blank one goes back to the folder's own.
   it("renames a library, and a blank name restores the folder's", async () => {
@@ -2675,7 +2711,7 @@ describe("API contract — libraries", () => {
   // unplugged drive) makes that the normal case, not an edge one. The row
   // still lists, carrying the flag the panel degrades on.
   it("reports a library whose root is gone rather than dropping or failing it", async () => {
-    const registered: LibraryEntry[] = [
+    const registered: GivenLibrary[] = [
       { id: "lib", label: "Lib", path: libraryRoot, access: "read-only" },
       {
         id: "gone",
@@ -2715,7 +2751,13 @@ describe("API contract — libraries", () => {
       const { libraries } = (await (
         await fetch(`${testServer.baseUrl}/api/space/libraries`)
       ).json()) as SpaceLibrariesResponse;
-      expect(libraries.at(-1)).toEqual({ id: "elsewhere", label: "Elsewhere", access: "read-only", missing: true });
+      expect(libraries.at(-1)).toEqual({
+        id: "elsewhere",
+        label: "Elsewhere",
+        access: "read-only",
+        copilot: "none",
+        missing: true,
+      });
       expect((await fetch(`${testServer.baseUrl}/api/space/libraries/elsewhere/tree`)).status).toBe(404);
       expect((await fetch(`${testServer.baseUrl}/api/file?path=lib:elsewhere/note.md`)).status).toBe(404);
       const widen = await fetch(`${testServer.baseUrl}/api/space/libraries/elsewhere/access`, {

@@ -9,7 +9,9 @@ import type {
   ChatMode,
   ChatResponse,
   ChatUnanswered,
+  CopilotAccess,
   EffortLevel,
+  LibraryRow,
   SelectedRange,
 } from "../protocol/api.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
@@ -21,13 +23,15 @@ import {
   type ProviderLanguageModel,
   resolveModel,
 } from "../protocol/modelProvider.ts";
-import { isLibraryPath, parseRootedPath } from "../protocol/rootedPath.ts";
+import { formatRootedPath, isLibraryPath, isLibraryRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import type { ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import {
   type FlowEdgeInstance,
   type FlowGraph,
   imageMediaTypeForPath,
+  isAppletFile,
+  isFlowFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
   videoMediaTypeForPath,
@@ -35,6 +39,7 @@ import {
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import { checkProposal } from "./checkProposal.ts";
 import type { ContextSourceRegistry } from "./copilotContext.ts";
+import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
 import { resolveRootedPath } from "./rootedFiles.ts";
@@ -42,6 +47,7 @@ import {
   findNearestReadme,
   readRasterImage,
   readRevision,
+  readRootedFile,
   readSpaceFile,
   readSpaceRulesFile,
   resolveWithinSpace,
@@ -118,8 +124,7 @@ function howToSee(image: ImageView): string {
   if (!rasterImageMediaTypeForPath(image.filePath)) return "It's a vector image: read_space_file reads its source.";
   return (
     "You know its name and folder, not what it depicts: call look_at_image only when the answer " +
-    "depends on what it depicts, and then without asking first." +
-    (isLibraryPath(image.path) ? " It's in a library, which your other tools can't reach." : "")
+    "depends on what it depicts, and then without asking first."
   );
 }
 
@@ -163,17 +168,57 @@ export type SelectedFile = { filePath: string; path: string; previewing: boolean
 /** What the editor's center pane is showing, down to no file at all. The
  * copilot's context and tools key off this rather than a bare file path, so
  * a stale `filePath` can't make `edit_current_document` overwrite an open
- * image's bytes with text, or rewrite a file under the pane that renders it. */
+ * image's bytes with text, or rewrite a file under the pane that renders it.
+ *
+ * `path` is the address a library's file is named by, which a view of one
+ * must carry; a file in the space is named from where it sits. */
 export type EditorContext =
-  | { view: "document"; filePath: string; selection?: SelectedRange }
-  | { view: "folder"; dirPath: string }
+  | { view: "document"; filePath: string; path?: string; selection?: SelectedRange }
+  | { view: "folder"; dirPath: string; path?: string }
   | ImageView
-  | { view: "video"; filePath: string }
-  | { view: "pdf"; filePath: string }
-  | { view: "applet"; filePath: string }
-  | { view: "flow"; filePath: string; node?: string }
-  | { view: "table"; filePath: string }
+  | { view: "video"; filePath: string; path?: string }
+  | { view: "pdf"; filePath: string; path?: string }
+  | { view: "applet"; filePath: string; path?: string }
+  | { view: "flow"; filePath: string; path?: string; node?: string }
+  | { view: "table"; filePath: string; path?: string }
   | { view: "none" };
+
+// The address a view names its file by: a library's as the route gave it, a
+// space file's from where it sits.
+function addressOf(spaceRoot: string, view: Exclude<EditorContext, { view: "none" }>): string {
+  if (view.path !== undefined) return view.path;
+  const target = view.view === "folder" ? view.dirPath : view.filePath;
+  return path.relative(spaceRoot, target).split(path.sep).join("/");
+}
+
+// A file's text for the model, by its address, through the doorway of the
+// root it sits in.
+function readAddressed(spaceRoot: string, address: string): Promise<string> {
+  return isLibraryPath(address) ? readRootedFile(spaceRoot, address) : readSpaceFile(spaceRoot, address);
+}
+
+/** What the copilot may do with an entry, by its address: whatever the mode
+ * allows in the space, and in a library what that library allows here. A
+ * library this computer hasn't located, or whose folder is gone, gives
+ * none. */
+function copilotAccessOf(rows: readonly LibraryRow[], address: string): CopilotAccess | "space" {
+  const row = libraryRowOf(rows, address);
+  if (row === null) return "space";
+  return row === undefined || row.missing ? "none" : row.copilot;
+}
+
+// The library an address names: null for one in the space, or one that
+// doesn't parse, which the space's own checks answer; undefined for a
+// library the space doesn't declare.
+function libraryRowOf(rows: readonly LibraryRow[], address: string): LibraryRow | null | undefined {
+  let root: ReturnType<typeof parseRootedPath>["root"];
+  try {
+    ({ root } = parseRootedPath(address.trim()));
+  } catch {
+    return null;
+  }
+  return isLibraryRoot(root) ? rows.find((library) => library.id === root.library) : null;
+}
 
 // A Flow or Table pane holds its file in memory and writes the whole
 // of it back on its next save, so a rewrite accepted from chat while one is
@@ -231,7 +276,7 @@ async function describeSelection(
 ): Promise<string | undefined> {
   let selected: { text: string; lines: string[] } | undefined;
   try {
-    selected = sliceRange(await readSpaceFile(spaceRoot, relativePath), range);
+    selected = sliceRange(await readAddressed(spaceRoot, relativePath), range);
   } catch {
     return undefined;
   }
@@ -318,13 +363,16 @@ async function describeSelectedNode(
  * the folder's own order, each with its description where the folder keeps
  * a manual order, so the copilot's picture of "what's showing" matches what
  * the writer is looking at. A private document is left out, as it is from
- * every tree a model is handed. */
-async function describeFolder(spaceRoot: string, dirPath: string): Promise<string> {
+ * every tree a model is handed.
+ *
+ * A library's folder, under the library's `rootDir`, keeps no order. */
+async function describeFolder(rootDir: string, dirPath: string, library = false): Promise<string> {
   const entries = await filterPrivateNodes(
-    spaceRoot,
-    await buildTree(dirPath, spaceRoot, "space", { depth: 1, ...spaceListing() }),
+    rootDir,
+    await buildTree(dirPath, rootDir, library ? "library" : "space", { depth: 1, ...(library ? {} : spaceListing()) }),
   );
   if (entries.length === 0) return "The folder is empty.";
+  if (library) return `Its entries are: ${entries.map((node) => node.name).join(", ")}.`;
   if (readStructure(dirPath)) {
     const listed = entries
       .map((node, index) => `${index + 1}. \`${node.name}\`${node.description ? `: ${node.description}` : ""}`)
@@ -340,8 +388,7 @@ async function describeFolder(spaceRoot: string, dirPath: string): Promise<strin
  * so a private one is named as private and never read. */
 async function describeBeside(spaceRoot: string, beside: EditorContext, linkTo: LinkTo): Promise<string | undefined> {
   if (beside.view === "none") return undefined;
-  const target = beside.view === "folder" ? beside.dirPath : beside.filePath;
-  const relative = beside.view === "image" ? beside.path : path.relative(spaceRoot, target).split(path.sep).join("/");
+  const relative = addressOf(spaceRoot, beside);
   const named = `\`${relative || "."}\``;
   const surface = {
     document: `the document ${named}`,
@@ -399,13 +446,52 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
   return sentences.join(" ");
 }
 
+// What a library's file is to the copilot, said where the file is named;
+// nothing for a file in the space.
+function libraryNote(rows: readonly LibraryRow[], address: string): string {
+  const access = copilotAccessOf(rows, address);
+  if (access === "space" || access === "none") return "";
+  const label = libraryRowOf(rows, address)?.label;
+  return access === "read-write"
+    ? ` It's in the library "${label}", where you may read and change files.`
+    : ` It's in the library "${label}", which you may read but not change.`;
+}
+
+/** The libraries the space declares and what the copilot may do in each, so
+ * it names them by address and can say how to open one up to it. */
+function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes: boolean): string | undefined {
+  if (rows.length === 0) return undefined;
+  const lines = rows.map((row) => {
+    const named = `- \`lib:${row.id}/\` "${row.label}"${row.description ? `: ${row.description}` : ""}.`;
+    const link = itsLink(linkTo, `lib:${row.id}`, true);
+    if (row.path === undefined) return `${named} It isn't on this computer, so nothing in it can be read.`;
+    if (row.missing) return `${named} Its folder can't be reached right now.`;
+    if (row.copilot === "read-write") return `${named} You may read it and change its files.${link}`;
+    if (row.copilot === "read-only") return `${named} You may read it, but not change it.${link}`;
+    return `${named} You may not see it: the writer can let you in the library's Properties, under Copilot.`;
+  });
+  const writable = changes && rows.some((row) => row.copilot === "read-write" && !row.missing);
+  return [
+    "## Libraries",
+    "",
+    "Folders the space declares besides its own, each named by its address. Read one you may see with the " +
+      "tools that read the space, passing its address, `lib:<id>/`, or a path inside it." +
+      (writable
+        ? " propose_create_document and propose_edit_file take a library's paths where you may change it."
+        : ""),
+    "",
+    ...lines,
+  ].join("\n");
+}
+
 /** Assembles the copilot's orientation: what's open in the editor, the
  * space's own operating rules (an AGENTS.md or CLAUDE.md — the "loads every
- * session" convention those filenames carry), and the nearest project
- * README. This lets the copilot answer "what project is this" without first
- * guessing it should go looking — the tools cover everything this doesn't.
+ * session" convention those filenames carry), the nearest project README and
+ * the space's libraries. This lets the copilot answer "what project is this"
+ * without first guessing it should go looking.
  *
- * Each module's context source adds its own section after the README. */
+ * A library's file has no project around it. Each module's context source
+ * adds its own section after the README. */
 async function buildSpaceContext(
   spaceRoot: string,
   context: EditorContext,
@@ -414,76 +500,85 @@ async function buildSpaceContext(
   selected: (SelectedFile & { folder: boolean }) | undefined,
   contextSources: ContextSourceRegistry | undefined,
   linkTo: LinkTo,
+  libraries: readonly LibraryRow[],
+  changes: boolean,
 ): Promise<string> {
   const sections: string[] = [];
   let startDir: string;
+  // A library's file places the turn nowhere in the space.
+  const placed = (address: string, dir: string) => (isLibraryPath(address) ? spaceRoot : dir);
 
   if (context.view === "document") {
-    const relativePath = path.relative(spaceRoot, context.filePath).split(path.sep).join("/");
-    sections.push(`The currently open document is \`${relativePath}\`.${itsLink(linkTo, relativePath)}`);
+    const address = addressOf(spaceRoot, context);
+    sections.push(
+      `The currently open document is \`${address}\`.${itsLink(linkTo, address)}${libraryNote(libraries, address)}`,
+    );
     // Through the same gate that withholds the document tools: a private
     // document's text must not reach the model, and a selection is its text.
     if (context.selection && !openDocumentIsPrivate) {
-      const selection = await describeSelection(spaceRoot, relativePath, context.selection);
+      const selection = await describeSelection(spaceRoot, address, context.selection);
       if (selection) sections.push(selection);
     }
-    startDir = path.dirname(context.filePath);
+    startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "folder") {
-    const relativeDir = path.relative(spaceRoot, context.dirPath).split(path.sep).join("/");
-    const description = await describeFolder(spaceRoot, context.dirPath);
+    const address = addressOf(spaceRoot, context);
+    const library = libraryRowOf(libraries, address);
+    const description = library?.path
+      ? await describeFolder(library.path, context.dirPath, true)
+      : await describeFolder(spaceRoot, context.dirPath);
     sections.push(
-      `The writer is currently viewing the folder \`${relativeDir || "."}\` in the gallery, as tiles or cards, ` +
+      `The writer is currently viewing the folder \`${address || "."}\` in the gallery, as tiles or cards, ` +
         `not a single document — there is no "current document" open, so read_current_document and ` +
-        `edit_current_document aren't available this turn.${itsLink(linkTo, relativeDir, true)} ${description}`,
+        `edit_current_document aren't available this turn.${itsLink(linkTo, address, true)} ${description}` +
+        libraryNote(libraries, address),
     );
-    startDir = context.dirPath;
+    startDir = placed(address, context.dirPath);
   } else if (context.view === "image" || context.view === "video" || context.view === "pdf") {
-    const relativePath =
-      context.view === "image" ? context.path : path.relative(spaceRoot, context.filePath).split(path.sep).join("/");
+    const address = addressOf(spaceRoot, context);
     const surface =
       context.view === "image"
-        ? `the image \`${relativePath}\` open in a read-only preview`
+        ? `the image \`${address}\` open in a read-only preview`
         : context.view === "video"
-          ? `the video \`${relativePath}\` open in a player`
-          : `the PDF \`${relativePath}\` open in a read-only viewer, whose text you can't read`;
+          ? `the video \`${address}\` open in a player`
+          : `the PDF \`${address}\` open in a read-only viewer, whose text you can't read`;
     sections.push(
       `The writer currently has ${surface}, not a text ` +
         `document — there is no "current document" open, so read_current_document and ` +
-        `edit_current_document aren't available this turn.${itsLink(linkTo, relativePath)}` +
-        (context.view === "image" ? ` ${howToSee(context)}` : ""),
+        `edit_current_document aren't available this turn.${itsLink(linkTo, address)}` +
+        (context.view === "image" ? ` ${howToSee(context)}` : "") +
+        libraryNote(libraries, address),
     );
-    // A library's image places the turn nowhere in the space.
-    startDir = context.view === "image" && isLibraryPath(context.path) ? spaceRoot : path.dirname(context.filePath);
+    startDir = placed(address, path.dirname(context.filePath));
   } else if (isPaneBackedView(context)) {
-    const relativePath = path.relative(spaceRoot, context.filePath).split(path.sep).join("/");
+    const address = addressOf(spaceRoot, context);
     const surface =
       context.view === "flow"
-        ? `the Flow \`${relativePath}\` open on its node canvas`
-        : `the Table \`${relativePath}\` open as rows and columns`;
+        ? `the Flow \`${address}\` open on its node canvas`
+        : `the Table \`${address}\` open as rows and columns`;
     const read = openDocumentIsPrivate
       ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
       : "Read its file with read_space_file when answering needs what it contains.";
     sections.push(
       `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
-        `${itsLink(linkTo, relativePath)} ${read} ` +
+        `${itsLink(linkTo, address)} ${read} ` +
         `It can't be changed from chat while it's open: describe any change for the writer to make in the ` +
-        `pane instead.`,
+        `pane instead.${libraryNote(libraries, address)}`,
     );
     // A private Flow's node is its content, which must not reach the model.
     if (context.view === "flow" && context.node !== undefined && !openDocumentIsPrivate) {
-      const node = await describeSelectedNode(spaceRoot, relativePath, context.node);
+      const node = await describeSelectedNode(spaceRoot, address, context.node);
       if (node) sections.push(node);
     }
-    startDir = path.dirname(context.filePath);
+    startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "applet") {
-    const relativePath = path.relative(spaceRoot, context.filePath).split(path.sep).join("/");
+    const address = addressOf(spaceRoot, context);
     sections.push(
-      `The writer currently has the applet \`${relativePath}\` open, running in its own sandboxed pane — not ` +
+      `The writer currently has the applet \`${address}\` open, running in its own sandboxed pane — not ` +
         `a text document — there is no "current document" open, so read_current_document and ` +
-        `edit_current_document aren't available this turn.${itsLink(linkTo, relativePath)}`,
+        `edit_current_document aren't available this turn.${itsLink(linkTo, address)}`,
     );
-    startDir = path.dirname(context.filePath);
+    startDir = placed(address, path.dirname(context.filePath));
   } else {
     sections.push(
       `The writer has no file open in the editor right now — there is no "current document", so ` +
@@ -506,6 +601,9 @@ async function buildSpaceContext(
   if (readme) {
     sections.push(`## Project context (${readme.path})\n\n${readme.content}`);
   }
+
+  const libraryList = describeLibraries(libraries, linkTo, changes);
+  if (libraryList) sections.push(libraryList);
 
   for (const section of (await contextSources?.sections(spaceRoot, startDir)) ?? []) {
     sections.push(`## ${section.title}\n\n${section.body}`);
@@ -633,6 +731,13 @@ export async function runChatOn(
   // reply arrives.
   const changes = mode !== "viewing";
   const editing = mode === "editing";
+  // A library reaches the model only as far as it lets the copilot here,
+  // read once a turn: the route already left out one it may not see.
+  const libraries = libraryRows(spaceRoot).libraries;
+  const mayChange = (address: string) => {
+    const access = copilotAccessOf(libraries, address);
+    return access === "space" || access === "read-write";
+  };
   // In either group, a Flow or Table pane would save its copy over a rewrite.
   const heldByPanes = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView).map((view) => view.filePath);
   let currentDocumentEdit: ChatResponse["currentDocumentEdit"];
@@ -648,9 +753,13 @@ export async function runChatOn(
     context.view === "document" || isPaneBackedView(context) ? await isPrivateFile(context.filePath) : false;
 
   const documentTools: ToolSet = {};
+  const openAddress = context.view === "none" ? undefined : addressOf(spaceRoot, context);
+  // Whether the open document's own tools may change it: a library the
+  // copilot may only read keeps them to reading.
+  const changesOpen = changes && openAddress !== undefined && mayChange(openAddress);
   if (context.view === "document" && !openDocumentIsPrivate) {
     const filePath = context.filePath;
-    const relativePath = path.relative(spaceRoot, filePath).split(path.sep).join("/");
+    const relativePath = addressOf(spaceRoot, context);
     // The text the model last read in full: what its rewrite is based on.
     // Its revision is read before the text, so a change landing between the
     // two leaves a write based on it refused rather than written over.
@@ -670,7 +779,7 @@ export async function runChatOn(
       // block ever changes; see docs/architecture.md's Privacy section.
       execute: async ({ startLine, endLine }) => {
         const revision = await readRevision(filePath);
-        const content = await readSpaceFile(spaceRoot, relativePath);
+        const content = await readAddressed(spaceRoot, relativePath);
         if (startLine === undefined && endLine === undefined) {
           lastRead = { content, revision };
           return content;
@@ -684,7 +793,7 @@ export async function runChatOn(
         );
       },
     });
-    if (changes) {
+    if (changesOpen) {
       documentTools.edit_current_document = tool({
         description:
           (editing
@@ -710,7 +819,7 @@ export async function runChatOn(
         execute: async (input) => {
           const read = lastRead ?? {
             revision: await readRevision(filePath),
-            content: await readSpaceFile(spaceRoot, relativePath),
+            content: await readAddressed(spaceRoot, relativePath),
           };
           const before = read.content;
           const checked = await checkProposal(spaceRoot, relativePath, input.newContent, before);
@@ -789,7 +898,17 @@ export async function runChatOn(
     folders: true,
     descriptions: true,
     linkTo,
+    libraries: libraries.flatMap((row) =>
+      row.copilot === "none" || row.missing || row.path === undefined
+        ? []
+        : [{ id: row.id, label: row.label, dir: row.path }],
+    ),
   });
+  // Said to a path in a library the copilot may read but not change.
+  const readOnlyLibrary = (address: string) =>
+    `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
+    "describe the change for the writer to make instead.";
+  const writesLibraries = changes && libraries.some((row) => row.copilot === "read-write" && !row.missing);
 
   const spec = await loadProtocolSpec();
   const specTools: ToolSet = {};
@@ -823,12 +942,24 @@ export async function runChatOn(
         "this turn: wrap up your reply explaining what you're proposing and why. Never tell the " +
         "writer something was created until they've accepted it.",
     inputSchema: z.object({
-      parentPath: z.string().describe('Space-relative directory the new entry goes in ("" for the space root)'),
+      parentPath: z
+        .string()
+        .describe(
+          'Space-relative directory the new entry goes in ("" for the space root)' +
+            (writesLibraries ? ", or `lib:<id>/…` for one in a library you may change" : ""),
+        ),
       name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
       type: z.enum(["file", "directory"]),
       content: z.string().optional().describe("Initial file contents. Omit for an empty file or a directory."),
     }),
     execute: async (input) => {
+      const access = copilotAccessOf(libraries, input.parentPath);
+      if (access === "none") return `There's no folder at ${input.parentPath} in the space.`;
+      if (access === "read-only") return readOnlyLibrary(input.parentPath);
+      // A library's tree never lists one, so it would be made out of sight.
+      if (access === "read-write" && (isFlowFile(input.name) || isAppletFile(input.name))) {
+        return "A library holds no Flows or Applets: make it in the space instead.";
+      }
       let { content } = input;
       if (input.type === "file" && content !== undefined) {
         const target = path.posix.join(input.parentPath, input.name);
@@ -873,15 +1004,36 @@ export async function runChatOn(
         "turn: explain what you're proposing. Never tell the writer the file was changed until " +
         "they've accepted it.",
     inputSchema: z.object({
-      path: z.string().describe("Space-relative path of the existing file to edit"),
+      path: z
+        .string()
+        .describe(
+          "Space-relative path of the existing file to edit" +
+            (writesLibraries ? ", or `lib:<id>/…` for one in a library you may change" : ""),
+        ),
       newContent: z.string().describe("The complete new text of the file"),
     }),
     execute: async (input) => {
+      const access = copilotAccessOf(libraries, input.path);
+      if (access === "none") return `There's no file at ${input.path} in the space.`;
+      if (access === "read-only") return readOnlyLibrary(input.path);
       let resolved: string;
+      let relative: string;
       try {
-        resolved = resolveWithinSpace(spaceRoot, input.path);
+        if (access === "space") {
+          resolved = resolveWithinSpace(spaceRoot, input.path);
+          relative = path.relative(spaceRoot, resolved).split(path.sep).join("/");
+        } else {
+          const found = resolveRootedPath(spaceRoot, input.path.trim(), "read");
+          resolved = found.filePath;
+          relative = formatRootedPath(found.rooted);
+        }
       } catch {
-        return `\`${input.path}\` is outside the space.`;
+        return access === "space"
+          ? `\`${input.path}\` is outside the space.`
+          : `There's no file at ${input.path} in the space.`;
+      }
+      if (access !== "space" && (isFlowFile(relative) || isAppletFile(relative))) {
+        return "Pragma doesn't open a library's Flows or Applets, so it doesn't change them from chat either.";
       }
       if (context.view === "document" && resolved === context.filePath) {
         return (
@@ -902,11 +1054,10 @@ export async function runChatOn(
       // Read before the text, as read_current_document does.
       const revision = await readRevision(resolved);
       try {
-        before = await readSpaceFile(spaceRoot, input.path);
+        before = await readAddressed(spaceRoot, relative);
       } catch (error) {
         return error instanceof Error ? error.message : `Can't read \`${input.path}\`.`;
       }
-      const relative = path.relative(spaceRoot, resolved).split(path.sep).join("/");
       const checked = await checkProposal(spaceRoot, relative, input.newContent, before);
       if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
       proposedEdit = { path: relative, before, newContent: checked.content, revision };
@@ -928,6 +1079,8 @@ export async function runChatOn(
     selectedOnDisk,
     contextSources,
     linkTo,
+    libraries,
+    changes,
   );
 
   const systemForView =
@@ -940,7 +1093,7 @@ export async function runChatOn(
           "about it. Use list_space_files, search_space_files, and read_space_file to help with " +
           "anything else in the space (private files are already excluded from those too)."
         : "You are a writing collaborator embedded in a text editor, scoped to a single open " +
-          (!changes
+          (!changesOpen
             ? "document, which you can read with read_current_document."
             : editing
               ? "document. Call read_current_document before editing so your changes build on the latest " +
@@ -953,7 +1106,7 @@ export async function runChatOn(
           "consult the rest of the space — with list_space_files, search_space_files, and " +
           "read_space_file — when answering needs information beyond the open document (e.g. a " +
           "character's backstory living in a sibling file, or a related project's notes)." +
-          (changes ? " You can only ever edit the currently open document, never any other file." : "")
+          (changesOpen ? " You can only ever edit the currently open document, never any other file." : "")
       : context.view === "folder"
         ? "You are a writing collaborator embedded in a text editor. The writer currently has a " +
           "folder open in the gallery rather than a single document — there is nothing open to " +

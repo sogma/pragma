@@ -120,9 +120,14 @@ describe("the chat route", () => {
     mkdirSync(path.join(spaceRoot, ".cache"));
     writeFileSync(path.join(spaceRoot, ".cache", "b.png"), "");
     const library = tempDir("pragma-assistant-library-");
-    giveSpaceLibraries(configDir, spaceRoot, [{ id: "footage", label: "Footage", path: library, access: "read-only" }]);
+    const closed = tempDir("pragma-assistant-closed-");
+    giveSpaceLibraries(configDir, spaceRoot, [
+      { id: "footage", label: "Footage", path: library, access: "read-only", copilot: "read-only" },
+      { id: "closed", label: "Closed", path: closed, access: "read-only" },
+    ]);
     writeFileSync(path.join(library, "still.png"), "");
     writeFileSync(path.join(library, "notes.md"), "# Notes\n");
+    writeFileSync(path.join(closed, "still.png"), "");
     const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
     const promptFor = async (query: string) => {
       const model = answering("ok");
@@ -145,17 +150,22 @@ describe("the chat route", () => {
     expect(await promptFor(`selectedFile=${encodeURIComponent("lib:footage/still.png")}&previewing=1`)).toContain(
       "The writer is previewing the image `lib:footage/still.png`.",
     );
-    for (const dropped of [".cache/b.png", "missing.png", "../outside.png", "lib:footage/notes.md", "lib:gone/x.png"]) {
+    expect(await promptFor(`selectedFile=${encodeURIComponent("lib:footage/notes.md")}`)).toContain(
+      "The writer has selected the file `lib:footage/notes.md`.",
+    );
+    for (const dropped of [".cache/b.png", "missing.png", "../outside.png", "lib:closed/still.png", "lib:gone/x.png"]) {
       const prompt = await promptFor(`folderPath=stills&selectedFile=${encodeURIComponent(dropped)}`);
       expect(prompt, dropped).not.toMatch(/The writer (has selected|is previewing)/);
     }
   });
 
-  // A library's file reaches the copilot only as a raster image to look at.
-  it("names a library's raster image by its library path, and any other library view as no file open", async () => {
+  // None means none: a library the copilot may not see puts nothing of its
+  // own on screen, its images included.
+  it("names a library's file in its own view only where the copilot may read the library", async () => {
     const library = tempDir("pragma-assistant-library-");
-    giveSpaceLibraries(configDir, spaceRoot, [{ id: "footage", label: "Footage", path: library, access: "read-only" }]);
     writeFileSync(path.join(library, "still.png"), "");
+    writeFileSync(path.join(library, "clip.mp4"), "");
+    writeFileSync(path.join(library, "notes.md"), "# Notes\n");
     const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
     const promptFor = async (param: string, libraryPath: string) => {
       const model = answering("ok");
@@ -168,24 +178,26 @@ describe("the chat route", () => {
       expect(res.status).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);
     };
-
-    expect(await promptFor("imagePath", "lib:footage/still.png")).toContain(
-      "the image `lib:footage/still.png` open in a read-only preview",
-    );
-    expect(await promptFor("besideImagePath", "lib:footage/still.png")).toContain(
-      "other editor group shows the image `lib:footage/still.png`",
-    );
-    const others = [
-      ["imagePath", "lib:footage/logo.svg"],
-      ["videoPath", "lib:footage/clip.mp4"],
-      ["tablePath", "lib:footage/shots.table.html"],
-      ["path", "lib:footage/notes.md"],
-      ["folderPath", "lib:footage"],
+    const views = [
+      ["imagePath", "lib:footage/still.png", "the image `lib:footage/still.png` open in a read-only preview"],
+      ["besideImagePath", "lib:footage/still.png", "other editor group shows the image `lib:footage/still.png`"],
+      ["videoPath", "lib:footage/clip.mp4", "the video `lib:footage/clip.mp4` open in a player"],
+      ["path", "lib:footage/notes.md", "The currently open document is `lib:footage/notes.md`."],
+      ["folderPath", "lib:footage", "the folder `lib:footage` in the gallery"],
     ];
-    for (const [param, libraryPath] of others) {
+
+    giveSpaceLibraries(configDir, spaceRoot, [{ id: "footage", label: "Footage", path: library, access: "read-only" }]);
+    for (const [param, libraryPath] of views) {
       const prompt = await promptFor(param, libraryPath);
-      expect(prompt).toContain("no file open in the editor");
-      expect(prompt).not.toContain("lib:footage");
+      expect(prompt, param).toContain("no file open in the editor");
+      expect(prompt, param).not.toContain(`\`${libraryPath}\``);
+    }
+
+    giveSpaceLibraries(configDir, spaceRoot, [
+      { id: "footage", label: "Footage", path: library, access: "read-only", copilot: "read-only" },
+    ]);
+    for (const [param, libraryPath, named] of views) {
+      expect(await promptFor(param, libraryPath), param).toContain(named);
     }
   });
 });

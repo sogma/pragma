@@ -15,13 +15,15 @@ import {
   type PragmaGlobalConfig,
   saveGlobalConfig,
 } from "../config/loadConfig.ts";
-import type { LibraryEntry, LibraryOffer, LibraryRow } from "../protocol/api.ts";
+import type { Access, CopilotAccess, LibraryEntry, LibraryOffer, LibraryRow } from "../protocol/api.ts";
 import { BOOKMARKS_FILENAME, BOOKMARKS_FOLDER } from "../protocol/bookmarks.ts";
 import { type LibraryChange, libraryDeclarations, withLibraryChange } from "../protocol/libraries.ts";
 import { isLibraryId } from "../protocol/rootedPath.ts";
 import { EntryListFileError } from "./entryListFile.ts";
 import {
+  copilotAccess,
   isAccess,
+  isCopilotAccess,
   LIBRARIES_FILE,
   libraryLocations,
   libraryRows,
@@ -69,6 +71,14 @@ function saveLocation(spaceRoot: string, id: string, location: LibraryLocation |
   saveGlobalConfig(withLocation(loadGlobalConfig(), spaceRoot, id, location));
 }
 
+// A library's entry as it is stored: the copilot's level only where it
+// allows something, and held to the library's own access, so lowering the
+// access lowers it too rather than leaving a write nobody can use.
+function locationAt(folder: string, access: Access, copilot: CopilotAccess | undefined): LibraryLocation {
+  const held = copilot === "read-write" && access !== "read-write" ? "read-only" : copilot;
+  return { path: folder, access, ...(held === "read-only" || held === "read-write" ? { copilot: held } : {}) };
+}
+
 /** The library `id` names among those the space declares, as the panel
  * lists it. Throws when the space declares none by that id, or its file
  * doesn't read. */
@@ -110,6 +120,7 @@ export async function addSpaceLibrary(
     ...(description ? { description } : {}),
     path: folder,
     access: "read-only",
+    copilot: "none",
   };
   saveLocation(spaceRoot, id, { path: folder, access: library.access });
   return library;
@@ -154,7 +165,7 @@ export async function addOfferedLibrary(
 
 /** Points a library the space declares at a folder a person just picked,
  * keeping its id, which every `lib:<id>/…` path already written depends on,
- * and its access. */
+ * its access and the copilot's. */
 export function locateSpaceLibrary(spaceRoot: string, id: string, folder: string): void {
   spaceLibrary(spaceRoot, id);
   const locations = libraryLocations(spaceRoot);
@@ -162,8 +173,9 @@ export function locateSpaceLibrary(spaceRoot: string, id: string, folder: string
   if (declared.some((library) => library.id !== id && locations[library.id]?.path === folder)) {
     throw new Error("That folder is already another of this space's libraries");
   }
-  const access = locations[id]?.access;
-  saveLocation(spaceRoot, id, { path: folder, access: isAccess(access) ? access : "read-only" });
+  const held = locations[id];
+  const access = isAccess(held?.access) ? held.access : "read-only";
+  saveLocation(spaceRoot, id, locationAt(folder, access, held && copilotAccess(held)));
 }
 
 /** Sets what Pragma may do in a library this host has located. Checked
@@ -174,7 +186,21 @@ export function setSpaceLibraryAccess(spaceRoot: string, id: string, access: unk
   const row = spaceLibrary(spaceRoot, id);
   if (!isAccess(access)) throw new Error(`Not a library access: ${String(access)}`);
   if (row.path === undefined) throw new Error("Locate this library on this computer first");
-  saveLocation(spaceRoot, id, { path: row.path, access });
+  saveLocation(spaceRoot, id, locationAt(row.path, access, row.copilot));
+}
+
+/** The copilot's level above what the library itself allows. */
+export const COPILOT_ABOVE_ACCESS = "Set the library's access to Read & write first";
+
+/** Sets what the copilot may do in a library this host has located, never
+ * more than the library's own access: a person widens that first. Checked
+ * against the closed set for the reason the access is. */
+export function setSpaceLibraryCopilot(spaceRoot: string, id: string, copilot: unknown): void {
+  const row = spaceLibrary(spaceRoot, id);
+  if (!isCopilotAccess(copilot)) throw new Error(`Not a copilot access: ${String(copilot)}`);
+  if (row.path === undefined) throw new Error("Locate this library on this computer first");
+  if (copilot === "read-write" && row.access !== "read-write") throw new Error(COPILOT_ABOVE_ACCESS);
+  saveLocation(spaceRoot, id, locationAt(row.path, row.access, copilot));
 }
 
 /** Gives a library a new label, the id and the folder staying. A blank label
@@ -240,7 +266,7 @@ export async function moveLibrariesOntoSpaces(): Promise<void> {
       .map(([id, record]) => [id, record.path]),
   );
 
-  const given = new Map<string, LibraryEntry[]>();
+  const given = new Map<string, typeof listed>();
   for (const [spaceId, root] of roots) {
     const named = await libraryIdsNamedIn(root);
     const entries = listed.filter((entry) => named.has(entry.id));

@@ -23,6 +23,7 @@ import type {
   ClipHeaderResponse,
   ContextViewRequestBody,
   ContextViewResponse,
+  CopilotAccess,
   CreateApiTokenRequestBody,
   CreateApiTokenResponse,
   CreateEntryRequestBody,
@@ -77,6 +78,7 @@ import type {
   LayoutRequestBody,
   LayoutResponse,
   LibraryAccessRequestBody,
+  LibraryCopilotRequestBody,
   LibraryDescriptionRequestBody,
   LibraryEntry,
   LibraryLabelRequestBody,
@@ -460,6 +462,14 @@ export async function postLibraryAccess(id: string, access: Access): Promise<voi
     method: "POST",
     body: { access } satisfies LibraryAccessRequestBody,
     fallback: "Failed to change the library's access",
+  });
+}
+
+export async function postLibraryCopilot(id: string, copilot: CopilotAccess): Promise<void> {
+  await requestVoid(`/api/space/libraries/${encodeURIComponent(id)}/copilot`, {
+    method: "POST",
+    body: { copilot } satisfies LibraryCopilotRequestBody,
+    fallback: "Failed to change what the copilot may do in the library",
   });
 }
 

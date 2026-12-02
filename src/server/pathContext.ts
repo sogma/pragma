@@ -15,7 +15,14 @@ import {
   resolveWrittenPath,
 } from "../protocol/pathIndex.ts";
 import { formatRootPath } from "../protocol/relativeReference.ts";
-import { dirnameOf, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
+import {
+  dirnameOf,
+  formatRootedPath,
+  isWithin,
+  type PathRoot,
+  parseRootedPath,
+  sameRoot,
+} from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import {
   type ContextFile,
@@ -223,8 +230,16 @@ async function namedFiles(
 
 /** The notes and screenplays the document at `filePath` names in `source`,
  * in the order it first names them: a screenplay's world files, a note's
- * links. */
-export function filesNamedBy(listing: RootPathsResponse, paths: PathIndex, filePath: string, source: string): string[] {
+ * links. `listing` and `paths` are the root the document sits in, the space
+ * or a library, and the paths come back inside it: a library's documents
+ * name nothing outside their library. */
+export function filesNamedBy(
+  listing: RootPathsResponse,
+  paths: PathIndex,
+  filePath: string,
+  source: string,
+  root: PathRoot = "space",
+): string[] {
   if (isFountainFile(filePath)) {
     const folder = worldFolder((scope) => listing.settings?.[scope], filePath);
     if (folder === undefined) return [];
@@ -232,9 +247,11 @@ export function filesNamedBy(listing: RootPathsResponse, paths: PathIndex, fileP
     return worldFilesNamed(source, (name) => resolveWorldName(world, name));
   }
   if (!isMarkdownFile(filePath)) return [];
-  const docDir = dirnameOf(filePath);
+  const docDir = formatRootedPath({ root, path: dirnameOf(filePath) });
   return noteLinks(source).flatMap((link) => {
-    const found = resolveWrittenPath(docDir, link.raw, link.form, (root) => (root === "space" ? paths : undefined));
+    const found = resolveWrittenPath(docDir, link.raw, link.form, (named) =>
+      sameRoot(named, root) ? paths : undefined,
+    );
     const named = found?.type === "file" ? parseRootedPath(found.path).path : undefined;
     return named !== undefined && (isMarkdownFile(named) || isFountainFile(named)) ? [named] : [];
   });

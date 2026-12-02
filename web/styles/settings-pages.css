@@ -24,6 +24,13 @@
   flex-shrink: 0;
 }
 
+/* Settings' groups in a dialog's body: a folder's Context dialog, a
+   library's Properties. */
+.dialog-cards {
+  --card-inset: 14px;
+  gap: 18px;
+}
+
 .settings-pages > .settings-category,
 .settings-pages > .settings-subpage {
   position: absolute;

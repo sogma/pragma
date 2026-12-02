@@ -20,11 +20,13 @@ import {
 } from "../../../src/protocol/rootedPath.ts";
 import {
   type Access,
+  type CopilotAccess,
   deleteLibrary,
   fetchLibraryFolder,
   type LibraryEntry,
   type LibraryOffer,
   postLibraryAccess,
+  postLibraryCopilot,
   postLibraryDescription,
   postLibraryLabel,
   type SpaceLibrariesResponse,
@@ -37,6 +39,7 @@ import { buildAccordionRow, setRowExpanded } from "../../lib/accordion.ts";
 import { renderTreeLoading } from "../../lib/dom.ts";
 import { flash } from "../../lib/flash.ts";
 import { createInlineError } from "../../lib/inlineError.ts";
+import { DESCRIPTION_LIMIT, NAME_NOTE, openLibraryProperties } from "../../lib/libraryProperties.ts";
 import type { ListItemTarget } from "../../lib/listItemMenu.ts";
 import { createListItemMenuButton } from "../../lib/listItemMenu.ts";
 import { oneAtATime } from "../../lib/oneAtATime.ts";
@@ -59,11 +62,6 @@ const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke
   <path d="M3 12 12 16.5 21 12"/>
   <path d="M3 17.5 12 22 21 17.5"/>
 </svg>`;
-
-// A library's description is one short line: Properties stops typing at this
-// many characters, and the header's tooltip shows no more, so one written by
-// hand past it is cut there, never in the file.
-const DESCRIPTION_LIMIT = 80;
 
 function tooltipDescription(text: string): string {
   const chars = Array.from(text);
@@ -539,6 +537,7 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
           description: library.description,
           path: library.path,
           access: library.access,
+          copilot: library.copilot,
           missing: library.missing,
         }),
         // A library whose root is gone, or was never located here, doesn't
@@ -599,14 +598,6 @@ export interface LibraryLocationBridge {
   relocateLibrary(id: string): Promise<string | undefined>;
 }
 
-// The Properties dialog's access choices. Typed against the config's
-// own union so a value the form hands back is narrowed by looking it up
-// here, never by casting the select's string.
-const ACCESS_CHOICES: readonly { value: Access; label: string }[] = [
-  { value: "read-only", label: "Read only" },
-  { value: "read-write", label: "Read & write" },
-];
-
 export interface LibraryManagerDeps {
   commands: CommandRegistry;
   menus: MenuRegistry;
@@ -621,6 +612,7 @@ export interface LibraryManagerDeps {
   // Injected like the library list fetch, so the panel's tests drive them
   // without a server.
   setLibraryAccess(id: string, access: Access): Promise<void>;
+  setLibraryCopilot(id: string, copilot: CopilotAccess): Promise<void>;
   setLibraryLabel(id: string, label: string): Promise<void>;
   setLibraryDescription(id: string, description: string): Promise<void>;
   removeLibrary(id: string): Promise<void>;
@@ -753,8 +745,7 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
       const renamed = await deps.dialog().prompt({
         title: "Rename library",
         icon: { glyph: "library" },
-        message:
-          "A display name for this library. The folder on disk keeps its name, and an empty name goes back to it.",
+        message: `A display name for this library. ${NAME_NOTE}`,
         value: target.label,
         submitLabel: "Rename",
         busyLabel: "Renaming…",
@@ -770,57 +761,13 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
   deps.commands.register({
     id: "library.properties",
     label: "Properties…",
-    // Offered for every library: the description is the space's, as the
-    // label is. Permission needs a folder on this computer, so a library
-    // never located here shows none; a missing one keeps it, since an access
-    // set while the drive is unplugged holds once it is back.
+    // Offered for every library: the name and description are the space's.
     when: (_, arg: ListItemTarget | undefined) => arg?.kind === "library",
-    run: async (_, arg: ListItemTarget) => {
-      const target = libraryTarget(arg);
-      const located = target.path !== undefined;
-      let changed = false;
-      await deps.dialog().form({
-        title: "Library properties",
-        icon: { glyph: "library" },
-        message: `${target.label} (${target.path ?? "Not located on this computer"})`,
-        fields: [
-          {
-            id: "description",
-            label: "Description",
-            value: target.description ?? "",
-            maxLength: DESCRIPTION_LIMIT,
-          },
-          ...(located
-            ? [
-                {
-                  id: "access",
-                  label: "Permission",
-                  choices: ACCESS_CHOICES,
-                  value: target.access,
-                  description: "This computer only.",
-                },
-              ]
-            : []),
-        ],
-        submitLabel: "Save",
-        busyLabel: "Saving…",
-        failureMessage: "Failed to save the library's properties.",
-        submit: async (values) => {
-          const description = (values.description ?? "").trim();
-          if (description !== (target.description ?? "")) {
-            await deps.setLibraryDescription(target.id, description);
-            changed = true;
-          }
-          const access = ACCESS_CHOICES.find((choice) => choice.value === values.access)?.value;
-          if (!located || access === undefined || access === target.access) return;
-          await deps.setLibraryAccess(target.id, access);
-          changed = true;
-        },
-      });
-      // The row carries its description and access into the next Properties
-      // open, so it has to be rebuilt from the listing once either changed.
-      if (changed) await deps.refresh();
-    },
+    run: (_, arg: ListItemTarget) =>
+      openLibraryProperties(
+        { ...deps, report: (title, error) => report(title, error, "Failed to save the library's properties.") },
+        libraryTarget(arg),
+      ),
   });
 
   deps.commands.register({
@@ -897,6 +844,7 @@ export interface LibrariesPanelDeps
       | "revealFolder"
       | "revealFile"
       | "setLibraryAccess"
+      | "setLibraryCopilot"
       | "setLibraryLabel"
       | "setLibraryDescription"
       | "removeLibrary"
@@ -943,6 +891,7 @@ export function createLibrariesPanel(deps: LibrariesPanelDeps): LibrariesView {
   const manager = createLibraryManager({
     ...deps,
     setLibraryAccess: postLibraryAccess,
+    setLibraryCopilot: postLibraryCopilot,
     setLibraryLabel: postLibraryLabel,
     setLibraryDescription: postLibraryDescription,
     removeLibrary: deleteLibrary,

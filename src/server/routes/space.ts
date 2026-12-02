@@ -26,6 +26,7 @@ import type {
   LayoutResponse,
   LayoutTab,
   LibraryAccessRequestBody,
+  LibraryCopilotRequestBody,
   LibraryDescriptionRequestBody,
   LibraryLabelRequestBody,
   LocalSortRequestBody,
@@ -71,16 +72,18 @@ import {
   writeFolderState,
   writeLayoutGroups,
 } from "../layout.ts";
-import { isAccess, libraryRows, readLibraries } from "../libraries.ts";
+import { isAccess, isCopilotAccess, libraryRows, readLibraries } from "../libraries.ts";
 import { folderSortState, saveFlowAppMode, saveFolderLayout, saveLocalSort, saveTableLayout } from "../localSorts.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { listSites } from "../sites.ts";
 import { currentRevision } from "../spaceFiles.ts";
 import {
+  COPILOT_ABOVE_ACCESS,
   describeSpaceLibrary,
   relabelSpaceLibrary,
   removeSpaceLibrary,
   setSpaceLibraryAccess,
+  setSpaceLibraryCopilot,
   spaceLibrary,
   UnknownLibraryError,
 } from "../spaceLibraries.ts";
@@ -475,6 +478,26 @@ export function mountSpaceRoutes(
       if (!isAccess(body.access)) return c.text("Not a library access", 400);
       if (row.path === undefined) return c.text("Locate this library on this computer first", 409);
       setSpaceLibraryAccess(spaceRoot, id, body.access);
+      return c.body(null, 204);
+    } catch (error) {
+      return libraryRefusal(c, error);
+    }
+  });
+
+  // Sets what the copilot may do in one library, as the access route sets
+  // what Pragma may: an id and one of three words, never a path. A library
+  // starts at none, and the copilot never gets more than the library allows.
+  app.all("/api/space/libraries/:id/copilot", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+
+    try {
+      const id = c.req.param("id");
+      const row = spaceLibrary(spaceRoot, id);
+      const body = (await c.req.json()) as Incoming<LibraryCopilotRequestBody>;
+      if (!isCopilotAccess(body.copilot)) return c.text("Not a copilot access", 400);
+      if (row.path === undefined) return c.text("Locate this library on this computer first", 409);
+      if (body.copilot === "read-write" && row.access !== "read-write") return c.text(COPILOT_ABOVE_ACCESS, 409);
+      setSpaceLibraryCopilot(spaceRoot, id, body.copilot);
       return c.body(null, 204);
     } catch (error) {
       return libraryRefusal(c, error);

@@ -7,6 +7,7 @@ const row = (id: string, name: string): LibraryRow => ({
   label: name,
   path: `/media/${id}`,
   access: "read-only",
+  copilot: "none",
   missing: false,
 });
 

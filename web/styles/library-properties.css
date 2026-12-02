@@ -1,0 +1,7 @@
+/* A library's Properties, in Settings' groups (.dialog-cards). Its folder's
+   path ends the row and wraps anywhere, since one long name would otherwise
+   push past the card's edge. */
+.library-properties-folder {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

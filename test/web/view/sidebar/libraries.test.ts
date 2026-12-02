@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { type LibraryRow, postCreateEntry, type SpaceTreeNode } from "../../../../web/core/apiClient.ts";
 import { isWritableRoot } from "../../../../web/core/libraries.ts";
+import { must } from "../../../../web/lib/dom.ts";
 import type { ListItemTarget } from "../../../../web/lib/listItemMenu.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
-import type { DialogService, FormOptions, PromptOptions } from "../../../../web/services/dialog.ts";
+import type { DialogHandle, DialogOptions, DialogService, PromptOptions } from "../../../../web/services/dialog.ts";
 import { setLocalSort } from "../../../../web/services/folderSorts.ts";
 import { createKeybindings } from "../../../../web/services/keybindings.ts";
 import { importDroppedFiles } from "../../../../web/services/mediaImport.ts";
@@ -40,7 +41,7 @@ vi.mock("../../../../web/services/mediaImport.ts", async (importOriginal) => ({
 }));
 
 function library(id: string, missing = false, access: LibraryRow["access"] = "read-only"): LibraryRow {
-  return { id, label: `Library ${id}`, path: `/media/${id}`, access, missing };
+  return { id, label: `Library ${id}`, path: `/media/${id}`, access, copilot: "none", missing };
 }
 
 const tree: SpaceTreeNode[] = [{ name: "a.png", path: "a.png", type: "file" } as SpaceTreeNode];
@@ -198,7 +199,13 @@ describe("createLibrariesView", () => {
   // located a library, the row says so, with no path to show and nothing to
   // expand, and its ⋮ keeps Locate.
   it("marks a library this computer hasn't located", async () => {
-    const unlocated: LibraryRow = { id: "one", label: "Library one", access: "read-only", missing: true };
+    const unlocated: LibraryRow = {
+      id: "one",
+      label: "Library one",
+      access: "read-only",
+      copilot: "none",
+      missing: true,
+    };
     const d = deps({ fetchLibraries: vi.fn(async () => ({ libraries: [unlocated] })) });
     const { view } = await shown(d);
     const [row] = headers(view.panel);
@@ -211,6 +218,7 @@ describe("createLibrariesView", () => {
       label: "Library one",
       path: undefined,
       access: "read-only",
+      copilot: "none",
       missing: true,
     });
     row.click();
@@ -226,8 +234,24 @@ describe("createLibrariesView", () => {
     await shown(d);
 
     expect(vi.mocked(d.createMenuButton).mock.calls.map(([, target]) => target)).toEqual([
-      { kind: "library", id: "one", label: "Library one", path: "/media/one", access: "read-only", missing: true },
-      { kind: "library", id: "two", label: "Library two", path: "/media/two", access: "read-only", missing: false },
+      {
+        kind: "library",
+        id: "one",
+        label: "Library one",
+        path: "/media/one",
+        access: "read-only",
+        copilot: "none",
+        missing: true,
+      },
+      {
+        kind: "library",
+        id: "two",
+        label: "Library two",
+        path: "/media/two",
+        access: "read-only",
+        copilot: "none",
+        missing: false,
+      },
     ]);
   });
 
@@ -751,36 +775,35 @@ describe("createLibraryManager", () => {
       label: "Library one",
       path: "/media/one",
       access: "read-only",
+      copilot: "none",
       missing: false,
       ...overrides,
     };
   }
 
-  // A dialog that answers the way the real one does: the form runs `submit`
-  // with every field's value and resolves them, and confirm resolves
-  // `confirmed`. `choose` is the permission chosen, undefined standing for
-  // Cancel, and `describeAs` is typed into the description.
-  //
-  // `renameTo` is what the Rename prompt is answered with: null cancels it,
-  // and undefined submits the name it opened with.
-  function manager(
-    choose: string | undefined,
-    {
-      withBridge = true,
-      confirmed = true,
-      renameTo = undefined as string | null | undefined,
-      describeAs = undefined as string | undefined,
-    } = {},
-  ) {
+  // A dialog that answers the way the real one does: confirm resolves
+  // `confirmed`, and `renameTo` is what the Rename prompt is answered with:
+  // null cancels it, and undefined submits the name it opened with. A panel
+  // opens into the document, and closes as its close button would.
+  function manager({ withBridge = true, confirmed = true, renameTo = undefined as string | null | undefined } = {}) {
     const commands = createCommands();
     const menus = createMenus(commands);
-    const form = vi.fn(async (options: FormOptions) => {
-      if (choose === undefined) return null;
-      const values = Object.fromEntries(options.fields.map((field) => [field.id, field.value ?? ""]));
-      if ("access" in values) values.access = choose;
-      if (describeAs !== undefined) values.description = describeAs;
-      await options.submit?.(values);
-      return values;
+    const open = vi.fn((options: DialogOptions): DialogHandle => {
+      const panel = document.createElement("div");
+      panel.append(options.content);
+      document.body.append(panel);
+      let resolve = () => {};
+      const closed = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return {
+        panel,
+        closed,
+        close: () => {
+          panel.remove();
+          resolve();
+        },
+      };
     });
     const confirm = vi.fn(async () => confirmed);
     const prompt = vi.fn(async (options: PromptOptions) => {
@@ -797,7 +820,8 @@ describe("createLibraryManager", () => {
       relocateLibrary: vi.fn(async () => undefined),
     };
     const contextMenu = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
-    const setLibraryAccess = vi.fn(async () => undefined);
+    const setLibraryAccess = vi.fn(async (_id: string, _access: string) => undefined);
+    const setLibraryCopilot = vi.fn(async (_id: string, _copilot: string) => undefined);
     const removeLibrary = vi.fn(async () => undefined);
     const refresh = vi.fn(async () => undefined);
     const newFolder = vi.fn(async () => undefined);
@@ -807,10 +831,11 @@ describe("createLibraryManager", () => {
     const { addLibrary } = createLibraryManager({
       commands,
       menus,
-      dialog: () => ({ form, confirm, prompt }) as unknown as DialogService,
+      dialog: () => ({ open, confirm, prompt }) as unknown as DialogService,
       bridge: withBridge ? bridge : undefined,
       contextMenu,
       setLibraryAccess,
+      setLibraryCopilot,
       setLibraryLabel,
       setLibraryDescription,
       removeLibrary,
@@ -825,10 +850,11 @@ describe("createLibraryManager", () => {
       revealFile,
       commands,
       menus,
-      form,
+      open,
       confirm,
       prompt,
       setLibraryAccess,
+      setLibraryCopilot,
       setLibraryLabel,
       setLibraryDescription,
       removeLibrary,
@@ -848,7 +874,7 @@ describe("createLibraryManager", () => {
     const offer = (space: string, id: string, label: string) => ({ space, id, label, path: `/media/${id}` });
 
     it("opens the picker straight away when no other space has a folder to offer", async () => {
-      const { bridge, contextMenu, addLibrary } = manager(undefined);
+      const { bridge, contextMenu, addLibrary } = manager();
       await addLibrary(button());
       expect(bridge.libraryOffers).toHaveBeenCalledOnce();
       expect(contextMenu.open).not.toHaveBeenCalled();
@@ -856,7 +882,7 @@ describe("createLibraryManager", () => {
     });
 
     it("offers the folders other spaces use above Choose folder…, adding a pick by its space and id", async () => {
-      const { bridge, contextMenu, addLibrary, reveal } = manager(undefined);
+      const { bridge, contextMenu, addLibrary, reveal } = manager();
       vi.mocked(bridge.libraryOffers).mockResolvedValueOnce([
         offer("spc_a", "personas", "Personas"),
         offer("spc_b", "art", "Art"),
@@ -866,6 +892,7 @@ describe("createLibraryManager", () => {
         label: "Personas",
         path: "/media/personas",
         access: "read-only",
+        copilot: "none",
       });
       const anchor = button();
       await addLibrary(anchor);
@@ -888,7 +915,7 @@ describe("createLibraryManager", () => {
     });
 
     it("closes its menu when the button is clicked again, asking for nothing", async () => {
-      const { bridge, contextMenu, addLibrary } = manager(undefined);
+      const { bridge, contextMenu, addLibrary } = manager();
       contextMenu.isOpen.mockReturnValueOnce(true);
       await addLibrary(button());
       expect(contextMenu.close).toHaveBeenCalledOnce();
@@ -897,7 +924,7 @@ describe("createLibraryManager", () => {
     });
 
     it("says why an offer couldn't be added", async () => {
-      const { bridge, contextMenu, addLibrary, confirm } = manager(undefined);
+      const { bridge, contextMenu, addLibrary, confirm } = manager();
       vi.mocked(bridge.libraryOffers).mockResolvedValueOnce([offer("spc_a", "art", "Art")]);
       vi.mocked(bridge.addLibrary).mockRejectedValueOnce(new Error("No other space on this computer has that library"));
       await addLibrary(button());
@@ -911,17 +938,18 @@ describe("createLibraryManager", () => {
   // A plain re-read would open the library the panel last had open, leaving
   // the one just picked shut at the bottom of the list.
   it("opens a library once it is added, and nothing when the picker is cancelled", async () => {
-    const added = manager(undefined);
+    const added = manager();
     vi.mocked(added.bridge.addLibrary).mockResolvedValueOnce({
       id: "new",
       label: "new",
       path: "/media/new",
       access: "read-only",
+      copilot: "none",
     });
     await added.addLibrary();
     expect(added.reveal).toHaveBeenCalledWith("new");
 
-    const cancelled = manager(undefined);
+    const cancelled = manager();
     await cancelled.addLibrary();
     expect(cancelled.reveal).not.toHaveBeenCalled();
     expect(cancelled.refresh).not.toHaveBeenCalled();
@@ -931,7 +959,7 @@ describe("createLibraryManager", () => {
   // names a library's entry: its top shows the library, a folder inside opens
   // down to it, and a file comes up with the folders above it open.
   it("offers Reveal in library on a library's files and folders, the top showing the library", async () => {
-    const { commands, reveal, revealFolder, revealFile } = manager("read-only");
+    const { commands, reveal, revealFolder, revealFile } = manager();
     expect(commands.get("library.show")?.label).toBe("Reveal in library");
     expect(commands.isEnabled("library.show", context, { folder: "lib:one", ownView: true })).toBe(true);
     expect(commands.isEnabled("library.show", context, { folder: "lib:one/batch", ownView: true })).toBe(true);
@@ -950,7 +978,7 @@ describe("createLibraryManager", () => {
   // Rename, Properties and Remove name no path, so they are offered on every
   // target; only Locate needs the native picker.
   it("offers Rename, Properties and Remove on a library row, with or without the bridge", () => {
-    const { commands, menus } = manager("read-only");
+    const { commands, menus } = manager();
     expect(commands.isEnabled("library.properties", context, target())).toBe(true);
     expect(commands.isEnabled("library.properties", context, { kind: "site", path: "x" })).toBe(false);
     expect(commands.isEnabled("library.properties", context, undefined)).toBe(false);
@@ -974,7 +1002,7 @@ describe("createLibraryManager", () => {
       "Remove from list",
     ]);
 
-    const { menus: withoutBridge } = manager("read-only", { withBridge: false });
+    const { menus: withoutBridge } = manager({ withBridge: false });
     expect(withoutBridge.resolve("listItem", context, target({ missing: true })).map((item) => item.label)).toEqual([
       "Rename…",
       "Properties…",
@@ -985,7 +1013,7 @@ describe("createLibraryManager", () => {
   // Only the label changes: the id every `lib:<id>/…` path was written with
   // stays, and the folder keeps its name.
   it("renames a library through a prompt, a missing one too, then re-reads the panel", async () => {
-    const { commands, prompt, setLibraryLabel, refresh } = manager("read-only", { renameTo: "Archive" });
+    const { commands, prompt, setLibraryLabel, refresh } = manager({ renameTo: "Archive" });
     expect(commands.isEnabled("library.rename", context, target({ missing: true }))).toBe(true);
     expect(commands.isEnabled("library.rename", context, { kind: "site", path: "x" })).toBe(false);
     await commands.run("library.rename", context, target());
@@ -996,18 +1024,18 @@ describe("createLibraryManager", () => {
   });
 
   it("writes nothing for a cancelled or unchanged name", async () => {
-    const cancelled = manager("read-only", { renameTo: null });
+    const cancelled = manager({ renameTo: null });
     await cancelled.commands.run("library.rename", context, target());
     expect(cancelled.setLibraryLabel).not.toHaveBeenCalled();
     expect(cancelled.refresh).not.toHaveBeenCalled();
 
-    const unchanged = manager("read-only");
+    const unchanged = manager();
     await unchanged.commands.run("library.rename", context, target());
     expect(unchanged.setLibraryLabel).not.toHaveBeenCalled();
   });
 
   it("offers New Folder at a writable library's root only", async () => {
-    const { commands, menus, newFolder } = manager("read-only");
+    const { commands, menus, newFolder } = manager();
     const writable = target({ access: "read-write" });
     expect(commands.isEnabled("library.newFolder", context, target())).toBe(false);
     expect(commands.isEnabled("library.newFolder", context, target({ access: "read-write", missing: true }))).toBe(
@@ -1025,82 +1053,216 @@ describe("createLibraryManager", () => {
     expect(newFolder).toHaveBeenCalledWith("one");
   });
 
-  it("opens on the row's description and access, both permission choices on offer", async () => {
-    const { commands, form } = manager(undefined);
-    await commands.run("library.properties", context, target({ access: "read-write", description: "Frames" }));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-    const options = form.mock.calls[0][0];
-    expect(options.title).toBe("Library properties");
-    expect(iconOf(options)).toBe("library");
-    expect(options.message).toBe("Library one (/media/one)");
-    const [description, access] = options.fields;
-    expect(options.fields).toHaveLength(2);
-    expect(description).toMatchObject({ id: "description", label: "Description", value: "Frames", maxLength: 80 });
-    expect(access).toMatchObject({ id: "access", value: "read-write", description: "This computer only." });
-    expect(access.choices?.map((choice) => choice.value)).toEqual(["read-only", "read-write"]);
-  });
+  // Opens Properties on `row` and hands back its parts: each text field by
+  // its label, each picker by its name, a pick from a picker's menu, and a
+  // close that waits for the saves closing starts.
+  function properties(m: ReturnType<typeof manager>, row: ListItemTarget) {
+    const running = m.commands.run("library.properties", context, row);
+    const options = m.open.mock.calls.at(-1)?.[0] as DialogOptions;
+    const handle = m.open.mock.results.at(-1)?.value as DialogHandle;
+    const { content } = options;
+    const field = (label: string) => {
+      const named = [...content.querySelectorAll("label")].find((each) => each.textContent === label);
+      return must<HTMLInputElement>(`#${named?.htmlFor}`, content);
+    };
+    const picker = (name: string) => content.querySelector<HTMLButtonElement>(`button[aria-label^="${name}:"]`);
+    const menuOf = (name: string) => {
+      picker(name)?.click();
+      const [opened] = m.contextMenu.open.mock.calls.at(-1) ?? [];
+      return (opened as MenuOpenOptions | undefined)?.items ?? [];
+    };
+    const pick = async (name: string, label: string) => {
+      const item = menuOf(name).find((each) => each.label === label);
+      await item?.run?.(context, undefined);
+      await settle();
+    };
+    const type = async (label: string, value: string, end: "Enter" | "blur") => {
+      const input = field(label);
+      input.value = value;
+      input.dispatchEvent(end === "Enter" ? new KeyboardEvent("keydown", { key: "Enter" }) : new FocusEvent("blur"));
+      await settle();
+    };
+    const close = async () => {
+      handle.close();
+      await running;
+    };
+    return { options, content, field, picker, menuOf, pick, type, close };
+  }
 
-  it("opens on the description alone for a library this computer hasn't located", async () => {
-    const { commands, form } = manager(undefined);
-    await commands.run("library.properties", context, target({ missing: true, path: undefined }));
+  it("opens on the library's folder, name and description, then what Pragma and the copilot may do", async () => {
+    const m = manager();
+    const shown = properties(m, target({ access: "read-write", copilot: "read-only", description: "Frames" }));
 
-    const options = form.mock.calls[0][0];
-    expect(options.message).toBe("Library one (Not located on this computer)");
-    expect(options.fields.map((field) => field.id)).toEqual(["description"]);
-  });
-
-  it("saves a changed description, trimmed, then re-reads the panel", async () => {
-    const { commands, setLibraryDescription, setLibraryAccess, refresh } = manager("read-only", {
-      describeAs: "  Frames from the shoot  ",
-    });
-    await commands.run("library.properties", context, target());
-
-    expect(setLibraryDescription).toHaveBeenCalledWith("one", "Frames from the shoot");
-    expect(setLibraryAccess).not.toHaveBeenCalled();
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("takes a description away when it is emptied, located here or not", async () => {
-    const { commands, setLibraryDescription } = manager("read-only", { describeAs: " " });
-    await commands.run("library.properties", context, target({ description: "Frames" }));
-    await commands.run("library.properties", context, target({ description: "Reels", path: undefined }));
-
-    expect(setLibraryDescription.mock.calls).toEqual([
-      ["one", ""],
-      ["one", ""],
+    expect((shown.options.title as Node).textContent).toBe("Properties: Library one");
+    expect(iconOf(shown.options)).toBe("library");
+    expect(shown.field("Name").value).toBe("Library one");
+    expect(shown.field("Description").value).toBe("Frames");
+    expect(shown.field("Description").maxLength).toBe(80);
+    const [first, computer] = shown.content.querySelectorAll(".settings-card");
+    const labels = [...first.children].map((row) => row.querySelector(".field-row-title, label")?.textContent);
+    expect(labels).toEqual(["Folder", "Name", "Description"]);
+    expect(shown.content.querySelector(".settings-group-note")).toBeNull();
+    expect(computer.parentElement?.querySelector(".settings-group-title")?.textContent).toBe("Access");
+    const rows = [...shown.content.querySelectorAll(".field-row")].map((row) => row.textContent);
+    expect(rows).toEqual([
+      "Folder/media/one",
+      expect.stringMatching(/^YouYou and the Flows you run\. This computer only\./),
+      expect.stringMatching(/^CopilotNever more than yours\. What it reads goes to your chat model\./),
     ]);
+    expect(shown.picker("You")?.getAttribute("aria-label")).toBe("You: Read & write");
+    expect(shown.picker("Copilot")?.getAttribute("aria-label")).toBe("Copilot: Read only");
+    expect(shown.menuOf("You").map((item) => item.label)).toEqual(["Read only", "Read & write"]);
+    expect(shown.menuOf("Copilot").map((item) => item.label)).toEqual(["None", "Read only", "Read & write"]);
+    // Saved as each change is made, so nothing waits on a button.
+    expect(shown.content.querySelectorAll("button")).toHaveLength(2);
+    await shown.close();
+    expect(m.refresh).not.toHaveBeenCalled();
   });
 
-  it("saves a changed permission, then re-reads the panel", async () => {
-    const { commands, setLibraryAccess, refresh } = manager("read-write");
-    await commands.run("library.properties", context, target());
+  it("shows no access or copilot for a library it hasn't located", async () => {
+    const m = manager();
+    const shown = properties(m, target({ missing: true, path: undefined }));
 
-    expect(setLibraryAccess).toHaveBeenCalledWith("one", "read-write");
-    // The row carries its permission into the next open, so it has to be
-    // rebuilt from the registry.
-    expect(refresh).toHaveBeenCalledTimes(1);
+    const rows = [...shown.content.querySelectorAll(".field-row")].map((row) => row.textContent);
+    expect(rows).toEqual(["FolderNot located on this computer"]);
+    expect(shown.content.querySelector(".settings-group-title")).toBeNull();
+    expect(shown.picker("You")).toBeNull();
+    expect(shown.picker("Copilot")).toBeNull();
+    expect(shown.field("Name").value).toBe("Library one");
+    await shown.close();
   });
 
-  it("writes nothing when the description and permission are left as they were", async () => {
-    const { commands, setLibraryAccess, setLibraryDescription, refresh } = manager("read-only");
-    await commands.run("library.properties", context, target({ description: "Frames" }));
+  it("saves a changed name on Enter, a blank one as the folder's name, and follows it in the title", async () => {
+    const m = manager();
+    const shown = properties(m, target());
 
-    expect(setLibraryAccess).not.toHaveBeenCalled();
-    expect(setLibraryDescription).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
+    await shown.type("Name", "  Reels  ", "Enter");
+    expect(m.setLibraryLabel).toHaveBeenLastCalledWith("one", "Reels");
+    expect(shown.field("Name").value).toBe("Reels");
+    expect((shown.options.title as Node).textContent).toBe("Properties: Reels");
+
+    await shown.type("Name", " ", "blur");
+    expect(m.setLibraryLabel).toHaveBeenLastCalledWith("one", "");
+    expect(shown.field("Name").value).toBe("one");
+    expect((shown.options.title as Node).textContent).toBe("Properties: one");
+
+    await shown.close();
+    expect(m.setLibraryLabel).toHaveBeenCalledTimes(2);
+    // The rows carry the name into the next open, so the panel is read again.
+    expect(m.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("writes nothing on cancel", async () => {
-    const { commands, setLibraryAccess, setLibraryDescription, refresh } = manager(undefined, { describeAs: "New" });
-    await commands.run("library.properties", context, target());
+  it("saves a description when it loses focus, trimmed, and nothing for one left as it was", async () => {
+    const m = manager();
+    const shown = properties(m, target({ description: "Frames" }));
 
-    expect(setLibraryAccess).not.toHaveBeenCalled();
-    expect(setLibraryDescription).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
+    await shown.type("Description", "Frames", "blur");
+    expect(m.setLibraryDescription).not.toHaveBeenCalled();
+    await shown.type("Description", "  Frames from the shoot  ", "blur");
+    expect(m.setLibraryDescription).toHaveBeenLastCalledWith("one", "Frames from the shoot");
+    await shown.type("Description", "", "Enter");
+    expect(m.setLibraryDescription).toHaveBeenLastCalledWith("one", "");
+    await shown.close();
+    expect(m.setLibraryDescription).toHaveBeenCalledTimes(2);
+  });
+
+  it("saves the access and the copilot's as each is picked", async () => {
+    const m = manager();
+    const shown = properties(m, target());
+
+    await shown.pick("You", "Read & write");
+    expect(m.setLibraryAccess).toHaveBeenCalledWith("one", "read-write");
+    await shown.pick("Copilot", "Read only");
+    expect(m.setLibraryCopilot).toHaveBeenCalledWith("one", "read-only");
+    await shown.pick("Copilot", "Read only");
+    expect(m.setLibraryCopilot).toHaveBeenCalledTimes(1);
+    await shown.close();
+    expect(m.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the copilot Read & write only under Read & write access, and lowers it with the access", async () => {
+    const m = manager();
+    const shown = properties(m, target());
+    const readWrite = () => shown.menuOf("Copilot").find((item) => item.label === "Read & write");
+
+    expect(readWrite()?.disabled?.(context, undefined)).toBe(true);
+    await shown.pick("You", "Read & write");
+    expect(readWrite()?.disabled?.(context, undefined)).toBe(false);
+    await shown.pick("Copilot", "Read & write");
+    expect(m.setLibraryCopilot).toHaveBeenLastCalledWith("one", "read-write");
+
+    // The server holds a Read & write copilot to Read only with the access.
+    await shown.pick("You", "Read only");
+    expect(m.setLibraryAccess).toHaveBeenLastCalledWith("one", "read-only");
+    expect(shown.picker("Copilot")?.getAttribute("aria-label")).toBe("Copilot: Read only");
+    expect(m.setLibraryCopilot).toHaveBeenCalledTimes(1);
+    await shown.close();
+  });
+
+  it("shows a failed save under its card and puts the control back", async () => {
+    const m = manager();
+    m.setLibraryAccess.mockRejectedValueOnce(new Error("The library is gone"));
+    m.setLibraryLabel.mockRejectedValueOnce(new Error("Couldn't write _libraries.json"));
+    const shown = properties(m, target());
+    const [spaceGroup, computerGroup] = shown.content.querySelectorAll(".settings-group");
+
+    await shown.pick("You", "Read & write");
+    expect(shown.picker("You")?.getAttribute("aria-label")).toBe("You: Read only");
+    expect(computerGroup.querySelector(".settings-group-note.inline-error")?.textContent).toBe("The library is gone");
+
+    await shown.type("Name", "Reels", "Enter");
+    expect(shown.field("Name").value).toBe("Library one");
+    expect(spaceGroup.querySelector(".inline-error")?.textContent).toBe("Couldn't write _libraries.json");
+
+    // The next save that lands takes the message away.
+    await shown.pick("You", "Read & write");
+    expect(computerGroup.querySelector(".inline-error")).toBeNull();
+    await shown.close();
+  });
+
+  it("saves what a field still holds when the dialog closes, then re-reads the panel", async () => {
+    const m = manager();
+    const shown = properties(m, target());
+    shown.field("Name").value = "Archive";
+    shown.field("Description").value = "Old reels";
+
+    await shown.close();
+    expect(m.setLibraryLabel).toHaveBeenCalledWith("one", "Archive");
+    expect(m.setLibraryDescription).toHaveBeenCalledWith("one", "Old reels");
+    expect(m.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a save failed once the dialog has closed", async () => {
+    const m = manager();
+    m.setLibraryLabel.mockRejectedValueOnce(new Error("Couldn't write _libraries.json"));
+    const shown = properties(m, target());
+    shown.field("Name").value = "Archive";
+
+    await shown.close();
+    expect(m.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Properties: Library one", message: "Couldn't write _libraries.json" }),
+    );
+    expect(m.refresh).not.toHaveBeenCalled();
+  });
+
+  it("takes back a field's unsaved text on Escape before closing", async () => {
+    const m = manager();
+    const shown = properties(m, target());
+    const name = shown.field("Name");
+    name.focus();
+    name.value = "Half typed";
+
+    expect(shown.options.onEscape?.()).toBe(true);
+    expect(name.value).toBe("Library one");
+    expect(shown.options.onEscape?.()).toBe(false);
+    await shown.close();
+    expect(m.setLibraryLabel).not.toHaveBeenCalled();
   });
 
   it("removes a library after confirmation, then re-reads the panel", async () => {
-    const { commands, confirm, removeLibrary, refresh } = manager(undefined);
+    const { commands, confirm, removeLibrary, refresh } = manager();
     await commands.run("library.remove", context, target());
 
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ danger: true }));
@@ -1110,7 +1272,7 @@ describe("createLibraryManager", () => {
   });
 
   it("removes nothing when the confirmation is declined", async () => {
-    const { commands, removeLibrary, refresh } = manager(undefined, { confirmed: false });
+    const { commands, removeLibrary, refresh } = manager({ confirmed: false });
     await commands.run("library.remove", context, target());
 
     expect(removeLibrary).not.toHaveBeenCalled();

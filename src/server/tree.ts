@@ -333,11 +333,16 @@ const MAX_SEARCH_MATCHES = 50;
 // scoped to genuinely text files rather than "whatever the tree shows."
 const SEARCHED_KINDS = new Set<FileKind>(["note", "screenplay", "table", "class", "flow", "applet"]);
 
+/** Whether a search reads a file's text: a document, never media. */
+export function isSearchableFile(relativePath: string): boolean {
+  const kind = fileKindForPath(relativePath);
+  return kind !== undefined && SEARCHED_KINDS.has(kind);
+}
+
 function flattenFilePaths(nodes: SpaceTreeNode[]): string[] {
   const paths: string[] = [];
   for (const node of nodes) {
-    const kind = node.type === "file" ? fileKindForPath(node.path) : undefined;
-    if (kind !== undefined && SEARCHED_KINDS.has(kind)) paths.push(node.path);
+    if (node.type === "file" && isSearchableFile(node.path)) paths.push(node.path);
     else if (node.children) paths.push(...flattenFilePaths(node.children));
   }
   return paths;

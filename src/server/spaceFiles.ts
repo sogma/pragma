@@ -334,10 +334,28 @@ const PRIVATE_REFUSAL = "This document is marked `visibility: private` and can't
  * credentials. Find in context's scan and search_space_files check privacy
  * inline instead, since they must skip a private file and keep going. */
 export async function readSpaceFile(spaceRoot: string, relativePath: string): Promise<string> {
+  return readContentFile(spaceRoot, relativePath, "Path escapes the space");
+}
+
+/** The same doorway for a file in a library, by its path inside the library's
+ * folder: a library holds no `visibility` of its own, but a note in one that
+ * says private is refused as the space's is. */
+export async function readLibraryFile(libraryDir: string, relativePath: string): Promise<string> {
+  return readContentFile(libraryDir, relativePath, "Path escapes the library");
+}
+
+/** The doorway for a file named by its address, in the space or a library this
+ * host has located. Whether a model may read that library is the caller's. */
+export async function readRootedFile(spaceRoot: string, address: string): Promise<string> {
+  const { rootDir, rooted } = resolveRootedPath(spaceRoot, address, "read");
+  return readContentFile(rootDir, rooted.path, "Path escapes its root");
+}
+
+async function readContentFile(rootDir: string, relativePath: string, escapeMessage: string): Promise<string> {
   if (aliasedOnWindows(relativePath)) throw absent(relativePath);
-  const filePath = resolveWithinSpace(spaceRoot, relativePath);
-  const spelled = path.relative(spaceRoot, filePath).split(path.sep).join("/");
-  if (isHiddenPath(spelled) || hiddenBelow(spaceRoot, filePath)) throw absent(filePath);
+  const filePath = resolveContentPath(rootDir, relativePath, escapeMessage);
+  const spelled = path.relative(rootDir, filePath).split(path.sep).join("/");
+  if (isHiddenPath(spelled) || hiddenBelow(rootDir, filePath)) throw absent(filePath);
   // What the file is, and so whether it is private, by the disk's name for it.
   const onDisk = pathOnDisk(filePath);
   if (rasterImageMediaTypeForPath(onDisk) !== undefined) {

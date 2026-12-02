@@ -138,6 +138,7 @@
 @import "./styles/shortcuts.css" layer(components);
 @import "./styles/find-context.css" layer(components);
 @import "./styles/folder-context.css" layer(components);
+@import "./styles/library-properties.css" layer(components);
 @import "./styles/context-settings.css" layer(components);
 @import "./styles/folder-chooser.css" layer(components);
 @import "./styles/dialog.css" layer(primitives);

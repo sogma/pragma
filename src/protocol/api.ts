@@ -319,15 +319,21 @@ export interface SpaceSiteEntry {
  * per entry, by a person. */
 export type Access = "read-only" | "read-write";
 
+/** What the copilot may do in a library: nothing at all, read it, or also
+ * change it. Never more than the library's own access; a library starts with
+ * none. */
+export type CopilotAccess = "none" | Access;
+
 // A library the space declares (its `_libraries.json`), as this host finds
-// it: the folder its space's registry entry keeps, and what Pragma may do
-// there.
+// it: the folder its space's registry entry keeps, and what Pragma and the
+// copilot may do there.
 export interface LibraryEntry {
   id: string;
   label: string;
   description?: string;
   path: string;
   access: Access;
+  copilot: CopilotAccess;
 }
 
 // One row of GET /api/space/libraries, for every library the space declares.
@@ -362,6 +368,11 @@ export interface SpaceLibrariesResponse {
 // POST /api/space/libraries/:id/access
 export interface LibraryAccessRequestBody {
   access: Access;
+}
+
+// POST /api/space/libraries/:id/copilot
+export interface LibraryCopilotRequestBody {
+  copilot: CopilotAccess;
 }
 
 // POST /api/space/libraries/:id/label. Blank means the folder's own name.

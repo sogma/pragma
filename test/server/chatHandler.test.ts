@@ -5,6 +5,7 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ResolvedMcpServer } from "../../src/config/loadConfig.ts";
+import type { CopilotAccess } from "../../src/protocol/api.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
@@ -638,13 +639,14 @@ describe("runChatOn", () => {
         configDir = isolateConfig();
         library = tempDir("pragma-chat-library-");
         giveSpaceLibraries(configDir, spaceRoot, [
-          { id: "footage", label: "Footage", path: library, access: "read-only" },
+          { id: "footage", label: "Footage", path: library, access: "read-only", copilot: "read-only" },
         ]);
         await mkdir(path.join(library, "shots"));
         await writeFile(path.join(library, "shots", "still.png"), PNG);
       });
 
-      it("looks at one by its library path, and nothing else of the library reaches the model", async () => {
+      // A library's README is no project around its file.
+      it("looks at one by its library path, and says what the library lets it do", async () => {
         await writeFile(path.join(library, "shots", "README.md"), "# Shot notes\n");
         const still: EditorContext = {
           view: "image",
@@ -660,7 +662,7 @@ describe("runChatOn", () => {
 
         const system = String(model.doStreamCalls[0].prompt[0].content);
         expect(system).toContain("the image `lib:footage/shots/still.png` open in a read-only preview");
-        expect(system).toContain("It's in a library, which your other tools can't reach.");
+        expect(system).toContain('It\'s in the library "Footage", which you may read but not change.');
         expect(system).not.toContain("Shot notes");
         expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
           role: "tool",
@@ -716,7 +718,7 @@ describe("runChatOn", () => {
 
         const system = String(model.doStreamCalls[0].prompt[0].content);
         expect(system).toContain("The writer is previewing the image `lib:footage/shots/still.png`.");
-        expect(system).toContain("It's in a library, which your other tools can't reach.");
+        expect(system).toContain('`lib:footage/` "Footage". You may read it, but not change it.');
         expect(result.lookedAt).toEqual(["lib:footage/shots/still.png"]);
       });
     });
@@ -1263,6 +1265,166 @@ describe("runChatOn", () => {
     await expect(
       runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi"),
     ).rejects.toBeInstanceOf(APICallError);
+  });
+
+  // A library reaches the model only as far as the writer let the copilot in
+  // its Properties. The route keeps a file of one it may not see off screen.
+  describe("a library", () => {
+    let configDir: string;
+    let library: string;
+    const NOTE = "lib:footage/day 1/notes.md";
+    const give = (copilot: CopilotAccess) =>
+      giveSpaceLibraries(configDir, spaceRoot, [
+        { id: "footage", label: "Footage", path: library, access: "read-write", copilot },
+      ]);
+    const openNote = (): EditorContext => ({
+      view: "document",
+      filePath: path.join(library, "day 1", "notes.md"),
+      path: NOTE,
+    });
+
+    beforeEach(async () => {
+      configDir = isolateConfig();
+      library = tempDir("pragma-chat-library-");
+      await mkdir(path.join(library, "day 1"));
+      await writeFile(path.join(library, "day 1", "notes.md"), "# Day one\nThe tunnel shot.\n");
+      await writeFile(path.join(library, "day 1", "tunnel-wide.png"), PNG);
+      await writeFile(path.join(library, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
+    });
+
+    it("lists each library the space declares, and what the copilot may do there", async () => {
+      const closed = tempDir("pragma-chat-library-closed-");
+      giveSpaceLibraries(configDir, spaceRoot, [
+        {
+          id: "footage",
+          label: "Footage",
+          description: "Raw takes",
+          path: library,
+          access: "read-write",
+          copilot: "read-write",
+        },
+        { id: "stills", label: "Stills", path: closed, access: "read-write", copilot: "read-only" },
+        { id: "closed", label: "Closed", path: closed, access: "read-only" },
+      ]);
+      const declared = JSON.parse(await readFile(path.join(spaceRoot, "_libraries.json"), "utf8"));
+      declared.libraries.push({ id: "elsewhere", label: "Elsewhere" });
+      await writeFile(path.join(spaceRoot, "_libraries.json"), JSON.stringify(declared));
+      const model = scripted([{ text: "ok" }]);
+
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "which libraries can you read?");
+
+      const system = String(model.doStreamCalls[0].prompt[0].content);
+      expect(system).toContain("## Libraries");
+      expect(system).toContain('- `lib:footage/` "Footage": Raw takes. You may read it and change its files.');
+      expect(system).toContain('- `lib:stills/` "Stills". You may read it, but not change it.');
+      expect(system).toContain(
+        '- `lib:closed/` "Closed". You may not see it: the writer can let you in the library\'s Properties, under Copilot.',
+      );
+      expect(system).toContain(
+        '- `lib:elsewhere/` "Elsewhere". It isn\'t on this computer, so nothing in it can be read.',
+      );
+      expect(system).toContain("propose_create_document and propose_edit_file take a library's paths");
+    });
+
+    it("lists, searches and reads a library it may read, by address, and never a private note in it", async () => {
+      give("read-only");
+      const model = scripted([
+        { toolCall: { name: "read_space_file", input: { path: NOTE } } },
+        { toolCall: { name: "list_space_files", input: { folder: "lib:footage/" } } },
+        { toolCall: { name: "search_space_files", input: { query: "tunnel", folder: "lib:footage/" } } },
+        { toolCall: { name: "read_space_file", input: { path: "lib:footage/secret.md" } } },
+        { text: "Done." },
+      ]);
+
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "what's in the footage?");
+
+      expect(toolOutput(model, 1)).toBe("# Day one\nThe tunnel shot.\n");
+      const listed = toolOutput(model, 2);
+      expect(listed).toContain("lib:footage/day 1/");
+      expect(listed).toContain("lib:footage/day 1/notes.md");
+      expect(listed).toContain("lib:footage/day 1/tunnel-wide.png");
+      expect(listed).not.toContain("secret.md");
+      const found = toolOutput(model, 3);
+      expect(found).toContain("lib:footage/day 1/tunnel-wide.png");
+      expect(found).toContain("lib:footage/day 1/notes.md:2");
+      expect(toolOutput(model, 4)).toBe("There's no file at lib:footage/secret.md in the space.");
+    });
+
+    it("reads nothing of a library it may not see", async () => {
+      give("none");
+      const model = scripted([{ toolCall: { name: "read_space_file", input: { path: NOTE } } }, { text: "No." }]);
+
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "read the notes");
+
+      expect(toolOutput(model, 1)).toBe(`There's no file at ${NOTE} in the space.`);
+    });
+
+    it("reads an open note in a library it may only read, and offers no edit to it", async () => {
+      give("read-only");
+      const model = scripted([{ toolCall: { name: "read_current_document", input: {} } }, { text: "It's a day log." }]);
+
+      await runChatOn(model, spaceRoot, openNote(), [], "what is this?");
+
+      expect(offeredTools(model)).toContain("read_current_document");
+      expect(offeredTools(model)).not.toContain("edit_current_document");
+      expect(toolOutput(model, 1)).toBe("# Day one\nThe tunnel shot.\n");
+      const system = String(model.doStreamCalls[0].prompt[0].content);
+      expect(system).toContain(`The currently open document is \`${NOTE}\`.`);
+      expect(system).toContain('It\'s in the library "Footage", which you may read but not change.');
+      expect(system).toContain("document, which you can read with read_current_document.");
+    });
+
+    it("proposes an edit to an open note in a library it may change, by its address", async () => {
+      give("read-write");
+      const model = scripted([
+        { toolCall: { name: "read_current_document", input: {} } },
+        { toolCall: { name: "edit_current_document", input: { newContent: "# Day one\nThe wide tunnel shot.\n" } } },
+        { text: "Changed." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, openNote(), [], "say it's wide");
+
+      expect(result.currentDocumentEdit).toMatchObject({
+        path: NOTE,
+        before: "# Day one\nThe tunnel shot.\n",
+        newContent: "# Day one\nThe wide tunnel shot.\n",
+      });
+    });
+
+    it("proposes a change or a new file in a library only where it may change one", async () => {
+      const edit = { path: NOTE, newContent: "# Day one\n" };
+      const run = async (name: string, input: object) => {
+        const model = scripted([{ toolCall: { name, input } }, { text: "ok" }]);
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go");
+        return { result, output: toolOutput(model, 1) };
+      };
+
+      give("read-only");
+      const refused = await run("propose_edit_file", edit);
+      expect(refused.output).toContain('The library "Footage" lets you read it, not change it');
+      expect(refused.result.proposedEdit).toBeUndefined();
+
+      give("none");
+      expect((await run("propose_edit_file", edit)).output).toBe(`There's no file at ${NOTE} in the space.`);
+
+      give("read-write");
+      const edited = await run("propose_edit_file", edit);
+      expect(edited.result.proposedEdit).toMatchObject({ path: NOTE, before: "# Day one\nThe tunnel shot.\n" });
+      const created = await run("propose_create_document", {
+        parentPath: "lib:footage/day 1",
+        name: "plan.md",
+        type: "file",
+        content: "# Plan\n",
+      });
+      expect(created.result.proposedDocument).toMatchObject({ parentPath: "lib:footage/day 1", name: "plan.md" });
+      const flow = await run("propose_create_document", {
+        parentPath: "lib:footage",
+        name: "x.flow.html",
+        type: "file",
+      });
+      expect(flow.output).toBe("A library holds no Flows or Applets: make it in the space instead.");
+      expect(flow.result.proposedDocument).toBeUndefined();
+    });
   });
 });
 

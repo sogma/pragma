@@ -1374,7 +1374,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     error.className = "inline-error";
     error.hidden = true;
     const content = document.createElement("div");
-    content.className = "dialog-body folder-context";
+    content.className = "dialog-body dialog-cards";
     content.append(top, settingsHost, effects, error);
 
     // The mark a context's AGENTS.md wears, in its colors whether or not the

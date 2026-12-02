@@ -16,7 +16,7 @@ import { changeSpaceTag, readSpaceTags } from "../../src/server/spaceTags.ts";
 import { readStructure, writeStructure } from "../../src/server/structure.ts";
 import { buildTree } from "../../src/server/tree.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
-import { giveSpaceLibraries } from "../support/libraries.ts";
+import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
 
 let space: string;
 let library: string;
@@ -25,7 +25,7 @@ let configDir: string;
 // A library's folder sits in the config, so these tests point
 // PRAGMA_CONFIG_DIR at a throwaway directory rather than reading the
 // developer's own.
-function register(...libraries: LibraryEntry[]): void {
+function register(...libraries: GivenLibrary[]): void {
   giveSpaceLibraries(configDir, space, libraries);
 }
 

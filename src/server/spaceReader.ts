@@ -10,11 +10,11 @@ import { z } from "zod";
 import type { RootPathsResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { createPathIndex, type EntryType, findEntry, type PathIndex } from "../protocol/pathIndex.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
-import { formatRootedPath, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
+import { formatRootedPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import { type ContextFile, type ContextMessage, isMarkdownFile } from "../protocol/types.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
-import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
 import {
   anchorKey,
   findSection,
@@ -26,7 +26,8 @@ import {
 import { cut, filesNamedBy, fromRoot } from "./pathContext.ts";
 import { presetPaths } from "./presets.ts";
 import { namedEntryPath, PathAccessError } from "./rootedFiles.ts";
-import { readInScope, scopeTree, searchScope } from "./scopedReads.ts";
+import { libraryTree, readInScope, scopeTree, searchLibrary, searchScope } from "./scopedReads.ts";
+import { readLibraryFile } from "./spaceFiles.ts";
 import { isPrivateFile, isSpaceListedFile, listRootPaths, spaceListing } from "./tree.ts";
 
 /** How much a reader's answers may hold, in characters; a limit left out is
@@ -44,6 +45,15 @@ export interface ReaderLimits {
   line?: number;
 }
 
+/** A library the reads reach besides the space, named by its `lib:<id>/…`
+ * address. */
+export interface ReaderLibrary {
+  id: string;
+  label: string;
+  /** Its folder on this computer. */
+  dir: string;
+}
+
 export interface SpaceReaderOptions {
   spaceRoot: string;
   /** The folder the reads are bounded to, "" for the whole space. */
@@ -58,8 +68,8 @@ export interface SpaceReaderOptions {
   /** A list shows folders, and descriptions, besides files. */
   folders?: boolean;
   descriptions?: boolean;
-  /** The link a model copies to name an entry in its reply. */
-  linkTo?: (spacePath: string, folder: boolean) => string | undefined;
+  /** The link a model copies to name an entry in its reply, by its address. */
+  linkTo?: (address: string, folder: boolean) => string | undefined;
   /** Only what the tree lists is read, as the agent API promises. */
   listedOnly?: boolean;
   /** The files the model has already, as the reads show paths, and the one
@@ -70,6 +80,9 @@ export interface SpaceReaderOptions {
   once?: boolean;
   /** Said after a search's matches. */
   afterSearch?: string;
+  /** Libraries the reads reach too, each whole: only those a person let the
+   * model read. */
+  libraries?: readonly ReaderLibrary[];
 }
 
 /** What the reads did, for whoever started them: each file taken, each
@@ -90,7 +103,8 @@ export interface SpaceTool {
   run(input: Record<string, unknown>): Promise<string>;
 }
 
-/** A file's links among the files the reads may show, by space path. */
+/** A file's links among the files the reads may show, by address: a bare
+ * space path, or `lib:<id>/…` in a library. */
 export interface FileLinks {
   path: string;
   linksTo: string[];
@@ -99,7 +113,7 @@ export interface FileLinks {
 
 export interface SpaceReader {
   list(folder?: string): Promise<string>;
-  search(query: string): Promise<string>;
+  search(query: string, folder?: string): Promise<string>;
   read(written: string, section?: string): Promise<string>;
   links(written: string): Promise<string>;
   /** The same links as data; undefined for a file the reads may not show. */
@@ -144,8 +158,21 @@ function spacePathOf(written: string): string | undefined {
   return normal === "." ? "" : normal.replace(/\/+$/, "");
 }
 
+// A folder's description is its README's, which a private README keeps.
+async function descriptionIn(rootDir: string, node: SpaceTreeNode): Promise<string | undefined> {
+  if (node.description !== undefined) return node.description;
+  const dir = path.join(rootDir, ...path.posix.dirname(node.path).split("/"));
+  if (node.type === "file") return entryDescription(dir, node.name, "file");
+  const readme = namedEntryPath(path.join(rootDir, ...node.path.split("/")), "README.md");
+  return (await isPrivateFile(readme)) ? undefined : entryDescription(dir, node.name, "directory");
+}
+
+const isPrivateIn = (rootDir: string, inside: string) =>
+  isPrivateFile(pathOnDisk(path.join(rootDir, ...inside.split("/"))));
+
 export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   const { spaceRoot, scope, where, limits } = options;
+  const libraries = options.libraries ?? [];
   const show = (spacePath: string, folder = false) =>
     options.rooted ? fromRoot(spacePath, folder) : folder && spacePath ? `${spacePath}/` : spacePath;
   const given = new Set(options.given ?? []);
@@ -192,17 +219,67 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     return findEntry(paths, `${scope}/${relative}`, want)?.path ?? atRoot;
   }
 
+  // A written path naming a library, `lib:<id>/…`: the library and the path
+  // inside it, "" for its top. Null for a library the reads don't reach,
+  // which answers as missing; undefined for a path in the space.
+  function libraryPathOf(written: string): { library: ReaderLibrary; inside: string } | null | undefined {
+    const trimmed = written.trim();
+    if (!trimmed.startsWith("lib:")) return undefined;
+    try {
+      const { root, path: inside } = parseRootedPath(trimmed.replace(/\/+$/, ""));
+      const library = isLibraryRoot(root) ? libraries.find((each) => each.id === root.library) : undefined;
+      return library ? { library, inside } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const libraryIndexes = new Map<string, Promise<{ listing: RootPathsResponse; paths: PathIndex }>>();
+  const libraryIndexed = (library: ReaderLibrary) => {
+    let found = libraryIndexes.get(library.id);
+    if (!found) {
+      found = listRootPaths(library.dir, "library").then((listing) => ({ listing, paths: createPathIndex(listing) }));
+      libraryIndexes.set(library.id, found);
+    }
+    return found;
+  };
+
+  // A library's entry, found as one in the space is. The listing a miss falls
+  // back on walks the whole library, which a large one on a slow drive makes
+  // worth skipping.
+  async function findInLibrary(library: ReaderLibrary, inside: string, want: EntryType): Promise<string | undefined> {
+    if (inside === "") return want === "file" ? undefined : "";
+    if (isHiddenPath(inside) || aliasedOnWindows(inside)) return undefined;
+    const absolute = path.join(library.dir, ...inside.split("/"));
+    const entry = await lstat(absolute).catch(() => undefined);
+    const isWanted = want === "file" ? entry?.isFile() : want === "directory" ? entry?.isDirectory() : entry;
+    if (isWanted && linkBelow(library.dir, absolute) === undefined && !hiddenBelow(library.dir, absolute)) {
+      return inside;
+    }
+    const { paths } = await libraryIndexed(library);
+    return findEntry(paths, inside, want)?.path;
+  }
+
   // A missing file and one the model may not see answer alike, so it can't
   // tell them apart.
   const noFile = (written: string) => `There's no file at ${written} in ${where}.`;
-  const linkNote = (spacePath: string, folder = false) => {
-    const link = options.linkTo?.(spacePath, folder);
+  const noFolder = (written: string) => `There's no folder at ${written} in ${where}.`;
+  const linkNote = (address: string, folder = false) => {
+    const link = options.linkTo?.(address, folder);
     return link ? ` (link ${link})` : "";
   };
   const linked = (spacePath: string, folder = false) => `${show(spacePath, folder)}${linkNote(spacePath, folder)}`;
+  // A library's entry as the model is shown it: by its address, a folder
+  // ending in `/`, the library's top as `lib:<id>/`.
+  const atLibrary = (library: ReaderLibrary, inside: string, folder = false) =>
+    `lib:${library.id}/${inside}${folder && inside ? "/" : ""}`;
+  const libraryAddress = (library: ReaderLibrary, inside: string) =>
+    formatRootedPath({ root: { library: library.id }, path: inside });
+  const libraryLinked = (library: ReaderLibrary, inside: string, folder = false) =>
+    `${atLibrary(library, inside, folder)}${linkNote(libraryAddress(library, inside), folder)}`;
 
   async function isPrivate(spacePath: string): Promise<boolean> {
-    return isPrivateFile(pathOnDisk(path.join(spaceRoot, ...spacePath.split("/"))));
+    return isPrivateIn(spaceRoot, spacePath);
   }
 
   // Paths the reads may show the model: inside the scope, listed where only
@@ -242,71 +319,115 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   // A read fails for a file the model may not see, or one that isn't text:
   // only the second is worth saying to it. A path through a link is one the
   // listing never holds, so it reads as missing too.
-  async function failedRead(error: unknown, written: string, spacePath: string): Promise<string> {
-    if (await isPrivate(spacePath)) {
-      warn(`Left out ${show(spacePath)}: it's private.`);
+  async function failedRead(error: unknown, written: string, shown: string, isPrivateFound: boolean): Promise<string> {
+    if (isPrivateFound) {
+      warn(`Left out ${shown}: it's private.`);
       return noFile(written);
     }
     return unseen(error) ? noFile(written) : (error as Error).message;
   }
 
-  // A folder's description is its README's, which a private README keeps.
-  async function descriptionOf(node: SpaceTreeNode): Promise<string | undefined> {
-    if (node.description !== undefined) return node.description;
-    const dir = path.join(spaceRoot, ...path.posix.dirname(node.path).split("/"));
-    if (node.type === "file") return entryDescription(dir, node.name, "file");
-    const readme = namedEntryPath(path.join(spaceRoot, ...node.path.split("/")), "README.md");
-    return (await isPrivateFile(readme)) ? undefined : entryDescription(dir, node.name, "directory");
+  // A list's lines: each entry by its name and, while they still fit, its
+  // description, whose reads are spent only on lines that can show.
+  async function listLines(
+    entries: readonly SpaceTreeNode[],
+    name: (entry: SpaceTreeNode) => string,
+    description: (entry: SpaceTreeNode) => Promise<string | undefined>,
+    empty: string,
+  ): Promise<string> {
+    const lines: string[] = [];
+    let length = 0;
+    for (const entry of entries) {
+      if (length > Math.min(limits.answer ?? Number.POSITIVE_INFINITY, room)) break;
+      const described = options.descriptions ? await description(entry) : undefined;
+      const line = described ? `${name(entry)}: ${oneLine(described, DESCRIPTION_CHARS)}` : name(entry);
+      lines.push(line);
+      length += line.length + 1;
+    }
+    if (lines.length === 0) return `${empty} holds no files.`;
+    return spendLines(lines, "(The list stops here. List one of its folders to see the rest.)");
   }
 
   async function list(folder: string | undefined): Promise<string> {
     if (full) return FULL;
+    const inLibrary = folder === undefined ? undefined : libraryPathOf(folder);
+    if (inLibrary === null) return noFolder(folder ?? "");
+    if (inLibrary) {
+      const { library } = inLibrary;
+      const found = await findInLibrary(library, inLibrary.inside, "directory");
+      if (found === undefined) return noFolder(folder ?? "");
+      return listLines(
+        entriesOf(await libraryTree(library.dir, found), options.folders),
+        (entry) => libraryLinked(library, entry.path, entry.type === "directory"),
+        (entry) => descriptionIn(library.dir, entry),
+        atLibrary(library, found, true),
+      );
+    }
     let dir = scope;
     const wanted = folder === undefined ? "" : spacePathOf(folder);
-    if (wanted === undefined) return `There's no folder at ${folder} in ${where}.`;
+    if (wanted === undefined) return noFolder(folder ?? "");
     if (wanted) {
       const found = await find(folder ?? "", "directory");
-      if (found === undefined || !isWithin(scope, found) || isHiddenPath(found)) {
-        return `There's no folder at ${folder} in ${where}.`;
-      }
+      if (found === undefined || !isWithin(scope, found) || isHiddenPath(found)) return noFolder(folder ?? "");
       dir = found;
     }
-    // Descriptions are read only for lines that can still fit.
-    const lines: string[] = [];
-    let length = 0;
-    for (const entry of entriesOf(await scopeTree(spaceRoot, dir), options.folders)) {
-      if (length > Math.min(limits.answer ?? Number.POSITIVE_INFINITY, room)) break;
-      const description = options.descriptions ? await descriptionOf(entry) : undefined;
-      const name = linked(entry.path, entry.type === "directory");
-      const line = description ? `${name}: ${oneLine(description, DESCRIPTION_CHARS)}` : name;
-      lines.push(line);
-      length += line.length + 1;
-    }
-    if (lines.length === 0) return `${show(dir, true) || where} holds no files.`;
-    return spendLines(lines, "(The list stops here. List one of its folders to see the rest.)");
+    return listLines(
+      entriesOf(await scopeTree(spaceRoot, dir), options.folders),
+      (entry) => linked(entry.path, entry.type === "directory"),
+      (entry) => descriptionIn(spaceRoot, entry),
+      show(dir, true) || where,
+    );
   }
 
-  async function search(query: string): Promise<string> {
-    if (full) return FULL;
-    const wanted = query.trim();
-    if (!wanted) return "Search for some text.";
-    trace.searches.push(wanted);
-    const matches = (await searchScope(spaceRoot, scope, wanted)).filter((match) => match.path !== options.withheld);
-    if (matches.length === 0) return `Nothing in ${where} matches "${wanted}".`;
-    const lines = matches
-      .slice(0, limits.matches)
-      .map(
-        (match) =>
-          `${show(match.path)}:${match.line}${linkNote(match.path)}: ` +
-          (limits.line ? oneLine(match.text, limits.line) : match.text),
-      );
-    if (matches.length > limits.matches) lines.push("(There are more. Search for something narrower to see them.)");
+  // Matches as the model is shown them, then a note that there are more.
+  function spendMatches(lines: string[], more: boolean): string {
+    if (more) lines.push("(There are more. Search for something narrower to see them.)");
     const text = spendLines(lines, "(The matches stop here. Search for something narrower to see the rest.)");
     return text === FULL || !options.afterSearch ? text : `${text}\n${options.afterSearch}`;
   }
 
-  const readAlready = (spacePath: string, start: number, end: number) =>
-    options.once && (read.get(spacePath) ?? []).some((part) => part.start <= start && end <= part.end);
+  const matchLine = (text: string) => (limits.line ? oneLine(text, limits.line) : text);
+
+  async function searchIn(library: ReaderLibrary, inside: string, written: string, wanted: string): Promise<string> {
+    const found = await findInLibrary(library, inside, "directory");
+    if (found === undefined) return noFolder(written);
+    const matches = await searchLibrary(library.dir, found, wanted, limits.matches + 1);
+    if (matches.length === 0) return `Nothing in ${atLibrary(library, found, true)} matches "${wanted}".`;
+    const lines = matches
+      .slice(0, limits.matches)
+      .map((match) =>
+        match.line === undefined
+          ? libraryLinked(library, match.path, match.type === "directory")
+          : `${atLibrary(library, match.path)}:${match.line}${linkNote(libraryAddress(library, match.path))}: ` +
+            matchLine(match.text ?? ""),
+      );
+    return spendMatches(lines, matches.length > limits.matches);
+  }
+
+  async function search(query: string, folder?: string): Promise<string> {
+    if (full) return FULL;
+    const wanted = query.trim();
+    if (!wanted) return "Search for some text.";
+    trace.searches.push(wanted);
+    let dir = scope;
+    if (folder !== undefined && folder.trim() !== "") {
+      const inLibrary = libraryPathOf(folder);
+      if (inLibrary === null) return noFolder(folder);
+      if (inLibrary) return searchIn(inLibrary.library, inLibrary.inside, folder, wanted);
+      const found = await find(folder, "directory");
+      if (found === undefined || !isWithin(scope, found) || isHiddenPath(found)) return noFolder(folder);
+      dir = found;
+    }
+    const matches = (await searchScope(spaceRoot, dir, wanted)).filter((match) => match.path !== options.withheld);
+    if (matches.length === 0) return `Nothing in ${dir === scope ? where : show(dir, true)} matches "${wanted}".`;
+    const lines = matches
+      .slice(0, limits.matches)
+      .map((match) => `${show(match.path)}:${match.line}${linkNote(match.path)}: ${matchLine(match.text)}`);
+    return spendMatches(lines, matches.length > limits.matches);
+  }
+
+  const readAlready = (key: string, start: number, end: number) =>
+    options.once && (read.get(key) ?? []).some((part) => part.start <= start && end <= part.end);
 
   // A long note's headings, each with its size, for the model to choose
   // sections from: cheaper than an opening that may not hold what it needs.
@@ -326,8 +447,12 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
 
   // Text read into the model's context: held to a read's limit and what the
   // total has left, then gathered for the answer.
-  function take(found: string, text: string, part: { start: number; end: number; title?: string }): string {
-    const shown = show(found);
+  function take(
+    key: string,
+    shown: string,
+    text: string,
+    part: { start: number; end: number; title?: string },
+  ): string {
     const named = part.title === undefined ? shown : `${shown} › ${part.title}`;
     const over = limits.file !== undefined && text.length > limits.file;
     const content = over ? cut(text, limits.file ?? text.length) : text;
@@ -339,15 +464,49 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       return FULL;
     }
     room -= reply.length;
-    read.set(found, [...(read.get(found) ?? []), { start: part.start, end: part.end }]);
+    read.set(key, [...(read.get(key) ?? []), { start: part.start, end: part.end }]);
     trace.files.push(named);
     gathered.push({ path: shown, ...(part.title === undefined ? {} : { section: part.title }), content });
     if (over) trace.messages.push({ level: "info", text: `Cut ${named} to its first ${limit} characters.` });
     return reply;
   }
 
+  // A file's text as read, whole or one section of a note.
+  function readText(key: string, shown: string, content: string, section: string | undefined): string {
+    const outline = isMarkdownFile(key) ? outlineOf(content) : undefined;
+    const long = (text: string) => limits.file !== undefined && text.length > limits.file;
+    if (section === undefined) {
+      if (readAlready(key, 0, Number.POSITIVE_INFINITY)) return "You've read that file already.";
+      if (long(content) && outline?.sections.length) return outlineReply(shown, content.length, outline);
+      return take(key, shown, content, { start: 0, end: Number.POSITIVE_INFINITY });
+    }
+    if (!outline?.sections.length) return `${shown} has no headings to read it by. Read it whole.`;
+    const part = findSection(outline, section);
+    if (!part) return `${shown} has no section "${section}". ${outlineReply(shown, content.length, outline)}`;
+    if (readAlready(key, part.start, part.end)) return "You've read that section already.";
+    const text = sectionText(outline, part);
+    const inside = outline.sections.some((other) => other.start > part.start && other.end <= part.end);
+    if (long(text) && inside) return outlineReply(shown, text.length, outline, part);
+    return take(key, shown, text, { start: part.start, end: part.end, title: part.title });
+  }
+
   async function readFile(written: string, section: string | undefined): Promise<string> {
     if (full) return FULL;
+    const inLibrary = libraryPathOf(written);
+    if (inLibrary === null) return noFile(written);
+    if (inLibrary) {
+      const { library } = inLibrary;
+      const found = await findInLibrary(library, inLibrary.inside, "file");
+      if (found === undefined) return noFile(written);
+      const shown = atLibrary(library, found);
+      let content: string;
+      try {
+        content = await readLibraryFile(library.dir, found);
+      } catch (error) {
+        return failedRead(error, written, shown, await isPrivateIn(library.dir, found));
+      }
+      return readText(shown, shown, content, section);
+    }
     const found = await find(written, "file");
     if (found === undefined || (options.listedOnly && !listed(found))) return noFile(written);
     const shown = show(found);
@@ -362,27 +521,52 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     try {
       content = await readInScope(spaceRoot, scope, found);
     } catch (error) {
-      return failedRead(error, written, found);
+      return failedRead(error, written, shown, await isPrivate(found));
     }
-    const outline = isMarkdownFile(found) ? outlineOf(content) : undefined;
-    const long = (text: string) => limits.file !== undefined && text.length > limits.file;
-    if (section === undefined) {
-      if (readAlready(found, 0, Number.POSITIVE_INFINITY)) return "You've read that file already.";
-      if (long(content) && outline?.sections.length) return outlineReply(shown, content.length, outline);
-      return take(found, content, { start: 0, end: Number.POSITIVE_INFINITY });
+    return readText(found, shown, content, section);
+  }
+
+  // A library's file links only inside its library, though a space note may
+  // link to it.
+  async function libraryLinksOf(library: ReaderLibrary, inside: string): Promise<FileLinks | undefined> {
+    const found = await findInLibrary(library, inside, "file");
+    if (found === undefined) return undefined;
+    let source = "";
+    try {
+      source = await readLibraryFile(library.dir, found);
+    } catch (error) {
+      if (await isPrivateIn(library.dir, found)) {
+        warn(`Left out ${atLibrary(library, found)}: it's private.`);
+        return undefined;
+      }
+      if (unseen(error)) return undefined;
     }
-    if (!outline?.sections.length) return `${shown} has no headings to read it by. Read it whole.`;
-    const part = findSection(outline, section);
-    if (!part) return `${shown} has no section "${section}". ${outlineReply(shown, content.length, outline)}`;
-    if (readAlready(found, part.start, part.end)) return "You've read that section already.";
-    const text = sectionText(outline, part);
-    const inside = outline.sections.some((other) => other.start > part.start && other.end <= part.end);
-    if (long(text) && inside) return outlineReply(shown, text.length, outline, part);
-    return take(found, text, { start: part.start, end: part.end, title: part.title });
+    const { listing, paths } = await libraryIndexed(library);
+    const root = { library: library.id };
+    const linksTo: string[] = [];
+    for (const named of source ? filesNamedBy(listing, paths, found, source, root) : []) {
+      if (!(await isPrivateIn(library.dir, named))) linksTo.push(libraryAddress(library, named));
+    }
+    const address = libraryAddress(library, found);
+    const roots = [
+      { dir: spaceRoot, root: "space" as const },
+      { dir: library.dir, root },
+    ];
+    const linkedFrom: string[] = [];
+    const spacePaths: string[] = [];
+    for (const link of await documentIndex().backlinks(address, roots, presetPaths(spaceRoot))) {
+      const rooted = parseRootedPath(link.path);
+      if (!isLibraryRoot(rooted.root)) spacePaths.push(rooted.path);
+      else if (!(await isPrivateIn(library.dir, rooted.path))) linkedFrom.push(link.path);
+    }
+    return { path: address, linksTo, linkedFrom: [...(await visible(spacePaths)), ...linkedFrom] };
   }
 
   // A file that isn't text links to nothing, though a note may link to it.
   async function linksOf(written: string): Promise<FileLinks | undefined> {
+    const inLibrary = libraryPathOf(written);
+    if (inLibrary === null) return undefined;
+    if (inLibrary) return libraryLinksOf(inLibrary.library, inLibrary.inside);
     const found = await find(written, "file");
     if (found === undefined || !isWithin(scope, found) || (options.listedOnly && !listed(found))) return undefined;
     let source = "";
@@ -404,34 +588,68 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     return { path: found, linksTo, linkedFrom };
   }
 
+  // An address as the model is shown it, with its link.
+  function linkedAddress(address: string): string {
+    const inLibrary = libraryPathOf(address);
+    return inLibrary ? libraryLinked(inLibrary.library, inLibrary.inside) : linked(address);
+  }
+
   async function links(written: string): Promise<string> {
     if (full) return FULL;
     const found = await linksOf(written);
     if (!found) return noFile(written);
     const { linksTo, linkedFrom } = found;
     if (linksTo.length === 0 && linkedFrom.length === 0) {
-      return `${show(found.path)} links to nothing in ${where}, and nothing there links to it.`;
+      const shown = libraryPathOf(found.path) ? found.path : show(found.path);
+      return `${shown} links to nothing in ${where}, and nothing there links to it.`;
     }
     const lines = [
-      ...(linksTo.length > 0 ? ["Links to:", ...linksTo.map((spacePath) => linked(spacePath))] : []),
-      ...(linkedFrom.length > 0 ? ["Linked from:", ...linkedFrom.map((spacePath) => linked(spacePath))] : []),
+      ...(linksTo.length > 0 ? ["Links to:", ...linksTo.map(linkedAddress)] : []),
+      ...(linkedFrom.length > 0 ? ["Linked from:", ...linkedFrom.map(linkedAddress)] : []),
     ];
     return spendLines(lines, "(The links stop here.)");
   }
 
   const pathIs = options.rooted ? "from the root" : "relative to the space";
-  const pathInput = z.string().describe(`The file's path ${pathIs}, as the list and the search give it`);
+  // Said only where a library can be read, so a surface with none is told
+  // nothing of them.
+  const inLibraries = libraries.length > 0;
+  const pathInput = z
+    .string()
+    .describe(
+      `The file's path ${pathIs}, as the list and the search give it` +
+        (inLibraries ? ", or `lib:<id>/…` for a file in a library" : ""),
+    );
   const each = [options.linkTo && "the link to name it by", options.descriptions && "its description when it has one"];
   const extras = each.filter(Boolean).join(" and ");
+  const query = z.string().describe("The text to look for");
+  const searchInput: z.ZodRawShape = inLibraries
+    ? {
+        query,
+        folder: z
+          .string()
+          .optional()
+          .describe(
+            `A folder to search in instead, ${pathIs}, or a library's address, \`lib:<id>/\`, or a folder in one; ` +
+              "leave it out for the whole space",
+          ),
+      }
+    : { query };
   const tools: SpaceTool[] = [
     {
       name: "list_space_files",
       title: "List space files",
       description:
         `List the ${options.folders ? "files and folders" : "files"} in ${where}, or in one folder of it, in ` +
-        `the writer's order${extras ? `, each with ${extras}` : ""}.`,
+        `the writer's order${extras ? `, each with ${extras}` : ""}.` +
+        (inLibraries ? " Pass a library's address, `lib:<id>/`, or a folder in one, to list that." : ""),
       input: {
-        folder: z.string().optional().describe(`A folder inside it, ${pathIs}; leave it out for the whole`),
+        folder: z
+          .string()
+          .optional()
+          .describe(
+            `A folder inside it, ${pathIs}${inLibraries ? ", or a library's address" : ""}; leave it out for the whole`,
+          ),
       },
       run: ({ folder }) => list(folder as string | undefined),
     },
@@ -441,9 +659,13 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       description:
         `Search the text of the files in ${where} for a word or phrase, ignoring case, to find where ` +
         `something is mentioned. Gives each matching line with its file${options.linkTo ? ", that file's link" : ""} ` +
-        "and line number.",
-      input: { query: z.string().describe("The text to look for") },
-      run: ({ query }) => search(String(query)),
+        "and line number." +
+        (inLibraries
+          ? " Pass a library's address as folder to search it: there it also finds the files and folders whose " +
+            "names hold the text, given with no line number, since a library is mostly pictures and video."
+          : ""),
+      input: searchInput,
+      run: ({ query, folder }) => search(String(query), folder as string | undefined),
     },
     {
       name: "read_space_file",

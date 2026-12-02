@@ -5,7 +5,7 @@
 // One menu id serves every list, so every contribution's `when` gates on
 // `target`'s `kind` (see view/sites.ts's site.settings). A row may pass no
 // target, so a contribution must treat an absent one as "not my row".
-import type { Access } from "../core/apiClient.ts";
+import type { Access, CopilotAccess } from "../core/apiClient.ts";
 import type { Command } from "../services/commands.ts";
 import type { ContextMenu } from "../view/contextMenu.ts";
 
@@ -15,8 +15,8 @@ export type ListItemTarget =
   // A Libraries row. Keyed by the library's id, for the same reason a space
   // row is: Locate exists precisely for the case where no recorded path
   // points at anything. The description, the path (absent until this
-  // computer locates the library) and access ride along for Properties to
-  // show, never to act on.
+  // computer locates the library), its access and the copilot's ride along
+  // for Properties to show, never to act on.
   | {
       kind: "library";
       id: string;
@@ -24,6 +24,7 @@ export type ListItemTarget =
       description?: string;
       path?: string;
       access: Access;
+      copilot: CopilotAccess;
       missing: boolean;
     }
   // A Manage Spaces row. Carries the registry id — never the path — because

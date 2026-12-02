@@ -77,6 +77,42 @@ describe("wireChoicePicker", () => {
     expect(pick).toHaveBeenCalledWith("system");
   });
 
+  it("shows a choice the context rules out but won't pick it, asking again each time it opens", () => {
+    const commands = createCommands();
+    const contextMenu = createContextMenu({
+      commands,
+      menus: createMenus(commands),
+      keybindings: createKeybindings(commands, { mac: false }),
+      context: () => context,
+    });
+    const button = document.createElement("button");
+    document.body.append(button);
+    let ruledOut = true;
+    const pick = vi.fn();
+    wireChoicePicker(
+      button,
+      [
+        { value: "none", label: "None" },
+        { value: "all", label: "All", disabled: () => ruledOut },
+      ],
+      { role: "Copilot", contextMenu, pick },
+    );
+    const row = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(
+        (item) => item.textContent === "All",
+      );
+    button.click();
+    expect(row()?.disabled).toBe(true);
+    row()?.click();
+    expect(pick).not.toHaveBeenCalled();
+    button.click();
+    ruledOut = false;
+    button.click();
+    expect(row()?.disabled).toBe(false);
+    row()?.click();
+    expect(pick).toHaveBeenCalledWith("all");
+  });
+
   it("opens its menu on ↓ or ↑, on the value picked, leaving an open one's keys to the menu", () => {
     const { button, picker, menu } = setup();
     picker.show("light");

@@ -1,11 +1,6 @@
-/* A folder's Context dialog: Settings' groups and cards in a dialog body,
-   the switch on top and what a context does under it. */
-.folder-context {
-  --card-inset: 14px;
-  gap: 18px;
-}
-
-/* Gray until the folder is a context. */
+/* A folder's Context dialog, in Settings' groups (.dialog-cards): the
+   switch on top and what a context does under it. Gray until the folder is
+   a context. */
 .folder-context-effects,
 .folder-context-settings {
   transition: opacity 0.15s ease;

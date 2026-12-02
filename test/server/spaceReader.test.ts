@@ -120,3 +120,75 @@ it("names a file's links, each with the link to name it by, and none it may not 
   const linkTo = (spacePath: string) => `[[${spacePath}]]`;
   expect(await reader({ linkTo }).links("cast/notes.md")).toBe("Links to:\ncast/lina.md (link [[cast/lina.md]])");
 });
+
+// A library the copilot may read, by its address: the same reads, inside
+// the library's own folder, and only one the reader was handed.
+describe("a library", () => {
+  let library: string;
+  const footage = () => [{ id: "footage", label: "Footage", dir: library }];
+  const put = (relative: string, content: string) => {
+    const file = path.join(library, ...relative.split("/"));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  };
+
+  beforeEach(() => {
+    library = tempDir("pragma-reader-library-");
+    put("day 1/notes.md", "# Day one\n\nThe tunnel shot. [Kit](kit.md)\n");
+    put("day 1/kit.md", "# Kit\n");
+    put("day 1/Tunnel wide.png", "");
+    put("day 1/secret.md", `${PRIVATE}The tunnel location.\n`);
+    put(".cache/tunnel.png", "");
+  });
+
+  it("lists it by its address, each entry with the link to name it by, and no private or hidden one", async () => {
+    const linkTo = (address: string, folder: boolean) => `[[${address}${folder ? "/" : ""}]]`;
+    expect(await reader({ libraries: footage(), folders: true, linkTo }).list("lib:footage/")).toBe(
+      [
+        "lib:footage/day 1/ (link [[lib:footage/day 1/]])",
+        "lib:footage/day 1/kit.md (link [[lib:footage/day 1/kit.md]])",
+        "lib:footage/day 1/notes.md (link [[lib:footage/day 1/notes.md]])",
+        "lib:footage/day 1/Tunnel wide.png (link [[lib:footage/day 1/Tunnel wide.png]])",
+      ].join("\n"),
+    );
+  });
+
+  it("finds entries by name as well as text, and nothing in a private note", async () => {
+    expect(await reader({ libraries: footage() }).search("tunnel", "lib:footage")).toBe(
+      ["lib:footage/day 1/notes.md:3: The tunnel shot. [Kit](kit.md)", "lib:footage/day 1/Tunnel wide.png"].join("\n"),
+    );
+  });
+
+  it("reads a note by its address, and a private one as missing", async () => {
+    const files = reader({ libraries: footage() });
+    expect(await files.read("lib:footage/day 1/notes.md")).toBe("# Day one\n\nThe tunnel shot. [Kit](kit.md)\n");
+    expect(await files.read("lib:footage/DAY 1/NOTES.md")).toBe("# Day one\n\nThe tunnel shot. [Kit](kit.md)\n");
+    expect(await files.read("lib:footage/day 1/secret.md")).toBe(
+      "There's no file at lib:footage/day 1/secret.md in the space.",
+    );
+    expect(files.trace.messages).toContainEqual({
+      level: "warn",
+      text: "Left out lib:footage/day 1/secret.md: it's private.",
+    });
+    expect(await files.read("lib:footage/.cache/tunnel.png")).toBe(
+      "There's no file at lib:footage/.cache/tunnel.png in the space.",
+    );
+  });
+
+  it("names a note's links inside its library", async () => {
+    expect(await reader({ libraries: footage() }).links("lib:footage/day 1/notes.md")).toBe(
+      "Links to:\nlib:footage/day 1/kit.md",
+    );
+  });
+
+  it("reaches no library it wasn't handed, and offers no folder to search without one", async () => {
+    expect(await reader().read("lib:footage/day 1/notes.md")).toBe(
+      "There's no file at lib:footage/day 1/notes.md in the space.",
+    );
+    expect(await reader().list("lib:footage/")).toBe("There's no folder at lib:footage/ in the space.");
+    const searchTool = reader().tools.find((tool) => tool.name === "search_space_files");
+    expect(Object.keys(searchTool?.input ?? {})).toEqual(["query"]);
+    const withLibrary = reader({ libraries: footage() }).tools.find((tool) => tool.name === "search_space_files");
+    expect(Object.keys(withLibrary?.input ?? {})).toEqual(["query", "folder"]);
+  });
+});

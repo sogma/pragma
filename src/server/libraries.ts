@@ -5,7 +5,7 @@
 // here, so the writers are in spaceLibraries.ts.
 import { existsSync } from "node:fs";
 import { findSpaceId, type LibraryLocation, loadGlobalConfig } from "../config/loadConfig.ts";
-import type { Access, LibraryEntry, LibraryRow, SpaceLibrariesResponse } from "../protocol/api.ts";
+import type { Access, CopilotAccess, LibraryEntry, LibraryRow, SpaceLibrariesResponse } from "../protocol/api.ts";
 import { LIBRARIES_FILENAME, libraryDeclarations, serializeLibrariesFile } from "../protocol/libraries.ts";
 import { isLibraryId } from "../protocol/rootedPath.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
@@ -36,26 +36,37 @@ export function libraryLocations(spaceRoot: string): Record<string, LibraryLocat
 const locatedAt = (location: LibraryLocation | undefined): string | undefined =>
   typeof location?.path === "string" ? location.path : undefined;
 
+/** What the copilot may do in a located library: what its entry says, held
+ * to the library's own access, and none for a value nobody chose. */
+export function copilotAccess(location: LibraryLocation): CopilotAccess {
+  if (location.copilot === "read-write") return location.access === "read-write" ? "read-write" : "read-only";
+  return location.copilot === "read-only" ? "read-only" : "none";
+}
+
 /** The libraries a `lib:<id>/…` path can name in this space: each one it
  * declares that this host has located. */
 export function readLibraries(spaceRoot: string): LibraryEntry[] {
   const locations = libraryLocations(spaceRoot);
   return libraryDeclarations(readLibrariesFile(spaceRoot).file).flatMap((declared) => {
-    const path = locatedAt(locations[declared.id]);
-    return path === undefined ? [] : [{ ...declared, path, access: locations[declared.id].access }];
+    const location = locations[declared.id];
+    const path = locatedAt(location);
+    return path === undefined ? [] : [{ ...declared, path, access: location.access, copilot: copilotAccess(location) }];
   });
 }
 
 /** Every library the space declares, for the Libraries panel. One this host
- * hasn't located has no path and can't be written to. */
+ * hasn't located has no path, can't be written to, and the copilot sees none
+ * of it. */
 export function libraryRows(spaceRoot: string): SpaceLibrariesResponse {
   const { file, problem } = readLibrariesFile(spaceRoot);
   if (problem !== undefined) return { libraries: [], problem };
   const locations = libraryLocations(spaceRoot);
   const libraries = libraryDeclarations(file).map<LibraryRow>((declared) => {
-    const path = locatedAt(locations[declared.id]);
-    if (path === undefined) return { ...declared, access: "read-only", missing: true };
-    return { ...declared, path, access: locations[declared.id].access, missing: !existsSync(path) };
+    const location = locations[declared.id];
+    const path = locatedAt(location);
+    if (path === undefined) return { ...declared, access: "read-only", copilot: "none", missing: true };
+    const { access } = location;
+    return { ...declared, path, access, copilot: copilotAccess(location), missing: !existsSync(path) };
   });
   return { libraries };
 }
@@ -92,4 +103,8 @@ const ACCESS_LEVELS: readonly Access[] = ["read-only", "read-write"];
 
 export function isAccess(value: unknown): value is Access {
   return typeof value === "string" && (ACCESS_LEVELS as readonly string[]).includes(value);
+}
+
+export function isCopilotAccess(value: unknown): value is CopilotAccess {
+  return value === "none" || isAccess(value);
 }

@@ -22,16 +22,13 @@ export function chatViewContext(
   return selection?.file ? { ...view, file: selection.file } : view;
 }
 
+// A library's tab is named as a space's is, by its address: what the copilot
+// may see of each library is the server's to decide.
 function paneView(
   activeTab: Tab,
   activePath: string | undefined,
   selection: PaneSelection | undefined,
 ): ChatViewContext {
-  // A library's file reaches the copilot only as an image to look at: its
-  // other tools read the space.
-  if (isForeignRootTab(activeTab)) {
-    return activeTab.kind === "image" ? { view: "image", path: activeTab.path } : { view: "none" };
-  }
   if (activeTab.kind === "gallery") return { view: "folder", path: activeTab.path };
   if (activeTab.kind === "image") return { view: "image", path: activeTab.path };
   if (activeTab.kind === "video") return { view: "video", path: activeTab.path };

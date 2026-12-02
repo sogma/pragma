@@ -10,13 +10,13 @@ import {
   type SelectedRange,
 } from "../../protocol/api.ts";
 import { defaultTextModel, UnresolvedModelError } from "../../protocol/modelProvider.ts";
-import { formatRootedPath, isLibraryPath, isLibraryRoot } from "../../protocol/rootedPath.ts";
+import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
-import { rasterImageMediaTypeForPath } from "../../protocol/types.ts";
 import { type EditorContext, EffortLevelError, runChat, type SelectedFile } from "../chatHandler.ts";
 import { runFindContext } from "../findContextHandler.ts";
-import { resolveRootedPath } from "../rootedFiles.ts";
+import { readLibraries } from "../libraries.ts";
+import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
 import { resolveWithinSpace } from "../spaceFiles.ts";
 import type { RouteContext } from "./shared.ts";
 
@@ -37,33 +37,45 @@ const FILE_VIEW_PARAMS = [
   ["tablePath", "table"],
 ] as const;
 
-// An image resolves against whichever root it names, as its pane's does. A
-// library's file reaches the copilot only as a raster image to look at: its
-// other tools read the space. One that isn't there to see, a hidden one
-// included, leaves the copilot nothing on screen rather than failing the chat.
-function imageContext(spaceRoot: string, named: string): EditorContext {
-  let resolved: ReturnType<typeof resolveRootedPath>;
+// Whether a path names a file of a library the copilot may not read, or one
+// that doesn't parse. Such a library puts nothing of its own on screen, its
+// images included: None means none.
+function isClosedLibraryPath(spaceRoot: string, named: string): boolean {
+  let root: ReturnType<typeof parseRootedPath>["root"];
   try {
-    resolved = resolveRootedPath(spaceRoot, named, "read");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { view: "none" };
-    throw error;
+    ({ root } = parseRootedPath(named));
+  } catch {
+    return true;
   }
-  const { filePath, rooted } = resolved;
-  if (isLibraryRoot(rooted.root) && !rasterImageMediaTypeForPath(filePath)) return { view: "none" };
-  return { view: "image", filePath, path: formatRootedPath(rooted) };
+  if (!isLibraryRoot(root)) return false;
+  const library = readLibraries(spaceRoot).find((entry) => entry.id === root.library);
+  return library === undefined || library.copilot === "none";
 }
 
-// The file the focused pane points at, resolved as an image's path is. A
+// A path the editor sent, against whichever root it names, as its pane
+// resolves it, with the address the copilot names it by. One that isn't
+// there to see, a hidden one included, leaves the copilot nothing on screen
+// rather than failing the chat.
+function shownFile(spaceRoot: string, named: string): { filePath: string; path: string } | undefined {
+  if (isClosedLibraryPath(spaceRoot, named)) return undefined;
+  try {
+    const { filePath, rooted } = resolveRootedPath(spaceRoot, named, "read");
+    return { filePath, path: formatRootedPath(rooted) };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof PathAccessError) return undefined;
+    throw error;
+  }
+}
+
+// The file the focused pane points at, resolved as an open file's path is. A
 // hint, as a selection is, so one that doesn't resolve is dropped rather than
-// failing the turn, and a library's counts only as a raster image to look at.
+// failing the turn.
 function parseSelectedFile(spaceRoot: string, query: (name: string) => string | undefined): SelectedFile | undefined {
   const named = query("selectedFile");
   if (!named) return undefined;
   try {
-    const { filePath, rooted } = resolveRootedPath(spaceRoot, named, "read");
-    if (isLibraryRoot(rooted.root) && !rasterImageMediaTypeForPath(filePath)) return undefined;
-    return { filePath, path: formatRootedPath(rooted), previewing: query("previewing") === "1" };
+    const shown = shownFile(spaceRoot, named);
+    return shown && { ...shown, previewing: query("previewing") === "1" };
   } catch {
     return undefined;
   }
@@ -72,30 +84,36 @@ function parseSelectedFile(spaceRoot: string, query: (name: string) => string | 
 // The editor pane shows one thing at a time, so every view's own parameter
 // wins over `path`, which may be a stale one left over from whatever was
 // open before. A request naming none is a turn with no file open — sent,
-// never refused, so the chat answers whatever the editor is showing; so is
-// one naming a library's file in any view but an image.
+// never refused, so the chat answers whatever the editor is showing. A
+// library's file counts only in a library the copilot may read.
 function parseEditorContext(spaceRoot: string, query: (name: string) => string | undefined): EditorContext {
   const folderPath = query("folderPath");
   if (folderPath !== undefined) {
-    if (isLibraryPath(folderPath)) return { view: "none" };
-    return { view: "folder", dirPath: resolveWithinSpace(spaceRoot, folderPath || ".") };
+    if (!folderPath || !hasPathScheme(folderPath)) {
+      return { view: "folder", dirPath: resolveWithinSpace(spaceRoot, folderPath || ".") };
+    }
+    const shown = shownFile(spaceRoot, folderPath);
+    return shown ? { view: "folder", dirPath: shown.filePath, path: shown.path } : { view: "none" };
   }
   for (const [param, view] of FILE_VIEW_PARAMS) {
-    const relativePath = query(param);
-    if (!relativePath) continue;
-    if (view === "image") return imageContext(spaceRoot, relativePath);
-    if (isLibraryPath(relativePath)) return { view: "none" };
-    const filePath = resolveWithinSpace(spaceRoot, relativePath);
-    if (view === "flow") return { view, filePath, node: query("node") || undefined };
-    return { view, filePath };
+    const named = query(param);
+    if (!named) continue;
+    if (view !== "image" && !hasPathScheme(named)) {
+      const filePath = resolveWithinSpace(spaceRoot, named);
+      if (view === "flow") return { view, filePath, node: query("node") || undefined };
+      return { view, filePath };
+    }
+    const shown = shownFile(spaceRoot, named);
+    if (!shown) return { view: "none" };
+    if (view === "flow") return { view, ...shown, node: query("node") || undefined };
+    return { view, ...shown };
   }
-  const relativePath = query("path");
-  if (!relativePath || isLibraryPath(relativePath)) return { view: "none" };
-  return {
-    view: "document",
-    filePath: resolveWithinSpace(spaceRoot, relativePath),
-    selection: parseSelection(query("selection")),
-  };
+  const named = query("path");
+  if (!named) return { view: "none" };
+  const selection = parseSelection(query("selection"));
+  if (!hasPathScheme(named)) return { view: "document", filePath: resolveWithinSpace(spaceRoot, named), selection };
+  const shown = shownFile(spaceRoot, named);
+  return shown ? { view: "document", ...shown, selection } : { view: "none" };
 }
 
 export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources }: RouteContext): void {

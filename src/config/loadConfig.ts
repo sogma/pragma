@@ -23,7 +23,7 @@ export interface PragmaGlobalConfig {
   recentSpaceIds?: string[];
   // An install-wide list of libraries, which no host writes: a host moves
   // each onto the spaces that name it before serving one (spaceLibraries.ts).
-  libraries?: LibraryEntry[];
+  libraries?: Pick<LibraryEntry, "id" | "label" | "path" | "access">[];
   // Electron-only; the CLI never reads it. The window's normal size and
   // place, kept while it is maximized or full screen, and whether it was.
   windowBounds?: { width: number; height: number; x?: number; y?: number; maximized?: true; fullScreen?: true };
@@ -131,6 +131,8 @@ export interface SpaceRecord {
 export interface LibraryLocation {
   path: string;
   access: Access;
+  // What the copilot may do there. Absent is none, never read as a default.
+  copilot?: Access;
 }
 
 // One entry in PragmaGlobalConfig.modelProviders: a connection (kind + endpoint +

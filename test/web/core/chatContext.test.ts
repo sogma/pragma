@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Tab } from "../../../web/core/apiClient.ts";
+import type { ChatViewContext, Tab } from "../../../web/core/apiClient.ts";
 import { chatScopeFor, chatScreen, chatViewContext, switchScopeFor } from "../../../web/core/chatContext.ts";
 import * as spaceTree from "../../../web/core/spaceTree.ts";
 import type { EditorGroup } from "../../../web/core/workspace.ts";
@@ -27,15 +27,16 @@ describe("chatViewContext", () => {
   });
 
   // Undefined would leave the chat swallowing the message without a word.
-  // The copilot's tools read the space, so a library's folder is out of reach.
-  it("names a space folder's gallery as that folder, and a library's as no file open", () => {
+  // Whether the copilot may see a library's folder is the server's to say.
+  it("names a gallery as its folder, in the space or a library", () => {
     expect(chatViewContext({ kind: "gallery", path: "photos" }, undefined, undefined)).toEqual({
       view: "folder",
       path: "photos",
     });
     expect(chatViewContext({ kind: "gallery", path: "" }, undefined, undefined)).toEqual({ view: "folder", path: "" });
     expect(chatViewContext({ kind: "gallery", path: "lib:footage/day 1" }, undefined, undefined)).toEqual({
-      view: "none",
+      view: "folder",
+      path: "lib:footage/day 1",
     });
   });
 
@@ -68,7 +69,8 @@ describe("chatViewContext", () => {
     });
     const shot = { path: "lib:footage/day 1/a.png", previewing: false };
     expect(chatViewContext({ kind: "gallery", path: "lib:footage/day 1" }, undefined, { file: shot })).toEqual({
-      view: "none",
+      view: "folder",
+      path: "lib:footage/day 1",
       file: shot,
     });
     expect(chatViewContext({ kind: "class", path: "cast.class.html" }, undefined, { file })).toEqual({
@@ -87,21 +89,30 @@ describe("chatViewContext", () => {
     expect(chatViewContext({ kind: "empty" }, undefined, undefined)).toEqual({ view: "none" });
   });
 
-  // A library's file reaches the copilot only as an image to look at.
-  it("names a library's image as an image, and its other files as no file open", () => {
-    expect(chatViewContext({ kind: "image", path: "lib:footage/still.png" }, undefined, undefined)).toEqual({
-      view: "image",
-      path: "lib:footage/still.png",
-    });
-    const others: Tab[] = [
-      { kind: "video", path: "lib:footage/clip.mp4" },
-      { kind: "pdf", path: "lib:footage/script.pdf" },
-      { kind: "table", path: "lib:footage/shots.table.html" },
-      { kind: "document", path: "lib:footage/notes.md", documentType: "note" },
+  // The server drops one from a library the copilot may not see.
+  it("names a library's file in its own view, by its address", () => {
+    const tabs: [Tab, ChatViewContext][] = [
+      [
+        { kind: "image", path: "lib:footage/still.png" },
+        { view: "image", path: "lib:footage/still.png" },
+      ],
+      [
+        { kind: "video", path: "lib:footage/clip.mp4" },
+        { view: "video", path: "lib:footage/clip.mp4" },
+      ],
+      [
+        { kind: "pdf", path: "lib:footage/script.pdf" },
+        { view: "pdf", path: "lib:footage/script.pdf" },
+      ],
+      [
+        { kind: "table", path: "lib:footage/shots.table.html" },
+        { view: "table", path: "lib:footage/shots.table.html" },
+      ],
+      [note("lib:footage/notes.md"), { view: "document", path: "lib:footage/notes.md" }],
     ];
-    for (const tab of others) {
+    for (const [tab, view] of tabs) {
       const activePath = tab.kind === "document" ? tab.path : undefined;
-      expect(chatViewContext(tab, activePath, undefined)).toEqual({ view: "none" });
+      expect(chatViewContext(tab, activePath, undefined)).toEqual(view);
     }
   });
 });
@@ -170,18 +181,23 @@ describe("chatScreen", () => {
     expect(beside).toEqual({ view: "document", path: "projects/b/z.md" });
   });
 
-  // The copilot's tools read only the space, and one file is named once.
-  it("names nothing beside for one group, a blank tab, the focused file again, or a library's document", () => {
-    const others: Tab[][] = [[], [{ kind: "empty" }], [note("projects/a/x.md")], [note("lib:footage/notes.md")]];
+  // One file is named once.
+  it("names nothing beside for one group, a blank tab, or the focused file again", () => {
+    const others: Tab[][] = [[], [{ kind: "empty" }], [note("projects/a/x.md")]];
     for (const other of others) {
       const [screen, activePath] = screenOf(note("projects/a/x.md"), ...other);
       expect(chatScreen(screen, activePath, undefined).beside).toBeUndefined();
     }
   });
 
-  it("names a library's image beside, for the copilot to look at", () => {
+  it("names a library's file beside, by its address", () => {
     const [screen, activePath] = screenOf(note("projects/a/x.md"), { kind: "image", path: "lib:footage/still.png" });
     expect(chatScreen(screen, activePath, undefined).beside).toEqual({ view: "image", path: "lib:footage/still.png" });
+    const [withNote, notePath] = screenOf(note("projects/a/x.md"), note("lib:footage/notes.md"));
+    expect(chatScreen(withNote, notePath, undefined).beside).toEqual({
+      view: "document",
+      path: "lib:footage/notes.md",
+    });
   });
 
   it("reads each tab's closest scope, and none for a tab with no space file", () => {

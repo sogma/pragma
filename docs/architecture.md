@@ -266,7 +266,7 @@ Server model reads pass through one privacy doorway; tools share a reader presen
 
 A person may run a private Flow from the canvas or a toolkit, sending its prompts as part of that run. The copilot and agent API cannot list, read or run it.
 
-Libraries carry no `visibility`. Space-wide search, ranking, copilot, agent, publishing and git surfaces must not consume them wholesale. Files leave only when explicitly named by a granted Flow read, `look_at_image` or a published embed. Broader integration requires a privacy boundary.
+Libraries carry no `visibility`. Space-wide search, ranking, agent, publishing and git surfaces must not consume them wholesale; the copilot reads or writes one as this host allows. Otherwise files leave only when named by a granted Flow read or a published embed.
 
 The exclusion is about the network boundary, not AI as such. A local-only inference path may see private content only where a feature scopes it explicitly, never by loosening the definition. An MCP server the copilot calls is a network destination too: with a remote server configured, a local model does not keep data local.
 
