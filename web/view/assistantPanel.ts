@@ -1,7 +1,7 @@
 // The assistant column: its width drag, its header toggle, and the inspector
-// (Tools, Links, Properties, the tabs modules contribute, then Info, tabbed
-// in the app header) over the copilot chat. A plain visibility toggle, unlike
-// the sidebar's: no rail views compete for it.
+// (Tools, Links, Properties, the tabs modules contribute and Info, tabbed in
+// the app header in the order the user gives them) over the copilot chat. A
+// plain visibility toggle, unlike the sidebar's: no rail views compete for it.
 //
 // Following the active tab never changes the inspector's view — a switch the
 // user did not ask for moves the ground under them. Only an explicit reveal
@@ -21,17 +21,30 @@ import {
   showSystemFolder,
 } from "../lib/dom.ts";
 import { pixelToken, wirePanelResize } from "../lib/panelResize.ts";
+import { createTabDrag, type TabDragStrip } from "../lib/tabDrag.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { EditorPane } from "../services/editorPanes.ts";
 import { type InspectorTab, type InspectorTabsService, inspectorTabs } from "../services/inspectorTabs.ts";
 import { currentPlatform, type KeybindingRegistry } from "../services/keybindings.ts";
-import { COMMAND_PALETTE, type MenuRegistry } from "../services/menus.ts";
+import { COMMAND_PALETTE, type ContextMenuService, type MenuRegistry } from "../services/menus.ts";
 import type { Setting } from "../services/settings.ts";
 
 export type InspectorView = "info" | "links" | "properties" | "tools";
 
-// In the strip's order: the tabs' bar steps along it by index.
 const VIEWS: readonly InspectorView[] = ["tools", "links", "properties", "info"];
+
+// `first` as it is, then each id of `rest` it lacks, after the id `rest` has
+// before it, or at the start when `rest` has none.
+function mergeOrder(first: readonly string[], rest: readonly string[]): string[] {
+  const merged = [...first];
+  rest.forEach((id, index) => {
+    if (!merged.includes(id)) merged.splice(index === 0 ? 0 : merged.indexOf(rest[index - 1]) + 1, 0, id);
+  });
+  return merged;
+}
+
+const sameOrder = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
 
 export interface InspectorDeps {
   fileInfo(path: string): Promise<FileInfoResponse>;
@@ -42,12 +55,16 @@ export interface InspectorDeps {
   folderTotals(path: string): string | undefined;
   view: Setting<string>;
   collapsed: Setting<boolean>;
+  // The tabs' order as the user left it, by id; empty for the default.
+  order: Setting<readonly string[]>;
   // Where the inspector/chat split was left, as the inspector's height.
   height: Setting<number | undefined>;
   // Un-hides the whole assistant column, for a reveal.
   showAssistant(): void;
-  // The tabs modules contribute, drawn after the inspector's own.
+  // The tabs modules contribute, drawn by default before Info.
   contributed: InspectorTabsService;
+  // For Reset Tab Order, on a right-click on the strip.
+  contextMenu: Pick<ContextMenuService, "open">;
 }
 
 export interface Inspector {
@@ -66,8 +83,8 @@ export interface Inspector {
 
 export function createInspector(deps: InspectorDeps): Inspector {
   const container = must<HTMLElement>("#assistant-inspector");
-  // Every tab in the strip's order, the contributed ones before Info.
-  const order: string[] = [...VIEWS];
+  // Every tab in the strip's order: the bar steps along it by index.
+  let order: string[] = [...VIEWS];
   const tabs: Record<string, HTMLButtonElement> = {
     info: must("#inspector-tab-info"),
     links: must("#inspector-tab-links"),
@@ -109,6 +126,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   bar.className = "rail-indicator";
   bar.setAttribute("aria-hidden", "true");
   must<HTMLElement>("#inspector-tabs").prepend(bar);
+  place();
 
   function apply(): void {
     for (const each of order) {
@@ -140,12 +158,83 @@ export function createInspector(deps: InspectorDeps): Inspector {
     tabs[each].addEventListener("click", () => select(each, each === view && !collapsed));
   }
 
+  // ---- The tabs' order ----
+
+  // Until the user moves a tab: the inspector's own, with the contributed
+  // ones before Info in registration order.
+  function defaultOrder(): string[] {
+    return ["tools", "links", "properties", ...contributed.keys(), "info"];
+  }
+
+  // A tab the saved order lacks goes after the tab it follows by default.
+  function place(): void {
+    const saved = [...new Set(deps.order.get())].filter((id) => Object.hasOwn(tabs, id));
+    order = mergeOrder(saved, defaultOrder());
+    strip.append(...order.map((id) => tabs[id]));
+  }
+
+  // The saved order keeps the places of tabs not registered now. The bar
+  // jumps with the moved tab: sliding after it, it would read as a second
+  // move.
+  function arrange(next: readonly string[]): void {
+    deps.order.set(next.length ? mergeOrder(next, deps.order.get()) : []);
+    place();
+    apply();
+    for (const slide of bar.getAnimations?.() ?? []) slide.finish();
+  }
+
+  function moveTab(id: string, at: number): void {
+    const next = order.filter((each) => each !== id);
+    next.splice(at, 0, id);
+    arrange(next);
+  }
+
+  // The tab stays in the strip however far the pointer strays: nothing else
+  // takes it. A press without a drag is still the click that selects.
+  const dragStrip: TabDragStrip = {
+    strip,
+    pills: () => [...strip.querySelectorAll<HTMLButtonElement>(":scope > .inspector-tab")],
+    indexOf: (pill) => dragStrip.pills().indexOf(pill),
+    settle: () => {},
+  };
+  const drag = createTabDrag({
+    host: strip,
+    parts: { pill: "inspector-tab", gap: "inspector-tab-gap", layer: "inspector-tab-drag-layer" },
+    strips: () => [dragStrip],
+    staysInRow: true,
+    onDrop: ({ index, at }) => moveTab(order[index], at),
+  });
+
+  // Mod+Alt+arrows are the app's Back and Forward, so they pass through.
+  // At either end the key is still taken, or the browser's Back would run.
+  strip.addEventListener("keydown", (event) => {
+    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (!step || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const id = order.find((each) => tabs[each] === event.target);
+    if (id === undefined) return;
+    event.preventDefault();
+    const at = order.indexOf(id) + step;
+    if (at < 0 || at >= order.length) return;
+    moveTab(id, at);
+    tabs[id].focus();
+  });
+
+  strip.addEventListener("contextmenu", (event) => {
+    if (sameOrder(order, defaultOrder())) return;
+    event.preventDefault();
+    deps.contextMenu.open({
+      items: [{ label: "Reset Tab Order", run: () => arrange([]) }],
+      at: { x: event.clientX, y: event.clientY },
+      ariaLabel: "Inspector tabs",
+    });
+  });
+
   // ---- Contributed tabs ----
 
-  // Marked up as the inspector's own tabs are, so the strip's bar and
-  // styles treat them alike. Each goes before Info, which stays last.
+  // Marked up as the inspector's own tabs are, so the strip's bar, drag and
+  // styles treat them alike.
   function mount(tab: InspectorTab): void {
-    const button = iconButton("rail-icon", tab.label);
+    const button = iconButton("rail-icon inspector-tab", tab.label);
     button.id = `inspector-tab-${tab.id}`;
     button.setAttribute("role", "tab");
     button.setAttribute("aria-controls", `inspector-${tab.id}`);
@@ -156,9 +245,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     tab.panel.setAttribute("role", "tabpanel");
     tab.panel.setAttribute("aria-labelledby", button.id);
     tab.panel.hidden = true;
-    strip.insertBefore(button, tabs.info);
     container.append(tab.panel);
-    order.splice(order.indexOf("info"), 0, tab.id);
     tabs[tab.id] = button;
     panels[tab.id] = tab.panel;
     contributed.set(tab.id, tab);
@@ -171,7 +258,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
   function unmount(id: string): void {
     tabs[id].remove();
     panels[id].remove();
-    order.splice(order.indexOf(id), 1);
     delete tabs[id];
     delete panels[id];
     if (view === id) {
@@ -409,8 +495,10 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // Last, so the tabs registered before the inspector mount into a strip
   // whose own state is already set up.
   deps.contributed.subscribe((list) => {
+    drag.release(strip);
     for (const id of [...contributed.keys()]) if (!list.some((tab) => tab.id === id)) unmount(id);
     for (const tab of list) if (!contributed.has(tab.id)) mount(tab);
+    place();
     apply();
   });
 
@@ -444,12 +532,18 @@ export interface AssistantPanelSettings {
   assistantWidth: Setting<number | undefined>;
   inspectorView: Setting<string>;
   inspectorCollapsed: Setting<boolean>;
+  inspectorTabOrder: Setting<readonly string[]>;
   inspectorHeight: Setting<number | undefined>;
 }
 
 export function wireAssistantPanel(
   settings: AssistantPanelSettings,
-  deps: { commands: CommandRegistry; keybindings: KeybindingRegistry; menus: MenuRegistry },
+  deps: {
+    commands: CommandRegistry;
+    keybindings: KeybindingRegistry;
+    menus: MenuRegistry;
+    contextMenu: Pick<ContextMenuService, "open">;
+  },
 ): Inspector {
   const container = must<HTMLElement>("#assistant");
   const resizeHandle = must<HTMLDivElement>("#assistant-resize-handle");
@@ -465,9 +559,11 @@ export function wireAssistantPanel(
     folderTotals: folderTotalsAt,
     view: settings.inspectorView,
     collapsed: settings.inspectorCollapsed,
+    order: settings.inspectorTabOrder,
     height: settings.inspectorHeight,
     showAssistant: () => setHidden(false),
     contributed: inspectorTabs,
+    contextMenu: deps.contextMenu,
   });
 
   // The floor is --assistant-min-width (web/styles/scale.css), a fixed token,

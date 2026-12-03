@@ -231,6 +231,26 @@ describe("shortcuts", () => {
   });
 });
 
+describe("inspectorTabOrder", () => {
+  it("is empty until a tab is moved, round-trips, and leaves no key once emptied", () => {
+    expect(settings.inspectorTabOrder.get()).toEqual([]);
+    settings.inspectorTabOrder.set(["info", "tools", "graph"]);
+    expect(JSON.parse(localStorage.getItem("pragma:inspector-tab-order") ?? "")).toEqual(["info", "tools", "graph"]);
+    expect(settings.inspectorTabOrder.get()).toEqual(["info", "tools", "graph"]);
+    settings.inspectorTabOrder.set([]);
+    expect(localStorage.getItem("pragma:inspector-tab-order")).toBeNull();
+  });
+
+  it("reads a stored value of any other shape as empty", async () => {
+    for (const stored of ["not json", "{}", "null", '"info"', '["info", 2]']) {
+      localStorage.setItem("pragma:inspector-tab-order", stored);
+      vi.resetModules();
+      const fresh = await import("../../../web/services/settings.ts");
+      expect(fresh.inspectorTabOrder.get()).toEqual([]);
+    }
+  });
+});
+
 describe("panel sizes", () => {
   it("are absent until a drag saves one, then round-trip", () => {
     expect(settings.sidebarWidth.get()).toBeUndefined();

@@ -1,9 +1,9 @@
 // A tab carried along the strips by the pointer: the pills it passes step
-// aside, it may cross into the other group's strip, and it settles into its
-// slot when let go. The tab model hears of the move only once the tab has
-// landed (onDrop); until then the strips' DOM is the drag's, and a strip
-// redrawn under it ends the drag (release).
-import { DisposableStore, listen } from "../lib/disposable.ts";
+// aside, it may cross into another strip, and it settles into its slot when
+// let go. The caller's model hears of the move only once the tab has landed
+// (onDrop); until then the strips' DOM is the drag's, and a strip redrawn
+// under it ends the drag (release).
+import { DisposableStore, listen } from "./disposable.ts";
 
 export interface TabDragStrip {
   /** The strip, whose box the carried tab may cross into. */
@@ -26,14 +26,29 @@ export interface TabDrop {
   at: number;
 }
 
+/** The classes the host's stylesheet knows the drag's parts by. */
+export interface TabDragParts {
+  pill: string;
+  /** A control on a pill that a plain press must still reach. */
+  close?: string;
+  /** Holds the carried tab's slot in a row. */
+  gap: string;
+  /** Where the carried tab rides, above the strips. */
+  layer: string;
+}
+
 export interface TabDragOptions {
   /** Holds the strips, the carried tab's layer, and the pointer while a tab
    * is carried. */
   host: HTMLElement;
+  parts: TabDragParts;
   /** The strips shown, left to right. */
   strips(): TabDragStrip[];
+  /** Pulled off the row, the tab follows the pointer loose unless this is
+   * set: then it stays in its row however far the pointer goes. */
+  staysInRow?: boolean;
   /** A press on a pill, other than on its ×: a browser selects on press. */
-  onPress(strip: TabDragStrip, index: number): void;
+  onPress?(strip: TabDragStrip, index: number): void;
   onDrop(drop: TabDrop): void;
 }
 
@@ -154,9 +169,9 @@ function motion(): Timing {
   };
 }
 
-function makeGap(): HTMLElement {
+function makeGap(parts: TabDragParts): HTMLElement {
   const gap = document.createElement("div");
-  gap.className = "editor-tab-gap";
+  gap.className = parts.gap;
   return gap;
 }
 
@@ -168,9 +183,10 @@ function hold(gap: HTMLElement, width: number): void {
 }
 
 export function createTabDrag(options: TabDragOptions): TabDrag {
-  const { host } = options;
+  const { host, parts } = options;
+  const pull = options.staysInRow ? Number.POSITIVE_INFINITY : PULL_PX;
   const layer = document.createElement("div");
-  layer.className = "editor-tab-drag-layer";
+  layer.className = parts.layer;
   host.append(layer);
 
   let gesture: Gesture | undefined;
@@ -260,8 +276,9 @@ export function createTabDrag(options: TabDragOptions): TabDrag {
     g.k = k;
   }
 
-  // The pill after the slot draws the slot's right-hand line (editor-tabs.css);
-  // a slot at the end of the row has none.
+  // The pill after the slot is marked, for a stylesheet that draws the slot's
+  // right-hand line on it (editor-tabs.css); a slot at the end of the row has
+  // none.
   function markSlot(g: Geometry, k: number): void {
     unmarkSlot(g);
     if (k < g.n) g.pills[k].classList.add("after-slot");
@@ -282,7 +299,7 @@ export function createTabDrag(options: TabDragOptions): TabDrag {
       const dx = Math.max(zone.left - px, 0, px - zone.right);
       const dy = Math.max(zone.top - py, 0, py - zone.bottom);
       if (dx > 0 && !own) continue;
-      if (dy > (own ? PULL_PX : PULL_PX / 2)) continue;
+      if (dy > (own ? pull : PULL_PX / 2)) continue;
       const score = dx + dy - (own ? STICK_PX : 0);
       if (score < bestScore) {
         bestScore = score;
@@ -335,7 +352,7 @@ export function createTabDrag(options: TabDragOptions): TabDrag {
   function enter(d: Drag, zone: Zone, px: number, forceK?: number): void {
     zone.strip.settle();
     const strip = zone.strip.strip;
-    let gap = strip.querySelector<HTMLElement>(":scope > .editor-tab-gap");
+    let gap = strip.querySelector<HTMLElement>(`:scope > .${parts.gap}`);
     let from = 0;
     if (gap) {
       from = Number.parseFloat(getComputedStyle(gap).flexBasis) || 0;
@@ -344,7 +361,7 @@ export function createTabDrag(options: TabDragOptions): TabDrag {
       gap.classList.remove("held");
       gap.style.flex = "";
     } else {
-      gap = makeGap();
+      gap = makeGap(parts);
       const last = zone.strip.pills().at(-1);
       if (last) last.after(gap);
       else strip.prepend(gap);
@@ -477,8 +494,8 @@ export function createTabDrag(options: TabDragOptions): TabDrag {
     // Writes: a gap keeps the pill's place while the pill itself rides the
     // layer, above both strips and clipped by neither.
     g.lifted = true;
-    if (g.onClose) options.onPress(g.strip, g.index);
-    const gap = makeGap();
+    if (g.onClose) options.onPress?.(g.strip, g.index);
+    const gap = makeGap(parts);
     hold(gap, r.width);
     g.pill.before(gap);
     layer.append(g.pill);
@@ -648,15 +665,15 @@ export function createTabDrag(options: TabDragOptions): TabDrag {
       commit(landing);
       target = document.elementFromPoint?.(event.clientX, event.clientY) ?? target;
     }
-    const pill = target.closest<HTMLButtonElement>(".editor-tab");
+    const pill = target.closest<HTMLButtonElement>(`.${parts.pill}`);
     const strip = pill ? options.strips().find((each) => each.strip === pill.parentElement) : undefined;
     const index = pill && strip ? strip.indexOf(pill) : -1;
     if (!pill || !strip || index === -1) return;
-    const onClose = target.closest(".editor-tab-close") !== null;
+    const onClose = parts.close !== undefined && target.closest(`.${parts.close}`) !== null;
     gesture = { id: event.pointerId, pill, strip, index, x0: event.clientX, y0: event.clientY, onClose, lifted: false };
     pointer.x = event.clientX;
     pointer.y = event.clientY;
-    if (!onClose) options.onPress(strip, index);
+    if (!onClose) options.onPress?.(strip, index);
     const store = new DisposableStore();
     pressed = store;
     store.add(listen(window, "pointermove", (e) => onPointerMove(e as PointerEvent)));

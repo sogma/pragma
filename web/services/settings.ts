@@ -126,6 +126,31 @@ export const assistantHidden = createBooleanSetting("pragma:assistant-hidden", (
 export const inspectorView = createStringSetting("pragma:inspector-view");
 export const inspectorCollapsed = createBooleanSetting("pragma:inspector-collapsed", (stored) => stored === "true");
 
+// The inspector's tabs as the user ordered them, by id: empty until one is
+// moved. Ids of tabs not registered now stay listed, so a tab that comes
+// back takes its place again. A stored value of another shape reads as empty.
+export const inspectorTabOrder = createListSetting("pragma:inspector-tab-order");
+
+function createListSetting(key: string): Setting<readonly string[]> {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(localStorage.getItem(key) ?? "[]");
+  } catch {
+    stored = [];
+  }
+  const list = Array.isArray(stored) && stored.every((each) => typeof each === "string") ? stored : [];
+  const emitter = new Emitter<readonly string[]>(list);
+  return {
+    get: () => emitter.get(),
+    set(value: readonly string[]): void {
+      if (value.length) localStorage.setItem(key, JSON.stringify(value));
+      else localStorage.removeItem(key);
+      emitter.set(value);
+    },
+    subscribe: (listener) => emitter.subscribe(listener),
+  };
+}
+
 // The Links tab lists by folder until this is set, then each side as one list.
 export const linksOneList = createBooleanSetting("pragma:links-one-list", (stored) => stored === "true");
 

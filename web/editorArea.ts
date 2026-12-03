@@ -41,6 +41,7 @@ import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inline
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
 import { NEW_TAB_CLICKS, NEW_TAB_CLICKS_WHERE_CLICK_DOES, SIDE_CLICKS } from "./lib/openPlace.ts";
 import { pixelToken, wirePanelResize } from "./lib/panelResize.ts";
+import { createTabDrag, type TabDragStrip } from "./lib/tabDrag.ts";
 import { PREVIEW_OPEN_MENU } from "./notePreview.ts";
 import { ROW_CARD_MENU } from "./rowCard.ts";
 import { createScrollSync } from "./scrollSync.ts";
@@ -75,7 +76,6 @@ import { isGalleryPane, treeRowTarget } from "./view/panes/galleryPane.ts";
 import { lutPane } from "./view/panes/lutPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
 import { type AppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "./view/statusbar.ts";
-import { createTabDrag, type TabDragStrip } from "./view/tabDrag.ts";
 import { installTabPreview } from "./view/tabPreview.ts";
 import { TOOLKIT_FILE_MENU } from "./view/toolkitPanel.ts";
 
@@ -226,6 +226,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // strip redraws it when the model catches up.
   const tabDrag = createTabDrag({
     host: deps.stripHost,
+    parts: { pill: "editor-tab", close: "editor-tab-close", gap: "editor-tab-gap", layer: "editor-tab-drag-layer" },
     strips: () => shownParts().map((record) => record.dragStrip),
     onPress: (strip, index) => {
       const group = groupOfStrip(strip);

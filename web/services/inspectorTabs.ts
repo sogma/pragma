@@ -1,7 +1,8 @@
 // The inspector's contributed tabs (docs/architecture.md's Workspace and UI ownership
 // section). A module builds a panel and a tab glyph and registers here; the
-// inspector draws each before Info, its last tab, in registration order, and
-// knows none by name. This module owns the list and never touches the DOM.
+// inspector draws each, before Info and in registration order until the user
+// moves one, and knows none by name. This module owns the list and never
+// touches the DOM.
 import type { Tab } from "../core/apiClient.ts";
 import type { Disposable } from "../lib/disposable.ts";
 import { Emitter } from "../lib/emitter.ts";

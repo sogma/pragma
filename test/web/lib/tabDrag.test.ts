@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTabDrag, type TabDragStrip } from "../../../web/view/tabDrag.ts";
+import { createTabDrag, type TabDragOptions, type TabDragStrip } from "../../../web/lib/tabDrag.ts";
 import { asStyled } from "../support/styled.ts";
 
 // jsdom lays nothing out, so the row is laid out here: every pill and gap in
@@ -26,6 +26,13 @@ function stripIndex(strip: Element): number {
   return [...(strip.parentElement?.querySelectorAll(":scope > .editor-group-tabs") ?? [])].indexOf(strip);
 }
 
+const EDITOR_PARTS = {
+  pill: "editor-tab",
+  close: "editor-tab-close",
+  gap: "editor-tab-gap",
+  layer: "editor-tab-drag-layer",
+};
+
 function pill(name: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.className = "editor-tab";
@@ -36,7 +43,7 @@ function pill(name: string): HTMLButtonElement {
   return button;
 }
 
-function setup(a: string[], b: string[]) {
+function setup(a: string[], b: string[], options: Partial<TabDragOptions> = {}) {
   const host = document.createElement("div");
   document.body.replaceChildren(host);
   const strips = [a, b].map((names) => {
@@ -57,7 +64,7 @@ function setup(a: string[], b: string[]) {
   });
   const onPress = vi.fn();
   const onDrop = vi.fn();
-  const drag = createTabDrag({ host, strips: () => strips, onPress, onDrop });
+  const drag = createTabDrag({ host, parts: EDITOR_PARTS, strips: () => strips, onPress, onDrop, ...options });
   const names = (strip: TabDragStrip) => strip.pills().map((pill) => pill.firstChild?.textContent);
   return { host, strips, drag, onPress, onDrop, names };
 }
@@ -201,6 +208,20 @@ describe("createTabDrag", () => {
     expect(names(a)).toEqual(["a0", "a1", "a2"]);
     expect(lifted.classList.contains("floating")).toBe(false);
     expect(onDrop).not.toHaveBeenCalled();
+  });
+
+  it("keeps a tab in its row however far it is pulled, for a strip that asks", async () => {
+    const { strips, onDrop, names } = setup(["a0", "a1", "a2"], [], { staysInRow: true });
+    const [a] = strips;
+    const lifted = a.pills()[0];
+    await carry(lifted, [[160, 400]]);
+    expect(lifted.classList.contains("floating")).toBe(false);
+    expect(a.strip.querySelector(".editor-tab-gap")).not.toBeNull();
+    expect(lifted.style.transform).toBe(asStyled("transform", "translate3d(110px, 0px, 0)"));
+
+    pointer("pointerup", window, 160, 400);
+    expect(names(a)).toEqual(["a1", "a0", "a2"]);
+    expect(onDrop).toHaveBeenCalledWith({ from: a, index: 0, to: a, at: 1 });
   });
 
   it("sends the tab home on Escape, on the window losing focus, and on release", async () => {

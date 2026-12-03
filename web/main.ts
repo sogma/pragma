@@ -401,7 +401,7 @@ async function main(): Promise<void> {
   inspectorTabs.register(createGraphTab({ tabs: () => tabs, contextMenu }));
   // The assistant column and the inspector over its chat (view/assistantPanel.ts). After the
   // sidebar, whose restored width it gives way to, and the window controls, which raise its floor.
-  const inspector = wireAssistantPanel(settings, { commands, keybindings, menus });
+  const inspector = wireAssistantPanel(settings, { commands, keybindings, menus, contextMenu });
 
   wireThemeControl(settingTheme, settings.theme, contextMenu, window.pragmaElectron);
   wireZoom({ zoom: settings.zoom, bridge: window.pragmaElectron, commands, keybindings, menus, contextMenu });

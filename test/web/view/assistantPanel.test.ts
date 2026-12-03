@@ -9,7 +9,7 @@ import {
   type InspectorTabsService,
 } from "../../../web/services/inspectorTabs.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
-import { createMenus } from "../../../web/services/menus.ts";
+import { createMenus, type MenuItem } from "../../../web/services/menus.ts";
 import type { Setting } from "../../../web/services/settings.ts";
 import { createInspector, wireAssistantPanel } from "../../../web/view/assistantPanel.ts";
 
@@ -31,7 +31,8 @@ function fakeSetting<T>(initial: T): Setting<T> {
 
 function registries() {
   const commands = createCommands();
-  return { commands, keybindings: createKeybindings(commands), menus: createMenus(commands) };
+  const contextMenu = { open: vi.fn() };
+  return { commands, keybindings: createKeybindings(commands), menus: createMenus(commands), contextMenu };
 }
 
 // The column as web/index.html has it, trimmed to what the module reads.
@@ -39,10 +40,10 @@ beforeEach(() => {
   document.body.innerHTML = `
     <div id="header-assistant">
       <div id="inspector-tabs">
-        <button id="inspector-tab-tools"></button>
-        <button id="inspector-tab-links"></button>
-        <button id="inspector-tab-properties"></button>
-        <button id="inspector-tab-info"></button>
+        <button id="inspector-tab-tools" class="inspector-tab"></button>
+        <button id="inspector-tab-links" class="inspector-tab"></button>
+        <button id="inspector-tab-properties" class="inspector-tab"></button>
+        <button id="inspector-tab-info" class="inspector-tab"></button>
       </div>
       <button id="header-assistant-toggle"></button>
     </div>
@@ -89,6 +90,7 @@ function setup(
   sha256: (path: string) => Promise<string> = async () => DIGEST,
   contributed: InspectorTabsService = createInspectorTabs(),
   remembered = "",
+  saved: readonly string[] = [],
 ) {
   const fileInfo = vi.fn(info);
   const fileSha256 = vi.fn(sha256);
@@ -97,17 +99,21 @@ function setup(
   const collapsed = fakeSetting(false);
   const showAssistant = vi.fn();
   const height = fakeSetting<number | undefined>(undefined);
+  const order = fakeSetting(saved);
+  const contextMenu = { open: vi.fn() };
   const inspector = createInspector({
     fileInfo,
     fileSha256,
     folderTotals,
     view,
     collapsed,
+    order,
     height,
     showAssistant,
     contributed,
+    contextMenu,
   });
-  return { inspector, fileInfo, fileSha256, folderTotals, view, collapsed, showAssistant };
+  return { inspector, fileInfo, fileSha256, folderTotals, view, collapsed, order, showAssistant, contextMenu };
 }
 
 describe("the inspector's Info tab", () => {
@@ -363,9 +369,11 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("links"),
       collapsed: fakeSetting(false),
+      order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showAssistant: vi.fn(),
       contributed: createInspectorTabs(),
+      contextMenu: { open: vi.fn() },
     });
     const bar = el("#inspector-tabs > .rail-indicator");
     expect(bar.hidden).toBe(false);
@@ -414,9 +422,11 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("properties"),
       collapsed: fakeSetting(false),
+      order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showAssistant: vi.fn(),
       contributed: createInspectorTabs(),
+      contextMenu: { open: vi.fn() },
     });
     expect(el("#inspector-properties").hidden).toBe(false);
     expect(el("#inspector-tab-properties").getAttribute("aria-selected")).toBe("true");
@@ -430,9 +440,11 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("links"),
       collapsed: fakeSetting(false),
+      order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showAssistant: vi.fn(),
       contributed: createInspectorTabs(),
+      contextMenu: { open: vi.fn() },
     });
     expect(el("#inspector-links").hidden).toBe(false);
     expect(el("#inspector-info").hidden).toBe(true);
@@ -445,9 +457,11 @@ describe("the inspector's tabs", () => {
       folderTotals: vi.fn(),
       view: fakeSetting("tools"),
       collapsed: fakeSetting(true),
+      order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
       showAssistant: vi.fn(),
       contributed: createInspectorTabs(),
+      contextMenu: { open: vi.fn() },
     });
     expect(el("#assistant-inspector").classList.contains("collapsed")).toBe(true);
     expect(el("#inspector-tools").hidden).toBe(true);
@@ -463,6 +477,7 @@ describe("the inspector's tabs", () => {
         assistantWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(true),
+        inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
       registries(),
@@ -589,6 +604,7 @@ describe("the assistant's slide", () => {
         assistantWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
+        inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
       registries(),
@@ -619,6 +635,7 @@ describe("Toggle Assistant", () => {
         assistantWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
+        inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: fakeSetting<number | undefined>(undefined),
       },
       deps,
@@ -662,6 +679,7 @@ describe("the assistant's sizes", () => {
         assistantWidth: sizes.width,
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
+        inspectorTabOrder: fakeSetting<readonly string[]>([]),
         inspectorHeight: sizes.inspectorHeight,
       },
       registries(),
@@ -765,19 +783,19 @@ describe("the assistant's sizes", () => {
   });
 });
 
-describe("a contributed inspector tab", () => {
-  function contributedTab(id = "graph") {
-    return {
-      id,
-      label: "Graph",
-      icon: "<svg></svg>",
-      panel: document.createElement("div"),
-      setTab: vi.fn(),
-      onShow: vi.fn(),
-      onHide: vi.fn(),
-    } satisfies InspectorTab;
-  }
+function contributedTab(id = "graph") {
+  return {
+    id,
+    label: "Graph",
+    icon: "<svg></svg>",
+    panel: document.createElement("div"),
+    setTab: vi.fn(),
+    onShow: vi.fn(),
+    onHide: vi.fn(),
+  } satisfies InspectorTab;
+}
 
+describe("a contributed inspector tab", () => {
   it("draws before Info, and its panel shows only while it is picked", () => {
     const contributed = createInspectorTabs();
     const tab = contributedTab();
@@ -838,5 +856,142 @@ describe("a contributed inspector tab", () => {
     const contributed = createInspectorTabs();
     contributed.register(contributedTab());
     expect(() => contributed.register(contributedTab())).toThrow(/already registered/);
+  });
+});
+
+describe("the inspector's tab order", () => {
+  const strip = () =>
+    [...el("#inspector-tabs").querySelectorAll(":scope > button")].map((tab) => tab.id.replace("inspector-tab-", ""));
+  const bar = () => el("#inspector-tabs > .rail-indicator");
+  const press = (selector: string, key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true, ...init });
+    el(selector).dispatchEvent(event);
+    return event;
+  };
+
+  it("draws the saved order, the bar stepping along it", () => {
+    setup(undefined, undefined, undefined, "", ["info", "properties", "links", "tools"]);
+    expect(strip()).toEqual(["info", "properties", "links", "tools"]);
+    expect(bar().style.transform).toBe("translateX(0%)");
+
+    el("#inspector-tab-tools").click();
+    expect(bar().style.transform).toBe("translateX(300%)");
+  });
+
+  it("puts a tab the saved order lacks after the tab it follows by default", () => {
+    const contributed = createInspectorTabs();
+    contributed.register(contributedTab("graph"));
+    setup(undefined, undefined, contributed, "", ["info", "tools", "links", "properties"]);
+    expect(strip()).toEqual(["info", "tools", "links", "properties", "graph"]);
+  });
+
+  it("keeps the place of a tab not registered, through a move, for when it comes", () => {
+    const contributed = createInspectorTabs();
+    const { order } = setup(undefined, undefined, contributed, "", ["graph", "info", "tools", "links", "properties"]);
+    expect(strip()).toEqual(["info", "tools", "links", "properties"]);
+
+    press("#inspector-tab-links", "ArrowLeft");
+    expect(strip()).toEqual(["info", "links", "tools", "properties"]);
+    expect(order.get()).toEqual(["graph", "info", "links", "tools", "properties"]);
+
+    contributed.register(contributedTab("graph"));
+    expect(strip()).toEqual(["graph", "info", "links", "tools", "properties"]);
+  });
+
+  it("moves the focused tab with Alt+Left and Alt+Right, keeping its focus", () => {
+    const { order } = setup();
+    el("#inspector-tab-tools").focus();
+
+    expect(press("#inspector-tab-tools", "ArrowRight").defaultPrevented).toBe(true);
+    expect(strip()).toEqual(["links", "tools", "properties", "info"]);
+    expect(order.get()).toEqual(["links", "tools", "properties", "info"]);
+    expect(document.activeElement).toBe(el("#inspector-tab-tools"));
+    // Info, still selected, has kept its place.
+    expect(bar().style.transform).toBe("translateX(300%)");
+
+    press("#inspector-tab-info", "ArrowLeft");
+    expect(strip()).toEqual(["links", "tools", "info", "properties"]);
+    expect(bar().style.transform).toBe("translateX(200%)");
+  });
+
+  it("takes Alt+Left at the start of the strip without moving, and leaves Mod+Alt+arrows alone", () => {
+    const { order } = setup();
+    expect(press("#inspector-tab-tools", "ArrowLeft").defaultPrevented).toBe(true);
+    expect(press("#inspector-tab-tools", "ArrowRight", { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(press("#inspector-tab-tools", "ArrowRight", { altKey: false }).defaultPrevented).toBe(false);
+    expect(strip()).toEqual(["tools", "links", "properties", "info"]);
+    expect(order.get()).toEqual([]);
+  });
+
+  describe("dragged", () => {
+    // jsdom lays nothing out: every tab, and the gap holding a carried one's
+    // place, is 44px wide in DOM order, in a strip 300px wide.
+    const original = Element.prototype.getBoundingClientRect;
+    beforeEach(() => {
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        const box = (left: number, width: number) => new DOMRect(left, 0, width, 40);
+        if (this.id === "inspector-tabs" || this.classList.contains("inspector-tab-drag-layer")) return box(0, 300);
+        const row = [...(this.parentElement?.children ?? [])].filter((each) =>
+          each.matches(":is(#inspector-tabs > .inspector-tab, .inspector-tab-gap)"),
+        );
+        return row.includes(this) ? box(row.indexOf(this) * 44, 44) : box(0, 0);
+      };
+    });
+    afterEach(() => {
+      Element.prototype.getBoundingClientRect = original;
+    });
+
+    const pointer = (type: string, target: Element | Window, x: number) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: 20 }));
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    it("lands where it is let go, and the order is saved", async () => {
+      const { order } = setup();
+      pointer("pointerdown", el("#inspector-tab-tools"), 22);
+      pointer("pointermove", window, 110);
+      await frame();
+      expect(el("#inspector-tabs").classList.contains("tab-dragging")).toBe(true);
+
+      pointer("pointerup", window, 110);
+      expect(strip()).toEqual(["links", "properties", "tools", "info"]);
+      expect(order.get()).toEqual(["links", "properties", "tools", "info"]);
+      expect(el("#inspector-tabs").classList.contains("tab-dragging")).toBe(false);
+    });
+
+    it("goes home on Escape, saving nothing", async () => {
+      const { order } = setup();
+      pointer("pointerdown", el("#inspector-tab-tools"), 22);
+      pointer("pointermove", window, 110);
+      await frame();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      pointer("pointerup", window, 110);
+      expect(strip()).toEqual(["tools", "links", "properties", "info"]);
+      expect(order.get()).toEqual([]);
+    });
+  });
+
+  it("offers Reset Tab Order on a right-click once the order is not the default", () => {
+    const { order, contextMenu } = setup();
+    const rightClick = () => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 10 });
+      el("#inspector-tab-links").dispatchEvent(event);
+      return event;
+    };
+    expect(rightClick().defaultPrevented).toBe(false);
+    expect(contextMenu.open).not.toHaveBeenCalled();
+
+    press("#inspector-tab-tools", "ArrowRight");
+    press("#inspector-tab-tools", "ArrowLeft");
+    expect(rightClick().defaultPrevented).toBe(false);
+
+    press("#inspector-tab-info", "ArrowLeft");
+    expect(rightClick().defaultPrevented).toBe(true);
+    const [{ items, at }] = contextMenu.open.mock.calls[0];
+    expect(items.map((item: MenuItem) => item.label)).toEqual(["Reset Tab Order"]);
+    expect(at).toEqual({ x: 40, y: 10 });
+
+    items[0].run();
+    expect(strip()).toEqual(["tools", "links", "properties", "info"]);
+    expect(order.get()).toEqual([]);
   });
 });
