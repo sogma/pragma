@@ -5,6 +5,16 @@ import { treeRow } from "./tree.ts";
 // end: the syntax the caret reveals, a wikilink opened by a click and a
 // checkbox's one-character write need real layout and real clicks.
 
+// Opens `name` from the tree and waits for its tab. The open closes any
+// menu as the tab arrives, after the file has loaded, so a ⋮ click made
+// before then opens a menu the open shuts again.
+async function openFromTree(page: Page, name: string): Promise<void> {
+  await (await treeRow(page, name)).click();
+  await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText(
+    name.replace(/\.[^.]+$/, ""),
+  );
+}
+
 async function toggleSourceMode(page: Page): Promise<void> {
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: "Source mode" }).click();
@@ -133,7 +143,7 @@ test("turns the Format column on from ⋮ and writes a mark and a kind of line f
     ((await (await request.get(`/api/file?path=${name}`)).json()) as { content: string }).content;
 
   await page.goto("/");
-  await (await treeRow(page, name)).click();
+  await openFromTree(page, name);
   const column = page.locator(".format-column");
   await expect(column).toBeHidden();
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
@@ -176,7 +186,7 @@ test("drags the Format column's foot to bring more tools in", async ({ page, req
   expect(created.ok()).toBe(true);
 
   await page.goto("/");
-  await (await treeRow(page, name)).click();
+  await openFromTree(page, name);
   const column = page.locator(".format-column");
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: /^Format$/ }).click();
@@ -227,7 +237,7 @@ test("writes a screenplay's scene heading from the picker and underlines a word 
     ((await (await request.get(`/api/file?path=${name}`)).json()) as { content: string }).content;
 
   await page.goto("/");
-  await (await treeRow(page, name)).click();
+  await openFromTree(page, name);
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: /^Format$/ }).click();
   const column = page.locator(".format-column");
