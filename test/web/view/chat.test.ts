@@ -221,7 +221,7 @@ describe("a turn in Editing", () => {
     const deps = setup("editing");
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Made it.",
-      proposedDocument: { parentPath: "notes", name: "aria.md", type: "file", content: "# Aria\n" },
+      changes: [{ kind: "create", parentPath: "notes", name: "aria.md", type: "file", content: "# Aria\n" }],
     });
     vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "notes/aria.md", type: "file" });
 
@@ -240,7 +240,7 @@ describe("a turn in Editing", () => {
     const deps = setup("editing", { trashEntry: vi.fn(async () => undefined) });
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Made it.",
-      proposedDocument: { parentPath: "site", name: "aria.md", type: "file", content: "# Aria\n" },
+      changes: [{ kind: "create", parentPath: "site", name: "aria.md", type: "file", content: "# Aria\n" }],
     });
     vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "site/aria.md", type: "file" });
 
@@ -256,7 +256,7 @@ describe("a turn in Editing", () => {
     setup("editing", { trashEntry: vi.fn(async () => ({ unpublishNote: note })) });
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Made it.",
-      proposedDocument: { parentPath: "site", name: "aria.md", type: "file", content: "# Aria\n" },
+      changes: [{ kind: "create", parentPath: "site", name: "aria.md", type: "file", content: "# Aria\n" }],
     });
     vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "site/aria.md", type: "file" });
 
@@ -269,7 +269,7 @@ describe("a turn in Editing", () => {
     setup("editing");
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Fixed.",
-      proposedEdit: { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" },
+      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
     });
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" }).mockResolvedValueOnce({ revision: "r3" });
 
@@ -288,7 +288,7 @@ describe("a turn in Editing", () => {
     const conflict = () => new SaveConflictError("Changed on disk", 409);
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Fixed.",
-      proposedEdit: { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" },
+      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
     });
     vi.mocked(putFile).mockRejectedValueOnce(conflict());
     await sendTurn();
@@ -297,7 +297,7 @@ describe("a turn in Editing", () => {
 
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Fixed.",
-      proposedEdit: { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" },
+      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
     });
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" }).mockRejectedValueOnce(conflict());
     await sendTurn();
@@ -312,7 +312,7 @@ describe("a turn in Editing", () => {
     });
     setup("editing", { proposeEdit });
     const edit = { path: "a.md", before: "one\n", newContent: "two\n", revision: "r" };
-    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", currentDocumentEdit: edit });
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", changes: [{ kind: "edit", ...edit }] });
 
     await sendTurn();
     expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function), true);
@@ -325,6 +325,46 @@ describe("a turn in Editing", () => {
       expect.any(Function),
       true,
     );
+  });
+});
+
+describe("a turn that changes several files", () => {
+  const changes: NonNullable<ChatResponse["changes"]> = [
+    { kind: "create", parentPath: "cast", name: "mara.md", type: "file", content: "# Mara\n" },
+    { kind: "edit", path: "outline.md", before: "# Outline\n", newContent: "# Outline\n\n[[mara]]\n", revision: "r1" },
+  ];
+  const cardLabels = () =>
+    [...document.querySelectorAll("#chat-messages .chat-message.confirm")].map(
+      (card) => card.firstElementChild?.textContent,
+    );
+
+  it("shows a card for each change, in the order given", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here they are.", changes });
+    await sendTurn();
+    expect(cardLabels()).toEqual(["Create file cast/mara.md?", "Apply this edit to outline.md?"]);
+    expect(postCreateEntry).not.toHaveBeenCalled();
+    expect(putFile).not.toHaveBeenCalled();
+  });
+
+  it("in Editing applies each in the order given, opening none of them", async () => {
+    const deps = setup("editing");
+    const order: string[] = [];
+    vi.mocked(postCreateEntry).mockImplementationOnce(async () => {
+      order.push("create");
+      return { path: "cast/mara.md", type: "file" };
+    });
+    vi.mocked(putFile).mockImplementationOnce(async () => {
+      order.push("edit");
+      return { revision: "r2" };
+    });
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", changes });
+
+    await sendTurn();
+    expect(order).toEqual(["create", "edit"]);
+    expect(putFile).toHaveBeenCalledWith("outline.md", "# Outline\n\n[[mara]]\n", "r1", { source: "copilot" });
+    expect(cardLabels()).toEqual(["Created cast/mara.md.", "Edited outline.md."]);
+    expect(deps.revealCreatedEntry).not.toHaveBeenCalled();
+    expect(deps.tabs.openSpacePath).not.toHaveBeenCalled();
   });
 });
 
@@ -368,7 +408,7 @@ describe("a turn that ends without a reply", () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "",
       unanswered: { reason: "outputLimit", outputTokens: 64000, thinking: true },
-      proposedDocument: { parentPath: "notes", name: "card.md", type: "file", content: "# Card\n" },
+      changes: [{ kind: "create", parentPath: "notes", name: "card.md", type: "file", content: "# Card\n" }],
     });
     vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "notes/card.md", type: "file" });
 
@@ -382,7 +422,7 @@ describe("a turn in Suggesting", () => {
   it("writes nothing until the writer applies it", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Here's a fix.",
-      proposedEdit: { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" },
+      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
     });
 
     await sendTurn();
@@ -409,7 +449,7 @@ describe("a turn in Suggesting", () => {
       open = true;
     });
     const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
-    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", proposedEdit: edit });
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", changes: [{ kind: "edit", ...edit }] });
     await sendTurn();
 
     vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
@@ -430,7 +470,7 @@ describe("a turn in Suggesting", () => {
     const deps = setup();
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Here's a fix.",
-      proposedEdit: { path: "story.flow.html", before: "old\n", newContent: "new\n", revision: "r1" },
+      changes: [{ kind: "edit", path: "story.flow.html", before: "old\n", newContent: "new\n", revision: "r1" }],
     });
     await sendTurn();
 
@@ -460,7 +500,7 @@ describe("a turn about the screen", () => {
     const proposeEdit = vi.fn<ChatDeps["proposeEdit"]>(() => 2);
     setup("suggesting", { proposeEdit });
     const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
-    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", proposedEdit: edit });
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", changes: [{ kind: "edit", ...edit }] });
 
     await sendTurn();
     expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function));
@@ -660,7 +700,7 @@ describe("a chat per scope", () => {
     press({});
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
     look("projects/b", "projects/b");
-    reply({ reply: "Tightened.", currentDocumentEdit: edit });
+    reply({ reply: "Tightened.", changes: [{ kind: "edit", ...edit }] });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(transcript()).toEqual([]);
 
@@ -695,7 +735,7 @@ describe("a kept chat", () => {
   it("keeps a pending card's words as not decided, then its outcome in their place", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Here's a fix.",
-      proposedEdit: { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" },
+      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
     });
     await sendTurn();
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });

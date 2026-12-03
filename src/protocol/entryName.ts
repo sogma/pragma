@@ -7,6 +7,8 @@
 // paste is repaired, since nobody is there to ask; a typed title is not a
 // name, so one is derived and the title keeps every character.
 
+import { hasKnownKind } from "./types.ts";
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters in a filename are exactly what this matches
 const ILLEGAL_NAME_CHARS = /[<>:"|?*\u0000-\u001f]/;
 // The same class, global, for the repairing spelling only. Kept separate
@@ -28,6 +30,21 @@ export function illegalEntryNameReason(name: string): string | null {
   if (ILLEGAL_NAME_CHARS.test(name)) return "A name can't contain < > : \" | ? * or control characters";
   if (isHiddenName(name)) return "A name can't start with a dot";
   return null;
+}
+
+/** Why a name given for a new entry can't be used, or null if it can: one
+ * name, never a path, legal on every host. */
+export function newEntryNameProblem(name: string): string | null {
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) return "Invalid name";
+  return illegalEntryNameReason(name);
+}
+
+/** The name a new file is made under. One of no kind Pragma opens becomes a
+ * note, so nothing is made that can't be opened, or that hides while every
+ * file type isn't shown. The test is the kind, not "has an extension": by
+ * the last-dot reading, `Police find $59.1m painting` has one. */
+export function createdFileName(name: string): string {
+  return !isHiddenName(name) && hasKnownKind(name) ? name : `${name}.md`;
 }
 
 /** The same rule applied rather than reported, for a name that came from

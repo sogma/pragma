@@ -1536,25 +1536,26 @@ export interface ProposedFileEdit {
   revision: string;
 }
 
+// A file or folder the copilot proposes to create, under the name the
+// create route makes it with. `content` is present when a file should be
+// born with text (a new applet, say) rather than empty.
+export interface ProposedCreate {
+  parentPath: string;
+  name: string;
+  type: "file" | "directory";
+  content?: string;
+}
+
+/** One file or folder a turn proposes to create or change. */
+export type ProposedChange = ({ kind: "create" } & ProposedCreate) | ({ kind: "edit" } & ProposedFileEdit);
+
 export interface ChatResponse {
   reply: string;
-  // Set when the copilot proposes an edit to the document on screen. The
-  // client draws it over the open document for the writer to accept or
-  // reject; nothing is written until they do.
-  currentDocumentEdit?: ProposedFileEdit;
-  // Set when the copilot proposes creating a document. `content` is present
-  // when the file should be born with text (a new applet, say) rather than
-  // empty — the confirm card shows it as a diff before the writer accepts.
-  proposedDocument?: {
-    parentPath: string;
-    name: string;
-    type: "file" | "directory";
-    content?: string;
-  };
-  // Set when the copilot proposes rewriting an existing space file that isn't
-  // the one currently open. `before` is the file's current text, sent down so
-  // the confirm card can render the diff without a second fetch.
-  proposedEdit?: ProposedFileEdit;
+  // The files and folders the copilot proposes to create or change, one
+  // entry each, in the order they are written: a folder before what goes in
+  // it. Nothing is written until the writer accepts, or in Editing as the
+  // reply arrives. An edit to a document on screen is drawn over it.
+  changes?: ProposedChange[];
   // Set when the copilot proposes an image. Nothing is made until the writer
   // picks the image model on its card and generates it there.
   proposedImage?: ProposedImage;

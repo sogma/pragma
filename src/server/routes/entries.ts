@@ -28,7 +28,13 @@ import type {
   UploadEntryResponse,
 } from "../../protocol/api.ts";
 import { bookmarksAfterDelete, bookmarksAfterMove } from "../../protocol/bookmarks.ts";
-import { illegalEntryNameReason, isHiddenName, sanitizeEntryName } from "../../protocol/entryName.ts";
+import {
+  createdFileName,
+  illegalEntryNameReason,
+  isHiddenName,
+  newEntryNameProblem,
+  sanitizeEntryName,
+} from "../../protocol/entryName.ts";
 import { parseSortChoice, toSortValue } from "../../protocol/folderSort.ts";
 import { isPrivate, parseFrontmatter, withoutPublishState } from "../../protocol/frontmatter.ts";
 import { presetsAfterDelete, presetsAfterMove } from "../../protocol/presets.ts";
@@ -84,7 +90,7 @@ import {
   renameStructureEntry,
   writeStructure,
 } from "../structure.ts";
-import { isSpaceListedFile, isTreeVisibleFile, spaceListing } from "../tree.ts";
+import { isSpaceListedFile, spaceListing } from "../tree.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
@@ -192,20 +198,13 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     }
 
     const name = body.name?.trim() ?? "";
-    if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
-      return c.text("Invalid name", 400);
-    }
     // Refused rather than repaired, unlike upload's: someone typed this, so
     // they can be told which rule it broke instead of finding the file
     // under a name they didn't choose.
-    const illegal = illegalEntryNameReason(name);
-    if (illegal) return c.text(illegal, 400);
+    const problem = newEntryNameProblem(name);
+    if (problem) return c.text(problem, 400);
 
-    // A file of no kind Pragma opens becomes a note, so nothing is created
-    // that can't be opened, or hidden while every file type isn't shown.
-    // The test is the kind, not "has an extension": by the last-dot
-    // reading, a title like `Police find $59.1m painting` has one.
-    const entryName = body.type === "file" && !isTreeVisibleFile(name) ? `${name}.md` : name;
+    const entryName = body.type === "file" ? createdFileName(name) : name;
 
     const parent = resolveRootedPath(spaceRoot, atRoot(body.parentPath), "write");
     const parentDir = parent.filePath;

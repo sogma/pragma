@@ -15,6 +15,7 @@ import type {
   ChatSentence,
   ChatSummary,
   CreateEntryResponse,
+  ProposedCreate,
   ProposedFileEdit,
   ProposedImage,
 } from "../../src/protocol/api.ts";
@@ -66,6 +67,14 @@ export const CHAT_LINK_MENU = "chat.link";
 
 /** The menu a right-click on a row of the Chats list opens. */
 export const CHAT_ROW_MENU = "chat.row";
+
+// A change's edit as the editor takes one.
+const fileEdit = ({ path, before, newContent, revision }: ProposedFileEdit): ProposedFileEdit => ({
+  path,
+  before,
+  newContent,
+  revision,
+});
 
 // A path in a card's words, with what follows it at once.
 const named = (path: string, after?: string): ChatSentence[number] =>
@@ -682,7 +691,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // created until the writer clicks Create. When the proposal carries
   // `content` (scaffolding an applet), the card also shows it as an
   // all-add diff so the writer reviews the code before committing.
-  function appendCreateConfirmCard(thread: Thread, proposed: NonNullable<ChatResponse["proposedDocument"]>): void {
+  function appendCreateConfirmCard(thread: Thread, proposed: ProposedCreate): void {
     const displayPath = joinSpacePath(proposed.parentPath, proposed.name);
     const kind = proposed.type === "directory" ? "folder" : "file";
     const keepCard = cardKeeper(thread);
@@ -1120,10 +1129,10 @@ export function wireChat(deps: ChatDeps): Chat {
     );
   }
 
-  // Editing: a new entry is created at once and opened as a hand-made one
-  // is. Undo moves it to the Trash, so nothing the writer added to it since
-  // is lost for good.
-  async function applyCreate(thread: Thread, proposed: NonNullable<ChatResponse["proposedDocument"]>): Promise<void> {
+  // Editing: a new entry is created at once and, with `reveal`, opened as a
+  // hand-made one is. Undo moves it to the Trash, so nothing the writer
+  // added to it since is lost for good.
+  async function applyCreate(thread: Thread, proposed: ProposedCreate, reveal: boolean): Promise<void> {
     const displayPath = joinSpacePath(proposed.parentPath, proposed.name);
     let created: CreateEntryResponse;
     try {
@@ -1152,7 +1161,7 @@ export function wireChat(deps: ChatDeps): Chat {
         note: `(The writer undid creating "${created.path}"; it's in the Trash.)`,
       };
     });
-    await deps.revealCreatedEntry(created);
+    if (reveal) await deps.revealCreatedEntry(created);
   }
 
   // A reply takes a few seconds: the dots stand in for it in the meantime,
@@ -1192,20 +1201,23 @@ export function wireChat(deps: ChatDeps): Chat {
       await thread.kept;
       const pick = deps.chatPick.request();
       const response = await postChat(focused, { chat: thread.chat, scope: thread.scope, message: text }, pick, beside);
-      const { currentDocumentEdit, proposedDocument, proposedEdit, proposedImage } = response;
+      const { changes = [], proposedImage } = response;
       stopWaiting();
       for (const el of answerElements(response)) append(thread, el);
       // The mode the turn was sent in, not the chip's now: the model was told
-      // its changes were made, so they're applied even if the chip moved. An
-      // edit to another file goes over it in the editor while it's on screen.
+      // its changes were made, so they're applied even if the chip moved, in
+      // the order given. An edit to a file on screen goes over it in the
+      // editor. Several new files open none: each card names its own.
       if (pick.mode === "editing") {
-        if (currentDocumentEdit) await applyInlineEdit(thread, currentDocumentEdit);
-        if (proposedDocument) await applyCreate(thread, proposedDocument);
-        if (proposedEdit) await applyInlineEdit(thread, proposedEdit);
+        for (const change of changes) {
+          if (change.kind === "create") await applyCreate(thread, change, changes.length === 1);
+          else await applyInlineEdit(thread, fileEdit(change));
+        }
       } else {
-        if (currentDocumentEdit) appendInlineProposal(thread, currentDocumentEdit);
-        if (proposedDocument) appendCreateConfirmCard(thread, proposedDocument);
-        if (proposedEdit) appendInlineProposal(thread, proposedEdit);
+        for (const change of changes) {
+          if (change.kind === "create") appendCreateConfirmCard(thread, change);
+          else appendInlineProposal(thread, fileEdit(change));
+        }
       }
       if (proposedImage) appendImageCard(thread, proposedImage);
     } catch (error) {

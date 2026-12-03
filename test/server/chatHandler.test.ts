@@ -260,7 +260,7 @@ describe("runChatOn", () => {
         { finish: "length" },
       ]);
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make a card", { mode: "editing" });
-      expect(result.proposedDocument).toMatchObject({ name: "card.md", content: "# Card\n" });
+      expect(result.changes).toMatchObject([{ kind: "create", name: "card.md", content: "# Card\n" }]);
       expect(result.unanswered?.reason).toBe("outputLimit");
     });
 
@@ -353,7 +353,7 @@ describe("runChatOn", () => {
 
     const result = await runChatOn(model, spaceRoot, { view: "table", filePath: tablePath }, [], "add a row");
 
-    expect(result.proposedEdit).toBeUndefined();
+    expect(result.changes).toBeUndefined();
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
   });
 
@@ -399,19 +399,22 @@ describe("runChatOn", () => {
     const onTable = await runChatOn(toTable, spaceRoot, { view: "document", filePath: notePath }, [], "add a row", {
       beside: { view: "table", filePath: tablePath },
     });
-    expect(onTable.proposedEdit).toBeUndefined();
+    expect(onTable.changes).toBeUndefined();
     expect(String(toTable.doStreamCalls[0].prompt[0].content)).toContain("can't be changed from chat while");
 
     const besidePath = path.join(spaceRoot, "other.md");
     await writeFile(besidePath, "old\n", "utf8");
     const toDocument = scripted([
+      { toolCall: { name: "read_space_file", input: { path: "other.md" } } },
       { toolCall: { name: "propose_edit_file", input: { path: "other.md", newContent: "new\n" } } },
       { text: "Proposed." },
     ]);
     const onDocument = await runChatOn(toDocument, spaceRoot, { view: "document", filePath: notePath }, [], "fix it", {
       beside: { view: "document", filePath: besidePath },
     });
-    expect(onDocument.proposedEdit).toMatchObject({ path: "other.md", before: "old\n", newContent: "new\n" });
+    expect(onDocument.changes).toMatchObject([
+      { kind: "edit", path: "other.md", before: "old\n", newContent: "new\n" },
+    ]);
   });
 
   it("reads Pragma's spec a section at a time, and is told to before writing a format", async () => {
@@ -459,7 +462,8 @@ describe("runChatOn", () => {
 
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("Nothing was proposed");
     expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain("Pragma filled in");
-    const shown = parseFlowFile(result.proposedDocument?.content ?? "");
+    const [change] = result.changes ?? [];
+    const shown = parseFlowFile(change?.kind === "create" ? (change.content ?? "") : "");
     expect(shown?.graph.nodes.find((node) => node.id === "v")?.config.varSlots).toEqual([2]);
   });
 
@@ -470,14 +474,15 @@ describe("runChatOn", () => {
       "utf8",
     );
     const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: "old.flow.html" } } },
       { toolCall: { name: "propose_edit_file", input: { path: "old.flow.html", newContent: "<html>nope</html>" } } },
       { text: "Couldn't." },
     ]);
 
     const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "fix it");
 
-    expect(result.proposedEdit).toBeUndefined();
-    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("isn't a Flow Pragma can read");
+    expect(result.changes).toBeUndefined();
+    expect(toolOutput(model, 2)).toContain("isn't a Flow Pragma can read");
   });
 
   // `.git/config` can hold a remote's credentials, and a refusal naming the
@@ -1042,12 +1047,15 @@ describe("runChatOn", () => {
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "add a line");
 
     expect(result.reply).toBe("Added a line.");
-    expect(result.currentDocumentEdit).toEqual({
-      path: "note.md",
-      before: "# Draft\n",
-      newContent: "# Draft\n\nMore.\n",
-      revision: revisionOf("# Draft\n"),
-    });
+    expect(result.changes).toEqual([
+      {
+        kind: "edit",
+        path: "note.md",
+        before: "# Draft\n",
+        newContent: "# Draft\n\nMore.\n",
+        revision: revisionOf("# Draft\n"),
+      },
+    ]);
     expect(await readFile(notePath, "utf8")).toBe("# Draft\n");
     expect(model.doStreamCalls).toHaveLength(3);
   });
@@ -1065,18 +1073,23 @@ describe("runChatOn", () => {
 
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "add a line");
 
-    expect(result.currentDocumentEdit?.before).toBe("# Draft\n");
+    expect(result.changes).toMatchObject([{ kind: "edit", before: "# Draft\n", revision: revisionOf("# Draft\n") }]);
   });
 
-  it("reads the file for the proposal's base when the model edits without a full read", async () => {
+  it("refuses an edit to the open document the model hasn't read whole this turn", async () => {
     const model = scripted([
+      { toolCall: { name: "read_current_document", input: { startLine: 1, endLine: 1 } } },
       { toolCall: { name: "edit_current_document", input: { newContent: "# Draft\n\nMore.\n" } } },
       { text: "Added a line." },
     ]);
 
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "add a line");
 
-    expect(result.currentDocumentEdit?.before).toBe("# Draft\n");
+    expect(result.changes).toBeUndefined();
+    expect(toolOutput(model, 2)).toBe(
+      "Nothing was proposed: read the whole document first, with read_current_document and no line " +
+        "numbers, so your edit is based on all of it.",
+    );
   });
 
   it("records a create proposal without writing anything", async () => {
@@ -1087,8 +1100,7 @@ describe("runChatOn", () => {
 
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "new note");
 
-    expect(result.proposedDocument).toEqual({ parentPath: "", name: "aria.md", type: "file" });
-    expect(result.currentDocumentEdit).toBeUndefined();
+    expect(result.changes).toEqual([{ kind: "create", parentPath: "", name: "aria.md", type: "file" }]);
     await expect(readFile(path.join(spaceRoot, "aria.md"), "utf8")).rejects.toThrow();
   });
 
@@ -1574,7 +1586,7 @@ describe("runChatOn", () => {
       mode: "editing",
     });
 
-    expect(result.currentDocumentEdit?.newContent).toBe("# Draft\n\nMore.\n");
+    expect(result.changes).toMatchObject([{ kind: "edit", newContent: "# Draft\n\nMore.\n" }]);
     expect(await readFile(notePath, "utf8")).toBe("# Draft\n");
     expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("Editing mode");
     expect(JSON.stringify(model.doStreamCalls[2].prompt.at(-1))).toContain("Changes applied to the document");
@@ -1583,17 +1595,141 @@ describe("runChatOn", () => {
   it("records the revision of the file a proposed edit was read from", async () => {
     await writeFile(path.join(spaceRoot, "other.md"), "old\n", "utf8");
     const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: "other.md" } } },
       { toolCall: { name: "propose_edit_file", input: { path: "other.md", newContent: "new\n" } } },
       { text: "done" },
     ]);
 
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "fix it");
 
-    expect(result.proposedEdit).toEqual({
-      path: "other.md",
-      before: "old\n",
-      newContent: "new\n",
-      revision: revisionOf("old\n"),
+    expect(result.changes).toEqual([
+      { kind: "edit", path: "other.md", before: "old\n", newContent: "new\n", revision: revisionOf("old\n") },
+    ]);
+  });
+
+  it("bases an edit to another file on the model's whole read of it, not on the file as it is by then", async () => {
+    const other = path.join(spaceRoot, "other.md");
+    await writeFile(other, "old\n", "utf8");
+    const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: "other.md" } } },
+      {
+        // The writer's save lands between the model's read and its edit.
+        before: () => writeFile(other, "old\nTyped meanwhile.\n", "utf8"),
+        toolCall: { name: "propose_edit_file", input: { path: "other.md", newContent: "new\n" } },
+      },
+      { text: "done" },
+    ]);
+
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "fix it");
+
+    expect(result.changes).toMatchObject([{ kind: "edit", before: "old\n", revision: revisionOf("old\n") }]);
+  });
+
+  it("refuses an edit to another file the model hasn't read whole this turn", async () => {
+    await writeFile(path.join(spaceRoot, "other.md"), "# Old\n\ntext\n", "utf8");
+    const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: "other.md", section: "Old" } } },
+      { toolCall: { name: "propose_edit_file", input: { path: "other.md", newContent: "new\n" } } },
+      { text: "done" },
+    ]);
+
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "fix it");
+
+    expect(result.changes).toBeUndefined();
+    expect(toolOutput(model, 2)).toBe(
+      "Nothing was proposed: read `other.md` whole first, with read_space_file and no section, so your " +
+        "edit is based on all of it.",
+    );
+  });
+
+  describe("a turn that changes several files", () => {
+    const call = (name: string, input: object) => ({ toolCall: { name, input } });
+    const create = (parentPath: string, name: string, type = "file", content?: string) =>
+      call("propose_create_document", { parentPath, name, type, ...(content !== undefined && { content }) });
+
+    it("hands back every change, a file in a folder only once the folder is proposed", async () => {
+      await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
+      const model = scripted([
+        create("cast", "mara.md", "file", "# Mara\n"),
+        create("", "cast", "directory"),
+        create("cast", "mara.md", "file", "# Mara\n"),
+        create("", "jon.md", "file", "# Jon\n"),
+        call("read_space_file", { path: "outline.md" }),
+        call("propose_edit_file", { path: "outline.md", newContent: "# Outline\n\n[[cast/mara]]\n" }),
+        { text: "Proposed the sheets and the link." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheets");
+
+      expect(result.changes?.map((change) => (change.kind === "create" ? change.name : change.path))).toEqual([
+        "cast",
+        "mara.md",
+        "jon.md",
+        "outline.md",
+      ]);
+      expect(toolOutput(model, 1)).toBe(
+        "Nothing was proposed: there's no folder `cast`: propose creating it first, then the file in it.",
+      );
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("call the tool once for each");
+    });
+
+    it("keeps one change to a path, the later in the earlier's place", async () => {
+      const model = scripted([
+        create("", "mara.md", "file", "# Mara\n"),
+        create("", "jon.md", "file", "# Jon\n"),
+        create("", "Mara.md", "file", "# Mara, again\n"),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheets");
+
+      expect(result.changes).toMatchObject([
+        { kind: "create", name: "Mara.md", content: "# Mara, again\n" },
+        { kind: "create", name: "jon.md" },
+      ]);
+      expect(toolOutput(model, 3)).toBe(
+        "Proposed `Mara.md`. It takes the place of your earlier proposal for that path.",
+      );
+    });
+
+    it("gives a file it's creating the text an edit to it gives", async () => {
+      const model = scripted([
+        create("", "mara.md", "file", "# Mara\n"),
+        call("propose_edit_file", { path: "mara.md", newContent: "# Mara\n\nA climber.\n" }),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheet");
+
+      expect(result.changes).toEqual([
+        { kind: "create", parentPath: "", name: "mara.md", type: "file", content: "# Mara\n\nA climber.\n" },
+      ]);
+    });
+
+    it("names a new file as the create route will, and refuses one it would refuse", async () => {
+      await writeFile(path.join(spaceRoot, "jon.md"), "# Jon\n", "utf8");
+      const model = scripted([
+        create("", "Mara"),
+        create("", "JON.md"),
+        create("", "a:b.md"),
+        create("nowhere", "x.md"),
+        create("note.md", "x.md"),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheets");
+
+      expect(result.changes).toEqual([{ kind: "create", parentPath: "", name: "Mara.md", type: "file" }]);
+      expect(toolOutput(model, 2)).toBe(
+        "Nothing was proposed: `jon.md` already exists. To change it, use propose_edit_file.",
+      );
+      expect(toolOutput(model, 3)).toBe(
+        "Nothing was proposed: A name can't contain < > : \" | ? * or control characters.",
+      );
+      expect(toolOutput(model, 4)).toBe(
+        "Nothing was proposed: there's no folder `nowhere`: propose creating it first, then the file in it.",
+      );
+      expect(toolOutput(model, 5)).toBe("Nothing was proposed: `note.md` is a file, not a folder.");
     });
   });
 
@@ -1726,46 +1862,54 @@ describe("runChatOn", () => {
 
       const result = await runChatOn(model, spaceRoot, openNote(), [], "say it's wide");
 
-      expect(result.currentDocumentEdit).toMatchObject({
-        path: NOTE,
-        before: "# Day one\nThe tunnel shot.\n",
-        newContent: "# Day one\nThe wide tunnel shot.\n",
-      });
+      expect(result.changes).toMatchObject([
+        {
+          kind: "edit",
+          path: NOTE,
+          before: "# Day one\nThe tunnel shot.\n",
+          newContent: "# Day one\nThe wide tunnel shot.\n",
+        },
+      ]);
     });
 
     it("proposes a change or a new file in a library only where it may change one", async () => {
       const edit = { path: NOTE, newContent: "# Day one\n" };
-      const run = async (name: string, input: object) => {
-        const model = scripted([{ toolCall: { name, input } }, { text: "ok" }]);
+      // The last call's answer is the one checked.
+      const run = async (...calls: { name: string; input: object }[]) => {
+        const model = scripted([...calls.map((toolCall) => ({ toolCall })), { text: "ok" }]);
         const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go");
-        return { result, output: toolOutput(model, 1) };
+        return { result, output: toolOutput(model, calls.length) };
       };
+      const read = { name: "read_space_file", input: { path: NOTE } };
 
       give("read-only");
-      const refused = await run("propose_edit_file", edit);
+      const refused = await run(read, { name: "propose_edit_file", input: edit });
       expect(refused.output).toContain('The library "Footage" lets you read it, not change it');
-      expect(refused.result.proposedEdit).toBeUndefined();
+      expect(refused.result.changes).toBeUndefined();
 
       give("none");
-      expect((await run("propose_edit_file", edit)).output).toBe(`There's no file at ${NOTE} in the space.`);
+      expect((await run({ name: "propose_edit_file", input: edit })).output).toBe(
+        `There's no file at ${NOTE} in the space.`,
+      );
 
       give("read-write");
-      const edited = await run("propose_edit_file", edit);
-      expect(edited.result.proposedEdit).toMatchObject({ path: NOTE, before: "# Day one\nThe tunnel shot.\n" });
-      const created = await run("propose_create_document", {
-        parentPath: "lib:footage/day 1",
-        name: "plan.md",
-        type: "file",
-        content: "# Plan\n",
+      const edited = await run(read, { name: "propose_edit_file", input: edit });
+      expect(edited.result.changes).toMatchObject([
+        { kind: "edit", path: NOTE, before: "# Day one\nThe tunnel shot.\n" },
+      ]);
+      const created = await run({
+        name: "propose_create_document",
+        input: { parentPath: "lib:footage/day 1", name: "plan.md", type: "file", content: "# Plan\n" },
       });
-      expect(created.result.proposedDocument).toMatchObject({ parentPath: "lib:footage/day 1", name: "plan.md" });
-      const flow = await run("propose_create_document", {
-        parentPath: "lib:footage",
-        name: "x.flow.html",
-        type: "file",
+      expect(created.result.changes).toMatchObject([
+        { kind: "create", parentPath: "lib:footage/day 1", name: "plan.md" },
+      ]);
+      const flow = await run({
+        name: "propose_create_document",
+        input: { parentPath: "lib:footage", name: "x.flow.html", type: "file" },
       });
       expect(flow.output).toBe("A library holds no Flows or Applets: make it in the space instead.");
-      expect(flow.result.proposedDocument).toBeUndefined();
+      expect(flow.result.changes).toBeUndefined();
     });
   });
 });
