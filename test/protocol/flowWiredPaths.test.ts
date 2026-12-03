@@ -447,9 +447,10 @@ describe("wired path access", () => {
     const g: FlowGraph = {
       nodes: [
         { ...node("loadNote", { notePath: "space:a/x.md" }), id: "load" },
+        { ...node("loadNote"), id: "wired" },
         { ...node("writeNote"), id: "write" },
       ],
-      edges: [edge("load", "path")],
+      edges: [edge("wired", "path")],
     };
     const rows = flowPermissionRows(
       g,
@@ -462,13 +463,25 @@ describe("wired path access", () => {
     ]);
   });
 
+  it("lists a stored path a wire replaces as the wired grant it has become", () => {
+    const g: FlowGraph = {
+      nodes: [{ ...node("updateRow", { tablePath: "shot-list.table.html" }), id: "update" }],
+      edges: [edge("update", "path")],
+    };
+    expect(flowPermissionRows(g, [], "tools/f.flow.html")).toEqual([]);
+    expect(flowPermissionRows(g, ["writeDocument:space:tools/shot-list.table.html"], "tools/f.flow.html")).toEqual([
+      { type: "writeDocument", path: "space:tools/shot-list.table.html", wired: true },
+    ]);
+  });
+
   it("lists a declared path once however its node spells it, its grant on the declared row", () => {
     const g: FlowGraph = {
       nodes: [
         { ...node("loadNote", { notePath: "../a/x.md" }), id: "load" },
+        { ...node("loadNote"), id: "wired" },
         { ...node("writeNote"), id: "write" },
       ],
-      edges: [edge("load", "path")],
+      edges: [edge("wired", "path")],
     };
     expect(flowPermissionRows(g, ["readFile:space:a/x.md"], "flows/f.flow.html")).toEqual([
       { type: "readFile", path: "space:a/x.md" },

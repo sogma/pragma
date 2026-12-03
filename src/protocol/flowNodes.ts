@@ -1947,12 +1947,23 @@ export function runCapabilities(
   };
   for (const node of graph.nodes) {
     if (leftOut.has(node.id) || skip?.has(node.id)) continue;
-    for (const capability of nodeCapabilities(node, wired.get(node.id) ?? new Set())) declared(node.id, capability);
+    const asks = nodeCapabilities(withoutReplacedPath(graph, node), wired.get(node.id) ?? new Set());
+    for (const capability of asks) declared(node.id, capability);
   }
   for (const [nodeId, capability] of pathColumns(graph, rowsTable)) {
     if (!leftOut.has(nodeId) && !skip?.has(nodeId)) declared(nodeId, capability);
   }
   return needs;
+}
+
+// A wire into a node's path pin wins over the path its config stores, so the
+// stored one asks for nothing while the wire is there: a Table dragged onto
+// an Update Row only for its columns isn't asked to be written on every run.
+function withoutReplacedPath(graph: FlowGraph, node: FlowNodeInstance): FlowNodeInstance {
+  const spec = FLOW_NODE_REGISTRY[node.type]?.pathInput;
+  if (!spec || !graph.edges.some((edge) => edge.target === node.id && edge.targetPort === spec.portId)) return node;
+  const { [spec.configKey]: _replaced, ...config } = node.config;
+  return { ...node, config };
 }
 
 interface ColumnUse {

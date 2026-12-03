@@ -571,10 +571,14 @@ describe("nodesLeftOut", () => {
   // A node that will not run asks for nothing, wired path or not.
   it("asks for no capability and no wired path", () => {
     const write: FlowNodeInstance = { id: "w", type: "writeNote", position: at, config: { notePath: "n.md" } };
+    const wired: FlowNodeInstance = { id: "v", type: "writeNote", position: at, config: {} };
     const source: FlowNodeInstance = { id: "p", type: "prompt", position: at, config: {}, mode: "disabled" };
     const graph: FlowGraph = {
-      nodes: [source, write],
-      edges: [{ id: "e", source: "p", sourcePort: "text", target: "w", targetPort: "path" }],
+      nodes: [source, write, wired],
+      edges: [
+        { id: "e", source: "p", sourcePort: "text", target: "w", targetPort: "text" },
+        { id: "f", source: "p", sourcePort: "text", target: "v", targetPort: "path" },
+      ],
     };
     expect(computeFlowCapabilities(graph, "f.flow.html")).toEqual([]);
     expect(wiredPathAccess(graph).size).toBe(0);
@@ -658,5 +662,19 @@ describe("runCapabilities", () => {
       node({ id: "runs", type: "loadImage", config: { imagePath: "c.png" } }),
     ]);
     expect(runCapabilities(graph, "story.flow.html", new Set(["known"])).map((need) => need.nodeId)).toEqual(["runs"]);
+  });
+
+  it("asks nothing for a path a node stores while a wire into its path pin replaces it", () => {
+    const source = node({ id: "src", type: "text", config: { text: "elsewhere.md" } });
+    for (const definition of Object.values(FLOW_NODE_REGISTRY)) {
+      const spec = definition.pathInput;
+      if (!spec || !definition.capabilityFor) continue;
+      const stored = node({ id: "n", type: definition.type, config: { [spec.configKey]: "kept.md" } });
+      const wire = { id: "e", source: "src", sourcePort: "text", target: "n", targetPort: spec.portId };
+      expect(runCapabilities(graphOf([source, stored]), "story.flow.html"), definition.type).not.toEqual([]);
+      expect(runCapabilities({ nodes: [source, stored], edges: [wire] }, "story.flow.html"), definition.type).toEqual(
+        [],
+      );
+    }
   });
 });
