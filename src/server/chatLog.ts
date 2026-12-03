@@ -174,10 +174,17 @@ function firstLine(text: string): string {
   );
 }
 
+/** The folder whose chat it is, where it began or was last moved to: "" for
+ * the space's own. */
+export function chatScope(events: readonly ChatEvent[]): string {
+  let scope = "";
+  for (const event of events) if (event.type === "created" || event.type === "moved") scope = event.scope;
+  return scope;
+}
+
 /** The chat as the list shows it, or undefined for one never asked anything,
  * which the list leaves out. */
 export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSummary | undefined {
-  let scope = "";
   let created: number | undefined;
   let updated = 0;
   let asked: string | undefined;
@@ -188,7 +195,6 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     switch (event.type) {
       case "created":
       case "moved":
-        scope = event.scope;
         break;
       case "titled":
         if (event.by === "model") modelTitle = event.title;
@@ -203,7 +209,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     }
   }
   if (asked === undefined || created === undefined) return undefined;
-  return { id, scope, title: given ?? modelTitle ?? firstLine(asked), created, updated };
+  return { id, scope: chatScope(events), title: given ?? modelTitle ?? firstLine(asked), created, updated };
 }
 
 type CardEntry = Extract<ChatEntry, { kind: "card" }>;

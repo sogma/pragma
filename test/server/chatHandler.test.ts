@@ -1834,6 +1834,87 @@ describe("runChatOn", () => {
         expect(named(result)).toEqual(["helper.js", "dials.applet.html"]);
       });
     });
+
+    describe("from a folder's chat", () => {
+      const scope = { scope: "projects/mara" };
+      const outside = (address: string) =>
+        `Nothing was proposed: \`${address}\` is outside this chat's folder \`projects/mara\`. ` +
+        "Tell the writer they can ask for it in the space's own chat.";
+
+      beforeEach(async () => {
+        await mkdir(path.join(spaceRoot, "projects", "mara", "notes"), { recursive: true });
+        await writeFile(path.join(spaceRoot, "projects", "mara", "outline.md"), "# Mara\n", "utf8");
+        await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
+      });
+
+      it("proposes changes only inside its folder, a folder or scope inside it included", async () => {
+        const model = scripted([
+          create("projects/mara", "scene.md", "file", "# Scene\n"),
+          create("projects/mara/notes", "a.md"),
+          create("projects/mara", "cast", "directory"),
+          create("projects/mara/cast", "jon.md"),
+          create("projects", "b.md"),
+          create("projects/mara/..", "c.md"),
+          call("read_space_file", { path: "outline.md" }),
+          call("propose_edit_file", { path: "outline.md", newContent: "# Outline\n\nMore.\n" }),
+          call("read_space_file", { path: "projects/mara/outline.md" }),
+          call("propose_edit_file", { path: "projects/mara/outline.md", newContent: "# Mara\n\nMore.\n" }),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", scope);
+
+        expect(result.changes?.map((change) => (change.kind === "create" ? change.name : change.path))).toEqual([
+          "scene.md",
+          "a.md",
+          "cast",
+          "jon.md",
+          "projects/mara/outline.md",
+        ]);
+        expect(toolOutput(model, 5)).toBe(outside("projects/b.md"));
+        expect(toolOutput(model, 6)).toBe(outside("projects/c.md"));
+        expect(toolOutput(model, 8)).toBe(outside("outline.md"));
+        const system = String(model.doStreamCalls[0].prompt[0].content);
+        expect(system).toContain("This chat belongs to the folder `projects/mara`.");
+        expect(system).toContain(
+          "You can create and change files only inside it, though you may read the whole space.",
+        );
+      });
+
+      it("keeps an open document outside its folder to reading, and says why", async () => {
+        const model = scripted([{ text: "ok" }]);
+
+        await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", scope);
+
+        expect(offeredTools(model)).toContain("read_current_document");
+        expect(offeredTools(model)).not.toContain("edit_current_document");
+        expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+          "It's outside this chat's folder `projects/mara`, so you can't change it",
+        );
+      });
+
+      it("edits an open document inside its folder", async () => {
+        const filePath = path.join(spaceRoot, "projects", "mara", "outline.md");
+        const model = scripted([{ text: "ok" }]);
+
+        await runChatOn(model, spaceRoot, { view: "document", filePath }, [], "hi", scope);
+
+        expect(offeredTools(model)).toContain("edit_current_document");
+      });
+
+      it("leaves the space's own chat free to change any file", async () => {
+        const model = scripted([
+          call("read_space_file", { path: "outline.md" }),
+          call("propose_edit_file", { path: "outline.md", newContent: "# Outline\n\nMore.\n" }),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { scope: "" });
+
+        expect(result.changes).toMatchObject([{ kind: "edit", path: "outline.md" }]);
+        expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("This chat belongs to the folder");
+      });
+    });
   });
 
   // runChat names the provider, which this loop is never told.
@@ -2013,6 +2094,22 @@ describe("runChatOn", () => {
       });
       expect(flow.output).toBe("A library holds no Flows or Applets: make it in the space instead.");
       expect(flow.result.changes).toBeUndefined();
+    });
+
+    it("changes a library it may change from a folder's chat too", async () => {
+      give("read-write");
+      const model = scripted([
+        { toolCall: { name: "read_space_file", input: { path: NOTE } } },
+        { toolCall: { name: "propose_edit_file", input: { path: NOTE, newContent: "# Day one\n" } } },
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { scope: "projects" });
+
+      expect(result.changes).toMatchObject([{ kind: "edit", path: NOTE }]);
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+        "only inside it and in a library you may change",
+      );
     });
   });
 });

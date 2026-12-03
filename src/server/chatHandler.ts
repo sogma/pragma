@@ -26,7 +26,7 @@ import {
   type ProviderLanguageModel,
   resolveModel,
 } from "../protocol/modelProvider.ts";
-import { formatRootedPath, isLibraryPath, isLibraryRoot, parseRootedPath } from "../protocol/rootedPath.ts";
+import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import type { ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import {
@@ -755,11 +755,13 @@ export interface ExternalTools {
 }
 
 /** How one turn runs: the model's effort, what the copilot may change
- * (absent is "suggesting"), what the writer's other editor group shows, the
- * file the focused pane points at, and the images made in the chat. */
+ * (absent is "suggesting"), the folder whose chat it is (absent is the
+ * space's), what the writer's other editor group shows, the file the focused
+ * pane points at, and the images made in the chat. */
 export interface ChatTurn {
   effort?: EffortLevel;
   mode?: ChatMode;
+  scope?: string;
   beside?: EditorContext;
   selected?: SelectedFile;
   chatImages?: ChatImages;
@@ -811,6 +813,7 @@ export async function runChatOn(
     external = { servers: [] },
     effort,
     mode = "suggesting",
+    scope = "",
     beside,
     selected,
     chatImages,
@@ -840,6 +843,10 @@ export async function runChatOn(
     const access = copilotAccessOf(libraries, address);
     return access === "space" || access === "read-write";
   };
+  // A chat changes only what its scope's folder holds, a scope inside it
+  // included; a library answers to its own Copilot setting instead.
+  const inScope = (address: string) =>
+    copilotAccessOf(libraries, address) !== "space" || isWithin(addressKey(scope), addressKey(address));
   // In either group, a Flow or Table pane would save its copy over a rewrite.
   const heldByPanes = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView).map((view) => view.filePath);
   const staged = createStagedChanges();
@@ -905,7 +912,8 @@ export async function runChatOn(
   const openAddress = context.view === "none" ? undefined : addressOf(spaceRoot, context);
   // Whether the open document's own tools may change it: a library the
   // copilot may only read keeps them to reading.
-  const changesOpen = changes && openAddress !== undefined && mayChange(openAddress);
+  const openOutsideScope = changes && openAddress !== undefined && !inScope(openAddress);
+  const changesOpen = changes && openAddress !== undefined && mayChange(openAddress) && !openOutsideScope;
   if (context.view === "document" && !openDocumentIsPrivate) {
     const filePath = context.filePath;
     const relativePath = addressOf(spaceRoot, context);
@@ -1166,6 +1174,22 @@ export async function runChatOn(
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
     "describe the change for the writer to make instead.";
+  // Said to a change outside the chat's folder.
+  const outsideScope = (address: string, done: string) =>
+    `Nothing was ${done}: \`${address}\` is outside this chat's folder \`${scope}\`. ` +
+    "Tell the writer they can ask for it in the space's own chat.";
+  const insideScope = scope === "" ? "" : `, inside \`${scope}\``;
+  // Where a space path leads, as the create route resolves it: what the scope
+  // check measures, so no spelling of `..` or a separator passes for a path
+  // inside the chat's folder.
+  const resolvedAddress = (written: string) => {
+    try {
+      const { filePath } = resolveRootedPath(spaceRoot, written, "read");
+      return path.relative(spaceRoot, filePath).split(path.sep).join("/");
+    } catch {
+      return undefined;
+    }
+  };
   const writesLibraries = changes && libraries.some((row) => row.copilot === "read-write" && !row.missing);
 
   // Where a path the model wrote leads, as an edit names it: the file, and
@@ -1246,7 +1270,9 @@ export async function runChatOn(
       parentPath: z
         .string()
         .describe(
-          'Space-relative directory the new entry goes in ("" for the space root)' +
+          (scope === ""
+            ? 'Space-relative directory the new entry goes in ("" for the space root)'
+            : `Space-relative directory the new entry goes in${insideScope}`) +
             (writesLibraries ? ", or `lib:<id>/…` for one in a library you may change" : ""),
         ),
       name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
@@ -1269,6 +1295,9 @@ export async function runChatOn(
       }
       const parentPath = input.parentPath === "." ? "" : input.parentPath;
       const target = path.posix.join(parentPath, name);
+      if (access === "space" && !inScope(path.posix.join(resolvedAddress(parentPath) ?? parentPath, name))) {
+        return outsideScope(target, editing ? "created" : "proposed");
+      }
       const where = await createProblem(parentPath, name, input.type);
       if (where) return `Nothing was ${editing ? "created" : "proposed"}: ${where}`;
       let { content } = input;
@@ -1357,7 +1386,7 @@ export async function runChatOn(
       path: z
         .string()
         .describe(
-          "Space-relative path of the existing file to edit" +
+          `Space-relative path of the existing file to edit${insideScope}` +
             (writesLibraries ? ", or `lib:<id>/…` for one in a library you may change" : ""),
         ),
       newContent: z.string().describe("The complete new text of the file"),
@@ -1373,6 +1402,7 @@ export async function runChatOn(
           : `There's no file at ${input.path} in the space.`;
       }
       const { resolved, relative } = target;
+      if (!inScope(relative)) return outsideScope(relative, editing ? "changed" : "proposed");
       if (access !== "space" && (isFlowFile(relative) || isAppletFile(relative))) {
         return "Pragma doesn't open a library's Flows or Applets, so it doesn't change them from chat either.";
       }
@@ -1514,7 +1544,11 @@ export async function runChatOn(
           "anything else in the space (private files are already excluded from those too)."
         : "You are a writing collaborator embedded in a text editor, scoped to a single open " +
           (!changesOpen
-            ? "document, which you can read with read_current_document."
+            ? "document, which you can read with read_current_document." +
+              (openOutsideScope
+                ? ` It's outside this chat's folder \`${scope}\`, so you can't change it: describe any change ` +
+                  "for the writer to make, or tell them they can ask for it in the space's own chat."
+                : "")
             : editing
               ? "document. Call read_current_document before editing so your changes build on the latest " +
                 "text, and use edit_current_document to make the changes the writer asks for: they're " +
@@ -1554,7 +1588,13 @@ export async function runChatOn(
         : " The writer reviews them once you reply instead of their being written immediately, so " +
           "treat each change as not yet made until they accept it.") +
       " If the writer asks for an image, call propose_image: they pick the model on its card and " +
-      "generate it there.";
+      "generate it there." +
+      (scope === ""
+        ? ""
+        : ` This chat belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} You can create and ` +
+          `change files only inside it${writesLibraries ? " and in a library you may change" : ""}, though ` +
+          "you may read the whole space. For a change anywhere else, tell the writer they can ask for it " +
+          "in the space's own chat.");
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =

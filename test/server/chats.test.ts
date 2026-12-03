@@ -122,6 +122,21 @@ describe("a chat's turns", () => {
     ]);
   });
 
+  it("hands each turn the folder its log records, not the one the turn names", async () => {
+    const root = space();
+    const scopes: string[] = [];
+    const run = async ({ scope }: ChatTurnLog): Promise<ChatResponse> => {
+      scopes.push(scope);
+      return { reply: "ok" };
+    };
+    await runChatTurn(root, { chat: A, scope: "projects/a", message: "one" }, run, { title: untitled });
+    await runChatTurn(root, { chat: A, scope: "", message: "two" }, run, { title: untitled });
+    await moveChats(root, "projects/a", "archive/a");
+    await runChatTurn(root, { chat: A, scope: "", message: "three" }, run, { title: untitled });
+
+    expect(scopes).toEqual(["projects/a", "projects/a", "archive/a"]);
+  });
+
   it("refuses a second turn while the chat is still answering one", async () => {
     const root = space();
     let answer: (response: ChatResponse) => void = () => {};

@@ -24,6 +24,7 @@ import {
   type ChatEvent,
   chatEntries,
   chatImageNames,
+  chatScope,
   clipTitle,
   hasAnswer,
   modelHistory,
@@ -79,11 +80,13 @@ export interface ChatImages {
   read(name: string): Promise<ChatImageData | undefined>;
 }
 
-/** What a turn is handed: the conversation as the model reads it, and the
- * chat's images. */
+/** What a turn is handed: the conversation as the model reads it, the
+ * chat's images, and the folder whose chat it is, as its log records it
+ * rather than as the turn names it. */
 export interface ChatTurnLog {
   history: ChatMessage[];
   images: ChatImages;
+  scope: string;
 }
 
 /** Runs one turn of a chat, starting the chat with it when there is none:
@@ -112,7 +115,11 @@ export async function runChatTurn(
     };
     let response: ChatResponse;
     try {
-      response = await run({ history: modelHistory(events, linkTo), images });
+      response = await run({
+        history: modelHistory(events, linkTo),
+        images,
+        scope: chatScope([...events, ...started]),
+      });
     } catch (error) {
       const need = setupNeedOf(error);
       const failure = error instanceof Error ? error.message : "Chat request failed.";
