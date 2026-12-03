@@ -196,6 +196,12 @@ describe("runAction", () => {
     expect(result.outputs.get("show")?.text).toEqual({ type: "text", value: "Translate:Spring" });
   });
 
+  it("tells its hooks of each node it starts, the Button first", async () => {
+    const started: string[] = [];
+    await runAction(actionGraph(prompted, "go"), "go", context(true), { onNodeStart: (id) => started.push(id) });
+    expect(started).toEqual(["go", "say", "join", "show"]);
+  });
+
   it("starts nothing else when the Button fails, and reports only the Button", async () => {
     const run = context(false);
     const result = await runAction(actionGraph(prompted, "go"), "go", run);

@@ -24,10 +24,9 @@ import {
   jobParts,
   type LiveParts,
   liveRow,
-  liveStage,
   madeBy,
+  runParts,
   section,
-  settingsLine,
 } from "./jobRows.ts";
 import { type JobsFeed, jobsFeed } from "./jobsFeed.ts";
 
@@ -98,7 +97,7 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   async function cancelRun(run: CanvasRunInfo): Promise<void> {
     const known = run.jobs.map((id) => latest.find((each) => each.id === id));
     const spent = run.startingJob || known.some((job) => job === undefined || isLive(job));
-    if (spent && !(await confirmCancel(deps.dialog.confirm, runParts(run), jobsOf(run).find(isLive)))) return;
+    if (spent && !(await confirmCancel(deps.dialog.confirm, partsOf(run), jobsOf(run).find(isLive)))) return;
     for (const id of [...run.jobs, ...run.starts]) cancelling.set(id, Date.now());
     run.cancel();
     poke();
@@ -131,20 +130,13 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
     return latest.filter((job) => ofRun(run, job)).sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  function runParts(run: CanvasRunInfo): LiveParts {
-    const job = jobsOf(run).at(0);
-    const live = job !== undefined && isLive(job);
-    return {
-      title: `Run ${run.number} · started ${versionWhen(run.startedAt)}`,
-      detail: job?.summary,
-      settings: job && settingsLine(job, deps.modelLists),
-      stage: live ? liveStage(job) : run.nodes.length > 0 ? run.nodes.join(", ") : "Starting",
-      problem: live && job.problem !== undefined,
-    };
+  function partsOf(run: CanvasRunInfo): LiveParts {
+    const title = `Run ${run.number} · started ${versionWhen(run.startedAt)}`;
+    return runParts(title, jobsOf(run).at(0), run.nodes, deps.modelLists);
   }
 
   function runRow(run: CanvasRunInfo): HTMLElement {
-    const el = liveRow(runParts(run));
+    const el = liveRow(partsOf(run));
     el.append(cancelButton("Cancel this run", () => cancelRun(run)));
     return el;
   }

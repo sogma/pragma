@@ -375,14 +375,24 @@ describe("createToolkitPanel", () => {
       expect.stringMatching(/^Tighten · started /),
     ]);
     expect([...buttons.querySelectorAll(".flow-jobs-stage")].map((stage) => stage.textContent)).toEqual([
-      "Running",
-      "Running",
+      "Starting",
+      "Starting",
     ]);
     expect(buttons.getAttribute("data-running")).toBe("2");
 
     runs[0].finish();
     await vi.waitFor(() => expect(buttons.getAttribute("data-running")).toBe("1"));
     expect(titles()).toEqual([expect.stringMatching(/^Expand · started /)]);
+  });
+
+  it("hands each run its row, which names the nodes running in it", () => {
+    const { panel, buttons, start } = setup();
+    panel.setToolkits([rewrite], "draft.md");
+    buttons.querySelector<HTMLButtonElement>(".run-button")?.click();
+    const stage = () => buttons.querySelector(".flow-jobs-stage")?.textContent;
+    expect(stage()).toBe("Starting");
+    start.mock.calls[0][2].running?.(["Generate Text"]);
+    expect(stage()).toBe("Generate Text");
   });
 
   // The panel follows the focused group, so another document's toolkits show

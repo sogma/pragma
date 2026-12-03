@@ -8,9 +8,9 @@ import type { ContextMenuService } from "../../../web/services/menus.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 import { stubPictures } from "../support/jobPictures.ts";
 
-// A note's toolkit runs under its buttons: each with the async job it waits
-// on, Cancel, the job under Finished once it ends, and a stopped run's job
-// listed until it ends.
+// A note's toolkit runs under its buttons: each with the nodes going in it or
+// the async job it waits on, Cancel, the job under Finished once it ends, and
+// a stopped run's job listed until it ends.
 
 const job = (id: string, fields: Partial<JobView> = {}): JobView => ({
   id,
@@ -106,6 +106,21 @@ describe("createToolkitRuns", () => {
     expect(markJobsShown).toHaveBeenLastCalledWith(["j1"], []);
   });
 
+  it("names the nodes running in a run, Starting before any, and its job's stage while the job goes", async () => {
+    const { element, runs, add } = setUp([job("j3")]);
+    runs.show("shots.md");
+    const listed = add("Make clip");
+    expect(texts(element, ".flow-jobs-stage")).toEqual(["Starting"]);
+    listed.running(["Write Prompt"]);
+    expect(texts(element, ".flow-jobs-stage")).toEqual(["Write Prompt"]);
+    listed.running(["For Each", "Generate Video"]);
+    expect(texts(element, ".flow-jobs-stage")).toEqual(["For Each, Generate Video"]);
+    listed.jobStarting("start-3")("j3");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(texts(element, ".flow-jobs-stage")).toEqual(["Generating · 0:20 · quoted 70 credits"]);
+    expect(texts(element, ".flow-jobs-settings")).toEqual(["seedance_2_5 · 1080p · 8 s"]);
+  });
+
   it("cancels a run that has spent nothing at once", async () => {
     const { element, runs, add, stop, confirm, onCount } = setUp([]);
     runs.show("shots.md");
@@ -151,6 +166,7 @@ describe("a run's ask", () => {
     const { element, runs, add, onCount } = setUp([]);
     runs.show("shots.md");
     const listed = add("Make clips");
+    listed.running(["For Each"]);
     const answered = listed.ask(ask, new AbortController().signal);
     expect(texts(element, ".flow-jobs-stage")).toEqual(["Row 1 done"]);
     expect(element.querySelector(".flow-jobs-thumb.is-waiting")).not.toBeNull();
@@ -163,7 +179,7 @@ describe("a run's ask", () => {
     go.click();
     await expect(answered).resolves.toBe(true);
     expect(element.querySelector(".flow-jobs-ask")).toBeNull();
-    expect(texts(element, ".flow-jobs-stage")).toEqual(["Running"]);
+    expect(texts(element, ".flow-jobs-stage")).toEqual(["For Each"]);
   });
 
   it("opens a file it names beside the document, which keeps the run going", () => {

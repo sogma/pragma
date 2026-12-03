@@ -80,6 +80,24 @@ export function jobParts(job: JobView, models: JobModels, title = startedTitle(j
   };
 }
 
+/** A run's row, under `title`: what `job` makes, with the job's stage while
+ * it goes; else the nodes running now, by label, or "Starting" with none. */
+export function runParts(
+  title: string,
+  job: JobView | undefined,
+  nodes: readonly string[],
+  models: JobModels,
+): LiveParts {
+  const live = job !== undefined && isLive(job);
+  return {
+    title,
+    detail: job?.summary,
+    settings: job && settingsLine(job, models),
+    stage: live ? liveStage(job) : nodes.length > 0 ? nodes.join(", ") : "Starting",
+    problem: live && job.problem !== undefined,
+  };
+}
+
 function line(className: string, text: string): HTMLSpanElement {
   const el = document.createElement("span");
   el.className = className;

@@ -133,6 +133,20 @@ describe("runToolkitAction", () => {
     expect(view.state.doc.toString()).toBe("one A: two three");
   });
 
+  it("tells the run's row the nodes running, by label, as each starts and finishes", async () => {
+    const { deps, invocation } = setup();
+    const running = vi.fn((_nodes: readonly string[]) => undefined);
+    await runToolkitAction(invocation, "btn-a", deps, new AbortController().signal, { running });
+    expect(running.mock.calls.map(([nodes]) => nodes)).toEqual([
+      ["Prefix A"],
+      [],
+      ["Join Text"],
+      [],
+      ["Replace Selection"],
+      [],
+    ]);
+  });
+
   it("asks for readCurrentDocument through the broker, as this flow", async () => {
     const { broker, run } = setup();
     await run("btn-b");
@@ -480,7 +494,10 @@ describe("runToolkitAction in a Table", () => {
       openToSide: vi.fn(async () => {}),
       wrote: vi.fn(),
     };
-    const row = { ask: vi.fn(async (_ask: ToolkitAsk, _signal: AbortSignal) => false) };
+    const row = {
+      ask: vi.fn(async (_ask: ToolkitAsk, _signal: AbortSignal) => false),
+      running: vi.fn((_nodes: readonly string[]) => undefined),
+    };
     const run = (id: string) => runToolkitAction(invocation, id, ran.deps, new AbortController().signal, row);
     return { ...ran, run, row, invocation };
   }
@@ -537,6 +554,52 @@ describe("runToolkitAction in a Table", () => {
         ["space:shots.table.html", { title: "Dusk" }, 3, undefined, { status: "Done" }],
       ]);
       expect(invocation.wrote.mock.calls).toEqual([["shots.table.html"], ["shots.table.html"]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Rows go through a zone side by side, so its node is still running for
+  // one row when it finishes another.
+  it("names a zone's node until the last row it runs for finishes", async () => {
+    const answers: (() => void)[] = [];
+    const reply = () =>
+      new Response(JSON.stringify({ path: "shots.table.html" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => answers.push(() => resolve(reply())))),
+    );
+    try {
+      const status = [{ id: "status", label: "Status", type: "text" }];
+      const { run, row, invocation } = inTable({
+        nodes: [
+          node("go", "button", 0, { label: "Mark done" }),
+          node("each", "forEach", 0),
+          node("set", "updateRow", 0, { config: { columns: status, values: { status: "Done" } } }),
+          node("end", "forEachEnd", 0, { config: { forEach: "each" } }),
+        ],
+        edges: [
+          edge("go", "selected_rows", "each", "list"),
+          edge("each", "item", "set", "row"),
+          edge("go", "path", "set", "path"),
+        ],
+      });
+      const told = () => row.running.mock.calls.map(([nodes]) => nodes);
+      const ran = run("go");
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      expect(told().at(-1)).toEqual(["For Each", "Update Row"]);
+
+      answers[0]();
+      await vi.waitFor(() => expect(invocation.wrote).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(told().at(-1)).toEqual(["For Each", "Update Row"]);
+
+      answers[1]();
+      await ran;
+      expect(told()).toEqual([["Mark done"], [], ["For Each"], ["For Each", "Update Row"], ["For Each"], []]);
     } finally {
       vi.unstubAllGlobals();
     }

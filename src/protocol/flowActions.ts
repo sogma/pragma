@@ -4,7 +4,7 @@
 import type { NodeExecutionContext } from "./flowExecutors.ts";
 import { nodeLabel } from "./flowInputs.ts";
 import { FLOW_NODE_REGISTRY, nodeCapabilities, nodesLeftOut } from "./flowNodes.ts";
-import { type RunResult, runFlow } from "./flowRuntime.ts";
+import { type RunHooks, type RunResult, runFlow } from "./flowRuntime.ts";
 import type { FlowGraph, FlowNodeInstance } from "./types.ts";
 
 /** `nodeType` and `color` are display hints of pragma's own, for the
@@ -108,6 +108,11 @@ export function upstreamGraph(graph: FlowGraph, nodeId: string): FlowGraph {
 /** Runs a click's part, the Button before any other node: a Button that
  * fails, as with nothing selected, starts nothing else and asks for
  * nothing. */
-export function runAction(part: FlowGraph, buttonId: string, context: NodeExecutionContext): Promise<RunResult> {
-  return runFlow(part, context, undefined, undefined, undefined, buttonId);
+export function runAction(
+  part: FlowGraph,
+  buttonId: string,
+  context: NodeExecutionContext,
+  hooks?: RunHooks,
+): Promise<RunResult> {
+  return runFlow(part, context, hooks, undefined, undefined, buttonId);
 }

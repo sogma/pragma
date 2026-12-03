@@ -28,9 +28,9 @@ import {
   endedRow,
   isLive,
   type JobPictures,
-  jobParts,
   type LiveParts,
   liveRow,
+  runParts,
   section,
 } from "./jobRows.ts";
 import { type JobsFeed, jobsFeed } from "./jobsFeed.ts";
@@ -71,11 +71,12 @@ export interface ToolkitRuns {
   /** The list, `data-empty` while it has nothing to show. */
   readonly element: HTMLElement;
   /** Lists a run from its click: the hook that hears of its async jobs, the
-   * ask it shows under its row, what to call once it ends, and whether the
-   * person cancelled it. */
+   * ask it shows under its row, what hears the nodes running in it, what to
+   * call once it ends, and whether the person cancelled it. */
   add(run: ToolkitRunStart): {
     jobStarting: JobStarting;
     ask(ask: ToolkitAsk, signal: AbortSignal): Promise<boolean>;
+    running(nodes: readonly string[]): void;
     ended(): void;
     cancelled(): boolean;
   };
@@ -89,6 +90,8 @@ interface Entry extends ToolkitRunStart {
   starting: number;
   ended: boolean;
   cancelled: boolean;
+  // The nodes running in it now, by label.
+  nodes: readonly string[];
   // The ask the run waits on, its card built once so a redraw keeps a clip
   // playing.
   asking?: { title: string; card: HTMLElement };
@@ -124,10 +127,9 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
     entry.jobs.map((id) => jobView(entry, id)).findLast((job): job is JobView => job !== undefined && isLive(job));
 
   function parts(entry: Entry): LiveParts {
-    const job = liveJob(entry);
     const title = `${entry.label} · started ${versionWhen(entry.startedAt)}`;
     if (entry.asking) return { title, stage: entry.asking.title, problem: false, waiting: true };
-    return job ? jobParts(job, deps.modelLists, title) : { title, stage: "Running", problem: false };
+    return runParts(title, liveJob(entry), entry.nodes, deps.modelLists);
   }
 
   // What the item made, a clip playing in place and a picture shown, each
@@ -268,7 +270,15 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
   return {
     element,
     add(run) {
-      const entry: Entry = { ...run, startedAt: Date.now(), jobs: [], starting: 0, ended: false, cancelled: false };
+      const entry: Entry = {
+        ...run,
+        startedAt: Date.now(),
+        jobs: [],
+        starting: 0,
+        ended: false,
+        cancelled: false,
+        nodes: [],
+      };
       entries.push(entry);
       refollow();
       render();
@@ -306,6 +316,10 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
             signal.addEventListener("abort", stopped, { once: true });
             render();
           }),
+        running(nodes) {
+          entry.nodes = nodes;
+          render();
+        },
         ended() {
           entry.ended = true;
           refollow();

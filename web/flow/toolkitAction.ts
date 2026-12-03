@@ -8,7 +8,7 @@ import { actionGraph, flowActions, runAction } from "../../src/protocol/flowActi
 import { buttonStop, type DocumentPort, type PortValue, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { flowRunOutputs, nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY, runCapabilities, wiredOutputs } from "../../src/protocol/flowNodes.ts";
-import type { RunResult } from "../../src/protocol/flowRuntime.ts";
+import type { RunHooks, RunResult } from "../../src/protocol/flowRuntime.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { FlowGraph, TableColumn, TableRow } from "../../src/protocol/types.ts";
 import { proposeReplacement } from "../editProposal.ts";
@@ -57,12 +57,13 @@ export interface ToolkitAsk {
   rest: number;
 }
 
-/** A run's row in the Tools tab: what hears of its async jobs, and where it
- * asks before a zone's other items start, answering false once `signal`
- * stops the run. */
+/** A run's row in the Tools tab: what hears of its async jobs, where it asks
+ * before a zone's other items start, answering false once `signal` stops the
+ * run, and what hears the nodes running in it, by label. */
 export interface ToolkitRow {
   jobStarting?: JobStarting;
   ask?(ask: ToolkitAsk, signal: AbortSignal): Promise<boolean>;
+  running?(nodes: readonly string[]): void;
 }
 
 /** What a click leaves under its button: the lines its Show Result nodes
@@ -164,6 +165,32 @@ function display(value: PortValue): string {
   return String(value.value);
 }
 
+// Tells `running` the nodes going, by label, as one starts or its last item
+// finishes: a zone's node runs for several items at once, and one that fails
+// before it runs finishes with no start.
+function runningHooks(graph: FlowGraph, running: (nodes: readonly string[]) => void): RunHooks {
+  const labels = new Map(graph.nodes.map((node) => [node.id, nodeLabel(node)]));
+  const going = new Map<string, Set<number | undefined>>();
+  const tell = () => running([...going.keys()].map((id) => labels.get(id) ?? id));
+  return {
+    onNodeStart: (id, item) => {
+      const items = going.get(id);
+      if (items) {
+        items.add(item);
+        return;
+      }
+      going.set(id, new Set([item]));
+      tell();
+    },
+    onNodeFinish: (id, _progress, item) => {
+      const items = going.get(id);
+      if (!items?.delete(item) || items.size > 0) return;
+      going.delete(id);
+      tell();
+    },
+  };
+}
+
 // What the flow exposes, as App mode would show it, from the part that ran.
 function resultRows(graph: FlowGraph, result: RunResult): string[] {
   return flowRunOutputs(graph).flatMap(({ nodeId, port, label }) => {
@@ -187,7 +214,7 @@ export async function runToolkitAction(
   const warnings: string[] = [];
   // Taken at the click, before anything awaits.
   const { path, source } = invocation;
-  const { ask } = row;
+  const { ask, running } = row;
   const bound =
     source.kind === "text"
       ? textPort(path, invocation.flow.path, source.access, shown)
@@ -268,7 +295,7 @@ export async function runToolkitAction(
     signal.throwIfAborted();
     const asked = described.map((capability) => brokerCapability(capability, file.path));
     if (!(await deps.broker.ensureAll(asked, subject)).allowed) throw new Error("Permission denied, so nothing ran.");
-    const result = await runAction(graph, actionId, context);
+    const result = await runAction(graph, actionId, context, running && runningHooks(graph, running));
     const failure = rootFailure(graph, result);
     if (failure) throw failure;
     return { lines: [...shown, ...resultRows(graph, result)], warnings };
