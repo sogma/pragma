@@ -218,7 +218,11 @@ const CONTEXT_EFFECTS = [
     title: "Links",
     text: "New links between its files are relative, so they keep working wherever the folder moves.",
   },
-  { glyph: "copilot", title: "Copilot", text: "The copilot keeps a separate chat for this context." },
+  {
+    glyph: "copilot",
+    title: "Copilot",
+    text: "The copilot keeps separate chats for each context. It can read the whole space but only write inside its folder.",
+  },
   {
     glyph: "preferences",
     title: "Preferences",
