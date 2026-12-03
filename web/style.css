@@ -107,6 +107,7 @@
 @import "./styles/graph.css" layer(components);
 @import "./styles/toolkits.css" layer(components);
 @import "./styles/chat.css" layer(components);
+@import "./styles/typing-juggle.css" layer(components);
 @import "./styles/chat-image.css" layer(components);
 @import "./styles/chat-header.css" layer(components);
 @import "./styles/line-diff.css" layer(components);

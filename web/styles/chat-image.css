@@ -75,7 +75,7 @@
 }
 
 /* Where an image being made lands, in its asked shape within the picture's
-   own bounds, the juggling dots (chat.css) at its middle. */
+   own bounds, the juggling dots (typing-juggle.css) at its middle. */
 .chat-image-pending {
   display: grid;
   place-items: center;

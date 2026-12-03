@@ -40,7 +40,7 @@ import { folderTitle, joinSpacePath, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import type { ProposalOutcome } from "../editProposal.ts";
 import { shortWhen } from "../lib/dateText.ts";
-import { addCodeBlockCopyButtons, countText, must, setEntryIcon } from "../lib/dom.ts";
+import { addCodeBlockCopyButtons, buildCopyButton, countText, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -630,13 +630,21 @@ export function wireChat(deps: ChatDeps): Chat {
   // user's own turns stay plain text. A reply's paths are read as from a
   // document at the space root, since that is how the copilot is handed each
   // file's link to copy (chatHandler.ts): change one and the other breaks.
+  //
+  // A reply's copy button copies the Markdown as written, not the rendered
+  // text. The text sits in a box of its own, whose children chat.css takes
+  // as the reply's blocks, for their spacing and their staggered fade: the
+  // button after it isn't one of them.
   function messageElement(message: ChatMessage): HTMLElement {
     const el = document.createElement("div");
     el.className = message.role === "assistant" ? "card prose chat-message assistant" : `chat-message ${message.role}`;
     if (message.role === "assistant") {
-      const fragment = renderMarkdownInline(message.content, readingResolversIn(""));
-      addCodeBlockCopyButtons(fragment);
-      el.append(fragment);
+      const text = document.createElement("div");
+      text.className = "chat-reply-text";
+      text.append(renderMarkdownInline(message.content, readingResolversIn("")));
+      addCodeBlockCopyButtons(text);
+      const copy = buildCopyButton("chat-reply-copy", () => message.content);
+      el.append(text, copy);
     } else {
       el.textContent = message.content;
     }

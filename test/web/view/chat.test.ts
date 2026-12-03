@@ -202,6 +202,37 @@ describe("the chat composer", () => {
   });
 });
 
+describe("a reply's copy button", () => {
+  const writeText = vi.fn(async (_text: string) => {});
+
+  beforeEach(() => {
+    writeText.mockClear();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+
+  it("copies the reply's Markdown as the copilot wrote it, its code blocks keeping their own", async () => {
+    const reply = "Try **this**:\n\n```\nnpm test\n```\n";
+    vi.mocked(postChat).mockResolvedValueOnce({ reply });
+    await sendTurn();
+
+    const card = document.querySelector<HTMLElement>("#chat-messages .chat-message.assistant");
+    const copy = card?.querySelector<HTMLButtonElement>(":scope > .chat-reply-copy");
+    expect(copy?.getAttribute("aria-label")).toBe("Copy to clipboard");
+    expect(card?.querySelectorAll(".code-copy")).toHaveLength(1);
+    copy?.click();
+    await vi.waitFor(() => expect(copy?.classList.contains("copied")).toBe(true));
+    expect(writeText).toHaveBeenCalledWith(reply);
+  });
+
+  it("is on the copilot's replies only, not the writer's turns or a turn without a reply", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "", unanswered: { reason: "empty" } });
+    await sendTurn();
+
+    expect(document.querySelectorAll("#chat-messages .chat-message.user")).toHaveLength(1);
+    expect(document.querySelector("#chat-messages .chat-reply-copy")).toBeNull();
+  });
+});
+
 // The last card's text, and its one button, if it still has one.
 const lastCard = () => [...document.querySelectorAll<HTMLElement>("#chat-messages .chat-message.confirm")].at(-1);
 const cardLabel = () => lastCard()?.firstElementChild?.textContent;

@@ -4,6 +4,7 @@
 #assistant-chat {
   --chat-header-height: 32px;
   --chat-header-gap: 8px;
+  --chat-message-gap: 10px;
   --chat-end-room: 40px;
   isolation: isolate;
   flex: 1;
@@ -25,7 +26,7 @@
   scroll-padding-bottom: var(--chat-end-room);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--chat-message-gap);
   color: var(--text-secondary);
 }
 
@@ -81,6 +82,10 @@
   /* Overrides the shared pre-wrap (needed for the plain-text user bubble):
      this is rendered markdown, so block spacing comes from .prose. */
   white-space: normal;
+  /* The room the copy button hangs in, under the card's start corner: with
+     the transcript's gap, as tall as the button, and no taller. */
+  position: relative;
+  margin-bottom: calc(22px - var(--chat-message-gap));
 }
 
 /* The copilot's cards, its replies, proposals and notes, sit on the far
@@ -123,6 +128,34 @@
   border-inline-start-color: var(--text-faint);
 }
 
+.chat-message.assistant > .chat-reply-copy {
+  position: absolute;
+  top: calc(100% + 1px);
+  inset-inline-start: -1px;
+  width: 22px;
+  height: 22px;
+  opacity: 0.55;
+  transition:
+    opacity 0.1s ease,
+    color 0.1s ease;
+}
+
+.chat-message.assistant:hover > .chat-reply-copy,
+.chat-message.assistant > .chat-reply-copy:is(:focus-visible, .copied) {
+  opacity: 1;
+}
+
+.chat-message.assistant > .chat-reply-copy.copied {
+  color: var(--color-accent);
+}
+
+/* Your bubble comes up beside the button, into the gutter its max-width
+   leaves on the left, so it sits midway between the replies around it. A
+   card of the copilot's keeps the room, being on the button's side. */
+.chat-message.assistant:has(+ .chat-message.user) {
+  margin-bottom: 0;
+}
+
 /* The fade and the typing dots lie over the transcript's end room, outside
    the scroll, so the dots stay put however far the chat is scrolled. Their
    anchor sits on the composer's top edge, whatever its height. */
@@ -152,118 +185,11 @@
 
 /* Across, the dots start where a reply's text does: past the transcript's
    padding, a card's border and its padding. Up, their catch row, 10px above
-   the box's foot, rests midway in the room.
-
-   The dots share one box and one path, a third of a loop apart, here and
-   on an image card waiting for its image. The translate each sets is the
-   row the juggle catches them on, where they rest when the reduced-motion
-   reset ends their animations at once. */
+   the box's foot, rests midway in the room. */
 #chat-typing {
   position: absolute;
   left: calc(8px + 1px + 8px);
   bottom: calc(var(--chat-end-room) / 2 - 10px);
-}
-
-.typing-juggle {
-  display: grid;
-  grid-template: 31px / 27px;
-}
-
-.typing-juggle span {
-  grid-area: 1 / 1;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  translate: 0px 18.2px;
-  animation:
-    typing-juggle-x 1.4s linear infinite,
-    typing-juggle-y 1.4s linear infinite;
-}
-
-.typing-juggle span:nth-child(2) {
-  translate: 10px 18.2px;
-  animation-delay: -0.467s;
-}
-
-.typing-juggle span:nth-child(3) {
-  translate: 20px 18.2px;
-  animation-delay: -0.933s;
-}
-
-/* Across and up are separate animations so each eases on its own: in
-   flight the dot crosses at a steady speed while it rises and falls on a
-   parabola. In the hand it follows a cubic matched to its speed at the
-   catch and the throw, so it never jolts.
-
-   The up offsets scale with --juggle-arc, which typingJuggle.ts raises by
-   half as the wait goes on; the room above is sized for that height. The
-   right hand throws at 0%, the left catches at 30% and throws at 50%, and
-   the right catches at 80%. */
-@keyframes typing-juggle-x {
-  0% {
-    translate: 13.5px 18.2px;
-  }
-  30% {
-    translate: 0.5px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0.687, 0.667, 1);
-  }
-  32.02% {
-    translate: 0.27px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.802);
-  }
-  50% {
-    translate: 7.5px 18.2px;
-  }
-  80% {
-    translate: 20.5px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0.687, 0.667, 1);
-  }
-  82.02% {
-    translate: 20.73px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.802);
-  }
-  100% {
-    translate: 13.5px 18.2px;
-  }
-}
-
-@keyframes typing-juggle-y {
-  0% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  15% {
-    transform: translateY(calc(var(--juggle-arc, 1) * -12px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  30% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  40% {
-    transform: translateY(calc(var(--juggle-arc, 1) * 4.4px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  50% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  65% {
-    transform: translateY(calc(var(--juggle-arc, 1) * -12px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  80% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  90% {
-    transform: translateY(calc(var(--juggle-arc, 1) * 4.4px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  100% {
-    transform: translateY(0);
-  }
 }
 
 /* What the model's turn adds lands on the Find card's timing, fading in as
@@ -277,7 +203,7 @@
    reply unrolls without a long wait. The reduced-motion reset cuts
    durations, not delays, so the steps stay out of it. */
 @media (prefers-reduced-motion: no-preference) {
-  .chat-arriving.assistant > * + * {
+  .chat-arriving.assistant > .chat-reply-text > * + * {
     animation: fade-in var(--card-slide) both;
     animation-delay: calc(min(sibling-index() - 1, 8) * 40ms);
   }
