@@ -288,6 +288,10 @@ export interface FilePreviewDeps extends PreviewSources {
   /** The Info tab's section, kept on the file shown while the preview is
    * open, for a pane with no selection of its own to show there. */
   details?: SelectedSection;
+  /** For pictures kept outside every root, as a chat keeps its images, named
+   * by their names: what a drag of one carries. They have no ⋮, whose menu
+   * acts on a path. Left out, each file is a root's entry. */
+  outsideRoots?: { drag(file: PreviewFile, transfer: DataTransfer): void };
 }
 
 // A fact showing the file taught, for the Info section's entry.
@@ -434,7 +438,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     const [name] = hudCells(1);
     name.className = "media-hud-name";
     name.textContent = file.name;
-    return [name, fileMoreOptions(file.path, MEDIA_MENU)];
+    return deps.outsideRoots ? [name] : [name, fileMoreOptions(file.path, MEDIA_MENU)];
   }
 
   // A clip's bottom bar: what its header says of its picture at the left,
@@ -559,7 +563,12 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       media instanceof HTMLImageElement
         ? frameZoom(frame, media, () => fitPreview(), layers ? [layers.element] : [])
         : undefined;
-    if (media instanceof HTMLImageElement) wireEntryDrag(media, () => ({ path: file.path, type: "file" }));
+    const outside = deps.outsideRoots;
+    if (media instanceof HTMLImageElement && outside) {
+      media.addEventListener("dragstart", (event) => {
+        if (!event.defaultPrevented && event.dataTransfer) outside.drag(file, event.dataTransfer);
+      });
+    } else if (media instanceof HTMLImageElement) wireEntryDrag(media, () => ({ path: file.path, type: "file" }));
     // The picture, or zoomed the frame, mat and all.
     zoomPreview = (target, at) => zoom !== undefined && (target === media || target === frame) && zoom.click(at);
     fitPreview = () => {

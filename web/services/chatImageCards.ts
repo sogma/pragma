@@ -1,8 +1,10 @@
 // A chat's image card: the copilot's prompt for the writer to change, the
 // images it is made from, the image model, the aspect ratio and Generate,
-// each image made a tile under them. A tile is copied into a folder by a drop
-// on a tree; a drop outside the window takes the browser's own copy. A
-// reopened chat's card keeps its tiles but not Generate.
+// each image made a tile under them. A reopened chat's card keeps its tiles
+// but not Generate.
+//
+// A tile is copied into a folder by a drop on a tree; a drop outside the
+// window takes the browser's own copy. A click shows it where there is room.
 import type {
   ChatImage,
   ChatImageReference,
@@ -17,13 +19,13 @@ import { type SetupNeed, setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../../src/protocol/types.ts";
 import { chatImageUrl, postChatImage, rawFileUrl } from "../core/apiClient.ts";
 import {
-  CHAT_IMAGE_DRAG_TYPE,
   type ChatImageRef,
   carriesChatImage,
   DRAGGED_ENTRY_TYPE,
   draggedPathInFlight,
   droppedChatImage,
   readDraggedPath,
+  writeChatImageDrag,
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { countText, iconButton } from "../lib/dom.ts";
@@ -57,6 +59,8 @@ export interface ChatImageCardsDeps {
   contextMenu: ContextMenuService;
   /** A card's words as they show. */
   drawn(sentence: ChatSentence): (string | Node)[];
+  /** A click on an image: shows it where there is room for it. */
+  open(image: ChatImageRef): void;
 }
 
 /** Where a card stands: its chat, and the scope it was asked in. */
@@ -166,21 +170,16 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     const ref: ChatImageRef = { chat: place.chat, name: image.name };
     const figure = document.createElement("figure");
     figure.className = "chat-image";
+    figure.dataset.image = image.name;
     const picture = document.createElement("img");
     picture.className = "chat-image-picture";
     picture.src = chatImageUrl(place.chat, image.name);
     picture.alt = image.prompt;
     picture.draggable = true;
-    // Copied wherever it lands. A drop out of the window keeps the image's
-    // own name where the browser reads it, instead of one from its address.
     picture.addEventListener("dragstart", (event) => {
-      const transfer = event.dataTransfer;
-      if (!transfer) return;
-      transfer.setData(CHAT_IMAGE_DRAG_TYPE, JSON.stringify(ref));
-      const mediaType = rasterImageMediaTypeForPath(image.name);
-      if (mediaType) transfer.setData("DownloadURL", `${mediaType}:${image.name}:${picture.src}`);
-      transfer.effectAllowed = "copy";
+      if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, picture.src);
     });
+    picture.addEventListener("click", () => deps.open(ref));
     const caption = document.createElement("figcaption");
     caption.className = "chat-image-name";
     caption.textContent = image.name;

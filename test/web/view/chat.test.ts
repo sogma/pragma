@@ -93,7 +93,8 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
           <button id="chat-send" type="submit" disabled></button>
         </div>
       </form>
-    </section>`;
+    </section>
+    <div id="pane-host"></div>`;
   screen = { focused: { view: "none" }, scopes: { focused: undefined, shown: [] } };
   const deps: ChatDeps = {
     chatPick: { request: () => ({ model: "", effort: "high", mode }), imageModel: () => imagePicker() },
@@ -128,6 +129,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       },
     },
     trashEntry: vi.fn(async () => ({})),
+    imageStage: () => ({ host: document.getElementById("pane-host") as HTMLElement, context: "art" }),
     ...overrides,
   };
   chat = wireChat(deps);
@@ -1041,6 +1043,40 @@ describe("an image card", () => {
       "art/fox.png",
       "a fox 1.png",
     ]);
+  });
+
+  it("shows a clicked image over the open tab, the arrows stepping through every image the chat shows", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 2.png"));
+    cardButton("Generate again")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(2));
+
+    (tiles()[1].querySelector("img") as HTMLImageElement).click();
+    const host = document.getElementById("pane-host") as HTMLElement;
+    const box = host.querySelector<HTMLElement>(":scope > .chat-image-preview");
+    const shownSrc = () => box?.querySelector(".file-preview-frame img")?.getAttribute("src");
+    expect(shownSrc()).toBe(`/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("by night 2.png")}`);
+    expect(document.activeElement).toBe(box);
+    // Named by its name, with no ⋮: the image is no file of a root.
+    expect(box?.querySelector(".media-hud-name")?.textContent).toBe("by night 2.png");
+    expect(box?.querySelector(".media-hud-more")).toBeNull();
+
+    const press = (key: string) =>
+      box?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    press("ArrowLeft");
+    expect(shownSrc()).toBe(`/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("by night 1.png")}`);
+    // Dragged out of the preview, it is the chat's own image.
+    const { event, written } = fakeDrag("dragstart");
+    box?.querySelector(".file-preview-frame img")?.dispatchEvent(event);
+    expect(JSON.parse(written.get(CHAT_IMAGE_DRAG_TYPE) ?? "")).toEqual({ chat: chatSent(0), name: "by night 1.png" });
+
+    press("Escape");
+    expect(box?.querySelector<HTMLElement>(".file-preview")?.hidden).toBe(true);
+    expect(document.activeElement).not.toBe(box);
   });
 
   it("reopens a card with its images and their copies, and nothing to generate", async () => {

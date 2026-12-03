@@ -60,7 +60,7 @@
   max-width: 100%;
   max-height: 360px;
   border-radius: var(--control-radius);
-  cursor: grab;
+  cursor: zoom-in;
 }
 
 .chat-image-name {
@@ -152,4 +152,26 @@
   outline: 1px dashed var(--color-accent);
   outline-offset: -1px;
   background: var(--color-accent-bg-faint);
+}
+
+/* A chat's image shown over the open tab (chatImagePreview.ts): the pane
+   host places the box only while the overlay shows, so no pane's own layout
+   ever counts from it, and the box takes no press, leaving the pane under it
+   to the backdrop alone. */
+.editor-pane-host:has(> .chat-image-preview > .pane-overlay:not([hidden])) {
+  position: relative;
+}
+
+.chat-image-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.chat-image-preview:focus {
+  outline: none;
+}
+
+.chat-image-preview > .pane-overlay {
+  pointer-events: auto;
 }

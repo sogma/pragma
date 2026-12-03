@@ -339,6 +339,16 @@ describe("editor area", () => {
     expect(strips().map((strip) => strip.classList.contains("unfocused"))).toEqual([false, true]);
   });
 
+  it("names the focused group's pane host as the stage over the open tab, with its tab's context", async () => {
+    const { tabs, area, columns } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openToSide("b.md");
+    const hosts = columns().map((column) => column.querySelector(".editor-pane-host"));
+    expect(area.focusedStage()).toEqual({ host: hosts[1], context: "" });
+    columns()[0].dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(area.focusedStage().host).toBe(hosts[0]);
+  });
+
   it("flashes the tab a run opens beside, and leaves the writer's strip focused", async () => {
     const { tabs, workspace, strips } = await setup();
     await tabs.openEntry("a.md");

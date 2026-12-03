@@ -23,6 +23,7 @@ import {
   isMarkdownFile,
   isTableFile,
   pdfMediaTypeForPath,
+  rasterImageMediaTypeForPath,
   splitDocumentName,
   vectorImageMediaTypeForPath,
   videoMediaTypeForPath,
@@ -393,6 +394,16 @@ export const CHAT_IMAGE_DRAG_TYPE = "application/x-pragma-chat-image";
 export interface ChatImageRef {
   chat: string;
   name: string;
+}
+
+/** Puts a chat's image on a drag, served at `url`: its chat and name for a
+ * tree, and for a drop outside the window the browser's copy under the
+ * image's own name instead of one taken from its address. */
+export function writeChatImageDrag(transfer: DataTransfer, image: ChatImageRef, url: string): void {
+  transfer.setData(CHAT_IMAGE_DRAG_TYPE, JSON.stringify(image));
+  const mediaType = rasterImageMediaTypeForPath(image.name);
+  if (mediaType) transfer.setData("DownloadURL", `${mediaType}:${image.name}:${new URL(url, document.baseURI).href}`);
+  transfer.effectAllowed = "copy";
 }
 
 /** What a target that takes paths says to a chat's image dropped on it. */

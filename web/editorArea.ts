@@ -24,6 +24,7 @@ import {
   removalLabel,
 } from "./core/paths.ts";
 import * as spaceTree from "./core/spaceTree.ts";
+import { contextOfTab } from "./core/tabContext.ts";
 import type { Direction } from "./core/tabHistory.ts";
 import type { EditorGroup } from "./core/workspace.ts";
 import * as workspace from "./core/workspace.ts";
@@ -145,6 +146,10 @@ export interface EditorArea {
   unfoldAll(kind: DocumentPaneKind): void;
   /** The other group, while its active tab and `group`'s scroll as one. */
   scrollPartner(group: EditorGroup): EditorGroup | undefined;
+  /** Where the focused group's pane shows, and the context its tab is seen
+   * in: what is shown over the open tab fills the one and takes the other's
+   * guides and look. */
+  focusedStage(): { host: HTMLElement; context: string };
 }
 
 /** Back and Forward in the focused tab, as commands. */
@@ -1163,6 +1168,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     noteSaved,
     scrollPartner: (group) =>
       inScrollPair(group) ? workspace.groups().find((other) => other !== group && inScrollPair(other)) : undefined,
+    focusedStage: () => ({
+      host: partsFor(workspace.focusedGroup()).host,
+      context: contextOfTab(workspace.activeTab()),
+    }),
     propose(edit, onSettled, apply) {
       for (const pane of visiblePanes()) {
         const shown = isDocumentPane(pane) ? pane.propose(edit, onSettled, apply) : undefined;

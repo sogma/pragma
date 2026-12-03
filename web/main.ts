@@ -786,6 +786,7 @@ async function main(): Promise<void> {
     tabs,
     ...paneDeps,
     trashEntry: space.trash,
+    imageStage: () => editorArea.focusedStage(),
   });
   for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed]) on(chat.follow);
 

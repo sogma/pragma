@@ -72,6 +72,7 @@ function setup({
   details = false,
   size = undefined as number | undefined,
   sources = testPreviewSources,
+  outsideRoots = undefined as { drag(file: { path: string }, transfer: DataTransfer): void } | undefined,
 } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -96,6 +97,7 @@ function setup({
     dialog: createDialogService(),
     openPath: vi.fn(),
     openInPlace,
+    outsideRoots,
   });
   const overlay = host.querySelector(".file-preview") as HTMLElement;
   const frame = () => overlay.querySelector(".file-preview-frame");
@@ -369,6 +371,18 @@ describe("a previewed file's More options", () => {
       },
     ]);
     expect(preview.shownIndex()).toBe(0);
+  });
+
+  it("gives a picture outside every root no ⋮, and lets its list say what a drag of it carries", () => {
+    const drag = vi.fn((file: { path: string }, transfer: DataTransfer) => transfer.setData("text/x-kept", file.path));
+    const { preview, overlay, frame } = setup({ files: ["fox 1.png"], outsideRoots: { drag } });
+    preview.show(0);
+    decode(overlay, [600, 450]);
+    expect(bars(overlay)).toEqual([["4000 × 3000 (4:3)", "", "15%"], ["fox 1.png"]]);
+    const img = (frame() as HTMLElement).querySelector("img") as HTMLImageElement;
+    expect([...fireDrag(img, "dragstart")]).toEqual([["text/x-kept", "fox 1.png"]]);
+    // A zoomed picture's drag pans it instead.
+    expect([...fireDrag(img, "dragstart", true)]).toEqual([]);
   });
 
   it("ends a still's bottom bar, after its name, and opens the media menu for the file under it", () => {
