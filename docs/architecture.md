@@ -126,6 +126,7 @@ For a missing folder, Electron and local servers may choose the most recent surv
 | Space layout | Host state keyed by space id: tabs, groups, modes, focus, folds and entry layouts. Unreadable layouts reset; absent groups open root `README.md`. |
 | Browser preferences | Settings service or format module. Panel dimensions belong to the browser. |
 | Document versions | Host history keyed by space id, unavailable to agent/copilot tools. |
+| Copilot chats | Host state keyed by space id, one log per chat, never in the space. |
 
 Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 
