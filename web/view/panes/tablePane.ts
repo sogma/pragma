@@ -227,9 +227,10 @@ export interface TableViewDeps {
   openMedia: (rootedPath: string, field: HTMLElement) => void;
   // The pane's box, which a row's card lies over; without one, rows have
   // no card. Given with it, the mode a card was last switched to in the
-  // tab's context.
+  // tab's context, and whether a picture's preview shows over the card.
   overlayHost?: HTMLElement;
   cardMode?: () => Setting<CardMode | undefined>;
+  cardCovered?: () => boolean;
   // The status bar's line of the pane's own: how many rows are ticked.
   reportReadout?: (text: string) => void;
   // A layout picked from Layout: the pane draws it and keeps it for the
@@ -796,6 +797,7 @@ export function createTableView(deps: TableViewDeps): TableView {
           dropped = dropPending();
         },
         menuOf: rowMenu,
+        covered: deps.cardCovered,
         contextMenu: deps.contextMenu,
       })
     : undefined;
@@ -1066,7 +1068,8 @@ export function createTableView(deps: TableViewDeps): TableView {
 // The editor-group contract over createTableView above (docs/architecture.md's
 // Files and views section): the pane owns its element, loads the file, and adapts the view.
 
-export interface TablePaneDeps extends Omit<TableViewDeps, "editorTable" | "openMedia" | "linksWritten" | "cardMode"> {
+export interface TablePaneDeps
+  extends Omit<TableViewDeps, "editorTable" | "openMedia" | "linksWritten" | "cardMode" | "cardCovered"> {
   loadFile: (path: string) => Promise<FileResponse>;
   // Each context's mode for row cards on this install.
   cardModes: (context: string) => Setting<CardMode | undefined>;
@@ -1163,6 +1166,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     openMedia: media.open,
     overlayHost: frame,
     cardMode: () => deps.cardModes(context),
+    cardCovered: () => media.isOpen(),
     pickLayout,
     linksWritten: () => void readToolkits(),
   });

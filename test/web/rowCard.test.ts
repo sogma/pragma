@@ -171,6 +171,39 @@ describe("createRowCard", () => {
     expect(title()).toBe("12B");
   });
 
+  it("leaves the pane's keys to whatever lies over it", () => {
+    let covered = true;
+    const { host, rowCard } = card({ covered: () => covered });
+    rowCard.open(0);
+    for (const each of ["ArrowRight", "ArrowDown", " "]) key(host, each);
+    expect(rowCard.isOpen()).toBe(true);
+    expect(title()).toBe("12A");
+    covered = false;
+    key(host, "ArrowRight");
+    expect(title()).toBe("12B");
+  });
+
+  it("steps from a focused picture's thumbnail, whose Space stays its own", () => {
+    const { host, rowCard } = card({
+      cell: vi.fn((field: TableColumn) => {
+        if (field.type !== "media") return document.createElement("input");
+        const media = document.createElement("div");
+        media.className = "media-field";
+        const thumb = document.createElement("button");
+        thumb.className = "media-field-thumb";
+        media.append(thumb);
+        return media;
+      }),
+    });
+    rowCard.open(0);
+    const thumb = () => document.querySelector(".row-card-value .media-field-thumb") as HTMLButtonElement;
+    key(thumb(), " ");
+    expect(rowCard.isOpen()).toBe(true);
+    key(thumb(), "ArrowRight");
+    expect(title()).toBe("12B");
+    expect(document.activeElement).toBe(host);
+  });
+
   it("opens to enter values whatever mode a card was last switched to, without remembering it", () => {
     const { rowCard, deps } = card({ readingView: () => true });
     rowCard.open(1, { editing: true });

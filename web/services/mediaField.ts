@@ -322,6 +322,12 @@ export function focusMediaField(field: HTMLElement): void {
   field.querySelector<HTMLElement>(".media-field-thumb")?.focus();
 }
 
+/** Whether `element` is a media field's thumbnail, which takes no arrow keys
+ * of its own. */
+export function isMediaFieldThumb(element: Element): boolean {
+  return element.matches(".media-field-thumb");
+}
+
 // Clear names the kind of file it unlinks, as the tree names it. Only the
 // kinds a field draws are named, since their names lower cleanly where PDF
 // or Flow wouldn't; any other file is a file, and a value naming none is a

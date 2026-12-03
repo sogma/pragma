@@ -14,6 +14,7 @@ import { type MoreOptionsButton, moreOptionsButton } from "./lib/moreOptionsButt
 import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
 import { createReadingToggle } from "./lib/readingToggle.ts";
 import { createTileGrid, FULL_ROW, type TileGrid, type TileSize } from "./lib/tileGrid.ts";
+import { isMediaFieldThumb } from "./services/mediaField.ts";
 import type { ContextMenuService } from "./services/menus.ts";
 
 /** The menu of the ⋮ along a card's foot, its argument naming the row's file
@@ -62,6 +63,9 @@ export interface RowCardDeps {
   /** What the ⋮ offers for the row at `index` after the card's own items,
    * as the row's right-click does. */
   menuOf?(index: number): RowMenu;
+  /** Whether something else the pane lays over itself, such as a picture's
+   * preview, shows over the card, taking the keys meanwhile. */
+  covered?(): boolean;
   contextMenu: Pick<ContextMenuService, "open" | "close" | "isOpen">;
 }
 
@@ -383,14 +387,18 @@ export function createRowCard(deps: RowCardDeps): RowCard {
     swallowRest();
   });
 
-  // The pane's keys while the card shows, but never a field's: the arrows
-  // step through the rows (Up and Down too, as rows run down a list), Page
-  // Up and Down scroll the card, and Space closes it. Escape closes it
+  // The pane's keys while the card shows on top, but never a field's: the
+  // arrows step through the rows (Up and Down too, as rows run down a list),
+  // Page Up and Down scroll the card, and Space closes it. Escape closes it
   // through the pane, as any overlay of it.
+  //
+  // A picture's thumbnail takes no arrows, and a closed preview hands focus
+  // back to it, so the arrows and paging go on from there; Space presses it.
   const onKey = (event: KeyboardEvent) => {
-    if (overlay.shownIndex() === undefined || event.defaultPrevented) return;
+    if (overlay.shownIndex() === undefined || event.defaultPrevented || deps.covered?.()) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target instanceof Element && event.target.closest(FIELDS)) return;
+    const field = event.target instanceof Element ? event.target.closest(FIELDS) : null;
+    if (field && (event.key === " " || !isMediaFieldThumb(field))) return;
     const page = overlay.stage.querySelector<HTMLElement>(".row-card-page");
     const line = 40;
     const screen = Math.max(line, (page?.clientHeight ?? 0) - line);

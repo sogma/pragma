@@ -1457,6 +1457,31 @@ describe("classPane: a row's card", () => {
     expect(edited).toEqual({ take: 5 });
   });
 
+  it("shows a picture on its card alone, over the card, which steps on from it once it closes", async () => {
+    const { pane } = await setup(classFile({ fields: [{ id: "cover", type: "media", label: "Cover" }] }), [
+      note("look.md", "Look", { cover: "look.png" }),
+      note("wide.md", "Wide", { cover: "wide.png" }),
+    ]);
+    open(pane, 0);
+    const preview = pane.element.querySelector(".file-preview") as HTMLElement;
+    const onCard = () => pane.element.querySelector(".row-card-page .media-field-thumb") as HTMLButtonElement;
+    onCard().click();
+    expect(preview.hidden).toBe(false);
+    expect(preview.querySelector(".file-preview-frame > img")?.getAttribute("src")).toBe("/raw?path=shots/look.png");
+    const arrows = [...preview.querySelectorAll(".file-preview-nav")];
+    expect(arrows.map((arrow) => arrow.getAttribute("aria-disabled"))).toEqual(["true", "true"]);
+    // The card beneath takes none of the keys meanwhile.
+    pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(cardTitle(pane)).toBe("Look");
+
+    pane.dismissTransient?.();
+    expect(preview.hidden).toBe(true);
+    expect(cardTitle(pane)).toBe("Look");
+    expect(document.activeElement).toBe(onCard());
+    onCard().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(cardTitle(pane)).toBe("Wide");
+  });
+
   it("reads or edits on its own, writing an edit while the list stays in reading view", async () => {
     const { pane, edited } = await setup(classFile(), rows, { reading: true });
     open(pane, 0);

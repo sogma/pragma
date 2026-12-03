@@ -731,7 +731,7 @@ export function previewedFile(path: string | undefined): SelectedFile | undefine
 
 export interface MediaPreviewDeps
   extends Omit<FilePreviewDeps, "refocus" | "count" | "fileAt" | "openInPlace" | "shown"> {
-  /** Where the pane draws its media fields. */
+  /** Where the pane lists its media fields. */
   fields: HTMLElement;
 }
 
@@ -747,9 +747,10 @@ export interface MediaPreview {
 }
 
 /** A Table's or a Class's preview of what its media fields show. The arrows
- * step through the clicked field's strip in the order drawn, and Enter or a
- * double-click opens the file in place. While it shows, the pane's box holds
- * focus for its keys; closed, focus goes to the field it ended on. */
+ * step through the clicked field's strip in the order listed; a field outside
+ * the listing, as on a row's card, shows alone. Enter or a double-click opens
+ * the file in place. While it shows, the pane's box holds focus for its keys;
+ * closed, focus goes to the field it ended on. */
 export function createMediaPreview({ fields, ...deps }: MediaPreviewDeps): MediaPreview {
   let strip: HTMLElement[] = [];
   let last: HTMLElement | undefined;
@@ -787,7 +788,9 @@ export function createMediaPreview({ fields, ...deps }: MediaPreviewDeps): Media
         deps.openPath(path);
         return;
       }
-      strip = mediaStrip(fields, field);
+      // Looked up in the listing, a card's field is found nowhere, and
+      // nothing would open.
+      strip = fields.contains(field) ? mediaStrip(fields, field) : [field];
       preview.show(strip.indexOf(field));
     },
     isOpen: () => preview.shownIndex() !== undefined,

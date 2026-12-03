@@ -311,6 +311,30 @@ describe("a media cell's preview", () => {
     expect(document.activeElement).toBe(thumbs(pane)[4]);
   });
 
+  it("shows a picture on a row's card alone, over the card, which steps on from it once it closes", async () => {
+    const { pane } = setup(shots());
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    pane.element.querySelectorAll<HTMLButtonElement>(".editor-table tbody .row-open")[0].click();
+    const cardTitle = () => pane.element.querySelector(".row-card-title")?.textContent;
+    const onCard = () => pane.element.querySelector(".row-card-page .media-field-thumb") as HTMLButtonElement;
+    onCard().click();
+    expect(previewOf(pane).hidden).toBe(false);
+    expect(shown(pane)).toBe("/raw?path=stills/a.png");
+    const arrows = [...previewOf(pane).querySelectorAll(".file-preview-nav")];
+    expect(arrows.map((arrow) => arrow.getAttribute("aria-disabled"))).toEqual(["true", "true"]);
+    // The card beneath takes none of the keys meanwhile.
+    for (const each of ["ArrowRight", "ArrowDown", "PageDown"]) press(pane, each);
+    expect(shown(pane)).toBe("/raw?path=stills/a.png");
+    expect(cardTitle()).toBe("one");
+
+    pane.dismissTransient?.();
+    expect(previewOf(pane).hidden).toBe(true);
+    expect(cardTitle()).toBe("one");
+    expect(document.activeElement).toBe(onCard());
+    onCard().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(cardTitle()).toBe("two");
+  });
+
   // A project's Table showing a library's stills: they are seen in the
   // project's context, taking its look and guides, never the library's.
   it("previews a library's still in the context of the Table's project", async () => {

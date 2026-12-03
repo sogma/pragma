@@ -384,6 +384,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       focusRowAt(element, index, selection);
     },
     menuOf: rowMenu,
+    covered: () => media.isOpen(),
     contextMenu: deps.contextMenu,
   });
   // The rows ticked in the list, known by their file's path, so a fresh read
