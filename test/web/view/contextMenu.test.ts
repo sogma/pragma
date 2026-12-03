@@ -501,7 +501,7 @@ describe("contextMenu", () => {
     });
     const [modified, name] = [...(menu()?.children ?? [])] as HTMLElement[];
     expect([...modified.childNodes].map((node) => (node as Element).className ?? node.textContent)).toEqual([
-      "Date modified",
+      "context-menu-name",
       "context-menu-direction is-descending",
       "context-menu-detail",
       "menu-item-check",
@@ -1113,7 +1113,7 @@ describe("contextMenu", () => {
       items: [{ label: "Courier New", font: '"Courier New"', detail: "Not monospaced" }],
     });
     const row = menu()?.querySelector(".context-menu-label") as HTMLElement;
-    const label = row.querySelector<HTMLElement>(".context-menu-font");
+    const label = row.querySelector<HTMLElement>(".context-menu-name");
     expect([label?.textContent, label?.style.fontFamily]).toEqual([
       "Courier New",
       asStyled("font-family", '"Courier New"'),

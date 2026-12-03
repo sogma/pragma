@@ -59,13 +59,7 @@ const type = (text: string) => {
 };
 const rows = (list: string) => [...(menu()?.querySelectorAll<HTMLElement>(`${list} > *`) ?? [])];
 // A row's own text, without its folder or shortcut.
-const labels = (list: string) =>
-  rows(list).map((row) =>
-    [...row.childNodes]
-      .filter((node) => node.nodeType === Node.TEXT_NODE)
-      .map((node) => node.textContent)
-      .join(""),
-  );
+const labels = (list: string) => rows(list).map((row) => row.querySelector(".context-menu-name")?.textContent ?? "");
 
 describe("quick open", () => {
   it("opens on Ctrl+P with recent files, skipping the open one and any that have gone", () => {

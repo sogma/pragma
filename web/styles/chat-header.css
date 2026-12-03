@@ -74,17 +74,13 @@
   mask-image: var(--icon-messages);
 }
 
-/* A long title wraps rather than widening the menu past the panel, its
-   time kept whole on the first line. */
+/* A long title ends in an ellipsis rather than widening the menu past the
+   panel. Its time stays whole: a search's results let a trailing value
+   shrink. */
 .context-menu.chat-list-menu {
   max-width: 320px;
 }
 
-.chat-list-menu button {
-  align-items: flex-start;
-  white-space: normal;
-}
-
 .chat-list-menu .context-menu-detail {
-  white-space: nowrap;
+  flex: none;
 }

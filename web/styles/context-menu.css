@@ -328,9 +328,9 @@
   gap: 2px;
 }
 
-/* A label drawn in its own font, in a font picker: a long name gives way
-   before its row's trailing value and check. */
-.context-menu-font {
+/* A long label gives way before its row's trailing value and check, in a
+   menu whose width is capped. */
+.context-menu-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

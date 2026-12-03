@@ -165,13 +165,13 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     }
   }
 
-  // A font is the label's alone: a trailing value beside it, such as "Not
-  // installed", stays in the interface's font, whatever the label falls
-  // back to.
+  // The label has a box of its own, so a long one in a menu of capped width
+  // can end in an ellipsis: bare text can't. A font is the label's alone: a
+  // trailing value beside it, such as "Not installed", stays in the
+  // interface's font, whatever the label falls back to.
   function label(item: ResolvedMenuItem): Node {
-    if (item.font === undefined) return document.createTextNode(item.label);
-    const text = el("span", "context-menu-font");
-    text.style.fontFamily = item.font;
+    const text = el("span", "context-menu-name");
+    if (item.font !== undefined) text.style.fontFamily = item.font;
     text.textContent = item.label;
     return text;
   }
