@@ -303,6 +303,36 @@ describe("restore", () => {
     expect(log.filter((entry) => entry.startsWith("mount"))).toEqual(["mount document clicked.md"]);
   });
 
+  it("shows a restored tab still reading its file when a click opens that same file", async () => {
+    const read = heldBack("a.md");
+    const { tabs, workspace, deps, log } = await setup({
+      loadFile: read.loadFile,
+      loadLayout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
+    });
+    await tabs.restore();
+    const showing = tabs.showRestored();
+    await vi.waitFor(() => expect(read.loadFile).toHaveBeenCalledWith("a.md"));
+    const clicked = tabs.openEntry("a.md");
+    read.arrive();
+    await Promise.all([showing, clicked]);
+
+    expect(workspace.activeTab()).toEqual({ kind: "document", path: "a.md", documentType: "note" });
+    expect(deps.documents.adopt).toHaveBeenCalledTimes(1);
+    expect(log.filter((entry) => entry.startsWith("mount"))).toEqual(["mount document a.md"]);
+  });
+
+  it("mounts a restored tab once when a click on its own file shows it before the launch does", async () => {
+    const { tabs, workspace, log } = await setup({
+      loadLayout: persisted([{ tabs: [{ kind: "document", path: "a.md" }], activeTabIndex: 0 }]),
+    });
+    await tabs.restore();
+    await tabs.openEntry("a.md");
+    await tabs.showRestored();
+
+    expect(workspace.activeTab()).toEqual({ kind: "document", path: "a.md", documentType: "note" });
+    expect(log.filter((entry) => entry.startsWith("mount"))).toEqual(["mount document a.md"]);
+  });
+
   it("releases nothing for a restored tab never shown, closed or replaced", async () => {
     const { tabs, deps } = await setup({
       loadLayout: persisted([

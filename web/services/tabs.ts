@@ -491,7 +491,14 @@ export function createTabs(deps: TabsDeps): Tabs {
   }
 
   async function switchToIndex(group: EditorGroup, index: number): Promise<void> {
-    if (index === group.activeTabIndex) return;
+    if (index === group.activeTabIndex) {
+      // The tab already active may still be waiting for its file, a read an
+      // open taking the group's race token has just dropped: it is read
+      // again here, or its pane stays blank.
+      const tab = activeTabOf(group);
+      if (tab.kind === "document" && tab.deferred) await showDeferred(group, tab);
+      return;
+    }
     await deps.flush();
     if (!alive(group)) return;
     group.activeTabIndex = index;
@@ -1293,9 +1300,10 @@ export function createTabs(deps: TabsDeps): Tabs {
       for (const { group, tab } of shows) {
         if (activeTabOf(group) !== tab) continue;
         // A file gone since the last session empties its tab with no dialog
-        // at launch, which nothing the writer did asked for.
-        if (tab.kind === "document" && tab.deferred) await showDeferred(group, tab, false);
-        else await renderActive(group);
+        // at launch, which nothing the writer did asked for. A document
+        // already read was shown by a click on its file that got there first.
+        if (tab.kind !== "document") await renderActive(group);
+        else if (tab.deferred) await showDeferred(group, tab, false);
       }
     },
   };
