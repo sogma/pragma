@@ -115,8 +115,8 @@ describe("the inspector's Info tab", () => {
     const { inspector, fileInfo, fileSha256 } = setup();
     inspector.setTab({ kind: "document", path: "notes/song.md", documentType: "note" });
 
-    expect(Object.keys(facts())).toEqual(["Name", "Path", "Size", "Modified", "SHA-256"]);
-    expect(Object.values(facts())).toEqual(["…", "…", "…", "…", "…"]);
+    expect(Object.keys(facts())).toEqual(["Name", "Path", "Type", "Size", "Modified", "SHA-256"]);
+    expect(Object.values(facts())).toEqual(["…", "…", "Note (text/markdown)", "…", "…", "…"]);
     expect(document.querySelector("#inspector-info .inspector-section-title")).toBeNull();
     await settle();
     expect(fileInfo).toHaveBeenCalledWith("notes/song.md");
@@ -195,7 +195,7 @@ describe("the inspector's Info tab", () => {
     inspector.setTab({ kind: "document", path: "song.md", documentType: "note" });
     await settle();
     expect(facts()).toMatchObject({ Name: "song.md" });
-    expect(Object.keys(facts())).toEqual(["Name", "Size", "Modified", "SHA-256"]);
+    expect(Object.keys(facts())).toEqual(["Name", "Type", "Size", "Modified", "SHA-256"]);
   });
 
   it("says so when no file is open", () => {
@@ -257,7 +257,14 @@ describe("the inspector's Info tab", () => {
     finishFirst({ kind: "file", name: "a.md", size: 1, modified: "2026-01-01T00:00:00.000Z" });
     finishFirstHash(DIGEST);
     await settle();
-    expect(Object.values(facts())).toEqual(["Unknown", "Unknown", "Unknown", "Unknown", "Unknown"]);
+    expect(Object.values(facts())).toEqual([
+      "Unknown",
+      "Unknown",
+      "Note (text/markdown)",
+      "Unknown",
+      "Unknown",
+      "Unknown",
+    ]);
   });
 
   it("re-reads the facts after a write to the file showing, and only that file", async () => {

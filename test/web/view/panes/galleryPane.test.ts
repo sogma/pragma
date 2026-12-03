@@ -698,6 +698,7 @@ describe("the gallery pane", () => {
     expect(infoRows(pane)).toEqual({
       Name: "still.png",
       Path: "/home/me/footage",
+      Type: "Image (image/png)",
       Dimensions: "1024 × 1024px (1:1)",
       "Color mode": "RGBA",
       "Bit depth": "16 bits per channel",
@@ -708,6 +709,7 @@ describe("the gallery pane", () => {
     expect(Object.keys(infoRows(pane))).toEqual([
       "Name",
       "Path",
+      "Type",
       "Dimensions",
       "Color mode",
       "Bit depth",

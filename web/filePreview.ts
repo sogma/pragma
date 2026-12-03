@@ -26,7 +26,7 @@ import {
   rawFileUrl,
   type SelectedFile,
 } from "./core/apiClient.ts";
-import { fileTypeLabel, type PageKind, pageKind, wireEntryDrag } from "./core/paths.ts";
+import { fileTypeLabel, fileTypeText, type PageKind, pageKind, wireEntryDrag } from "./core/paths.ts";
 import { fileTypeAt, folderTotalsAt, readingResolvers } from "./core/spaceTree.ts";
 import { type ContextView, createViewBinding } from "./lib/contextView.ts";
 import { dateTimeLabel } from "./lib/dateText.ts";
@@ -186,6 +186,8 @@ export function createSelectedSection(reads: SelectedReads): SelectedSection {
       entry.type === "directory" ? "Selected Folder" : `Selected ${fileTypeLabel(fileTypeAt(entry.path)) ?? "File"}`;
     appendMetaRow(body, "Name", entry.name);
     if (entry.systemFolder !== null) appendSystemFolderRow(body, entry.systemFolder);
+    const type = entry.type === "file" ? fileTypeText(fileTypeAt(entry.path), entry.path) : undefined;
+    if (type) appendMetaRow(body, "Type", type);
     if (entry.width && entry.height) appendMetaRow(body, "Dimensions", formatDimensions(entry.width, entry.height));
     if (entry.duration !== undefined) appendMetaRow(body, "Duration", formatDuration(entry.duration));
     const still = isRasterStill(entry);

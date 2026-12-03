@@ -12,6 +12,7 @@ import {
   extensionOf,
   fileTypeClass,
   fileTypeLabel,
+  fileTypeText,
   flattenTreeFilePaths,
   folderContentsLabel,
   folderTitle,
@@ -223,6 +224,24 @@ describe("mediaTabKind / fileTypeClass", () => {
     expect(fileTypeClass("art/Logo.SVG")).toBe("vector-image");
     expect(fileTypeLabel("vector-image")).toBe("Vector image");
     expect(fileTypeLabel("image")).toBe("Image");
+  });
+
+  it("types a file by its kind, then its media type, and a plain file by its media type alone", () => {
+    const typeOf = (path: string) => fileTypeText(fileTypeClass(path), path);
+    expect(typeOf("art/Logo.PNG")).toBe("Image (image/png)");
+    expect(typeOf("art/Logo.svg")).toBe("Vector image (image/svg+xml)");
+    expect(typeOf("takes/a.mov")).toBe("Video (video/quicktime)");
+    expect(typeOf("looks/Print.cube")).toBe("LUT (text/plain)");
+    expect(typeOf("notes/a.md")).toBe("Note (text/markdown)");
+    expect(typeOf("AGENTS.md")).toBe("Agent instructions (text/markdown)");
+    expect(typeOf("shots.table.html")).toBe("Table (text/html)");
+    expect(typeOf("make.flow.html")).toBe("Flow (text/html)");
+    expect(typeOf("act1.fountain")).toBe("Screenplay (text/plain)");
+    expect(typeOf("data/a.json")).toBe("JSON (application/json)");
+    expect(typeOf("notes/a.txt")).toBe("text/plain");
+    expect(typeOf("notes/a.CSV")).toBe("text/csv");
+    expect(typeOf("bin/blob.xyz")).toBeUndefined();
+    expect(typeOf("shots.v2/take")).toBeUndefined();
   });
 
   it("opens a LUT as a tab of its own, which no media kind names", () => {

@@ -631,7 +631,13 @@ describe("a previewed file's Info section", () => {
 
     preview.show(0);
     expect([section?.hidden, title(section)]).toEqual([false, "Selected Image"]);
-    expect(rows(section)).toEqual({ Name: "a.png", Path: "…", "Color mode": "…", "Bit depth": "…" });
+    expect(rows(section)).toEqual({
+      Name: "a.png",
+      Path: "…",
+      Type: "Image (image/png)",
+      "Color mode": "…",
+      "Bit depth": "…",
+    });
     const img = overlay.querySelector(".file-preview-frame img") as HTMLImageElement;
     Object.defineProperty(img, "naturalWidth", { value: 4000 });
     Object.defineProperty(img, "naturalHeight", { value: 3000 });
@@ -640,6 +646,7 @@ describe("a previewed file's Info section", () => {
     expect(rows(section)).toEqual({
       Name: "a.png",
       Path: "/home/me/space/stills",
+      Type: "Image (image/png)",
       Dimensions: "4000 × 3000px (4:3)",
       "Color mode": "RGB",
       "Bit depth": "8 bits per channel",
@@ -654,6 +661,7 @@ describe("a previewed file's Info section", () => {
     expect(rows(section)).toEqual({
       Name: "b.mp4",
       Path: "/home/me/space/clips",
+      Type: "Video (video/mp4)",
       Dimensions: "1920 × 1080px (16:9)",
       Duration: "0:12",
       "Frame rate": "24 fps",
@@ -693,7 +701,13 @@ describe("a previewed file's Info section", () => {
     first.dispatchEvent(new Event("load"));
     answers.get("stills/a.png")?.(9_000_000);
     await settle();
-    expect(rows(section)).toEqual({ Name: "b.png", Path: "…", "Color mode": "RGB", "Bit depth": "8 bits per channel" });
+    expect(rows(section)).toEqual({
+      Name: "b.png",
+      Path: "…",
+      Type: "Image (image/png)",
+      "Color mode": "RGB",
+      "Bit depth": "8 bits per channel",
+    });
 
     answers.get("stills/b.png")?.(2048);
     await settle();

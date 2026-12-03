@@ -7,8 +7,8 @@
 // user did not ask for moves the ground under them. Only an explicit reveal
 // does: Add property, or a toolkit run showing its result.
 import { type FileInfoResponse, getFileInfo, getFileSha256, type Tab } from "../core/apiClient.ts";
-import { isForeignRootTab } from "../core/paths.ts";
-import { folderTotalsAt } from "../core/spaceTree.ts";
+import { fileTypeText, isForeignRootTab } from "../core/paths.ts";
+import { fileTypeAt, folderTotalsAt } from "../core/spaceTree.ts";
 import { dateTimeLabel } from "../lib/dateText.ts";
 import {
   appendCodeRow,
@@ -373,6 +373,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
     entryName = appendMetaRow(facts.body, "Name", "…");
     entryName.classList.add("meta-name");
     systemFolder = appendSystemFolderRow(facts.body);
+    const type = isFolder ? undefined : fileTypeText(fileTypeAt(factsPath), factsPath);
+    if (type) appendMetaRow(facts.body, "Type", type);
     if (isFolder) contains = appendMetaRow(facts.body, "Contains", "");
     else size = appendMetaRow(facts.body, "Size", "…");
     modified = appendMetaRow(facts.body, "Modified", "…");

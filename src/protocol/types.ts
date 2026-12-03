@@ -860,6 +860,33 @@ export function rawFileTypeForPath(filePath: string): SpaceMediaType | LutMediaT
   return mediaTypeForPath(filePath) ?? extensionMediaType(LUT_EXTENSIONS, filePath);
 }
 
+// A document's text never travels under these: the file route sends it
+// inside JSON. They name what the file is, for the Info tab. A Screenplay
+// has no registered type and is plain text.
+const TEXT_EXTENSIONS: Record<string, string> = {
+  ".md": "text/markdown",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".fountain": "text/plain",
+  ".txt": "text/plain",
+  ".csv": "text/csv",
+  ".tsv": "text/tab-separated-values",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".json": "application/json",
+  ".xml": "application/xml",
+  ".yaml": "application/yaml",
+  ".yml": "application/yaml",
+};
+
+/** A file's media type, read from its extension: what the raw-file route
+ * serves it as, else the type of its text. Undefined for an extension
+ * neither table names, never a guess. */
+export function fileMediaTypeForPath(filePath: string): string | undefined {
+  return rawFileTypeForPath(filePath) ?? extensionMediaType(TEXT_EXTENSIONS, filePath);
+}
+
 /** A thumbnail's longest edge, in pixels: what the client renders to and
  * the most the thumbnail route stores. One size for every tile, so one
  * cached file serves any tile size up to twice its CSS pixels. */

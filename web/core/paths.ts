@@ -16,6 +16,7 @@ import { isAgentsFile, isReadme } from "../../src/protocol/scopes.ts";
 import {
   documentTypeFor,
   fileKindForPath,
+  fileMediaTypeForPath,
   hasKnownKind,
   imageMediaTypeForPath,
   isLutFile,
@@ -319,6 +320,15 @@ export function pragmaFileLabel(role: PragmaFileRole): string {
  * when the file has no glyph to explain: a plain file. */
 export function fileTypeLabel(type: FileType | undefined): string | undefined {
   return type && FILE_TYPE_LABELS[type];
+}
+
+/** Info's Type row: what Pragma reads a file as, then its media type
+ * ("Table (text/html)"). A plain file gets its media type alone, and none
+ * where its extension names none. */
+export function fileTypeText(type: FileType | undefined, path: string): string | undefined {
+  const label = fileTypeLabel(type);
+  const mediaType = fileMediaTypeForPath(path);
+  return label && mediaType ? `${label} (${mediaType})` : (label ?? mediaType);
 }
 
 /** Whether a tab's file lives under a root that isn't the space. Root
