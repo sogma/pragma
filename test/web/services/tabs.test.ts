@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FileResponse, HistoryVersion, LayoutTab, Tab, TextFileResponse } from "../../../web/core/apiClient.ts";
+import type { ChangeView } from "../../../web/core/changeView.ts";
 import type { Tabs, TabsDeps } from "../../../web/services/tabs.ts";
 
 // The one group a fresh workspace module seeds.
@@ -679,6 +680,49 @@ describe("a version", () => {
 
     tabs.dropDeleted("b.md");
     expect(shown(workspace.focusedGroup().tabs)).toEqual(["empty", "b.md@v1"]);
+  });
+});
+
+// A copilot's change, carried on its tab as a version is.
+describe("a copilot's change", () => {
+  const change = (path: string): ChangeView => ({
+    path,
+    before: "",
+    after: "",
+    creates: true,
+    proposed: true,
+    look: () => ({ who: "", when: "", actions: [] }),
+    watch: () => () => undefined,
+  });
+  const shown = (tabs: readonly Tab[]) => tabs.map((tab) => (tab.kind === "proposal" ? `${tab.path}*` : tab.kind));
+
+  it("opens beside the current tab, one tab per change, its file opening beside it", async () => {
+    const { tabs, workspace, deps } = await setup();
+    await tabs.openEntry("a.md");
+    vi.mocked(deps.loadFile).mockClear();
+    const mara = change("cast/Mara.md");
+
+    await tabs.openProposal(mara);
+    await tabs.switchTo(GROUP, 0);
+    await tabs.openProposal(mara);
+    expect(shown(workspace.focusedGroup().tabs)).toEqual(["document", "cast/Mara.md*"]);
+    expect(workspace.focusedGroup().activeTabIndex).toBe(1);
+    expect(deps.loadFile).not.toHaveBeenCalled();
+
+    await tabs.openEntryBeside("cast/Mara.md");
+    expect(shown(workspace.focusedGroup().tabs)).toEqual(["document", "cast/Mara.md*", "document"]);
+  });
+
+  it("is left out of the saved layout, and stays open when its file is deleted", async () => {
+    const { tabs, workspace, deps } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openProposal(change("a.md"));
+    expect(vi.mocked(deps.saveGroups).mock.lastCall?.[0][0].tabs).toEqual([
+      { kind: "document", path: "a.md" },
+      { kind: "empty" },
+    ]);
+    tabs.dropDeleted("a.md");
+    expect(shown(workspace.focusedGroup().tabs)).toEqual(["empty", "a.md*"]);
   });
 });
 

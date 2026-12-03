@@ -867,7 +867,7 @@ export async function runChatOn(
     const notes: string[] = [];
     for (let withdrew = true; withdrew; ) {
       withdrew = false;
-      for (const change of staged.ordered()) {
+      for (const { needs: _needs, ...change } of staged.ordered()) {
         const address = changeAddress(change);
         const text = change.kind === "create" ? change.content : change.newContent;
         if (addressKey(address) === addressKey(after) || text === undefined) continue;

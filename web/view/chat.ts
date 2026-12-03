@@ -1,6 +1,6 @@
-// The assistant rail's chat panel: the copilot conversation, plus the
-// confirm cards that gate every document it proposes to create or edit, or in
-// Editing mode the cards that report each applied change with its Undo.
+// The assistant rail's chat panel: the copilot conversation, plus the card
+// that gates the files a turn proposes to create or edit, or in Editing mode
+// reports each change made with its Undo.
 // The host keeps each chat; the panel shows one per scope, and draws a kept
 // one again from what the host kept, each card in its last words.
 //
@@ -8,6 +8,7 @@
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
 import type {
+  ChatCardRow,
   ChatEntry,
   ChatLogResponse,
   ChatRecordRequestBody,
@@ -15,13 +16,11 @@ import type {
   ChatSentence,
   ChatSummary,
   CreateEntryResponse,
-  ProposedCreate,
-  ProposedFileEdit,
   ProposedImage,
+  TurnChange,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
-import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
   type ChatMessage,
   type FileResponse,
@@ -29,18 +28,14 @@ import {
   fetchChats,
   postChat,
   postChatRecord,
-  postCreateEntry,
   postDeleteChat,
   postRenameChat,
-  putFile,
-  SaveConflictError,
 } from "../core/apiClient.ts";
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
-import { folderTitle, joinSpacePath, linkedEntry } from "../core/paths.ts";
+import { folderTitle, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
-import type { ProposalOutcome } from "../editProposal.ts";
 import { shortWhen } from "../lib/dateText.ts";
-import { addCodeBlockCopyButtons, buildCopyButton, countText, must, setEntryIcon } from "../lib/dom.ts";
+import { addCodeBlockCopyButtons, buildCopyButton, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -50,9 +45,9 @@ import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
 import { randomId } from "../lib/randomId.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
 import { buildUpJuggle } from "../lib/typingJuggle.ts";
-import { diffLines, renderLineDiff } from "../lineDiff.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
+import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import { createChatImagePreview } from "../services/chatImagePreview.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -67,18 +62,6 @@ export const CHAT_LINK_MENU = "chat.link";
 
 /** The menu a right-click on a row of the Chats list opens. */
 export const CHAT_ROW_MENU = "chat.row";
-
-// A change's edit as the editor takes one.
-const fileEdit = ({ path, before, newContent, revision }: ProposedFileEdit): ProposedFileEdit => ({
-  path,
-  before,
-  newContent,
-  revision,
-});
-
-// A path in a card's words, with what follows it at once.
-const named = (path: string, after?: string): ChatSentence[number] =>
-  after === undefined ? { path } : { path, after };
 
 // A card's words as they show, each path drawn as a path label.
 const drawn = (sentence: ChatSentence): (string | Node)[] =>
@@ -121,22 +104,16 @@ export interface ChatDeps {
   /** Settles unsaved edits so the server reads the document as it looks on
    * screen, not as it was last written. */
   flushPendingSave(): Promise<unknown>;
-  /** Draws the copilot's edit over the document it was made for, to be
-   * decided change by change, or with `apply` applies all of it at once.
-   * Returns how many changes that shows, or undefined when that document is
-   * no longer the one on screen. */
-  proposeEdit(
-    edit: ProposedFileEdit,
-    onSettled: (outcome: ProposalOutcome) => void,
-    apply?: boolean,
-  ): number | undefined;
+  /** Where an edit to a document on screen is drawn, to be decided there. */
+  proposals: ProposalSurface;
   /** Refreshes the tree and opens the new entry there, exactly as the tree's
    * own New note flow does, so a copilot-created file arrives the same way a
    * hand-created one does. */
   revealCreatedEntry(created: CreateEntryResponse): Promise<void>;
-  /** Where a file the copilot changed opens, in the tab's place, and a link
-   * in a reply, in a new tab, so the chat and what it is about both stay. */
-  tabs: Pick<Tabs, "openSpacePath" | "openEntry" | "openFolder">;
+  /** Where a file the copilot changed opens, beside the tab, a change in a
+   * tab of its own, and a link in a reply, in a new tab, so the chat and what
+   * it is about both stay. */
+  tabs: Pick<Tabs, "openSpacePath" | "openEntry" | "openFolder" | "openEntryBeside" | "openProposal">;
   /** What a link's preview reads its file with, draws it by and opens its
    * menus and dialogs in. */
   loadFile(path: string): Promise<FileResponse>;
@@ -173,12 +150,14 @@ interface Thread {
   // A scope's first chat this session, which gives way to the scope's latest
   // kept chat unless something lands in it first.
   reopens: boolean;
+  // Its turns' change cards, whose open tabs learn when the chat is deleted.
+  readonly changeSets: ChangeSet[];
 }
 
 function newThread(scope: string, reopens = false): Thread {
   const transcript = document.createElement("div");
   transcript.className = "chat-thread";
-  return { scope, chat: randomId(), transcript, scrollTop: 0, kept: Promise.resolve(), reopens };
+  return { scope, chat: randomId(), transcript, scrollTop: 0, kept: Promise.resolve(), reopens, changeSets: [] };
 }
 
 export function wireChat(deps: ChatDeps): Chat {
@@ -330,6 +309,7 @@ export function wireChat(deps: ChatDeps): Chat {
       scrollTop: Number.MAX_SAFE_INTEGER,
       kept: Promise.resolve(),
       reopens: false,
+      changeSets: [],
     };
   }
 
@@ -343,6 +323,7 @@ export function wireChat(deps: ChatDeps): Chat {
         return [createInlineError({ message: entry.message, need: entry.need })];
       case "card":
         if (entry.images) return [imageCards.kept({ chat: chat.id, scope: chat.scope }, entry.text, entry.images)];
+        if (entry.rows) return [keptChangeCard(entry.text, entry.rows)];
         return [entry.failure ? failureCard(entry.text) : noteCard(entry.text)];
     }
   }
@@ -468,6 +449,7 @@ export function wireChat(deps: ChatDeps): Chat {
       window.alert(error instanceof Error ? error.message : "Couldn't delete the chat.");
       return;
     }
+    for (const set of opened.get(chat.id)?.changeSets ?? []) set.close();
     opened.delete(chat.id);
     if (threads.get(chat.scope)?.chat === chat.id) {
       const fresh = newThread(chat.scope);
@@ -544,8 +526,8 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // A card's keeper: each call keeps the card's words as they now stand.
-  function cardKeeper(thread: Thread, failure?: true, id = randomId()): (text: ChatSentence, note?: string) => void {
-    return (text, note) => keep(thread, { card: { id, text, ...(failure && { failure }) }, ...(note && { note }) });
+  function cardKeeper(thread: Thread, id: string): (text: ChatSentence, note?: string) => void {
+    return (text, note) => keep(thread, { card: { id, text }, ...(note && { note }) });
   }
 
   // The glide's clock is an animation with no keyframes, so the browser eases
@@ -676,258 +658,29 @@ export function wireChat(deps: ChatDeps): Chat {
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
     const card = randomId();
-    const place = { chat: thread.chat, scope: thread.scope, card, keep: cardKeeper(thread, undefined, card) };
+    const place = { chat: thread.chat, scope: thread.scope, card, keep: cardKeeper(thread, card) };
     append(thread, imageCards.proposed(place, image));
   }
 
-  // Shared by the confirm cards below, whose buttons are identical but for
-  // their label.
-  function confirmButton(label: string): HTMLButtonElement {
-    const node = document.createElement("button");
-    node.type = "button";
-    node.className = "btn";
-    node.textContent = label;
-    return node;
-  }
-
-  // A card's note is how the copilot learns, on its next reply, what the
-  // writer made of what it proposed: without it, a back-and-forth would keep
-  // re-proposing against stale content. The host joins it to the reply
-  // before it (chatLog.ts).
-
-  // Rendered when the copilot calls propose_create_document — nothing is
-  // created until the writer clicks Create. When the proposal carries
-  // `content` (scaffolding an applet), the card also shows it as an
-  // all-add diff so the writer reviews the code before committing.
-  function appendCreateConfirmCard(thread: Thread, proposed: ProposedCreate): void {
-    const displayPath = joinSpacePath(proposed.parentPath, proposed.name);
-    const kind = proposed.type === "directory" ? "folder" : "file";
-    const keepCard = cardKeeper(thread);
-    const settle = (text: ChatSentence, note: string) => {
-      label.replaceChildren(...drawn(text));
-      keepCard(text, note);
-    };
-
-    const el = document.createElement("div");
-    el.className = "card chat-message confirm";
-
-    const asked: ChatSentence = [`Create ${kind} `, named(displayPath, "?")];
-    const label = document.createElement("div");
-    label.append(...drawn(asked));
-    el.appendChild(label);
-    keepCard([...asked, " Not decided."]);
-
-    if (proposed.type === "file" && proposed.content) {
-      el.appendChild(renderLineDiff(diffLines("", proposed.content)));
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "chat-confirm-actions";
-
-    const acceptButton = confirmButton("Create");
-
-    const rejectButton = confirmButton("Don't create");
-
-    acceptButton.addEventListener("click", () => {
-      void (async () => {
-        acceptButton.disabled = true;
-        rejectButton.disabled = true;
-        try {
-          const created = await postCreateEntry(
-            proposed.parentPath,
-            proposed.name,
-            proposed.type,
-            proposed.type === "file" ? proposed.content : undefined,
-          );
-          await deps.revealCreatedEntry(created);
-          settle(["Created ", named(created.path, ".")], `(The writer created "${created.path}".)`);
-          actions.remove();
-        } catch (error) {
-          acceptButton.disabled = false;
-          rejectButton.disabled = false;
-          window.alert(error instanceof Error ? error.message : `Failed to create ${kind}.`);
-        }
-      })();
-    });
-
-    rejectButton.addEventListener("click", () => {
-      settle(["Not created: ", named(displayPath, ".")], `(The writer declined creating "${displayPath}".)`);
-      actions.remove();
-    });
-
-    actions.appendChild(acceptButton);
-    actions.appendChild(rejectButton);
-    el.appendChild(actions);
-
-    append(thread, el);
-  }
-
-  // Rendered for a copilot edit to a file that isn't on screen — the edit
-  // counterpart to the create confirm card. Nothing is written until the
-  // writer clicks Apply, which then goes through the same /api/file PUT an
-  // ordinary save uses, on the revision the copilot read, and opens the file
-  // so the result is visible.
-  function appendEditConfirmCard(thread: Thread, proposed: ProposedFileEdit): void {
-    const keepCard = cardKeeper(thread);
-    const settle = (text: ChatSentence, note: string) => {
-      label.replaceChildren(...drawn(text));
-      keepCard(text, note);
-    };
-    const el = document.createElement("div");
-    el.className = "card chat-message confirm";
-
-    const asked: ChatSentence = ["Apply this edit to ", named(proposed.path, "?")];
-    const label = document.createElement("div");
-    label.append(...drawn(asked));
-    el.appendChild(label);
-    keepCard([...asked, " Not decided."]);
-
-    const diff = el.appendChild(renderLineDiff(diffLines(proposed.before, proposed.newContent)));
-
-    const actions = document.createElement("div");
-    actions.className = "chat-confirm-actions";
-
-    const acceptButton = confirmButton("Apply");
-
-    const rejectButton = confirmButton("Don't apply");
-
-    acceptButton.addEventListener("click", () => {
-      void (async () => {
-        acceptButton.disabled = true;
-        rejectButton.disabled = true;
-        try {
-          await putFile(proposed.path, proposed.newContent, proposed.revision, { source: "copilot" });
-          settle(
-            ["Applied edit to ", named(proposed.path, ".")],
-            `(The writer applied this edit — "${proposed.path}" is now saved with the new contents.)`,
-          );
-          actions.remove();
-          await deps.tabs.openSpacePath(proposed.path);
-        } catch (error) {
-          if (error instanceof SaveConflictError) {
-            actions.remove();
-            await reviewChanged(proposed, { label, keepCard, diff });
-            return;
-          }
-          acceptButton.disabled = false;
-          rejectButton.disabled = false;
-          window.alert(error instanceof Error ? error.message : "Failed to apply the edit.");
-        }
-      })();
-    });
-
-    rejectButton.addEventListener("click", () => {
-      settle(
-        ["Edit not applied: ", named(proposed.path, ".")],
-        `(The writer declined the proposed edit to "${proposed.path}".)`,
-      );
-      actions.remove();
-    });
-
-    actions.appendChild(acceptButton);
-    actions.appendChild(rejectButton);
-    el.appendChild(actions);
-
-    append(thread, el);
-  }
-
-  // Apply found the file changed since the copilot read it, so the edit is
-  // drawn over the file's new text, where it moves with the writer's own
-  // edits, rather than written over them. A Flow or Table isn't opened: its
-  // pane would hold the copilot off the file for a second try.
-  async function reviewChanged(
-    edit: ProposedFileEdit,
-    card: { label: HTMLElement; keepCard: (text: ChatSentence, note?: string) => void; diff: HTMLElement },
-  ): Promise<void> {
-    const settle = (text: ChatSentence, note?: string) => {
-      card.label.replaceChildren(...drawn(text));
-      card.keepCard(text, note);
-    };
-    const changed: ChatSentence = [named(edit.path), " changed since the copilot read it"];
-    let shown: number | undefined;
-    if (!isFlowFile(edit.path) && !isTableFile(edit.path)) {
-      await deps.tabs.openSpacePath(edit.path);
-      shown = deps.proposeEdit(edit, (outcome) => {
-        const { label, note } = describeOutcome(edit.path, outcome);
-        settle(label, note);
-      });
-    }
-    if (shown === undefined) {
-      settle(
-        [...changed, ", so the edit wasn't applied."],
-        `(Your edit to "${edit.path}" wasn't applied: it changed after you read it.)`,
-      );
-      return;
-    }
-    card.diff.remove();
-    if (shown === 0) {
-      settle(["Nothing to change in ", named(edit.path, ":"), " the proposed text matches it."]);
-      return;
-    }
-    const count = countText(shown, "proposed change");
-    card.label.replaceChildren(...drawn([...changed, `: ${count} shown in the editor.`]));
-    card.keepCard([...changed, `: ${count}, not decided.`]);
-  }
-
-  // What the writer made of an inline proposal, for the card and for the
-  // model's next turn. A replaced one says nothing to the model: the newer
-  // proposal's own card speaks for that document now.
-  function describeOutcome(path: string, outcome: ProposalOutcome): { label: ChatSentence; note?: string } {
-    if (outcome.replaced) return { label: ["Replaced by a newer proposal for ", named(path, ".")] };
-    const { accepted, rejected, dropped } = outcome;
-    const total = accepted + rejected + dropped;
-    const overrun = dropped ? ` ${dropped} ran into the writer's own edits and were dropped.` : "";
-    if (accepted === total) {
-      return {
-        label: ["Applied the proposed changes to ", named(path, ".")],
-        note: `(The writer accepted every proposed change to "${path}".)`,
-      };
-    }
-    if (accepted === 0 && dropped === 0) {
-      return {
-        label: ["Proposed changes to ", named(path), " not applied."],
-        note: `(The writer rejected the proposed changes to "${path}".)`,
-      };
-    }
-    return {
-      label: [`Applied ${accepted} of ${total} proposed changes to `, named(path, "."), overrun],
-      note: `(The writer applied ${accepted} of the ${total} proposed changes to "${path}" and rejected ${rejected}.${overrun})`,
-    };
-  }
-
-  // The copilot's edit to a document on screen, the focused one or the one
-  // beside it, drawn over it in the editor where each change is decided.
-  // When that document has left the screen since the turn was sent, it falls
-  // back to the confirm card.
-  function appendInlineProposal(thread: Thread, edit: ProposedFileEdit): void {
-    const keepCard = cardKeeper(thread);
-    const el = document.createElement("div");
-    el.className = "card chat-message confirm";
-    const label = document.createElement("div");
-    el.appendChild(label);
-
-    const shown = deps.proposeEdit(edit, (outcome) => {
-      const { label: text, note } = describeOutcome(edit.path, outcome);
-      label.replaceChildren(...drawn(text));
-      keepCard(text, note);
-    });
-    if (shown === undefined) {
-      appendEditConfirmCard(thread, edit);
-      return;
-    }
-    if (shown === 0) {
-      const text = ["Nothing to change in ", named(edit.path, ":"), " the proposed text matches it."];
-      label.append(...drawn(text));
-      keepCard(text);
-    } else {
-      label.append(...drawn(proposedChanges(shown, edit.path, " shown in the editor.")));
-      keepCard(proposedChanges(shown, edit.path, " not decided."));
-    }
-    append(thread, el);
-  }
-
-  function proposedChanges(shown: number, path: string, state: string): ChatSentence {
-    return [`${countText(shown, "proposed change")} to `, named(path, ","), state];
+  // A turn's changes on one card. Editing writes each before the card shows,
+  // so it lands saying what was made.
+  async function appendChangeSet(thread: Thread, changes: TurnChange[], mode: "suggesting" | "editing"): Promise<void> {
+    const card = randomId();
+    const set = createChangeSet(
+      {
+        proposals: deps.proposals,
+        revealCreatedEntry: deps.revealCreatedEntry,
+        trashEntry: deps.trashEntry,
+        tabs: deps.tabs,
+        chatTitle: () => chats?.find((chat) => chat.id === thread.chat)?.title,
+        keep: (text, rows, note) => keep(thread, { card: { id: card, text, rows }, ...(note && { note }) }),
+      },
+      changes,
+      mode,
+    );
+    thread.changeSets.push(set);
+    await set.start();
+    append(thread, set.element);
   }
 
   // A card with no decision left in it: what happened, said once. Its words
@@ -935,6 +688,16 @@ export function wireChat(deps: ChatDeps): Chat {
   // a path label on a line of its own.
   function noteCard(sentence: ChatSentence): HTMLElement {
     return lookCard(...drawn(sentence));
+  }
+
+  function keptChangeCard(sentence: ChatSentence, rows: ChatCardRow[]): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "card chat-message confirm chat-changes";
+    const head = document.createElement("div");
+    head.className = "chat-changes-head";
+    head.append(...drawn(sentence));
+    el.append(head, keptChangeRows(rows));
+    return el;
   }
 
   // A note drawn from what it holds, an image the copilot looked at included.
@@ -945,11 +708,6 @@ export function wireChat(deps: ChatDeps): Chat {
     text.append(...parts);
     el.appendChild(text);
     return el;
-  }
-
-  function appendNote(thread: Thread, sentence: ChatSentence): void {
-    append(thread, noteCard(sentence));
-    cardKeeper(thread)(sentence);
   }
 
   // The sentence wrapped whole: the card lays its children out as a column,
@@ -963,213 +721,6 @@ export function wireChat(deps: ChatDeps): Chat {
     text.append(...drawn(sentence));
     el.appendChild(text);
     return el;
-  }
-
-  function appendFailure(thread: Thread, sentence: ChatSentence, note: string): void {
-    append(thread, failureCard(sentence));
-    cardKeeper(thread, true)(sentence, note);
-  }
-
-  // A change Editing applied as the reply arrived: what it did, its diff when
-  // there is one, and an Undo. An Undo that can't be done says why in place
-  // of its button; one that fails outright, or that the writer called off,
-  // leaves the button to try again.
-  function appendAppliedCard(
-    thread: Thread,
-    applied: { text: ChatSentence; note?: string },
-    diff: HTMLElement | undefined,
-    undo: () => Promise<{ text: ChatSentence; note?: string } | undefined>,
-  ): void {
-    const keepCard = cardKeeper(thread);
-    const el = document.createElement("div");
-    el.className = "card chat-message confirm";
-    const label = document.createElement("div");
-    label.append(...drawn(applied.text));
-    keepCard(applied.text, applied.note);
-    el.appendChild(label);
-    if (diff) el.appendChild(diff);
-    const actions = document.createElement("div");
-    actions.className = "chat-confirm-actions";
-    const undoButton = confirmButton("Undo");
-    undoButton.addEventListener("click", () => {
-      void (async () => {
-        undoButton.disabled = true;
-        try {
-          const outcome = await undo();
-          if (outcome === undefined) {
-            undoButton.disabled = false;
-            return;
-          }
-          label.replaceChildren(...drawn(outcome.text));
-          keepCard(outcome.text, outcome.note);
-          actions.remove();
-        } catch (error) {
-          undoButton.disabled = false;
-          window.alert(error instanceof Error ? error.message : "Undo failed.");
-        }
-      })();
-    });
-    actions.appendChild(undoButton);
-    el.appendChild(actions);
-    append(thread, el);
-  }
-
-  // Editing: the copilot's edit to a document on screen lands at once, as
-  // one edit the editor's own undo reverts too. A document that has left the
-  // screen is written as a file instead; a read-only one keeps the edit as a
-  // proposal, decided as any other.
-  async function applyInlineEdit(thread: Thread, edit: ProposedFileEdit): Promise<void> {
-    let applying = true;
-    let applied: ProposalOutcome | undefined;
-    const keepCard = cardKeeper(thread);
-    const el = document.createElement("div");
-    el.className = "card chat-message confirm";
-    const label = document.createElement("div");
-    el.appendChild(label);
-    const shown = deps.proposeEdit(
-      edit,
-      (outcome) => {
-        if (applying) {
-          applied = outcome;
-          return;
-        }
-        const { label: text, note } = describeOutcome(edit.path, outcome);
-        label.replaceChildren(...drawn(text));
-        keepCard(text, note);
-      },
-      true,
-    );
-    applying = false;
-    if (shown === undefined) return applyFileEdit(thread, edit);
-    if (shown === 0) {
-      return appendNote(thread, ["Nothing to change in ", named(edit.path, ":"), " the copilot's text matches it."]);
-    }
-    if (!applied) {
-      label.append(...drawn(proposedChanges(shown, edit.path, " shown in the editor.")));
-      keepCard(proposedChanges(shown, edit.path, " not decided."));
-      append(thread, el);
-      return;
-    }
-    const { accepted, dropped } = applied;
-    appendAppliedCard(
-      thread,
-      dropped
-        ? {
-            text: [
-              `Applied ${accepted} of ${accepted + dropped} changes to `,
-              named(edit.path, "."),
-              " The rest ran into your own edits.",
-            ],
-            note: `(${dropped} of your changes to "${edit.path}" ran into the writer's own edits and weren't applied.)`,
-          }
-        : { text: [`Applied ${accepted === 1 ? "1 change" : `${accepted} changes`} to `, named(edit.path, ".")] },
-      undefined,
-      () => undoInlineEdit(edit),
-    );
-  }
-
-  // Applies the reverse of the copilot's edit the way the edit was applied,
-  // opening the document first if it has left the screen, so a change the
-  // writer has since edited over stays theirs.
-  async function undoInlineEdit(edit: ProposedFileEdit): Promise<{ text: ChatSentence; note?: string }> {
-    const reverse = { ...edit, before: edit.newContent, newContent: edit.before };
-    let outcome: ProposalOutcome | undefined;
-    const settle = (settled: ProposalOutcome) => {
-      outcome ??= settled;
-    };
-    let shown = deps.proposeEdit(reverse, settle, true);
-    if (shown === undefined) {
-      await deps.tabs.openSpacePath(edit.path);
-      shown = deps.proposeEdit(reverse, settle, true);
-    }
-    if (shown === undefined) return { text: ["Not undone: ", named(edit.path), " couldn't be opened."] };
-    if (shown === 0) return { text: ["Nothing left to undo in ", named(edit.path, ".")] };
-    if (!outcome) return { text: ["The undo is shown in ", named(edit.path), " for you to accept."] };
-    const note = `(The writer undid your changes to "${edit.path}".)`;
-    return outcome.dropped
-      ? {
-          text: [
-            `Undid ${outcome.accepted} of ${outcome.accepted + outcome.dropped} changes. The rest ran into your own edits.`,
-          ],
-          note,
-        }
-      : { text: ["Undid the changes to ", named(edit.path, ".")], note };
-  }
-
-  // Editing: a file that isn't open is written at once, based on the
-  // revision the copilot read, so one changed since is refused rather than
-  // overwritten. Undo writes the old text back on the same terms.
-  async function applyFileEdit(thread: Thread, edit: ProposedFileEdit): Promise<void> {
-    let revision: string;
-    try {
-      ({ revision } = await putFile(edit.path, edit.newContent, edit.revision, { source: "copilot" }));
-    } catch (error) {
-      const reason =
-        error instanceof SaveConflictError
-          ? "it changed after the copilot read it"
-          : error instanceof Error
-            ? error.message
-            : "the write failed";
-      return appendFailure(
-        thread,
-        ["The edit to ", named(edit.path), ` wasn't applied: ${reason}.`],
-        `(Your edit to "${edit.path}" wasn't applied: ${reason}.)`,
-      );
-    }
-    appendAppliedCard(
-      thread,
-      { text: ["Edited ", named(edit.path, ".")] },
-      renderLineDiff(diffLines(edit.before, edit.newContent)),
-      async () => {
-        try {
-          await putFile(edit.path, edit.before, revision);
-        } catch (error) {
-          if (error instanceof SaveConflictError) {
-            return { text: ["Not undone: ", named(edit.path), " has changed since this edit."] };
-          }
-          throw error;
-        }
-        return {
-          text: ["Undid the edit to ", named(edit.path, ".")],
-          note: `(The writer undid your edit to "${edit.path}".)`,
-        };
-      },
-    );
-  }
-
-  // Editing: a new entry is created at once and, with `reveal`, opened as a
-  // hand-made one is. Undo moves it to the Trash, so nothing the writer
-  // added to it since is lost for good.
-  async function applyCreate(thread: Thread, proposed: ProposedCreate, reveal: boolean): Promise<void> {
-    const displayPath = joinSpacePath(proposed.parentPath, proposed.name);
-    let created: CreateEntryResponse;
-    try {
-      created = await postCreateEntry(
-        proposed.parentPath,
-        proposed.name,
-        proposed.type,
-        proposed.type === "file" ? proposed.content : undefined,
-      );
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "the create failed";
-      return appendFailure(
-        thread,
-        [named(displayPath), ` wasn't created: ${reason}.`],
-        `("${displayPath}" wasn't created: ${reason}.)`,
-      );
-    }
-    const diff =
-      proposed.type === "file" && proposed.content ? renderLineDiff(diffLines("", proposed.content)) : undefined;
-    appendAppliedCard(thread, { text: ["Created ", named(created.path, ".")] }, diff, async () => {
-      const trashed = await deps.trashEntry(created.path);
-      if (!trashed) return undefined;
-      const unpublished = trashed.unpublishNote ? [` ${trashed.unpublishNote}`] : [];
-      return {
-        text: ["Moved ", named(created.path), " to the Trash.", ...unpublished],
-        note: `(The writer undid creating "${created.path}"; it's in the Trash.)`,
-      };
-    });
-    if (reveal) await deps.revealCreatedEntry(created);
   }
 
   // A reply takes a few seconds: the dots stand in for it in the meantime,
@@ -1213,20 +764,9 @@ export function wireChat(deps: ChatDeps): Chat {
       stopWaiting();
       for (const el of answerElements(response)) append(thread, el);
       // The mode the turn was sent in, not the chip's now: the model was told
-      // its changes were made, so they're applied even if the chip moved, in
-      // the order given. An edit to a file on screen goes over it in the
-      // editor. Several new files open none: each card names its own.
-      if (pick.mode === "editing") {
-        for (const change of changes) {
-          if (change.kind === "create") await applyCreate(thread, change, changes.length === 1);
-          else await applyInlineEdit(thread, fileEdit(change));
-        }
-      } else {
-        for (const change of changes) {
-          if (change.kind === "create") appendCreateConfirmCard(thread, change);
-          else appendInlineProposal(thread, fileEdit(change));
-        }
-      }
+      // its changes were made, so they're applied even if the chip moved.
+      if (changes.length > 0)
+        await appendChangeSet(thread, changes, pick.mode === "editing" ? "editing" : "suggesting");
       if (proposedImage) appendImageCard(thread, proposedImage);
     } catch (error) {
       stopWaiting();

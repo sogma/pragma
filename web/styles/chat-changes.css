@@ -1,0 +1,274 @@
+/* A turn's change card (services/changeSet.ts): a row per file or folder, in
+   the order they are written, under one line saying where the set stands. */
+.chat-changes {
+  gap: 8px;
+}
+
+.chat-changes-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3em;
+  flex-wrap: wrap;
+}
+
+/* The rows run to the card's edges, the lines between them the card's. */
+.chat-changes-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+  border-block: 1px solid var(--border-color);
+}
+
+.chat-change {
+  transition: background-color 80ms ease;
+}
+
+.chat-change + .chat-change {
+  border-top: 1px solid var(--border-color);
+}
+
+.chat-change-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  padding: 0 4px 0 0;
+}
+
+/* The path and what the row says of the change, one button: a click opens
+   the change. A folder has nothing to open, nor a kept card's row. */
+.chat-change-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: stretch;
+  padding: 0 4px 0 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+button.chat-change-open:not(:disabled) {
+  cursor: pointer;
+}
+
+button.chat-change-open:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.chat-change-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+.chat-change-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-change-added {
+  color: var(--diff-add-fg);
+}
+
+.chat-change-removed {
+  color: var(--diff-del-fg);
+}
+
+.chat-change-actions {
+  flex: none;
+  display: flex;
+}
+
+.chat-change-actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.chat-change-glyph {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.chat-change-apply {
+  --glyph: var(--icon-check);
+}
+
+.chat-change-apply:hover:not(:disabled) {
+  color: var(--diff-add-fg);
+}
+
+.chat-change-decline {
+  --glyph: var(--icon-x);
+}
+
+.chat-change-decline:hover:not(:disabled) {
+  color: var(--diff-del-fg);
+}
+
+.chat-change-undo {
+  --glyph: var(--icon-rotate-ccw);
+}
+
+/* What became of a row, in the message levels: green applied, amber a
+   change that met the writer's own or wasn't written, dimmed declined. */
+.chat-change-state-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-change[data-state="applied"] .chat-change-meta {
+  color: var(--color-success);
+}
+
+.chat-change[data-state="applied"] .chat-change-state-icon {
+  --glyph: var(--icon-check);
+}
+
+.chat-change[data-state="changed"] .chat-change-meta {
+  color: var(--color-warning);
+}
+
+.chat-change[data-state="changed"] .chat-change-state-icon {
+  --glyph: var(--icon-triangle-alert-outline);
+}
+
+.chat-change[data-state="declined"] .chat-change-path {
+  opacity: 0.55;
+}
+
+/* Under a row: the file its change uses, or why it wasn't written. */
+.chat-change-note {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  padding: 0 8px 7px;
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+}
+
+.chat-change-note.is-warning {
+  color: var(--color-warning);
+}
+
+/* Each row a button under the pointer would decide, from the card or the
+   change's tab. */
+.chat-change[data-reach="apply"] {
+  background: color-mix(in srgb, var(--diff-add-bg) 55%, transparent);
+}
+
+.chat-change[data-reach="decline"],
+.chat-change[data-reach="undo"] {
+  background: color-mix(in srgb, var(--diff-del-bg) 45%, transparent);
+}
+
+.chat-changes .chat-confirm-actions {
+  flex-wrap: wrap;
+}
+
+/* A change's tab (view/panes/proposalPane.ts) is a version's page; these
+   are its own parts. */
+
+/* The quieter action beside a filled one, plain until the pointer is on it:
+   Don't apply beside Apply. */
+.proposal-action-plain {
+  background: none;
+  color: var(--text-secondary);
+}
+
+.proposal-action-plain:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.proposal-action-icon {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.proposal-action-icon[data-icon="apply"] {
+  --glyph: var(--icon-check);
+}
+
+.proposal-action-icon[data-icon="decline"] {
+  --glyph: var(--icon-x);
+}
+
+.proposal-action-icon[data-icon="undo"] {
+  --glyph: var(--icon-rotate-ccw);
+}
+
+.proposal-action-icon[data-icon="show"] {
+  --glyph: var(--icon-arrow-up-right);
+}
+
+/* What became of the change, under the heading: green applied, amber a
+   change that met the writer's own, muted otherwise. */
+.proposal-outcome {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 12px;
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+}
+
+.proposal-outcome[hidden],
+.proposal-uses[hidden] {
+  display: none;
+}
+
+.proposal-outcome[data-state="applied"] {
+  color: var(--color-success);
+}
+
+.proposal-outcome[data-state="changed"] {
+  color: var(--color-warning);
+}
+
+.proposal-outcome-icon {
+  display: none;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background-color: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.proposal-outcome[data-state="applied"] .proposal-outcome-icon {
+  display: block;
+  --glyph: var(--icon-check);
+}
+
+.proposal-outcome[data-state="changed"] .proposal-outcome-icon {
+  display: block;
+  --glyph: var(--icon-triangle-alert-outline);
+}
+
+/* The turn's other change this one goes with. */
+.proposal-uses {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin: 4px 0 12px;
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+}

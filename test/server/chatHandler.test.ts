@@ -1671,6 +1671,8 @@ describe("runChatOn", () => {
       expect(toolOutput(model, 1)).toBe(
         "Nothing was proposed: there's no folder `cast`: propose creating it first, then the file in it.",
       );
+      // A file in a folder made this turn needs the folder.
+      expect(result.changes?.map((change) => change.needs)).toEqual([undefined, [0], undefined, undefined]);
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("call the tool once for each");
     });
 
@@ -1785,6 +1787,7 @@ describe("runChatOn", () => {
         const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "add a role column");
 
         expect(named(result)).toEqual(["cast.table.html", "story.flow.html"]);
+        expect(result.changes?.map((change) => change.needs)).toEqual([undefined, [0]]);
         expect(columnsOf(result, "story.flow.html")).toEqual([
           { id: "name", type: "text", label: "name" },
           { id: "role", type: "text", label: "role" },

@@ -89,6 +89,7 @@ function tabLabel(tab: Tab): string {
   if (tab.kind === "find-context") return "Find in context";
   if (tab.kind === "gallery") return folderTitle(tab.path);
   if (tab.kind === "version") return `${stripExtension(basenameOf(tab.path))} (${versionWhen(tab.version.time)})`;
+  if (tab.kind === "proposal") return `${stripExtension(basenameOf(tab.path))} (copilot)`;
   return stripExtension(basenameOf(tab.path));
 }
 
@@ -96,6 +97,7 @@ function tabTitle(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
   if (tab.kind === "find-context") return `Find in context: ${tab.path || "(space root)"}`;
   if (tab.kind === "version") return `${tab.path}, kept ${dateTimeLabel(tab.version.time)}`;
+  if (tab.kind === "proposal") return `${tab.path}, as the copilot ${tab.change.proposed ? "proposes it" : "wrote it"}`;
   return tab.path;
 }
 

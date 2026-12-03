@@ -233,6 +233,26 @@ describe("the Chats list", () => {
     expect(await recordInChat(root, { id: B, note: "(nothing)" })).toBe(false);
   });
 
+  it("keeps a change card's rows with its words, and reads back a row it can't make out as none", async () => {
+    const root = space();
+    await runChatTurn(root, { chat: A, scope: "", message: "make them" }, answering("Proposed."), { title: untitled });
+    const rows = [
+      { path: "cast", folder: true as const, said: "Created", state: "applied" as const },
+      { path: "outline.md", said: "Not applied", state: "declined" as const },
+    ];
+    await recordInChat(root, { id: A, card: { id: "c1", text: ["Applied 1 of the 2 changes."], rows } });
+    const file = path.join(globalChatSessionsDir(idOf(root)), `${A}.jsonl`);
+    await appendFile(
+      file,
+      `${JSON.stringify({ type: "card", at: 1, card: "c2", text: ["x"], rows: [{ path: 3 }] })}\n`,
+    );
+
+    expect((await openChat(root, A))?.entries.slice(2)).toEqual([
+      { kind: "card", text: ["Applied 1 of the 2 changes."], rows },
+      { kind: "card", text: ["x"] },
+    ]);
+  });
+
   it("follows a folder's move, every chat in it included, and forgets a deleted chat", async () => {
     const root = space();
     await runChatTurn(root, { chat: A, scope: "projects/a", message: "a" }, answering("A."), { title: untitled });

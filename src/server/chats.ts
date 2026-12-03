@@ -165,7 +165,10 @@ export async function recordInChat(
   if ((await store.read(spaceId, chat)) === undefined) return false;
   const at = Date.now();
   const events: ChatEvent[] = [];
-  if (card) events.push({ type: "card", at, card: card.id, text: card.text, ...(card.failure && { failure: true }) });
+  if (card) {
+    const { id, text, failure, rows } = card;
+    events.push({ type: "card", at, card: id, text, ...(failure && { failure: true }), ...(rows && { rows }) });
+  }
   if (note) events.push({ type: "noted", at, note });
   await store.append(spaceId, chat, events);
   return true;

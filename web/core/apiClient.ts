@@ -200,6 +200,7 @@ import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import type { DocumentType, TableShape } from "../../src/protocol/types.ts";
+import type { ChangeView } from "./changeView.ts";
 import { notifyWritten } from "./written.ts";
 
 // The wire contract's shapes, re-exported so a caller imports a request or
@@ -349,6 +350,10 @@ export type Tab = (
   // Carried on the tab and never persisted: a reload drops it, as a version
   // runs out in a week anyway.
   | { kind: "version"; path: string; version: HistoryVersion }
+  // One change a copilot turn proposed or made to the file at `path`, its
+  // chat's card behind it. Carried on the tab and never persisted, as the
+  // card's buttons live only in this session.
+  | { kind: "proposal"; path: string; change: ChangeView }
   | { kind: "empty" }
 ) & {
   // Back and Forward, for the session only. A blank tab may carry one too:
@@ -358,6 +363,15 @@ export type Tab = (
 
 /** A tab that shows something, which Back and Forward can return to. */
 export type Place = Exclude<Tab, { kind: "empty" }>;
+
+/** A tab whose content rides on the tab rather than being its file's: one
+ * search's answer, a version, a copilot's change. None is its file's tab, so
+ * none is where the file opens, and none is kept with the layout. */
+export type CarriedTab = Extract<Tab, { kind: "find-context" | "version" | "proposal" }>;
+
+export function isCarriedTab(tab: Tab): tab is CarriedTab {
+  return tab.kind === "find-context" || tab.kind === "version" || tab.kind === "proposal";
+}
 
 /** The places a tab showed before something replaced them in place, and the
  * ones Back has since left; the next step either way is the last. */

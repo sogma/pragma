@@ -3,6 +3,7 @@
 // and the model's next turn each see is folded from these events here, and
 // nowhere else, so a store keeps events alone.
 import type {
+  ChatCardRow,
   ChatEntry,
   ChatImage,
   ChatImageReference,
@@ -12,7 +13,7 @@ import type {
   ChatSummary,
   ChatUnanswered,
 } from "../protocol/api.ts";
-import { isChatSentence } from "../protocol/api.ts";
+import { isChatCardRows, isChatSentence } from "../protocol/api.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
@@ -32,7 +33,7 @@ export type ChatEvent =
       "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages"
     >)
   | { type: "failed"; at: number; message: string; need?: SetupNeed }
-  | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true }
+  | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
   | { type: "noted"; at: number; note: string }
   | ({ type: "image"; at: number; card: string } & Omit<ChatImage, "saved">)
   | { type: "saved"; at: number; image: string; path: string };
@@ -120,7 +121,14 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
     }
     case "card":
       if (typeof value.card !== "string" || !isChatSentence(value.text)) return undefined;
-      return { type: "card", at, card: value.card, text: value.text, ...(value.failure === true && { failure: true }) };
+      return {
+        type: "card",
+        at,
+        card: value.card,
+        text: value.text,
+        ...(value.failure === true && { failure: true }),
+        ...(isChatCardRows(value.rows) && { rows: value.rows }),
+      };
     case "noted":
       return typeof value.note === "string" ? { type: "noted", at, note: value.note } : undefined;
     case "image": {
@@ -243,7 +251,12 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
         entries.push({ kind: "failed", message: event.message, ...(event.need && { need: event.need }) });
         break;
       case "card":
-        place(event.card, { kind: "card", text: event.text, ...(event.failure && { failure: true }) });
+        place(event.card, {
+          kind: "card",
+          text: event.text,
+          ...(event.failure && { failure: true }),
+          ...(event.rows && { rows: event.rows }),
+        });
         break;
       // An image whose card's words were never kept still shows, on a card
       // of its own.

@@ -6,7 +6,7 @@
 // In the browser the menu says why the file stays closed, except beside a
 // row or tile whose tooltip already says so.
 import { basenameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
-import type { PragmaElectronBridge, Tab } from "../core/apiClient.ts";
+import { isCarriedTab, type PragmaElectronBridge, type Tab } from "../core/apiClient.ts";
 import { CANT_OPEN } from "../core/paths.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import { COMMAND_PALETTE, type ContextMenuService, type MenuItem, type MenuRegistry } from "../services/menus.ts";
@@ -110,7 +110,7 @@ export function registerShowInFolder(
 }
 
 function openPath(tab: Tab): string | undefined {
-  return tab.kind === "empty" || tab.kind === "find-context" || tab.kind === "version" ? undefined : tab.path;
+  return tab.kind === "empty" || isCarriedTab(tab) ? undefined : tab.path;
 }
 
 function namedPath(arg: unknown): string | undefined {

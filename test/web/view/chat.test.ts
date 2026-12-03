@@ -16,7 +16,6 @@ import {
   postRenameChat,
   postSaveChatImage,
   putFile,
-  SaveConflictError,
 } from "../../../web/core/apiClient.ts";
 import type { ChatScreen } from "../../../web/core/chatContext.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
@@ -100,12 +99,14 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     chatPick: { request: () => ({ model: "", effort: "high", mode }), imageModel: () => imagePicker() },
     screen: () => screen,
     flushPendingSave: async () => {},
-    proposeEdit: () => undefined,
+    proposals: { propose: () => undefined, decideProposal: () => false },
     revealCreatedEntry: vi.fn(async () => {}),
     tabs: {
       openSpacePath: vi.fn(async () => {}),
       openEntry: vi.fn(async () => {}),
       openFolder: vi.fn(async () => {}),
+      openEntryBeside: vi.fn(async () => {}),
+      openProposal: vi.fn(async () => {}),
     },
     loadFile: vi.fn(
       async (path: string): Promise<FileResponse> => ({
@@ -233,11 +234,19 @@ describe("a reply's copy button", () => {
   });
 });
 
-// The last card's text, and its one button, if it still has one.
+// The last card's words, and a button on it by its label.
 const lastCard = () => [...document.querySelectorAll<HTMLElement>("#chat-messages .chat-message.confirm")].at(-1);
 const cardLabel = () => lastCard()?.firstElementChild?.textContent;
 const cardButton = (label: string) =>
-  [...(lastCard()?.querySelectorAll("button") ?? [])].find((button) => button.textContent === label);
+  [...(lastCard()?.querySelectorAll("button") ?? [])].find(
+    (button) => (button.getAttribute("aria-label") ?? button.textContent) === label,
+  );
+// The last change card's rows, each as its path and what it says.
+const cardRows = () =>
+  [...(lastCard()?.querySelectorAll<HTMLElement>(".chat-change") ?? [])].map(
+    (row) =>
+      `${row.querySelector<HTMLElement>(".path-label")?.dataset.tooltip} ${row.querySelector(".chat-change-meta")?.textContent}`,
+  );
 
 async function sendTurn(): Promise<void> {
   type("go");
@@ -247,137 +256,30 @@ async function sendTurn(): Promise<void> {
 
 const allApplied = (count: number): ProposalOutcome => ({ accepted: count, rejected: 0, dropped: 0, replaced: false });
 
-describe("a turn in Editing", () => {
-  it("creates the copilot's new file at once, and Undo moves it to the Trash", async () => {
-    const deps = setup("editing");
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Made it.",
-      changes: [{ kind: "create", parentPath: "notes", name: "aria.md", type: "file", content: "# Aria\n" }],
-    });
-    vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "notes/aria.md", type: "file" });
-
-    await sendTurn();
-    expect(postCreateEntry).toHaveBeenCalledWith("notes", "aria.md", "file", "# Aria\n");
-    expect(deps.revealCreatedEntry).toHaveBeenCalledWith({ path: "notes/aria.md", type: "file" });
-    expect(cardLabel()).toBe("Created notes/aria.md.");
-
-    cardButton("Undo")?.click();
-    await vi.waitFor(() => expect(cardLabel()).toBe("Moved notes/aria.md to the Trash."));
-    expect(deps.trashEntry).toHaveBeenCalledWith("notes/aria.md");
-    expect(cardButton("Undo")).toBeUndefined();
-  });
-
-  it("keeps Undo when the writer won't let the move to the Trash unpublish the page", async () => {
-    const deps = setup("editing", { trashEntry: vi.fn(async () => undefined) });
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Made it.",
-      changes: [{ kind: "create", parentPath: "site", name: "aria.md", type: "file", content: "# Aria\n" }],
-    });
-    vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "site/aria.md", type: "file" });
-
-    await sendTurn();
-    cardButton("Undo")?.click();
-    await vi.waitFor(() => expect(deps.trashEntry).toHaveBeenCalledWith("site/aria.md"));
-    await vi.waitFor(() => expect(cardButton("Undo")?.disabled).toBe(false));
-    expect(cardLabel()).toBe("Created site/aria.md.");
-  });
-
-  it("says when an unpublish the move set off is still queued", async () => {
-    const note = "1 published document couldn't be unpublished yet. It remains queued for later.";
-    setup("editing", { trashEntry: vi.fn(async () => ({ unpublishNote: note })) });
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Made it.",
-      changes: [{ kind: "create", parentPath: "site", name: "aria.md", type: "file", content: "# Aria\n" }],
-    });
-    vi.mocked(postCreateEntry).mockResolvedValueOnce({ path: "site/aria.md", type: "file" });
-
-    await sendTurn();
-    cardButton("Undo")?.click();
-    await vi.waitFor(() => expect(cardLabel()).toBe(`Moved site/aria.md to the Trash. ${note}`));
-  });
-
-  it("writes an edit to a file that isn't open on the revision it was read at, and Undo writes it back", async () => {
-    setup("editing");
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Fixed.",
-      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
-    });
-    vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" }).mockResolvedValueOnce({ revision: "r3" });
-
-    await sendTurn();
-    expect(putFile).toHaveBeenCalledWith("b.md", "new\n", "r1", { source: "copilot" });
-    expect(cardLabel()).toBe("Edited b.md.");
-
-    // The writer's own undo, so History names it theirs.
-    cardButton("Undo")?.click();
-    await vi.waitFor(() => expect(cardLabel()).toBe("Undid the edit to b.md."));
-    expect(putFile).toHaveBeenLastCalledWith("b.md", "old\n", "r2");
-  });
-
-  it("leaves a file changed since alone, both when applying and when undoing", async () => {
-    setup("editing");
-    const conflict = () => new SaveConflictError("Changed on disk", 409);
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Fixed.",
-      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
-    });
-    vi.mocked(putFile).mockRejectedValueOnce(conflict());
-    await sendTurn();
-    const failure = [...document.querySelectorAll("#chat-messages .inline-error")].at(-1);
-    expect(failure?.textContent).toBe("The edit to b.md wasn't applied: it changed after the copilot read it.");
-
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Fixed.",
-      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
-    });
-    vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" }).mockRejectedValueOnce(conflict());
-    await sendTurn();
-    cardButton("Undo")?.click();
-    await vi.waitFor(() => expect(cardLabel()).toBe("Not undone: b.md has changed since this edit."));
-  });
-
-  it("applies an edit to the open document at once, and Undo applies its reverse", async () => {
-    const proposeEdit = vi.fn<ChatDeps["proposeEdit"]>((_edit, onSettled, apply) => {
-      if (apply) onSettled(allApplied(2));
-      return 2;
-    });
-    setup("editing", { proposeEdit });
-    const edit = { path: "a.md", before: "one\n", newContent: "two\n", revision: "r" };
-    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", changes: [{ kind: "edit", ...edit }] });
-
-    await sendTurn();
-    expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function), true);
-    expect(cardLabel()).toBe("Applied 2 changes to a.md.");
-
-    cardButton("Undo")?.click();
-    await vi.waitFor(() => expect(cardLabel()).toBe("Undid the changes to a.md."));
-    expect(proposeEdit).toHaveBeenLastCalledWith(
-      { path: "a.md", before: "two\n", newContent: "one\n", revision: "r" },
-      expect.any(Function),
-      true,
-    );
-  });
-});
-
-describe("a turn that changes several files", () => {
+// A turn's changes as the chat shows them: what each change does on its card
+// is test/web/view/changeSet.test.ts's.
+describe("a turn's changes", () => {
   const changes: NonNullable<ChatResponse["changes"]> = [
     { kind: "create", parentPath: "cast", name: "mara.md", type: "file", content: "# Mara\n" },
     { kind: "edit", path: "outline.md", before: "# Outline\n", newContent: "# Outline\n\n[[mara]]\n", revision: "r1" },
   ];
-  const cardLabels = () =>
-    [...document.querySelectorAll("#chat-messages .chat-message.confirm")].map(
-      (card) => card.firstElementChild?.textContent,
-    );
 
-  it("shows a card for each change, in the order given", async () => {
+  it("in Suggesting lists them on one card, in the order given, writing nothing until applied", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here they are.", changes });
     await sendTurn();
-    expect(cardLabels()).toEqual(["Create file cast/mara.md?", "Apply this edit to outline.md?"]);
+    expect(document.querySelectorAll("#chat-messages .chat-changes")).toHaveLength(1);
+    expect(cardLabel()).toBe("Apply these 2 changes?");
+    expect(cardRows()).toEqual(["cast/mara.md New", "outline.md +2−0"]);
     expect(postCreateEntry).not.toHaveBeenCalled();
     expect(putFile).not.toHaveBeenCalled();
+
+    vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
+    lastCard()?.querySelectorAll<HTMLButtonElement>(".chat-change-apply")[1]?.click();
+    await vi.waitFor(() => expect(cardLabel()).toBe("1 of 2 changes decided."));
+    expect(putFile).toHaveBeenCalledWith("outline.md", "# Outline\n\n[[mara]]\n", "r1", { source: "copilot" });
   });
 
-  it("in Editing applies each in the order given, opening none of them", async () => {
+  it("in Editing writes each in order before the card lands, opening none, each with an Undo", async () => {
     const deps = setup("editing");
     const order: string[] = [];
     vi.mocked(postCreateEntry).mockImplementationOnce(async () => {
@@ -392,10 +294,37 @@ describe("a turn that changes several files", () => {
 
     await sendTurn();
     expect(order).toEqual(["create", "edit"]);
-    expect(putFile).toHaveBeenCalledWith("outline.md", "# Outline\n\n[[mara]]\n", "r1", { source: "copilot" });
-    expect(cardLabels()).toEqual(["Created cast/mara.md.", "Edited outline.md."]);
+    expect(cardLabel()).toBe("Made 2 changes.");
+    expect(cardRows()).toEqual(["cast/mara.md Created", "outline.md Edited"]);
     expect(deps.revealCreatedEntry).not.toHaveBeenCalled();
-    expect(deps.tabs.openSpacePath).not.toHaveBeenCalled();
+
+    cardButton("Move to the Trash")?.click();
+    await vi.waitFor(() => expect(cardLabel()).toBe("Made 2 changes. Undid 1."));
+    expect(deps.trashEntry).toHaveBeenCalledWith("cast/mara.md");
+  });
+
+  it("draws an edit to another document on screen over it, the row saying so", async () => {
+    const proposeEdit = vi.fn<ChatDeps["proposals"]["propose"]>(() => 2);
+    setup("suggesting", { proposals: { propose: proposeEdit, decideProposal: () => false } });
+    const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", changes: [{ kind: "edit", ...edit }] });
+
+    await sendTurn();
+    expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function));
+    expect(cardRows()).toEqual(["b.md 2 in the editor"]);
+  });
+
+  it("opens a change in a tab of its own, named by its chat", async () => {
+    const deps = setup();
+    vi.mocked(fetchChats).mockImplementation(async () => [
+      { ...kept("a", "Mara's sheet"), id: vi.mocked(postChat).mock.calls[0]?.[1].chat ?? "" },
+    ]);
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here they are.", changes });
+    await sendTurn();
+    lastCard()?.querySelector<HTMLButtonElement>(".chat-change-open")?.click();
+    const view = vi.mocked(deps.tabs.openProposal).mock.lastCall?.[0];
+    expect(view?.path).toBe("cast/mara.md");
+    await vi.waitFor(() => expect(view?.look().when).toBe("Mara's sheet"));
   });
 });
 
@@ -445,77 +374,7 @@ describe("a turn that ends without a reply", () => {
 
     await sendTurn();
     expect(postCreateEntry).toHaveBeenCalledWith("notes", "card.md", "file", "# Card\n");
-    expect(cardLabel()).toBe("Created notes/card.md.");
-  });
-});
-
-describe("a turn in Suggesting", () => {
-  it("writes nothing until the writer applies it", async () => {
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Here's a fix.",
-      changes: [{ kind: "edit", path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" }],
-    });
-
-    await sendTurn();
-    expect(putFile).not.toHaveBeenCalled();
-    expect(cardLabel()).toBe("Apply this edit to b.md?");
-
-    vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
-    cardButton("Apply")?.click();
-    await vi.waitFor(() => expect(cardLabel()).toBe("Applied edit to b.md."));
-    expect(putFile).toHaveBeenCalledWith("b.md", "new\n", "r1", { source: "copilot" });
-  });
-
-  it("draws the edit over a file changed since the copilot read it, rather than writing over the change", async () => {
-    // Off screen when the reply lands, on screen once Apply opens it.
-    let open = false;
-    let settled: ((outcome: ProposalOutcome) => void) | undefined;
-    const proposeEdit = vi.fn<ChatDeps["proposeEdit"]>((_edit, onSettled) => {
-      if (!open) return undefined;
-      settled = onSettled;
-      return 2;
-    });
-    const deps = setup("suggesting", { proposeEdit });
-    vi.mocked(deps.tabs.openSpacePath).mockImplementation(async () => {
-      open = true;
-    });
-    const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
-    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", changes: [{ kind: "edit", ...edit }] });
-    await sendTurn();
-
-    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
-    cardButton("Apply")?.click();
-    await vi.waitFor(() =>
-      expect(cardLabel()).toBe("b.md changed since the copilot read it: 2 proposed changes shown in the editor."),
-    );
-    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("b.md");
-    expect(proposeEdit).toHaveBeenLastCalledWith(edit, expect.any(Function));
-    expect(lastCard()?.querySelector(".diff")).toBeNull();
-    expect(cardButton("Apply")).toBeUndefined();
-
-    settled?.(allApplied(2));
-    expect(cardLabel()).toBe("Applied the proposed changes to b.md.");
-  });
-
-  it("leaves a Flow changed since unopened and unwritten, for the copilot to redo", async () => {
-    const deps = setup();
-    vi.mocked(postChat).mockResolvedValueOnce({
-      reply: "Here's a fix.",
-      changes: [{ kind: "edit", path: "story.flow.html", before: "old\n", newContent: "new\n", revision: "r1" }],
-    });
-    await sendTurn();
-
-    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
-    cardButton("Apply")?.click();
-    await vi.waitFor(() =>
-      expect(cardLabel()).toBe("story.flow.html changed since the copilot read it, so the edit wasn't applied."),
-    );
-    expect(deps.tabs.openSpacePath).not.toHaveBeenCalled();
-    expect(postChatRecord).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        note: `(Your edit to "story.flow.html" wasn't applied: it changed after you read it.)`,
-      }),
-    );
+    expect(cardRows()).toEqual(["notes/card.md Created"]);
   });
 });
 
@@ -525,18 +384,6 @@ describe("a turn about the screen", () => {
     await sendTurn();
     expect(vi.mocked(postChat).mock.calls[0]?.[0]).toEqual({ view: "document", path: "a.md" });
     expect(vi.mocked(postChat).mock.calls[0]?.[3]).toEqual({ view: "flow", path: "b.flow.html" });
-  });
-
-  it("draws an edit to another document on screen in its editor, not in a card", async () => {
-    const proposeEdit = vi.fn<ChatDeps["proposeEdit"]>(() => 2);
-    setup("suggesting", { proposeEdit });
-    const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
-    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", changes: [{ kind: "edit", ...edit }] });
-
-    await sendTurn();
-    expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function));
-    expect(cardLabel()).toBe("2 proposed changes to b.md, shown in the editor.");
-    expect(cardButton("Apply")).toBeUndefined();
   });
 
   it("says under the reply which images the copilot looked at", async () => {
@@ -717,9 +564,12 @@ describe("a chat per scope", () => {
   it("lands a reply, and what the writer decides in the editor, in the chat the turn was sent from", async () => {
     let settle: (outcome: ProposalOutcome) => void = () => {};
     setup("suggesting", {
-      proposeEdit: (_edit, onSettled) => {
-        settle = onSettled;
-        return 1;
+      proposals: {
+        propose: (_edit, onSettled) => {
+          settle = onSettled;
+          return 1;
+        },
+        decideProposal: () => false,
       },
     });
     let reply: (response: ChatResponse) => void = () => {};
@@ -737,13 +587,17 @@ describe("a chat per scope", () => {
 
     settle(allApplied(1));
     look("projects/a", "projects/a");
-    expect(transcript()).toEqual(["tighten it", "Tightened.", "Applied the proposed changes to projects/a/x.md."]);
+    expect(transcript()).toEqual(["tighten it", "Tightened.", "Applied the change.projects/a/x.mdApplied"]);
     await say("thanks");
     // Kept in the chat the turn was sent from, before its next turn.
     const [shown, decided] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
     expect(decided).toEqual({
       id: chatSent(0),
-      card: { id: shown.card?.id, text: ["Applied the proposed changes to ", { path: "projects/a/x.md", after: "." }] },
+      card: {
+        id: shown.card?.id,
+        text: ["Applied the change."],
+        rows: [{ path: "projects/a/x.md", said: "Applied", state: "applied" }],
+      },
       note: '(The writer accepted every proposed change to "projects/a/x.md".)',
     });
     expect(chatSent(1)).toBe(chatSent(0));
@@ -776,10 +630,18 @@ describe("a kept chat", () => {
     const [asked, applied] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
     expect(asked).toEqual({
       id: chatSent(0),
-      card: { id: expect.any(String), text: ["Apply this edit to ", { path: "b.md", after: "?" }, " Not decided."] },
+      card: {
+        id: expect.any(String),
+        text: ["Proposed a change, not decided."],
+        rows: [{ path: "b.md", said: "Not decided", state: "pending" }],
+      },
     });
-    expect(applied.card).toEqual({ id: asked.card?.id, text: ["Applied edit to ", { path: "b.md", after: "." }] });
-    expect(applied.note).toContain('"b.md" is now saved with the new contents');
+    expect(applied.card).toEqual({
+      id: asked.card?.id,
+      text: ["Applied the change."],
+      rows: [{ path: "b.md", said: "Applied", state: "applied" }],
+    });
+    expect(applied.note).toBe(`(The writer applied your edit to "b.md"; it's saved with the new text.)`);
   });
 
   it("reopens the scope's latest chat as it was left, each card in its last words with no buttons", async () => {
@@ -791,6 +653,14 @@ describe("a kept chat", () => {
         { kind: "asked", text: "make it" },
         { kind: "answered", reply: "Proposed.", lookedAt: ["logo.png"] },
         { kind: "card", text: ["Create file ", { path: "a.md", after: "?" }, " Not decided."] },
+        {
+          kind: "card",
+          text: ["Applied 1 of the 2 changes."],
+          rows: [
+            { path: "cast", folder: true, said: "Created", state: "applied" },
+            { path: "outline.md", said: "Not applied", state: "declined" },
+          ],
+        },
         { kind: "failed", message: "No model selected.", need: { kind: "defaultModel", output: "text" } },
         { kind: "card", text: ["It failed."], failure: true },
       ],
@@ -799,7 +669,13 @@ describe("a kept chat", () => {
     setup();
 
     await vi.waitFor(() =>
-      expect(transcript()).toEqual(["make it", "Proposed.", "Looked at:logo.png", "Create file a.md? Not decided."]),
+      expect(transcript()).toEqual([
+        "make it",
+        "Proposed.",
+        "Looked at:logo.png",
+        "Create file a.md? Not decided.",
+        "Applied 1 of the 2 changes.castCreatedoutline.mdNot applied",
+      ]),
     );
     expect(fetchChat).toHaveBeenCalledWith(latest.id);
     expect(cardButtons()).toHaveLength(0);
@@ -880,6 +756,23 @@ describe("a kept chat", () => {
     expect(transcript()).toEqual([]);
     await say("fresh");
     expect(chatSent(0)).not.toBe(today.id);
+  });
+});
+
+describe("a deleted chat", () => {
+  it("tells its change's open tab that it is gone", async () => {
+    const deps = setup("suggesting", { dialog: { ...createDialogService(), confirm: vi.fn(async () => true) } });
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "Here.",
+      changes: [{ kind: "create", parentPath: "", name: "a.md", type: "file", content: "# A\n" }],
+    });
+    await sendTurn();
+    lastCard()?.querySelector<HTMLButtonElement>(".chat-change-open")?.click();
+    const view = vi.mocked(deps.tabs.openProposal).mock.lastCall?.[0];
+    const id = chatSent(0) ?? "";
+    const row = (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === "Delete…");
+    await row?.run?.({} as never, { ...kept("a", "A"), id });
+    expect(view?.look().gone).toBe(true);
   });
 });
 

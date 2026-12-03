@@ -12,7 +12,7 @@ import type { ProposedFileEdit } from "../src/protocol/api.ts";
 import { isNamed } from "../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPath.ts";
 import { isAppletFile, isMarkdownFile } from "../src/protocol/types.ts";
-import { type FileResponse, putFile, type Tab } from "./core/apiClient.ts";
+import { type FileResponse, isCarriedTab, putFile, type Tab } from "./core/apiClient.ts";
 import type { PaneSelection } from "./core/chatContext.ts";
 import { onLibraryNames } from "./core/libraries.ts";
 import {
@@ -75,6 +75,7 @@ import { EMPTY_TAB_MENU } from "./view/panes/emptyPane.ts";
 import { isFlowPane } from "./view/panes/flowPane.ts";
 import { isGalleryPane, treeRowTarget } from "./view/panes/galleryPane.ts";
 import { lutPane } from "./view/panes/lutPane.ts";
+import { proposalPane } from "./view/panes/proposalPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
 import { type AppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "./view/statusbar.ts";
 import { installTabPreview } from "./view/tabPreview.ts";
@@ -140,6 +141,9 @@ export interface EditorArea {
    * when that shows it, else the other; undefined when neither does. With
    * `apply`, accepts it there at once. */
   propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+  /** Accepts or rejects what is left of the proposal drawn over `path` in
+   * either group; false when neither shows one there. */
+  decideProposal(path: string, accept: boolean): boolean;
   /** Unfolds every open tab of one kind, notes and screenplays or Edit
    * code: the views on screen directly, every other tab through its cached
    * state. */
@@ -501,6 +505,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     await tabs.reloadPath(path);
   }
   panes.register(versionPane({ restore: restoreVersion }));
+  panes.register(proposalPane());
   panes.register(lutPane());
 
   // The focused group's pane first, so a document open on both sides takes
@@ -890,7 +895,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // name typed in a dialog: a pill can't hold a field, and the sidebar may be
   // hidden. A root has no name of its own to change, nor a trash.
   const rowOf = (tab: Tab) => {
-    if (tab.kind === "empty" || tab.kind === "find-context" || tab.kind === "version") return undefined;
+    if (tab.kind === "empty" || isCarriedTab(tab)) return undefined;
     if (!parseRootedPath(tab.path).path) return undefined;
     const type = tab.kind === "gallery" ? "directory" : "file";
     const entry = { name: basenameOf(tab.path), path: tab.path, type } as const;
@@ -963,7 +968,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // folder's trash, as no key or palette entry does.
   const fileItems = (target: TabTarget): MenuItem[] => {
     const tab = pillTab(target)?.tab;
-    if (!tab || tab.kind === "empty" || tab.kind === "find-context" || tab.kind === "version") return [];
+    if (!tab || tab.kind === "empty" || isCarriedTab(tab)) return [];
     const entry = tab.kind === "gallery" ? { folder: tab.path } : { file: tab.path };
     const row = rowOf(tab);
     return [
@@ -1178,6 +1183,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         if (shown !== undefined) return shown;
       }
       return undefined;
+    },
+    decideProposal(path, accept) {
+      return visiblePanes().some((pane) => isDocumentPane(pane) && pane.path() === path && pane.decideProposal(accept));
     },
     unfoldAll(kind) {
       for (const group of workspace.groups()) {

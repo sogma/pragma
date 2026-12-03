@@ -16,6 +16,7 @@ import {
   type ErrorBody,
   type FindContextRequestBody,
   type FindContextResponse,
+  isChatCardRows,
   isChatId,
   isChatSentence,
   type SelectedRange,
@@ -292,7 +293,12 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
   app.post("/api/chats/record", async (c) => {
     const body = (await c.req.json()) as ChatRecordRequestBody;
     const { card, note } = body;
-    const cardOk = card === undefined || (typeof card?.id === "string" && card.id !== "" && isChatSentence(card.text));
+    const cardOk =
+      card === undefined ||
+      (typeof card?.id === "string" &&
+        card.id !== "" &&
+        isChatSentence(card.text) &&
+        (card.rows === undefined || isChatCardRows(card.rows)));
     if (!isChatId(body.id) || !cardOk || (note !== undefined && typeof note !== "string")) {
       return c.text("A record names its chat and holds a card or a note.", 400);
     }

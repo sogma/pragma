@@ -2,8 +2,9 @@
 // for an entry takes the first one's place, its names compared as the create
 // route compares them.
 import path from "node:path";
-import type { ProposedChange } from "../protocol/api.ts";
+import type { ProposedChange, TurnChange } from "../protocol/api.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
+import { dirnameOf } from "../protocol/rootedPath.ts";
 
 /** Where a change lands, by its address. */
 export function changeAddress(change: ProposedChange): string {
@@ -25,8 +26,8 @@ export interface StagedChanges {
   /** Takes back the change for an address. */
   withdraw(address: string): void;
   /** Every change, each after those it needs, else in the order first
-   * staged. */
-  ordered(): ProposedChange[];
+   * staged, with the places in this order of the ones it needs. */
+  ordered(): TurnChange[];
 }
 
 export function createStagedChanges(): StagedChanges {
@@ -43,17 +44,30 @@ export function createStagedChanges(): StagedChanges {
       staged.delete(addressKey(address));
     },
     ordered() {
-      const entries = [...staged];
-      const written = new Set<string>();
-      const ready = ([key, { needs }]: (typeof entries)[number]) =>
-        !written.has(key) && needs.every((need) => written.has(need) || !staged.has(need));
-      const order: ProposedChange[] = [];
+      // A change in a folder made this turn needs it too, so declining the
+      // folder reaches everything proposed inside it.
+      const needsOf = (key: string, needs: readonly string[]) => {
+        const folder = staged.get(dirnameOf(key));
+        const inFolder = folder?.change.kind === "create" && folder.change.type === "directory";
+        const all = inFolder ? [...needs, addressKey(changeAddress(folder.change))] : needs;
+        return [...new Set(all)].filter((need) => staged.has(need));
+      };
+      const entries = [...staged].map(([key, entry]) => ({
+        key,
+        change: entry.change,
+        needs: needsOf(key, entry.needs),
+      }));
+      const written: string[] = [];
+      const ready = ({ key, needs }: (typeof entries)[number]) =>
+        !written.includes(key) && needs.every((need) => written.includes(need));
+      const order: TurnChange[] = [];
       while (order.length < entries.length) {
         // Two that need each other leave neither ready: the first goes.
-        const next = entries.find(ready) ?? entries.find(([key]) => !written.has(key));
+        const next = entries.find(ready) ?? entries.find(({ key }) => !written.includes(key));
         if (!next) break;
-        written.add(next[0]);
-        order.push(next[1].change);
+        const needs = next.needs.map((need) => written.indexOf(need)).filter((at) => at !== -1);
+        written.push(next.key);
+        order.push(needs.length > 0 ? { ...next.change, needs } : next.change);
       }
       return order;
     },

@@ -242,6 +242,11 @@ export function abandonProposal(state: EditorState): void {
   proposal.onSettled?.({ ...proposal.outcome, dropped: proposal.outcome.dropped + pendingCount(proposal) });
 }
 
+/** Whether anything of a proposal still waits on the writer. */
+export function hasProposal(state: EditorState): boolean {
+  return pendingCount(state.field(proposalField, false)) > 0;
+}
+
 /** The changes still waiting on the writer, in document order. */
 export function pendingChanges(state: EditorState): readonly TextHunk[] {
   return state.field(proposalField, false)?.hunks ?? [];

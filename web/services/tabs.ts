@@ -10,18 +10,20 @@
 import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind, isAppletFile } from "../../src/protocol/types.ts";
-import type {
-  FileResponse,
-  FindContextResponse,
-  fetchFile,
-  fetchLayout,
-  HistoryVersion,
-  LayoutGroup,
-  LayoutTab,
-  postSetGroups,
-  Tab,
-  TabHistory,
+import {
+  type FileResponse,
+  type FindContextResponse,
+  type fetchFile,
+  type fetchLayout,
+  type HistoryVersion,
+  isCarriedTab,
+  type LayoutGroup,
+  type LayoutTab,
+  type postSetGroups,
+  type Tab,
+  type TabHistory,
 } from "../core/apiClient.ts";
+import type { ChangeView } from "../core/changeView.ts";
 import { ensureLibraryPermissions } from "../core/libraries.ts";
 import { isForeignRootTab, isReadOnlyTab, rawTabKind } from "../core/paths.ts";
 import { type Direction, historyAfter, pruned, repathed, type Step, step } from "../core/tabHistory.ts";
@@ -187,6 +189,9 @@ export interface Tabs {
    * doesn't hold is reported. A file under another root has no row and opens
    * directly. */
   openSpacePath(path: string, options?: PlacedOpenOptions): Promise<void>;
+  /** A copilot's change in a tab of its own beside the focused group's
+   * current one, as a version opens, or its tab already open focused. */
+  openProposal(change: ChangeView): Promise<void>;
   /** A folder as a gallery. A tab already showing it is focused instead;
    * `place` opens it in a new tab after the current one, or in the group
    * beside, rather than in its place. */
@@ -223,8 +228,7 @@ export interface Tabs {
 // state none of which survives a reload anyway.
 function toLayoutTab(tab: Tab): LayoutTab {
   if (tab.kind === "empty") return { kind: "empty" };
-  // One search's answer, and a version of a week's standing: neither worth keeping.
-  if (tab.kind === "find-context" || tab.kind === "version") return { kind: "empty" };
+  if (isCarriedTab(tab)) return { kind: "empty" };
   if (tab.kind === "document" && tab.place) return { kind: tab.kind, path: tab.path, place: tab.place };
   if (tab.kind === "flow" && tab.viewport) return { kind: tab.kind, path: tab.path, viewport: tab.viewport };
   return { kind: tab.kind, path: tab.path };
@@ -338,7 +342,7 @@ export function createTabs(deps: TabsDeps): Tabs {
 
   const recent: string[] = [];
   function remember(tab: Tab): void {
-    if (tab.kind === "empty" || tab.kind === "find-context" || tab.kind === "version") return;
+    if (tab.kind === "empty" || isCarriedTab(tab)) return;
     const { path } = tab;
     const index = recent.indexOf(path);
     if (index !== -1) recent.splice(index, 1);
@@ -463,9 +467,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // already holding it is where its unsaved edits live. A blank tab gets no
   // exception. A second view of one file is a split, never a second tab.
   function tabShowing(group: EditorGroup, path: string): number {
-    return group.tabs.findIndex(
-      (tab) => tab.kind !== "empty" && tab.kind !== "find-context" && tab.kind !== "version" && tab.path === path,
-    );
+    return group.tabs.findIndex((tab) => tab.kind !== "empty" && !isCarriedTab(tab) && tab.path === path);
   }
 
   // A tab in a group other than `except` showing `path` the way only one
@@ -598,6 +600,16 @@ export function createTabs(deps: TabsDeps): Tabs {
     await deps.mount(group, activeTabOf(group));
   }
 
+  async function openProposal(group: EditorGroup, change: ChangeView): Promise<void> {
+    const open = group.tabs.findIndex((tab) => tab.kind === "proposal" && tab.change === change);
+    if (open !== -1) return switchToIndex(group, open);
+    const token = nextToken(group);
+    await deps.flush();
+    if (!isCurrent(group, token)) return;
+    activate(group, { kind: "proposal", path: change.path, change }, activeTabOf(group).kind !== "empty");
+    await deps.mount(group, activeTabOf(group));
+  }
+
   // Every caller fires this with `void`, so a rejection left unhandled would
   // vanish as a silent no-op instead of telling the writer their click did
   // nothing — hence the catch rather than a thrown error.
@@ -649,8 +661,7 @@ export function createTabs(deps: TabsDeps): Tabs {
 
     nextToken(target); // an open still loading there must not land over it
     if (focus) focusGroup(target.id);
-    const open =
-      tab.kind === "empty" || tab.kind === "find-context" || tab.kind === "version" ? -1 : tabShowing(target, tab.path);
+    const open = tab.kind === "empty" || isCarriedTab(tab) ? -1 : tabShowing(target, tab.path);
     if (open !== -1) {
       releaseModel(tab);
       await switchToIndex(target, open);
@@ -756,15 +767,11 @@ export function createTabs(deps: TabsDeps): Tabs {
     if (!arrival) return;
     const { to } = arrival;
     if (to.kind === "gallery") return openFolderIn(group, to.path, false, arrival);
-    if (to.kind !== "find-context" && to.kind !== "version") return openInPlace(group, to.path, arrival);
+    if (!isCarriedTab(to)) return openInPlace(group, to.path, arrival);
     const token = nextToken(group);
     await deps.flush();
     if (!isCurrent(group, token)) return;
-    const place: Tab =
-      to.kind === "version"
-        ? { kind: "version", path: to.path, version: to.version }
-        : { kind: "find-context", path: to.path, result: to.result };
-    activate(group, place, false, arrival);
+    activate(group, { ...to, history: undefined }, false, arrival);
     await deps.mount(group, activeTabOf(group));
   }
 
@@ -772,7 +779,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // unless the group shows only a blank one.
   async function showIn(target: EditorGroup, tab: Exclude<Tab, { kind: "empty" }>): Promise<void> {
     const beside = activeTabOf(target).kind !== "empty";
-    if (tab.kind === "gallery" || tab.kind === "find-context" || tab.kind === "version") {
+    if (tab.kind === "gallery" || isCarriedTab(tab)) {
       const open = tabShowing(target, tab.path);
       if (open !== -1 && tab.kind === "gallery") return switchToIndex(target, open);
       const token = nextToken(target);
@@ -906,8 +913,9 @@ export function createTabs(deps: TabsDeps): Tabs {
     let activeAffected = false;
     let anyAffected = false;
     group.tabs.forEach((tab, index) => {
-      // A deleted file's version stays open: it is what brings the file back.
-      if (tab.kind === "empty" || tab.kind === "version" || !gone(tab)) return;
+      // A deleted file's version stays open, as what brings the file back,
+      // and so does a copilot's change to it, to say what became of it.
+      if (tab.kind === "empty" || tab.kind === "version" || tab.kind === "proposal" || !gone(tab)) return;
       releaseModel(tab);
       group.tabs[index] = { kind: "empty", history: tab.history };
       anyAffected = true;
@@ -1200,6 +1208,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       await openEntry(path, options);
     },
 
+    openProposal: (change) => openProposal(workspace.focusedGroup(), change),
     openFolder,
     openFolderToSide,
 

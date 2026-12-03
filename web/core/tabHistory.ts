@@ -14,11 +14,14 @@ export interface Step {
 const MAX_PLACES = 50;
 
 /** One entry, whatever view shows it: an applet and its Source mode. A Find
- * Context answer is never the folder it searched, and a version is never its
- * file, nor another of its versions. */
+ * Context answer is never the folder it searched, and a version or a
+ * copilot's change is never its file, nor another version or change. */
 export function samePlace(a: Place, b: Place): boolean {
   if (a.kind === "version" || b.kind === "version") {
     return a.kind === "version" && b.kind === "version" && a.path === b.path && a.version.id === b.version.id;
+  }
+  if (a.kind === "proposal" || b.kind === "proposal") {
+    return a.kind === "proposal" && b.kind === "proposal" && a.change === b.change;
   }
   return a.path === b.path && (a.kind === "find-context") === (b.kind === "find-context");
 }

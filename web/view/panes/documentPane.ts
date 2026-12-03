@@ -109,10 +109,12 @@ import {
   abandonProposal,
   acceptAll,
   editProposal,
+  hasProposal,
   type ProposalExtra,
   type ProposalOutcome,
   proposalFlow,
   proposeEdit,
+  rejectAll,
 } from "../../editProposal.ts";
 import { FIND_KEYMAP, findOnPage, findPanel, openFindOnPage, openReplace } from "../../findPanel.ts";
 import { createFormatColumn } from "../../formatColumn.ts";
@@ -305,6 +307,9 @@ export interface DocumentPane extends EditorPane {
   // many changes it shows, or undefined when `edit` is for a file this pane
   // isn't showing.
   propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+  // Accepts or rejects what is left of the proposal drawn over the open
+  // file, out of reading view; false when none is.
+  decideProposal(accept: boolean): boolean;
   // Puts `text` in place of the open file's, title and properties among it,
   // as one edit undo takes back, saved as a restore. False with no document
   // open to take it.
@@ -1797,6 +1802,13 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       return (model && formatOf(model).menu) ?? [];
     },
     propose: (edit, onSettled, apply = false) => showProposal(edit, onSettled, apply),
+    decideProposal(accept) {
+      if (!current || !hasProposal(view.state)) return false;
+      if (view.state.readOnly) deps.leaveReadingView();
+      if (accept) acceptAll(view);
+      else rejectAll(view);
+      return !hasProposal(view.state);
+    },
     restore(text) {
       const model = current?.model;
       if (!current || !model) return false;

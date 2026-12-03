@@ -13,6 +13,7 @@ import { bookmarkPath, sameBookmark, sameGroupName } from "../../src/protocol/bo
 import {
   fetchLayout,
   fetchSpaceBookmarks,
+  isCarriedTab,
   postFoldedBookmarkGroups,
   postSpaceBookmarkChange,
   type Tab,
@@ -171,10 +172,7 @@ function tabAt(arg: unknown): Tab | undefined {
  * bookmark can't name, which hides the menu's bookmark items. */
 export function bookmarkTargetOf(arg: unknown, context: CommandContext): string | undefined {
   const tab = arg === undefined ? context.tab : tabAt(arg);
-  if (tab !== undefined)
-    return tab.kind === "empty" || tab.kind === "find-context" || tab.kind === "version"
-      ? undefined
-      : bookmarkPath(tab.path);
+  if (tab !== undefined) return tab.kind === "empty" || isCarriedTab(tab) ? undefined : bookmarkPath(tab.path);
   if (typeof arg !== "object" || arg === null) return undefined;
   if ("bookmark" in arg) return typeof arg.bookmark === "string" ? bookmarkPath(arg.bookmark) : undefined;
   if (!("node" in arg)) return undefined;

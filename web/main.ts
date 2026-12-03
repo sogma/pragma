@@ -781,7 +781,7 @@ async function main(): Promise<void> {
     chatPick,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),
     flushPendingSave,
-    proposeEdit: editorArea.propose,
+    proposals: editorArea,
     revealCreatedEntry: space.revealCreated,
     tabs,
     ...paneDeps,

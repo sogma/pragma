@@ -1549,13 +1549,18 @@ export interface ProposedCreate {
 /** One file or folder a turn proposes to create or change. */
 export type ProposedChange = ({ kind: "create" } & ProposedCreate) | ({ kind: "edit" } & ProposedFileEdit);
 
+/** A change as a turn hands it back. `needs` lists, by their places in the
+ * turn's changes, the ones it needs written first: a Table a Flow names, the
+ * folder a new file goes in. Absent when it needs none. */
+export type TurnChange = ProposedChange & { needs?: number[] };
+
 export interface ChatResponse {
   reply: string;
   // The files and folders the copilot proposes to create or change, one
   // entry each, in the order they are written: a folder before what goes in
   // it. Nothing is written until the writer accepts, or in Editing as the
   // reply arrives. An edit to a document on screen is drawn over it.
-  changes?: ProposedChange[];
+  changes?: TurnChange[];
   // Set when the copilot proposes an image. Nothing is made until the writer
   // picks the image model on its card and generates it there.
   proposedImage?: ProposedImage;
@@ -1628,6 +1633,37 @@ export function isChatSentence(value: unknown): value is ChatSentence {
   );
 }
 
+/** One row of a turn's change card as kept: the entry it changes, a folder
+ * marked so, what the row last said of the change ("Created", "Not
+ * applied") and how that went, the color a reopened chat draws it in. */
+export interface ChatCardRow {
+  path: string;
+  folder?: true;
+  said: string;
+  state: ChatCardRowState;
+}
+
+export type ChatCardRowState = "pending" | "applied" | "changed" | "declined";
+
+const CARD_ROW_STATES: readonly string[] = ["pending", "applied", "changed", "declined"] satisfies ChatCardRowState[];
+
+export function isChatCardRows(value: unknown): value is ChatCardRow[] {
+  return (
+    Array.isArray(value) &&
+    value.every((row: unknown) => {
+      if (typeof row !== "object" || row === null) return false;
+      const { path, folder, said, state } = row as Record<string, unknown>;
+      return (
+        typeof path === "string" &&
+        (folder === undefined || folder === true) &&
+        typeof said === "string" &&
+        typeof state === "string" &&
+        CARD_ROW_STATES.includes(state)
+      );
+    })
+  );
+}
+
 /** An image made in a chat and kept with it, never in the space: its name
  * among the chat's images, the model that made it, the prompt and the
  * references it was made from, and the rooted paths the writer saved copies
@@ -1650,7 +1686,7 @@ export type ChatEntry =
       "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages"
     >)
   | { kind: "failed"; message: string; need?: SetupNeed }
-  | { kind: "card"; text: ChatSentence; failure?: true; images?: ChatImage[] };
+  | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };
 
 export interface ChatListResponse {
   chats: ChatSummary[];
@@ -1666,7 +1702,7 @@ export interface ChatLogResponse {
  * replaced in place, and what the copilot is told of the writer's decision. */
 export interface ChatRecordRequestBody {
   id: string;
-  card?: { id: string; text: ChatSentence; failure?: true };
+  card?: { id: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] };
   note?: string;
 }
 
