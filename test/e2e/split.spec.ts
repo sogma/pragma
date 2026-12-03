@@ -45,6 +45,12 @@ test("splits the editor, keeps each strip over its group, restores both, and mer
   await expect(strips.nth(1).locator(".editor-tab")).toHaveText(["README"]);
   expect(Math.abs((await leftEdge(strips.nth(1))) - (await leftEdge(groups.nth(1))))).toBeLessThanOrEqual(1);
 
+  // A restored group reads its file only after its tab is drawn, and the
+  // focused group's file arriving closes any open menu, so the tab is
+  // right-clicked once both groups show README's text.
+  await expect(groups.nth(0).locator(".editor-cm")).toContainText("This is a Pragma space");
+  await expect(groups.nth(1).locator(".editor-cm")).toContainText("This is a Pragma space");
+
   // The left group shows README too, so moving the right one's only tab
   // there focuses that tab, and the group it empties closes.
   await strips.nth(1).locator(".editor-tab").click({ button: "right" });
