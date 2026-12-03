@@ -19,22 +19,43 @@ export interface StagedChanges {
   /** The change staged for an address. */
   at(address: string): ProposedChange | undefined;
   /** Stages a change in place of any for the same address, keeping that
-   * one's place in the order. Says whether it replaced one. */
-  stage(change: ProposedChange): boolean;
-  /** Every change, in the order first staged. */
+   * one's place in the order, with the addresses of the changes it needs
+   * written first. Says whether it replaced one. */
+  stage(change: ProposedChange, needs?: readonly string[]): boolean;
+  /** Takes back the change for an address. */
+  withdraw(address: string): void;
+  /** Every change, each after those it needs, else in the order first
+   * staged. */
   ordered(): ProposedChange[];
 }
 
 export function createStagedChanges(): StagedChanges {
-  const staged = new Map<string, ProposedChange>();
+  const staged = new Map<string, { change: ProposedChange; needs: string[] }>();
   return {
-    at: (address) => staged.get(addressKey(address)),
-    stage(change) {
+    at: (address) => staged.get(addressKey(address))?.change,
+    stage(change, needs = []) {
       const key = addressKey(changeAddress(change));
       const replaced = staged.has(key);
-      staged.set(key, change);
+      staged.set(key, { change, needs: needs.map(addressKey).filter((need) => need !== key) });
       return replaced;
     },
-    ordered: () => [...staged.values()],
+    withdraw(address) {
+      staged.delete(addressKey(address));
+    },
+    ordered() {
+      const entries = [...staged];
+      const written = new Set<string>();
+      const ready = ([key, { needs }]: (typeof entries)[number]) =>
+        !written.has(key) && needs.every((need) => written.has(need) || !staged.has(need));
+      const order: ProposedChange[] = [];
+      while (order.length < entries.length) {
+        // Two that need each other leave neither ready: the first goes.
+        const next = entries.find(ready) ?? entries.find(([key]) => !written.has(key));
+        if (!next) break;
+        written.add(next[0]);
+        order.push(next[1].change);
+      }
+      return order;
+    },
   };
 }

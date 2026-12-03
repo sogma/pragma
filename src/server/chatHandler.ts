@@ -42,11 +42,11 @@ import {
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import type { ChatImages } from "./chats.ts";
-import { checkProposal } from "./checkProposal.ts";
+import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import type { ContextSourceRegistry } from "./copilotContext.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
-import { addressKey, createStagedChanges } from "./proposedChanges.ts";
+import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveRootedPath } from "./rootedFiles.ts";
 import {
@@ -843,6 +843,50 @@ export async function runChatOn(
   // In either group, a Flow or Table pane would save its copy over a rewrite.
   const heldByPanes = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView).map((view) => view.filePath);
   const staged = createStagedChanges();
+  // What a proposal's paths find before the space's: the turn's other
+  // proposals, a file by the text it's proposed with.
+  const proposedEntries: ProposedEntries = {
+    at(address) {
+      const change = staged.at(address);
+      if (change?.kind === "create") return change.type === "directory" ? "folder" : { text: change.content ?? "" };
+      return change && { text: change.newContent };
+    },
+  };
+  // A change can leave a Flow or Applet staged before it with problems, or
+  // with what it copied from the change stale: each other one is checked and
+  // filled in again, and one that no longer passes is withdrawn, the model
+  // told why, until none is.
+  async function recheckStaged(after: string): Promise<string> {
+    const notes: string[] = [];
+    for (let withdrew = true; withdrew; ) {
+      withdrew = false;
+      for (const change of staged.ordered()) {
+        const address = changeAddress(change);
+        const text = change.kind === "create" ? change.content : change.newContent;
+        if (addressKey(address) === addressKey(after) || text === undefined) continue;
+        if (!isFlowFile(address) && !isAppletFile(address)) continue;
+        const before = change.kind === "edit" ? change.before : undefined;
+        const checked = await checkProposal(spaceRoot, address, text, before, proposedEntries);
+        if (checked.problems.length > 0) {
+          staged.withdraw(address);
+          withdrew = true;
+          notes.push(
+            [
+              `Your proposal for \`${address}\` was withdrawn: this leaves it with problems. Fix them, then propose it again.`,
+              ...checked.problems.map((problem) => `- ${problem}`),
+            ].join("\n"),
+          );
+          continue;
+        }
+        const filled =
+          change.kind === "create"
+            ? { ...change, content: checked.content }
+            : { ...change, newContent: checked.content };
+        staged.stage(filled, checked.needs);
+      }
+    }
+    return notes.map((note) => `\n\n${note}`).join("");
+  }
   let proposedImage: ChatResponse["proposedImage"];
   // What an edit is based on: each file the model read whole this turn, as
   // it read it, by address, with the revision read before the text, so a
@@ -927,16 +971,17 @@ export async function runChatOn(
             );
           }
           const before = read.content;
-          const checked = await checkProposal(spaceRoot, relativePath, input.newContent, before);
+          const checked = await checkProposal(spaceRoot, relativePath, input.newContent, before, proposedEntries);
           if (checked.problems.length > 0) return unproposed(relativePath, checked.problems, mode);
           const edit = { path: relativePath, before, newContent: checked.content, revision: read.revision };
-          const replaced = staged.stage({ kind: "edit", ...edit });
+          const replaced = staged.stage({ kind: "edit", ...edit }, checked.needs);
           return (
             (editing
               ? "Changes applied to the document; the writer can undo them."
               : "Changes shown to the writer for review; nothing is applied until they accept.") +
             (replaced ? " They take the place of your earlier edit to it." : "") +
-            filledIn(input.newContent, checked.content)
+            filledIn(input.newContent, checked.content) +
+            (await recheckStaged(relativePath))
           );
         },
       });
@@ -1189,7 +1234,8 @@ export async function runChatOn(
           "accept it. Pass `content` when the new file should start with text (scaffolding an " +
           "`.applet.html`, say) so the writer sees it. ") +
       "Call it once for each file or folder the request needs, one call at a time, a folder before " +
-      "what goes in it; calling it again for the same path replaces the earlier one. A Flow, Table, " +
+      "what goes in it and a file before one that names it, such as a Table before the Flow that " +
+      "writes to it; calling it again for the same path replaces the earlier one. A Flow, Table, " +
       `Class or Applet is checked first: if this answers with problems, nothing was ${editing ? "created" : "proposed"}, so ` +
       "fix them and call it again. " +
       (editing
@@ -1226,22 +1272,27 @@ export async function runChatOn(
       const where = await createProblem(parentPath, name, input.type);
       if (where) return `Nothing was ${editing ? "created" : "proposed"}: ${where}`;
       let { content } = input;
+      let needs: string[] = [];
       if (input.type === "file" && content !== undefined) {
-        const checked = await checkProposal(spaceRoot, target, content);
+        const checked = await checkProposal(spaceRoot, target, content, undefined, proposedEntries);
         if (checked.problems.length > 0) return unproposed(target, checked.problems, mode);
-        content = checked.content;
+        ({ content, needs } = checked);
       }
-      const replaced = staged.stage({
-        kind: "create",
-        parentPath,
-        name,
-        type: input.type,
-        ...(input.type === "file" && content !== undefined && { content }),
-      });
+      const replaced = staged.stage(
+        {
+          kind: "create",
+          parentPath,
+          name,
+          type: input.type,
+          ...(input.type === "file" && content !== undefined && { content }),
+        },
+        needs,
+      );
       return (
         (editing ? `Created \`${target}\`; the writer can undo it.` : `Proposed \`${target}\`.`) +
         (replaced ? " It takes the place of your earlier proposal for that path." : "") +
-        filledIn(input.content ?? "", content ?? "")
+        filledIn(input.content ?? "", content ?? "") +
+        (await recheckStaged(target))
       );
     },
   });
@@ -1253,7 +1304,7 @@ export async function runChatOn(
   async function createProblem(parentPath: string, name: string, type: "file" | "directory") {
     let parentDir: string;
     try {
-      parentDir = resolveRootedPath(spaceRoot, parentPath, "write").filePath;
+      parentDir = resolveRootedPath(spaceRoot, parentPath, "read").filePath;
     } catch {
       return `there's no folder at ${parentPath} in the space.`;
     }
@@ -1340,12 +1391,13 @@ export async function runChatOn(
       // A file proposed this turn is made with the text the edit gives it.
       const creating = staged.at(relative);
       if (creating?.kind === "create" && creating.type === "file") {
-        const checked = await checkProposal(spaceRoot, relative, input.newContent);
+        const checked = await checkProposal(spaceRoot, relative, input.newContent, undefined, proposedEntries);
         if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
-        staged.stage({ ...creating, content: checked.content });
+        staged.stage({ ...creating, content: checked.content }, checked.needs);
         return (
           `${editing ? "Created" : "Proposed"} \`${relative}\` with this text in place of what you gave it before.` +
-          filledIn(input.newContent, checked.content)
+          filledIn(input.newContent, checked.content) +
+          (await recheckStaged(relative))
         );
       }
       if (!existsSync(resolved)) {
@@ -1358,19 +1410,17 @@ export async function runChatOn(
           "read_space_file and no section, so your edit is based on all of it."
         );
       }
-      const checked = await checkProposal(spaceRoot, relative, input.newContent, read.content);
+      const checked = await checkProposal(spaceRoot, relative, input.newContent, read.content, proposedEntries);
       if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
-      const replaced = staged.stage({
-        kind: "edit",
-        path: relative,
-        before: read.content,
-        newContent: checked.content,
-        revision: read.revision,
-      });
+      const replaced = staged.stage(
+        { kind: "edit", path: relative, before: read.content, newContent: checked.content, revision: read.revision },
+        checked.needs,
+      );
       return (
         (editing ? `Written to \`${relative}\`; the writer can undo it.` : `Proposed the edit to \`${relative}\`.`) +
         (replaced ? " It takes the place of your earlier edit to that file." : "") +
-        filledIn(input.newContent, checked.content)
+        filledIn(input.newContent, checked.content) +
+        (await recheckStaged(relative))
       );
     },
   });

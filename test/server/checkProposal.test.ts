@@ -6,7 +6,7 @@ import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
-import { checkProposal } from "../../src/server/checkProposal.ts";
+import { checkProposal, type ProposedEntries } from "../../src/server/checkProposal.ts";
 import { tempDir } from "../support/isolation.ts";
 
 // What the copilot proposes, checked against a real space on disk: problems
@@ -64,8 +64,12 @@ beforeEach(() => {
 
 describe("checkProposal", () => {
   it("passes a file of another kind, and a blank one, as written", async () => {
-    expect(await checkProposal(space, "notes/new.md", "# New\n")).toEqual({ content: "# New\n", problems: [] });
-    expect(await checkProposal(space, "new.flow.html", "")).toEqual({ content: "", problems: [] });
+    expect(await checkProposal(space, "notes/new.md", "# New\n")).toEqual({
+      content: "# New\n",
+      problems: [],
+      needs: [],
+    });
+    expect(await checkProposal(space, "new.flow.html", "")).toEqual({ content: "", problems: [], needs: [] });
   });
 
   it("refuses a Flow it can't read", async () => {
@@ -115,6 +119,7 @@ describe("checkProposal", () => {
     expect(await checkProposal(space, "story.flow.html", proposal)).toEqual({
       content: proposal,
       problems: ['Show Text "s": a wire brings object into "text", which takes text; a wire joins pins of one type.'],
+      needs: [],
     });
   });
 
@@ -124,7 +129,11 @@ describe("checkProposal", () => {
       /<script type="application\/json" data-role="graph">.*<\/script>/,
       `<script type="application/json" data-role="graph">${JSON.stringify(graph, null, 2)}</script>`,
     );
-    expect(await checkProposal(space, "story.flow.html", proposal)).toEqual({ content: proposal, problems: [] });
+    expect(await checkProposal(space, "story.flow.html", proposal)).toEqual({
+      content: proposal,
+      problems: [],
+      needs: [],
+    });
   });
 
   // The writer asked for one change; a stale wire already in the file is no
@@ -341,5 +350,83 @@ describe("checkProposal", () => {
     expect(await check('{"capabilities":["generate"]}')).toEqual([expect.stringContaining("declares capabilities")]);
     expect(await check('{"imports":{"x":"missing.js"}}')).toEqual(['Import "x" (missing.js) isn\'t there.']);
     expect(await check('{"ports":{"outputs":[{"id":"a","type":"text"}]}}')).toEqual([]);
+  });
+
+  // A turn's other proposals aren't on disk yet: a path finds one before the
+  // space's entry, and each one found must be written first.
+  describe("with the files proposed along with it", () => {
+    const proposed = (entries: Record<string, string>): ProposedEntries => ({
+      at: (address) => {
+        const entry = entries[address];
+        return entry === undefined || entry === "folder" ? entry : { text: entry };
+      },
+    });
+    const CREW = serializeTableFile({
+      version: "1.0",
+      columns: [{ id: "role", type: "text", label: "Role" }],
+      rows: [],
+    });
+
+    it("reads a proposed Table, Applet and import in place of the space's", async () => {
+      const applet = APPLET.replace("Story Dials", "New Dials").replace('"helper.js"', '"lib/tone.js"');
+      const tone = "export const tone = 3;\n";
+      const proposal = flow({
+        nodes: [
+          node("dials", "applet", { appletPath: "new.applet.html" }),
+          node("add", "makeObject", { tablePath: "crew.table.html" }),
+          node("row", "addRow", { tablePath: "cast.table.html" }),
+        ],
+        edges: [],
+      });
+
+      const { content, problems, needs } = await checkProposal(
+        space,
+        "story.flow.html",
+        proposal,
+        undefined,
+        proposed({ "new.applet.html": applet, "lib/tone.js": tone, "crew.table.html": CREW, "cast.table.html": CREW }),
+      );
+
+      expect(problems).toEqual([]);
+      expect(needs.sort()).toEqual(["cast.table.html", "crew.table.html", "lib/tone.js", "new.applet.html"]);
+      const nodes = parseFlowFile(content)?.graph.nodes ?? [];
+      const filled = (id: string) => nodes.find((candidate) => candidate.id === id);
+      expect(filled("dials")?.config.appletHash).toBe(contentHashFor(applet, [tone]));
+      expect(filled("dials")?.label).toBe("New Dials");
+      expect(filled("add")?.config.columns).toEqual([{ id: "role", type: "text", label: "Role" }]);
+      expect(filled("row")?.config.columns).toEqual([{ id: "role", type: "text", label: "Role" }]);
+    });
+
+    it("reads a proposed private note as absent, and a proposed file as no folder", async () => {
+      const proposal = flow({
+        nodes: [
+          node("a", "loadNote", { notePath: "notes/plan.md" }),
+          node("p", "prompt", { text: "x" }),
+          node("w", "writeNote", { notePath: "drafts/summary.md" }),
+          node("v", "writeNote", { notePath: "sheet.md/summary.md" }),
+          node("g", "generateImage", { outputFolderPath: "stills" }),
+        ],
+        edges: [wire("p", "text", "w", "text"), wire("p", "text", "v", "text")],
+      });
+
+      const { problems, needs } = await checkProposal(
+        space,
+        "story.flow.html",
+        proposal,
+        undefined,
+        proposed({
+          "notes/plan.md": "---\nvisibility: private\n---\nhidden\n",
+          drafts: "folder",
+          "sheet.md": "# Sheet\n",
+          stills: "folder",
+        }),
+      );
+
+      expect(problems).toEqual([
+        'Load Note "a": "notes/plan.md" isn\'t there.',
+        'Write Note "v": "sheet.md/summary.md" is in a folder that isn\'t there.',
+      ]);
+      expect(needs.sort()).toEqual(["drafts", "stills"]);
+    });
   });
 });

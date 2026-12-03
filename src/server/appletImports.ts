@@ -15,11 +15,15 @@ const MODEL_FILE = /\.glb$/i;
  *
  * Space `.js`, `.mjs` and `.glb` files only. An import needs no grant, so it
  * must never read a document into the frame, nor a library's file, which
- * reaches a Flow only under a `readFile` grant. */
+ * reaches a Flow only under a `readFile` grant.
+ *
+ * `proposed` gives the text of a module proposed along with the Applet,
+ * which isn't on disk yet, by its space path. */
 export async function readAppletImports(
   spaceRoot: string,
   appletDir: string,
   manifest: AppletManifest,
+  proposed?: (spacePath: string) => string | undefined,
 ): Promise<{ imports: AppletImportSource[]; error?: string }> {
   const declared = manifest.imports ?? [];
   if (declared.length === 0) return { imports: [] };
@@ -36,6 +40,11 @@ export async function readAppletImports(
     }
     const isModel = MODEL_FILE.test(relativePath);
     if (!isModel && !MODULE_FILE.test(relativePath)) return refuse("must be a .js, .mjs or .glb file");
+    const text = isModel ? undefined : proposed?.(relativePath);
+    if (text !== undefined) {
+      imports.push({ specifier, path: relativePath, source: text });
+      continue;
+    }
     try {
       const { filePath, rooted } = resolveHeldPath(spaceRoot, relativePath, "read");
       const source = isModel ? bytesModule(await readFile(filePath)) : await readFile(filePath, "utf8");

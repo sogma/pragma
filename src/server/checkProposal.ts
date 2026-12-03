@@ -23,6 +23,7 @@ import {
 } from "../protocol/flowNodes.ts";
 import { flowAuthoringProblems, nodeName } from "../protocol/flowProblems.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../protocol/makeObjectNode.ts";
+import { isPrivateContent } from "../protocol/privacy.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
@@ -44,11 +45,30 @@ import { readAppletImports } from "./appletImports.ts";
 import { type Access, isSpaceTarget, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { isPrivateFile } from "./tree.ts";
 
+/** The files and folders proposed along with a proposal, by address, which
+ * its paths find before the space's: a file by its text. */
+export interface ProposedEntries {
+  at(address: string): { text: string } | "folder" | undefined;
+}
+
 export interface CheckedProposal {
   /** The file as the writer will see it. */
   content: string;
   /** Why it can't be proposed; empty when it can. */
   problems: string[];
+  /** The proposed entries its paths found, by address: the ones to write
+   * before it. */
+  needs: string[];
+}
+
+type Checked = Omit<CheckedProposal, "needs">;
+
+// Where a proposal's paths lead: to an entry proposed with it first, then
+// to the space. Each proposed entry found is one it needs.
+interface Lookup {
+  spaceRoot: string;
+  proposed?: ProposedEntries;
+  needs: Set<string>;
 }
 
 /** `before` is the file a proposal replaces, when it replaces one. An edit
@@ -59,32 +79,30 @@ export async function checkProposal(
   relativePath: string,
   content: string,
   before?: string,
+  proposed?: ProposedEntries,
 ): Promise<CheckedProposal> {
-  const checked = await checkKind(spaceRoot, relativePath, content, before);
-  if (before === undefined || checked.problems.length === 0) return checked;
-  const had = new Set((await checkKind(spaceRoot, relativePath, before)).problems);
-  return { ...checked, problems: checked.problems.filter((problem) => !had.has(problem)) };
+  const lookup: Lookup = { spaceRoot, proposed, needs: new Set() };
+  const checked = await checkKind(lookup, relativePath, content, before);
+  const needs = [...lookup.needs];
+  if (before === undefined || checked.problems.length === 0) return { ...checked, needs };
+  const had = new Set((await checkKind({ ...lookup, needs: new Set() }, relativePath, before)).problems);
+  return { ...checked, problems: checked.problems.filter((problem) => !had.has(problem)), needs };
 }
 
 // A blank file is a new, empty document of any kind, and passes.
-async function checkKind(
-  spaceRoot: string,
-  relativePath: string,
-  content: string,
-  before?: string,
-): Promise<CheckedProposal> {
+async function checkKind(lookup: Lookup, relativePath: string, content: string, before?: string): Promise<Checked> {
   if (!content.trim()) return { content, problems: [] };
-  if (isFlowFile(relativePath)) return checkFlow(spaceRoot, relativePath, content);
+  if (isFlowFile(relativePath)) return checkFlow(lookup, relativePath, content);
   if (isTableFile(relativePath)) return checkTable(content, before);
   if (isClassFile(relativePath)) return { content, problems: classProblems(content) };
-  if (isAppletFile(relativePath)) return { content, problems: await appletProblems(spaceRoot, relativePath, content) };
+  if (isAppletFile(relativePath)) return { content, problems: await appletProblems(lookup, relativePath, content) };
   return { content, problems: [] };
 }
 
 // A Flow the host fills in is written as its editor writes one. One it fills
 // nothing into is shown as the model wrote it, since writing it again would
 // only reorder its keys and put that noise in an edit's diff.
-async function checkFlow(spaceRoot: string, relativePath: string, content: string): Promise<CheckedProposal> {
+async function checkFlow(lookup: Lookup, relativePath: string, content: string): Promise<Checked> {
   const file = parseFlowFile(content);
   if (!file) {
     return {
@@ -96,12 +114,12 @@ async function checkFlow(spaceRoot: string, relativePath: string, content: strin
   const graph = structuredClone(file.graph);
   const problems: string[] = [];
   for (const node of graph.nodes) {
-    if (node.type === APPLET_NODE_TYPE) problems.push(...(await fillAppletNode(spaceRoot, flowDir, node)));
-    if (node.type === MAKE_OBJECT_NODE_TYPE) problems.push(...(await fillMakeObjectNode(spaceRoot, flowDir, node)));
-    if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(spaceRoot, flowDir, node, graph)));
+    if (node.type === APPLET_NODE_TYPE) problems.push(...(await fillAppletNode(lookup, flowDir, node)));
+    if (node.type === MAKE_OBJECT_NODE_TYPE) problems.push(...(await fillMakeObjectNode(lookup, flowDir, node)));
+    if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(lookup, flowDir, node, graph)));
     fillSlots(node, graph);
   }
-  problems.push(...(await pathProblems(spaceRoot, flowDir, graph)), ...flowAuthoringProblems(graph));
+  problems.push(...(await pathProblems(lookup, flowDir, graph)), ...flowAuthoringProblems(graph));
 
   const filled = JSON.stringify(graph) !== JSON.stringify(file.graph);
   const { version, name, metadata } = file;
@@ -113,6 +131,8 @@ async function checkFlow(spaceRoot: string, relativePath: string, content: strin
 
 interface FoundEntry extends ResolvedRootedPath {
   isDirectory: boolean;
+  /** A proposed file's text, which isn't on disk yet. */
+  text?: string;
 }
 
 // Where a path a Flow names leads, resolved from the Flow's folder as a run
@@ -121,7 +141,7 @@ interface FoundEntry extends ResolvedRootedPath {
 // is there; no path names a hidden entry. `folderOnly` is for a file a run
 // may create.
 async function findEntry(
-  spaceRoot: string,
+  lookup: Lookup,
   flowDir: string,
   declared: string,
   access: Access,
@@ -129,11 +149,14 @@ async function findEntry(
 ): Promise<FoundEntry | string> {
   let resolved: ResolvedRootedPath;
   try {
-    resolved = resolveHeldPath(spaceRoot, formatRootedPath(resolveDeclaredPath(flowDir, declared)), access);
+    resolved = resolveHeldPath(lookup.spaceRoot, formatRootedPath(resolveDeclaredPath(flowDir, declared)), access);
   } catch (error) {
     return `"${declared}" can't be used: ${error instanceof Error ? error.message : String(error)}`;
   }
   const absent = folderOnly ? `"${declared}" is in a folder that isn't there.` : `"${declared}" isn't there.`;
+  const proposed = proposedEntry(lookup, resolved, folderOnly);
+  if (proposed === "absent") return absent;
+  if (proposed) return proposed;
   const target = folderOnly ? path.dirname(resolved.filePath) : resolved.filePath;
   if (!folderOnly && (await isPrivateFile(target))) return absent;
   try {
@@ -145,18 +168,47 @@ async function findEntry(
   }
 }
 
+// The proposed entry a resolved path names, or the folder it goes in with
+// `folderOnly`, found as the space's would be: a private document is absent.
+function proposedEntry(
+  lookup: Lookup,
+  resolved: ResolvedRootedPath,
+  folderOnly: boolean,
+): FoundEntry | "absent" | undefined {
+  const { root, path: inside } = resolved.rooted;
+  const address = formatRootedPath({ root, path: folderOnly ? dirnameOf(inside) : inside });
+  const entry = lookup.proposed?.at(address);
+  if (entry === undefined) return undefined;
+  if (entry !== "folder" && (folderOnly || isPrivateContent(address, entry.text))) return "absent";
+  lookup.needs.add(address);
+  return entry === "folder"
+    ? { ...resolved, isDirectory: true }
+    : { ...resolved, isDirectory: false, text: entry.text };
+}
+
+// An Applet's import proposed along with it, by its space path.
+const proposedSource =
+  (lookup: Lookup) =>
+  (spacePath: string): string | undefined => {
+    const entry = lookup.proposed?.at(spacePath);
+    if (entry === undefined || entry === "folder") return undefined;
+    lookup.needs.add(spacePath);
+    return entry.text;
+  };
+
 // What an Applet node records of its Applet: its hash and ports, and its name
 // for an untitled node.
-async function fillAppletNode(spaceRoot: string, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
+async function fillAppletNode(lookup: Lookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
   const name = nodeName(node, FLOW_NODE_REGISTRY[APPLET_NODE_TYPE]);
   const { appletPath } = appletNodeConfig(node.config);
   if (!appletPath) return [`${name}: it names no Applet; "appletPath" is the Applet it shows.`];
-  const found = await findEntry(spaceRoot, flowDir, appletPath, "read");
+  const found = await findEntry(lookup, flowDir, appletPath, "read");
   if (typeof found === "string") return [`${name}: ${found}`];
   if (found.isDirectory || !isAppletFile(found.filePath)) return [`${name}: "${appletPath}" isn't an Applet.`];
-  const { manifest, html } = await readAppletFile(found.filePath);
+  const { manifest, html } =
+    found.text === undefined ? await readAppletFile(found.filePath) : parseAppletFile(found.text);
   const appletDir = dirnameOf(isSpaceTarget(found) ? found.rooted.path : appletPath);
-  const { imports, error } = await readAppletImports(spaceRoot, appletDir, manifest);
+  const { imports, error } = await readAppletImports(lookup.spaceRoot, appletDir, manifest, proposedSource(lookup));
   node.config.appletHash = contentHashFor(
     html,
     imports.map((entry) => entry.source),
@@ -168,11 +220,11 @@ async function fillAppletNode(spaceRoot: string, flowDir: string, node: FlowNode
 }
 
 // A Make Object node's columns, from its Table as it is.
-async function fillMakeObjectNode(spaceRoot: string, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
+async function fillMakeObjectNode(lookup: Lookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
   const name = nodeName(node, FLOW_NODE_REGISTRY[MAKE_OBJECT_NODE_TYPE]);
   const { tablePath } = columnPinsConfig(node.config);
   if (!tablePath) return [`${name}: it names no Table; "tablePath" is the Table whose columns it takes.`];
-  const table = await readTable(spaceRoot, flowDir, tablePath, "read");
+  const table = await readTable(lookup, flowDir, tablePath, "read");
   if (typeof table === "string") return [`${name}: ${table}`];
   node.config.columns = recordColumns(table.columns);
   return [];
@@ -185,7 +237,7 @@ const WRITES_TO: Record<string, string> = { [ADD_ROW_NODE_TYPE]: "adds to", [UPD
 // one dragged in or one a wire names. The one dragged in gives its column
 // pins.
 async function fillRowWriter(
-  spaceRoot: string,
+  lookup: Lookup,
   flowDir: string,
   node: FlowNodeInstance,
   graph: FlowGraph,
@@ -201,23 +253,18 @@ async function fillRowWriter(
       ? []
       : [`${name}: it names no Table; "tablePath" is the Table it ${writes}, unless a wire brings one.`];
   }
-  const table = await readTable(spaceRoot, flowDir, tablePath, "write");
+  const table = await readTable(lookup, flowDir, tablePath, "write");
   if (typeof table === "string") return [`${name}: ${table}`];
   node.config.columns = recordColumns(table.columns);
   return [];
 }
 
-async function readTable(
-  spaceRoot: string,
-  flowDir: string,
-  tablePath: string,
-  use: Access,
-): Promise<TableFile | string> {
-  const found = await findEntry(spaceRoot, flowDir, tablePath, use);
+async function readTable(lookup: Lookup, flowDir: string, tablePath: string, use: Access): Promise<TableFile | string> {
+  const found = await findEntry(lookup, flowDir, tablePath, use);
   if (typeof found === "string") return found;
   const table =
     !found.isDirectory && isTableFile(found.filePath)
-      ? parseTableFile(await readFile(found.filePath, "utf8"))
+      ? parseTableFile(found.text ?? (await readFile(found.filePath, "utf8")))
       : undefined;
   return table ?? `"${tablePath}" isn't a Table Pragma can read.`;
 }
@@ -259,7 +306,7 @@ function fillSlotsOf(node: FlowNodeInstance, graph: FlowGraph, spec: SlotSpec): 
 
 // A path a node's capability names has to lead somewhere when it first runs.
 // A file a node writes may be new, but not the folder it goes in.
-async function pathProblems(spaceRoot: string, flowDir: string, graph: FlowGraph): Promise<string[]> {
+async function pathProblems(lookup: Lookup, flowDir: string, graph: FlowGraph): Promise<string[]> {
   const problems: string[] = [];
   for (const node of graph.nodes) {
     const definition = FLOW_NODE_REGISTRY[node.type];
@@ -270,7 +317,7 @@ async function pathProblems(spaceRoot: string, flowDir: string, graph: FlowGraph
       const generates = capability.type === "generateImage" || capability.type === "generateVideo";
       const writes = capability.type === "writeDocument" || generates;
       const found = await findEntry(
-        spaceRoot,
+        lookup,
         flowDir,
         capability.path,
         writes ? "write" : "read",
@@ -290,7 +337,7 @@ async function pathProblems(spaceRoot: string, flowDir: string, graph: FlowGraph
 // it carries, or one with the same cells as a row of the file that has none.
 // A proposal given ids is written as the Table's editor writes one; one given
 // none is shown as the model wrote it.
-function checkTable(content: string, before: string | undefined): CheckedProposal {
+function checkTable(content: string, before: string | undefined): Checked {
   const problems = tableProblems(content);
   const proposed = parseTableFile(content);
   if (problems.length > 0 || !proposed) return { content, problems };
@@ -355,7 +402,7 @@ function fieldProblems(noun: "column" | "field", groups: HTMLElement[][]): strin
 }
 
 // What an Applet's reader would quietly drop, and what a Flow would refuse.
-async function appletProblems(spaceRoot: string, relativePath: string, content: string): Promise<string[]> {
+async function appletProblems(lookup: Lookup, relativePath: string, content: string): Promise<string[]> {
   const script = parse(content).querySelector('script[data-role="manifest"]');
   if (!script) return [];
   let declared: { ports?: Record<string, unknown> };
@@ -377,7 +424,12 @@ async function appletProblems(spaceRoot: string, relativePath: string, content: 
   }
   const nodeProblem = appletNodeProblem(manifest);
   if (nodeProblem) problems.push(nodeProblem);
-  const { error } = await readAppletImports(spaceRoot, dirnameOf(relativePath), manifest);
+  const { error } = await readAppletImports(
+    lookup.spaceRoot,
+    dirnameOf(relativePath),
+    manifest,
+    proposedSource(lookup),
+  );
   if (error) problems.push(error);
   return problems;
 }

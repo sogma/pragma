@@ -5,10 +5,11 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ResolvedMcpServer } from "../../src/config/loadConfig.ts";
-import type { CopilotAccess } from "../../src/protocol/api.ts";
+import type { ChatResponse, CopilotAccess } from "../../src/protocol/api.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
 import { type EditorContext, runChat, runChatOn, type SelectedFile } from "../../src/server/chatHandler.ts";
 import { createContextSources } from "../../src/server/copilotContext.ts";
@@ -1730,6 +1731,108 @@ describe("runChatOn", () => {
         "Nothing was proposed: there's no folder `nowhere`: propose creating it first, then the file in it.",
       );
       expect(toolOutput(model, 5)).toBe("Nothing was proposed: `note.md` is a file, not a folder.");
+    });
+
+    // A Flow, Table or Applet is checked against the turn's other proposals
+    // before the space, and is written after the ones it names.
+    describe("and the files they name", () => {
+      const at = { x: 0, y: 0 };
+      const table = (...columns: string[]) =>
+        serializeTableFile({
+          version: "1.0",
+          columns: columns.map((id) => ({ id, type: "text", label: id })),
+          rows: [],
+        });
+      const usingTable = (tablePath: string) =>
+        serializeFlowFile({
+          version: "1.0",
+          graph: { nodes: [{ id: "add", type: "makeObject", position: at, config: { tablePath } }], edges: [] },
+        });
+      const applet = (manifest: object) =>
+        `<!DOCTYPE html><html><head><script type="application/json" data-role="manifest">${JSON.stringify(manifest)}</script></head><body></body></html>\n`;
+      const named = (result: ChatResponse) =>
+        (result.changes ?? []).map((change) => (change.kind === "create" ? change.name : change.path));
+      const columnsOf = (result: ChatResponse, name: string) => {
+        const change = result.changes?.find((candidate) => candidate.kind === "create" && candidate.name === name);
+        const text = change?.kind === "create" ? (change.content ?? "") : "";
+        return parseFlowFile(text)?.graph.nodes.find((node) => node.id === "add")?.config.columns;
+      };
+
+      it("checks a Flow against the Table proposed before it, and refuses one proposed before its Table", async () => {
+        const model = scripted([
+          create("", "story.flow.html", "file", usingTable("crew.table.html")),
+          create("", "crew.table.html", "file", table("name")),
+          create("", "story.flow.html", "file", usingTable("crew.table.html")),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the crew list");
+
+        expect(toolOutput(model, 1)).toContain('"crew.table.html" isn\'t there.');
+        expect(named(result)).toEqual(["crew.table.html", "story.flow.html"]);
+        expect(columnsOf(result, "story.flow.html")).toEqual([{ id: "name", type: "text", label: "name" }]);
+      });
+
+      it("fills a Flow in again when a Table it names changes, and writes the Table first", async () => {
+        await writeFile(path.join(spaceRoot, "cast.table.html"), table("name"), "utf8");
+        const model = scripted([
+          create("", "story.flow.html", "file", usingTable("cast.table.html")),
+          call("read_space_file", { path: "cast.table.html" }),
+          call("propose_edit_file", { path: "cast.table.html", newContent: table("name", "role") }),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "add a role column");
+
+        expect(named(result)).toEqual(["cast.table.html", "story.flow.html"]);
+        expect(columnsOf(result, "story.flow.html")).toEqual([
+          { id: "name", type: "text", label: "name" },
+          { id: "role", type: "text", label: "role" },
+        ]);
+      });
+
+      it("withdraws a Flow a later change leaves with problems, and tells the model why", async () => {
+        const dials = (port: string) => applet({ ports: { outputs: [{ id: port, type: "text" }] } });
+        const story = serializeFlowFile({
+          version: "1.0",
+          graph: {
+            nodes: [
+              { id: "dials", type: "applet", position: at, config: { appletPath: "dials.applet.html" } },
+              { id: "s", type: "showText", position: at, config: {} },
+            ],
+            edges: [{ id: "e", source: "dials", sourcePort: "direction", target: "s", targetPort: "text" }],
+          },
+        });
+        const model = scripted([
+          create("", "dials.applet.html", "file", dials("direction")),
+          create("", "story.flow.html", "file", story),
+          create("", "dials.applet.html", "file", dials("mood")),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the dials");
+
+        expect(toolOutput(model, 2)).not.toContain("withdrawn");
+        expect(named(result)).toEqual(["dials.applet.html"]);
+        expect(toolOutput(model, 3)).toContain(
+          "\n\nYour proposal for `story.flow.html` was withdrawn: this leaves it with problems. Fix them, then propose it again.\n- ",
+        );
+        expect(toolOutput(model, 3)).toContain('a wire comes out of "direction", a pin it doesn\'t have.');
+      });
+
+      it("writes an edited import before the Applet that imports it", async () => {
+        await writeFile(path.join(spaceRoot, "helper.js"), "export const tone = 2;\n", "utf8");
+        const model = scripted([
+          create("", "dials.applet.html", "file", applet({ imports: { helper: "helper.js" } })),
+          call("read_space_file", { path: "helper.js" }),
+          call("propose_edit_file", { path: "helper.js", newContent: "export const tone = 3;\n" }),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "turn the tone up");
+
+        expect(named(result)).toEqual(["helper.js", "dials.applet.html"]);
+      });
     });
   });
 
