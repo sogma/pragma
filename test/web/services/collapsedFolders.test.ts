@@ -55,7 +55,7 @@ describe("setCollapsed", () => {
     collapsed.setCollapsed("a", true);
     expect(save).toHaveBeenLastCalledWith(["a"], []);
     collapsed.setCollapsed("a", false);
-    expect(save).toHaveBeenLastCalledWith([], []);
+    await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith([], []));
   });
 
   it("records a library folder only while it is open", async () => {
@@ -64,7 +64,7 @@ describe("setCollapsed", () => {
     expect(collapsed.isCollapsed("lib:footage/stills")).toBe(false);
     expect(save).toHaveBeenLastCalledWith([], ["lib:footage/stills"]);
     collapsed.setCollapsed("lib:footage/stills", true);
-    expect(save).toHaveBeenLastCalledWith([], []);
+    await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith([], []));
   });
 });
 
@@ -76,7 +76,7 @@ describe("expand", () => {
     collapsed.expand("lib:footage/stills");
     expect(collapsed.isCollapsed("a")).toBe(false);
     expect(collapsed.isCollapsed("lib:footage/stills")).toBe(false);
-    expect(save).toHaveBeenLastCalledWith(["b"], ["lib:footage/stills"]);
+    await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith(["b"], ["lib:footage/stills"]));
   });
 
   it("treats a root as a no-op — neither has a row to collapse", async () => {

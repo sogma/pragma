@@ -19,6 +19,7 @@ import {
 } from "../core/apiClient.ts";
 import * as workspace from "../core/workspace.ts";
 import { Emitter } from "../lib/emitter.ts";
+import { savedInOrder } from "../lib/oneAtATime.ts";
 import type { CommandContext } from "./commands.ts";
 
 export interface Bookmarks {
@@ -124,7 +125,7 @@ export function createBookmarkFolds(api: BookmarkFoldsApi = LAYOUT_FOLDS): Bookm
   const at = (group: readonly string[]) =>
     folded.findIndex((held) => held.length === group.length && startsWith(held, group));
   // Best-effort, as the tree's folds are: a failed save never undoes the click.
-  const persist = () => void api.save(folded).catch(() => undefined);
+  const persist = savedInOrder(() => api.save([...folded]));
   return {
     isFolded: (group) => at(group) !== -1,
     setFolded(group, fold) {

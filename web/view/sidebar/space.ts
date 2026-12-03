@@ -71,7 +71,7 @@ import { createDragHold } from "../../lib/dragHold.ts";
 import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
 import { createFolderCrumbs, type FolderCrumb, takeDrops } from "../../lib/folderCrumbs.ts";
-import { oneAtATime } from "../../lib/oneAtATime.ts";
+import { oneAtATime, savedInOrder } from "../../lib/oneAtATime.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
@@ -270,6 +270,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // The folder the tree is zoomed into, whose entries it lists at its top;
   // "" for the whole space.
   let zoomed = "";
+  const saveZoom = savedInOrder(() => postZoomedFolder(zoomed));
   const tree = deps.createTree(() => zoomed);
   elements.nodes.appendChild(tree.element);
   const actions = createTreeActions({
@@ -442,7 +443,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     if (folder === zoomed) return;
     const left = zoomed;
     zoomed = folder;
-    void postZoomedFolder(folder).catch(() => undefined);
+    saveZoom();
     elements.nodes.scrollTop = 0;
     render();
     // Out of a folder, its row comes into view, so the place isn't lost.
@@ -461,7 +462,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       () => "",
     );
     zoomed = saved !== "" && spaceTree.findDirectoryNode(saved) ? saved : "";
-    if (zoomed !== saved) void postZoomedFolder(zoomed).catch(() => undefined);
+    if (zoomed !== saved) saveZoom();
   }
 
   function renderZoom(): void {

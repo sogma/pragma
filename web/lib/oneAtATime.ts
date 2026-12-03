@@ -19,3 +19,16 @@ export function oneAtATime(task: () => Promise<void>): () => void {
   };
   return run;
 }
+
+/** A value saved whole, best-effort, one save at a time: two in flight can
+ * land in either order, and the server keeps whichever lands last. `send`
+ * reads the value as it goes out, never when the save is asked for, so the
+ * save that runs last carries the latest value.
+ *
+ * A failed request is dropped; a throw from `send` itself still surfaces, and
+ * must not leave the queue stuck. */
+export function savedInOrder(send: () => Promise<void>): () => void {
+  return oneAtATime(async () => {
+    await send().catch(() => undefined);
+  });
+}

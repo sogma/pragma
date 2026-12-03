@@ -10,6 +10,7 @@
 // already in the list: the server answers with them (src/server/layout.ts).
 import { isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { fetchLayout, postSetFolderState } from "../core/apiClient.ts";
+import { savedInOrder } from "../lib/oneAtATime.ts";
 
 export interface CollapsedFoldersDeps {
   load: typeof fetchLayout;
@@ -47,9 +48,7 @@ export function createCollapsedFolders(deps: CollapsedFoldersDeps): CollapsedFol
   // Best-effort in both directions: a save failure must not interrupt the
   // click that caused it, and a failed load just starts every root at its
   // default.
-  function persist(): void {
-    void deps.save([...collapsed], [...expanded]).catch(() => undefined);
-  }
+  const persist = savedInOrder(() => deps.save([...collapsed], [...expanded]));
 
   // Unpersisted, so reveal opens a whole chain with one save.
   function setFolded(dir: string, folded: boolean): void {

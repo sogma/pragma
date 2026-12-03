@@ -1057,6 +1057,30 @@ describe("reading view", () => {
     tabs.setReadingView(GROUP, true);
     expect(deps.saveGroups).toHaveBeenCalledTimes(1);
   });
+
+  it("is saved off only once the save turning it on has landed, so on never lands last", async () => {
+    const { tabs, deps } = await setup();
+    await launch(tabs);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let land = () => {};
+    vi.mocked(deps.saveGroups)
+      .mockClear()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            land = resolve;
+          }),
+      );
+    const saved = (readingView: boolean) => [
+      [{ tabs: [{ kind: "empty" }], activeTabIndex: 0, readingView, sourceMode: false }],
+      0,
+    ];
+    tabs.setReadingView(GROUP, true);
+    tabs.setReadingView(GROUP, false);
+    expect(vi.mocked(deps.saveGroups).mock.calls).toEqual([saved(true)]);
+    land();
+    await vi.waitFor(() => expect(vi.mocked(deps.saveGroups).mock.calls).toEqual([saved(true), saved(false)]));
+  });
 });
 
 describe("Source mode", () => {

@@ -27,6 +27,7 @@ import { isForeignRootTab, isReadOnlyTab, rawTabKind } from "../core/paths.ts";
 import { type Direction, historyAfter, pruned, repathed, type Step, step } from "../core/tabHistory.ts";
 import type { EditorGroup } from "../core/workspace.ts";
 import * as workspace from "../core/workspace.ts";
+import { savedInOrder } from "../lib/oneAtATime.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import type { DocumentModel, DocumentsService } from "./documents.ts";
 
@@ -305,8 +306,8 @@ export function createTabs(deps: TabsDeps): Tabs {
     return tab.kind === "document" ? deps.documents.get(tab.path) : undefined;
   }
 
-  // Best-effort: a failed save costs only what the next load restores.
-  function saveGroups(): void {
+  // A failed save costs only what the next load restores.
+  const saveGroups = savedInOrder(() => {
     const groups = workspace.groups();
     const saved: LayoutGroup[] = groups.map((group) => ({
       tabs: group.tabs.map(toLayoutTab),
@@ -314,8 +315,8 @@ export function createTabs(deps: TabsDeps): Tabs {
       readingView: group.readingView,
       sourceMode: group.sourceMode,
     }));
-    void deps.saveGroups(saved, groups.indexOf(workspace.focusedGroup())).catch(() => undefined);
-  }
+    return deps.saveGroups(saved, groups.indexOf(workspace.focusedGroup()));
+  });
 
   // The one place every mutation of a list or an active index funnels
   // through to redraw the strips, so persisting here needs no call site of

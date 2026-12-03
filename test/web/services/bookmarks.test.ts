@@ -102,7 +102,7 @@ describe("which groups are folded", () => {
     expect(folds.isFolded(["Work"])).toBe(false);
     folds.setFolded(["Work"], true);
     folds.setFolded(["Refs"], false);
-    expect(api.save).toHaveBeenLastCalledWith([["Work"]]);
+    await vi.waitFor(() => expect(api.save).toHaveBeenLastCalledWith([["Work"]]));
     folds.setFolded(["Work"], true);
     expect(api.save).toHaveBeenCalledTimes(2);
   });
@@ -125,7 +125,7 @@ describe("which groups are folded", () => {
     expect(folds.isFolded(["Work", "Refs", "Old"])).toBe(true);
     expect(folds.isFolded(["Refs"])).toBe(false);
     folds.follow(["Work"]);
-    expect(api.save).toHaveBeenLastCalledWith([]);
+    await vi.waitFor(() => expect(api.save).toHaveBeenLastCalledWith([]));
     folds.follow(["Gone"]);
     expect(api.save).toHaveBeenCalledTimes(2);
   });

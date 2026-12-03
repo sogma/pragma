@@ -130,7 +130,7 @@ For a missing folder, Electron and local servers may choose the most recent surv
 
 Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 
-Unparseable registry or grants files are errors, never empty stores, since the next read-modify-write would make that emptiness permanent; only missing files mean first run. Writes replace atomically. Capability checks may deny all on unreadable grants, but recording a grant still refuses the file.
+Unparseable registry or grants files are errors, never empty stores, since the next read-modify-write would make that emptiness permanent; only missing files mean first run. Writes replace atomically. A page's saves of one host-state value go one at a time, each carrying the value as it is sent, so the last save to land holds the latest value. Capability checks may deny all on unreadable grants, but recording a grant still refuses the file.
 
 Credentials open only for their consumer and configured endpoint. Updates target the record read; unreadable records are preserved and reported, never treated as absent.
 
