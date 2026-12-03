@@ -1,7 +1,7 @@
 // The More options menu of a media file, the one every ⋮ over a clip or a
 // still opens: in the preview, the video and image tabs and a Flow's clips.
 // One registered menu, so no surface's list drifts from another's: the ways
-// to open the file, Guides and Looks, then Bookmark or Remove from Bookmarks.
+// to open the file, Guides and Looks, then Bookmark or Edit bookmark.
 //
 // The argument names the file twice, as a Bookmarks row's does: `file` for
 // the open commands, `bookmark` for the bookmark ones. A command that finds

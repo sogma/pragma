@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BookmarkChangeRefused,
-  bookmarkGroupName,
+  bookmarkName,
   bookmarkPath,
   bookmarksAfterDelete,
   bookmarksAfterMove,
@@ -37,10 +37,10 @@ describe("a bookmark's path", () => {
   });
 });
 
-describe("a group's name", () => {
+describe("a group's name or a bookmark's label", () => {
   it("is trimmed, and shows something on one line", () => {
-    expect(bookmarkGroupName("  Refs ")).toBe("Refs");
-    for (const input of ["", "   ", "a\nb", "tab\there"]) expect(bookmarkGroupName(input), input).toBeUndefined();
+    expect(bookmarkName("  Refs ")).toBe("Refs");
+    for (const input of ["", "   ", "a\nb", "tab\there"]) expect(bookmarkName(input), input).toBeUndefined();
   });
 });
 
@@ -59,6 +59,17 @@ describe("reading the file", () => {
       bookmarks: [at("a.md"), group("Refs", at("b.md"), group("Old", at("A.md"), at("c.md"))), group("  ", at("d.md"))],
     };
     expect(bookmarkTree(parsed)).toEqual([at("a.md"), group("Refs", at("b.md"), group("Old", at("c.md")))]);
+  });
+
+  it("reads a bookmark's label, and none that wouldn't show", () => {
+    const parsed = {
+      bookmarks: [
+        { path: "a.md", label: " Snowman " },
+        { path: "b.md", label: "" },
+        { path: "c.md", label: 3 },
+      ],
+    };
+    expect(bookmarkTree(parsed)).toEqual([{ path: "a.md", label: "Snowman" }, at("b.md"), at("c.md")]);
   });
 
   it("reads nothing from a file without a list", () => {
@@ -194,6 +205,30 @@ describe("one change", () => {
         { title: "a note", items: [] },
         { group: "Refs", color: "red", bookmarks: [{ path: "b.md" }, { path: "a.md", title: "Start here" }] },
       ],
+    });
+  });
+});
+
+describe("a label", () => {
+  it("is set on the bookmark wherever it sits, written after its path", () => {
+    const labelled = withBookmarkChange(
+      { bookmarks: [group("Refs", at("a.md"))] },
+      { relabel: "A.md", label: "First" },
+    );
+    expect(labelled).toEqual({ bookmarks: [group("Refs", { path: "a.md", label: "First" })] });
+    expect(serializeBookmarksFile(labelled)).toContain('{ "path": "a.md", "label": "First" }');
+  });
+
+  it("goes with no label given, showing the entry's name again", () => {
+    expect(withBookmarkChange({ bookmarks: [{ path: "a.md", label: "First" }] }, { relabel: "a.md" })).toEqual(
+      file("a.md"),
+    );
+    expect(withBookmarkChange(file("a.md"), { relabel: "b.md", label: "B" })).toEqual(file("a.md"));
+  });
+
+  it("follows its bookmark through a move of the entry", () => {
+    expect(bookmarksAfterMove({ bookmarks: [{ path: "a.md", label: "First" }] }, "a.md", "b.md")).toEqual({
+      bookmarks: [{ path: "b.md", label: "First" }],
     });
   });
 });

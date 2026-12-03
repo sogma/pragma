@@ -8,13 +8,13 @@ import {
   BookmarkChangeRefused,
   type BookmarkItem,
   type BookmarkPlace,
-  bookmarkGroupName,
+  bookmarkName,
   bookmarkPath,
 } from "../../protocol/bookmarks.ts";
 import { changeSpaceBookmark, readSpaceBookmarks } from "../spaceBookmarks.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
-const KINDS = ["add", "remove", "move", "addGroup", "renameGroup", "removeGroup"] as const;
+const KINDS = ["add", "remove", "relabel", "move", "addGroup", "renameGroup", "removeGroup"] as const;
 
 const BAD_PLACE = "to must be a {group} by its names, with an optional {path} or {group} before";
 
@@ -57,7 +57,9 @@ function readPlace(value: unknown): BookmarkPlace | undefined {
 function readChange(body: Incoming<SpaceBookmarkChangeRequestBody>): BookmarkChange | string {
   const fields = body as Record<string, unknown>;
   const named = KINDS.filter((kind) => fields[kind] !== undefined);
-  if (named.length !== 1) return "a change must add, remove or move one bookmark, or add, rename or remove one group";
+  if (named.length !== 1) {
+    return "a change must add, remove, relabel or move one bookmark, or add, rename or remove one group";
+  }
   const [kind] = named;
   if (kind === "add" || kind === "remove") {
     const path = pathIn(fields[kind]);
@@ -67,6 +69,13 @@ function readChange(body: Incoming<SpaceBookmarkChangeRequestBody>): BookmarkCha
     const to = readPlace(fields.to);
     return to ? { add: path, to } : BAD_PLACE;
   }
+  if (kind === "relabel") {
+    const path = pathIn(fields.relabel);
+    if (path === undefined) return "relabel must be a path in the space or a library";
+    if (fields.label === undefined) return { relabel: path };
+    const label = typeof fields.label === "string" ? bookmarkName(fields.label) : undefined;
+    return label === undefined ? "label must have something to show on one line" : { relabel: path, label };
+  }
   if (kind === "move") {
     const item = readItem(fields.move);
     if (!item) return "move must be a {path} in the space or a library, or a {group} by its names";
@@ -74,7 +83,7 @@ function readChange(body: Incoming<SpaceBookmarkChangeRequestBody>): BookmarkCha
     return to ? { move: item, to } : BAD_PLACE;
   }
   if (kind === "addGroup") {
-    const name = typeof fields.addGroup === "string" ? bookmarkGroupName(fields.addGroup) : undefined;
+    const name = typeof fields.addGroup === "string" ? bookmarkName(fields.addGroup) : undefined;
     if (name === undefined) return "addGroup must be a name with something to show on one line";
     const parent = groupNames(fields.parent, false);
     return parent ? { addGroup: name, parent } : "parent must be a group by its names, [] for the top level";
@@ -82,7 +91,7 @@ function readChange(body: Incoming<SpaceBookmarkChangeRequestBody>): BookmarkCha
   if (kind === "renameGroup") {
     const group = groupNames(fields.renameGroup, true);
     if (!group) return "renameGroup must be a group by its names";
-    const name = typeof fields.name === "string" ? bookmarkGroupName(fields.name) : undefined;
+    const name = typeof fields.name === "string" ? bookmarkName(fields.name) : undefined;
     return name === undefined ? "name must have something to show on one line" : { renameGroup: group, name };
   }
   const group = groupNames(fields.removeGroup, true);

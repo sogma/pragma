@@ -105,18 +105,18 @@ describe("the menu bar", () => {
     expect(menu("Edit")[0]).toEqual({ label: "Undo", command: "flow.undo", enabled: true, chord: "Meta+Z" });
   });
 
-  it("names whichever of Bookmark and Remove from Bookmarks applies", async () => {
+  it("names whichever of Bookmark and Edit bookmark applies", async () => {
     const { commands, menuBar, menu } = setup();
     let bookmarked = false;
     commands.register({ id: "bookmarks.add", label: "Bookmark", when: () => !bookmarked, run: vi.fn() });
-    commands.register({ id: "bookmarks.remove", label: "Remove from Bookmarks", when: () => bookmarked, run: vi.fn() });
+    commands.register({ id: "bookmarks.edit", label: "Edit bookmark", when: () => bookmarked, run: vi.fn() });
     await tick();
     expect(shown(menu("File"))).toContain("Bookmark");
 
     bookmarked = true;
     menuBar?.sync();
     await tick();
-    expect(shown(menu("File"))).toContain("Remove from Bookmarks");
+    expect(shown(menu("File"))).toContain("Edit bookmark");
     expect(shown(menu("File"))).not.toContain("Bookmark");
   });
 

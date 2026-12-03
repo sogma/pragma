@@ -65,6 +65,8 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
   const open = vi.fn();
   const revealFolder = vi.fn();
   const openFolder = vi.fn();
+  // As the sidebar does: showing the view reads the list again.
+  const show = vi.fn(() => view.onShow?.());
   const view = createBookmarksView({
     bookmarks,
     folds,
@@ -80,6 +82,7 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
     },
     tabs: () => ({ openEntry: open, openFolder }),
     revealFolder,
+    show,
     draggedEntries,
     showExtensions: () => false,
   });
@@ -103,6 +106,7 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
     saveFolds,
     open,
     revealFolder,
+    show,
     openFolder,
     rows,
     groups,
@@ -216,6 +220,97 @@ describe("the Bookmarks view", () => {
       ["bookmark", { bookmark: "projects", folder: "projects" }],
       ["bookmark", { bookmark: "gone.md" }],
     ]);
+  });
+
+  it("offers Reveal in space or in library for an entry that is there", async () => {
+    const { settle, commands, menus } = await setup({ bookmarks: [file("a.md")] });
+    settle();
+    const named = (arg: unknown, key: string) =>
+      typeof arg === "object" &&
+      arg !== null &&
+      key in arg &&
+      typeof (arg as Record<string, unknown>)[key] === "string";
+    const inLibrary = (arg: unknown) => named(arg, "file") && String((arg as { file: string }).file).startsWith("lib:");
+    commands.register({
+      id: "space.reveal",
+      label: "Reveal in space",
+      when: (_, arg) => named(arg, "file") && !inLibrary(arg),
+      run: vi.fn(),
+    });
+    commands.register({
+      id: "library.show",
+      label: "Reveal in library",
+      when: (_, arg) => inLibrary(arg),
+      run: vi.fn(),
+    });
+    const labels = (arg: unknown) => menus.resolve("bookmark", none, arg).map((item) => item.label);
+    expect(labels({ bookmark: "a.md", file: "a.md" })).toEqual([
+      "Rename bookmark…",
+      "Reveal in space",
+      "Remove bookmark",
+    ]);
+    expect(labels({ bookmark: "lib:refs/b.png", file: "lib:refs/b.png" })).toContain("Reveal in library");
+    expect(labels({ bookmark: "a.md" })).toEqual(["Rename bookmark…", "Remove bookmark"]);
+  });
+});
+
+describe("a bookmark's label", () => {
+  const renameRow = (menus: ReturnType<typeof createMenus>, path: string) =>
+    menus.resolve("bookmark", none, { bookmark: path }).find((item) => item.label === "Rename bookmark…");
+
+  it("shows in place of its entry's name, the path still in its tooltip", async () => {
+    const { rows, settle } = await setup({ bookmarks: [{ ...file("notes/a.md"), label: "Act one" }, file("b.md")] });
+    settle();
+    expect(names(rows())).toEqual(["Act one", "b"]);
+    expect(rows()[0].dataset.tooltip).toBe("notes/a.md");
+  });
+
+  it("sits on the bookmark's menu beside Remove bookmark", async () => {
+    const { settle, menus } = await setup({ bookmarks: [file("a.md")] });
+    settle();
+    expect(menus.resolve("bookmark", none, { bookmark: "a.md" }).map((item) => item.label)).toEqual([
+      "Rename bookmark…",
+      "Remove bookmark",
+    ]);
+  });
+
+  it("is typed in place, the entry's own name taking it off and an unchanged one writing nothing", async () => {
+    const { settle, menus, change, field } = await setup({
+      bookmarks: [{ ...file("a.md"), label: "First" }, file("b.md")],
+    });
+    settle();
+    const type = async (path: string, value: string) => {
+      await renameRow(menus, path)?.run?.(none, { bookmark: path });
+      (field() as HTMLInputElement).value = value;
+      field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    };
+    await renameRow(menus, "a.md")?.run?.(none, { bookmark: "a.md" });
+    expect([field()?.value, field()?.placeholder, field()?.getAttribute("aria-label")]).toEqual([
+      "First",
+      "a",
+      "Bookmark name",
+    ]);
+    field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(change).not.toHaveBeenCalled();
+    await type("b.md", " Second ");
+    await type("a.md", "a");
+    expect(change.mock.calls).toEqual([[{ relabel: "b.md", label: "Second" }], [{ relabel: "a.md" }]]);
+  });
+
+  it("comes off when the field is emptied, which writes nothing for a bookmark with none", async () => {
+    const { settle, menus, change, field } = await setup({
+      bookmarks: [{ ...file("a.md"), label: "First" }, file("b.md")],
+    });
+    settle();
+    const empty = async (path: string, value: string) => {
+      await renameRow(menus, path)?.run?.(none, { bookmark: path });
+      (field() as HTMLInputElement).value = value;
+      field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    };
+    await empty("b.md", "");
+    await empty("a.md", "  ");
+    expect(change.mock.calls).toEqual([[{ relabel: "a.md" }]]);
+    expect(field()).toBeNull();
   });
 });
 
@@ -338,16 +433,16 @@ describe("groups", () => {
   });
 });
 
-describe("Bookmark and Remove from Bookmarks", () => {
+describe("Bookmark, Edit bookmark and Remove bookmark", () => {
   it("offers whichever applies to the row a menu was opened on", async () => {
     const { settle, menus } = await setup({ bookmarks: [group("Refs", file("notes/a.md"))] });
     settle();
     menus.register("tree", [
       { command: "bookmarks.add", group: "bookmark" },
-      { command: "bookmarks.remove", group: "bookmark" },
+      { command: "bookmarks.edit", group: "bookmark" },
     ]);
     const labels = (arg: unknown) => menus.resolve("tree", none, arg).map((item) => item.label);
-    expect(labels({ node: { type: "file", path: "notes/a.md" } })).toEqual(["Remove from Bookmarks"]);
+    expect(labels({ node: { type: "file", path: "notes/a.md" } })).toEqual(["Edit bookmark"]);
     expect(labels({ node: { type: "file", path: "notes/b.md" } })).toEqual(["Bookmark…"]);
     expect(labels({ node: null })).toEqual([]);
   });
@@ -373,8 +468,28 @@ describe("Bookmark and Remove from Bookmarks", () => {
     const { menus } = await setup({ bookmarks: [] });
     expect(menus.commandsIn(COMMAND_PALETTE, none)).toEqual([
       { command: "bookmarks.add", label: "Bookmark" },
-      { command: "bookmarks.remove", label: "Remove from Bookmarks" },
+      { command: "bookmarks.edit", label: "Edit bookmark" },
+      { command: "bookmarks.remove", label: "Remove bookmark" },
     ]);
+  });
+
+  it("brings the view up on the bookmark: its groups opened and its row flashed once the list is read", async () => {
+    const { settle, commands, show, bookmarks, rows, saveFolds } = await setup(
+      { bookmarks: [file("b.md"), group("Refs", group("Stills", file("notes/a.md")))] },
+      [["Refs"], ["Refs", "Stills"]],
+    );
+    settle();
+    // The read redraws every row, as the server's answer does.
+    vi.mocked(bookmarks.read).mockImplementation(async () => settle());
+    expect(rows().map((row) => row.dataset.path)).toEqual(["b.md"]);
+    await commands.run("bookmarks.edit", none, { node: { type: "file", path: "Notes/A.md" } });
+    await turn();
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(rows().map((row) => [row.dataset.path, row.classList.contains("flash")])).toEqual([
+      ["b.md", false],
+      ["notes/a.md", true],
+    ]);
+    expect(saveFolds).toHaveBeenLastCalledWith([]);
   });
 });
 

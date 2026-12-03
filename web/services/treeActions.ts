@@ -677,7 +677,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "tree.duplicate", group: "bookmark" },
     { command: "tree.rename", group: "bookmark", when: notFolderRow },
     { command: "bookmarks.add", group: "bookmark", when: notFolderRow },
-    { command: "bookmarks.remove", group: "bookmark", when: notFolderRow },
+    { command: "bookmarks.edit", group: "bookmark", when: notFolderRow },
     { command: "tree.newNote", group: "create" },
     { command: "tree.newFolder", group: "create" },
     {
@@ -712,7 +712,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     },
     { command: "tree.rename", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.add", group: "folder-bookmark", when: isFolderRow },
-    { command: "bookmarks.remove", group: "folder-bookmark", when: isFolderRow },
+    { command: "bookmarks.edit", group: "folder-bookmark", when: isFolderRow },
     ...presetFolderItems(
       (arg) => {
         const node = (arg as TreeTarget | undefined)?.node;

@@ -567,6 +567,8 @@ export interface SortKeysResponse {
 export interface SpaceBookmark {
   path: string;
   type?: "file" | "directory";
+  // Shown in place of the entry's name.
+  label?: string;
 }
 
 // A group of bookmarks, by its name, holding bookmarks and groups.

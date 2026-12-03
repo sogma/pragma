@@ -318,9 +318,8 @@ async function main(): Promise<void> {
   const sidebarViews = createSidebarViews({ hidden: settings.sidebarHidden, active: settings.sidebarView });
   const websitesView = createWebsitesView({
     // The publisher gate on this list's own "Settings" item reads a cached
-    // list (publishers.refresh), and the list is the only way to
-    // reach that item — so it is refreshed alongside the sites themselves,
-    // in parallel, rather than left to whenever the tree's menu last opened.
+    // list, and the list is the only way to reach that item, so the list
+    // refreshes alongside the sites themselves.
     fetchSites: async () => {
       const [sites] = await Promise.all([fetchSites(), publishers.refresh()]);
       return sites;
@@ -379,6 +378,7 @@ async function main(): Promise<void> {
       tabs: () => tabs,
       revealFolder: (path) => (isLibraryPath(path) ? librariesView.revealFolder(path) : space.revealFolder(path)),
       draggedEntries: space.treeActions.draggedEntries,
+      show: () => sidebarViews.activate("bookmarks"),
     }),
   );
   sidebarViews.register(librariesView.view);

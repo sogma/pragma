@@ -4,10 +4,11 @@
 // lists it, and a bookmark whose entry is gone shows as missing until removed.
 // Which groups are folded is this install's, not the space's.
 //
-// Its commands are every menu's Bookmark and Remove from Bookmarks:
-// the tree's, a library's, a tab's and the palette's name them, so each
-// reads its target from the argument that menu hands over. With groups in
-// the list, Bookmark asks which one first, as does a drop on its rail button.
+// Its commands are every menu's Bookmark and Edit bookmark: the tree's, a
+// library's, a tab's and the palette's name them, so each reads its target
+// from the argument that menu hands over. With groups in the list, Bookmark
+// asks which one first, as does a drop on its rail button. Edit bookmark
+// brings the row up here, where a bookmark is renamed, moved and removed.
 import type {
   SpaceBookmark,
   SpaceBookmarkChangeRequestBody,
@@ -18,7 +19,7 @@ import type {
 import {
   type BookmarkItem,
   type BookmarkPlace,
-  bookmarkGroupName,
+  bookmarkName,
   sameBookmark,
   sameGroupName,
 } from "../../../src/protocol/bookmarks.ts";
@@ -26,9 +27,9 @@ import { entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, isLibraryRoot, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { carriesEntries, displayName, fileTypeLabel, noteDragInFlight, writeEntryDrag } from "../../core/paths.ts";
 import { entryIconAt, fileTypeAt } from "../../core/spaceTree.ts";
-import { copyPathItem } from "../../lib/copyPath.ts";
 import { countText, el, renderTreeIcon } from "../../lib/dom.ts";
 import { DROP_ZONE_CLASSES, type DropZone, dropZoneClass, dropZoneFor } from "../../lib/dropZone.ts";
+import { flash } from "../../lib/flash.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import {
   listenForOpens,
@@ -74,6 +75,8 @@ export interface BookmarksViewDeps {
   tabs(): Pick<Tabs, "openEntry" | "openFolder">;
   // Brings a folder into view, open, wherever it is listed.
   revealFolder(path: string): void;
+  // Brings this view up in the sidebar.
+  show(): void;
   // The entries a drop on the rail button carries.
   draggedEntries(event: DragEvent): readonly Pick<SpaceTreeNode, "path">[] | undefined;
   // The app's own list, folds and setting for names, unless a test hands in others.
@@ -188,8 +191,8 @@ type Line =
   | { kind: "new-group"; parent: string[]; depth: number };
 
 // A name being typed: a new group's in the group named (none for the top
-// level), or a group's new name.
-type Naming = { parent: string[] } | { group: string[] };
+// level), a group's new name, or a bookmark's label.
+type Naming = { parent: string[] } | { group: string[] } | { bookmark: string };
 
 export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   const bookmarks = deps.bookmarks ?? spaceBookmarks;
@@ -302,6 +305,10 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   }
 
   function nameOf(bookmark: SpaceBookmark): string {
+    return bookmark.label ?? entryName(bookmark);
+  }
+
+  function entryName(bookmark: SpaceBookmark): string {
     return displayName({ name: basenameOf(bookmark.path), type: bookmark.type ?? "file" }, showExtensions());
   }
 
@@ -341,8 +348,26 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
         entryIconAt(bookmark.path, type),
         type === "directory" ? "Folder" : fileTypeLabel(fileTypeAt(bookmark.path)),
       ),
-      el("span", "node-name", name),
     );
+    if (naming && "bookmark" in naming && sameBookmark(naming.bookmark, bookmark.path)) {
+      // An emptied field takes the label off, its hint the name that comes back.
+      nameField(
+        label,
+        name,
+        "Bookmark name",
+        (typed) => {
+          if (typed !== name) void relabel(bookmark, typed);
+        },
+        {
+          hint: entryName(bookmark),
+          submit: () => {
+            if (bookmark.label !== undefined) void apply({ relabel: bookmark.path });
+          },
+        },
+      );
+      return item;
+    }
+    label.append(el("span", "node-name", name));
     const folder = showFolder ? folderName(bookmark.path) : "";
     if (folder) label.append(el("span", "bookmark-folder", folder));
     listenForOpens(
@@ -370,7 +395,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     item.classList.toggle("collapsed", folded);
     label.tabIndex = 0;
     if (naming && "group" in naming && sameNames(naming.group, names)) {
-      nameField(label, group.group, (name) => {
+      nameField(label, group.group, "Group name", (name) => {
         if (name !== group.group) void rename(names, name);
       });
       return item;
@@ -406,19 +431,26 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     for (let count = 2; siblings.some((held) => "group" in held && sameGroupName(held.group, name)); count++) {
       name = `${NEW_GROUP_NAME} ${count}`;
     }
-    nameField(label, name, (typed) => void apply({ addGroup: typed, parent }));
+    nameField(label, name, "Group name", (typed) => void apply({ addGroup: typed, parent }));
     return item;
   }
 
-  // The field a group's name is typed in, its text selected so typing
-  // replaces it. A name that shows nothing writes nothing.
-  function nameField(label: HTMLElement, initial: string, submit: (name: string) => void): void {
+  // The field a group's name or a bookmark's label is typed in, its text
+  // selected so typing replaces it. A name that shows nothing writes nothing,
+  // unless `emptied` says what an empty field means.
+  function nameField(
+    label: HTMLElement,
+    initial: string,
+    what: string,
+    submit: (name: string) => void,
+    emptied?: { hint: string; submit(): void },
+  ): void {
     label.classList.add("editing");
     const input = el("input");
     input.type = "text";
     input.value = initial;
-    input.placeholder = "Group name";
-    input.setAttribute("aria-label", "Group name");
+    input.placeholder = emptied?.hint ?? what;
+    input.setAttribute("aria-label", what);
     input.spellcheck = false;
     label.append(input);
     const settle = (name?: string) => {
@@ -428,7 +460,12 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     };
     attachEditInputHandlers(
       input,
-      (value) => settle(bookmarkGroupName(value)),
+      (value) => {
+        if (emptied && value.trim() === "") {
+          settle();
+          emptied.submit();
+        } else settle(bookmarkName(value));
+      },
       () => settle(),
     );
   }
@@ -503,6 +540,33 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     if (from?.under) return { anchor: from.under, returnOnly: true };
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
     return { anchor: from?.returnTo ?? focused, at: from?.at ?? "top" };
+  }
+
+  // The view brought up on a bookmark: the groups around it opened and its
+  // row scrolled to and flashed. The read that showing the view starts
+  // redraws every row, so the flash waits for it, or would go with the row.
+  let shown: Promise<void> = Promise.resolve();
+  async function showBookmark(path: string): Promise<void> {
+    deps.show();
+    await shown;
+    const spot = locate(bookmarks.list(), { path });
+    if (!spot) return;
+    const held = (spot.list[spot.index] as SpaceBookmark).path;
+    reveal(spot.parent);
+    render();
+    const label = [...list.querySelectorAll<HTMLElement>(".bookmark-row .node-label")].find(
+      (row) => row.dataset.path === held,
+    );
+    if (!label) return;
+    label.scrollIntoView?.({ block: "center" });
+    flash(label);
+  }
+
+  // The entry's own name typed back takes the label off, so the row follows
+  // the entry's name again.
+  function relabel(bookmark: SpaceBookmark, typed: string): Promise<boolean> {
+    const label = typed === entryName(bookmark) ? {} : { label: typed };
+    return apply({ relabel: bookmark.path, ...label });
   }
 
   async function rename(names: string[], name: string): Promise<void> {
@@ -637,8 +701,20 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     },
   });
   deps.commands.register({
+    id: "bookmarks.edit",
+    label: "Edit bookmark",
+    when: (context, arg) => {
+      const path = target(context, arg);
+      return path !== undefined && bookmarks.has(path);
+    },
+    run: (context, arg) => {
+      const path = target(context, arg);
+      if (path !== undefined) void showBookmark(path);
+    },
+  });
+  deps.commands.register({
     id: "bookmarks.remove",
-    label: "Remove from Bookmarks",
+    label: "Remove bookmark",
     when: (context, arg) => {
       const path = target(context, arg);
       return path !== undefined && bookmarks.has(path);
@@ -648,14 +724,31 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
       if (path !== undefined) void apply({ remove: path });
     },
   });
-  deps.menus.register(COMMAND_PALETTE, [{ command: "bookmarks.add" }, { command: "bookmarks.remove" }]);
+  const bookmarkOf = (arg: unknown): string | undefined =>
+    typeof arg === "object" && arg !== null && "bookmark" in arg && typeof arg.bookmark === "string"
+      ? arg.bookmark
+      : undefined;
+  deps.menus.register(COMMAND_PALETTE, [
+    { command: "bookmarks.add" },
+    { command: "bookmarks.edit" },
+    { command: "bookmarks.remove" },
+  ]);
   deps.menus.register(BOOKMARK_MENU, [
     { command: "editor.openInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
     { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     { command: "editor.editToSide", group: "open" },
     { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
-    copyPathItem({ group: "copy" }),
+    {
+      label: "Rename bookmark…",
+      group: "edit",
+      run: (_, arg) => {
+        const path = bookmarkOf(arg);
+        if (path !== undefined) startNaming({ bookmark: path });
+      },
+    },
+    { command: "space.reveal", group: "show" },
+    { command: "library.show", group: "show" },
     { command: "bookmarks.remove", group: "remove" },
   ]);
   const groupOfArg = (arg: unknown) => {
@@ -706,7 +799,9 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     drop: railDrop,
     // The app re-reads the list as the space changes. Showing the view reads
     // it too, for an edit another window made, which no change feed reports.
-    onShow: () => void bookmarks.read(),
+    onShow: () => {
+      shown = bookmarks.read();
+    },
   };
 }
 

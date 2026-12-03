@@ -50,7 +50,7 @@ const itemsOf = (spaceRoot: string, nodes: BookmarkNode[]): SpaceBookmarkItem[] 
   nodes.map((node) =>
     "group" in node
       ? { group: node.group, bookmarks: itemsOf(spaceRoot, node.bookmarks) }
-      : located(spaceRoot, node.path),
+      : { ...located(spaceRoot, node.path), ...(node.label === undefined ? {} : { label: node.label }) },
   );
 
 const answer = (spaceRoot: string, file: unknown): SpaceBookmarksResponse => ({

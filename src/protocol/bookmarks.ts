@@ -7,7 +7,8 @@
 // A group is an entry holding a list of its own, `{ "group": name,
 // "bookmarks": [...] }`, nested to any depth. A change names a group by its
 // names from the top, so each name is unique among its siblings, folded as
-// entry names are. A bookmark is in the file once, wherever it sits.
+// entry names are. A bookmark is in the file once, wherever it sits, and
+// may carry a `label` that shows in place of its entry's name.
 
 import { type EntryLines, entryFields, serializeEntryListFile } from "./entryListFile.ts";
 import { entryNameKey } from "./entryName.ts";
@@ -28,11 +29,13 @@ export interface BookmarkPlace {
 }
 
 /** One change: adds a bookmark, last at the top level or where `to` says,
- * takes one out wherever it is, moves a bookmark or a group, or adds,
- * renames or removes a group. Removing a group removes what it holds. */
+ * takes one out wherever it is, labels one (no label shows its entry's
+ * name again), moves a bookmark or a group, or adds, renames or removes a
+ * group. Removing a group removes what it holds. */
 export type BookmarkChange =
   | { add: string; to?: BookmarkPlace }
   | { remove: string }
+  | { relabel: string; label?: string }
   | { move: BookmarkItem; to: BookmarkPlace }
   | { addGroup: string; parent: string[] }
   | { renameGroup: string[]; name: string }
@@ -40,7 +43,7 @@ export type BookmarkChange =
 
 /** What the file holds, as read: each bookmark by its path and each group
  * with what it holds, in file order. */
-export type BookmarkNode = { path: string } | { group: string; bookmarks: BookmarkNode[] };
+export type BookmarkNode = { path: string; label?: string } | { group: string; bookmarks: BookmarkNode[] };
 
 /** A change that would leave two groups of one name side by side. */
 export class BookmarkChangeRefused extends Error {}
@@ -66,9 +69,9 @@ export function sameBookmark(a: string, b: string): boolean {
   return entryNameKey(a) === entryNameKey(b);
 }
 
-/** A group's name as written, trimmed, or undefined for one that shows
- * nothing or breaks its line. */
-export function bookmarkGroupName(input: string): string | undefined {
+/** A group's name or a bookmark's label as written, trimmed, or undefined
+ * for one that shows nothing or breaks its line. */
+export function bookmarkName(input: string): string | undefined {
   const name = input.trim();
   if (name === "") return undefined;
   for (const char of name) {
@@ -88,7 +91,7 @@ type GroupEntry = Record<string, unknown> & { group: string; bookmarks: unknown[
 const isGroupEntry = (entry: unknown): entry is GroupEntry =>
   isRecord(entry) &&
   typeof entry.group === "string" &&
-  bookmarkGroupName(entry.group) !== undefined &&
+  bookmarkName(entry.group) !== undefined &&
   Array.isArray(entry.bookmarks);
 
 const pathOf = (entry: unknown): string | undefined =>
@@ -111,7 +114,8 @@ export function bookmarkTree(file: unknown): BookmarkNode[] {
       const path = pathOf(entry);
       if (path === undefined || seen.some((held) => sameBookmark(held, path))) continue;
       seen.push(path);
-      nodes.push({ path });
+      const label = isRecord(entry) && typeof entry.label === "string" ? bookmarkName(entry.label) : undefined;
+      nodes.push(label === undefined ? { path } : { path, label });
     }
     return nodes;
   };
@@ -233,6 +237,10 @@ export function withBookmarkChange(file: unknown, change: BookmarkChange): Recor
     add(top, change.add, change.to);
   } else if ("remove" in change) {
     removeEverywhere(top, change.remove);
+  } else if ("relabel" in change) {
+    const entry = bookmarkAt(top, change.relabel)?.entry as Record<string, unknown> | undefined;
+    if (entry && change.label !== undefined) entry.label = change.label;
+    else if (entry) delete entry.label;
   } else if ("move" in change) {
     move(top, change.move, change.to);
   } else if ("addGroup" in change) {

@@ -58,6 +58,17 @@ describe("API contract — bookmarks", () => {
     expect(await readFile(bookmarksFile(), "utf8")).toBe('{\n  "bookmarks": [\n    { "path": "notes/a.md" }\n  ]\n}\n');
   });
 
+  it("labels a bookmark, and takes the label off again", async () => {
+    await change({ add: "notes/a.md" });
+    expect(await (await change({ relabel: "notes/a.md", label: " Act one " })).json()).toEqual({
+      bookmarks: [{ path: "notes/a.md", type: "file", label: "Act one" }],
+    });
+    expect(await readFile(bookmarksFile(), "utf8")).toContain('{ "path": "notes/a.md", "label": "Act one" }');
+    expect(await (await change({ relabel: "notes/a.md" })).json()).toEqual({
+      bookmarks: [{ path: "notes/a.md", type: "file" }],
+    });
+  });
+
   it("groups bookmarks, a group named by its names from the top", async () => {
     await change({ add: "notes/a.md" });
     await change({ add: "notes/b.md" });
@@ -107,7 +118,7 @@ describe("API contract — bookmarks", () => {
   });
 
   it("refuses a change that isn't one", async () => {
-    const one = "a change must add, remove or move one bookmark, or add, rename or remove one group";
+    const one = "a change must add, remove, relabel or move one bookmark, or add, rename or remove one group";
     const refusals = [
       [{}, one],
       [{ add: "notes/a.md", remove: "notes/a.md" }, one],
@@ -131,6 +142,8 @@ describe("API contract — bookmarks", () => {
       [{ addGroup: "Refs" }, "parent must be a group by its names, [] for the top level"],
       [{ renameGroup: ["Refs"], name: "a\nb" }, "name must have something to show on one line"],
       [{ removeGroup: "Refs" }, "removeGroup must be a group by its names"],
+      [{ relabel: 3 }, "relabel must be a path in the space or a library"],
+      [{ relabel: "notes/a.md", label: " " }, "label must have something to show on one line"],
     ] as const;
     for (const [body, message] of refusals) {
       const res = await change(body);

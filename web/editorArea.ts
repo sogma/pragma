@@ -752,14 +752,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     lutsMenuItem(),
     saveFrameMenuItem({ dialog: deps.dialog }),
     { command: "bookmarks.add", group: "bookmark" },
-    { command: "bookmarks.remove", group: "bookmark" },
+    { command: "bookmarks.edit", group: "bookmark" },
   ]);
   deps.menus.register(PREVIEW_PAGE_MENU, [
     { command: "editor.open", group: "open" },
     { command: "editor.openInNewTab", group: "open" },
     { command: "editor.openToSide", group: "open" },
     { command: "bookmarks.add", group: "bookmark" },
-    { command: "bookmarks.remove", group: "bookmark" },
+    { command: "bookmarks.edit", group: "bookmark" },
   ]);
   deps.menus.register(GRAPH_NODE_MENU, linkOpens);
   // A click already opens the folder in place, so the menu holds the other
@@ -963,7 +963,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     return [
       ...(row ? [{ command: "tree.rename", arg: row.arg, group: "file" }] : []),
       { command: "bookmarks.add", arg: target, group: "file" },
-      { command: "bookmarks.remove", arg: target, group: "file" },
+      { command: "bookmarks.edit", arg: target, group: "file" },
       { command: "space.reveal", arg: entry, group: "file" },
       { command: "library.show", arg: entry, group: "file" },
       { command: "file.showInFolder", arg: entry, group: "file" },
