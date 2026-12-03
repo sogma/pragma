@@ -77,6 +77,8 @@ export interface BookmarksViewDeps {
   revealFolder(path: string): void;
   // Brings this view up in the sidebar.
   show(): void;
+  // What an Alt+click's Zoom In runs against, as a menu's commands do.
+  context(): CommandContext;
   // The entries a drop on the rail button carries.
   draggedEntries(event: DragEvent): readonly Pick<SpaceTreeNode, "path">[] | undefined;
   // The app's own list, folds and setting for names, unless a test hands in others.
@@ -370,10 +372,18 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     label.append(el("span", "node-name", name));
     const folder = showFolder ? folderName(bookmark.path) : "";
     if (folder) label.append(el("span", "bookmark-folder", folder));
+    // Alt+click zooms the Space tree into a folder, as on the tree's row. A
+    // folder it can't zoom, such as a library's, takes a plain click's reveal.
     listenForOpens(
       label,
       () => label,
-      (_, place) => activate(bookmark, label, place),
+      (_, place, event) => {
+        const zoom = { folder: bookmark.path };
+        const zooms = event.altKey && !place && !event.shiftKey && bookmark.type === "directory";
+        if (zooms && deps.commands.isEnabled("tree.zoomIn", deps.context(), zoom)) {
+          void deps.commands.run("tree.zoomIn", deps.context(), zoom);
+        } else activate(bookmark, label, place);
+      },
     );
     label.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
@@ -749,6 +759,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     },
     { command: "space.reveal", group: "show" },
     { command: "library.show", group: "show" },
+    { command: "tree.zoomIn", group: "show", clicks: ["Alt+Click"] },
     { command: "bookmarks.remove", group: "remove" },
   ]);
   const groupOfArg = (arg: unknown) => {

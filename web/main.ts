@@ -256,9 +256,8 @@ async function main(): Promise<void> {
   });
 
   // The Space view (view/sidebar/space.ts): the tree and everything done to
-  // it in place. What it hands back are paths; what the editor does with
-  // them — open, re-point tabs on a move, drop tabs on a delete — is wired
-  // here, so the tree never learns about tabs.
+  // it in place. It hands back paths; opening them, re-pointing tabs on a
+  // move and dropping tabs on a delete are wired here, away from the tree.
   const space = createSpaceView(
     {
       panel: treeContainer,
@@ -379,6 +378,7 @@ async function main(): Promise<void> {
       revealFolder: (path) => (isLibraryPath(path) ? librariesView.revealFolder(path) : space.revealFolder(path)),
       draggedEntries: space.treeActions.draggedEntries,
       show: () => sidebarViews.activate("bookmarks"),
+      context: commandContext,
     }),
   );
   sidebarViews.register(librariesView.view);

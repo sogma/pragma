@@ -75,3 +75,28 @@ test("zooms with Alt+click and Alt+↓ in the tree, out with Alt+↑, and from t
   await page.keyboard.press("Enter");
   await expect(shown).toHaveText("translation");
 });
+
+test("zooms into a bookmarked folder from the Bookmarks view's menu and on Alt+click", async ({ page, request }) => {
+  const folder = "projects/translation";
+  await request.post("/api/space/bookmarks", { data: { add: folder } });
+  try {
+    await page.goto("/");
+    const line = page.locator(".tree-zoom");
+    const shown = line.locator(".folder-crumb-current");
+    const rail = page.locator('#rail .rail-icon[data-view="bookmarks"]');
+    const row = page.locator(`.bookmark-row .node-label[data-path="${folder}"]`);
+    await rail.click();
+    await row.click({ button: "right" });
+    await page.locator(".context-menu button", { hasText: "Zoom In" }).click();
+    await expect(shown).toHaveText("translation");
+    await expect(page.locator("#tree-nodes")).toBeVisible();
+
+    await line.locator(".tree-zoom-close").click();
+    await expect(line).toBeHidden();
+    await rail.click();
+    await row.click({ modifiers: ["Alt"] });
+    await expect(shown).toHaveText("translation");
+  } finally {
+    await request.post("/api/space/bookmarks", { data: { remove: folder } });
+  }
+});

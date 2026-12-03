@@ -83,6 +83,7 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
     tabs: () => ({ openEntry: open, openFolder }),
     revealFolder,
     show,
+    context: () => none,
     draggedEntries,
     showExtensions: () => false,
   });
@@ -200,6 +201,27 @@ describe("the Bookmarks view", () => {
     expect(revealFolder).toHaveBeenCalledTimes(1);
   });
 
+  it("zooms the tree into a folder on Alt+click, revealing one it can't zoom and opening a file", async () => {
+    const { rows, settle, open, revealFolder, commands } = await setup({
+      bookmarks: [file("notes/a.md"), folder("projects"), folder("lib:refs/stills")],
+    });
+    settle();
+    const zoomIn = vi.fn();
+    commands.register({
+      id: "tree.zoomIn",
+      label: "Zoom In",
+      when: (_, arg) => !String((arg as { folder: string }).folder).startsWith("lib:"),
+      run: zoomIn,
+    });
+    const altClick = (row: HTMLElement) => row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+    altClick(rows()[1]);
+    altClick(rows()[0]);
+    altClick(rows()[2]);
+    expect(zoomIn.mock.calls).toEqual([[none, { folder: "projects" }]]);
+    expect(revealFolder.mock.calls).toEqual([["lib:refs/stills"]]);
+    expect(open).toHaveBeenCalledWith("notes/a.md", expect.anything());
+  });
+
   it("marks the open file's row, as the tree does", async () => {
     const { rows, highlight, settle } = await setup({ bookmarks: [file("a.md"), file("b.md")] });
     highlight("b.md");
@@ -251,6 +273,20 @@ describe("the Bookmarks view", () => {
     ]);
     expect(labels({ bookmark: "lib:refs/b.png", file: "lib:refs/b.png" })).toContain("Reveal in library");
     expect(labels({ bookmark: "a.md" })).toEqual(["Rename bookmark…", "Remove bookmark"]);
+  });
+
+  it("offers Zoom In for a folder, naming its Alt+click", async () => {
+    const { settle, commands, menus } = await setup({ bookmarks: [folder("projects")] });
+    settle();
+    commands.register({
+      id: "tree.zoomIn",
+      label: "Zoom In",
+      when: (_, arg) => typeof arg === "object" && arg !== null && "folder" in arg,
+      run: vi.fn(),
+    });
+    const items = menus.resolve("bookmark", none, { bookmark: "projects", folder: "projects" });
+    expect(items.map((item) => item.label)).toEqual(["Rename bookmark…", "Zoom In", "Remove bookmark"]);
+    expect(items.find((item) => item.label === "Zoom In")?.clicks).toEqual(["Alt+Click"]);
   });
 });
 

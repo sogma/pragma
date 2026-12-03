@@ -1139,16 +1139,30 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     when: (context, arg: TreeTarget) => isDirectory(context, arg) && inSpace(arg),
     run: onRow((node) => openFindContext(node.path)),
   });
-  // Any tree's or gallery's folder zooms this one, which comes up to show it.
-  // A key or the palette hands no row, so the entry open in the focused
-  // group stands in, as for every palette command.
+  // Any tree's or gallery's folder zooms this one, which comes up to show it,
+  // as does a bookmark's, handed as `{ folder }`. A key or the palette hands
+  // no row, so the entry open in the focused group stands in, as for every
+  // palette command.
+  type ZoomTarget = TreeTarget | { folder: unknown };
+  const zoomedFolder = (context: CommandContext, arg?: ZoomTarget): string | undefined => {
+    if (!arg) return zoomTarget(context);
+    if ("folder" in arg) {
+      const { folder } = arg;
+      return typeof folder === "string" &&
+        !isLibraryPath(folder) &&
+        folder !== zoomed &&
+        spaceTree.findDirectoryNode(folder) !== undefined
+        ? folder
+        : undefined;
+    }
+    return isDirectory(context, arg) && inSpace(arg) && arg.node?.path !== zoomed ? arg.node?.path : undefined;
+  };
   commands.register({
     id: "tree.zoomIn",
     label: "Zoom In",
-    when: (context, arg?: TreeTarget) =>
-      arg ? isDirectory(context, arg) && inSpace(arg) && arg.node?.path !== zoomed : zoomTarget(context) !== undefined,
-    run: (context, arg?: TreeTarget) => {
-      const folder = arg ? arg.node?.path : zoomTarget(context);
+    when: (context, arg?: ZoomTarget) => zoomedFolder(context, arg) !== undefined,
+    run: (context, arg?: ZoomTarget) => {
+      const folder = zoomedFolder(context, arg);
       if (folder === undefined) return;
       deps.show();
       zoomTo(folder);
