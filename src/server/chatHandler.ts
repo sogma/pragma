@@ -1376,8 +1376,7 @@ export async function runChatOn(
           " You may also " +
           "consult the rest of the space — with list_space_files, search_space_files, and " +
           "read_space_file — when answering needs information beyond the open document (e.g. a " +
-          "character's backstory living in a sibling file, or a related project's notes)." +
-          (changesOpen ? " You can only ever edit the currently open document, never any other file." : "")
+          "character's backstory living in a sibling file, or a related project's notes)."
       : context.view === "folder"
         ? "You are a writing collaborator embedded in a text editor. The writer currently has a " +
           "folder open in the gallery rather than a single document — there is nothing open to " +

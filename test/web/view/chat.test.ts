@@ -392,7 +392,59 @@ describe("a turn in Suggesting", () => {
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
     cardButton("Apply")?.click();
     await vi.waitFor(() => expect(cardLabel()).toBe("Applied edit to b.md."));
-    expect(putFile).toHaveBeenCalledWith("b.md", "new\n", undefined, { source: "copilot" });
+    expect(putFile).toHaveBeenCalledWith("b.md", "new\n", "r1", { source: "copilot" });
+  });
+
+  it("draws the edit over a file changed since the copilot read it, rather than writing over the change", async () => {
+    // Off screen when the reply lands, on screen once Apply opens it.
+    let open = false;
+    let settled: ((outcome: ProposalOutcome) => void) | undefined;
+    const proposeEdit = vi.fn<ChatDeps["proposeEdit"]>((_edit, onSettled) => {
+      if (!open) return undefined;
+      settled = onSettled;
+      return 2;
+    });
+    const deps = setup("suggesting", { proposeEdit });
+    vi.mocked(deps.tabs.openSpacePath).mockImplementation(async () => {
+      open = true;
+    });
+    const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", proposedEdit: edit });
+    await sendTurn();
+
+    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
+    cardButton("Apply")?.click();
+    await vi.waitFor(() =>
+      expect(cardLabel()).toBe("b.md changed since the copilot read it: 2 proposed changes shown in the editor."),
+    );
+    expect(deps.tabs.openSpacePath).toHaveBeenCalledWith("b.md");
+    expect(proposeEdit).toHaveBeenLastCalledWith(edit, expect.any(Function));
+    expect(lastCard()?.querySelector(".diff")).toBeNull();
+    expect(cardButton("Apply")).toBeUndefined();
+
+    settled?.(allApplied(2));
+    expect(cardLabel()).toBe("Applied the proposed changes to b.md.");
+  });
+
+  it("leaves a Flow changed since unopened and unwritten, for the copilot to redo", async () => {
+    const deps = setup();
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "Here's a fix.",
+      proposedEdit: { path: "story.flow.html", before: "old\n", newContent: "new\n", revision: "r1" },
+    });
+    await sendTurn();
+
+    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
+    cardButton("Apply")?.click();
+    await vi.waitFor(() =>
+      expect(cardLabel()).toBe("story.flow.html changed since the copilot read it, so the edit wasn't applied."),
+    );
+    expect(deps.tabs.openSpacePath).not.toHaveBeenCalled();
+    expect(postChatRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        note: `(Your edit to "story.flow.html" wasn't applied: it changed after you read it.)`,
+      }),
+    );
   });
 });
 

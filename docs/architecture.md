@@ -229,7 +229,7 @@ Chats belong to scopes and stay while their scope is visible. Replies and propos
 
 The server's tool list enforces modes: Viewing excludes native proposals and permits only external tools claiming to be read-only; Suggesting offers proposals; Editing applies them on reply.
 
-**Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. Unreviewed writes carry the model-read revision. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the writer's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
+**Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. Every write of a proposal carries the revision the model read, so a file changed since is never written over. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the writer's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
 
 The copilot cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
 

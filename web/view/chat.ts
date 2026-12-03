@@ -20,6 +20,7 @@ import type {
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
   type ChatMessage,
   type FileResponse,
@@ -747,8 +748,9 @@ export function wireChat(deps: ChatDeps): Chat {
   // Rendered for a copilot edit to a file that isn't on screen — the edit
   // counterpart to the create confirm card. Nothing is written until the
   // writer clicks Apply, which then goes through the same /api/file PUT an
-  // ordinary save uses, and opens the file so the result is visible.
-  function appendEditConfirmCard(thread: Thread, proposed: { path: string; before: string; newContent: string }): void {
+  // ordinary save uses, on the revision the copilot read, and opens the file
+  // so the result is visible.
+  function appendEditConfirmCard(thread: Thread, proposed: ProposedFileEdit): void {
     const keepCard = cardKeeper(thread);
     const settle = (text: ChatSentence, note: string) => {
       label.replaceChildren(...drawn(text));
@@ -763,7 +765,7 @@ export function wireChat(deps: ChatDeps): Chat {
     el.appendChild(label);
     keepCard([...asked, " Not decided."]);
 
-    el.appendChild(renderLineDiff(diffLines(proposed.before, proposed.newContent)));
+    const diff = el.appendChild(renderLineDiff(diffLines(proposed.before, proposed.newContent)));
 
     const actions = document.createElement("div");
     actions.className = "chat-confirm-actions";
@@ -777,7 +779,7 @@ export function wireChat(deps: ChatDeps): Chat {
         acceptButton.disabled = true;
         rejectButton.disabled = true;
         try {
-          await putFile(proposed.path, proposed.newContent, undefined, { source: "copilot" });
+          await putFile(proposed.path, proposed.newContent, proposed.revision, { source: "copilot" });
           settle(
             ["Applied edit to ", named(proposed.path, ".")],
             `(The writer applied this edit — "${proposed.path}" is now saved with the new contents.)`,
@@ -785,6 +787,11 @@ export function wireChat(deps: ChatDeps): Chat {
           actions.remove();
           await deps.tabs.openSpacePath(proposed.path);
         } catch (error) {
+          if (error instanceof SaveConflictError) {
+            actions.remove();
+            await reviewChanged(proposed, { label, keepCard, diff });
+            return;
+          }
           acceptButton.disabled = false;
           rejectButton.disabled = false;
           window.alert(error instanceof Error ? error.message : "Failed to apply the edit.");
@@ -805,6 +812,44 @@ export function wireChat(deps: ChatDeps): Chat {
     el.appendChild(actions);
 
     append(thread, el);
+  }
+
+  // Apply found the file changed since the copilot read it, so the edit is
+  // drawn over the file's new text, where it moves with the writer's own
+  // edits, rather than written over them. A Flow or Table isn't opened: its
+  // pane would hold the copilot off the file for a second try.
+  async function reviewChanged(
+    edit: ProposedFileEdit,
+    card: { label: HTMLElement; keepCard: (text: ChatSentence, note?: string) => void; diff: HTMLElement },
+  ): Promise<void> {
+    const settle = (text: ChatSentence, note?: string) => {
+      card.label.replaceChildren(...drawn(text));
+      card.keepCard(text, note);
+    };
+    const changed: ChatSentence = [named(edit.path), " changed since the copilot read it"];
+    let shown: number | undefined;
+    if (!isFlowFile(edit.path) && !isTableFile(edit.path)) {
+      await deps.tabs.openSpacePath(edit.path);
+      shown = deps.proposeEdit(edit, (outcome) => {
+        const { label, note } = describeOutcome(edit.path, outcome);
+        settle(label, note);
+      });
+    }
+    if (shown === undefined) {
+      settle(
+        [...changed, ", so the edit wasn't applied."],
+        `(Your edit to "${edit.path}" wasn't applied: it changed after you read it.)`,
+      );
+      return;
+    }
+    card.diff.remove();
+    if (shown === 0) {
+      settle(["Nothing to change in ", named(edit.path, ":"), " the proposed text matches it."]);
+      return;
+    }
+    const count = countText(shown, "proposed change");
+    card.label.replaceChildren(...drawn([...changed, `: ${count} shown in the editor.`]));
+    card.keepCard([...changed, `: ${count}, not decided.`]);
   }
 
   // What the writer made of an inline proposal, for the card and for the
