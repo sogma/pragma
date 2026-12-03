@@ -145,6 +145,12 @@
   background-color: var(--row-ink, var(--view-space));
 }
 
+/* The Bookmarks list as one row over its groups, in its view's colour. */
+[data-entry-icon="bookmarks"] {
+  --entry-glyph: var(--icon-bookmark);
+  background-color: var(--row-ink, var(--view-bookmarks));
+}
+
 /* What Pragma itself brings, beside the space's and its libraries'. */
 [data-entry-icon="pragma"] {
   background: var(--icon-mark-pragma) center / contain no-repeat;

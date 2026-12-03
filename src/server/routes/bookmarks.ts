@@ -16,6 +16,8 @@ import type { Incoming, RouteContext } from "./shared.ts";
 
 const KINDS = ["add", "remove", "move", "addGroup", "renameGroup", "removeGroup"] as const;
 
+const BAD_PLACE = "to must be a {group} by its names, with an optional {path} or {group} before";
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -60,13 +62,16 @@ function readChange(body: Incoming<SpaceBookmarkChangeRequestBody>): BookmarkCha
   if (kind === "add" || kind === "remove") {
     const path = pathIn(fields[kind]);
     if (path === undefined) return `${kind} must be a path in the space or a library`;
-    return kind === "add" ? { add: path } : { remove: path };
+    if (kind === "remove") return { remove: path };
+    if (fields.to === undefined) return { add: path };
+    const to = readPlace(fields.to);
+    return to ? { add: path, to } : BAD_PLACE;
   }
   if (kind === "move") {
     const item = readItem(fields.move);
     if (!item) return "move must be a {path} in the space or a library, or a {group} by its names";
     const to = readPlace(fields.to);
-    return to ? { move: item, to } : "to must be a {group} by its names, with an optional {path} or {group} before";
+    return to ? { move: item, to } : BAD_PLACE;
   }
   if (kind === "addGroup") {
     const name = typeof fields.addGroup === "string" ? bookmarkGroupName(fields.addGroup) : undefined;

@@ -14,6 +14,7 @@ function setup(list: { spaces: SpaceRef[]; recent: SpaceRef[] } = { spaces: [cur
     open: vi.fn<ContextMenuService["open"]>(),
     close: vi.fn<ContextMenuService["close"]>(),
     isOpen: vi.fn<ContextMenuService["isOpen"]>(() => false),
+    pickedFrom: () => undefined,
     dispose: vi.fn(),
   };
   const anchor = document.createElement("button");

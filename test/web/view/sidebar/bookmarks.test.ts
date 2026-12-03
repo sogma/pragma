@@ -7,10 +7,15 @@ import type {
   SpaceBookmarkItem,
   SpaceBookmarksResponse,
 } from "../../../../src/protocol/api.ts";
-import { DRAGGED_ENTRY_TYPE, draggedPathInFlight } from "../../../../web/core/paths.ts";
+import { DRAGGED_ENTRY_TYPE, draggedPathInFlight, SELECTION_DRAG_TYPE } from "../../../../web/core/paths.ts";
 import { type Bookmarks, bookmarksIn, createBookmarkFolds } from "../../../../web/services/bookmarks.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
-import { COMMAND_PALETTE, type ContextMenuService, createMenus } from "../../../../web/services/menus.ts";
+import {
+  COMMAND_PALETTE,
+  type ContextMenuService,
+  createMenus,
+  type MenuPicks,
+} from "../../../../web/services/menus.ts";
 import { createBookmarksView, dropPlace } from "../../../../web/view/sidebar/bookmarks.ts";
 
 // A list the test answers, as the server would, once it chooses to.
@@ -45,7 +50,14 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
   const { bookmarks, change, settle } = list(initial);
   const commands = createCommands();
   const menus = createMenus(commands);
-  const contextMenu: ContextMenuService = { open: vi.fn(), close: vi.fn(), isOpen: () => false };
+  const pickedFrom = vi.fn<MenuPicks["pickedFrom"]>(() => undefined);
+  const contextMenu: ContextMenuService & MenuPicks = {
+    open: vi.fn(),
+    close: vi.fn(),
+    isOpen: () => false,
+    pickedFrom,
+  };
+  const draggedEntries = vi.fn<(event: DragEvent) => { path: string }[] | undefined>(() => undefined);
   const confirm = vi.fn(async () => true);
   const saveFolds = vi.fn(async (_groups: string[][]) => undefined);
   const folds = createBookmarkFolds({ load: async () => folded, save: saveFolds });
@@ -68,6 +80,7 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
     },
     tabs: () => ({ openEntry: open, openFolder }),
     revealFolder,
+    draggedEntries,
     showExtensions: () => false,
   });
   document.body.append(view.panel);
@@ -85,6 +98,7 @@ async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
     commands,
     menus,
     contextMenu,
+    draggedEntries,
     confirm,
     saveFolds,
     open,
@@ -283,8 +297,8 @@ describe("groups", () => {
     const [options] = vi.mocked(contextMenu.open).mock.calls[0];
     expect([options.menu, options.arg]).toEqual(["bookmark-group", { bookmarkGroup: ["Refs", "Old"] }]);
     const labels = (arg: unknown) => menus.resolve("bookmark-group", none, arg).map((item) => item.label);
-    expect(labels(options.arg)).toEqual(["New Group", "Rename…", "Move to", "Remove Group…"]);
-    expect(labels({ bookmarkGroup: ["Work"] })).toEqual(["New Group", "Rename…", "Move to", "Remove Group"]);
+    expect(labels(options.arg)).toEqual(["New Group", "Rename…", "Remove Group…"]);
+    expect(labels({ bookmarkGroup: ["Work"] })).toEqual(["New Group", "Rename…", "Remove Group"]);
   });
 
   it("rename in place, a name left as it was writing nothing", async () => {
@@ -322,34 +336,6 @@ describe("groups", () => {
     await vi.waitFor(() => expect(change).toHaveBeenCalledWith({ removeGroup: ["Work"] }));
     expect(confirm).toHaveBeenCalledTimes(2);
   });
-
-  it("move a bookmark or a group from Move to, its own place checked", async () => {
-    const { settle, menus, change } = await setup(start());
-    settle();
-    const flyout = (menu: string, arg: unknown) =>
-      menus.resolve(menu, none, arg).find((item) => item.label === "Move to")?.submenu ?? [];
-    const rows = flyout("bookmark", { bookmark: "b.md", file: "b.md" });
-    expect(rows.map((row) => [row.label, row.style?.["--move-depth"], row.checked])).toEqual([
-      ["Bookmarks", "0", false],
-      ["Refs", "1", true],
-      ["Old", "2", false],
-      ["Work", "1", false],
-    ]);
-    await rows[3].run?.(none, undefined);
-    expect(change).toHaveBeenCalledWith({ move: { path: "b.md" }, to: { group: ["Work"] } });
-    expect(flyout("bookmark-group", { bookmarkGroup: ["Refs"] }).map((row) => row.label)).toEqual([
-      "Bookmarks",
-      "Work",
-    ]);
-  });
-
-  it("offer no Move to with nowhere else to go", async () => {
-    const { settle, menus } = await setup({ bookmarks: [file("a.md"), group("Refs")] });
-    settle();
-    const labels = (menu: string, arg: unknown) => menus.resolve(menu, none, arg).map((item) => item.label);
-    expect(labels("bookmark-group", { bookmarkGroup: ["Refs"] })).not.toContain("Move to");
-    expect(labels("bookmark", { bookmark: "a.md", file: "a.md" })).toContain("Move to");
-  });
 });
 
 describe("Bookmark and Remove from Bookmarks", () => {
@@ -362,7 +348,7 @@ describe("Bookmark and Remove from Bookmarks", () => {
     ]);
     const labels = (arg: unknown) => menus.resolve("tree", none, arg).map((item) => item.label);
     expect(labels({ node: { type: "file", path: "notes/a.md" } })).toEqual(["Remove from Bookmarks"]);
-    expect(labels({ node: { type: "file", path: "notes/b.md" } })).toEqual(["Bookmark"]);
+    expect(labels({ node: { type: "file", path: "notes/b.md" } })).toEqual(["Bookmark…"]);
     expect(labels({ node: null })).toEqual([]);
   });
 
@@ -383,12 +369,159 @@ describe("Bookmark and Remove from Bookmarks", () => {
     expect(commands.isEnabled("bookmarks.add", none, { node: { type: "file", path: "a.md" } })).toBe(false);
   });
 
-  it("acts on the focused tab from the palette, under fixed names", async () => {
+  it("acts on the focused tab from the palette, Shortcuts listing it under fixed names", async () => {
     const { menus } = await setup({ bookmarks: [] });
     expect(menus.commandsIn(COMMAND_PALETTE, none)).toEqual([
       { command: "bookmarks.add", label: "Bookmark" },
       { command: "bookmarks.remove", label: "Remove from Bookmarks" },
     ]);
+  });
+});
+
+const picker = () => document.querySelector<HTMLElement>(".tree-picker");
+const pickerRows = () => [...document.querySelectorAll<HTMLElement>(".tree-picker .node-label")];
+const pickerSearch = () => picker()?.querySelector("input") as HTMLInputElement;
+const treeRow = (path: string) => ({ node: { type: "file", path } });
+// A picker closed without a pick says so a turn later; a flyout hears
+// presses a tick after it opens.
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("Bookmark into a group", () => {
+  it("reads Bookmark… only with groups to pick from", async () => {
+    const { settle, menus } = await setup({ bookmarks: [file("a.md")] });
+    settle();
+    menus.register("tree", [{ command: "bookmarks.add" }]);
+    expect(menus.resolve("tree", none, treeRow("b.md")).map((item) => item.label)).toEqual(["Bookmark"]);
+    settle({ bookmarks: [group("Refs")] });
+    expect(menus.resolve("tree", none, treeRow("b.md")).map((item) => item.label)).toEqual(["Bookmark…"]);
+  });
+
+  it("opens the picker where the menu stood: Bookmarks first and open, its groups closed", async () => {
+    const { settle, commands, contextMenu } = await setup({
+      bookmarks: [group("Refs", group("Archive")), group("Looks")],
+    });
+    settle();
+    vi.mocked(contextMenu.pickedFrom).mockReturnValue({ at: { x: 40, y: 60 } });
+    await commands.run("bookmarks.add", none, treeRow("notes/a.md"));
+    expect(pickerSearch().placeholder).toBe("Bookmark in…");
+    expect(names(pickerRows())).toEqual(["Bookmarks", "Refs", "Looks"]);
+    expect(pickerRows()[0].querySelector(".node-icon")?.getAttribute("data-entry-icon")).toBe("bookmarks");
+    expect(pickerRows()[1].querySelector(".node-icon")).toBeNull();
+    expect([picker()?.style.left, picker()?.style.top]).toEqual(["40px", "60px"]);
+  });
+
+  // The button opens its menu again, never this picker.
+  it("closes the picker opened under a menu's button for a click on that button", async () => {
+    const { settle, commands, contextMenu, change } = await setup({ bookmarks: [group("Refs")] });
+    settle();
+    const button = document.body.appendChild(document.createElement("button"));
+    vi.mocked(contextMenu.pickedFrom).mockReturnValue({ at: { x: 0, y: 0 }, under: button });
+    await commands.run("bookmarks.add", none, treeRow("notes/a.md"));
+    await turn();
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await turn();
+    expect(picker()).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it("opens where the palette does when no menu stood anywhere", async () => {
+    const { settle, commands } = await setup({ bookmarks: [group("Refs")] });
+    settle();
+    await commands.run("bookmarks.add", none, treeRow("notes/a.md"));
+    expect([picker()?.style.left, picker()?.style.top]).toEqual([
+      `${window.innerWidth / 2}px`,
+      `${Math.round(window.innerHeight * 0.12)}px`,
+    ]);
+  });
+
+  it("adds last in the group picked, and opens the groups around it", async () => {
+    const { settle, commands, change, groups } = await setup({ bookmarks: [group("Refs", group("Archive"))] }, [
+      ["Refs"],
+    ]);
+    settle();
+    expect(names(groups())).toEqual(["Refs"]);
+    await commands.run("bookmarks.add", none, treeRow("notes/a.md"));
+    pickerSearch().value = "arch";
+    pickerSearch().dispatchEvent(new Event("input"));
+    press(pickerSearch(), "Enter");
+    await turn();
+    expect(picker()).toBeNull();
+    expect(change.mock.calls).toEqual([[{ add: "notes/a.md", to: { group: ["Refs", "Archive"] } }]]);
+    expect(names(groups())).toEqual(["Refs", "Archive"]);
+  });
+
+  it("adds at the top level from Enter on Bookmarks, where it starts", async () => {
+    const { settle, commands, change } = await setup({ bookmarks: [group("Refs")] });
+    settle();
+    await commands.run("bookmarks.add", none, treeRow("notes/a.md"));
+    press(pickerSearch(), "Enter");
+    await turn();
+    expect(change.mock.calls).toEqual([[{ add: "notes/a.md" }]]);
+  });
+
+  it("adds nothing when the picker closes without a pick", async () => {
+    const { settle, commands, change } = await setup({ bookmarks: [group("Refs")] });
+    settle();
+    await commands.run("bookmarks.add", none, treeRow("notes/a.md"));
+    await turn();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await turn();
+    expect(picker()).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+  });
+});
+
+describe("a drop on the rail button", () => {
+  const dropped = (types: string[]) => {
+    const event = new Event("drop");
+    Object.defineProperty(event, "dataTransfer", { value: { types } });
+    return event as DragEvent;
+  };
+
+  it("takes a drag of entries, but not a bookmark row's or one carrying none", async () => {
+    const { view, settle } = await setup({ bookmarks: [] });
+    settle();
+    const takes = (types: string[]) => view.drop?.takes(dropped(types));
+    expect(takes([DRAGGED_ENTRY_TYPE, "text/plain"])).toBe(true);
+    expect(takes([SELECTION_DRAG_TYPE])).toBe(true);
+    expect(takes(["application/x-pragma-bookmark", DRAGGED_ENTRY_TYPE, "text/plain"])).toBe(false);
+    expect(takes(["Files"])).toBe(false);
+    expect(takes(["text/plain"])).toBe(false);
+  });
+
+  it("bookmarks what it carries at once with no groups, past what is bookmarked already", async () => {
+    const { view, settle, change, draggedEntries } = await setup({ bookmarks: [file("b.md")] });
+    settle();
+    draggedEntries.mockReturnValue([{ path: "a.md" }, { path: "b.md" }, { path: "c.md" }]);
+    const button = document.body.appendChild(document.createElement("button"));
+    expect(await view.drop?.run(dropped([SELECTION_DRAG_TYPE]), button)).toBe(true);
+    expect(change.mock.calls).toEqual([[{ add: "a.md" }], [{ add: "c.md" }]]);
+    expect(picker()).toBeNull();
+  });
+
+  it("asks where with groups, beside the button, and adds in the group picked", async () => {
+    const { view, settle, change, draggedEntries } = await setup({ bookmarks: [group("Refs")] });
+    settle();
+    draggedEntries.mockReturnValue([{ path: "a.md" }]);
+    const button = document.body.appendChild(document.createElement("button"));
+    button.getBoundingClientRect = () => ({ top: 100, right: 48 }) as DOMRect;
+    const took = view.drop?.run(dropped([DRAGGED_ENTRY_TYPE]), button);
+    expect([picker()?.style.left, picker()?.style.top]).toEqual(["52px", "100px"]);
+    pickerRows()[1].click();
+    expect(await took).toBe(true);
+    expect(change.mock.calls).toEqual([[{ add: "a.md", to: { group: ["Refs"] } }]]);
+  });
+
+  it("takes nothing, and asks nothing, when all it carries is bookmarked already", async () => {
+    const { view, settle, change, draggedEntries } = await setup({ bookmarks: [group("Refs", file("a.md"))] });
+    settle();
+    draggedEntries.mockReturnValue([{ path: "a.md" }]);
+    const button = document.body.appendChild(document.createElement("button"));
+    expect(await view.drop?.run(dropped([DRAGGED_ENTRY_TYPE]), button)).toBe(false);
+    expect(picker()).toBeNull();
+    expect(change).not.toHaveBeenCalled();
   });
 });
 

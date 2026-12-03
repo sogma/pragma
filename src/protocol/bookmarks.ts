@@ -27,11 +27,11 @@ export interface BookmarkPlace {
   before?: { path: string } | { group: string };
 }
 
-/** One change: adds a bookmark last at the top level, takes one out wherever
- * it is, moves a bookmark or a group, or adds, renames or removes a group.
- * Removing a group removes what it holds. */
+/** One change: adds a bookmark, last at the top level or where `to` says,
+ * takes one out wherever it is, moves a bookmark or a group, or adds,
+ * renames or removes a group. Removing a group removes what it holds. */
 export type BookmarkChange =
-  | { add: string }
+  | { add: string; to?: BookmarkPlace }
   | { remove: string }
   | { move: BookmarkItem; to: BookmarkPlace }
   | { addGroup: string; parent: string[] }
@@ -184,6 +184,25 @@ function refuseClash(list: unknown[], name: string, except?: unknown): void {
   }
 }
 
+const isRef = (held: unknown, ref: NonNullable<BookmarkPlace["before"]>) =>
+  "path" in ref ? names(held, ref.path) : namesGroup(held, ref.group);
+
+// Where `to` puts an entry in `list`: before the item it names, else last.
+function placeIn(list: unknown[], entry: unknown, to: BookmarkPlace): void {
+  const { before } = to;
+  const at = before === undefined ? -1 : list.findIndex((held) => isRef(held, before));
+  list.splice(at === -1 ? list.length : at, 0, entry);
+}
+
+// A bookmark added into a group that is gone would be lost without a word,
+// where a move into one leaves it where it was.
+function add(top: unknown[], path: string, to: BookmarkPlace | undefined): void {
+  if (holds(top, path)) return;
+  const destination = listAt(top, to?.group ?? []);
+  if (!destination) throw new BookmarkChangeRefused(`The group “${to?.group.at(-1)}” is no longer there`);
+  placeIn(destination, { path }, to ?? { group: [] });
+}
+
 function move(top: unknown[], item: BookmarkItem, to: BookmarkPlace): void {
   const destination = listAt(top, to.group);
   if (!destination) return;
@@ -197,24 +216,21 @@ function move(top: unknown[], item: BookmarkItem, to: BookmarkPlace): void {
   }
   if (!found) return;
   const { list, entry } = found;
-  const before = to.before;
-  const isBefore = (held: unknown) =>
-    before !== undefined && ("path" in before ? names(held, before.path) : namesGroup(held, before.group));
-  if (isBefore(entry)) return;
+  if (to.before !== undefined && isRef(entry, to.before)) return;
   list.splice(list.indexOf(entry), 1);
-  const at = destination.findIndex(isBefore);
-  destination.splice(at === -1 ? destination.length : at, 0, entry);
+  placeIn(destination, entry, to);
 }
 
 /** `file` with `change` applied. Every other key, in the file and in each
  * entry, is kept: a writer keeps what it doesn't read, as with `_tags.json`.
  * Something the change names that isn't there changes nothing. Throws
- * BookmarkChangeRefused for a group name its siblings already hold. */
+ * BookmarkChangeRefused for a group name its siblings already hold, and for
+ * an add into a group that isn't there. */
 export function withBookmarkChange(file: unknown, change: BookmarkChange): Record<string, unknown> {
   const top = structuredClone(entriesOf(file));
   const next = withEntries(file, top);
   if ("add" in change) {
-    if (!holds(top, change.add)) top.push({ path: change.add });
+    add(top, change.add, change.to);
   } else if ("remove" in change) {
     removeEverywhere(top, change.remove);
   } else if ("move" in change) {

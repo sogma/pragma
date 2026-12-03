@@ -264,9 +264,9 @@ export function hasScope(node: SpaceTreeNode): boolean {
 /** The glyph an entry's icon draws (web/styles/entry-icons.css): a file
  * kind, a folder, a site root's globe, the folder a scope's World setting
  * names, a library's root, the space or Pragma named as a source beside
- * libraries, or a plain file's page, which only a surface that must show
- * something for one asks for. */
-export type EntryGlyph = FileType | "folder" | "site" | "world" | "library" | "space" | "pragma" | "file";
+ * libraries, the Bookmarks list over its groups, or a plain file's page,
+ * which only a surface that must show something for one asks for. */
+export type EntryGlyph = FileType | "folder" | "site" | "world" | "library" | "space" | "pragma" | "bookmarks" | "file";
 
 export interface EntryIcon {
   // Absent for a plain file, which most surfaces leave bare.
@@ -373,6 +373,14 @@ export const TRASH_DRAG_TYPE = "application/x-pragma-trash-entry";
  * editor, canvas or field takes one path, so none of them reads it: it lands
  * only on a tree, whose host was handed the rows as the drag started. */
 export const SELECTION_DRAG_TYPE = "application/x-pragma-selection";
+
+/** Whether a drag carries entries, told by its types alone, as `dragover`
+ * has to: a row's, a tile's or a picture's, or a selection's, whose rows the
+ * tree it came from holds for the drop. */
+export function carriesEntries(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types ?? [];
+  return types.includes(DRAGGED_ENTRY_TYPE) || types.includes(SELECTION_DRAG_TYPE);
+}
 
 /** The path a drag carries, parsed. A tree row writes its rooted path as
  * `text/plain` on purpose, so a drop into an ordinary text field still pastes

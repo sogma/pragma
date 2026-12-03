@@ -378,6 +378,7 @@ async function main(): Promise<void> {
       active: activeRow,
       tabs: () => tabs,
       revealFolder: (path) => (isLibraryPath(path) ? librariesView.revealFolder(path) : space.revealFolder(path)),
+      draggedEntries: space.treeActions.draggedEntries,
     }),
   );
   sidebarViews.register(librariesView.view);
@@ -439,7 +440,6 @@ async function main(): Promise<void> {
   bindFormatSwitches();
   bindToggle(must<HTMLButtonElement>("#setting-spellcheck"), settings.spellcheck, { apply: spellcheckFields });
   bindToggle(must<HTMLElement>("#setting-bright-selection"), settings.brightSelection, { apply: applyBrightSelection });
-
   bindToggle(must<HTMLButtonElement>("#setting-stats"), settings.showStats);
   bindToggle(settingConsole, settings.showConsole, {
     apply: (show) => {

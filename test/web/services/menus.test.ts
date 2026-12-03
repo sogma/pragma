@@ -42,6 +42,21 @@ describe("menus", () => {
     expect(menus.resolve("nothing", context)).toEqual([]);
   });
 
+  // Shortcuts lists the fixed name; a menu's row says what the command meets
+  // now, unless the item names the row itself.
+  it("labels a command's row with its menu label, Shortcuts' list with its fixed one", () => {
+    const { commands, menus } = setup();
+    let asks = true;
+    commands.register({ id: "mark", label: "Mark", menuLabel: () => (asks ? "Mark…" : "Mark"), run: vi.fn() });
+    menus.register("tree", [{ command: "mark" }, { command: "mark", label: "Mark here" }]);
+    menus.register("commandPalette", [{ command: "mark" }]);
+    expect(menus.resolve("tree", context).map((item) => item.label)).toEqual(["Mark…", "Mark here"]);
+    asks = false;
+    expect(menus.resolve("tree", context)[0].label).toBe("Mark");
+    asks = true;
+    expect(menus.commandsIn("commandPalette", context)).toEqual([{ command: "mark", label: "Mark" }]);
+  });
+
   it("keeps an item whose command doesn't apply, disabled, when asked, and still leaves out an unregistered one", () => {
     const { menus } = setup();
     const items = [

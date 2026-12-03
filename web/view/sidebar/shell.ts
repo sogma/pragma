@@ -3,7 +3,7 @@
 // by name. It owns all sidebar chrome that isn't a view: the rail buttons and
 // bar, the showing panel, the collapsed state and its three mirrors (resize
 // handle, header spacer, header toggle's aria-pressed), and the resize drag.
-import { DisposableStore, listen, toDisposable } from "../../lib/disposable.ts";
+import { type Disposable, DisposableStore, listen, toDisposable } from "../../lib/disposable.ts";
 import { iconButton } from "../../lib/dom.ts";
 import { pixelToken, wirePanelResize } from "../../lib/panelResize.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
@@ -33,6 +33,36 @@ function createRailButton(view: SidebarView): HTMLButtonElement {
   button.dataset.view = view.id;
   button.innerHTML = view.icon;
   return button;
+}
+
+// A drag the view takes lights its button until it leaves, ends or drops. A
+// leave into the button's own glyph is no leave.
+function wireRailDrop(button: HTMLButtonElement, drop: NonNullable<SidebarView["drop"]>): Disposable {
+  const light = (on: boolean) => button.classList.toggle("drag-over", on);
+  const over = (event: DragEvent) => {
+    if (!drop.takes(event)) return;
+    event.preventDefault();
+    light(true);
+  };
+  button.addEventListener("dragenter", over);
+  button.addEventListener("dragover", over);
+  button.addEventListener("dragleave", (event) => {
+    if (!(event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) light(false);
+  });
+  button.addEventListener("drop", (event) => {
+    if (!drop.takes(event)) return;
+    event.preventDefault();
+    light(false);
+    void drop.run(event, button).then((took) => {
+      if (!took) return;
+      // Taken off and read back first, so a second drop replays it.
+      button.classList.remove("drop-pulse");
+      void button.offsetWidth;
+      button.classList.add("drop-pulse");
+    });
+  });
+  button.addEventListener("animationend", () => button.classList.remove("drop-pulse"));
+  return listen(document, "dragend", () => light(false));
 }
 
 // The badge is hidden from assistive tech: the detail, which says what it
@@ -115,6 +145,7 @@ export function createSidebarShell(
             }),
           );
         }
+        if (view.drop) store.add(wireRailDrop(created, view.drop));
         const unsubscribe = view.status?.subscribe((status) => renderRailStatus(created, view, status));
         if (unsubscribe) statusSubscriptions.set(view.id, unsubscribe);
       }

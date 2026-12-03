@@ -272,6 +272,43 @@ describe("createSidebarShell", () => {
     expect(onContextMenu).toHaveBeenCalledTimes(1);
   });
 
+  it("lights a rail button under a drag its view takes, and pulses it once the drop is taken", async () => {
+    const els = elements();
+    const sidebar = createSidebarViews({ hidden: fakeSetting(false) });
+    let took = true;
+    const run = vi.fn(async () => took);
+    sidebar.register(view("git"));
+    sidebar.register({ ...view("bookmarks"), drop: { takes: () => true, run } });
+    createSidebarShell(els, sidebar, noWidth());
+    const button = (id: string) => els.rail.querySelector<HTMLButtonElement>(`[data-view="${id}"]`) as HTMLElement;
+    const drag = (type: string, target: HTMLElement) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
+    };
+
+    expect(drag("dragover", button("bookmarks")).defaultPrevented).toBe(true);
+    expect(button("bookmarks").classList.contains("drag-over")).toBe(true);
+    drag("dragleave", button("bookmarks"));
+    expect(button("bookmarks").classList.contains("drag-over")).toBe(false);
+    expect(drag("dragover", button("git")).defaultPrevented).toBe(false);
+
+    drag("dragover", button("bookmarks"));
+    expect(drag("drop", button("bookmarks")).defaultPrevented).toBe(true);
+    expect(button("bookmarks").classList.contains("drag-over")).toBe(false);
+    expect(run).toHaveBeenCalledWith(expect.any(Event), button("bookmarks"));
+    await Promise.resolve();
+    expect(button("bookmarks").classList.contains("drop-pulse")).toBe(true);
+    drag("animationend", button("bookmarks"));
+    expect(button("bookmarks").classList.contains("drop-pulse")).toBe(false);
+
+    took = false;
+    drag("drop", button("bookmarks"));
+    await Promise.resolve();
+    expect(button("bookmarks").classList.contains("drop-pulse")).toBe(false);
+    expect(sidebar.get().activeId).toBe("git");
+  });
+
   describe("width", () => {
     const sidebarWidth = () => document.documentElement.style.getPropertyValue("--sidebar-width");
 

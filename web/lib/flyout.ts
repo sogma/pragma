@@ -75,6 +75,10 @@ function wireFlyoutDismiss(
   };
 }
 
+// How far down the window a popover with nothing to hang under opens, as
+// the palette does, centred across it.
+export const topPlace = (): number => Math.round(window.innerHeight * 0.12);
+
 export interface Flyout {
   readonly element: HTMLElement;
   close(): void;
@@ -92,10 +96,21 @@ interface OpenFlyout {
 // a time, besides one opened from inside it.
 const stack: OpenFlyout[] = [];
 
+export interface FlyoutOptions {
+  /** The anchor only takes focus back, as for a popover opened in a menu's
+   * place: a click on it closes the popover as any outside click does. */
+  returnOnly?: boolean;
+}
+
 /** Opens `element` as a popover under `anchor`, or above it where it won't
  * fit, closed by an outside click, a resize, Escape, or focus moving away.
  * `onClose` hears every way it closes. */
-export function openFlyout(anchor: HTMLElement, element: HTMLElement, onClose?: () => void): Flyout {
+export function openFlyout(
+  anchor: HTMLElement,
+  element: HTMLElement,
+  onClose?: () => void,
+  options: FlyoutOptions = {},
+): Flyout {
   const opener = stack.findLastIndex((open) => open.element.contains(anchor));
   for (const open of stack.slice(opener + 1).reverse()) open.close();
   document.body.appendChild(element);
@@ -105,7 +120,7 @@ export function openFlyout(anchor: HTMLElement, element: HTMLElement, onClose?: 
   // A popover opened from inside it is part of its use, as its anchor is.
   const holds = (target: Node): boolean =>
     element.contains(target) ||
-    anchor.contains(target) ||
+    (!options.returnOnly && anchor.contains(target)) ||
     stack.slice(stack.indexOf(self) + 1).some((open) => open.element.contains(target));
 
   // Focus leaving closes it as an outside click does, so a keyboard move

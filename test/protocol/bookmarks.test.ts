@@ -79,6 +79,32 @@ describe("one change", () => {
     expect(withBookmarkChange(held, { add: "A.md" })).toEqual(held);
   });
 
+  it("adds a bookmark into a group, last or before an item it holds", () => {
+    const start = { bookmarks: [group("Refs", at("a.md"), group("Old"))] };
+    expect(withBookmarkChange(start, { add: "b.md", to: { group: ["refs"] } })).toEqual({
+      bookmarks: [group("Refs", at("a.md"), group("Old"), at("b.md"))],
+    });
+    expect(withBookmarkChange(start, { add: "b.md", to: { group: ["Refs", "Old"] } })).toEqual({
+      bookmarks: [group("Refs", at("a.md"), group("Old", at("b.md")))],
+    });
+    expect(withBookmarkChange(start, { add: "b.md", to: { group: ["Refs"], before: at("A.md") } })).toEqual({
+      bookmarks: [group("Refs", at("b.md"), at("a.md"), group("Old"))],
+    });
+    expect(withBookmarkChange(start, { add: "b.md", to: { group: [] } })).toEqual({
+      bookmarks: [group("Refs", at("a.md"), group("Old")), at("b.md")],
+    });
+  });
+
+  // One bookmarked already stays where it is; one into a group that's gone
+  // is refused rather than lost.
+  it("leaves a bookmark where it is, and refuses a group that isn't there", () => {
+    const start = { bookmarks: [at("a.md"), group("Refs")] };
+    expect(withBookmarkChange(start, { add: "A.md", to: { group: ["Refs"] } })).toEqual(start);
+    expect(() => withBookmarkChange(start, { add: "b.md", to: { group: ["Gone"] } })).toThrow(
+      new BookmarkChangeRefused("The group “Gone” is no longer there"),
+    );
+  });
+
   it("removes every entry naming the bookmark, in any group", () => {
     expect(withBookmarkChange(file("a.md", "b.md", "A.md"), { remove: "a.md" })).toEqual(file("b.md"));
     expect(withBookmarkChange({ bookmarks: [group("Refs", at("a.md"), at("b.md"))] }, { remove: "a.md" })).toEqual({

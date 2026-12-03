@@ -1,7 +1,7 @@
 import { must } from "./dom.ts";
 
 // Pragma's signature, a cube inside a hexagon. Where it's lit (the rail while
-// the Space view is open, a dialog's title) sidebar.css shades each part by its
+// the Space view is open, a dialog's title) space-icon.css shades each part by its
 // class: the hexagon and spokes in blue, the cube in crimson.
 //
 // Each part is its own round-ended stroke, not a clip of one shape, so the icon

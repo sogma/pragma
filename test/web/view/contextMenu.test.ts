@@ -365,6 +365,29 @@ describe("contextMenu", () => {
     expect(picked).toHaveBeenCalledTimes(1);
   });
 
+  // What a row's action reads to open its own popover in the menu's place.
+  it("says where the menu stood while its picked row's action starts, and nothing after", () => {
+    const { contextMenu } = setup();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return (this.classList.contains("context-menu") ? { left: 30, top: 40 } : { left: 0, top: 0 }) as DOMRect;
+    });
+    const places: unknown[] = [];
+    const row = { label: "Where", run: () => void places.push(contextMenu.pickedFrom()) };
+    const anchor = document.body.appendChild(document.createElement("button"));
+    contextMenu.open({ items: [row], at: { x: 30, y: 40 } });
+    menu()?.querySelector("button")?.click();
+    contextMenu.open({ items: [row], anchor });
+    menu()?.querySelector("button")?.click();
+    contextMenu.open({ items: [row], at: "top" });
+    menu()?.querySelector("button")?.click();
+    expect(places).toMatchObject([
+      { at: { x: 30, y: 40 }, under: undefined },
+      { at: { x: 30, y: 40 }, under: anchor },
+      { at: "top", under: undefined },
+    ]);
+    expect(contextMenu.pickedFrom()).toBeUndefined();
+  });
+
   it("opens a row's own menu in this one's place on a right-click, at the pointer or else under the row", async () => {
     const { contextMenu, ran } = setup();
     const row = { label: "notes", run: () => void ran.push(["opened", undefined]) };

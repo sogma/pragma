@@ -194,7 +194,7 @@ function button(label: string, className = ""): HTMLButtonElement {
   return node;
 }
 
-// The Space icon is lit in a title (sidebar.css); the logo is the image
+// The Space icon is lit in a title (space-icon.css); the logo is the image
 // Settings shows.
 function iconElement(icon: DialogIcon): Element {
   if (icon === "space") return createSpaceIcon();

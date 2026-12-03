@@ -250,6 +250,15 @@ export interface MenuSliderStop {
 // label here is a fixed name: the Shortcuts page lists it with nothing open.
 export const COMMAND_PALETTE = "commandPalette";
 
+/** Where a menu stood, for an action of its that opens a popover in its
+ * place: its top-left corner, or "top" for one opened there; the anchor it
+ * hung under if it did; and what focus went back to as it closed. */
+export interface MenuPlace {
+  at: { x: number; y: number } | "top";
+  under?: HTMLElement;
+  returnTo?: HTMLElement;
+}
+
 // The one component that draws menus (view/contextMenu.ts), as its users
 // see it: a pane or the flow canvas opens a menu here and never builds one.
 export interface ContextMenuService {
@@ -258,6 +267,13 @@ export interface ContextMenuService {
   // Whether a menu is open — for `anchor`, the one opened under it, so a
   // click on the anchor can toggle.
   isOpen(anchor?: HTMLElement): boolean;
+}
+
+// For an action that opens its popover where its menu stood.
+export interface MenuPicks {
+  // Where the menu whose picked row is running stood. Read it as the row's
+  // action starts: it is undefined outside a pick, and once the action awaits.
+  pickedFrom(): MenuPlace | undefined;
 }
 
 export function createMenus(commands: CommandRegistry): MenuRegistry {
@@ -281,7 +297,10 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
       if (submenu && submenu.length === 0) continue;
       const tiles = typeof item.tiles === "function" ? item.tiles(context, arg) : item.tiles;
       if (tiles && tiles.length === 0) continue;
-      const label = typeof item.label === "function" ? item.label(context, arg) : (item.label ?? command?.label ?? "");
+      const label =
+        typeof item.label === "function"
+          ? item.label(context, arg)
+          : (item.label ?? command?.menuLabel?.(context, arg) ?? command?.label ?? "");
       resolved.push({
         label,
         command: item.command,

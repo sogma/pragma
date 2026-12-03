@@ -6,12 +6,14 @@
 //
 // Its commands are every menu's Bookmark and Remove from Bookmarks:
 // the tree's, a library's, a tab's and the palette's name them, so each
-// reads its target from the argument that menu hands over.
+// reads its target from the argument that menu hands over. With groups in
+// the list, Bookmark asks which one first, as does a drop on its rail button.
 import type {
   SpaceBookmark,
   SpaceBookmarkChangeRequestBody,
   SpaceBookmarkGroup,
   SpaceBookmarkItem,
+  SpaceTreeNode,
 } from "../../../src/protocol/api.ts";
 import {
   type BookmarkItem,
@@ -22,7 +24,7 @@ import {
 } from "../../../src/protocol/bookmarks.ts";
 import { entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, isLibraryRoot, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
-import { displayName, fileTypeLabel, noteDragInFlight, writeEntryDrag } from "../../core/paths.ts";
+import { carriesEntries, displayName, fileTypeLabel, noteDragInFlight, writeEntryDrag } from "../../core/paths.ts";
 import { entryIconAt, fileTypeAt } from "../../core/spaceTree.ts";
 import { copyPathItem } from "../../lib/copyPath.ts";
 import { countText, el, renderTreeIcon } from "../../lib/dom.ts";
@@ -47,10 +49,11 @@ import {
 } from "../../services/bookmarks.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import type { DialogService } from "../../services/dialog.ts";
-import { COMMAND_PALETTE, type ContextMenuService, type MenuItem, type MenuRegistry } from "../../services/menus.ts";
+import { COMMAND_PALETTE, type ContextMenuService, type MenuPicks, type MenuRegistry } from "../../services/menus.ts";
 import * as settings from "../../services/settings.ts";
 import type { SidebarView } from "../../services/sidebarViews.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import { openTreePicker, type TreePickerSpec } from "../../services/treePicker.ts";
 import type { ActiveRowMarker } from "../treeRows.ts";
 
 const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -60,7 +63,8 @@ const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke
 export interface BookmarksViewDeps {
   commands: CommandRegistry;
   menus: MenuRegistry;
-  contextMenu: ContextMenuService;
+  // Bookmark… opens its group picker where the menu it was picked from stood.
+  contextMenu: ContextMenuService & MenuPicks;
   // Asks before a group goes with what it holds.
   dialog(): Pick<DialogService, "confirm">;
   // The open file's highlight, which a bookmark row carries as a tree row does.
@@ -70,6 +74,8 @@ export interface BookmarksViewDeps {
   tabs(): Pick<Tabs, "openEntry" | "openFolder">;
   // Brings a folder into view, open, wherever it is listed.
   revealFolder(path: string): void;
+  // The entries a drop on the rail button carries.
+  draggedEntries(event: DragEvent): readonly Pick<SpaceTreeNode, "path">[] | undefined;
   // The app's own list, folds and setting for names, unless a test hands in others.
   bookmarks?: Bookmarks;
   folds?: BookmarkFolds;
@@ -85,6 +91,10 @@ const BOOKMARK_DRAG_TYPE = "application/x-pragma-bookmark";
 const BOOKMARK_MENU = "bookmark";
 const GROUP_MENU = "bookmark-group";
 const NEW_GROUP_NAME = "New group";
+
+// A group picker row's path is its names written as JSON, which no two
+// groups share; the top level's is the empty list's.
+const TOP_ROW = JSON.stringify([]);
 
 const sameNames = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((name, index) => sameGroupName(name, b[index]));
@@ -438,6 +448,63 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     for (let length = 1; length <= names.length; length++) folds.setFolded(names.slice(0, length), false);
   }
 
+  // Bookmarks each path not bookmarked yet, last in `group`, and opens the
+  // groups around it to show where it went. True once one went in.
+  async function addAll(paths: readonly string[], group: string[]): Promise<boolean> {
+    let took = false;
+    for (const path of paths) {
+      if (bookmarks.has(path)) continue;
+      if (!(await apply(group.length > 0 ? { add: path, to: { group } } : { add: path }))) break;
+      took = true;
+    }
+    if (took) {
+      reveal(group);
+      render();
+    }
+    return took;
+  }
+
+  const hasGroups = () => bookmarks.list().some((item) => "group" in item);
+
+  // The tree picker drawn for groups: the top level as one row over them.
+  function groupTree(): SpaceTreeNode {
+    const rows = (items: readonly SpaceBookmarkItem[], parent: string[]): SpaceTreeNode[] =>
+      items.flatMap((item) => {
+        if (!("group" in item)) return [];
+        const names = [...parent, item.group];
+        const children = rows(item.bookmarks, names);
+        return [{ name: item.group, path: JSON.stringify(names), type: "directory", children }];
+      });
+    return { name: "Bookmarks", path: TOP_ROW, type: "directory", children: rows(bookmarks.list(), []) };
+  }
+
+  // The group picked, or none once the picker closes without one. A pick
+  // closes the picker before it is handed over, so the close waits a turn
+  // to see whether one came.
+  function pickGroup(place: Pick<TreePickerSpec, "anchor" | "at" | "returnOnly">): Promise<string[] | undefined> {
+    return new Promise((resolve) => {
+      openTreePicker({
+        ...place,
+        tree: [groupTree()],
+        wording: { search: "Bookmark in…", none: "No groups", unmatched: "No matching groups" },
+        icon: (node) => (node.path === TOP_ROW ? { glyph: "bookmarks" } : undefined),
+        label: "Bookmark in a group",
+        onPick: (path) => resolve(JSON.parse(path) as string[]),
+        onClose: () => queueMicrotask(() => resolve(undefined)),
+      });
+    });
+  }
+
+  // Where the menu Bookmark… was picked from stood: under the button it hung
+  // from, else at its corner, else, from a key, where the palette opens.
+  // Read as the command starts, before the menu's record of it is gone.
+  function menuPlace(): Pick<TreePickerSpec, "anchor" | "at" | "returnOnly"> {
+    const from = deps.contextMenu.pickedFrom();
+    if (from?.under) return { anchor: from.under, returnOnly: true };
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+    return { anchor: from?.returnTo ?? focused, at: from?.at ?? "top" };
+  }
+
   async function rename(names: string[], name: string): Promise<void> {
     if (await apply({ renameGroup: names, name })) folds.follow(names, [...names.slice(0, -1), name]);
   }
@@ -467,34 +534,6 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     if ("group" in item) folds.follow(item.group, [...to.group, item.group[item.group.length - 1]]);
     reveal(to.group);
     render();
-  }
-
-  // The Move to flyout: the top level, then every group by depth, the one
-  // the item sits in checked. A group lists neither itself nor what it holds.
-  // With nowhere else to go, it shows none, which hides Move to.
-  function moveItems(item: BookmarkItem | undefined): MenuItem[] {
-    const top = bookmarks.list();
-    const spot = item && locate(top, item);
-    if (!item || !spot) return [];
-    const rowFor = (label: string, names: string[], depth: number): MenuItem => ({
-      label,
-      className: "bookmark-move-row",
-      style: { "--move-depth": String(depth) },
-      checked: () => sameNames(spot.parent, names),
-      run: () => (sameNames(spot.parent, names) ? undefined : move(item, { group: names })),
-    });
-    const rows = [rowFor("Bookmarks", [], 0)];
-    const visit = (items: readonly SpaceBookmarkItem[], parent: string[], depth: number) => {
-      for (const held of items) {
-        if (!("group" in held)) continue;
-        const names = [...parent, held.group];
-        if ("group" in item && isWithin(names, item.group)) continue;
-        rows.push(rowFor(held.group, names, depth));
-        visit(held.bookmarks, names, depth + 1);
-      }
-    };
-    visit(top, [], 1);
-    return rows.length > 1 ? rows : [];
   }
 
   function activate(bookmark: SpaceBookmark, label: HTMLElement, place?: OpenPlace): void {
@@ -585,13 +624,16 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   deps.commands.register({
     id: "bookmarks.add",
     label: "Bookmark",
+    menuLabel: () => (hasGroups() ? "Bookmark…" : "Bookmark"),
     when: (context, arg) => {
       const path = target(context, arg);
       return path !== undefined && bookmarks.problem() === undefined && !bookmarks.has(path);
     },
     run: (context, arg) => {
       const path = target(context, arg);
-      if (path !== undefined) void apply({ add: path });
+      if (path === undefined) return;
+      if (!hasGroups()) void addAll([path], []);
+      else void pickGroup(menuPlace()).then((group) => group && addAll([path], group));
     },
   });
   deps.commands.register({
@@ -606,10 +648,6 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
       if (path !== undefined) void apply({ remove: path });
     },
   });
-  const bookmarkOf = (arg: unknown): BookmarkItem | undefined => {
-    const path = typeof arg === "object" && arg !== null && "bookmark" in arg ? arg.bookmark : undefined;
-    return typeof path === "string" ? { path } : undefined;
-  };
   deps.menus.register(COMMAND_PALETTE, [{ command: "bookmarks.add" }, { command: "bookmarks.remove" }]);
   deps.menus.register(BOOKMARK_MENU, [
     { command: "editor.openInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
@@ -618,7 +656,6 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     copyPathItem({ group: "copy" }),
-    { label: "Move to", group: "move", submenu: (_, arg) => moveItems(bookmarkOf(arg)) },
     { command: "bookmarks.remove", group: "remove" },
   ]);
   const groupOfArg = (arg: unknown) => {
@@ -628,14 +665,6 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   deps.menus.register(GROUP_MENU, [
     { label: "New Group", group: "edit", run: (_, arg) => startNaming({ parent: namesOf(arg) ?? [] }) },
     { label: "Rename…", group: "edit", run: (_, arg) => startNaming({ group: namesOf(arg) ?? [] }) },
-    {
-      label: "Move to",
-      group: "move",
-      submenu: (_, arg) => {
-        const names = namesOf(arg);
-        return moveItems(names && { group: names });
-      },
-    },
     {
       // Asks first only when the group holds something.
       label: (_, arg) => ((groupOfArg(arg)?.bookmarks.length ?? 0) > 0 ? "Remove Group…" : "Remove Group"),
@@ -649,11 +678,32 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
 
   bookmarks.subscribe(render);
 
+  // A drop on the rail button: what it carries goes in as Bookmark puts it,
+  // the picker beside the button. A bookmark's own row moves in the list
+  // instead, by a drag there.
+  const railDrop: SidebarView["drop"] = {
+    takes: (event) =>
+      carriesEntries(event) &&
+      !event.dataTransfer?.types.includes(BOOKMARK_DRAG_TYPE) &&
+      bookmarks.problem() === undefined,
+    run: async (event, button) => {
+      const dropped = deps.draggedEntries(event) ?? [];
+      const paths = dropped.map((entry) => entry.path).filter((path) => !bookmarks.has(path));
+      if (paths.length === 0) return false;
+      if (!hasGroups()) return addAll(paths, []);
+      const box = button.getBoundingClientRect();
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : button;
+      const group = await pickGroup({ anchor: focused, at: { x: box.right + 4, y: box.top } });
+      return group ? addAll(paths, group) : false;
+    },
+  };
+
   return {
     id: "bookmarks",
     label: "Bookmarks",
     icon: ICON,
     panel,
+    drop: railDrop,
     // The app re-reads the list as the space changes. Showing the view reads
     // it too, for an edit another window made, which no change feed reports.
     onShow: () => void bookmarks.read(),

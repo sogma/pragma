@@ -49,6 +49,28 @@
   color: var(--text-highlight);
 }
 
+/* A drag the view takes, over its button: the tree's drop target look,
+   inset off the rail's edges. */
+.rail-icon.drag-over {
+  background: var(--color-accent-bg);
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -5px;
+  border-radius: var(--box-radius);
+  color: var(--text-highlight);
+}
+
+/* A drop the view took, while the sidebar stays on another view. */
+.rail-icon.drop-pulse > svg {
+  animation: rail-drop-pulse 700ms ease-out;
+}
+
+@keyframes rail-drop-pulse {
+  30% {
+    transform: scale(1.22);
+    color: var(--text-highlight);
+  }
+}
+
 /* A view's bar is .rail-indicator's, which slides between views; a view
    button drawing one too would show two. Settings isn't a view and keeps
    its own. */
@@ -108,75 +130,6 @@
 
 .rail-indicator[data-view="library"]::before {
   background: var(--view-library);
-}
-
-/* The Space view's icon is Pragma's signature: while the view is open, and in
-   a dialog's title, its hexagon and spokes take shades of blue and its cube
-   shades of crimson, each part lighter or darker by the face beside it.
-   Otherwise the whole icon follows the button's text colour, as every other
-   glyph does, so the rail at rest stays muted. */
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-side-top-right {
-  stroke: color-mix(in srgb, var(--pragma-blue), white 35%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-spoke-top {
-  stroke: color-mix(in srgb, var(--pragma-blue), white 28%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-side-top-left {
-  stroke: color-mix(in srgb, var(--pragma-blue), white 21%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-spoke-top-left {
-  stroke: color-mix(in srgb, var(--pragma-blue), white 14%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-side-left {
-  stroke: color-mix(in srgb, var(--pragma-blue), white 7%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) :is(.space-icon-spoke-top-right, .space-icon-spoke-bottom-left) {
-  stroke: var(--pragma-blue);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-side-bottom-left {
-  stroke: color-mix(in srgb, var(--pragma-blue), black 4%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-spoke-bottom {
-  stroke: color-mix(in srgb, var(--pragma-blue), black 8%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-side-bottom-right {
-  stroke: color-mix(in srgb, var(--pragma-blue), black 12%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-spoke-bottom-right {
-  stroke: color-mix(in srgb, var(--pragma-blue), black 16%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-side-right {
-  stroke: color-mix(in srgb, var(--pragma-blue), black 20%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-face-top {
-  stroke: color-mix(in srgb, var(--pragma-crimson), white 35%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-edge-top-left {
-  stroke: color-mix(in srgb, var(--pragma-crimson), white 18%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) :is(.space-icon-face-left, .space-icon-edge-top-right) {
-  stroke: var(--pragma-crimson);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-edge-bottom {
-  stroke: color-mix(in srgb, var(--pragma-crimson), black 10%);
-}
-
-:is(.rail-icon.active, .dialog-title-icon) .space-icon-face-right {
-  stroke: color-mix(in srgb, var(--pragma-crimson), black 20%);
 }
 
 /* A view's count or warning mark (count-badge.css), over the lower right of

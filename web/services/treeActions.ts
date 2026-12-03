@@ -166,6 +166,9 @@ export interface TreeActions {
   /** The empty area below the rows, which takes a drop into `folder`. */
   acceptDrag(event: DragEvent): void;
   dropInto(event: DragEvent, folder: string): void;
+  /** What a drop outside the trees takes: the rows a tree's own drag holds,
+   * else the entry another surface's drag names. */
+  draggedEntries(event: DragEvent): SpaceTreeNode[] | undefined;
 }
 
 // The argument is the row under the pointer — null for empty tree space. A
@@ -469,9 +472,14 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // bookmark), never text that only reads as a path. Entries of another root
   // stay where they are: carried across, a move would be a copy.
   function draggedInto(event: DragEvent, root: PathRoot): SpaceTreeNode[] | undefined {
-    const dragged = drag.take() ?? entryDragged(event);
-    if (!dragged?.length) return undefined;
+    const dragged = draggedEntries(event);
+    if (!dragged) return undefined;
     return dragged.every((entry) => sameRoot(parseRootedPath(entry.path).root, root)) ? dragged : undefined;
+  }
+
+  function draggedEntries(event: DragEvent): SpaceTreeNode[] | undefined {
+    const dragged = drag.take() ?? entryDragged(event);
+    return dragged?.length ? dragged : undefined;
   }
 
   function entryDragged(event: DragEvent): SpaceTreeNode[] | undefined {
@@ -937,5 +945,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     trash,
     acceptDrag,
     dropInto,
+    draggedEntries,
   };
 }

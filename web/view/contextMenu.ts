@@ -10,6 +10,7 @@ import { fetchSpaceInfo, getSystemPath } from "../core/apiClient.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { el, keyLabel, setEntryIcon } from "../lib/dom.ts";
+import { topPlace } from "../lib/flyout.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { installTextMenu } from "../lib/textMenu.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
@@ -17,6 +18,8 @@ import { currentPlatform, formatChord, type KeybindingRegistry, normalizeChord }
 import type {
   ContextMenuService,
   MenuOpenOptions,
+  MenuPicks,
+  MenuPlace,
   MenuPreview,
   MenuRange,
   MenuRegistry,
@@ -27,7 +30,7 @@ import type {
 } from "../services/menus.ts";
 import { menuHints } from "../services/settings.ts";
 
-export interface ContextMenu extends ContextMenuService {
+export interface ContextMenu extends ContextMenuService, MenuPicks {
   dispose(): void;
 }
 
@@ -72,11 +75,13 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     | {
         element: HTMLElement;
         anchor?: HTMLElement;
+        at: MenuOpenOptions["at"];
         returnTo: Element | null;
         session: DisposableStore;
         picked?: () => void;
       }
     | undefined;
+  let picking: MenuPlace | undefined;
   // Names the highlighted row of a focused list to a screen reader.
   let rowIds = 0;
   // A row's label alone, without its trailing detail, for typing to jump.
@@ -111,11 +116,27 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     if (refocus && returnTo instanceof HTMLElement) returnTo.focus({ preventScroll: true });
   }
 
+  // Measured before it closes, while it is still on the page.
   function pick(run: () => void): void {
     const picked = open?.picked;
+    const from = open && placeOf(open);
     close();
-    run();
+    picking = from;
+    try {
+      run();
+    } finally {
+      picking = undefined;
+    }
     picked?.();
+  }
+
+  function placeOf(menu: NonNullable<typeof open>): MenuPlace {
+    const box = menu.element.getBoundingClientRect();
+    return {
+      at: menu.at === "top" ? "top" : { x: box.left, y: box.top },
+      under: menu.at === undefined ? menu.anchor : undefined,
+      returnTo: menu.returnTo instanceof HTMLElement ? menu.returnTo : undefined,
+    };
   }
 
   store.add(
@@ -654,7 +675,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     let top: number;
     if (options.at === "top") {
       left = (window.innerWidth - element.offsetWidth) / 2;
-      top = Math.round(window.innerHeight * 0.12);
+      top = topPlace();
     } else if (options.anchor && !options.at) {
       const rect = options.anchor.getBoundingClientRect();
       // A picker's list scrolls, so where neither side holds it whole it
@@ -916,10 +937,11 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       );
       options.anchor?.setAttribute("aria-expanded", "true");
       const returnTo = options.at === undefined ? (options.anchor ?? opener) : opener;
-      open = { element, anchor: options.anchor, returnTo, session, picked: options.picked };
+      open = { element, anchor: options.anchor, at: options.at, returnTo, session, picked: options.picked };
     },
     close,
     isOpen: (anchor) => open !== undefined && (anchor === undefined || open.anchor === anchor),
+    pickedFrom: () => picking,
     dispose() {
       close();
       store.dispose();

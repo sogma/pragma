@@ -10,7 +10,7 @@ import { ensureLibraryPermissions, isLibraryLocated, libraryIds, libraryName } f
 import { displayName, type EntryIcon, entryIcon, nodeFileType } from "../core/paths.ts";
 import { findDirectoryChildren, getTree, loadLibraryTree, pathNames } from "../core/spaceTree.ts";
 import { setEntryIcon } from "../lib/dom.ts";
-import { type Flyout, openFlyout } from "../lib/flyout.ts";
+import { type Flyout, openFlyout, topPlace } from "../lib/flyout.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { showExtensions } from "./settings.ts";
 
@@ -20,9 +20,16 @@ export type TreePicks = "folders" | "files" | "both";
 export interface TreePickerSpec {
   /** What opened it, where focus goes back. */
   anchor: HTMLElement;
-  /** Its right edge is lined up with this one's, so it opens back over the
-   * row it belongs to. */
-  alignTo: HTMLElement;
+  /** Its right edge is lined up with this one's, the anchor's unless it
+   * says, so it opens back over the row it belongs to. */
+  alignTo?: HTMLElement;
+  /** Where it opens instead of under the anchor: its top-left corner, or
+   * "top", centred where the palette opens. The anchor then only takes
+   * focus back. */
+  at?: { x: number; y: number } | "top";
+  /** The anchor only takes focus back, as for a picker opened in a menu's
+   * place: a click on it closes the picker as any outside click does. */
+  returnOnly?: boolean;
   /** The folder whose entries are drawn, never itself, when `tree` isn't
    * given: the space's top folder unless it says. */
   within?: string;
@@ -40,6 +47,11 @@ export interface TreePickerSpec {
   chosen?(path: string): boolean;
   /** The entry to start on when the setting holds none here. */
   reveal?: string;
+  /** The search box's empty text and the empty list's, when not the words
+   * for what it picks. */
+  wording?: Wording;
+  /** A row's glyph, when not its entry's: none where it gives none. */
+  icon?(node: SpaceTreeNode): EntryIcon | undefined;
   label: string;
   onPick(path: string): void;
   openFolder?(folder: string): void;
@@ -52,7 +64,13 @@ interface Row {
   above: readonly string[];
 }
 
-const WORDING: Record<TreePicks, { search: string; none: string; unmatched: string }> = {
+interface Wording {
+  search: string;
+  none: string;
+  unmatched: string;
+}
+
+const WORDING: Record<TreePicks, Wording> = {
   folders: { search: "Search folders", none: "No folders here", unmatched: "No matching folders" },
   files: { search: "Search files", none: "No files here", unmatched: "No matching files" },
   both: {
@@ -72,7 +90,7 @@ const rootIcon = (path: string): EntryIcon | undefined =>
 
 export function openTreePicker(spec: TreePickerSpec): Flyout {
   const picks = spec.picks ?? "folders";
-  const wording = WORDING[picks];
+  const wording = spec.wording ?? WORDING[picks];
   const offered = (node: SpaceTreeNode): boolean =>
     (node.type === "directory" ? picks !== "files" : picks !== "folders") && (spec.offers?.(node.path) ?? true);
 
@@ -159,7 +177,8 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
   const search = document.createElement("input");
   search.type = "text";
   search.className = "context-menu-search";
-  search.placeholder = spec.within ? `${wording.search} in ${spec.within.split("/").at(-1)}` : wording.search;
+  search.placeholder =
+    spec.within && !spec.wording ? `${wording.search} in ${spec.within.split("/").at(-1)}` : wording.search;
   search.setAttribute("aria-label", search.placeholder);
 
   const tree = document.createElement("div");
@@ -191,13 +210,17 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
     label.dataset.path = node.path;
     label.classList.toggle("active", node.path === spec.current || spec.chosen?.(node.path) === true);
     label.classList.toggle("cursor", node.path === cursor);
-    const icon = document.createElement("span");
-    icon.className = "node-icon";
-    setEntryIcon(icon, rootIcon(node.path) ?? entryIcon(node));
+    const glyph = spec.icon ? spec.icon(node) : (rootIcon(node.path) ?? entryIcon(node));
+    if (glyph) {
+      const icon = document.createElement("span");
+      icon.className = "node-icon";
+      setEntryIcon(icon, glyph);
+      label.append(icon);
+    }
     const name = document.createElement("span");
     name.className = "node-name";
     name.append(...withMatch(nameOf(node), offered(node) ? query : ""));
-    label.append(icon, name);
+    label.append(name);
     if (spec.openFolder && folder) {
       const openButton = document.createElement("button");
       openButton.type = "button";
@@ -251,7 +274,9 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
     showCursor(false);
   }
 
-  const flyout = openFlyout(spec.anchor, element, spec.onClose);
+  const flyout = openFlyout(spec.anchor, element, spec.onClose, {
+    returnOnly: spec.returnOnly === true || spec.at !== undefined,
+  });
   const pick = (path: string): void => {
     flyout.close();
     spec.onPick(path);
@@ -274,8 +299,9 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
       spec.openFolder?.(row.node.path);
       return;
     }
-    const icon = label.querySelector(".node-icon");
-    const onChevron = icon !== null && event.clientX < icon.getBoundingClientRect().left;
+    // The chevron sits before the glyph, or the name on a row without one.
+    const lead = label.querySelector(".node-icon, .node-name");
+    const onChevron = lead !== null && event.clientX < lead.getBoundingClientRect().left;
     if (offered(row.node) && !(onChevron && opens(row.node))) pick(row.node.path);
     else toggle(row.node);
   });
@@ -326,9 +352,25 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
   });
 
   draw();
-  place();
+  if (spec.at) placeAt(spec.at);
+  else place();
   search.focus();
   showCursor(true);
+
+  // At a point, its corner there, moved up and left only as far as the
+  // window needs; at "top", centred across it. Its list then grows to the
+  // window's foot and no further.
+  function placeAt(at: { x: number; y: number } | "top"): void {
+    const width = element.offsetWidth;
+    const x = at === "top" ? (window.innerWidth - width) / 2 : at.x;
+    const y = at === "top" ? topPlace() : at.y;
+    const top = Math.max(MARGIN, Math.min(y, window.innerHeight - MARGIN - element.offsetHeight));
+    const chrome = element.offsetHeight - tree.offsetHeight;
+    const longest = Number.parseFloat(getComputedStyle(tree).maxHeight) || Number.POSITIVE_INFINITY;
+    tree.style.maxHeight = `${Math.max(0, Math.min(longest, window.innerHeight - MARGIN - top - chrome))}px`;
+    element.style.top = `${top}px`;
+    element.style.left = `${Math.max(MARGIN, Math.min(x, window.innerWidth - MARGIN - width))}px`;
+  }
 
   // Placed once its rows are in: below the anchor where they fit, else on
   // the roomier side. Below, the list grows to the window's foot and no
@@ -346,7 +388,7 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
       tree.style.maxHeight = `${Math.max(0, Math.min(longest, below))}px`;
     }
     element.style.top = `${up ? anchor.top - MARGIN - element.offsetHeight : anchor.bottom + MARGIN}px`;
-    const box = spec.alignTo.getBoundingClientRect();
+    const box = (spec.alignTo ?? spec.anchor).getBoundingClientRect();
     const left = Math.min(box.right - element.offsetWidth, window.innerWidth - MARGIN - element.offsetWidth);
     element.style.left = `${Math.max(MARGIN, left)}px`;
   }

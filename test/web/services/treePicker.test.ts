@@ -182,6 +182,54 @@ describe("the tree picker offering files", () => {
   });
 });
 
+describe("the tree picker drawing a caller's own rows", () => {
+  // Rows that aren't entries, as Bookmarks draws its groups: the caller
+  // names the glyphs, and gives most rows none.
+  const groups = () => [entry("top", [entry("Refs", [entry("Archive", [])]), entry("Looks", [])])];
+
+  it("says the caller's words, and draws its glyph or none", () => {
+    open({
+      tree: groups(),
+      wording: { search: "Put it in…", none: "Nothing", unmatched: "No matching groups" },
+      icon: (node) => (node.path === "top" ? { glyph: "bookmarks" } : undefined),
+    });
+    expect(search().placeholder).toBe("Put it in…");
+    expect(rows().map((each) => each.querySelector<HTMLElement>(".node-icon")?.dataset.entryIcon)).toEqual([
+      "bookmarks",
+      undefined,
+      undefined,
+    ]);
+    type("zz");
+    expect(document.querySelector(".tree-picker-empty")?.textContent).toBe("No matching groups");
+  });
+
+  // The chevron sits before the name on a row with no glyph.
+  it("opens a row without a glyph from its chevron, and picks it from its name", () => {
+    const onPick = open({ tree: groups(), icon: () => undefined });
+    // Its name starts 20px in; a toggle draws the rows anew.
+    const click = (clientX: number) => {
+      const name = row("Refs")?.querySelector(".node-name") as HTMLElement;
+      name.getBoundingClientRect = () => ({ left: 20 }) as DOMRect;
+      name.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX }));
+    };
+    click(10);
+    expect(names()).toEqual(["top", "Refs", "Archive", "Looks"]);
+    expect(onPick).not.toHaveBeenCalled();
+    click(30);
+    expect(onPick).toHaveBeenCalledWith("Refs");
+  });
+
+  it("opens with its corner at a point, kept inside the window", () => {
+    open({ tree: groups(), at: { x: 40, y: 60 } });
+    const picker = document.querySelector<HTMLElement>(".tree-picker") as HTMLElement;
+    expect([picker.style.left, picker.style.top]).toEqual(["40px", "60px"]);
+    document.body.replaceChildren();
+    open({ tree: groups(), at: { x: window.innerWidth + 50, y: -10 } });
+    const kept = document.querySelector<HTMLElement>(".tree-picker") as HTMLElement;
+    expect([kept.style.left, kept.style.top]).toEqual([`${window.innerWidth - 4}px`, "4px"]);
+  });
+});
+
 describe("a form's folder field", () => {
   // The space's top and a library, each a row over its folders.
   const roots = () =>

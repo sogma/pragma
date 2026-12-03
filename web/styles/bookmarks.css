@@ -40,10 +40,5 @@
 }
 
 .bookmarks-new-group > .sidebar-title-action-icon {
-  mask-image: var(--icon-folder-plus);
-}
-
-/* The Move to flyout's rows, a tree's step in per group around each. */
-.context-menu .bookmark-move-row {
-  padding-inline-start: calc(8px + var(--move-depth, 0) * 10px);
+  mask-image: var(--icon-bookmark-plus);
 }

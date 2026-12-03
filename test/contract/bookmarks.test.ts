@@ -94,6 +94,12 @@ describe("API contract — bookmarks", () => {
     expect((await post("/api/space/move", { from: "notes/b.md", to: "notes/c.md" })).status).toBe(200);
     expect(JSON.stringify(await read())).toContain('"path":"notes/c.md"');
     await post("/api/space/move", { from: "notes/c.md", to: "notes/b.md" });
+    await change({ remove: "notes/b.md" });
+    expect((await change({ add: "notes/b.md", to: { group: ["refs", "archive"] } })).status).toBe(200);
+    expect(JSON.stringify(await read())).toContain('{"group":"Archive","bookmarks":[{"path":"notes/b.md"');
+    const gone = await change({ add: "notes/", to: { group: ["Gone"] } });
+    expect(gone.status).toBe(409);
+    expect(await gone.text()).toBe("The group “Gone” is no longer there");
     const clash = await change({ addGroup: "refs", parent: [] });
     expect(clash.status).toBe(409);
     expect(await clash.text()).toBe("A group named “refs” is already there");
@@ -115,6 +121,10 @@ describe("API contract — bookmarks", () => {
       ],
       [
         { move: { path: "notes/a.md" }, to: { group: [], before: { path: "" } } },
+        "to must be a {group} by its names, with an optional {path} or {group} before",
+      ],
+      [
+        { add: "notes/a.md", to: { group: "Refs" } },
         "to must be a {group} by its names, with an optional {path} or {group} before",
       ],
       [{ addGroup: " ", parent: [] }, "addGroup must be a name with something to show on one line"],

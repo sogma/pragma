@@ -31,6 +31,14 @@ export interface SidebarView {
   // A right-click on the rail button, at the pointer: the view opens its own
   // menu there. A view without one leaves the right-click to the page.
   onContextMenu?: (at: { x: number; y: number }) => void;
+  // A drop on the rail button. `takes` answers from the drag's types alone,
+  // as dragover must, and lights the button. `run` is handed the drop and
+  // the button, and resolves true once it took something, which the button
+  // shows with a pulse: the sidebar stays on the view it was on.
+  drop?: {
+    takes(event: DragEvent): boolean;
+    run(event: DragEvent, button: HTMLElement): Promise<boolean>;
+  };
   // Kept current by the view; the shell draws it on the rail button.
   status?: { subscribe(listener: (status: RailStatus) => void): () => void };
 }

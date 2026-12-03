@@ -23,6 +23,7 @@
 @import "./styles/panel-resize.css" layer(base);
 @import "./styles/frame.css" layer(components);
 @import "./styles/sidebar.css" layer(components);
+@import "./styles/space-icon.css" layer(components);
 @import "./styles/file-tree.css" layer(components);
 @import "./styles/tree-zoom.css" layer(components);
 @import "./styles/quick-open.css" layer(components);

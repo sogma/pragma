@@ -67,6 +67,21 @@ describe("a flyout", () => {
     expect(panel.isConnected).toBe(true);
   });
 
+  // Opened in a menu's place, its anchor is where the menu came from: a row
+  // of the tree, say, which a click away from the popover lands on.
+  it("closes for a click on an anchor that only takes focus back, and hands focus to it", async () => {
+    const anchor = document.body.appendChild(document.createElement("button"));
+    const panel = document.createElement("div");
+    const field = panel.appendChild(document.createElement("input"));
+    openFlyout(anchor, panel, undefined, { returnOnly: true });
+    field.focus();
+    await tick();
+    press(anchor);
+    click(anchor);
+    expect(panel.isConnected).toBe(false);
+    expect(document.activeElement).toBe(anchor);
+  });
+
   it("leaves a click with no press of its own alone, as the one that opened it", async () => {
     const { outside, panel } = await setup();
     click(outside);

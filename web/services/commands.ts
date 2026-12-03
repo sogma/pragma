@@ -18,6 +18,10 @@ export interface CommandContext {
 export interface Command<A = unknown> {
   id: string;
   label: string;
+  // What a menu's or the palette's row says, where that differs from `label`
+  // with what the command meets: an ellipsis while it asks something first.
+  // Settings › Shortcuts keeps `label`, a fixed name.
+  menuLabel?(context: CommandContext, arg: A): string;
   run(context: CommandContext, arg: A): void | Promise<void>;
   // Whether the command applies to this context: a menu hides an item
   // whose command doesn't, a keybinding passes it over.
