@@ -3,8 +3,13 @@
 // format another host reads, so it sits under a dot, where no path, listing
 // or link reaches it. One reading of the file for the server's reader, its
 // writer and the move that keeps a bookmark on its entry.
+//
+// A group is an entry holding a list of its own, `{ "group": name,
+// "bookmarks": [...] }`, nested to any depth. A change names a group by its
+// names from the top, so each name is unique among its siblings, folded as
+// entry names are. A bookmark is in the file once, wherever it sits.
 
-import { serializeEntryListFile } from "./entryListFile.ts";
+import { type EntryLines, entryFields, serializeEntryListFile } from "./entryListFile.ts";
 import { entryNameKey } from "./entryName.ts";
 import { isHiddenPath } from "./relativeReference.ts";
 import { formatRootedPath, parseRootedPath } from "./rootedPath.ts";
@@ -12,9 +17,33 @@ import { formatRootedPath, parseRootedPath } from "./rootedPath.ts";
 export const BOOKMARKS_FOLDER = ".pragma";
 export const BOOKMARKS_FILENAME = "bookmarks.json";
 
-/** One bookmark's change: adds it last, takes it out, or moves it to just
- * before `before`, or last without one. */
-export type BookmarkChange = { add: string } | { remove: string } | { move: string; before?: string };
+/** A bookmark by its path, or a group by its names from the top. */
+export type BookmarkItem = { path: string } | { group: string[] };
+
+/** Where a moved item lands: in the group named (none for the top level),
+ * just before one of its items, or last without one. */
+export interface BookmarkPlace {
+  group: string[];
+  before?: { path: string } | { group: string };
+}
+
+/** One change: adds a bookmark last at the top level, takes one out wherever
+ * it is, moves a bookmark or a group, or adds, renames or removes a group.
+ * Removing a group removes what it holds. */
+export type BookmarkChange =
+  | { add: string }
+  | { remove: string }
+  | { move: BookmarkItem; to: BookmarkPlace }
+  | { addGroup: string; parent: string[] }
+  | { renameGroup: string[]; name: string }
+  | { removeGroup: string[] };
+
+/** What the file holds, as read: each bookmark by its path and each group
+ * with what it holds, in file order. */
+export type BookmarkNode = { path: string } | { group: string; bookmarks: BookmarkNode[] };
+
+/** A change that would leave two groups of one name side by side. */
+export class BookmarkChangeRefused extends Error {}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -37,20 +66,56 @@ export function sameBookmark(a: string, b: string): boolean {
   return entryNameKey(a) === entryNameKey(b);
 }
 
+/** A group's name as written, trimmed, or undefined for one that shows
+ * nothing or breaks its line. */
+export function bookmarkGroupName(input: string): string | undefined {
+  const name = input.trim();
+  if (name === "") return undefined;
+  for (const char of name) {
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return undefined;
+  }
+  return name;
+}
+
+/** Whether two group names name one group among siblings. */
+export function sameGroupName(a: string, b: string): boolean {
+  return entryNameKey(a) === entryNameKey(b);
+}
+
+type GroupEntry = Record<string, unknown> & { group: string; bookmarks: unknown[] };
+
+const isGroupEntry = (entry: unknown): entry is GroupEntry =>
+  isRecord(entry) &&
+  typeof entry.group === "string" &&
+  bookmarkGroupName(entry.group) !== undefined &&
+  Array.isArray(entry.bookmarks);
+
 const pathOf = (entry: unknown): string | undefined =>
-  isRecord(entry) && typeof entry.path === "string" ? bookmarkPath(entry.path) : undefined;
+  isRecord(entry) && !isGroupEntry(entry) && typeof entry.path === "string" ? bookmarkPath(entry.path) : undefined;
 
 const entriesOf = (file: unknown): unknown[] => (isRecord(file) && Array.isArray(file.bookmarks) ? file.bookmarks : []);
 
-/** Every bookmark a parsed file holds, in file order, each once. An entry
- * with no path a bookmark can name is no bookmark, and stays in the file. */
-export function bookmarkPaths(file: unknown): string[] {
-  const paths: string[] = [];
-  for (const entry of entriesOf(file)) {
-    const path = pathOf(entry);
-    if (path !== undefined && !paths.some((held) => sameBookmark(held, path))) paths.push(path);
-  }
-  return paths;
+/** Everything a parsed file holds, in file order, each bookmark once: a
+ * later entry naming one already read is skipped. An entry that is neither
+ * a bookmark nor a group is skipped too, and stays in the file. */
+export function bookmarkTree(file: unknown): BookmarkNode[] {
+  const seen: string[] = [];
+  const read = (entries: unknown[]): BookmarkNode[] => {
+    const nodes: BookmarkNode[] = [];
+    for (const entry of entries) {
+      if (isGroupEntry(entry)) {
+        nodes.push({ group: entry.group, bookmarks: read(entry.bookmarks) });
+        continue;
+      }
+      const path = pathOf(entry);
+      if (path === undefined || seen.some((held) => sameBookmark(held, path))) continue;
+      seen.push(path);
+      nodes.push({ path });
+    }
+    return nodes;
+  };
+  return read(entriesOf(file));
 }
 
 // `file` holding `entries` in place of its own, every other key kept.
@@ -58,64 +123,175 @@ function withEntries(file: unknown, entries: unknown[]): Record<string, unknown>
   return { ...(isRecord(file) ? file : {}), bookmarks: entries };
 }
 
-/** `file` with `change` applied. Every other key, in the file and in each
- * entry, is kept: a writer keeps what it doesn't read, as with `_tags.json`. */
-export function withBookmarkChange(file: unknown, change: BookmarkChange): Record<string, unknown> {
-  const entries = entriesOf(file);
-  const names = (entry: unknown, path: string) => {
-    const held = pathOf(entry);
-    return held !== undefined && sameBookmark(held, path);
-  };
-  if ("add" in change) {
-    return entries.some((entry) => names(entry, change.add))
-      ? withEntries(file, [...entries])
-      : withEntries(file, [...entries, { path: change.add }]);
-  }
-  if ("remove" in change)
-    return withEntries(
-      file,
-      entries.filter((entry) => !names(entry, change.remove)),
-    );
+const names = (entry: unknown, path: string) => {
+  const held = pathOf(entry);
+  return held !== undefined && sameBookmark(held, path);
+};
 
-  const moved = entries.find((entry) => names(entry, change.move));
-  if (moved === undefined || (change.before !== undefined && sameBookmark(change.before, change.move))) {
-    return withEntries(file, [...entries]);
+const namesGroup = (entry: unknown, name: string): entry is GroupEntry =>
+  isGroupEntry(entry) && sameGroupName(entry.group, name);
+
+function holds(entries: unknown[], path: string): boolean {
+  return entries.some((entry) => names(entry, path) || (isGroupEntry(entry) && holds(entry.bookmarks, path)));
+}
+
+function removeEverywhere(entries: unknown[], path: string): void {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (names(entry, path)) entries.splice(index, 1);
+    else if (isGroupEntry(entry)) removeEverywhere(entry.bookmarks, path);
   }
-  const rest = entries.filter((entry) => !names(entry, change.move));
-  const before = change.before;
-  const at = before === undefined ? -1 : rest.findIndex((entry) => names(entry, before));
-  rest.splice(at === -1 ? rest.length : at, 0, moved);
-  return withEntries(file, rest);
+}
+
+// The list a group holds, found by its names; the top level for none.
+function listAt(entries: unknown[], group: readonly string[]): unknown[] | undefined {
+  let list = entries;
+  for (const name of group) {
+    const found = list.find((entry) => namesGroup(entry, name));
+    if (!found) return undefined;
+    list = found.bookmarks;
+  }
+  return list;
+}
+
+// A group and the list it sits in, found by its names.
+function groupAt(entries: unknown[], group: readonly string[]): { list: unknown[]; entry: GroupEntry } | undefined {
+  const list = listAt(entries, group.slice(0, -1));
+  const entry = list?.find((held) => namesGroup(held, group[group.length - 1]));
+  return list && entry ? { list, entry } : undefined;
+}
+
+// The first entry naming a bookmark, and the list it sits in.
+function bookmarkAt(entries: unknown[], path: string): { list: unknown[]; entry: unknown } | undefined {
+  for (const entry of entries) {
+    if (names(entry, path)) return { list: entries, entry };
+    if (isGroupEntry(entry)) {
+      const found = bookmarkAt(entry.bookmarks, path);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+// Whether `list` is `group`'s own or one inside it.
+function within(group: GroupEntry, list: unknown[]): boolean {
+  return group.bookmarks === list || group.bookmarks.some((entry) => isGroupEntry(entry) && within(entry, list));
+}
+
+function refuseClash(list: unknown[], name: string, except?: unknown): void {
+  if (list.some((entry) => entry !== except && namesGroup(entry, name))) {
+    throw new BookmarkChangeRefused(`A group named “${name}” is already there`);
+  }
+}
+
+function move(top: unknown[], item: BookmarkItem, to: BookmarkPlace): void {
+  const destination = listAt(top, to.group);
+  if (!destination) return;
+  let found: { list: unknown[]; entry: unknown } | undefined;
+  if ("path" in item) found = bookmarkAt(top, item.path);
+  else {
+    const group = groupAt(top, item.group);
+    if (!group || within(group.entry, destination)) return;
+    refuseClash(destination, group.entry.group, group.entry);
+    found = group;
+  }
+  if (!found) return;
+  const { list, entry } = found;
+  const before = to.before;
+  const isBefore = (held: unknown) =>
+    before !== undefined && ("path" in before ? names(held, before.path) : namesGroup(held, before.group));
+  if (isBefore(entry)) return;
+  list.splice(list.indexOf(entry), 1);
+  const at = destination.findIndex(isBefore);
+  destination.splice(at === -1 ? destination.length : at, 0, entry);
+}
+
+/** `file` with `change` applied. Every other key, in the file and in each
+ * entry, is kept: a writer keeps what it doesn't read, as with `_tags.json`.
+ * Something the change names that isn't there changes nothing. Throws
+ * BookmarkChangeRefused for a group name its siblings already hold. */
+export function withBookmarkChange(file: unknown, change: BookmarkChange): Record<string, unknown> {
+  const top = structuredClone(entriesOf(file));
+  const next = withEntries(file, top);
+  if ("add" in change) {
+    if (!holds(top, change.add)) top.push({ path: change.add });
+  } else if ("remove" in change) {
+    removeEverywhere(top, change.remove);
+  } else if ("move" in change) {
+    move(top, change.move, change.to);
+  } else if ("addGroup" in change) {
+    const list = listAt(top, change.parent);
+    if (list) {
+      refuseClash(list, change.addGroup);
+      list.push({ group: change.addGroup, bookmarks: [] });
+    }
+  } else if ("renameGroup" in change) {
+    const found = groupAt(top, change.renameGroup);
+    if (found) {
+      refuseClash(found.list, change.name, found.entry);
+      found.entry.group = change.name;
+    }
+  } else {
+    const found = groupAt(top, change.removeGroup);
+    if (found) found.list.splice(found.list.indexOf(found.entry), 1);
+  }
+  return next;
 }
 
 const isAtOrUnder = (path: string, entry: string) => path === entry || path.startsWith(`${entry}/`);
 
+// The entries with each bookmark's path rewritten, at any depth: a new path,
+// null to drop the bookmark, undefined to keep it. Undefined when none
+// changed.
+function rewrite(entries: unknown[], edit: (path: string) => string | null | undefined): unknown[] | undefined {
+  let changed = false;
+  const kept: unknown[] = [];
+  for (const entry of entries) {
+    if (isGroupEntry(entry)) {
+      const inner = rewrite(entry.bookmarks, edit);
+      changed ||= inner !== undefined;
+      kept.push(inner ? { ...entry, bookmarks: inner } : entry);
+      continue;
+    }
+    const path = pathOf(entry);
+    const next = path === undefined ? undefined : edit(path);
+    if (next === undefined) kept.push(entry);
+    else {
+      changed = true;
+      if (next !== null) kept.push({ ...(entry as Record<string, unknown>), path: next });
+    }
+  }
+  return changed ? kept : undefined;
+}
+
 /** After `from` moved to `to`: each bookmark on it or inside it follows, its
  * entry's other keys kept. Undefined when none did. */
 export function bookmarksAfterMove(file: unknown, from: string, to: string): Record<string, unknown> | undefined {
-  let changed = false;
-  const entries = entriesOf(file).map((entry) => {
-    const path = pathOf(entry);
-    if (path === undefined || !isAtOrUnder(path, from)) return entry;
-    changed = true;
-    return { ...(entry as Record<string, unknown>), path: to + path.slice(from.length) };
-  });
-  return changed ? withEntries(file, entries) : undefined;
+  const entries = rewrite(entriesOf(file), (path) =>
+    isAtOrUnder(path, from) ? to + path.slice(from.length) : undefined,
+  );
+  return entries && withEntries(file, entries);
 }
 
-/** After `removed` was deleted: each bookmark on it or inside it goes.
- * Undefined when none did. */
+/** After `removed` was deleted: each bookmark on it or inside it goes, and
+ * the groups stay. Undefined when none did. */
 export function bookmarksAfterDelete(file: unknown, removed: string): Record<string, unknown> | undefined {
-  const entries = entriesOf(file);
-  const kept = entries.filter((entry) => {
-    const path = pathOf(entry);
-    return path === undefined || !isAtOrUnder(path, removed);
-  });
-  return kept.length === entries.length ? undefined : withEntries(file, kept);
+  const entries = rewrite(entriesOf(file), (path) => (isAtOrUnder(path, removed) ? null : undefined));
+  return entries && withEntries(file, entries);
 }
+
+// A group spans lines, its own list indented a step under it; anything else
+// is one line.
+const bookmarkLines: EntryLines = (entry, indent) => {
+  if (!isGroupEntry(entry)) return indent + (isRecord(entry) ? `{ ${entryFields(entry)} }` : JSON.stringify(entry));
+  const { bookmarks, ...rest } = entry;
+  const head = `${indent}{ ${entryFields(rest)}, "bookmarks": [`;
+  if (bookmarks.length === 0) return `${head}] }`;
+  return `${head}\n${bookmarks.map((inner) => bookmarkLines(inner, `${indent}  `)).join(",\n")}\n${indent}] }`;
+};
 
 /** The file as Pragma writes it: one line per bookmark, so adding, moving or
  * removing one is a one-line diff. Any other key keeps its value. */
 export function serializeBookmarksFile(file: Record<string, unknown>): string {
-  return serializeEntryListFile(file, "bookmarks");
+  return serializeEntryListFile(file, "bookmarks", bookmarkLines);
 }

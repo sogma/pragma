@@ -6,19 +6,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const entryLine = (entry: unknown): string =>
-  isRecord(entry)
-    ? `{ ${Object.entries(entry)
-        .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
-        .join(", ")} }`
-    : JSON.stringify(entry);
+/** A record's keys and values as one line writes them, braces left out. */
+export const entryFields = (entry: Record<string, unknown>): string =>
+  Object.entries(entry)
+    .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+    .join(", ");
 
-/** `file` as Pragma writes it, each array `listKeys` names one entry a line. */
-export function serializeEntryListFile(file: Record<string, unknown>, listKeys: string | readonly string[]): string {
+const entryLine = (entry: unknown): string => (isRecord(entry) ? `{ ${entryFields(entry)} }` : JSON.stringify(entry));
+
+/** An entry's text at `indent`, as a list writes it. */
+export type EntryLines = (entry: unknown, indent: string) => string;
+
+const oneLine: EntryLines = (entry, indent) => indent + entryLine(entry);
+
+/** `file` as Pragma writes it, each array `listKeys` names one entry a line.
+ * An entry holding a list of its own spans lines through `entryLines`. */
+export function serializeEntryListFile(
+  file: Record<string, unknown>,
+  listKeys: string | readonly string[],
+  entryLines: EntryLines = oneLine,
+): string {
   const lists = typeof listKeys === "string" ? [listKeys] : listKeys;
   const members = Object.entries(file).map(([key, value]) => {
     if (lists.includes(key) && Array.isArray(value)) {
-      const lines = value.map((entry) => `    ${entryLine(entry)}`).join(",\n");
+      const lines = value.map((entry) => entryLines(entry, "    ")).join(",\n");
       return `  ${JSON.stringify(key)}: [${value.length > 0 ? `\n${lines}\n  ` : ""}]`;
     }
     return `  ${JSON.stringify(key)}: ${JSON.stringify(value, null, 2).replace(/\n/g, "\n  ")}`;

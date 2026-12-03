@@ -468,9 +468,13 @@ export interface LayoutGroup {
 // `expandedFolders` holds `lib:<id>/…` paths. A space whose folds were never
 // saved answers with every folder below its top level folded. `groups` run
 // left to right, and `focusedGroup` indexes into them.
+//
+// A bookmark group starts open, so `foldedBookmarkGroups` holds the folded
+// ones, each by its names.
 export interface LayoutResponse {
   collapsedFolders: string[];
   expandedFolders: string[];
+  foldedBookmarkGroups: string[][];
   /** The space folder the Space tree is zoomed into, absent for the whole space. */
   zoomedFolder?: string;
   groups: LayoutGroup[];
@@ -565,11 +569,19 @@ export interface SpaceBookmark {
   type?: "file" | "directory";
 }
 
-// The bookmarks `.pragma/bookmarks.json` holds, in its order. `problem`
-// says why a file that exists can't be read: it then holds none, and a
-// change is refused until the file is fixed.
+// A group of bookmarks, by its name, holding bookmarks and groups.
+export interface SpaceBookmarkGroup {
+  group: string;
+  bookmarks: SpaceBookmarkItem[];
+}
+
+export type SpaceBookmarkItem = SpaceBookmark | SpaceBookmarkGroup;
+
+// What `.pragma/bookmarks.json` holds, in its order. `problem` says why a
+// file that exists can't be read: it then holds none, and a change is
+// refused until the file is fixed.
 export interface SpaceBookmarksResponse {
-  bookmarks: SpaceBookmark[];
+  bookmarks: SpaceBookmarkItem[];
   problem?: string;
 }
 
@@ -1686,6 +1698,7 @@ export interface SwitchSpaceRequestBody {
 export interface LayoutRequestBody {
   collapsedFolders?: string[];
   expandedFolders?: string[];
+  foldedBookmarkGroups?: string[][];
   zoomedFolder?: string;
   groups?: LayoutGroup[];
   focusedGroup?: number;

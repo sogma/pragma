@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  BookmarkChangeRefused,
+  bookmarkGroupName,
   bookmarkPath,
-  bookmarkPaths,
   bookmarksAfterDelete,
   bookmarksAfterMove,
+  bookmarkTree,
   sameBookmark,
   serializeBookmarksFile,
   withBookmarkChange,
 } from "../../src/protocol/bookmarks.ts";
 
 const file = (...paths: string[]) => ({ bookmarks: paths.map((path) => ({ path })) });
+const group = (name: string, ...bookmarks: unknown[]) => ({ group: name, bookmarks });
+const at = (path: string) => ({ path });
 
 describe("a bookmark's path", () => {
   it("is the rooted path in its one spelling", () => {
@@ -33,17 +37,33 @@ describe("a bookmark's path", () => {
   });
 });
 
+describe("a group's name", () => {
+  it("is trimmed, and shows something on one line", () => {
+    expect(bookmarkGroupName("  Refs ")).toBe("Refs");
+    for (const input of ["", "   ", "a\nb", "tab\there"]) expect(bookmarkGroupName(input), input).toBeUndefined();
+  });
+});
+
 describe("reading the file", () => {
   it("lists each bookmark once, in file order, skipping entries with no path", () => {
     const parsed = {
-      bookmarks: [{ path: "b.md" }, { title: "a group" }, { path: "a.md" }, { path: "B.md" }, { path: ".hidden" }, 7],
+      bookmarks: [{ path: "b.md" }, { title: "a note" }, { path: "a.md" }, { path: "B.md" }, { path: ".hidden" }, 7],
     };
-    expect(bookmarkPaths(parsed)).toEqual(["b.md", "a.md"]);
+    expect(bookmarkTree(parsed)).toEqual([at("b.md"), at("a.md")]);
+  });
+
+  // A bookmark is in the file once: a later entry naming it, in any group,
+  // is skipped.
+  it("reads groups at any depth, each bookmark once across them", () => {
+    const parsed = {
+      bookmarks: [at("a.md"), group("Refs", at("b.md"), group("Old", at("A.md"), at("c.md"))), group("  ", at("d.md"))],
+    };
+    expect(bookmarkTree(parsed)).toEqual([at("a.md"), group("Refs", at("b.md"), group("Old", at("c.md")))]);
   });
 
   it("reads nothing from a file without a list", () => {
-    expect(bookmarkPaths(undefined)).toEqual([]);
-    expect(bookmarkPaths({ bookmarks: "a.md" })).toEqual([]);
+    expect(bookmarkTree(undefined)).toEqual([]);
+    expect(bookmarkTree({ bookmarks: "a.md" })).toEqual([]);
   });
 });
 
@@ -54,28 +74,100 @@ describe("one change", () => {
     expect(withBookmarkChange(undefined, { add: "a.md" })).toEqual(file("a.md"));
   });
 
-  it("removes every entry naming the bookmark", () => {
+  it("adds a bookmark a group holds already nowhere else", () => {
+    const held = { bookmarks: [group("Refs", at("a.md"))] };
+    expect(withBookmarkChange(held, { add: "A.md" })).toEqual(held);
+  });
+
+  it("removes every entry naming the bookmark, in any group", () => {
     expect(withBookmarkChange(file("a.md", "b.md", "A.md"), { remove: "a.md" })).toEqual(file("b.md"));
+    expect(withBookmarkChange({ bookmarks: [group("Refs", at("a.md"), at("b.md"))] }, { remove: "a.md" })).toEqual({
+      bookmarks: [group("Refs", at("b.md"))],
+    });
   });
 
   it("moves a bookmark before another, or last", () => {
-    expect(withBookmarkChange(file("a.md", "b.md", "c.md"), { move: "c.md", before: "a.md" })).toEqual(
-      file("c.md", "a.md", "b.md"),
+    const top = { group: [] };
+    expect(
+      withBookmarkChange(file("a.md", "b.md", "c.md"), { move: at("c.md"), to: { ...top, before: at("a.md") } }),
+    ).toEqual(file("c.md", "a.md", "b.md"));
+    expect(withBookmarkChange(file("a.md", "b.md", "c.md"), { move: at("a.md"), to: top })).toEqual(
+      file("b.md", "c.md", "a.md"),
     );
-    expect(withBookmarkChange(file("a.md", "b.md", "c.md"), { move: "a.md" })).toEqual(file("b.md", "c.md", "a.md"));
-    expect(withBookmarkChange(file("a.md", "b.md"), { move: "a.md", before: "gone.md" })).toEqual(file("b.md", "a.md"));
-    expect(withBookmarkChange(file("a.md", "b.md"), { move: "gone.md" })).toEqual(file("a.md", "b.md"));
+    expect(
+      withBookmarkChange(file("a.md", "b.md"), { move: at("a.md"), to: { ...top, before: at("gone.md") } }),
+    ).toEqual(file("b.md", "a.md"));
+    expect(withBookmarkChange(file("a.md", "b.md"), { move: at("gone.md"), to: top })).toEqual(file("a.md", "b.md"));
+  });
+
+  it("moves a bookmark into a group, out of one, and before a group", () => {
+    const start = { bookmarks: [at("a.md"), group("Refs", at("b.md")), at("c.md")] };
+    expect(withBookmarkChange(start, { move: at("a.md"), to: { group: ["refs"] } })).toEqual({
+      bookmarks: [group("Refs", at("b.md"), at("a.md")), at("c.md")],
+    });
+    expect(withBookmarkChange(start, { move: at("b.md"), to: { group: [] } })).toEqual({
+      bookmarks: [at("a.md"), group("Refs"), at("c.md"), at("b.md")],
+    });
+    expect(withBookmarkChange(start, { move: at("c.md"), to: { group: [], before: { group: "Refs" } } })).toEqual({
+      bookmarks: [at("a.md"), at("c.md"), group("Refs", at("b.md"))],
+    });
+    expect(withBookmarkChange(start, { move: at("a.md"), to: { group: ["Gone"] } })).toEqual(start);
+  });
+
+  it("moves a group with what it holds, never into itself", () => {
+    const start = { bookmarks: [group("Refs", at("a.md"), group("Old")), group("Work")] };
+    expect(withBookmarkChange(start, { move: { group: ["Refs"] }, to: { group: ["Work"] } })).toEqual({
+      bookmarks: [group("Work", group("Refs", at("a.md"), group("Old")))],
+    });
+    expect(withBookmarkChange(start, { move: { group: ["Refs", "Old"] }, to: { group: [] } })).toEqual({
+      bookmarks: [group("Refs", at("a.md")), group("Work"), group("Old")],
+    });
+    expect(withBookmarkChange(start, { move: { group: ["Refs"] }, to: { group: ["Refs"] } })).toEqual(start);
+    expect(withBookmarkChange(start, { move: { group: ["Refs"] }, to: { group: ["Refs", "Old"] } })).toEqual(start);
+  });
+
+  it("adds, renames and removes a group, what it holds going with it", () => {
+    const start = { bookmarks: [group("Refs", at("a.md"), group("Old", at("b.md"))), at("c.md")] };
+    expect(withBookmarkChange(start, { addGroup: "New group", parent: ["Refs"] })).toEqual({
+      bookmarks: [group("Refs", at("a.md"), group("Old", at("b.md")), group("New group")), at("c.md")],
+    });
+    expect(withBookmarkChange(start, { renameGroup: ["Refs", "Old"], name: "Archive" })).toEqual({
+      bookmarks: [group("Refs", at("a.md"), group("Archive", at("b.md"))), at("c.md")],
+    });
+    expect(withBookmarkChange(start, { renameGroup: ["Refs"], name: "refs" })).toEqual({
+      bookmarks: [group("refs", at("a.md"), group("Old", at("b.md"))), at("c.md")],
+    });
+    expect(withBookmarkChange(start, { removeGroup: ["Refs"] })).toEqual(file("c.md"));
+  });
+
+  // A change names a group by its names, so siblings never share one.
+  it("refuses a group name its siblings hold, folded as entry names are", () => {
+    const start = { bookmarks: [group("Refs"), group("Work", group("Old"))] };
+    expect(() => withBookmarkChange(start, { addGroup: "REFS", parent: [] })).toThrow(BookmarkChangeRefused);
+    expect(() => withBookmarkChange(start, { renameGroup: ["Work"], name: "refs" })).toThrow(BookmarkChangeRefused);
+    expect(() => withBookmarkChange(start, { move: { group: ["Work", "Old"] }, to: { group: [] } })).not.toThrow();
+    const clash = { bookmarks: [group("Old"), group("Work", group("old"))] };
+    expect(() => withBookmarkChange(clash, { move: { group: ["Work", "old"] }, to: { group: [] } })).toThrow(
+      BookmarkChangeRefused,
+    );
   });
 
   // A writer keeps what it doesn't read, in the file and in each entry.
   it("keeps every other key and entry", () => {
     const before = {
       $comment: "mine",
-      bookmarks: [{ path: "a.md", title: "Start here" }, { title: "a group", items: [] }, { path: "b.md" }],
+      bookmarks: [
+        { path: "a.md", title: "Start here" },
+        { title: "a note", items: [] },
+        { group: "Refs", color: "red", bookmarks: [{ path: "b.md" }] },
+      ],
     };
-    expect(withBookmarkChange(before, { move: "a.md" })).toEqual({
+    expect(withBookmarkChange(before, { move: at("a.md"), to: { group: ["Refs"] } })).toEqual({
       $comment: "mine",
-      bookmarks: [{ title: "a group", items: [] }, { path: "b.md" }, { path: "a.md", title: "Start here" }],
+      bookmarks: [
+        { title: "a note", items: [] },
+        { group: "Refs", color: "red", bookmarks: [{ path: "b.md" }, { path: "a.md", title: "Start here" }] },
+      ],
     });
   });
 });
@@ -99,6 +191,14 @@ describe("following the entries", () => {
     expect(bookmarksAfterDelete(file("notes/a.md", "notes", "notes-2/b.md"), "notes")).toEqual(file("notes-2/b.md"));
   });
 
+  it("follows and goes inside groups, the groups staying", () => {
+    const held = { bookmarks: [group("Refs", at("notes/a.md"), group("Old", at("notes/b.md"), at("c.md")))] };
+    expect(bookmarksAfterMove(held, "notes", "archive")).toEqual({
+      bookmarks: [group("Refs", at("archive/a.md"), group("Old", at("archive/b.md"), at("c.md")))],
+    });
+    expect(bookmarksAfterDelete(held, "notes")).toEqual({ bookmarks: [group("Refs", group("Old", at("c.md")))] });
+  });
+
   it("says when nothing changed", () => {
     expect(bookmarksAfterMove(file("a.md"), "b.md", "c.md")).toBeUndefined();
     expect(bookmarksAfterDelete(file("a.md"), "b.md")).toBeUndefined();
@@ -113,5 +213,28 @@ describe("writing the file", () => {
       '{\n  "$comment": "mine",\n  "bookmarks": [\n    { "path": "a.md" },\n    { "path": "lib:refs/b.png" }\n  ]\n}\n',
     );
     expect(serializeBookmarksFile({ bookmarks: [] })).toBe('{\n  "bookmarks": []\n}\n');
+  });
+
+  it("spans a group over lines, its list a step in", () => {
+    const written = serializeBookmarksFile({
+      bookmarks: [at("a.md"), { group: "Refs", color: "red", bookmarks: [at("b.md"), group("Old")] }],
+    });
+    expect(written).toBe(
+      [
+        "{",
+        '  "bookmarks": [',
+        '    { "path": "a.md" },',
+        '    { "group": "Refs", "color": "red", "bookmarks": [',
+        '      { "path": "b.md" },',
+        '      { "group": "Old", "bookmarks": [] }',
+        "    ] }",
+        "  ]",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    expect(JSON.parse(written)).toEqual({
+      bookmarks: [at("a.md"), { group: "Refs", color: "red", bookmarks: [at("b.md"), group("Old")] }],
+    });
   });
 });

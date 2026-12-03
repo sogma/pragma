@@ -66,11 +66,13 @@ import { clearSpaceGrants } from "../grants.ts";
 import { noticeRevision } from "../history.ts";
 import {
   type FolderState,
+  readFoldedBookmarkGroups,
   readFolderState,
   readLayoutGroups,
   readLocalSorts,
   readZoomedFolder,
   updateZoomedFolder,
+  writeFoldedBookmarkGroups,
   writeFolderState,
   writeLayoutGroups,
 } from "../layout.ts";
@@ -622,6 +624,7 @@ export function mountSpaceRoutes(
       const zoomedFolder = await readZoomedFolder(spaceRoot);
       return c.json<LayoutResponse>({
         ...(await readFolderState(spaceRoot)),
+        foldedBookmarkGroups: await readFoldedBookmarkGroups(spaceRoot),
         ...(zoomedFolder ? { zoomedFolder } : {}),
         ...(await readLayoutGroups(spaceRoot)),
       });
@@ -647,6 +650,16 @@ export function mountSpaceRoutes(
       folders[key] = value;
     }
     if (Object.keys(folders).length > 0) await writeFolderState(spaceRoot, folders);
+
+    const folded = body.foldedBookmarkGroups;
+    if (folded !== undefined) {
+      const isNames = (names: unknown) =>
+        Array.isArray(names) && names.length > 0 && names.every((name) => typeof name === "string");
+      if (!Array.isArray(folded) || !folded.every(isNames)) {
+        return c.text("foldedBookmarkGroups must be an array of groups, each an array of its names", 400);
+      }
+      await writeFoldedBookmarkGroups(spaceRoot, folded as string[][]);
+    }
 
     if (body.groups !== undefined) {
       if (

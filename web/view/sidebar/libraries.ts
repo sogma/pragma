@@ -162,10 +162,8 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
   const panel = document.createElement("section");
   panel.className = "sidebar-panel";
   panel.hidden = true;
-  // The title shares a row with the add button rather than sitting alone as
-  // the other panels' titles do — this is the first sidebar panel with an
-  // action of its own, and the row is what keeps the title's own metrics
-  // (see .sidebar-title) untouched by it.
+  // The title shares a row with the add button; the row is what keeps the
+  // title's own metrics (see .sidebar-title) untouched by it.
   const titleRow = document.createElement("div");
   titleRow.className = "sidebar-title-row";
   const title = document.createElement("h2");

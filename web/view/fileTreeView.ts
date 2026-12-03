@@ -25,34 +25,14 @@ import {
 import { cursorRing } from "../lib/cursorRing.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { countText, renderTreeIcon, renderTreeLoading } from "../lib/dom.ts";
+import { DROP_ZONE_CLASSES, type DropZone, dropZoneClass, dropZoneFor } from "../lib/dropZone.ts";
 import { attachEditInputHandlers, createPlaceholder, type PendingCreate } from "../lib/inlineEdit.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { describeSort } from "../services/folderSorts.ts";
 import { currentPlatform } from "../services/keybindings.ts";
 import type { ActiveRowMarker } from "./treeRows.ts";
 
-export type DropZone = "before" | "after" | "into";
-
-// Directories get a 25/50/25 split (top/bottom quarters reorder as a
-// sibling, the big middle band reparents into the folder, the conventional
-// tree behavior). Files have nothing meaningful an
-// "into" drop could mean, so they get a plain 50/50 before/after split.
-function dropZoneFor(event: DragEvent, label: HTMLElement, targetIsDirectory: boolean): DropZone {
-  const rect = label.getBoundingClientRect();
-  const ratio = rect.height === 0 ? 0.5 : (event.clientY - rect.top) / rect.height;
-  if (targetIsDirectory) {
-    if (ratio < 0.25) return "before";
-    if (ratio > 0.75) return "after";
-    return "into";
-  }
-  return ratio < 0.5 ? "before" : "after";
-}
-
-function dropZoneClass(zone: DropZone): string {
-  return zone === "before" ? "drag-over-top" : zone === "after" ? "drag-over-bottom" : "drag-over";
-}
-
-const DROP_ZONE_CLASSES = ["drag-over", "drag-over-top", "drag-over-bottom"];
+export type { DropZone } from "../lib/dropZone.ts";
 
 // Delete, and on macOS Cmd+Backspace too, the system's chord for deleting
 // a file.

@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   SpaceBookmark,
   SpaceBookmarkChangeRequestBody,
+  SpaceBookmarkGroup,
+  SpaceBookmarkItem,
   SpaceBookmarksResponse,
 } from "../../../../src/protocol/api.ts";
 import { DRAGGED_ENTRY_TYPE, draggedPathInFlight } from "../../../../web/core/paths.ts";
-import type { Bookmarks } from "../../../../web/services/bookmarks.ts";
+import { type Bookmarks, bookmarksIn, createBookmarkFolds } from "../../../../web/services/bookmarks.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
 import { COMMAND_PALETTE, type ContextMenuService, createMenus } from "../../../../web/services/menus.ts";
 import { createBookmarksView, dropPlace } from "../../../../web/view/sidebar/bookmarks.ts";
@@ -25,7 +27,7 @@ function list(initial: SpaceBookmarksResponse) {
   const bookmarks: Bookmarks = {
     list: () => answer.bookmarks,
     problem: () => answer.problem,
-    has: (path) => answer.bookmarks.some((bookmark) => bookmark.path.toLowerCase() === path.toLowerCase()),
+    has: (path) => bookmarksIn(answer.bookmarks).some((bookmark) => bookmark.path.toLowerCase() === path.toLowerCase()),
     loaded: () => answered,
     read: vi.fn(async () => {}),
     change,
@@ -38,20 +40,26 @@ function list(initial: SpaceBookmarksResponse) {
   return { bookmarks, change, settle };
 }
 
-function setup(initial: SpaceBookmarksResponse) {
+// Settles once this install's folds are in, which the view waits for.
+async function setup(initial: SpaceBookmarksResponse, folded: string[][] = []) {
   const { bookmarks, change, settle } = list(initial);
   const commands = createCommands();
   const menus = createMenus(commands);
   const contextMenu: ContextMenuService = { open: vi.fn(), close: vi.fn(), isOpen: () => false };
+  const confirm = vi.fn(async () => true);
+  const saveFolds = vi.fn(async (_groups: string[][]) => undefined);
+  const folds = createBookmarkFolds({ load: async () => folded, save: saveFolds });
   let moveHighlight: ((path: string | undefined) => void) | undefined;
   const open = vi.fn();
   const revealFolder = vi.fn();
   const openFolder = vi.fn();
   const view = createBookmarksView({
     bookmarks,
+    folds,
     commands,
     menus,
     contextMenu,
+    dialog: () => ({ confirm }),
     active: {
       subscribe: (listener) => {
         moveHighlight = listener;
@@ -63,8 +71,12 @@ function setup(initial: SpaceBookmarksResponse) {
     showExtensions: () => false,
   });
   document.body.append(view.panel);
+  await folds.load();
+  await Promise.resolve();
   const rows = () => [...view.panel.querySelectorAll<HTMLElement>(".bookmark-row .node-label")];
+  const groups = () => [...view.panel.querySelectorAll<HTMLElement>(".bookmark-group .node-label")];
   const message = () => view.panel.querySelector(".sidebar-panel-empty") as HTMLElement;
+  const field = () => view.panel.querySelector<HTMLInputElement>(".bookmarks-list .editing input");
   return {
     view,
     bookmarks,
@@ -73,10 +85,14 @@ function setup(initial: SpaceBookmarksResponse) {
     commands,
     menus,
     contextMenu,
+    confirm,
+    saveFolds,
     open,
     revealFolder,
     openFolder,
     rows,
+    groups,
+    field,
     message,
     highlight: (path?: string) => moveHighlight?.(path),
   };
@@ -84,15 +100,20 @@ function setup(initial: SpaceBookmarksResponse) {
 
 const file = (path: string): SpaceBookmark => ({ path, type: "file" });
 const folder = (path: string): SpaceBookmark => ({ path, type: "directory" });
+const group = (name: string, ...bookmarks: SpaceBookmarkItem[]): SpaceBookmarkGroup => ({ group: name, bookmarks });
 const none: CommandContext = { tab: { kind: "empty" }, pane: undefined };
+
+const names = (labels: HTMLElement[]) => labels.map((label) => label.querySelector(".node-name")?.textContent);
+const press = (target: HTMLElement, key: string) =>
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
 
 afterEach(() => {
   document.body.replaceChildren();
 });
 
 describe("the Bookmarks view", () => {
-  it("is a rail view, titled and hidden until shown", () => {
-    const { view, bookmarks } = setup({ bookmarks: [] });
+  it("is a rail view, titled and hidden until shown", async () => {
+    const { view, bookmarks } = await setup({ bookmarks: [] });
     expect([view.id, view.label]).toEqual(["bookmarks", "Bookmarks"]);
     expect(view.panel.hidden).toBe(true);
     expect(view.panel.querySelector(".sidebar-title")?.textContent).toBe("Bookmarks");
@@ -100,36 +121,30 @@ describe("the Bookmarks view", () => {
     expect(bookmarks.read).toHaveBeenCalledOnce();
   });
 
-  it("shows nothing until the list's first answer, then says it is empty", () => {
-    const { message, settle } = setup({ bookmarks: [] });
+  it("shows nothing until the list's first answer, then says it is empty", async () => {
+    const { message, settle } = await setup({ bookmarks: [] });
     expect(message().hidden).toBe(true);
     settle();
     expect(message().hidden).toBe(false);
     expect(message().textContent).toBe("No bookmarks in this space yet.");
   });
 
-  it("draws a row per bookmark as the tree names its entry", () => {
-    const { rows, settle } = setup({
+  it("draws a row per bookmark as the tree names its entry", async () => {
+    const { rows, settle } = await setup({
       bookmarks: [file("notes/Plan.md"), folder("projects"), { path: "notes/gone.md" }, file("refs/archive.zip")],
     });
     settle();
-    expect(rows().map((row) => row.querySelector(".node-name")?.textContent)).toEqual([
-      "Plan",
-      "projects",
-      "gone",
-      "archive.zip",
-    ]);
+    expect(names(rows())).toEqual(["Plan", "projects", "gone", "archive.zip"]);
     expect(rows()[0].dataset.tooltip).toBe("notes/Plan.md");
     expect(rows()[2].dataset.tooltip).toBe("Not found: notes/gone.md");
     expect(rows()[2].parentElement?.classList.contains("missing")).toBe(true);
   });
 
-  it("names the folder of two bookmarks that share a name", () => {
-    const { rows, settle } = setup({
+  it("names the folder of two bookmarks that share a name, in any group", async () => {
+    const { rows, settle } = await setup({
       bookmarks: [
         file("projects/one/README.md"),
-        file("projects/two/readme.md"),
-        file("lib:refs/README.md"),
+        group("Refs", file("projects/two/readme.md"), file("lib:refs/README.md")),
         file("a.md"),
       ],
     });
@@ -142,36 +157,40 @@ describe("the Bookmarks view", () => {
     ]);
   });
 
-  it("says why when the file doesn't read", () => {
-    const { rows, message, settle } = setup({ bookmarks: [], problem: ".pragma/bookmarks.json doesn't parse" });
+  it("says why when the file doesn't read, and offers no new group", async () => {
+    const { view, rows, message, settle } = await setup({
+      bookmarks: [],
+      problem: ".pragma/bookmarks.json doesn't parse",
+    });
     settle();
     expect(message().textContent).toBe(".pragma/bookmarks.json doesn't parse");
     expect(rows()).toEqual([]);
+    expect(view.panel.querySelector<HTMLElement>(".bookmarks-new-group")?.hidden).toBe(true);
   });
 
-  it("opens a file, reveals a folder and leaves a missing entry be", () => {
-    const { rows, settle, open, revealFolder } = setup({
+  it("opens a file, reveals a folder and leaves a missing entry be", async () => {
+    const { rows, settle, open, revealFolder } = await setup({
       bookmarks: [file("notes/a.md"), folder("projects"), { path: "gone.md" }],
     });
     settle();
     rows()[0].click();
     expect(open).toHaveBeenCalledWith("notes/a.md", { from: { anchor: rows()[0] }, place: undefined });
-    rows()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    press(rows()[1], "Enter");
     expect(revealFolder).toHaveBeenCalledWith("projects");
     rows()[2].click();
     expect(open).toHaveBeenCalledTimes(1);
     expect(revealFolder).toHaveBeenCalledTimes(1);
   });
 
-  it("marks the open file's row, as the tree does", () => {
-    const { rows, highlight, settle } = setup({ bookmarks: [file("a.md"), file("b.md")] });
+  it("marks the open file's row, as the tree does", async () => {
+    const { rows, highlight, settle } = await setup({ bookmarks: [file("a.md"), file("b.md")] });
     highlight("b.md");
     settle();
     expect(rows().map((row) => row.classList.contains("active"))).toEqual([false, true]);
   });
 
-  it("hands its menu the entry to open and the bookmark to remove", () => {
-    const { rows, settle, contextMenu } = setup({
+  it("hands its menu the entry to open and the bookmark to remove", async () => {
+    const { rows, settle, contextMenu } = await setup({
       bookmarks: [file("a.md"), folder("projects"), { path: "gone.md" }],
     });
     settle();
@@ -186,9 +205,156 @@ describe("the Bookmarks view", () => {
   });
 });
 
+describe("groups", () => {
+  const start = () => ({
+    bookmarks: [file("a.md"), group("Refs", file("b.md"), group("Old", file("c.md"))), group("Work")],
+  });
+
+  it("draw a row each, what they hold a step in under them", async () => {
+    const { view, rows, groups, settle } = await setup(start());
+    settle();
+    expect(names(groups())).toEqual(["Refs", "Old", "Work"]);
+    expect(names(rows())).toEqual(["a", "b", "c"]);
+    const order = [...view.panel.querySelectorAll<HTMLElement>(".bookmarks-list .node-label")];
+    expect(order.map((label) => [label.textContent, label.style.getPropertyValue("--depth")])).toEqual([
+      ["a", "0"],
+      ["Refs", "0"],
+      ["b", "1"],
+      ["Old", "1"],
+      ["c", "2"],
+      ["Work", "0"],
+    ]);
+    expect(groups()[0].querySelector(".node-icon")).toBeNull();
+    expect(groups()[0].dataset.tooltip).toBe("2 bookmarks");
+    expect(order[4].parentElement?.querySelectorAll(".tree-guides > span")).toHaveLength(2);
+  });
+
+  it("fold on a click or Enter, as this install saved them", async () => {
+    const { rows, groups, settle, saveFolds } = await setup(start(), [["Refs", "Old"]]);
+    settle();
+    expect(names(rows())).toEqual(["a", "b"]);
+    expect(groups()[1].parentElement?.classList.contains("collapsed")).toBe(true);
+    groups()[0].click();
+    expect(names(rows())).toEqual(["a"]);
+    expect(saveFolds).toHaveBeenLastCalledWith([["Refs", "Old"], ["Refs"]]);
+    press(groups()[0], "Enter");
+    expect(names(rows())).toEqual(["a", "b"]);
+  });
+
+  it("start with a name typed where the new group goes, never two of one name", async () => {
+    const { view, field, change, settle } = await setup({ bookmarks: [group("New group")] });
+    settle();
+    view.panel.querySelector<HTMLButtonElement>(".bookmarks-new-group")?.click();
+    expect(field()?.value).toBe("New group 2");
+    field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(field()).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+    view.panel.querySelector<HTMLButtonElement>(".bookmarks-new-group")?.click();
+    const input = field() as HTMLInputElement;
+    input.value = "  Refs  ";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(change).toHaveBeenCalledWith({ addGroup: "Refs", parent: [] });
+  });
+
+  it("show the name field in an empty list too", async () => {
+    const { view, field, message, settle } = await setup({ bookmarks: [] });
+    settle();
+    view.panel.querySelector<HTMLButtonElement>(".bookmarks-new-group")?.click();
+    expect(message().hidden).toBe(true);
+    expect(field()?.value).toBe("New group");
+  });
+
+  // A redraw would blur the field, which commits it.
+  it("redraw only once the name is in", async () => {
+    const { view, field, rows, settle } = await setup({ bookmarks: [file("a.md")] });
+    settle();
+    view.panel.querySelector<HTMLButtonElement>(".bookmarks-new-group")?.click();
+    const input = field();
+    settle({ bookmarks: [file("a.md"), file("b.md")] });
+    expect(field()).toBe(input);
+    input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("hand their menu the group by its names", async () => {
+    const { groups, settle, contextMenu, menus } = await setup(start());
+    settle();
+    groups()[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }));
+    const [options] = vi.mocked(contextMenu.open).mock.calls[0];
+    expect([options.menu, options.arg]).toEqual(["bookmark-group", { bookmarkGroup: ["Refs", "Old"] }]);
+    const labels = (arg: unknown) => menus.resolve("bookmark-group", none, arg).map((item) => item.label);
+    expect(labels(options.arg)).toEqual(["New Group", "Rename…", "Move to", "Remove Group…"]);
+    expect(labels({ bookmarkGroup: ["Work"] })).toEqual(["New Group", "Rename…", "Move to", "Remove Group"]);
+  });
+
+  it("rename in place, a name left as it was writing nothing", async () => {
+    const { field, settle, menus, change } = await setup(start(), [["Refs", "Old"]]);
+    settle();
+    const rename = menus.resolve("bookmark-group", none, { bookmarkGroup: ["Refs", "Old"] })[1];
+    await rename.run?.(none, { bookmarkGroup: ["Refs", "Old"] });
+    expect(field()?.value).toBe("Old");
+    field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(change).not.toHaveBeenCalled();
+    await rename.run?.(none, { bookmarkGroup: ["Refs", "Old"] });
+    (field() as HTMLInputElement).value = "Archive";
+    field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(change).toHaveBeenCalledWith({ renameGroup: ["Refs", "Old"], name: "Archive" });
+  });
+
+  it("ask before a group goes with what it holds", async () => {
+    const { settle, menus, change, confirm } = await setup(start());
+    settle();
+    const remove = (names: string[]) =>
+      menus.resolve("bookmark-group", none, { bookmarkGroup: names }).at(-1)?.run?.(none, { bookmarkGroup: names });
+    confirm.mockResolvedValueOnce(false);
+    await remove(["Refs"]);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Remove “Refs”?",
+        message: "Its 2 bookmarks and 1 group go with it. The files stay where they are.",
+      }),
+    );
+    expect(change).not.toHaveBeenCalled();
+    await remove(["Refs"]);
+    await vi.waitFor(() => expect(change).toHaveBeenCalledWith({ removeGroup: ["Refs"] }));
+    await remove(["Work"]);
+    await vi.waitFor(() => expect(change).toHaveBeenCalledWith({ removeGroup: ["Work"] }));
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("move a bookmark or a group from Move to, its own place checked", async () => {
+    const { settle, menus, change } = await setup(start());
+    settle();
+    const flyout = (menu: string, arg: unknown) =>
+      menus.resolve(menu, none, arg).find((item) => item.label === "Move to")?.submenu ?? [];
+    const rows = flyout("bookmark", { bookmark: "b.md", file: "b.md" });
+    expect(rows.map((row) => [row.label, row.style?.["--move-depth"], row.checked])).toEqual([
+      ["Bookmarks", "0", false],
+      ["Refs", "1", true],
+      ["Old", "2", false],
+      ["Work", "1", false],
+    ]);
+    await rows[3].run?.(none, undefined);
+    expect(change).toHaveBeenCalledWith({ move: { path: "b.md" }, to: { group: ["Work"] } });
+    expect(flyout("bookmark-group", { bookmarkGroup: ["Refs"] }).map((row) => row.label)).toEqual([
+      "Bookmarks",
+      "Work",
+    ]);
+  });
+
+  it("offer no Move to with nowhere else to go", async () => {
+    const { settle, menus } = await setup({ bookmarks: [file("a.md"), group("Refs")] });
+    settle();
+    const labels = (menu: string, arg: unknown) => menus.resolve(menu, none, arg).map((item) => item.label);
+    expect(labels("bookmark-group", { bookmarkGroup: ["Refs"] })).not.toContain("Move to");
+    expect(labels("bookmark", { bookmark: "a.md", file: "a.md" })).toContain("Move to");
+  });
+});
+
 describe("Bookmark and Remove from Bookmarks", () => {
-  it("offers whichever applies to the row a menu was opened on", () => {
-    const { settle, menus } = setup({ bookmarks: [file("notes/a.md")] });
+  it("offers whichever applies to the row a menu was opened on", async () => {
+    const { settle, menus } = await setup({ bookmarks: [group("Refs", file("notes/a.md"))] });
     settle();
     menus.register("tree", [
       { command: "bookmarks.add", group: "bookmark" },
@@ -201,7 +367,7 @@ describe("Bookmark and Remove from Bookmarks", () => {
   });
 
   it("asks the list for the change", async () => {
-    const { settle, commands, change } = setup({ bookmarks: [file("notes/a.md")] });
+    const { settle, commands, change } = await setup({ bookmarks: [file("notes/a.md")] });
     settle();
     await commands.run("bookmarks.add", none, {
       root: { library: "refs" },
@@ -211,14 +377,14 @@ describe("Bookmark and Remove from Bookmarks", () => {
     expect(change.mock.calls).toEqual([[{ add: "lib:refs/stills" }], [{ remove: "notes/a.md" }]]);
   });
 
-  it("adds nothing while the file doesn't read", () => {
-    const { settle, commands } = setup({ bookmarks: [], problem: "broken" });
+  it("adds nothing while the file doesn't read", async () => {
+    const { settle, commands } = await setup({ bookmarks: [], problem: "broken" });
     settle();
     expect(commands.isEnabled("bookmarks.add", none, { node: { type: "file", path: "a.md" } })).toBe(false);
   });
 
-  it("acts on the focused tab from the palette, under fixed names", () => {
-    const { menus } = setup({ bookmarks: [] });
+  it("acts on the focused tab from the palette, under fixed names", async () => {
+    const { menus } = await setup({ bookmarks: [] });
     expect(menus.commandsIn(COMMAND_PALETTE, none)).toEqual([
       { command: "bookmarks.add", label: "Bookmark" },
       { command: "bookmarks.remove", label: "Remove from Bookmarks" },
@@ -226,27 +392,37 @@ describe("Bookmark and Remove from Bookmarks", () => {
   });
 });
 
-describe("dragging a bookmark", () => {
-  const paths = ["a", "b", "c", "d"];
+describe("where a dragged item lands", () => {
+  const items = [file("a"), group("G", file("b"), group("H", file("c"))), file("d")];
+  const at = (path: string) => ({ path });
 
-  it("lands before the row under it, or after it from its lower half", () => {
-    expect(dropPlace(paths, "b", "a", false)).toBe("a");
-    expect(dropPlace(paths, "b", "c", true)).toBe("d");
-    expect(dropPlace(paths, "a", "d", false)).toBe("d");
-    expect(dropPlace(paths, "b", "d", true)).toBeUndefined();
+  it("before the row under it, after it, into a group or at the end", () => {
+    expect(dropPlace(items, at("d"), at("a"), "before")).toEqual({ group: [], before: at("a") });
+    expect(dropPlace(items, at("a"), at("b"), "after")).toEqual({ group: ["G"], before: { group: "H" } });
+    expect(dropPlace(items, at("a"), { group: ["G"] }, "into")).toEqual({ group: ["G"] });
+    expect(dropPlace(items, at("c"), at("d"), "after")).toEqual({ group: [] });
+    expect(dropPlace(items, at("b"), undefined, "after")).toEqual({ group: [] });
   });
 
-  it("stays put when the drop is where it already is", () => {
-    expect(dropPlace(paths, "b", "a", true)).toBeNull();
-    expect(dropPlace(paths, "b", "b", false)).toBeNull();
-    expect(dropPlace(paths, "b", "b", true)).toBeNull();
-    expect(dropPlace(paths, "b", "c", false)).toBeNull();
-    expect(dropPlace(paths, "d", "d", true)).toBeNull();
+  it("nowhere when it would stay where it is", () => {
+    expect(dropPlace(items, at("a"), at("a"), "after")).toBeUndefined();
+    expect(dropPlace(items, at("d"), { group: ["G"] }, "after")).toBeUndefined();
+    expect(dropPlace(items, at("c"), { group: ["G", "H"] }, "into")).toBeUndefined();
+    expect(dropPlace(items, at("d"), undefined, "after")).toBeUndefined();
   });
 
-  // jsdom draws no boxes, so every row's middle is at 0: a drop at 0 is its
-  // upper half, one below it the lower.
-  function drag(type: string, target: HTMLElement, clientY = 0, types = ["application/x-pragma-bookmark"]) {
+  it("nowhere inside a dragged group", () => {
+    expect(dropPlace(items, { group: ["G"] }, { group: ["G"] }, "into")).toBeUndefined();
+    expect(dropPlace(items, { group: ["G"] }, at("c"), "before")).toBeUndefined();
+    expect(dropPlace(items, { group: ["G", "H"] }, at("a"), "before")).toEqual({ group: [], before: at("a") });
+  });
+});
+
+describe("dragging a row", () => {
+  // jsdom draws no boxes, so each row is given one 24px tall at the top:
+  // 2 is its upper quarter, 12 its middle and 22 its lower quarter.
+  function drag(type: string, target: HTMLElement, clientY = 2, types = ["application/x-pragma-bookmark"]) {
+    target.getBoundingClientRect = () => ({ top: 0, height: 24 }) as DOMRect;
     const event = new Event(type, { bubbles: true, cancelable: true });
     const data = new Map<string, string>();
     const setData = (format: string, value: string) => data.set(format, value);
@@ -256,36 +432,59 @@ describe("dragging a bookmark", () => {
     return Object.assign(event, { data });
   }
 
-  it("moves the row it carries to where it is dropped", () => {
-    const { rows, settle, change } = setup({ bookmarks: [file("a.md"), file("b.md"), file("c.md")] });
+  it("moves the row it carries to where it is dropped", async () => {
+    const { rows, settle, change } = await setup({ bookmarks: [file("a.md"), file("b.md"), file("c.md")] });
     settle();
     drag("dragstart", rows()[2]);
     expect(drag("dragover", rows()[0]).defaultPrevented).toBe(true);
     expect(rows()[0].classList.contains("drag-over-top")).toBe(true);
     drag("drop", rows()[0]);
-    expect(change).toHaveBeenCalledWith({ move: "c.md", before: "a.md" });
+    expect(change).toHaveBeenCalledWith({ move: { path: "c.md" }, to: { group: [], before: { path: "a.md" } } });
     expect(rows()[0].classList.contains("drag-over-top")).toBe(false);
   });
 
-  it("moves a row dropped on the room under the last to the end", () => {
-    const { view, rows, settle, change } = setup({ bookmarks: [file("a.md"), file("b.md"), file("c.md")] });
+  it("drops into a group from its middle", async () => {
+    const { rows, groups, settle, change } = await setup({ bookmarks: [file("a.md"), group("Refs")] });
+    settle();
+    drag("dragstart", rows()[0]);
+    expect(drag("dragover", groups()[0], 12).defaultPrevented).toBe(true);
+    expect(groups()[0].classList.contains("drag-over")).toBe(true);
+    drag("drop", groups()[0], 12);
+    expect(change).toHaveBeenCalledWith({ move: { path: "a.md" }, to: { group: ["Refs"] } });
+  });
+
+  it("takes no drop where a row would stay put, or a group would go into itself", async () => {
+    const { rows, groups, settle } = await setup({ bookmarks: [group("Refs", file("a.md")), file("b.md")] });
+    settle();
+    drag("dragstart", rows()[1]);
+    expect(drag("dragover", rows()[1]).defaultPrevented).toBe(false);
+    document.dispatchEvent(new Event("dragend"));
+    drag("dragstart", groups()[0]);
+    expect(drag("dragover", rows()[0], 2).defaultPrevented).toBe(false);
+    expect(rows()[0].classList.contains("drag-over-top")).toBe(false);
+    expect(drag("dragover", rows()[1], 22).defaultPrevented).toBe(true);
+    document.dispatchEvent(new Event("dragend"));
+  });
+
+  it("moves a row dropped on the room under the last to the end", async () => {
+    const { view, rows, settle, change } = await setup({ bookmarks: [file("a.md"), file("b.md"), file("c.md")] });
     settle();
     drag("dragstart", rows()[0]);
     drag("drop", view.panel.querySelector(".bookmarks-list") as HTMLElement);
-    expect(change).toHaveBeenCalledWith({ move: "a.md" });
+    expect(change).toHaveBeenCalledWith({ move: { path: "a.md" }, to: { group: [] } });
   });
 
-  it("takes no drag that isn't a bookmark's", () => {
-    const { rows, settle, change } = setup({ bookmarks: [file("a.md"), file("b.md")] });
+  it("takes no drag that isn't a bookmark's", async () => {
+    const { rows, settle, change } = await setup({ bookmarks: [file("a.md"), file("b.md")] });
     settle();
-    expect(drag("dragover", rows()[0], 0, ["text/plain"]).defaultPrevented).toBe(false);
-    drag("drop", rows()[0], 0, ["text/plain"]);
+    expect(drag("dragover", rows()[0], 2, ["text/plain"]).defaultPrevented).toBe(false);
+    drag("drop", rows()[0], 2, ["text/plain"]);
     expect(change).not.toHaveBeenCalled();
   });
 
   // A redraw would detach the row the browser is carrying.
-  it("redraws only once the drop lands", () => {
-    const { rows, settle } = setup({ bookmarks: [file("a.md"), file("b.md")] });
+  it("redraws only once the drop lands", async () => {
+    const { rows, settle } = await setup({ bookmarks: [file("a.md"), file("b.md")] });
     settle();
     const carried = rows()[1];
     drag("dragstart", carried);
@@ -297,8 +496,8 @@ describe("dragging a bookmark", () => {
   });
 
   // What a note, a Flow or a field reads off a tree row's drag.
-  it("carries its entry as the tree row's drag does", () => {
-    const { rows, settle } = setup({ bookmarks: [file("lib:refs/cat.png"), folder("projects")] });
+  it("carries its entry as the tree row's drag does", async () => {
+    const { rows, settle } = await setup({ bookmarks: [file("lib:refs/cat.png"), folder("projects")] });
     settle();
     expect(Object.fromEntries(drag("dragstart", rows()[0]).data)).toEqual({
       "application/x-pragma-bookmark": "lib:refs/cat.png",
@@ -312,11 +511,13 @@ describe("dragging a bookmark", () => {
     document.dispatchEvent(new Event("dragend"));
   });
 
-  it("carries only its place in the list when its entry is missing", () => {
-    const { rows, settle } = setup({ bookmarks: [{ path: "gone.md" }] });
+  it("carries only its place in the list when its entry is missing, or it is a group", async () => {
+    const { rows, groups, settle } = await setup({ bookmarks: [{ path: "gone.md" }, group("Refs")] });
     settle();
     expect([...drag("dragstart", rows()[0]).data.keys()]).toEqual(["application/x-pragma-bookmark"]);
     expect(draggedPathInFlight()).toBeUndefined();
+    document.dispatchEvent(new Event("dragend"));
+    expect([...drag("dragstart", groups()[0]).data.keys()]).toEqual(["application/x-pragma-bookmark"]);
     document.dispatchEvent(new Event("dragend"));
   });
 });

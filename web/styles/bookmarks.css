@@ -1,6 +1,6 @@
-/* The Bookmarks view: a row per bookmark, drawn with the tree's row rules so
-   an entry reads the same in both. Only what sets a bookmark's row apart is
-   here. */
+/* The Bookmarks view: a row per bookmark or group, drawn with the tree's row
+   rules so an entry reads the same in both, and a group as a folder's row
+   without its icon. Only what sets these rows apart is here. */
 
 /* The panel's one scroller, its rows flush with the title as the Space
    view's top level is. */
@@ -12,8 +12,13 @@
   padding-right: 8px;
 }
 
+/* Positioned for its indent guides, which the tree's rules draw. */
+.file-tree .bookmarks-list .tree-row {
+  position: relative;
+}
+
 /* Each row takes focus, so its ring is the tree cursor's. */
-.file-tree .bookmark-row > .node-label:focus-visible {
+.file-tree .bookmarks-list .node-label:focus-visible {
   outline: 1px solid var(--text-faint);
   outline-offset: -1px;
 }
@@ -32,4 +37,13 @@
    than the Trash's. */
 .file-tree .bookmark-row.missing > .node-label {
   color: var(--text-faint);
+}
+
+.bookmarks-new-group > .sidebar-title-action-icon {
+  mask-image: var(--icon-folder-plus);
+}
+
+/* The Move to flyout's rows, a tree's step in per group around each. */
+.context-menu .bookmark-move-row {
+  padding-inline-start: calc(8px + var(--move-depth, 0) * 10px);
 }

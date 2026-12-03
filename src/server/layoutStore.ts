@@ -1,8 +1,8 @@
 // Each space's remembered layout on this install: open tabs, folded, sorted
-// and zoomed-into folders, each Table's layout, which Flows show App mode,
-// and each context's frame folder, guides, look and card mode. Host state,
-// kept by the space's id and never inside the space (docs/architecture.md,
-// Space identity and state ownership).
+// and zoomed-into folders, folded bookmark groups, each Table's layout, which
+// Flows show App mode, and each context's frame folder, guides, look and card
+// mode. Host state, kept by the space's id and never inside the space
+// (docs/architecture.md, Space identity and state ownership).
 import {
   HostStateParseError,
   readHostStateFile,
@@ -42,6 +42,9 @@ export interface ContextViewRecord {
 export interface LayoutStore {
   folders(spaceId: string): Promise<SavedFolders>;
   setFolders(spaceId: string, folders: SavedFolders): Promise<void>;
+  // Each folded bookmark group by its names from the top; a group starts open.
+  foldedBookmarkGroups(spaceId: string): Promise<string[][]>;
+  setFoldedBookmarkGroups(spaceId: string, groups: string[][]): Promise<void>;
   // The space folder the Space tree is zoomed into, absent for none. A
   // change returning "" zooms out.
   zoomedFolder(spaceId: string): Promise<string | undefined>;
@@ -77,6 +80,7 @@ export function layoutStore(): LayoutStore {
 }
 
 interface LayoutFile extends SavedFolders, SavedGroups {
+  foldedBookmarkGroups?: unknown;
   zoomedFolder?: unknown;
   localSorts?: Record<string, unknown>;
   tableLayouts?: Record<string, unknown>;
@@ -87,6 +91,12 @@ interface LayoutFile extends SavedFolders, SavedGroups {
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isGroupNames = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length > 0 && value.every((name) => typeof name === "string");
+
+const foldedBookmarkGroupsOf = (file: LayoutFile): string[][] =>
+  Array.isArray(file.foldedBookmarkGroups) ? file.foldedBookmarkGroups.filter(isGroupNames) : [];
 
 const zoomedFolderOf = (file: LayoutFile): string | undefined =>
   typeof file.zoomedFolder === "string" && file.zoomedFolder !== "" ? file.zoomedFolder : undefined;
@@ -155,6 +165,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
       const {
         collapsedFolders,
         expandedFolders,
+        foldedBookmarkGroups,
         zoomedFolder,
         groups,
         focusedGroup,
@@ -167,6 +178,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
       return {
         collapsedFolders,
         expandedFolders,
+        foldedBookmarkGroups,
         zoomedFolder,
         groups,
         focusedGroup,
@@ -195,6 +207,9 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
       };
     },
     setFolders: (spaceId, folders) => change(spaceId, (file) => ({ ...file, ...folders })),
+    foldedBookmarkGroups: async (spaceId) => foldedBookmarkGroupsOf(read(spaceId)),
+    setFoldedBookmarkGroups: (spaceId, groups) =>
+      change(spaceId, (file) => ({ ...file, foldedBookmarkGroups: groups })),
     zoomedFolder: async (spaceId) => zoomedFolderOf(read(spaceId)),
     updateZoomedFolder: (spaceId, edit) =>
       change(spaceId, (file) => {

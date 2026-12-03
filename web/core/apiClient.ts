@@ -1069,6 +1069,15 @@ export async function postSetFolderState(collapsedFolders: string[], expandedFol
   });
 }
 
+/** Every folded bookmark group, each by its names from the top. */
+export async function postFoldedBookmarkGroups(foldedBookmarkGroups: string[][]): Promise<void> {
+  await requestVoid("/api/space/layout", {
+    method: "POST",
+    body: { foldedBookmarkGroups } satisfies LayoutRequestBody,
+    fallback: "Saving the layout failed",
+  });
+}
+
 /** The folder the Space tree is zoomed into, "" for the whole space. */
 export async function postZoomedFolder(zoomedFolder: string): Promise<void> {
   await requestVoid("/api/space/layout", {

@@ -62,6 +62,17 @@ export async function updateZoomedFolder(
   await layoutStore().updateZoomedFolder(registered(spaceRoot), (folder) => change(folder ?? ""));
 }
 
+/** The bookmark groups folded on this install, each by its names. */
+export async function readFoldedBookmarkGroups(spaceRoot: string): Promise<string[][]> {
+  const id = spaceIdOf(spaceRoot);
+  return id === undefined ? [] : layoutStore().foldedBookmarkGroups(id);
+}
+
+/** Replaces the folded bookmark groups: the client always posts them all. */
+export async function writeFoldedBookmarkGroups(spaceRoot: string, groups: string[][]): Promise<void> {
+  await layoutStore().setFoldedBookmarkGroups(registered(spaceRoot), groups);
+}
+
 export type GroupState = Pick<LayoutResponse, "groups" | "focusedGroup">;
 
 /** Groups never saved open the space's root README.md, the page that says

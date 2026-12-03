@@ -222,9 +222,9 @@
   padding-left: 4px;
 }
 
-/* The Libraries panel's title row: the title plus its one action. Only this
-   panel has an action, so the row sits beside .sidebar-title rather than
-   replacing it. */
+/* A panel's title row: the title plus the panel's own action. The row sits
+   around .sidebar-title rather than replacing it, so the title keeps its
+   metrics in every panel. */
 .sidebar-title-row {
   display: flex;
   align-items: center;

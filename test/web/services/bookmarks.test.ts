@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpaceBookmarksResponse } from "../../../src/protocol/api.ts";
 import type { Tab } from "../../../web/core/apiClient.ts";
 import * as workspace from "../../../web/core/workspace.ts";
-import { bookmarkTargetOf, createBookmarks } from "../../../web/services/bookmarks.ts";
+import {
+  bookmarksIn,
+  bookmarkTargetOf,
+  createBookmarkFolds,
+  createBookmarks,
+} from "../../../web/services/bookmarks.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 
 const answer = (...paths: string[]): SpaceBookmarksResponse => ({
@@ -30,7 +35,7 @@ describe("the bookmark list", () => {
     expect(bookmarks.loaded()).toBe(false);
     await bookmarks.read();
     expect(bookmarks.loaded()).toBe(true);
-    expect(bookmarks.list().map((bookmark) => bookmark.path)).toEqual(["a.md"]);
+    expect(bookmarksIn(bookmarks.list()).map((bookmark) => bookmark.path)).toEqual(["a.md"]);
     expect(bookmarks.has("A.md")).toBe(true);
     await bookmarks.change({ add: "b.md" });
     expect(api.change).toHaveBeenCalledWith({ add: "b.md" });
@@ -69,6 +74,60 @@ describe("the bookmark list", () => {
     slow.resolve(answer());
     await reading;
     expect(bookmarks.has("a.md")).toBe(true);
+  });
+
+  it("knows a bookmark a group holds", async () => {
+    const bookmarks = createBookmarks({
+      fetch: async () => ({
+        bookmarks: [{ group: "Refs", bookmarks: [{ group: "Old", bookmarks: [{ path: "a.md", type: "file" }] }] }],
+      }),
+      change: async () => answer(),
+    });
+    await bookmarks.read();
+    expect(bookmarks.has("a.md")).toBe(true);
+    expect(bookmarksIn(bookmarks.list()).map((bookmark) => bookmark.path)).toEqual(["a.md"]);
+  });
+});
+
+describe("which groups are folded", () => {
+  const setup = (saved: string[][] = []) => {
+    const api = { load: vi.fn(async () => saved), save: vi.fn(async () => undefined) };
+    return { api, folds: createBookmarkFolds(api) };
+  };
+
+  it("starts from what this install saved, and saves each fold", async () => {
+    const { api, folds } = setup([["Refs"]]);
+    await folds.load();
+    expect(folds.isFolded(["refs"])).toBe(true);
+    expect(folds.isFolded(["Work"])).toBe(false);
+    folds.setFolded(["Work"], true);
+    folds.setFolded(["Refs"], false);
+    expect(api.save).toHaveBeenLastCalledWith([["Work"]]);
+    folds.setFolded(["Work"], true);
+    expect(api.save).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts with every group open when the read fails", async () => {
+    const folds = createBookmarkFolds({
+      load: async () => {
+        throw new Error("offline");
+      },
+      save: async () => undefined,
+    });
+    await folds.load();
+    expect(folds.isFolded(["Refs"])).toBe(false);
+  });
+
+  it("follows a group renamed or moved, and forgets one removed, with the folds inside it", async () => {
+    const { api, folds } = setup([["Refs"], ["Refs", "Old"], ["Work"]]);
+    await folds.load();
+    folds.follow(["refs"], ["Work", "Refs"]);
+    expect(folds.isFolded(["Work", "Refs", "Old"])).toBe(true);
+    expect(folds.isFolded(["Refs"])).toBe(false);
+    folds.follow(["Work"]);
+    expect(api.save).toHaveBeenLastCalledWith([]);
+    folds.follow(["Gone"]);
+    expect(api.save).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -4,9 +4,9 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
-// The space's bookmarks over HTTP: the list read whole, one bookmark changed
-// per request against the file as it stands, and every move and delete the
-// server makes keeping them on their entries.
+// The space's bookmarks over HTTP: the list read whole, one bookmark or group
+// changed per request against the file as it stands, and every move and
+// delete the server makes keeping them on their entries.
 describe("API contract — bookmarks", () => {
   let testServer: TestServer;
   const bookmarksFile = () => path.join(testServer.spaceRoot, ".pragma", "bookmarks.json");
@@ -48,7 +48,9 @@ describe("API contract — bookmarks", () => {
         { path: "notes", type: "directory" },
       ],
     });
-    const moved = await (await change({ move: "notes", before: "notes/a.md" })).json();
+    const moved = await (
+      await change({ move: { path: "notes" }, to: { group: [], before: { path: "notes/a.md" } } })
+    ).json();
     expect(moved.bookmarks.map((bookmark: { path: string }) => bookmark.path)).toEqual(["notes", "notes/a.md"]);
     expect(await (await change({ remove: "notes" })).json()).toEqual({
       bookmarks: [{ path: "notes/a.md", type: "file" }],
@@ -56,14 +58,69 @@ describe("API contract — bookmarks", () => {
     expect(await readFile(bookmarksFile(), "utf8")).toBe('{\n  "bookmarks": [\n    { "path": "notes/a.md" }\n  ]\n}\n');
   });
 
+  it("groups bookmarks, a group named by its names from the top", async () => {
+    await change({ add: "notes/a.md" });
+    await change({ add: "notes/b.md" });
+    expect((await change({ addGroup: " Refs ", parent: [] })).status).toBe(200);
+    await change({ addGroup: "Old", parent: ["refs"] });
+    await change({ move: { path: "notes/a.md" }, to: { group: ["Refs"] } });
+    await change({ move: { path: "notes/b.md" }, to: { group: ["Refs", "Old"] } });
+    expect(await (await change({ renameGroup: ["Refs", "Old"], name: "Archive" })).json()).toEqual({
+      bookmarks: [
+        {
+          group: "Refs",
+          bookmarks: [
+            { group: "Archive", bookmarks: [{ path: "notes/b.md", type: "file" }] },
+            { path: "notes/a.md", type: "file" },
+          ],
+        },
+      ],
+    });
+    expect(await readFile(bookmarksFile(), "utf8")).toBe(
+      [
+        "{",
+        '  "bookmarks": [',
+        '    { "group": "Refs", "bookmarks": [',
+        '      { "group": "Archive", "bookmarks": [',
+        '        { "path": "notes/b.md" }',
+        "      ] },",
+        '      { "path": "notes/a.md" }',
+        "    ] }",
+        "  ]",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    expect((await post("/api/space/move", { from: "notes/b.md", to: "notes/c.md" })).status).toBe(200);
+    expect(JSON.stringify(await read())).toContain('"path":"notes/c.md"');
+    await post("/api/space/move", { from: "notes/c.md", to: "notes/b.md" });
+    const clash = await change({ addGroup: "refs", parent: [] });
+    expect(clash.status).toBe(409);
+    expect(await clash.text()).toBe("A group named “refs” is already there");
+    expect(await (await change({ removeGroup: ["Refs"] })).json()).toEqual({ bookmarks: [] });
+  });
+
   it("refuses a change that isn't one", async () => {
+    const one = "a change must add, remove or move one bookmark, or add, rename or remove one group";
     const refusals = [
-      [{}, "a change must add, remove or move one bookmark"],
-      [{ add: "notes/a.md", remove: "notes/a.md" }, "a change must add, remove or move one bookmark"],
+      [{}, one],
+      [{ add: "notes/a.md", remove: "notes/a.md" }, one],
       [{ add: 3 }, "add must be a path in the space or a library"],
       [{ add: ".trash/a.md" }, "add must be a path in the space or a library"],
       [{ remove: "../a.md" }, "remove must be a path in the space or a library"],
-      [{ move: "notes/a.md", before: "" }, "before must be a path in the space or a library"],
+      [{ move: "notes/a.md" }, "move must be a {path} in the space or a library, or a {group} by its names"],
+      [
+        { move: { group: [] }, to: { group: [] } },
+        "move must be a {path} in the space or a library, or a {group} by its names",
+      ],
+      [
+        { move: { path: "notes/a.md" }, to: { group: [], before: { path: "" } } },
+        "to must be a {group} by its names, with an optional {path} or {group} before",
+      ],
+      [{ addGroup: " ", parent: [] }, "addGroup must be a name with something to show on one line"],
+      [{ addGroup: "Refs" }, "parent must be a group by its names, [] for the top level"],
+      [{ renameGroup: ["Refs"], name: "a\nb" }, "name must have something to show on one line"],
+      [{ removeGroup: "Refs" }, "removeGroup must be a group by its names"],
     ] as const;
     for (const [body, message] of refusals) {
       const res = await change(body);

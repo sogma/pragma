@@ -1,17 +1,29 @@
 // The space's bookmarks, as the Bookmarks view draws them and every menu's
 // Bookmark item reads them, and the one way they change. A change names
-// one bookmark and the server applies it to `.pragma/bookmarks.json` as the
-// file stands, answering with every bookmark, so this copy is the file's
+// one bookmark or group and the server applies it to `.pragma/bookmarks.json`
+// as the file stands, answering with everything, so this copy is the file's
 // after each.
-import type { SpaceBookmark, SpaceBookmarkChangeRequestBody, SpaceBookmarksResponse } from "../../src/protocol/api.ts";
-import { bookmarkPath, sameBookmark } from "../../src/protocol/bookmarks.ts";
-import { fetchSpaceBookmarks, postSpaceBookmarkChange, type Tab } from "../core/apiClient.ts";
+import type {
+  SpaceBookmark,
+  SpaceBookmarkChangeRequestBody,
+  SpaceBookmarkItem,
+  SpaceBookmarksResponse,
+} from "../../src/protocol/api.ts";
+import { bookmarkPath, sameBookmark, sameGroupName } from "../../src/protocol/bookmarks.ts";
+import {
+  fetchLayout,
+  fetchSpaceBookmarks,
+  postFoldedBookmarkGroups,
+  postSpaceBookmarkChange,
+  type Tab,
+} from "../core/apiClient.ts";
 import * as workspace from "../core/workspace.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { CommandContext } from "./commands.ts";
 
 export interface Bookmarks {
-  list(): readonly SpaceBookmark[];
+  // The top level, groups holding the rest.
+  list(): readonly SpaceBookmarkItem[];
   // Why the bookmarks couldn't be read, as of the last answer.
   problem(): string | undefined;
   has(path: string): boolean;
@@ -37,6 +49,11 @@ const SPACE_BOOKMARKS: BookmarksApi = {
   change: (change) => postSpaceBookmarkChange(change),
 };
 
+/** Every bookmark, at any depth, in the order the list shows them. */
+export function bookmarksIn(items: readonly SpaceBookmarkItem[]): SpaceBookmark[] {
+  return items.flatMap((item) => ("group" in item ? bookmarksIn(item.bookmarks) : [item]));
+}
+
 export function createBookmarks(api: BookmarksApi = SPACE_BOOKMARKS): Bookmarks {
   const answer = new Emitter<SpaceBookmarksResponse>({ bookmarks: [] });
   // A read that set out before a change's answer landed may hold the file
@@ -51,7 +68,7 @@ export function createBookmarks(api: BookmarksApi = SPACE_BOOKMARKS): Bookmarks 
   return {
     list: () => answer.get().bookmarks,
     problem: () => answer.get().problem,
-    has: (path) => answer.get().bookmarks.some((bookmark) => sameBookmark(bookmark.path, path)),
+    has: (path) => bookmarksIn(answer.get().bookmarks).some((bookmark) => sameBookmark(bookmark.path, path)),
     loaded: () => answered,
     // A read that fails holds nothing, as a space with no bookmarks file
     // does, and says why.
@@ -75,6 +92,70 @@ export function createBookmarks(api: BookmarksApi = SPACE_BOOKMARKS): Bookmarks 
 }
 
 export const bookmarks = createBookmarks();
+
+/** Which groups the Bookmarks view shows folded on this install, each by its
+ * names from the top. A group starts open. */
+export interface BookmarkFolds {
+  isFolded(group: readonly string[]): boolean;
+  setFolded(group: readonly string[], folded: boolean): void;
+  /** Keeps a group's fold as it is renamed or moved to `to`, or forgets it
+   * and every fold inside it with no `to`. */
+  follow(from: readonly string[], to?: readonly string[]): void;
+  // Resolves once the saved folds are in; a failed read starts all open.
+  load(): Promise<void>;
+}
+
+export interface BookmarkFoldsApi {
+  load(): Promise<string[][]>;
+  save(groups: string[][]): Promise<void>;
+}
+
+const LAYOUT_FOLDS: BookmarkFoldsApi = {
+  load: async () => (await fetchLayout()).foldedBookmarkGroups,
+  save: (groups) => postFoldedBookmarkGroups(groups),
+};
+
+const startsWith = (group: readonly string[], prefix: readonly string[]) =>
+  prefix.length <= group.length && prefix.every((name, index) => sameGroupName(name, group[index]));
+
+export function createBookmarkFolds(api: BookmarkFoldsApi = LAYOUT_FOLDS): BookmarkFolds {
+  let folded: string[][] = [];
+  let loading: Promise<void> | undefined;
+  const at = (group: readonly string[]) =>
+    folded.findIndex((held) => held.length === group.length && startsWith(held, group));
+  // Best-effort, as the tree's folds are: a failed save never undoes the click.
+  const persist = () => void api.save(folded).catch(() => undefined);
+  return {
+    isFolded: (group) => at(group) !== -1,
+    setFolded(group, fold) {
+      const index = at(group);
+      if (fold === (index !== -1)) return;
+      if (fold) folded.push([...group]);
+      else folded.splice(index, 1);
+      persist();
+    },
+    follow(from, to) {
+      const next = folded.flatMap((held) => {
+        if (!startsWith(held, from)) return [held];
+        return to ? [[...to, ...held.slice(from.length)]] : [];
+      });
+      if (next.length === folded.length && next.every((held, index) => held === folded[index])) return;
+      folded = next;
+      persist();
+    },
+    load() {
+      loading ??= api.load().then(
+        (groups) => {
+          folded = groups;
+        },
+        () => undefined,
+      );
+      return loading;
+    },
+  };
+}
+
+export const bookmarkFolds = createBookmarkFolds();
 
 // A tab-strip menu's `{ groupId, index }`, as the tab it names.
 function tabAt(arg: unknown): Tab | undefined {

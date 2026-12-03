@@ -5,7 +5,7 @@ function setup(collapsedFolders: string[] = [], expandedFolders: string[] = [], 
   const save = vi.fn(async (_collapsed: string[], _expanded: string[]) => undefined);
   const load = vi.fn(async () => {
     if (loadFails) throw new Error("offline");
-    return { groups: [], focusedGroup: 0, collapsedFolders, expandedFolders };
+    return { groups: [], focusedGroup: 0, collapsedFolders, expandedFolders, foldedBookmarkGroups: [] };
   });
   const collapsed = createCollapsedFolders({ load, save });
   return { collapsed, save, load };
@@ -131,7 +131,13 @@ describe("persist", () => {
       throw new Error("disk full");
     });
     const collapsed = createCollapsedFolders({
-      load: async () => ({ groups: [], focusedGroup: 0, collapsedFolders: [], expandedFolders: [] }),
+      load: async () => ({
+        groups: [],
+        focusedGroup: 0,
+        collapsedFolders: [],
+        expandedFolders: [],
+        foldedBookmarkGroups: [],
+      }),
       save,
     });
     expect(() => collapsed.setCollapsed("a", true)).not.toThrow();

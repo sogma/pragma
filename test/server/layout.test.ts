@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, globalLayoutPath, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
+  readFoldedBookmarkGroups,
   readFolderState,
   readLayoutGroups,
   readZoomedFolder,
+  writeFoldedBookmarkGroups,
   writeFolderState,
   writeLayoutGroups,
 } from "../../src/server/layout.ts";
@@ -83,6 +85,55 @@ describe("folder state", () => {
     await writeLayoutGroups(root, { groups: [one, two], focusedGroup: 1 });
     expect(await readLayoutGroups(root)).toEqual({ groups: [one, two], focusedGroup: 1 });
     expect(await readFolderState(root)).toEqual({ collapsedFolders: ["a"], expandedFolders: ["lib:footage/stills"] });
+  });
+});
+
+describe("folded bookmark groups", () => {
+  it("reads none until saved, then each group by its names", async () => {
+    const root = space();
+    expect(await readFoldedBookmarkGroups(root)).toEqual([]);
+    await writeFoldedBookmarkGroups(root, [["Refs"], ["Refs", "Old"]]);
+    expect(await readFoldedBookmarkGroups(root)).toEqual([["Refs"], ["Refs", "Old"]]);
+  });
+
+  it("keeps the folder lists across a groups write, and the groups across a folder write", async () => {
+    const root = space();
+    await writeFolderState(root, { collapsedFolders: ["a"], expandedFolders: [] });
+    await writeFoldedBookmarkGroups(root, [["Refs"]]);
+    await writeFolderState(root, { collapsedFolders: ["b"] });
+    expect(await readFolderState(root)).toEqual({ collapsedFolders: ["b"], expandedFolders: [] });
+    expect(await readFoldedBookmarkGroups(root)).toEqual([["Refs"]]);
+  });
+
+  it("drops an entry that isn't a group's names, and reads a list that isn't one as none", async () => {
+    const root = space();
+    await writeFoldedBookmarkGroups(root, [["Refs"]]);
+    const file = layoutFile(root);
+    await writeFile(file, JSON.stringify({ foldedBookmarkGroups: [["Refs"], "Old", [3], []] }));
+    expect(await readFoldedBookmarkGroups(root)).toEqual([["Refs"]]);
+    await writeFile(file, JSON.stringify({ foldedBookmarkGroups: { Refs: true } }));
+    expect(await readFoldedBookmarkGroups(root)).toEqual([]);
+  });
+
+  it("are answered and saved by the layout route, which refuses a list of anything else", async () => {
+    const root = space();
+    const routes = spaceRoutes(createServedSpace(root), { ownMachine: true });
+    const post = async (body: unknown) =>
+      (
+        await routes().request("/api/space/layout", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      ).status;
+    expect(await post({ foldedBookmarkGroups: [["Refs", "Old"]] })).toBe(204);
+    expect((await (await routes().request("/api/space/layout")).json()).foldedBookmarkGroups).toEqual([
+      ["Refs", "Old"],
+    ]);
+    for (const foldedBookmarkGroups of ["Refs", [[]], [["Refs", 3]]]) {
+      expect(await post({ foldedBookmarkGroups }), JSON.stringify(foldedBookmarkGroups)).toBe(400);
+    }
+    expect(await readFoldedBookmarkGroups(root)).toEqual([["Refs", "Old"]]);
   });
 });
 

@@ -1,17 +1,18 @@
-// The space's `.pragma/bookmarks.json`: read whole, changed one bookmark at a
-// time against the file as it stands, as `_tags.json` is, so a change made
-// from another window, or by hand, survives the next one made here.
+// The space's `.pragma/bookmarks.json`: read whole, changed one bookmark or
+// group at a time against the file as it stands, as `_tags.json` is, so a
+// change made from another window, or by hand, survives the next one here.
 //
 // The one place Pragma writes under a dot besides the trash
 // (docs/architecture.md's Space identity and state ownership). No route names a
 // path here: the writer resolves its own fixed file, never a request's.
 import { lstatSync } from "node:fs";
-import type { SpaceBookmark, SpaceBookmarksResponse } from "../protocol/api.ts";
+import type { SpaceBookmark, SpaceBookmarkItem, SpaceBookmarksResponse } from "../protocol/api.ts";
 import {
   BOOKMARKS_FILENAME,
   BOOKMARKS_FOLDER,
   type BookmarkChange,
-  bookmarkPaths,
+  type BookmarkNode,
+  bookmarkTree,
   serializeBookmarksFile,
   withBookmarkChange,
 } from "../protocol/bookmarks.ts";
@@ -45,18 +46,25 @@ function located(spaceRoot: string, path: string): SpaceBookmark {
   return { path };
 }
 
+const itemsOf = (spaceRoot: string, nodes: BookmarkNode[]): SpaceBookmarkItem[] =>
+  nodes.map((node) =>
+    "group" in node
+      ? { group: node.group, bookmarks: itemsOf(spaceRoot, node.bookmarks) }
+      : located(spaceRoot, node.path),
+  );
+
 const answer = (spaceRoot: string, file: unknown): SpaceBookmarksResponse => ({
-  bookmarks: bookmarkPaths(file).map((path) => located(spaceRoot, path)),
+  bookmarks: itemsOf(spaceRoot, bookmarkTree(file)),
 });
 
-/** The bookmarks, in file order. Missing reads as none. */
+/** The bookmarks and their groups, in file order. Missing reads as none. */
 export function readSpaceBookmarks(spaceRoot: string): SpaceBookmarksResponse {
   const { file, problem } = readEntryListFile(spaceRoot, BOOKMARKS_FILE);
   return problem === undefined ? answer(spaceRoot, file) : { bookmarks: [], problem };
 }
 
-/** Applies one bookmark's change and answers with the bookmarks as they now
- * are. Only an entry that exists is added: a bookmark starts out naming it. */
+/** Applies one change and answers with the bookmarks as they now are. Only
+ * an entry that exists is added: a bookmark starts out naming it. */
 export async function changeSpaceBookmark(spaceRoot: string, change: BookmarkChange): Promise<SpaceBookmarksResponse> {
   if ("add" in change && located(spaceRoot, change.add).type === undefined) {
     throw new PathAccessError(404, `Not found: ${change.add}`);

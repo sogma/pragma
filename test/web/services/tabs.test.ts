@@ -23,7 +23,13 @@ function persisted(
   groups: { tabs: LayoutTab[]; activeTabIndex: number; readingView?: boolean; sourceMode?: boolean }[],
   focusedGroup = 0,
 ) {
-  return vi.fn(async () => ({ groups, focusedGroup, collapsedFolders: [], expandedFolders: [] }));
+  return vi.fn(async () => ({
+    groups,
+    focusedGroup,
+    collapsedFolders: [],
+    expandedFolders: [],
+    foldedBookmarkGroups: [],
+  }));
 }
 
 // The launch main.ts runs: the saved tabs, then, with the tree drawn, what

@@ -1,20 +1,33 @@
 // The Bookmarks view: the entries the space keeps in `.pragma/bookmarks.json`,
-// in its order, drawn as the tree draws their rows. A file opens on a click,
-// and a folder comes up opened in the tree that lists it, the Space view's or
-// its library's. A bookmark whose entry is gone stays, shown as missing,
-// until removed.
+// in its order, under the groups that hold them, drawn as the tree draws its
+// rows. A file opens on a click, a folder comes up opened in the tree that
+// lists it, and a bookmark whose entry is gone shows as missing until removed.
+// Which groups are folded is this install's, not the space's.
 //
 // Its commands are every menu's Bookmark and Remove from Bookmarks:
 // the tree's, a library's, a tab's and the palette's name them, so each
 // reads its target from the argument that menu hands over.
-import type { SpaceBookmark, SpaceBookmarkChangeRequestBody } from "../../../src/protocol/api.ts";
-import { sameBookmark } from "../../../src/protocol/bookmarks.ts";
+import type {
+  SpaceBookmark,
+  SpaceBookmarkChangeRequestBody,
+  SpaceBookmarkGroup,
+  SpaceBookmarkItem,
+} from "../../../src/protocol/api.ts";
+import {
+  type BookmarkItem,
+  type BookmarkPlace,
+  bookmarkGroupName,
+  sameBookmark,
+  sameGroupName,
+} from "../../../src/protocol/bookmarks.ts";
 import { entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, isLibraryRoot, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { displayName, fileTypeLabel, noteDragInFlight, writeEntryDrag } from "../../core/paths.ts";
 import { entryIconAt, fileTypeAt } from "../../core/spaceTree.ts";
 import { copyPathItem } from "../../lib/copyPath.ts";
-import { el, renderTreeIcon } from "../../lib/dom.ts";
+import { countText, el, renderTreeIcon } from "../../lib/dom.ts";
+import { DROP_ZONE_CLASSES, type DropZone, dropZoneClass, dropZoneFor } from "../../lib/dropZone.ts";
+import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import {
   listenForOpens,
   NEW_TAB_CLICKS,
@@ -24,9 +37,17 @@ import {
   SIDE_CLICKS,
   SIDE_KEYS,
 } from "../../lib/openPlace.ts";
-import { type Bookmarks, bookmarkTargetOf, bookmarks as spaceBookmarks } from "../../services/bookmarks.ts";
+import {
+  type BookmarkFolds,
+  type Bookmarks,
+  bookmarkFolds,
+  bookmarksIn,
+  bookmarkTargetOf,
+  bookmarks as spaceBookmarks,
+} from "../../services/bookmarks.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
-import { COMMAND_PALETTE, type ContextMenuService, type MenuRegistry } from "../../services/menus.ts";
+import type { DialogService } from "../../services/dialog.ts";
+import { COMMAND_PALETTE, type ContextMenuService, type MenuItem, type MenuRegistry } from "../../services/menus.ts";
 import * as settings from "../../services/settings.ts";
 import type { SidebarView } from "../../services/sidebarViews.ts";
 import type { Tabs } from "../../services/tabs.ts";
@@ -40,6 +61,8 @@ export interface BookmarksViewDeps {
   commands: CommandRegistry;
   menus: MenuRegistry;
   contextMenu: ContextMenuService;
+  // Asks before a group goes with what it holds.
+  dialog(): Pick<DialogService, "confirm">;
   // The open file's highlight, which a bookmark row carries as a tree row does.
   active: Pick<ActiveRowMarker, "subscribe">;
   // A file's row opens its file; a folder's opens only in a new tab or to
@@ -47,17 +70,93 @@ export interface BookmarksViewDeps {
   tabs(): Pick<Tabs, "openEntry" | "openFolder">;
   // Brings a folder into view, open, wherever it is listed.
   revealFolder(path: string): void;
-  // The app's own list, and its setting for names, unless a test hands in others.
+  // The app's own list, folds and setting for names, unless a test hands in others.
   bookmarks?: Bookmarks;
+  folds?: BookmarkFolds;
   showExtensions?(): boolean;
 }
 
-// What marks a row's drag as one this list reorders. Its entry rides beside
-// it, as on the tree row's drag, so a note, a Flow or a field takes the
-// bookmark as that file; a missing one carries the mark alone.
+// What marks a row's drag as one this list reorders. A bookmark's entry
+// rides beside it, as on the tree row's drag, so a note, a Flow or a field
+// takes the bookmark as that file; a group or a missing one carries the
+// mark alone.
 const BOOKMARK_DRAG_TYPE = "application/x-pragma-bookmark";
 
 const BOOKMARK_MENU = "bookmark";
+const GROUP_MENU = "bookmark-group";
+const NEW_GROUP_NAME = "New group";
+
+const sameNames = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((name, index) => sameGroupName(name, b[index]));
+
+const isWithin = (names: readonly string[], group: readonly string[]) =>
+  group.length <= names.length && sameNames(names.slice(0, group.length), group);
+
+const refOf = (item: SpaceBookmarkItem): BookmarkPlace["before"] =>
+  "group" in item ? { group: item.group } : { path: item.path };
+
+interface Spot {
+  parent: string[];
+  list: readonly SpaceBookmarkItem[];
+  index: number;
+}
+
+const isItem = (held: SpaceBookmarkItem, item: BookmarkItem, parent: string[]) =>
+  "path" in item
+    ? "path" in held && sameBookmark(held.path, item.path)
+    : "group" in held && sameNames([...parent, held.group], item.group);
+
+// Where an item sits: the group holding it by names, that group's list and
+// its place in it.
+function locate(items: readonly SpaceBookmarkItem[], item: BookmarkItem, parent: string[] = []): Spot | undefined {
+  for (const [index, held] of items.entries()) {
+    if (isItem(held, item, parent)) return { parent, list: items, index };
+    if ("group" in held) {
+      const found = locate(held.bookmarks, item, [...parent, held.group]);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+const groupAt = (items: readonly SpaceBookmarkItem[], names: readonly string[]): SpaceBookmarkGroup | undefined => {
+  const spot = locate(items, { group: [...names] });
+  return spot && (spot.list[spot.index] as SpaceBookmarkGroup);
+};
+
+/** Where `dragged` lands dropped on `target` in `zone`, or at the end of the
+ * top level with no target: undefined when it would stay where it is, or
+ * would go into itself. */
+export function dropPlace(
+  items: readonly SpaceBookmarkItem[],
+  dragged: BookmarkItem,
+  target: BookmarkItem | undefined,
+  zone: DropZone,
+): BookmarkPlace | undefined {
+  const from = locate(items, dragged);
+  if (!from) return undefined;
+  let group: string[] = [];
+  let list = items;
+  let index = items.length;
+  if (target) {
+    const at = locate(items, target);
+    if (!at) return undefined;
+    const held = at.list[at.index];
+    if (zone === "into" && "group" in held) {
+      group = [...at.parent, held.group];
+      list = held.bookmarks;
+      index = list.length;
+    } else {
+      group = at.parent;
+      list = at.list;
+      index = at.index + (zone === "after" ? 1 : 0);
+    }
+  }
+  if ("group" in dragged && isWithin(group, dragged.group)) return undefined;
+  if (list === from.list && (index === from.index || index === from.index + 1)) return undefined;
+  const before = list[index];
+  return before === undefined ? { group } : { group, before: refOf(before) };
+}
 
 // The folder a bookmark's entry sits in, by name, to tell two bookmarks of
 // one name apart: "" at the space's top level, a library's id at its own.
@@ -68,95 +167,160 @@ function folderName(path: string): string {
   return isLibraryRoot(root) ? root.library : "";
 }
 
-/** Where a row dragged onto `target` lands, as the bookmark it then comes
- * before: undefined for last, null when it would stay where it is. */
-export function dropPlace(
-  paths: readonly string[],
-  dragged: string,
-  target: string,
-  below: boolean,
-): string | undefined | null {
-  const at = paths.findIndex((path) => sameBookmark(path, target));
-  const before = below ? paths[at + 1] : target;
-  const after = paths[paths.findIndex((path) => sameBookmark(path, dragged)) + 1];
-  if (before !== undefined && sameBookmark(before, dragged)) return null;
-  if (before === undefined ? after === undefined : after !== undefined && sameBookmark(before, after)) return null;
-  return before;
-}
+// What a group's menu is handed, and reads back.
+const groupArg = (names: readonly string[]) => ({ bookmarkGroup: names });
+const namesOf = (arg: unknown): string[] | undefined =>
+  typeof arg === "object" && arg !== null && "bookmarkGroup" in arg ? (arg.bookmarkGroup as string[]) : undefined;
+
+type Line =
+  | { kind: "bookmark"; bookmark: SpaceBookmark; depth: number }
+  | { kind: "group"; group: SpaceBookmarkGroup; names: string[]; depth: number }
+  | { kind: "new-group"; parent: string[]; depth: number };
+
+// A name being typed: a new group's in the group named (none for the top
+// level), or a group's new name.
+type Naming = { parent: string[] } | { group: string[] };
 
 export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
   const bookmarks = deps.bookmarks ?? spaceBookmarks;
+  const folds = deps.folds ?? bookmarkFolds;
   const showExtensions = deps.showExtensions ?? (() => settings.showExtensions.get());
   const panel = el("section", "sidebar-panel file-tree");
   panel.hidden = true;
+  const titleRow = el("div", "sidebar-title-row");
+  const newGroup = el("button", "icon-button sidebar-title-action bookmarks-new-group");
+  newGroup.type = "button";
+  newGroup.setAttribute("aria-label", "New group");
+  newGroup.append(el("span", "sidebar-title-action-icon"));
+  newGroup.addEventListener("click", () => startNaming({ parent: [] }));
+  titleRow.append(el("h2", "sidebar-title", "Bookmarks"), newGroup);
   const message = el("p", "sidebar-panel-empty");
   message.hidden = true;
   const list = el("ul", "bookmarks-list");
   // Its rows' hints wait their delay, as the tree's do.
   list.dataset.tooltipWait = "";
   list.hidden = true;
-  panel.append(el("h2", "sidebar-title", "Bookmarks"), message, list);
+  panel.append(titleRow, message, list);
 
   let activePath: string | undefined;
   deps.active.subscribe((path) => {
     activePath = path;
   });
 
+  // Groups start open, so nothing draws until this install's folds are in.
+  let foldsIn = false;
+  void folds.load().then(() => {
+    foldsIn = true;
+    render();
+  });
+
   // A row redrawn mid-drag would leave the browser carrying a detached one,
-  // whose dragend never reaches the document, so a redraw waits for the drop.
-  let dragged: string | undefined;
-  let redrawAfterDrag = false;
+  // whose dragend never reaches the document; a name field redrawn would
+  // blur, which commits it. So a redraw waits for the drop or the name.
+  let dragged: BookmarkItem | undefined;
+  let naming: Naming | undefined;
+  let redrawWaiting = false;
   const ourDrag = (event: DragEvent) =>
     dragged !== undefined && [...(event.dataTransfer?.types ?? [])].includes(BOOKMARK_DRAG_TYPE);
   const endDrag = () => {
     if (dragged !== undefined) noteDragInFlight(undefined);
     dragged = undefined;
-    for (const marked of list.querySelectorAll(".drag-over-top, .drag-over-bottom")) {
-      marked.classList.remove("drag-over-top", "drag-over-bottom");
-    }
-    if (redrawAfterDrag) render();
+    for (const marked of list.querySelectorAll(".node-label")) marked.classList.remove(...DROP_ZONE_CLASSES);
+    if (redrawWaiting) render();
   };
   document.addEventListener("dragend", endDrag);
 
-  async function apply(change: SpaceBookmarkChangeRequestBody): Promise<void> {
+  // True once the server took the change.
+  async function apply(change: SpaceBookmarkChangeRequestBody): Promise<boolean> {
     try {
       await bookmarks.change(change);
+      return true;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Changing the bookmarks failed");
+      return false;
     }
   }
 
   // Nothing shows until the list's first answer: neither an empty list nor a
   // message that may turn out to be wrong.
   function render(): void {
-    if (!bookmarks.loaded()) return;
-    if (dragged !== undefined) {
-      redrawAfterDrag = true;
+    if (!bookmarks.loaded() || !foldsIn) return;
+    if (dragged !== undefined || naming !== undefined) {
+      redrawWaiting = true;
       return;
     }
-    redrawAfterDrag = false;
+    draw();
+  }
+
+  function draw(): void {
+    redrawWaiting = false;
     // A file that doesn't read holds nothing and takes no changes, so the
     // view says why instead of listing any.
     const problem = bookmarks.problem();
     const listed = bookmarks.list();
-    const text = problem ?? (listed.length === 0 ? "No bookmarks in this space yet." : undefined);
+    newGroup.hidden = problem !== undefined;
+    const empty = listed.length === 0 && !(naming && "parent" in naming);
+    const text = problem ?? (empty ? "No bookmarks in this space yet." : undefined);
     message.textContent = text ?? "";
     message.hidden = text === undefined;
     list.hidden = text !== undefined;
-    const names = listed.map((bookmark) => nameOf(bookmark));
+    const names = bookmarksIn(listed).map((bookmark) => nameOf(bookmark));
     const shared = (name: string) => names.filter((other) => entryNameKey(other) === entryNameKey(name)).length > 1;
-    list.replaceChildren(...listed.map((bookmark, index) => row(bookmark, names[index], shared(names[index]))));
+    list.replaceChildren(
+      ...linesOf(listed, [], 0).map((line) => {
+        if (line.kind === "group") return groupRow(line.group, line.names, line.depth);
+        if (line.kind === "new-group") return newGroupRow(line.parent, line.depth);
+        const name = nameOf(line.bookmark);
+        return row(line.bookmark, name, shared(name), line.depth);
+      }),
+    );
+  }
+
+  // The rows in order: a folded group's items left out, and the new group's
+  // field last in the group it goes in.
+  function linesOf(items: readonly SpaceBookmarkItem[], parent: string[], depth: number): Line[] {
+    const lines = items.flatMap((item): Line[] => {
+      if (!("group" in item)) return [{ kind: "bookmark", bookmark: item, depth }];
+      const names = [...parent, item.group];
+      const own: Line = { kind: "group", group: item, names, depth };
+      return folds.isFolded(names) ? [own] : [own, ...linesOf(item.bookmarks, names, depth + 1)];
+    });
+    if (naming && "parent" in naming && sameNames(naming.parent, parent)) {
+      lines.push({ kind: "new-group", parent, depth });
+    }
+    return lines;
   }
 
   function nameOf(bookmark: SpaceBookmark): string {
     return displayName({ name: basenameOf(bookmark.path), type: bookmark.type ?? "file" }, showExtensions());
   }
 
-  function row(bookmark: SpaceBookmark, name: string, showFolder: boolean): HTMLLIElement {
-    const missing = bookmark.type === undefined;
-    const item = el("li", "tree-row file bookmark-row");
-    item.classList.toggle("missing", missing);
+  // A row's item and label, its depth's guides drawn as the tree's are.
+  function rowParts(classes: string, depth: number): { item: HTMLLIElement; label: HTMLSpanElement } {
+    const item = el("li", `tree-row ${classes}`);
     const label = el("span", "node-label");
+    label.style.setProperty("--depth", String(depth));
+    item.append(label);
+    if (depth > 0) {
+      const guides = el("span", "tree-guides");
+      for (let level = 0; level < depth; level++) guides.append(el("span"));
+      item.append(guides);
+    }
+    return { item, label };
+  }
+
+  function openMenu(event: MouseEvent, label: HTMLElement, menu: string, arg: unknown, ariaLabel: string): void {
+    event.preventDefault();
+    event.stopPropagation();
+    // A menu key's event has no pointer to open at, so it opens on the row.
+    const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined;
+    deps.contextMenu.open({ menu, arg, ...(at ? { at } : { anchor: label }), ariaLabel });
+  }
+
+  function row(bookmark: SpaceBookmark, name: string, showFolder: boolean, depth: number): HTMLLIElement {
+    const missing = bookmark.type === undefined;
+    const { item, label } = rowParts("file bookmark-row", depth);
+    item.classList.toggle("missing", missing);
     label.dataset.path = bookmark.path;
     label.dataset.tooltip = missing ? `Not found: ${bookmark.path}` : bookmark.path;
     label.classList.toggle("active", bookmark.path === activePath);
@@ -181,21 +345,156 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
       event.preventDefault();
       activate(bookmark, label, openPlaceOf(event));
     });
-    label.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      // A menu key's event has no pointer to open at, so it opens on the row.
-      const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined;
-      deps.contextMenu.open({
-        menu: BOOKMARK_MENU,
-        arg: rowTarget(bookmark),
-        ...(at ? { at } : { anchor: label }),
-        ariaLabel: "Bookmark actions",
-      });
-    });
-    wireDrag(label, bookmark);
-    item.append(label);
+    label.addEventListener("contextmenu", (event) =>
+      openMenu(event, label, BOOKMARK_MENU, rowTarget(bookmark), "Bookmark actions"),
+    );
+    wireDrag(label, { path: bookmark.path }, (event) => dropZoneFor(event, label, false));
     return item;
+  }
+
+  // A group's row: its chevron and name, no icon, so it reads as a heading
+  // over its bookmarks rather than as a folder in the space.
+  function groupRow(group: SpaceBookmarkGroup, names: string[], depth: number): HTMLLIElement {
+    const folded = folds.isFolded(names);
+    const { item, label } = rowParts("directory bookmark-group", depth);
+    item.classList.toggle("collapsed", folded);
+    label.tabIndex = 0;
+    if (naming && "group" in naming && sameNames(naming.group, names)) {
+      nameField(label, group.group, (name) => {
+        if (name !== group.group) void rename(names, name);
+      });
+      return item;
+    }
+    label.dataset.tooltip = countText(bookmarksIn(group.bookmarks).length, "bookmark");
+    label.append(el("span", "node-name", group.group));
+    const toggle = () => {
+      folds.setFolded(names, !folded);
+      render();
+    };
+    label.addEventListener("click", toggle);
+    label.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      toggle();
+    });
+    label.addEventListener("contextmenu", (event) =>
+      openMenu(event, label, GROUP_MENU, groupArg(names), "Bookmark group actions"),
+    );
+    // An open group with items under it takes a drop on its lower edge as
+    // one into it: the line there would sit over its first item.
+    wireDrag(label, { group: names }, (event) => {
+      const zone = dropZoneFor(event, label, true);
+      return zone === "after" && !folded && group.bookmarks.length > 0 ? "into" : zone;
+    });
+    return item;
+  }
+
+  function newGroupRow(parent: string[], depth: number): HTMLLIElement {
+    const { item, label } = rowParts("directory bookmark-group", depth);
+    const siblings = (parent.length === 0 ? bookmarks.list() : groupAt(bookmarks.list(), parent)?.bookmarks) ?? [];
+    let name = NEW_GROUP_NAME;
+    for (let count = 2; siblings.some((held) => "group" in held && sameGroupName(held.group, name)); count++) {
+      name = `${NEW_GROUP_NAME} ${count}`;
+    }
+    nameField(label, name, (typed) => void apply({ addGroup: typed, parent }));
+    return item;
+  }
+
+  // The field a group's name is typed in, its text selected so typing
+  // replaces it. A name that shows nothing writes nothing.
+  function nameField(label: HTMLElement, initial: string, submit: (name: string) => void): void {
+    label.classList.add("editing");
+    const input = el("input");
+    input.type = "text";
+    input.value = initial;
+    input.placeholder = "Group name";
+    input.setAttribute("aria-label", "Group name");
+    input.spellcheck = false;
+    label.append(input);
+    const settle = (name?: string) => {
+      naming = undefined;
+      draw();
+      if (name !== undefined) submit(name);
+    };
+    attachEditInputHandlers(
+      input,
+      (value) => settle(bookmarkGroupName(value)),
+      () => settle(),
+    );
+  }
+
+  function startNaming(next: Naming): void {
+    if (bookmarks.problem() !== undefined || !bookmarks.loaded() || !foldsIn) return;
+    naming = next;
+    if ("parent" in next && next.parent.length > 0) reveal(next.parent);
+    draw();
+    const input = list.querySelector<HTMLInputElement>(".editing input");
+    input?.focus();
+    input?.select();
+  }
+
+  // Opens a group and every group around it.
+  function reveal(names: readonly string[]): void {
+    for (let length = 1; length <= names.length; length++) folds.setFolded(names.slice(0, length), false);
+  }
+
+  async function rename(names: string[], name: string): Promise<void> {
+    if (await apply({ renameGroup: names, name })) folds.follow(names, [...names.slice(0, -1), name]);
+  }
+
+  async function removeGroup(names: string[]): Promise<void> {
+    const group = groupAt(bookmarks.list(), names);
+    if (!group) return;
+    if (group.bookmarks.length > 0) {
+      const held = bookmarksIn(group.bookmarks).length;
+      const inner = innerGroups(group.bookmarks);
+      const parts = [held > 0 ? countText(held, "bookmark") : "", inner > 0 ? countText(inner, "group") : ""];
+      const what = parts.filter(Boolean).join(" and ");
+      const confirmed = await deps.dialog().confirm({
+        title: `Remove “${group.group}”?`,
+        message: `Its ${what} ${held + inner === 1 ? "goes" : "go"} with it. The files stay where they are.`,
+        confirmLabel: "Remove",
+      });
+      if (!confirmed) return;
+    }
+    if (await apply({ removeGroup: names })) folds.follow(names);
+  }
+
+  // A moved group keeps its fold, and the group it lands in opens, to show
+  // where it went.
+  async function move(item: BookmarkItem, to: BookmarkPlace): Promise<void> {
+    if (!(await apply({ move: item, to }))) return;
+    if ("group" in item) folds.follow(item.group, [...to.group, item.group[item.group.length - 1]]);
+    reveal(to.group);
+    render();
+  }
+
+  // The Move to flyout: the top level, then every group by depth, the one
+  // the item sits in checked. A group lists neither itself nor what it holds.
+  // With nowhere else to go, it shows none, which hides Move to.
+  function moveItems(item: BookmarkItem | undefined): MenuItem[] {
+    const top = bookmarks.list();
+    const spot = item && locate(top, item);
+    if (!item || !spot) return [];
+    const rowFor = (label: string, names: string[], depth: number): MenuItem => ({
+      label,
+      className: "bookmark-move-row",
+      style: { "--move-depth": String(depth) },
+      checked: () => sameNames(spot.parent, names),
+      run: () => (sameNames(spot.parent, names) ? undefined : move(item, { group: names })),
+    });
+    const rows = [rowFor("Bookmarks", [], 0)];
+    const visit = (items: readonly SpaceBookmarkItem[], parent: string[], depth: number) => {
+      for (const held of items) {
+        if (!("group" in held)) continue;
+        const names = [...parent, held.group];
+        if ("group" in item && isWithin(names, item.group)) continue;
+        rows.push(rowFor(held.group, names, depth));
+        visit(held.bookmarks, names, depth + 1);
+      }
+    };
+    visit(top, [], 1);
+    return rows.length > 1 ? rows : [];
   }
 
   function activate(bookmark: SpaceBookmark, label: HTMLElement, place?: OpenPlace): void {
@@ -213,56 +512,74 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     return { bookmark: bookmark.path };
   }
 
-  function wireDrag(label: HTMLElement, bookmark: SpaceBookmark): void {
+  // A row's drag and the drops it takes. A spot where the dragged item
+  // would stay put, or go into itself, takes none, so it shows no line.
+  function wireDrag(label: HTMLElement, own: BookmarkItem, zoneOf: (event: DragEvent) => DropZone): void {
     label.draggable = true;
-    const below = (event: DragEvent) => {
-      const box = label.getBoundingClientRect();
-      return event.clientY > box.top + box.height / 2;
+    const placeOf = (event: DragEvent) => {
+      const zone = zoneOf(event);
+      return { zone, place: dragged && dropPlace(bookmarks.list(), dragged, own, zone) };
     };
     label.addEventListener("dragstart", (event) => {
-      dragged = bookmark.path;
+      dragged = own;
       const transfer = event.dataTransfer;
       if (!transfer) return;
-      transfer.setData(BOOKMARK_DRAG_TYPE, bookmark.path);
-      if (bookmark.type !== undefined) writeEntryDrag(transfer, bookmark.path, bookmark.type);
+      if ("path" in own) {
+        transfer.setData(BOOKMARK_DRAG_TYPE, own.path);
+        const type = locateBookmark(own.path)?.type;
+        if (type !== undefined) writeEntryDrag(transfer, own.path, type);
+      } else transfer.setData(BOOKMARK_DRAG_TYPE, JSON.stringify(own.group));
       transfer.effectAllowed = "move";
     });
     label.addEventListener("dragover", (event) => {
       if (!ourDrag(event)) return;
-      event.preventDefault();
       event.stopPropagation();
-      const lower = below(event);
-      label.classList.toggle("drag-over-top", !lower);
-      label.classList.toggle("drag-over-bottom", lower);
+      const { zone, place } = placeOf(event);
+      label.classList.remove(...DROP_ZONE_CLASSES);
+      if (!place) return;
+      event.preventDefault();
+      label.classList.add(dropZoneClass(zone));
     });
-    label.addEventListener("dragleave", () => label.classList.remove("drag-over-top", "drag-over-bottom"));
+    label.addEventListener("dragleave", () => label.classList.remove(...DROP_ZONE_CLASSES));
     label.addEventListener("drop", (event) => {
       if (!ourDrag(event) || dragged === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      drop(dragged, bookmark.path, below(event));
+      const { place } = placeOf(event);
+      drop(dragged, place);
     });
   }
 
-  // The room under the last row takes a drop too, as the list's end.
+  const locateBookmark = (path: string) =>
+    bookmarksIn(bookmarks.list()).find((bookmark) => sameBookmark(bookmark.path, path));
+
+  // The room under the last row takes a drop too, as the top level's end.
+  const endPlace = () => dragged && dropPlace(bookmarks.list(), dragged, undefined, "after");
   list.addEventListener("dragover", (event) => {
-    if (ourDrag(event)) event.preventDefault();
+    if (ourDrag(event) && endPlace()) event.preventDefault();
   });
   list.addEventListener("drop", (event) => {
     if (!ourDrag(event) || dragged === undefined) return;
     event.preventDefault();
-    const paths = bookmarks.list().map((bookmark) => bookmark.path);
-    const last = paths.at(-1);
-    if (last !== undefined) drop(dragged, last, true);
+    drop(dragged, endPlace());
   });
 
-  function drop(path: string, target: string, below: boolean): void {
-    const paths = bookmarks.list().map((bookmark) => bookmark.path);
-    const before = dropPlace(paths, path, target, below);
+  function drop(item: BookmarkItem, place: BookmarkPlace | undefined): void {
     endDrag();
-    if (before === null) return;
-    void apply(before === undefined ? { move: path } : { move: path, before });
+    if (place) void move(item, place);
   }
+
+  // Blank room in the panel offers a new group at the top level; a name
+  // field keeps the text menu.
+  panel.addEventListener("contextmenu", (event) => {
+    if (event.target instanceof HTMLInputElement || bookmarks.problem() !== undefined || !bookmarks.loaded()) return;
+    event.preventDefault();
+    deps.contextMenu.open({
+      items: [{ label: "New Group", run: () => startNaming({ parent: [] }) }],
+      at: { x: event.clientX, y: event.clientY },
+      ariaLabel: "Bookmarks actions",
+    });
+  });
 
   const target = (context: CommandContext, arg: unknown) => bookmarkTargetOf(arg, context);
   deps.commands.register({
@@ -289,6 +606,10 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
       if (path !== undefined) void apply({ remove: path });
     },
   });
+  const bookmarkOf = (arg: unknown): BookmarkItem | undefined => {
+    const path = typeof arg === "object" && arg !== null && "bookmark" in arg ? arg.bookmark : undefined;
+    return typeof path === "string" ? { path } : undefined;
+  };
   deps.menus.register(COMMAND_PALETTE, [{ command: "bookmarks.add" }, { command: "bookmarks.remove" }]);
   deps.menus.register(BOOKMARK_MENU, [
     { command: "editor.openInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
@@ -297,7 +618,33 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     copyPathItem({ group: "copy" }),
+    { label: "Move to", group: "move", submenu: (_, arg) => moveItems(bookmarkOf(arg)) },
     { command: "bookmarks.remove", group: "remove" },
+  ]);
+  const groupOfArg = (arg: unknown) => {
+    const names = namesOf(arg);
+    return names && groupAt(bookmarks.list(), names);
+  };
+  deps.menus.register(GROUP_MENU, [
+    { label: "New Group", group: "edit", run: (_, arg) => startNaming({ parent: namesOf(arg) ?? [] }) },
+    { label: "Rename…", group: "edit", run: (_, arg) => startNaming({ group: namesOf(arg) ?? [] }) },
+    {
+      label: "Move to",
+      group: "move",
+      submenu: (_, arg) => {
+        const names = namesOf(arg);
+        return moveItems(names && { group: names });
+      },
+    },
+    {
+      // Asks first only when the group holds something.
+      label: (_, arg) => ((groupOfArg(arg)?.bookmarks.length ?? 0) > 0 ? "Remove Group…" : "Remove Group"),
+      group: "remove",
+      run: (_, arg) => {
+        const names = namesOf(arg);
+        if (names) void removeGroup(names);
+      },
+    },
   ]);
 
   bookmarks.subscribe(render);
@@ -311,4 +658,9 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     // it too, for an edit another window made, which no change feed reports.
     onShow: () => void bookmarks.read(),
   };
+}
+
+// How many groups sit inside these items, at any depth.
+function innerGroups(items: readonly SpaceBookmarkItem[]): number {
+  return items.reduce((total, item) => total + ("group" in item ? 1 + innerGroups(item.bookmarks) : 0), 0);
 }

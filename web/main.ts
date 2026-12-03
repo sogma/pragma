@@ -374,6 +374,7 @@ async function main(): Promise<void> {
       commands,
       menus,
       contextMenu,
+      dialog: () => dialog,
       active: activeRow,
       tabs: () => tabs,
       revealFolder: (path) => (isLibraryPath(path) ? librariesView.revealFolder(path) : space.revealFolder(path)),
@@ -448,7 +449,6 @@ async function main(): Promise<void> {
   });
 
   consoleCloseButton.addEventListener("click", () => settings.showConsole.set(false));
-
   consoleClearButton.addEventListener("click", () => modelConsole.clear());
   wireConsoleMenu({ consoleEntries, contextMenu, modelConsole });
 
