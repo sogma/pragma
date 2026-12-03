@@ -6,9 +6,10 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { withHostStateLock, writeHostStateFile } from "../config/hostStateFile.ts";
 import { globalJobsDir } from "../config/loadConfig.ts";
-import type { GenerationCost, JobSettings } from "../protocol/api.ts";
+import type { ChatImageReference, GenerationCost, JobSettings } from "../protocol/api.ts";
 import { isHiddenName } from "../protocol/entryName.ts";
 import type { VideoOperation } from "../protocol/videoGeneration.ts";
+import { isChatImageReferences } from "./chatLog.ts";
 
 // One list, which reading a record checks too: a stage missing there reads
 // as no record at all.
@@ -17,11 +18,12 @@ export type JobStage = (typeof JOB_STAGES)[number];
 export type JobKind = "video" | "image";
 
 /** A chat's image job: the chat its result is kept with, the card that
- * asked for it, and the prompt as sent. */
+ * asked for it, and the prompt and references it was asked with. */
 export interface JobChat {
   id: string;
   card: string;
   prompt: string;
+  references?: ChatImageReference[];
 }
 
 /** One async job, shaped as a row: flat fields, and what the provider said
@@ -107,7 +109,10 @@ export function jobSummary(prompt: string): string {
 
 const isJobChat = (chat: Partial<JobChat> | undefined): boolean =>
   chat === undefined ||
-  (typeof chat?.id === "string" && typeof chat.card === "string" && typeof chat.prompt === "string");
+  (typeof chat?.id === "string" &&
+    typeof chat.card === "string" &&
+    typeof chat.prompt === "string" &&
+    (chat.references === undefined || isChatImageReferences(chat.references)));
 
 function isJobRecord(value: unknown): value is JobRecord {
   const job = value as Partial<JobRecord> | null;

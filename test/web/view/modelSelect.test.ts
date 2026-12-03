@@ -74,6 +74,7 @@ const imageList: ImageModelsResponse = {
       label: "gemini-nano-banana-2.1 (Gemini)",
       provider: "gemini",
       model: "gemini-nano-banana-2.1",
+      references: { image: 14 },
     },
     { id: "higgsfield/soul_2", label: "Soul 2 (Higgsfield)", provider: "higgsfield", model: "Soul 2" },
   ],
@@ -437,6 +438,21 @@ describe("wireModelPickers", () => {
     const second = chatPick.imageModel();
     expect([name(first.button), name(second.button)]).toEqual(["Soul 2", "Soul 2"]);
     expect(second.ref()).toBe("higgsfield/soul_2");
+  });
+
+  it("tells an image card how many references the model it names takes, and when that changes", async () => {
+    const { chatPick, modelLists, settings } = wire("", "");
+    const pick = chatPick.imageModel();
+    const changed = vi.fn();
+    pick.onChange(changed);
+    await modelLists.refresh();
+    expect(pick.takes()).toEqual({ model: "gemini-nano-banana-2.1", images: 14 });
+    changed.mockClear();
+    settings.chatImageModel.set("higgsfield/soul_2");
+    expect(changed).toHaveBeenCalled();
+    expect(pick.takes()).toEqual({ model: "Soul 2", images: undefined });
+    settings.chatImageModel.set("gone/model");
+    expect(pick.takes()).toBeUndefined();
   });
 
   it("waits for an image card's pick only while there are image models and no default names one", async () => {

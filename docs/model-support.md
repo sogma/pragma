@@ -1,11 +1,11 @@
 # Model support
 
-`src/server/modelSupport.json` holds what Pragma knows about the models a Generate node can send references to: how many references of each kind a model takes, and the words its prompt uses for one. Models change often, so this file changes with them; this page is how to keep it right.
+`src/server/modelSupport.json` holds what Pragma knows about the models a Generate node or a chat's image card can send references to: how many references of each kind a model takes, and the words its prompt uses for one. Models change often, so this file changes with them; this page is how to keep it right.
 
 ## What a host does with it
 
 - **A node's "+" stops at the model's count.** A Generate node shows its reference pins one at a time, and its "+" hides once the picked model's count of that kind is shown: `references.image`, or `references.video` for Generate Video's clips. Where the file gives a model no count of a kind, the server's catalog decides, a kind it doesn't declare counting as none; with the model on a wire, or where nothing says, the "+" stops at the nodes' pin ceiling.
-- **A run sends no more than the count.** References past it are left out and reported on the node, and a prompt naming one of them fails the node.
+- **A run sends no more than the count.** References past it are left out and reported on the node, and a prompt naming one of them fails the node. A chat's image card says so before Generate, and leaves them out the same way.
 - **A Generate Video node shows the frames the model takes.** Its `start_frame` and `end_frame` pins show for the frames in the model's `frames`, both for a model the file says nothing of, and always a wired one. A frame the node removed comes back from the "+".
 - **A mention goes in the model's own words.** Each `@image_N` in a prompt is sent as the model's `mention.image`, `{n}` set to that image's place among those sent. A model with none gets the default words, `reference image {n}`.
 - **The pin ceiling covers every count.** The Generate nodes declare their reference pins up to a fixed number, so no `references.image` here may exceed it; the unit suite checks this, and a model taking more needs the ceiling raised in the same change.

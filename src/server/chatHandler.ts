@@ -5,6 +5,7 @@ import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet,
 import { z } from "zod";
 import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers } from "../config/loadConfig.ts";
 import type {
+  ChatImageReference,
   ChatMessage,
   ChatMode,
   ChatResponse,
@@ -16,7 +17,7 @@ import type {
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
-import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import {
   credentialRefusal,
   noTextModelError,
@@ -1275,6 +1276,25 @@ export async function runChatOn(
     },
   });
 
+  // A reference the copilot names is one it could look at: an image on the
+  // writer's screen, or one made in this chat. The writer adds others on the
+  // card, where every reference shows before anything is sent.
+  const referenceable = (reference: { path?: string; chatImage?: string }): { path: string } | { image: string } => {
+    if (reference.chatImage !== undefined && reference.path === undefined) {
+      if (!chatImageNames.includes(reference.chatImage)) {
+        throw new Error(`This chat keeps no image named "${reference.chatImage}".`);
+      }
+      return { image: reference.chatImage };
+    }
+    if (reference.path === undefined || reference.chatImage !== undefined) {
+      throw new Error("Give each reference either `path` or `chatImage`.");
+    }
+    const { filePath } = resolveRootedPath(spaceRoot, reference.path, "read");
+    const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
+    if (!shown) throw new Error(`\`${reference.path}\` isn't an image the writer has on screen.`);
+    return { path: shown.path };
+  };
+
   // Records the image the copilot would make, for the card where the writer
   // picks the model and decides. Making one costs money, so Editing shows the
   // card too rather than making it.
@@ -1284,16 +1304,39 @@ export async function runChatOn(
       "a card with your prompt, which they can change, where they pick the image model and the aspect " +
       "ratio and decide whether to generate it. The image is kept with this chat, not in the space, until " +
       "the writer saves a copy. Call it at most once per turn, then say in your reply what the image is " +
-      "meant to show. Never say an image was made until the writer has generated it.",
+      "meant to show. Never say an image was made until the writer has generated it. To make it from " +
+      "images the writer has on screen or ones generated in this chat, a new take on one or a mix of " +
+      "several, pass them as `references`; the prompt names the first as @image_1, the second as " +
+      "@image_2 and so on. The writer can remove references on the card and add others.",
     inputSchema: z.object({
       prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
       aspectRatio: z
         .enum(IMAGE_ASPECT_RATIOS)
         .optional()
         .describe('The image\'s shape, as width:height; "1:1" when omitted'),
+      references: z
+        .array(
+          z.object({
+            path: z.string().optional().describe("An image the writer has on screen, by its path as named above"),
+            chatImage: z.string().optional().describe("An image generated in this chat, by its name"),
+          }),
+        )
+        .max(IMAGE_REFERENCES_MAX)
+        .optional()
+        .describe(
+          "Images the new one is made from, each by `path` or by `chatImage`, in the order the prompt numbers them",
+        ),
     }),
-    execute: async ({ prompt, aspectRatio }) => {
-      proposedImage = aspectRatio ? { prompt, aspectRatio } : { prompt };
+    execute: async ({ prompt, aspectRatio, references = [] }) => {
+      const numbered: ChatImageReference[] = references.map((reference, at) => ({
+        ...referenceable(reference),
+        pin: at + 1,
+      }));
+      proposedImage = {
+        prompt,
+        ...(aspectRatio && { aspectRatio }),
+        ...(numbered.length && { references: numbered }),
+      };
       return "Card shown to the writer, who decides whether to generate the image. Don't call this again this turn.";
     },
   });

@@ -501,7 +501,14 @@ export function jobRunner(): JobRunner {
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
     keepChatImage: async ({ spaceId, model, chat }, image) =>
-      (await keepChatImage(spaceId, chat.id, { card: chat.card, model, prompt: chat.prompt }, image))?.name,
+      (
+        await keepChatImage(
+          spaceId,
+          chat.id,
+          { card: chat.card, model, prompt: chat.prompt, references: chat.references },
+          image,
+        )
+      )?.name,
   });
   return runner;
 }

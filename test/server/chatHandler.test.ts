@@ -1428,6 +1428,40 @@ describe("runChatOn", () => {
       read: async (name: string) => (name === "red fox 1.png" ? { mediaType: "image/png", data: PNG } : undefined),
     };
 
+    it("passes references the copilot could look at, numbered in its order, and refuses any other", async () => {
+      const filePath = path.join(spaceRoot, "frame.png");
+      await writeFile(filePath, PNG);
+      const frame: EditorContext = { view: "image", filePath, path: "frame.png" };
+      const both = [{ path: "frame.png" }, { chatImage: "red fox 1.png" }];
+      const model = scripted([
+        { toolCall: { name: "propose_image", input: { prompt: "@image_1 by night", references: both } } },
+        { text: "Here." },
+      ]);
+      const result = await runChatOn(model, spaceRoot, frame, [], "a night one", { chatImages: kept });
+      expect(result.proposedImage).toEqual({
+        prompt: "@image_1 by night",
+        references: [
+          { path: "frame.png", pin: 1 },
+          { image: "red fox 1.png", pin: 2 },
+        ],
+      });
+
+      const refusals: [object, string][] = [
+        [{ path: "elsewhere.png" }, "`elsewhere.png` isn't an image the writer has on screen."],
+        [{ chatImage: "gone 1.png" }, 'This chat keeps no image named "gone 1.png".'],
+        [{ path: "frame.png", chatImage: "red fox 1.png" }, "Give each reference either `path` or `chatImage`."],
+      ];
+      for (const [reference, message] of refusals) {
+        const refused = scripted([
+          { toolCall: { name: "propose_image", input: { prompt: "x", references: [reference] } } },
+          { text: "Sorry." },
+        ]);
+        const turn = await runChatOn(refused, spaceRoot, frame, [], "x", { chatImages: kept });
+        expect(turn.proposedImage).toBeUndefined();
+        expect(JSON.stringify(refused.doStreamCalls[1].prompt.at(-1))).toContain(message.replaceAll('"', '\\"'));
+      }
+    });
+
     it("looks at an image the chat keeps by its name, offered only once the chat keeps one", async () => {
       const none = scripted([{ text: "ok" }]);
       await runChatOn(none, spaceRoot, { view: "none" }, [], "hi", {

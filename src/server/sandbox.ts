@@ -53,7 +53,7 @@ import {
 import { callImageModel } from "../protocol/imageGeneration.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { stampTableDates } from "../protocol/metadata.ts";
-import { DEFAULT_MENTIONS, type MentionKind, mentionedPins, spellMentions } from "../protocol/referenceMentions.ts";
+import type { MentionKind } from "../protocol/referenceMentions.ts";
 import {
   formatRootPath,
   formatWrittenPath,
@@ -114,6 +114,7 @@ import { type JobRecord, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
 import { type ModelSupport, modelSupport, supportWith } from "./modelSupport.ts";
 import { createPictureBudget, type PictureBudget, placeContext, readContext } from "./pathContext.ts";
+import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
 import { readSpaceFile, resolveWithinSpace, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
@@ -960,44 +961,14 @@ interface SentReferences {
   warnings: string[];
 }
 
-function takesText(model: string, kind: MentionKind, limit: number | undefined): string {
-  const noun = `reference ${kind}`;
-  return limit ? `${model} takes ${limit} ${noun}${limit === 1 ? "" : "s"}` : `${model} takes no ${noun}s`;
-}
-
-// The references of one kind a model gets, and the prompt naming them in its
-// words for one (docs/model-support.md). Past the number the model takes, the
-// rest are left out and said so, and a prompt naming one of those is refused.
-function keptReferences<T extends { pin: number }>(
-  prompt: string,
-  kind: MentionKind,
-  given: readonly T[],
-  limit: number | undefined,
-  words: string | undefined,
-  model: string,
-): { prompt: string; kept: T[]; warnings: string[] } {
-  const kept = limit === undefined ? [...given] : given.slice(0, limit);
-  const leftOut = given.slice(kept.length).map((reference) => `${kind}_${reference.pin}`);
-  const takes = takesText(model, kind, limit);
-  for (const pin of mentionedPins(prompt, kind)) {
-    if (leftOut.includes(`${kind}_${pin}`)) {
-      throw new SandboxRequestError(
-        400,
-        `The prompt names @${kind}_${pin}, but ${takes}, so ${kind}_${pin} was left out`,
-      );
-    }
-  }
-  let spelled: string;
+// A prompt naming a reference that isn't sent is the request's to fix.
+function keptForRequest<T extends { pin: number }>(...args: Parameters<typeof keptReferences<T>>) {
   try {
-    const pins = kept.map((reference) => reference.pin);
-    spelled = spellMentions(prompt, kind, pins, words ?? DEFAULT_MENTIONS[kind]);
+    return keptReferences(...args);
   } catch (error) {
-    throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    if (error instanceof ReferencesRefused) throw new SandboxRequestError(400, error.message);
+    throw error;
   }
-  const warnings = leftOut.length
-    ? [`${takes}, so ${leftOut.join(", ")} ${leftOut.length === 1 ? "was" : "were"} left out`]
-    : [];
-  return { prompt: spelled, kept, warnings };
 }
 
 // The reference images a model gets, decoded for it.
@@ -1012,7 +983,7 @@ function sentImages(
     prompt: spelled,
     kept,
     warnings,
-  } = keptReferences(prompt, "image", given, limit, support.mention.image, model);
+  } = keptForRequest(prompt, "image", given, limit, support.mention.image, model);
   const references = kept.map((reference) => ({
     mediaType: reference.mediaType,
     data: new Uint8Array(Buffer.from(reference.data, "base64")),
@@ -1404,7 +1375,7 @@ export async function startSandboxGenerateVideo(
     frames: startFrame !== undefined || endFrame !== undefined,
   });
   const images = sentImages(body.prompt, body.references ?? [], support, takes.references.image, model);
-  const clips = keptReferences(
+  const clips = keptForRequest(
     images.prompt,
     "video",
     clipsGiven,

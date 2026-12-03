@@ -78,6 +78,15 @@ describe("createFileJobStore", () => {
     expect(await store.get("one")).toMatchObject({ problem: "a", file: "b.mp4" });
   });
 
+  it("reads back a chat's job with the references it was asked with, and skips one whose references aren't", async () => {
+    const chat = { id: "a".repeat(32), card: "c1", prompt: "@image_1 at night" };
+    const store = createFileJobStore(dir);
+    const asked = job("fox", { kind: "image", chat: { ...chat, references: [{ pin: 1, path: "art/fox.png" }] } });
+    await store.add(asked);
+    await store.add(job("bad", { kind: "image", chat: { ...chat, references: [{ pin: 0, path: "art/fox.png" }] } }));
+    expect(await createFileJobStore(dir).list()).toEqual([asked]);
+  });
+
   it("reads a missing folder as no jobs, and skips a file that isn't a job", async () => {
     expect(await createFileJobStore(path.join(dir, "nowhere")).list()).toEqual([]);
     writeFileSync(path.join(dir, "broken.json"), "{");

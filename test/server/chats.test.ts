@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, globalChatSessionsDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMessage, ChatResponse } from "../../src/protocol/api.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
-import { parseChatLog } from "../../src/server/chatLog.ts";
+import { isChatImageReferences, parseChatLog } from "../../src/server/chatLog.ts";
 import { type ChatImageData, chatStore } from "../../src/server/chatStore.ts";
 import {
   ChatBusyError,
@@ -377,6 +377,57 @@ describe("a chat's images", () => {
     );
   });
 
+  it("names to the model the references an image was made from, a path with its link", async () => {
+    const root = space();
+    const { name } = await chatWithImage(root);
+    const references = [
+      { pin: 1, path: "art/fox.png" },
+      { pin: 2, image: name },
+    ];
+    const made = await keepChatImage(idOf(root), A, { ...fox, prompt: "@image_1 at night", references }, png);
+    expect(made).toEqual({ name: "at night 1.png", model: fox.model, prompt: "@image_1 at night", references });
+    const card = (await openChat(root, A))?.entries.find((entry) => entry.kind === "card");
+    expect(card?.kind === "card" && card.images?.[1]).toEqual(made);
+
+    const seen: ChatMessage[][] = [];
+    await runChatTurn(root, { chat: A, scope: "", message: "and?" }, answering("There.", seen), {
+      title: untitled,
+      linkTo: (rootedPath) => `[[${rootedPath}]]`,
+    });
+    expect(seen[0]?.[1]?.content).toContain(
+      'from the prompt "@image_1 at night" and the reference images @image_1, `art/fox.png` ([[art/fox.png]]); ' +
+        '@image_2, "A red fox 1.png" from this chat. It\'s kept with this chat as "at night 1.png"',
+    );
+  });
+
+  it("reads references as a path or a chat's image under a pin a prompt can name, no pin twice", () => {
+    expect(
+      isChatImageReferences([
+        { pin: 1, path: "a.png" },
+        { pin: 30, image: "b 1.png" },
+      ]),
+    ).toBe(true);
+    expect(isChatImageReferences([])).toBe(true);
+    for (const bad of [
+      [{ pin: 0, path: "a.png" }],
+      [{ pin: 31, path: "a.png" }],
+      [{ pin: 1.5, path: "a.png" }],
+      [{ pin: 1, path: "a.png", image: "b 1.png" }],
+      [{ pin: 1 }],
+      [
+        { pin: 2, path: "a.png" },
+        { pin: 2, path: "b.png" },
+      ],
+      { pin: 1, path: "a.png" },
+    ]) {
+      expect(isChatImageReferences(bad)).toBe(false);
+    }
+    // An image line keeps its other fields when its references can't be read.
+    const line = { type: "image", at: 1, card: "c1", name: "fox 1.png", model: "m", prompt: "a fox" };
+    const [event] = parseChatLog(JSON.stringify({ ...line, references: [{ pin: 0, path: "a.png" }] }));
+    expect(event).toEqual(line);
+  });
+
   it("deletes a chat's images with it", async () => {
     const root = space();
     await chatWithImage(root);
@@ -402,5 +453,7 @@ describe("a chat's images", () => {
     expect(chatImageStem("cats/dogs")).toBe("cats-dogs");
     expect(chatImageStem("x".repeat(100))).toHaveLength(48);
     expect(chatImageStem("...")).toBe("image");
+    expect(chatImageStem("@image_1 at night, stars")).toBe("at night");
+    expect(chatImageStem("@image_2")).toBe("image");
   });
 });

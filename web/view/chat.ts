@@ -51,7 +51,7 @@ import { buildUpJuggle } from "../lib/typingJuggle.ts";
 import { diffLines, renderLineDiff } from "../lineDiff.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
-import { createChatImageCards } from "../services/chatImageCards.ts";
+import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
@@ -74,14 +74,6 @@ const drawn = (sentence: ChatSentence): (string | Node)[] =>
   sentence.map((part) =>
     typeof part === "string" ? part : createPathLabel(part.path, pathNames, { after: part.after, compact: true }),
   );
-
-// An image of the chat by its name: it is in no folder a path could show.
-function chatImageName(name: string): HTMLElement {
-  const el = document.createElement("span");
-  el.className = "chat-looked-at-name";
-  el.textContent = name;
-  return el;
-}
 
 // "Looked at 20 images in" and the folder, on one line as one image is. The
 // space's own folder has no path to label, so the words name it.

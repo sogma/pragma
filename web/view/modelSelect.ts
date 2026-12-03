@@ -114,6 +114,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   // Every image card's picker names the one pick, so each is redrawn as it
   // changes; one gone with its chat is let go.
   const imageButtons = new Set<WeakRef<HTMLButtonElement>>();
+  const imageListeners = new WeakMap<HTMLButtonElement, () => void>();
   function renderImagePicker(button: HTMLButtonElement): void {
     const stored = settings.chatImageModel.get();
     renderModelPicker(button, stored || modelLists.defaultOf("image"), modelLists.get("image"), {
@@ -143,6 +144,12 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     return {
       button,
       ref: () => settings.chatImageModel.get(),
+      takes: () => {
+        const ref = settings.chatImageModel.get() || modelLists.defaultOf("image");
+        const option = listOf("image").models.find((model) => model.id === ref);
+        return option && { model: option.model, images: option.references?.image };
+      },
+      onChange: (listener) => imageListeners.set(button, listener),
       needsPick: () =>
         !settings.chatImageModel.get() && !modelLists.defaultOf("image") && listOf("image").models.length > 0,
     };
@@ -166,8 +173,12 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     }
     for (const held of imageButtons) {
       const button = held.deref();
-      if (button) renderImagePicker(button);
-      else imageButtons.delete(held);
+      if (!button) {
+        imageButtons.delete(held);
+        continue;
+      }
+      renderImagePicker(button);
+      imageListeners.get(button)?.();
     }
   }
 

@@ -1,6 +1,6 @@
-/* A chat's image card: the prompt in a field of its own, the image model and
-   the aspect ratio under it as the composer's chips (chat-composer.css), and
-   each image made in a tile under those. */
+/* A chat's image card: the prompt in a field of its own, the images it is
+   made from, the image model and the aspect ratio as the composer's chips
+   (chat-composer.css), and each image made in a tile under those. */
 .chat-image-prompt {
   width: 100%;
   padding: 4px 6px;
@@ -70,6 +70,10 @@
   white-space: nowrap;
 }
 
+.chat-image-warning {
+  text-align: center;
+}
+
 /* Where an image being made lands, in its asked shape within the picture's
    own bounds, the juggling dots (chat.css) at its middle. */
 .chat-image-pending {
@@ -82,8 +86,70 @@
   background: color-mix(in srgb, var(--text-muted) 12%, transparent);
 }
 
+/* Under the centered images, so the buttons line up with them. */
+.chat-image-card .chat-confirm-actions {
+  justify-content: center;
+}
+
 .chat-image-name,
 .chat-image-warning,
-.chat-image-copies {
+.chat-image-made-from,
+.chat-image-copies,
+.chat-image-ref-pin,
+.chat-image-note {
   color: var(--text-secondary);
+}
+
+/* The images the card's image is made from, each small, named under it by
+   the mention its prompt uses, the remove button beside the name so nothing
+   covers the picture. */
+.chat-image-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-image-refs:empty,
+.chat-image-note:empty {
+  display: none;
+}
+
+.chat-image-ref {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.chat-image-ref-picture {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+
+.chat-image-ref-caption {
+  display: flex;
+  align-items: center;
+  font-size: var(--small-font-size);
+}
+
+.chat-image-ref-remove {
+  width: 18px;
+  height: 18px;
+}
+
+.chat-image-ref-remove::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-x) center / contain no-repeat;
+}
+
+.chat-image-card.drag-over {
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+  background: var(--color-accent-bg-faint);
 }

@@ -3254,6 +3254,12 @@ describe("API contract — libraries", () => {
       400,
       'Unknown aspect ratio "7:3".',
     ]);
+    for (const references of [{ pin: 1, path: "a.png" }, [{ pin: 1 }], [{ pin: 1, path: "a.png", image: "b 1.png" }]]) {
+      expect(await refusal("/api/chats/images", { ...image, references })).toEqual([
+        400,
+        "Each reference is a path or a chat's image, under a pin of its own.",
+      ]);
+    }
     expect(await refusal("/api/chats/images", image)).toEqual([404, "No such chat"]);
 
     // With no image model to make it on, the refusal links the setting.

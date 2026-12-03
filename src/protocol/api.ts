@@ -1575,7 +1575,13 @@ export interface ChatResponse {
 export interface ProposedImage {
   prompt: string;
   aspectRatio?: string;
+  references?: ChatImageReference[];
 }
+
+/** An image another is made from, numbered as the prompt's `@image_N` names
+ * it: an image of the space or a library by its rooted path, or one made
+ * earlier in the same chat by its name. */
+export type ChatImageReference = { pin: number; path: string } | { pin: number; image: string };
 
 /** Why a turn ended without a reply: a model call spent its whole output
  * limit, which the model's thinking counts toward when `thinking`; the turn's
@@ -1622,12 +1628,14 @@ export function isChatSentence(value: unknown): value is ChatSentence {
 }
 
 /** An image made in a chat and kept with it, never in the space: its name
- * among the chat's images, the model that made it, the prompt it was made
- * from, and the rooted paths the writer saved copies of it at. */
+ * among the chat's images, the model that made it, the prompt and the
+ * references it was made from, and the rooted paths the writer saved copies
+ * of it at. */
 export interface ChatImage {
   name: string;
   model: string;
   prompt: string;
+  references?: ChatImageReference[];
   saved?: string[];
 }
 
@@ -1678,6 +1686,7 @@ export interface ChatImageRequestBody {
   prompt: string;
   model?: string;
   aspectRatio?: string;
+  references?: ChatImageReference[];
 }
 
 /** The image made and kept with the chat, and what its model changed or

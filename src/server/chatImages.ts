@@ -4,7 +4,7 @@
 // followed as a Flow's is (docs/architecture.md, Space identity and state
 // ownership), so an image started before Pragma closes still reaches its chat.
 import { randomBytes } from "node:crypto";
-import type { ChatImageRequestBody, ChatImageResponse } from "../protocol/api.ts";
+import type { ChatImageReference, ChatImageRequestBody, ChatImageResponse } from "../protocol/api.ts";
 import { callImageModel, type ImageResult } from "../protocol/imageGeneration.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
 import { jobSettings } from "../protocol/videoGeneration.ts";
@@ -13,6 +13,9 @@ import { chatImageStem, keepChatImage, registeredSpaceId } from "./chats.ts";
 import { type JobOutcome, type JobRunner, jobRunner } from "./jobRunner.ts";
 import { type JobRecord, type JobStore, jobStore, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, resolveImageModel } from "./mediaModels.ts";
+import { modelSupport } from "./modelSupport.ts";
+import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
+import { readRasterImage } from "./spaceFiles.ts";
 
 /** Why no image came, with the status that says what to fix: 404 for a
  * chat that's gone, 400 for the request or the model's ref, 502 for the
@@ -42,10 +45,38 @@ function failed(error: unknown, status: 400 | 502): never {
   throw new ChatImageError(messageOf(error), status);
 }
 
+type ReadReference = ChatImageReference & { mediaType: string; data: Uint8Array };
+
+// A card's references as sent: a space's image read as the copilot reads
+// one, a chat's image only from this chat.
+async function readReferences(
+  spaceRoot: string,
+  spaceId: string,
+  chat: string,
+  references: readonly ChatImageReference[],
+): Promise<ReadReference[]> {
+  return Promise.all(
+    references.map(async (reference) => {
+      const named = `@image_${reference.pin}`;
+      if ("image" in reference) {
+        const image = await chatStore().readImage(spaceId, chat, reference.image);
+        if (!image) throw new ChatImageError(`${named}: this chat keeps no image named "${reference.image}".`, 400);
+        return { ...reference, ...image };
+      }
+      try {
+        return { ...reference, ...(await readRasterImage(spaceRoot, reference.path)) };
+      } catch (error) {
+        const gone = (error as NodeJS.ErrnoException).code === "ENOENT";
+        throw new ChatImageError(`${named}: ${gone ? `no image at \`${reference.path}\`` : messageOf(error)}.`, 400);
+      }
+    }),
+  );
+}
+
 /** Makes one image from a chat's card and keeps it with the chat. */
 export async function makeChatImage(
   spaceRoot: string,
-  { id: chat, card, prompt, model: ref, aspectRatio }: ChatImageRequestBody,
+  { id: chat, card, prompt: asked, model: ref, aspectRatio, references: given = [] }: ChatImageRequestBody,
   signal?: AbortSignal,
   { resolve = resolveImageModel, runner = jobRunner(), jobs = jobStore() }: ChatImageSeams = {},
 ): Promise<ChatImageResponse> {
@@ -60,6 +91,19 @@ export async function makeChatImage(
   }
   const model = `${resolved.providerId}/${resolved.modelId}`;
   const ratio = aspectRatio as `${number}:${number}` | undefined;
+  const read = await readReferences(spaceRoot, spaceId, chat, given);
+  const support = modelSupport(resolved.modelId, resolved.host);
+  let sent: ReturnType<typeof keptReferences<ReadReference>>;
+  try {
+    sent = keptReferences(asked, "image", read, support.references.image, support.mention.image, model);
+  } catch (error) {
+    if (error instanceof ReferencesRefused) throw new ChatImageError(error.message, 400);
+    throw error;
+  }
+  const { prompt } = sent;
+  const references = sent.kept.map(({ mediaType, data }) => ({ mediaType, data }));
+  // Recorded as the writer named them, the bytes left to where they are kept.
+  const madeFrom = given.filter((reference) => sent.kept.some((kept) => kept.pin === reference.pin));
 
   const maker = resolved.jobs;
   if (maker) {
@@ -75,14 +119,14 @@ export async function makeChatImage(
           document: "",
           folder: "",
           folderName: "",
-          stem: chatImageStem(prompt),
+          stem: chatImageStem(asked),
           prefix: "",
           model,
-          summary: jobSummary(prompt),
+          summary: jobSummary(asked),
           settings: jobSettings({ aspectRatio }),
-          chat: { id: chat, card, prompt },
+          chat: { id: chat, card, prompt: asked, ...(madeFrom.length && { references: madeFrom }) },
         },
-        () => maker.start({ prompt, references: [], aspectRatio: ratio }),
+        () => maker.start({ prompt, references, aspectRatio: ratio }),
       ));
     } catch (error) {
       failed(error, 502);
@@ -101,21 +145,24 @@ export async function makeChatImage(
     // This request had the outcome, and no list shows a chat's job.
     await jobs.remove(job.id);
     if (outcome.file === undefined) throw new ChatImageError(outcome.error, 502);
-    return { image: { name: outcome.file, model, prompt }, warnings: job.provider?.warnings ?? [] };
+    return {
+      image: { name: outcome.file, model, prompt: asked, ...(madeFrom.length && { references: madeFrom }) },
+      warnings: [...sent.warnings, ...(job.provider?.warnings ?? [])],
+    };
   }
 
   let result: ImageResult;
   try {
-    result = await callImageModel(resolved.model, { prompt, references: [], aspectRatio: ratio, signal });
+    result = await callImageModel(resolved.model, { prompt, references, aspectRatio: ratio, signal });
   } catch (error) {
     failed(error, 502);
   }
   const image = await keepChatImage(
     spaceId,
     chat,
-    { card, model, prompt },
+    { card, model, prompt: asked, references: madeFrom },
     { mediaType: result.mediaType, data: result.data },
   );
   if (!image) throw new ChatImageError("No such chat", 404);
-  return { image, warnings: result.warnings };
+  return { image, warnings: [...sent.warnings, ...result.warnings] };
 }

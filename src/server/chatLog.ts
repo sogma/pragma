@@ -5,6 +5,7 @@
 import type {
   ChatEntry,
   ChatImage,
+  ChatImageReference,
   ChatMessage,
   ChatResponse,
   ChatSentence,
@@ -13,6 +14,7 @@ import type {
 } from "../protocol/api.ts";
 import { isChatSentence } from "../protocol/api.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
+import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
 
 /** One line of a chat's log. `at` is when it happened, in milliseconds since
@@ -55,6 +57,21 @@ function isUnanswered(value: unknown): value is ChatUnanswered {
     default:
       return false;
   }
+}
+
+/** Whether `value` lists an image's references: each a space path or a
+ * chat's image, under a pin a prompt can name, no pin twice. */
+export function isChatImageReferences(value: unknown): value is ChatImageReference[] {
+  if (!Array.isArray(value) || value.length > IMAGE_REFERENCES_MAX) return false;
+  const pins = new Set<number>();
+  return value.every((reference: unknown) => {
+    if (!isRecord(reference)) return false;
+    const { pin, path, image } = reference;
+    if (typeof pin !== "number" || !Number.isInteger(pin) || pin < 1 || pin > IMAGE_REFERENCES_MAX) return false;
+    if (pins.has(pin)) return false;
+    pins.add(pin);
+    return (typeof path === "string") !== (typeof image === "string");
+  });
 }
 
 /** One line read back as the event it names, or undefined for a line that
@@ -107,7 +124,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
     case "noted":
       return typeof value.note === "string" ? { type: "noted", at, note: value.note } : undefined;
     case "image": {
-      const { card, name, model, prompt } = value;
+      const { card, name, model, prompt, references } = value;
       const valid = [card, name, model, prompt].every((field) => typeof field === "string");
       return valid
         ? {
@@ -117,6 +134,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
             name: name as string,
             model: model as string,
             prompt: prompt as string,
+            ...(isChatImageReferences(references) && references.length > 0 && { references }),
           }
         : undefined;
     }
@@ -225,9 +243,10 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
       // of its own.
       case "image": {
         if (!cards.has(event.card)) place(event.card, { kind: "card", text: [] });
-        const image: ChatImage = { name: event.name, model: event.model, prompt: event.prompt };
-        made.set(event.card, [...(made.get(event.card) ?? []), image]);
-        named.set(event.name, image);
+        const { type: _type, at: _at, card: _card, ...image } = event;
+        const kept: ChatImage = { ...image };
+        made.set(event.card, [...(made.get(event.card) ?? []), kept]);
+        named.set(event.name, kept);
         break;
       }
       case "saved": {
@@ -249,14 +268,30 @@ export function chatImageNames(events: readonly ChatEvent[]): string[] {
   return events.flatMap((event) => (event.type === "image" ? [event.name] : []));
 }
 
+// The references an image was made from, as the note on it names them: by
+// the pin its prompt names, each with its path and link, or its name in the
+// chat.
+function madeFrom(
+  references: readonly ChatImageReference[] | undefined,
+  linkTo: (rootedPath: string) => string | undefined,
+): string {
+  if (!references?.length) return "";
+  const named = references.map((reference) => {
+    if ("image" in reference) return `@image_${reference.pin}, "${reference.image}" from this chat`;
+    const link = linkTo(reference.path);
+    return `@image_${reference.pin}, \`${reference.path}\`${link ? ` (${link})` : ""}`;
+  });
+  return ` and the reference images ${named.join("; ")}`;
+}
+
 /** The conversation as the model reads it on the next turn. A reply that
  * never came stands as its reason, in parentheses. A note on what the writer
  * decided joins the reply before it, never a turn of its own, which would
  * put two of the writer's turns in a row; with no reply before it, it is
  * dropped. A failed turn leaves its message standing alone.
  *
- * A saved copy's note carries the link `linkTo` writes for its path, as
- * every path the copilot is handed does. */
+ * A saved copy's note, and a reference's, carries the link `linkTo` writes
+ * for its path, as every path the copilot is handed does. */
 export function modelHistory(
   events: readonly ChatEvent[],
   linkTo: (rootedPath: string) => string | undefined = () => undefined,
@@ -282,8 +317,8 @@ export function modelHistory(
         break;
       case "image":
         note(
-          `(The writer generated an image on ${event.model} from the prompt "${event.prompt}". It's kept ` +
-            `with this chat as "${event.name}", not in the space.)`,
+          `(The writer generated an image on ${event.model} from the prompt "${event.prompt}"` +
+            `${madeFrom(event.references, linkTo)}. It's kept with this chat as "${event.name}", not in the space.)`,
         );
         break;
       case "saved": {

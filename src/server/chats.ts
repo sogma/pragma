@@ -17,6 +17,7 @@ import type {
 } from "../protocol/api.ts";
 import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
+import { referenceMentions } from "../protocol/referenceMentions.ts";
 import { hasPathScheme } from "../protocol/rootedPath.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
 import {
@@ -168,19 +169,27 @@ const STEM_LENGTH = 48;
 const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif)$/i;
 
 /** The start of the names of the images a prompt makes: its first few words,
- * up to the first clause's end, as a file name; "image" when none are left. */
+ * up to the first clause's end and without its references' mentions, as a
+ * file name; "image" when none are left. */
 export function chatImageStem(prompt: string): string {
-  const clause = prompt.trim().split(/[,.;:!?\n]/)[0] ?? "";
-  const words = clause.split(/\s+/).filter(Boolean).slice(0, STEM_WORDS).join(" ");
-  const stem = fileStemFor(words, IMAGE_EXTENSION)
+  let words = "";
+  let from = 0;
+  for (const { start, end } of referenceMentions(prompt, "image")) {
+    words += prompt.slice(from, start);
+    from = end;
+  }
+  const clause = (words + prompt.slice(from)).trim().split(/[,.;:!?\n]/)[0] ?? "";
+  const first = clause.split(/\s+/).filter(Boolean).slice(0, STEM_WORDS).join(" ");
+  const stem = fileStemFor(first, IMAGE_EXTENSION)
     .slice(0, STEM_LENGTH)
     .replace(/[\s.-]+$/, "");
   return stem || "image";
 }
 
 /** What an image a chat keeps was made from: the card that asked for it,
- * the model it was made on, and the prompt as sent. */
-export type ChatImageMade = Pick<Extract<ChatEvent, { type: "image" }>, "card" | "model" | "prompt">;
+ * the model it was made on, the prompt as the writer gave it, and the
+ * references sent with it. */
+export type ChatImageMade = Pick<Extract<ChatEvent, { type: "image" }>, "card" | "model" | "prompt" | "references">;
 
 /** Keeps an image with a chat and records what it was made from, in that
  * order, so a log never names an image the chat doesn't keep. Undefined
@@ -194,8 +203,10 @@ export async function keepChatImage(
   const store = chatStore();
   if ((await store.read(spaceId, chat)) === undefined) return undefined;
   const name = await store.addImage(spaceId, chat, chatImageStem(made.prompt), image);
-  await store.append(spaceId, chat, [{ type: "image", at: Date.now(), ...made, name }]);
-  return { name, model: made.model, prompt: made.prompt };
+  const { card: _card, references, ...rest } = made;
+  const kept: ChatImage = { name, ...rest, ...(references?.length && { references }) };
+  await store.append(spaceId, chat, [{ type: "image", at: Date.now(), card: made.card, ...kept }]);
+  return kept;
 }
 
 /** An image the chat keeps, or undefined when it keeps none of that name. */

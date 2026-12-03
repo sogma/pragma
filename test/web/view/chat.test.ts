@@ -19,7 +19,7 @@ import {
   SaveConflictError,
 } from "../../../web/core/apiClient.ts";
 import type { ChatScreen } from "../../../web/core/chatContext.ts";
-import { CHAT_IMAGE_DRAG_TYPE } from "../../../web/core/paths.ts";
+import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import type { ProposalOutcome } from "../../../web/editProposal.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
@@ -56,9 +56,27 @@ let screen: ChatScreen;
 let chat: Chat;
 
 // An image card's model picker as the composer's hands one over: the pick a
-// Generate sends, and whether it must wait for one.
-function imagePicker(ref = "", needsPick = false): ImageModelPick {
-  return { button: document.createElement("button"), ref: () => ref, needsPick: () => needsPick };
+// Generate sends, whether it must wait for one, and the model it names.
+function imagePicker(
+  ref = "",
+  needsPick = false,
+  takes: ReturnType<ImageModelPick["takes"]> = undefined,
+): ImageModelPick & { changed?: () => void; taking(next: ReturnType<ImageModelPick["takes"]>): void } {
+  const pick = {
+    button: document.createElement("button"),
+    ref: () => ref,
+    needsPick: () => needsPick,
+    takes: () => takes,
+    changed: undefined as (() => void) | undefined,
+    onChange: (listener: () => void) => {
+      pick.changed = listener;
+    },
+    taking: (next: ReturnType<ImageModelPick["takes"]>) => {
+      takes = next;
+      pick.changed?.();
+    },
+  };
+  return pick;
 }
 
 // The composer as web/index.html has it, trimmed to what the module reads,
@@ -908,6 +926,121 @@ describe("an image card", () => {
     await saveChatImageCopy({ chat: chatSent(0) as string, name: "a fox at dusk 1.png" }, "art/b");
     expect(saved()).toHaveLength(2);
     expect(tiles()[0].querySelector(".chat-image-copies .chat-paths")?.classList.contains("is-list")).toBe(true);
+  });
+
+  const withReferences: ChatResponse = {
+    reply: "A night one.",
+    proposedImage: {
+      prompt: "@image_1 by night",
+      references: [
+        { pin: 1, path: "art/fox.png" },
+        { pin: 2, image: "a fox 1.png" },
+      ],
+    },
+  };
+  const pins = () => [...(lastCard()?.querySelectorAll(".chat-image-ref-pin") ?? [])].map((pin) => pin.textContent);
+  const removeButton = (pin: number) =>
+    lastCard()?.querySelector<HTMLButtonElement>(`button[aria-label="Remove @image_${pin}"]`);
+  // An image's drag over the card and its drop: a tree row's by its path, or
+  // a chat's image by its chat and name.
+  function dropOnCard(carried: { path: string } | { chat: string; name: string }): { taken: boolean } {
+    const card = lastCard() as HTMLElement;
+    const data: Record<string, string> =
+      "path" in carried
+        ? { "text/plain": carried.path, [DRAGGED_ENTRY_TYPE]: "file" }
+        : { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(carried) };
+    noteDragInFlight("path" in carried ? carried.path : undefined);
+    const over = fakeDrag("dragover", { data }).event;
+    card.dispatchEvent(over);
+    card.dispatchEvent(fakeDrag("drop", { data }).event);
+    noteDragInFlight(undefined);
+    return { taken: over.defaultPrevented };
+  }
+
+  it("shows the copilot's references by the mentions its prompt uses, and sends those left on the card", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    expect(pins()).toEqual(["@image_1", "@image_2"]);
+    const pictures = [...(lastCard()?.querySelectorAll<HTMLImageElement>(".chat-image-ref-picture") ?? [])];
+    expect(pictures.map((picture) => picture.getAttribute("src"))).toEqual([
+      `/api/file/raw?path=${encodeURIComponent("art/fox.png")}`,
+      `/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("a fox 1.png")}`,
+    ]);
+
+    removeButton(1)?.click();
+    expect(pins()).toEqual(["@image_2"]);
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(postChatImage).toHaveBeenCalled());
+    expect(vi.mocked(postChatImage).mock.calls[0][0].references).toEqual([{ pin: 2, image: "a fox 1.png" }]);
+  });
+
+  it("adds an image dropped from a tree or from the card itself, under a pin not used on it before", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    removeButton(2)?.click();
+    expect(dropOnCard({ path: "art/owl.png" }).taken).toBe(true);
+    expect(pins()).toEqual(["@image_1", "@image_3"]);
+    // Only an image joins, and one already there doesn't join twice.
+    expect(dropOnCard({ path: "notes/owl.md" }).taken).toBe(false);
+    dropOnCard({ path: "art/owl.png" });
+    expect(pins()).toEqual(["@image_1", "@image_3"]);
+
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    dropOnCard({ chat: chatSent(0) as string, name: "by night 1.png" });
+    expect(pins()).toEqual(["@image_1", "@image_3", "@image_4"]);
+    dropOnCard({ chat: "e".repeat(32), name: "elsewhere 1.png" });
+    expect(pins()).toHaveLength(3);
+    expect(lastCard()?.querySelector(".inline-error")?.textContent).toBe(
+      "An image from another chat goes in once it's saved to a folder.",
+    );
+  });
+
+  it("says when the model picked takes fewer references than the card has", async () => {
+    const picker = imagePicker("gemini/nano", false, { model: "Nano Banana", images: 1 });
+    setup("suggesting", {
+      chatPick: { request: () => ({ model: "", effort: "high", mode: "suggesting" }), imageModel: () => picker },
+    });
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    const note = () => lastCard()?.querySelector(".chat-image-note")?.textContent;
+    expect(note()).toBe("Nano Banana takes 1 reference image, so @image_2 won't be sent.");
+    picker.taking({ model: "Logo Maker", images: 0 });
+    expect(note()).toBe("Logo Maker takes no reference images, so none will be sent.");
+    picker.taking({ model: "Unknown", images: undefined });
+    expect(note()).toBe("");
+    picker.taking({ model: "Nano Banana", images: 1 });
+    removeButton(2)?.click();
+    expect(note()).toBe("");
+  });
+
+  it("keeps the references once the writer doesn't generate", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    cardButton("Don't generate")?.click();
+    expect(pins()).toEqual(["@image_1", "@image_2"]);
+    expect(removeButton(1)).toBeNull();
+    expect(dropOnCard({ path: "art/owl.png" }).taken).toBe(false);
+    expect(pins()).toHaveLength(2);
+  });
+
+  it("names what an image was made from on its tile", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce({
+      image: { ...made("by night 1.png").image, references: withReferences.proposedImage?.references },
+      warnings: [],
+    });
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    const row = tiles()[0].querySelector(".chat-image-made-from");
+    expect(row?.querySelector(".chat-paths-words")?.textContent).toBe("Made from:");
+    expect([...(row?.querySelectorAll(".chat-paths-list > *") ?? [])].map((name) => name.textContent)).toEqual([
+      "art/fox.png",
+      "a fox 1.png",
+    ]);
   });
 
   it("reopens a card with its images and their copies, and nothing to generate", async () => {
