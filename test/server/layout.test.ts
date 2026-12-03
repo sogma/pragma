@@ -12,6 +12,7 @@ import {
   writeFolderState,
   writeLayoutGroups,
 } from "../../src/server/layout.ts";
+import { layoutStore } from "../../src/server/layoutStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
@@ -180,7 +181,7 @@ describe("groups", () => {
 });
 
 describe("where the layout lives", () => {
-  it("writes beside config.json under the space's id, and nothing into the space", async () => {
+  it("writes into the space's host folder under its id, and nothing into the space", async () => {
     const root = space();
     await writeLayoutGroups(root, { groups: [readme], focusedGroup: 0 });
     await writeFolderState(root, { collapsedFolders: ["a"] });
@@ -210,6 +211,14 @@ describe("where the layout lives", () => {
     const root = unregisteredSpace();
     expect(await readFolderState(root)).toEqual({ collapsedFolders: [], expandedFolders: [] });
     await expect(writeFolderState(root, { collapsedFolders: ["a"] })).rejects.toThrow("not a registered space");
+  });
+
+  it("forgets a space's layout when cleared", async () => {
+    const root = space();
+    await writeFolderState(root, { collapsedFolders: ["a"] });
+    await layoutStore().clear(findSpaceId(loadGlobalConfig(), root) as string);
+
+    await expect(readFile(layoutFile(root), "utf8")).rejects.toThrow();
   });
 });
 

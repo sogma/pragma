@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -7,7 +7,7 @@ import {
   withHostStateLock,
   writeHostStateFile,
 } from "../../src/config/hostStateFile.ts";
-import { globalConfigPath, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { globalConfigPath, globalGrantsPath, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { isCapabilityGranted } from "../../src/server/grants.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
@@ -124,7 +124,8 @@ describe("an unreadable grants.json", () => {
   it("is reported as nothing granted rather than thrown", async () => {
     const space = tempDir("pragma-space-");
     saveGlobalConfig({ spaces: { main: { path: space } } });
-    writeFileSync(path.join(dir, "grants.json"), "{ broken");
+    mkdirSync(path.dirname(globalGrantsPath("main")), { recursive: true });
+    writeFileSync(globalGrantsPath("main"), "{ broken");
 
     expect(await isCapabilityGranted(space, { path: "a.applet.html", contentHash: "h" }, "read")).toBe(false);
   });

@@ -1,5 +1,5 @@
-// Reading and writing the install-global JSON files — `config.json`,
-// `grants.json`, each space's layout, the job list and upload ids — under the
+// Reading and writing the host's JSON files — `config.json`, each space's
+// approvals, layout and label, the job list and upload ids — under the
 // one rule that keeps them from destroying themselves. See
 // docs/architecture.md's Space identity and state ownership section.
 import {
@@ -29,8 +29,8 @@ export class HostStateParseError extends Error {
       `${filePath} exists but could not be read as JSON: ${detail}\n\n` +
         "Pragma refuses to continue from a host-state file it cannot parse: writes to these files are " +
         "read-modify-writes, so treating this one as empty would persist that emptiness over everything it " +
-        "holds: the space registry, provider keys, publishers and API tokens in config.json, and every " +
-        "recorded approval in grants.json. Fix the syntax error, or move the file aside to start over: a " +
+        "holds: the space registry, provider keys, publishers and API tokens in config.json, or a space's " +
+        "recorded approvals in its grants.json. Fix the syntax error, or move the file aside to start over: a " +
         "new registry mints new space ids, orphaning every approval and API token keyed to the old ones.",
     );
     this.name = "HostStateParseError";

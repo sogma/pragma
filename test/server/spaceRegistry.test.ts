@@ -1,13 +1,20 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  createApiToken,
   findSpaceId,
+  globalConfigDir,
+  globalSpaceStorageDir,
   loadGlobalConfig,
   registerSpace,
   rememberSpace,
   saveGlobalConfig,
 } from "../../src/config/loadConfig.ts";
 import type { SpaceListResponse } from "../../src/protocol/api.ts";
+import { grantStore } from "../../src/server/grantStore.ts";
+import { historyStore } from "../../src/server/historyStore.ts";
+import { layoutStore } from "../../src/server/layoutStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -75,6 +82,37 @@ describe("the space registry on a server for other devices", () => {
     expect((await post("/api/space/label", { id, label: "Shared" })).status).toBe(204);
     expect((await post("/api/space/trust", { id, trusted: true })).status).toBe(204);
     expect(loadGlobalConfig().spaces?.[id]).toMatchObject({ label: "Shared", trusted: true });
+  });
+});
+
+describe("removing a space from the list", () => {
+  it("deletes what this install keeps for it, its API tokens included, and nothing else", async () => {
+    const id = idOf(other);
+    const kept = idOf(served);
+    await layoutStore().setGroups(id, { groups: [], focusedGroup: 0 });
+    await historyStore().add(id, "a.md", { id: "v1", time: Date.now(), source: "edit" }, "text");
+    await grantStore().update(
+      id,
+      "f.flow.html",
+      () => ({ contentHash: "h", capabilities: { generateText: true } }),
+      () => false,
+    );
+    const token = (spaceId: string) => createApiToken({ label: spaceId, spaceId, access: "read-only" }).record;
+    saveGlobalConfig({ ...loadGlobalConfig(), apiTokens: [token(id), token(kept)] });
+    // An older release's file for the same space is left where it is.
+    const older = path.join(globalConfigDir(), "layouts", `${id}.json`);
+    mkdirSync(path.dirname(older), { recursive: true });
+    writeFileSync(older, "{}");
+
+    expect((await routesFor(true).post("/api/space/forget", { id })).status).toBe(204);
+
+    const config = loadGlobalConfig();
+    expect(config.spaces?.[id]).toBeUndefined();
+    expect(config.recentSpaceIds).not.toContain(id);
+    expect(config.apiTokens?.map((each) => each.spaceId)).toEqual([kept]);
+    expect(existsSync(globalSpaceStorageDir(id))).toBe(false);
+    expect(existsSync(path.join(globalSpaceStorageDir(kept), "space.json"))).toBe(true);
+    expect(existsSync(older)).toBe(true);
   });
 });
 

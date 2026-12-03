@@ -120,14 +120,14 @@ For a missing folder, Electron and local servers may choose the most recent surv
 | --- | --- |
 | Portable content | Documents, templates and declarations in the space. `.pragma/` holds only app state every machine opening the space should share, such as bookmarks: never an approval, one machine's view or a cache. |
 | Registry/configuration | Host config directory, overridable with `PRAGMA_CONFIG_DIR`. |
-| Approvals | Separate host `grants.json`, keyed by space id. |
+| Approvals | Host state keyed by space id, in its own file apart from configuration. |
 | Library locations/access | Host registry; space `_libraries.json` names no folder or access. |
 | Credentials/sign-ins | Dedicated host records, never config: OS-keychain-encrypted on desktop, owner-only plain files on CLI. Neither reads the other's. |
 | Space layout | Host state keyed by space id: tabs, groups, modes, focus, folds and entry layouts. Unreadable layouts reset; absent groups open root `README.md`. |
 | Browser preferences | Settings service or format module. Panel dimensions belong to the browser. |
 | Document versions | Host history keyed by space id, unavailable to agent/copilot tools. |
 
-Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception.
+Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 
 Unparseable registry or grants files are errors, never empty stores, since the next read-modify-write would make that emptiness permanent; only missing files mean first run. Writes replace atomically. Capability checks may deny all on unreadable grants, but recording a grant still refuses the file.
 

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { Access, LibraryEntry, ProviderKind, PublisherKind } from "../protocol/api.ts";
@@ -12,9 +13,9 @@ export interface PragmaGlobalConfig {
   // and reused by every account, as OpenAI asks. An identifier, not a secret.
   chatgptHostId?: string;
   // Every space pragma knows about, keyed by an opaque, immutable space id.
-  // Permanent and never capped — unlike recentSpaceIds below — because
-  // grants.json keys its approvals by these ids: dropping an entry orphans
-  // every approval made against that space. See docs/architecture.md's Space identity and state ownership section.
+  // Permanent and never capped — unlike recentSpaceIds below — because each
+  // space's approvals and other host state are kept by these ids: dropping an
+  // entry orphans all of it. See docs/architecture.md's Space identity and state ownership section.
   spaces?: Record<string, SpaceRecord>;
   // Most-recently-opened first, capped — the space switcher dropdown's short
   // list, and nothing else. Holds ids into `spaces`, never paths. Management
@@ -107,8 +108,8 @@ export interface ApiToken {
 }
 
 // One entry in PragmaGlobalConfig.spaces. The record's *key* is the space id:
-// opaque, minted once, and never rewritten, because it is what grants.json
-// keys approvals by. `path` is the only field a relocate changes, and `label`
+// opaque, minted once, and never rewritten, because it is what the space's
+// approvals are keyed by. `path` is the only field a relocate changes, and `label`
 // is a display name the user edits — deliberately not the id, since renaming a
 // space must never orphan its approvals.
 export interface SpaceRecord {
@@ -751,7 +752,7 @@ export function resolveOpenableSpace(config: PragmaGlobalConfig): string | undef
   );
 }
 
-/** The directory holding `config.json` and `grants.json`.
+/** The directory holding `config.json` and each space's host folder.
  *
  * `PRAGMA_CONFIG_DIR` overrides it outright — the seam that keeps tests off
  * the developer's own install-global files, and how a second install sits
@@ -794,29 +795,54 @@ export function globalConfigPath(): string {
   return path.join(globalConfigDir(), "config.json");
 }
 
-/** Capability approvals, keyed by space id — deliberately install-global and
- * outside every space, so a space that is committed, zipped or synced cannot
- * carry approvals to a machine where nobody granted them.
+// An id this install minted names its own folder. Any other id is digested,
+// since a registry entry may hold any string: `..`, `CON` or two ids that
+// differ only in case must never name a folder outside the storage folder,
+// or one folder for two spaces.
+const MINTED_SPACE_ID = /^spc_[0-9a-f]{8}$/;
+
+/** A space's host folder: everything this install keeps for that one space,
+ * so removing the space removes all of it.
  *
- * A separate file from config.json: approvals are written on every grant while
- * config is written rarely, and a corrupted grants file must not take API keys
- * with it. See docs/architecture.md's Space identity and state ownership section. */
-export function globalGrantsPath(): string {
-  return path.join(globalConfigDir(), "grants.json");
+ * `layouts/`, `history/` and `grants.json` at the top of the config directory
+ * belong to older releases, which may still run against it: no store takes
+ * those names. */
+export function globalSpaceStorageDir(spaceId: string): string {
+  const name = MINTED_SPACE_ID.test(spaceId)
+    ? spaceId
+    : createHash("sha256").update(spaceId).digest("hex").slice(0, 16);
+  return path.join(globalConfigDir(), "spaceStorage", name);
+}
+
+/** Deletes a space's host folder, for a space leaving the registry. Nothing
+ * deletes one for being unregistered: a config.json moved aside reads as no
+ * spaces at all, and every folder would go with it. */
+export async function removeSpaceStorage(spaceId: string): Promise<void> {
+  await rm(globalSpaceStorageDir(spaceId), { recursive: true, force: true });
+}
+
+/** A space's capability approvals: host state outside every space, so a space
+ * that is committed, zipped or synced cannot carry approvals to a machine
+ * where nobody granted them.
+ *
+ * A file of their own, apart from config.json: approvals are written on every
+ * grant while config is written rarely, and a corrupted approvals file must not
+ * take API keys with it. See docs/architecture.md's Space identity and state ownership section. */
+export function globalGrantsPath(spaceId: string): string {
+  return path.join(globalSpaceStorageDir(spaceId), "grants.json");
 }
 
 /** One space's layout. A file per space rather than one shared file: layouts
  * are written on every tab change, and processes sharing this directory would
- * otherwise overwrite each other's spaces. An id may be any string, so it is
- * encoded to stay a single file name. */
+ * otherwise overwrite each other's spaces. */
 export function globalLayoutPath(spaceId: string): string {
-  return path.join(globalConfigDir(), "layouts", `${encodeURIComponent(spaceId)}.json`);
+  return path.join(globalSpaceStorageDir(spaceId), "layout.json");
 }
 
 /** Where a space's earlier file versions are kept: host state beside its
  * layout, never inside the space, so no copy or sync of the space holds them. */
 export function globalHistoryDir(spaceId: string): string {
-  return path.join(globalConfigDir(), "history", encodeURIComponent(spaceId));
+  return path.join(globalSpaceStorageDir(spaceId), "history");
 }
 
 /** Where the async jobs this install started are kept until their results
@@ -837,6 +863,28 @@ export function loadGlobalConfig(): PragmaGlobalConfig {
 // Owner-only: on the CLI targets this file holds sign-in tokens in plaintext.
 export function saveGlobalConfig(config: PragmaGlobalConfig): void {
   writeHostStateFile(globalConfigPath(), config, { mode: 0o600 });
+  labelSpaceStorage(config);
+}
+
+/** Writes `space.json` into each registered space's host folder whenever its
+ * name or path changed, so anyone browsing the folders can tell them apart.
+ * A label only: the registry stays the record, and nothing reads it back. */
+function labelSpaceStorage(config: PragmaGlobalConfig): void {
+  for (const [id, record] of Object.entries(config.spaces ?? {})) {
+    if (typeof record?.path !== "string") continue;
+    const file = path.join(globalSpaceStorageDir(id), "space.json");
+    const label = { id, label: spaceLabel(record), path: record.path };
+    if (JSON.stringify(readLabel(file)) !== JSON.stringify(label)) writeHostStateFile(file, label);
+  }
+}
+
+// An unreadable label is written over: it holds nothing else.
+function readLabel(file: string): unknown {
+  try {
+    return readHostStateFile(file);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Runs `run` holding the lock connection saves and deletions take across

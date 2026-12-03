@@ -509,7 +509,7 @@ describe("ratchet: protocol rules", () => {
 // store's own module, and the config loader, name a path in the config or
 // cache directory. `config.json`, which people edit by hand, is the exception.
 const HOST_STATE_PATHS =
-  /\b(globalConfigDir|globalCacheDir|globalGrantsPath|globalLayoutPath|globalHistoryDir|globalJobsDir)\b/;
+  /\b(globalConfigDir|globalCacheDir|globalSpaceStorageDir|globalGrantsPath|globalLayoutPath|globalHistoryDir|globalJobsDir)\b/;
 const STORE_MODULES = [
   "src/config/credentials.ts",
   "src/config/loadConfig.ts",

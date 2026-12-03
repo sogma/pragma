@@ -4,6 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, globalGrantsPath, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
+  clearSpaceGrants,
   grantCapability,
   grantedCapabilities,
   grantPath,
@@ -16,7 +17,7 @@ import {
 } from "../../src/server/grants.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
-// Grants are install-global, so these tests point PRAGMA_CONFIG_DIR at a
+// Grants are host state, so these tests point PRAGMA_CONFIG_DIR at a
 // temp directory — without it every case here would read and write the
 // developer's own config and approvals.
 let space: string;
@@ -40,9 +41,10 @@ const applet = { path: "a.applet.html", contentHash: "h1" };
 const toolkit = { path: "k.flow.html", contentHash: "k1" };
 const flow = { path: "f.flow.html", contentHash: "f1" };
 
+const idOf = (root: string) => findSpaceId(loadGlobalConfig(), root) as string;
+
 function stored(): Record<string, unknown> {
-  const id = findSpaceId(loadGlobalConfig(), space);
-  return JSON.parse(readFileSync(globalGrantsPath(), "utf8"))[id as string];
+  return JSON.parse(readFileSync(globalGrantsPath(idOf(space)), "utf8"));
 }
 
 describe("grants", () => {
@@ -146,10 +148,23 @@ describe("grants", () => {
 
   it("treats a missing grants file as nothing granted", async () => {
     expect(await grantedCapabilities(space, toolkit)).toEqual([]);
-    expect(existsSync(globalGrantsPath())).toBe(false);
+    expect(existsSync(globalGrantsPath(idOf(space)))).toBe(false);
 
     await grantCapability(space, toolkit, "generateText");
     expect(await grantedCapabilities(space, toolkit)).toEqual(["generateText"]);
+  });
+
+  it("keeps each space's approvals in a file of its own, cleared alone", async () => {
+    const second = tempSpace("pragma-grants-second-");
+    touch(second, flow.path);
+    await grantCapability(space, flow, "generateText");
+    await grantCapability(second, flow, "generateText");
+    expect(globalGrantsPath(idOf(second))).not.toBe(globalGrantsPath(idOf(space)));
+
+    await clearSpaceGrants(idOf(second));
+    expect(existsSync(globalGrantsPath(idOf(second)))).toBe(false);
+    expect(await isCapabilityGranted(second, flow, "generateText")).toBe(false);
+    expect(await isCapabilityGranted(space, flow, "generateText")).toBe(true);
   });
 });
 
@@ -265,18 +280,24 @@ describe("the unattended grant", () => {
 
 // A grants file that exists but will not parse must not be overwritten by the
 // next approval: the write path reads-modifies-writes the whole file, so
-// building on an empty read would drop every other space's approvals.
+// building on an empty read would drop the space's other approvals.
 describe("an unreadable grants.json", () => {
+  function brokenGrants(text: string): string {
+    const grantsPath = globalGrantsPath(idOf(space));
+    mkdirSync(path.dirname(grantsPath), { recursive: true });
+    writeFileSync(grantsPath, text);
+    return grantsPath;
+  }
+
   it("refuses a grant rather than writing over what it could not read", async () => {
-    const grantsPath = globalGrantsPath();
-    writeFileSync(grantsPath, '{ "other_space": { "applet:x"');
+    const grantsPath = brokenGrants('{ "k.flow.html": { "contentHash"');
 
     await expect(grantCapability(space, applet, "read")).rejects.toThrow();
-    expect(readFileSync(grantsPath, "utf8")).toBe('{ "other_space": { "applet:x"');
+    expect(readFileSync(grantsPath, "utf8")).toBe('{ "k.flow.html": { "contentHash"');
   });
 
   it("still reports nothing granted to a check", async () => {
-    writeFileSync(globalGrantsPath(), "{ broken");
+    brokenGrants("{ broken");
 
     expect(await isCapabilityGranted(space, applet, "read")).toBe(false);
     expect(await grantedCapabilities(space, applet)).toEqual([]);

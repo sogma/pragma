@@ -3,6 +3,7 @@
 // Flows show App mode, and each context's frame folder, guides, look and card
 // mode. Host state, kept by the space's id and never inside the space
 // (docs/architecture.md, Space identity and state ownership).
+import { rm } from "node:fs/promises";
 import {
   HostStateParseError,
   readHostStateFile,
@@ -66,6 +67,8 @@ export interface LayoutStore {
   // Keyed by the context's folder, as frame folders are.
   contextViews(spaceId: string): Promise<Record<string, ContextViewRecord>>;
   updateContextViews(spaceId: string, change: MapChange<ContextViewRecord>): Promise<void>;
+  /** Forgets everything kept for a space. */
+  clear(spaceId: string): Promise<void>;
 }
 
 let installed: LayoutStore | undefined;
@@ -256,5 +259,6 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         const next = edit(contextViewsOf(file));
         return next && { ...file, contextViews: next };
       }),
+    clear: (spaceId) => withHostStateLock(fileOf(spaceId), () => rm(fileOf(spaceId), { force: true })),
   };
 }

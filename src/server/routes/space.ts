@@ -93,6 +93,7 @@ import {
 } from "../spaceLibraries.ts";
 import { registeredSpaces, spaceRef } from "../spaceList.ts";
 import { searchSpaceContent } from "../spaceSearch.ts";
+import { forgetSpaceStorage } from "../spaceStorage.ts";
 import { fileVersion } from "../thumbnailStore.ts";
 import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
@@ -249,9 +250,9 @@ export function mountSpaceRoutes(
   });
 
   // Drops a space from the registry. Never touches the folder — only what
-  // pragma remembers about it. Its approvals go too: re-adding the same
-  // folder later mints a *new* id, so grants left behind would be
-  // unreachable forever rather than waiting to be reused.
+  // pragma remembers about it. All of that goes, API tokens included:
+  // re-adding the same folder later mints a *new* id, so anything left
+  // behind would be unreachable forever rather than waiting to be reused.
   //
   // Refuses the space being served, which would leave this process serving
   // something the registry no longer knows, and its grants unwritable.
@@ -269,8 +270,9 @@ export function mountSpaceRoutes(
       ...config,
       spaces,
       recentSpaceIds: (config.recentSpaceIds ?? []).filter((entry) => entry !== body.id),
+      ...(config.apiTokens && { apiTokens: config.apiTokens.filter((token) => token.spaceId !== body.id) }),
     });
-    await clearSpaceGrants(body.id);
+    await forgetSpaceStorage(body.id);
     return c.body(null, 204);
   });
 

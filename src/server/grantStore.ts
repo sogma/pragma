@@ -1,7 +1,8 @@
-// Where capability approvals are kept: install-global, outside every space,
-// so approvals can't travel with a copied space, and by registry id, never
+// Where capability approvals are kept: host state outside every space, so
+// approvals can't travel with a copied space, and by registry id, never
 // folder, so a relocated space keeps them (docs/architecture.md, Space
 // identity and state ownership).
+import { rm } from "node:fs/promises";
 import {
   HostStateParseError,
   readHostStateFile,
@@ -54,39 +55,32 @@ export function grantStore(): GrantStore {
   return installed;
 }
 
-/** The whole file: space id → document path → record. */
-type GrantsFile = Record<string, Record<string, GrantRecord>>;
+/** A space's file: document path → record. */
+type GrantsFile = Record<string, GrantRecord>;
 
-/** One file apart from config.json: approvals are written on every grant
- * while config is written rarely, and a corrupted grants file must not take
- * API keys with it. */
-export function createFileGrantStore(fileOf: () => string = globalGrantsPath): GrantStore {
-  const read = () => readHostStateFile<GrantsFile>(fileOf()) ?? {};
+/** A file per space, apart from config.json: approvals are written on every
+ * grant while config is written rarely, and a corrupted approvals file must
+ * take neither API keys nor another space's approvals with it. */
+export function createFileGrantStore(fileOf: (spaceId: string) => string = globalGrantsPath): GrantStore {
+  const read = (spaceId: string) => readHostStateFile<GrantsFile>(fileOf(spaceId)) ?? {};
   return {
     async get(spaceId, path) {
       try {
-        return read()[spaceId]?.[path];
+        return read(spaceId)[path];
       } catch (error) {
         if (error instanceof HostStateParseError) return undefined;
         throw error;
       }
     },
     update: (spaceId, path, change, gone) =>
-      withHostStateLock(fileOf(), async () => {
-        const all = read();
-        const next = change(all[spaceId]?.[path]);
+      withHostStateLock(fileOf(spaceId), async () => {
+        const records = read(spaceId);
+        const next = change(records[path]);
         if (!next) return undefined;
-        const kept = Object.entries(all[spaceId] ?? {}).filter(([each]) => !gone(each));
-        all[spaceId] = { ...Object.fromEntries(kept), [path]: next };
-        writeHostStateFile(fileOf(), all);
+        const kept = Object.entries(records).filter(([each]) => !gone(each));
+        writeHostStateFile(fileOf(spaceId), { ...Object.fromEntries(kept), [path]: next });
         return next;
       }),
-    clear: (spaceId) =>
-      withHostStateLock(fileOf(), async () => {
-        const all = read();
-        if (!(spaceId in all)) return;
-        delete all[spaceId];
-        writeHostStateFile(fileOf(), all);
-      }),
+    clear: (spaceId) => withHostStateLock(fileOf(spaceId), () => rm(fileOf(spaceId), { force: true })),
   };
 }

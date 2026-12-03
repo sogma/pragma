@@ -38,7 +38,7 @@ A new passphrase applies once Pragma restarts, and signs every device out. After
 
 ### The space registry
 
-Every space has an id, and it is the join key for that space's capability approvals (`grants.json`) and its API tokens. The `spaces` map is where ids live; the key is the id and it is opaque, so any string you like will do — `"main"` is as valid as a generated one. The label is separate and editable; the id must never change once approvals exist under it.
+Every space has an id, and it is the join key for that space's capability approvals and its API tokens. The `spaces` map is where ids live; the key is the id and it is opaque, so any string you like will do — `"main"` is as valid as a generated one. The label is separate and editable; the id must never change once approvals exist under it.
 
 **This target never creates an entry.** The desktop app mints one when someone picks a folder in a native dialog, and `space add` or `init` when you type one; the service has no such moment. That is deliberate: identity would otherwise be inferred from the path, and the path is precisely what changes when a space moves — so a service restarted against a moved space would quietly adopt it as a *new* space, leaving every approval and token attached to an id nothing is serving any more. You'd meet it days later as everything asking for permission again.
 
