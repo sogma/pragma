@@ -15,9 +15,14 @@ import type {
   AppletInfoResponse,
   Backlink,
   BacklinksResponse,
-  ChatMessage,
+  ChatDeleteRequestBody,
+  ChatListResponse,
+  ChatLogResponse,
+  ChatRecordRequestBody,
+  ChatRenameRequestBody,
   ChatRequestBody,
   ChatResponse,
+  ChatSummary,
   ClassRowsResponse,
   ClipFactsResponse,
   ClipHeaderResponse,
@@ -1501,15 +1506,45 @@ function chatViewQuery(context: ChatViewContext, beside: ChatViewContext | undef
 /** `beside` is the tab the other editor group shows, when it names a file. */
 export async function postChat(
   context: ChatViewContext,
-  history: ChatMessage[],
-  message: string,
-  models: Pick<ChatRequestBody, "model" | "effort"> = {},
+  turn: Pick<ChatRequestBody, "chat" | "scope" | "message">,
+  models: Pick<ChatRequestBody, "model" | "effort" | "mode"> = {},
   beside?: ChatViewContext,
 ): Promise<ChatResponse> {
   return request<ChatResponse>(`/api/chat${chatViewQuery(context, beside)}`, {
     method: "POST",
-    body: { history, message, ...models } satisfies ChatRequestBody,
+    body: { ...turn, ...models } satisfies ChatRequestBody,
     fallback: "Chat failed",
+  });
+}
+
+export async function fetchChats(): Promise<ChatSummary[]> {
+  const { chats } = await request<ChatListResponse>("/api/chats", { fallback: "Failed to load chats" });
+  return chats;
+}
+
+export async function fetchChat(id: string): Promise<ChatLogResponse> {
+  return request<ChatLogResponse>(`/api/chats/open?id=${encodeURIComponent(id)}`, {
+    fallback: "Failed to open the chat",
+  });
+}
+
+export async function postChatRecord(record: ChatRecordRequestBody): Promise<void> {
+  await requestVoid("/api/chats/record", { method: "POST", body: record, fallback: "Failed to keep the chat" });
+}
+
+export async function postRenameChat(id: string, title: string): Promise<void> {
+  await requestVoid("/api/chats/rename", {
+    method: "POST",
+    body: { id, title } satisfies ChatRenameRequestBody,
+    fallback: "Failed to rename the chat",
+  });
+}
+
+export async function postDeleteChat(id: string): Promise<void> {
+  await requestVoid("/api/chats/delete", {
+    method: "POST",
+    body: { id } satisfies ChatDeleteRequestBody,
+    fallback: "Failed to delete the chat",
   });
 }
 

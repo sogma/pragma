@@ -34,6 +34,7 @@ import {
 } from "../core/apiClient.ts";
 import { scopesOf } from "../core/spaceTree.ts";
 import { bytesToBase64 } from "../lib/base64.ts";
+import { randomId } from "../lib/randomId.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { LlmCallOutcome } from "../services/modelConsole.ts";
 import { jobsFeed } from "./jobsFeed.ts";
@@ -127,15 +128,9 @@ async function savedJob(
  * started. */
 export type JobStarting = (startId: string) => (job?: string) => void;
 
-// Not randomUUID: it exists only in a secure context, which a page served
-// over plain http from another machine isn't.
-function newStartId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: JobStarting | undefined): Promise<T> {
   if (!jobStarting) return send();
-  const startId = newStartId();
+  const startId = randomId();
   const started = jobStarting(startId);
   let answer: T | undefined;
   try {

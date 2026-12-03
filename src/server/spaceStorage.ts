@@ -2,6 +2,7 @@
 // the list leaves nothing of itself behind (docs/architecture.md, Space
 // identity and state ownership).
 import { removeSpaceStorage } from "../config/loadConfig.ts";
+import { chatStore } from "./chatStore.ts";
 import { grantStore } from "./grantStore.ts";
 import { historyStore } from "./historyStore.ts";
 import { layoutStore } from "./layoutStore.ts";
@@ -10,6 +11,11 @@ import { layoutStore } from "./layoutStore.ts";
  * a host installs may keep its records elsewhere, so deleting the folder
  * alone isn't enough: every per-space store clears itself here. */
 export async function forgetSpaceStorage(spaceId: string): Promise<void> {
-  await Promise.all([grantStore().clear(spaceId), historyStore().clear(spaceId), layoutStore().clear(spaceId)]);
+  await Promise.all([
+    chatStore().clear(spaceId),
+    grantStore().clear(spaceId),
+    historyStore().clear(spaceId),
+    layoutStore().clear(spaceId),
+  ]);
   await removeSpaceStorage(spaceId);
 }

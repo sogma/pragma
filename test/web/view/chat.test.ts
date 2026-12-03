@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatMode, ChatResponse } from "../../../src/protocol/api.ts";
+import type { ChatLogResponse, ChatMode, ChatResponse, ChatSummary } from "../../../src/protocol/api.ts";
 import { parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import { wikilinkFromRoot } from "../../../src/protocol/wikilink.ts";
 import {
   type FileResponse,
+  fetchChat,
+  fetchChats,
   postChat,
+  postChatRecord,
   postCreateEntry,
+  postDeleteChat,
+  postRenameChat,
   putFile,
   SaveConflictError,
 } from "../../../web/core/apiClient.ts";
@@ -17,14 +22,23 @@ import type { ProposalOutcome } from "../../../web/editProposal.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
-import { CHAT_LINK_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
+import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
+import { CHAT_LINK_MENU, CHAT_ROW_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postChat: vi.fn(async () => ({ reply: "Noted." })),
   postCreateEntry: vi.fn(),
   putFile: vi.fn(),
+  fetchChats: vi.fn(async () => []),
+  fetchChat: vi.fn(),
+  postChatRecord: vi.fn(async () => {}),
+  postRenameChat: vi.fn(async () => {}),
+  postDeleteChat: vi.fn(async () => {}),
 }));
+
+// The menus the chat registers, by id.
+let menus: Map<string, MenuContribution>;
 
 // What the writer sees, as a test sets it, and the chat following it.
 let screen: ChatScreen;
@@ -72,6 +86,12 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     formats: createFormats(),
     contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
     dialog: createDialogService(),
+    menus: {
+      register: (id, contribution) => {
+        menus.set(id, contribution);
+        return { dispose: () => menus.delete(id) };
+      },
+    },
     trashEntry: vi.fn(async () => ({})),
     ...overrides,
   };
@@ -80,9 +100,15 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
 }
 
 beforeEach(() => {
+  menus = new Map();
   vi.mocked(postChat).mockClear();
   vi.mocked(postCreateEntry).mockReset();
   vi.mocked(putFile).mockReset();
+  vi.mocked(fetchChats).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchChat).mockReset();
+  vi.mocked(postChatRecord).mockClear();
+  vi.mocked(postRenameChat).mockClear();
+  vi.mocked(postDeleteChat).mockClear();
   setup();
 });
 
@@ -117,9 +143,9 @@ describe("the chat composer", () => {
 
     expect(press({}).defaultPrevented).toBe(true);
     await vi.waitFor(() => expect(input().disabled).toBe(false));
-    expect(vi.mocked(postChat).mock.calls[0]?.[2]).toBe("first line");
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ scope: "", message: "first line" });
     // The turn names the model, effort and mode the chips named when it was sent.
-    expect(vi.mocked(postChat).mock.calls[0]?.[3]).toEqual({ model: "", effort: "high", mode: "suggesting" });
+    expect(vi.mocked(postChat).mock.calls[0]?.[2]).toEqual({ model: "", effort: "high", mode: "suggesting" });
     expect(input().value).toBe("");
     expect(sendButton().disabled).toBe(true);
     expect(document.querySelector("#chat-messages .chat-message.assistant")?.textContent).toBe("Noted.");
@@ -268,7 +294,7 @@ describe("a turn that ends without a reply", () => {
     [...document.querySelectorAll("#chat-messages .inline-error")].at(-1)?.querySelector(".inline-error-message")
       ?.textContent;
 
-  it("says why in place of an empty reply, and leaves the reason for the next turn", async () => {
+  it("says why in place of an empty reply", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "",
       unanswered: { reason: "outputLimit", outputTokens: 64000, thinking: true },
@@ -280,15 +306,6 @@ describe("a turn that ends without a reply", () => {
       "The model used its whole 64,000-token limit, thinking included, before it answered. " +
         "Try a lower effort or ask for less at once.",
     );
-
-    await sendTurn();
-    expect(vi.mocked(postChat).mock.calls[1]?.[1]).toEqual([
-      { role: "user", content: "go" },
-      {
-        role: "assistant",
-        content: "(The model used its whole 64,000-token limit, thinking included, before it answered.)",
-      },
-    ]);
   });
 
   it("words each other reason its own way", async () => {
@@ -345,7 +362,7 @@ describe("a turn about the screen", () => {
     screen = { ...screen, focused: { view: "document", path: "a.md" }, beside: { view: "flow", path: "b.flow.html" } };
     await sendTurn();
     expect(vi.mocked(postChat).mock.calls[0]?.[0]).toEqual({ view: "document", path: "a.md" });
-    expect(vi.mocked(postChat).mock.calls[0]?.[4]).toEqual({ view: "flow", path: "b.flow.html" });
+    expect(vi.mocked(postChat).mock.calls[0]?.[3]).toEqual({ view: "flow", path: "b.flow.html" });
   });
 
   it("draws an edit to another document on screen in its editor, not in a card", async () => {
@@ -422,7 +439,7 @@ const transcript = () => [...document.querySelectorAll("#chat-messages .chat-mes
 const scopeName = () => document.querySelector(".chat-scope-name")?.textContent;
 const switchButton = () => document.querySelector(".chat-scope-switch") as HTMLButtonElement;
 const newChatButton = () => document.querySelector(".chat-new") as HTMLButtonElement;
-const historySent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1];
+const chatSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].chat;
 
 describe("a chat per scope", () => {
   it("keeps a scope's chat while it is on screen, and follows the focused tab once it leaves", async () => {
@@ -454,7 +471,7 @@ describe("a chat per scope", () => {
     expect(switchButton().hidden).toBe(true);
   });
 
-  it("sends each chat only its own history", async () => {
+  it("sends each turn by its own chat and scope, never the conversation", async () => {
     look("projects/a", "projects/a");
     await say("about a");
     look("projects/b", "projects/b");
@@ -462,11 +479,15 @@ describe("a chat per scope", () => {
     look("projects/a", "projects/a");
     await say("more on a");
 
-    expect(historySent(1)).toEqual([]);
-    expect(historySent(2)).toEqual([
-      { role: "user", content: "about a" },
-      { role: "assistant", content: "Noted." },
+    const sent = vi.mocked(postChat).mock.calls.map(([, turn]) => turn);
+    expect(sent.map(({ scope, message }) => [scope, message])).toEqual([
+      ["projects/a", "about a"],
+      ["projects/b", "about b"],
+      ["projects/a", "more on a"],
     ]);
+    expect(sent[0].chat).toMatch(/^[0-9a-f]{32}$/);
+    expect(sent[2].chat).toBe(sent[0].chat);
+    expect(sent[1].chat).not.toBe(sent[0].chat);
   });
 
   it("offers the other group's scope while the focus is on the chat's own side", () => {
@@ -504,7 +525,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual([]);
     expect(newChatButton().disabled).toBe(true);
     await say("again");
-    expect(historySent(1)).toEqual([]);
+    expect(chatSent(1)).not.toBe(chatSent(0));
   });
 
   it("shows the typing dots while a reply is on its way, over the chat it will land in only", async () => {
@@ -556,10 +577,147 @@ describe("a chat per scope", () => {
     look("projects/a", "projects/a");
     expect(transcript()).toEqual(["tighten it", "Tightened.", "Applied the proposed changes to projects/a/x.md."]);
     await say("thanks");
-    expect(historySent(1)).toEqual([
-      { role: "user", content: "tighten it" },
-      { role: "assistant", content: 'Tightened.\n\n(The writer accepted every proposed change to "projects/a/x.md".)' },
+    // Kept in the chat the turn was sent from, before its next turn.
+    const [shown, decided] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
+    expect(decided).toEqual({
+      id: chatSent(0),
+      card: { id: shown.card?.id, text: ["Applied the proposed changes to ", { path: "projects/a/x.md", after: "." }] },
+      note: '(The writer accepted every proposed change to "projects/a/x.md".)',
+    });
+    expect(chatSent(1)).toBe(chatSent(0));
+    expect(vi.mocked(postChatRecord).mock.invocationCallOrder[1]).toBeLessThan(
+      vi.mocked(postChat).mock.invocationCallOrder[1],
+    );
+  });
+});
+
+// A kept chat as the list has it, last used `daysAgo` days back.
+function kept(id: string, title: string, scope = "", daysAgo = 0): ChatSummary {
+  const updated = Date.now() - daysAgo * 24 * 60 * 60 * 1000;
+  return { id: id.repeat(32).slice(0, 32), scope, title, created: updated, updated };
+}
+
+const recentRows = () => [...document.querySelectorAll<HTMLElement>(".chat-recent-title")].map((el) => el.textContent);
+const cardButtons = () => document.querySelectorAll("#chat-messages .chat-message.confirm button");
+
+describe("a kept chat", () => {
+  it("keeps a pending card's words as not decided, then its outcome in their place", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "Here's a fix.",
+      proposedEdit: { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" },
+    });
+    await sendTurn();
+    vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
+    cardButton("Apply")?.click();
+    await vi.waitFor(() => expect(postChatRecord).toHaveBeenCalledTimes(2));
+
+    const [asked, applied] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
+    expect(asked).toEqual({
+      id: chatSent(0),
+      card: { id: expect.any(String), text: ["Apply this edit to ", { path: "b.md", after: "?" }, " Not decided."] },
+    });
+    expect(applied.card).toEqual({ id: asked.card?.id, text: ["Applied edit to ", { path: "b.md", after: "." }] });
+    expect(applied.note).toContain('"b.md" is now saved with the new contents');
+  });
+
+  it("reopens the scope's latest chat as it was left, each card in its last words with no buttons", async () => {
+    const latest = kept("a", "Act two");
+    vi.mocked(fetchChats).mockResolvedValue([latest, kept("b", "Older", "", 3), kept("c", "Elsewhere", "notes")]);
+    const log: ChatLogResponse = {
+      chat: latest,
+      entries: [
+        { kind: "asked", text: "make it" },
+        { kind: "answered", reply: "Proposed.", lookedAt: ["logo.png"] },
+        { kind: "card", text: ["Create file ", { path: "a.md", after: "?" }, " Not decided."] },
+        { kind: "failed", message: "No model selected.", need: { kind: "defaultModel", output: "text" } },
+        { kind: "card", text: ["It failed."], failure: true },
+      ],
+    };
+    vi.mocked(fetchChat).mockResolvedValue(log);
+    setup();
+
+    await vi.waitFor(() =>
+      expect(transcript()).toEqual(["make it", "Proposed.", "Looked at:logo.png", "Create file a.md? Not decided."]),
+    );
+    expect(fetchChat).toHaveBeenCalledWith(latest.id);
+    expect(cardButtons()).toHaveLength(0);
+    const failures = [...document.querySelectorAll("#chat-messages .inline-error")].map((el) => el.textContent);
+    expect(failures).toEqual(["No model selected.Go to AI Models settings", "It failed."]);
+
+    await say("more");
+    expect(chatSent(0)).toBe(latest.id);
+  });
+
+  it("leaves a scope's first chat alone once the writer has sent from it", async () => {
+    let list: (chats: ChatSummary[]) => void = () => {};
+    vi.mocked(fetchChats).mockImplementation(() => new Promise((resolve) => (list = resolve)));
+    setup();
+    await say("first");
+    list([kept("a", "Act two")]);
+    await vi.waitFor(() => expect(fetchChats).toHaveBeenCalled());
+    expect(fetchChat).not.toHaveBeenCalled();
+    expect(transcript()).toEqual(["first", "Noted."]);
+  });
+
+  it("lists the scope's latest chats in an empty chat, the rest behind Show all", async () => {
+    const chats = ["1", "2", "3", "4", "5", "6"].map((id) => kept(id, `Chat ${id}`));
+    vi.mocked(fetchChats).mockResolvedValue([...chats, kept("7", "Elsewhere", "notes")]);
+    vi.mocked(fetchChat).mockImplementation(async (id) => ({
+      chat: chats.find((chat) => chat.id === id) ?? chats[0],
+      entries: [{ kind: "asked", text: `said in ${id.slice(0, 1)}` }],
+    }));
+    setup();
+    await vi.waitFor(() => expect(transcript()).toEqual(["said in 1"]));
+    expect(recentRows()).toEqual([]);
+
+    newChatButton().click();
+    expect(recentRows()).toEqual(["Chat 1", "Chat 2", "Chat 3", "Chat 4", "Chat 5"]);
+    expect(document.querySelector(".chat-recent-all")?.textContent).toBe("Show all");
+
+    document.querySelectorAll<HTMLElement>(".chat-recent-row")[2]?.click();
+    await vi.waitFor(() => expect(transcript()).toEqual(["said in 3"]));
+    expect(recentRows()).toEqual([]);
+  });
+
+  it("lists the scope's chats by day under the Chats button, the open one checked", async () => {
+    const today = kept("a", "Act two");
+    vi.mocked(fetchChats).mockResolvedValue([
+      today,
+      kept("b", "Act one", "", 1),
+      kept("c", "Notes", "notes"),
+      kept("d", "Pitch", "", 40),
     ]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    const deps = setup();
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+
+    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+    expect(items.map((item) => item.label)).toEqual(["Today", "Act two", "Yesterday", "Act one", "Older", "Pitch"]);
+    const checked = items.filter((item) => item.checked?.({} as never, undefined)).map((item) => item.label);
+    expect(checked).toEqual(["Act two"]);
+    expect(items[1]?.rightClickMenu).toEqual({ menu: CHAT_ROW_MENU, arg: today });
+  });
+
+  it("renames a chat, and deletes the one showing, a new chat in its place", async () => {
+    const today = kept("a", "Act two");
+    vi.mocked(fetchChats).mockResolvedValue([today]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    const dialog = createDialogService();
+    setup("suggesting", {
+      dialog: { ...dialog, prompt: vi.fn(async () => " Act three "), confirm: vi.fn(async () => true) },
+    });
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    const row = (label: string) => (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
+
+    await row("Rename…")?.run?.({} as never, today);
+    expect(postRenameChat).toHaveBeenCalledWith(today.id, "Act three");
+    await row("Delete…")?.run?.({} as never, today);
+    expect(postDeleteChat).toHaveBeenCalledWith(today.id);
+    expect(transcript()).toEqual([]);
+    await say("fresh");
+    expect(chatSent(0)).not.toBe(today.id);
   });
 });
 

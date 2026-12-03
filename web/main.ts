@@ -639,7 +639,7 @@ async function main(): Promise<void> {
   // the empty tab included; each pane declares the chrome it needs and its
   // group's chrome applies it.
   const editorPanes = createEditorPanes();
-  const paneDeps = { dialog, contextMenu, loadFile: fetchFile, formats };
+  const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats };
   const documentPaneDeps = {
     ...paneDeps,
     documents,
@@ -670,7 +670,7 @@ async function main(): Promise<void> {
       createMetadataProperties({ createPropertyEditor, contextMenu, dialog, tags: tagVocabulary }),
   };
   editorPanes.register(tablePane({ ...dataPaneDeps, toolkitsRead: toolkitTargets.follow }));
-  editorPanes.register(classPane({ ...dataPaneDeps, menus, editProperties: documents.editProperties }));
+  editorPanes.register(classPane({ ...dataPaneDeps, editProperties: documents.editProperties }));
   editorPanes.register(
     flowPane({
       dialog,
@@ -717,7 +717,6 @@ async function main(): Promise<void> {
     stripHost: headerTabs,
     panes: editorPanes,
     commands,
-    menus,
     keybindings,
     dialog: () => dialog,
     indicators,
@@ -782,7 +781,7 @@ async function main(): Promise<void> {
     chatPick,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),
     flushPendingSave,
-    proposeEdit: (edit, onSettled, apply) => editorArea.propose(edit, onSettled, apply),
+    proposeEdit: editorArea.propose,
     revealCreatedEntry: space.revealCreated,
     tabs,
     ...paneDeps,

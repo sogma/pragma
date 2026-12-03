@@ -1,20 +1,35 @@
 // The assistant rail's chat panel: the copilot conversation, plus the
 // confirm cards that gate every document it proposes to create or edit, or in
 // Editing mode the cards that report each applied change with its Undo.
-// It owns the transcripts, one per scope for the session, which nothing
-// outside reads.
+// The host keeps each chat; the panel shows one per scope, and draws a kept
+// one again from what the host kept, each card in its last words.
 //
 // It deliberately does not own the space: the turn's document and what
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
-import type { ChatResponse, ChatUnanswered, CreateEntryResponse, ProposedFileEdit } from "../../src/protocol/api.ts";
-import { type SetupNeed, setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import type {
+  ChatEntry,
+  ChatLogResponse,
+  ChatRecordRequestBody,
+  ChatResponse,
+  ChatSentence,
+  ChatSummary,
+  CreateEntryResponse,
+  ProposedFileEdit,
+} from "../../src/protocol/api.ts";
+import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
+import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   type ChatMessage,
   type ChatRequestBody,
   type FileResponse,
+  fetchChat,
+  fetchChats,
   postChat,
+  postChatRecord,
   postCreateEntry,
+  postDeleteChat,
+  postRenameChat,
   putFile,
   SaveConflictError,
 } from "../core/apiClient.ts";
@@ -22,12 +37,14 @@ import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatConte
 import { folderTitle, joinSpacePath, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import type { ProposalOutcome } from "../editProposal.ts";
+import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, countText, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
-import { settingLinks } from "../lib/settingLink.ts";
+import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
+import { randomId } from "../lib/randomId.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
 import { buildUpJuggle } from "../lib/typingJuggle.ts";
 import { diffLines, renderLineDiff } from "../lineDiff.ts";
@@ -35,17 +52,25 @@ import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
-import type { ContextMenuService } from "../services/menus.ts";
+import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import type { Tabs } from "../services/tabs.ts";
 
 /** The menu above the text menu's items on a link in a reply: its ways to
  * open the file, or with `{ folder }`, the folder. */
 export const CHAT_LINK_MENU = "chat.link";
 
-// What a card or note says, each path in it drawn as a path label.
-type Sentence = (string | Node)[];
+/** The menu a right-click on a row of the Chats list opens. */
+export const CHAT_ROW_MENU = "chat.row";
 
-const named = (path: string, after?: string): HTMLElement => createPathLabel(path, pathNames, { after, compact: true });
+// A path in a card's words, with what follows it at once.
+const named = (path: string, after?: string): ChatSentence[number] =>
+  after === undefined ? { path } : { path, after };
+
+// A card's words as they show, each path drawn as a path label.
+const drawn = (sentence: ChatSentence): (string | Node)[] =>
+  sentence.map((part) =>
+    typeof part === "string" ? part : createPathLabel(part.path, pathNames, { after: part.after, compact: true }),
+  );
 
 // "Looked at:" and the image beside it, or with several, the images listed
 // under it, one a line. Not a sentence: in running text a path too long for
@@ -56,7 +81,7 @@ function lookedAtRow(paths: string[]): HTMLElement {
   words.textContent = "Looked at:";
   const images = document.createElement("div");
   images.className = "chat-looked-at-paths";
-  images.append(...paths.map((path) => named(path)));
+  images.append(...paths.map((path) => createPathLabel(path, pathNames, { compact: true })));
   const row = document.createElement("div");
   row.className = paths.length > 1 ? "chat-looked-at is-list" : "chat-looked-at";
   row.append(words, images);
@@ -82,25 +107,18 @@ function galleryLookRow({ folder, images }: { folder: string; images: number }):
   return row;
 }
 
-// Why a turn ended without a reply, and what the writer can try. The history
-// keeps the reason alone in the reply's place, so the next turn knows.
-function unansweredReason(unanswered: ChatUnanswered): { why: string; advice: string } {
-  switch (unanswered.reason) {
-    case "outputLimit": {
-      const limit = `${unanswered.outputTokens.toLocaleString("en-US")}-token limit`;
-      return unanswered.thinking
-        ? {
-            why: `The model used its whole ${limit}, thinking included, before it answered.`,
-            advice: " Try a lower effort or ask for less at once.",
-          }
-        : { why: `The model used its whole ${limit} before it answered.`, advice: " Try asking for less at once." };
-    }
-    case "stepLimit":
-      return { why: `The copilot stopped after ${unanswered.steps} steps without answering.`, advice: "" };
-    case "empty":
-      return { why: "The model ended its turn without a reply.", advice: "" };
-  }
+// Where a chat falls in the Chats list, by the day it was last used.
+function chatAge(time: number, now = new Date()): string {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const day = 24 * 60 * 60 * 1000;
+  if (time >= today) return "Today";
+  if (time >= today - day) return "Yesterday";
+  if (time >= today - 6 * day) return "Last 7 days";
+  return "Older";
 }
+
+// How many of the scope's chats an empty chat lists before Show all.
+const RECENT_CHATS = 5;
 
 // The transcript's glide to a message that lands: the Find card's curve
 // (--card-slide, find-card.css) over a longer run.
@@ -137,6 +155,7 @@ export interface ChatDeps {
   formats: Pick<FormatRegistry, "get">;
   contextMenu: ContextMenuService;
   dialog: DialogService;
+  menus: Pick<MenuRegistry, "register">;
   /** Moves an entry the copilot created to the Trash, for its Undo: what a
    * failed unpublish left queued, or undefined when the writer kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
@@ -148,21 +167,27 @@ export interface Chat {
   follow(): void;
 }
 
-// One scope's conversation. A turn keeps the chat it was sent from: its
-// reply, its cards and the notes on what the writer decided, in a card or
-// in the editor, land there, whichever chat shows by then.
+// One chat of a scope. A turn keeps the chat it was sent from: its reply,
+// its cards and the notes on what the writer decided, in a card or in the
+// editor, land there, whichever chat shows by then.
 interface Thread {
   readonly scope: string;
-  history: ChatMessage[];
+  readonly chat: string;
   // Kept whole while another chat shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
   scrollTop: number;
+  // Its writes to the host, one after another, so a card's words are kept
+  // before the next turn reads the chat.
+  kept: Promise<void>;
+  // A scope's first chat this session, which gives way to the scope's latest
+  // kept chat unless something lands in it first.
+  reopens: boolean;
 }
 
-function newThread(scope: string): Thread {
+function newThread(scope: string, reopens = false): Thread {
   const transcript = document.createElement("div");
   transcript.className = "chat-thread";
-  return { scope, history: [], transcript, scrollTop: 0 };
+  return { scope, chat: randomId(), transcript, scrollTop: 0, kept: Promise.resolve(), reopens };
 }
 
 export function wireChat(deps: ChatDeps): Chat {
@@ -188,6 +213,14 @@ export function wireChat(deps: ChatDeps): Chat {
   const switchName = document.createElement("span");
   switchName.className = "chat-scope-switch-name";
   switchButton.append(switchIcon, switchName);
+  const chatsButton = document.createElement("button");
+  chatsButton.type = "button";
+  chatsButton.className = "icon-button chat-list";
+  chatsButton.setAttribute("aria-label", "Chats");
+  const chatsIcon = document.createElement("span");
+  chatsIcon.className = "chat-list-icon";
+  chatsIcon.setAttribute("aria-hidden", "true");
+  chatsButton.append(chatsIcon);
   const newChatButton = document.createElement("button");
   newChatButton.type = "button";
   newChatButton.className = "icon-button chat-new";
@@ -196,10 +229,20 @@ export function wireChat(deps: ChatDeps): Chat {
   newChatIcon.className = "chat-new-icon";
   newChatIcon.setAttribute("aria-hidden", "true");
   newChatButton.append(newChatIcon);
-  header.append(scopeLabel, switchButton, newChatButton);
+  header.append(scopeLabel, switchButton, chatsButton, newChatButton);
 
-  // Until the screen is first read, the space's own chat.
+  // An empty chat's list of the scope's latest chats, under the transcript.
+  const recent = document.createElement("div");
+  recent.className = "chat-recent";
+
+  // The chat each scope shows, and every chat shown this session by id, so
+  // one opened again is the same one, its turn still landing there.
   const threads = new Map<string, Thread>();
+  const opened = new Map<string, Thread>();
+  // The space's kept chats, newest first, as last read.
+  let chats: ChatSummary[] | undefined;
+  let listing: Promise<ChatSummary[]> | undefined;
+  // Until the screen is first read, the space's own chat.
   let showing = threadOf("");
   // The focused tab's scope while its chat isn't the one showing.
   let elsewhere: string | undefined;
@@ -208,12 +251,15 @@ export function wireChat(deps: ChatDeps): Chat {
   // The chat whose reply is on its way, and its dots' build-up. The dots lie
   // outside every transcript, so they show only while that chat does.
   let waiting: { thread: Thread; stop: () => void } | undefined;
-  messages.replaceChildren(showing.transcript);
+  messages.replaceChildren(showing.transcript, recent);
   renderHeader();
+  void readChats();
+  void reopenLatest(showing);
 
   function threadOf(scope: string): Thread {
-    const thread = threads.get(scope) ?? newThread(scope);
+    const thread = threads.get(scope) ?? newThread(scope, true);
     threads.set(scope, thread);
+    opened.set(thread.chat, thread);
     return thread;
   }
 
@@ -223,11 +269,205 @@ export function wireChat(deps: ChatDeps): Chat {
     stopGlide();
     showing.scrollTop = messages.scrollTop;
     showing = thread;
-    messages.replaceChildren(thread.transcript);
+    threads.set(thread.scope, thread);
+    opened.set(thread.chat, thread);
+    messages.replaceChildren(thread.transcript, recent);
     messages.scrollTop = thread.scrollTop;
     renderHeader();
+    renderRecent();
     syncTyping();
+    if (thread.reopens) void reopenLatest(thread);
   }
+
+  function readChats(): Promise<ChatSummary[]> {
+    listing = fetchChats()
+      .then((list) => {
+        chats = list;
+        renderRecent();
+        return list;
+      })
+      .catch(() => chats ?? []);
+    return listing;
+  }
+
+  const scopeChats = (scope: string) => (chats ?? []).filter((chat) => chat.scope === scope);
+
+  // The scope's latest kept chat takes the place of its first one, once read,
+  // unless the writer has started that one or moved on by then.
+  async function reopenLatest(thread: Thread): Promise<void> {
+    thread.reopens = false;
+    const latest = (chats ?? (await (listing ?? readChats()))).find((chat) => chat.scope === thread.scope);
+    const log = latest && (await fetchChat(latest.id).catch(() => undefined));
+    if (!log || thread.transcript.childElementCount > 0 || threads.get(thread.scope) !== thread) return;
+    const reopened = restored(log);
+    if (showing === thread) show(reopened);
+    else threads.set(reopened.scope, reopened);
+  }
+
+  // A kept chat drawn again: each card in its last words, with no buttons.
+  function restored({ chat, entries }: ChatLogResponse): Thread {
+    const transcript = document.createElement("div");
+    transcript.className = "chat-thread";
+    transcript.append(...entries.flatMap(entryElements));
+    // Past the end, which the browser takes as the end.
+    return {
+      scope: chat.scope,
+      chat: chat.id,
+      transcript,
+      scrollTop: Number.MAX_SAFE_INTEGER,
+      kept: Promise.resolve(),
+      reopens: false,
+    };
+  }
+
+  function entryElements(entry: ChatEntry): HTMLElement[] {
+    switch (entry.kind) {
+      case "asked":
+        return [messageElement({ role: "user", content: entry.text })];
+      case "answered":
+        return answerElements(entry);
+      case "failed":
+        return [createInlineError({ message: entry.message, need: entry.need })];
+      case "card":
+        return [entry.failure ? failureCard(entry.text) : noteCard(entry.text)];
+    }
+  }
+
+  async function openKept(chat: ChatSummary): Promise<void> {
+    const open = opened.get(chat.id);
+    if (open) return show(open);
+    try {
+      show(restored(await fetchChat(chat.id)));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Couldn't open the chat.");
+    }
+  }
+
+  // An empty chat lists the scope's latest chats, the rest a click away.
+  function renderRecent(): void {
+    const list = scopeChats(showing.scope);
+    recent.hidden = showing.transcript.childElementCount > 0 || list.length === 0;
+    if (recent.hidden) {
+      recent.replaceChildren();
+      return;
+    }
+    const heading = document.createElement("div");
+    heading.className = "section-label chat-recent-heading";
+    heading.textContent = "Recent chats";
+    const rows = list.slice(0, RECENT_CHATS).map((chat) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "list-item chat-recent-row";
+      const title = document.createElement("span");
+      title.className = "list-item-title chat-recent-title";
+      title.textContent = chat.title;
+      const when = document.createElement("span");
+      when.className = "caption chat-recent-when";
+      when.textContent = shortWhen(chat.updated);
+      row.append(title, when);
+      row.addEventListener("click", () => void openKept(chat));
+      row.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        deps.contextMenu.open({
+          menu: CHAT_ROW_MENU,
+          arg: chat,
+          at: { x: event.clientX, y: event.clientY },
+          ariaLabel: chat.title,
+        });
+      });
+      return row;
+    });
+    recent.replaceChildren(heading, ...rows);
+    if (list.length > RECENT_CHATS) {
+      const all = document.createElement("button");
+      all.type = "button";
+      all.className = "flat-button chat-recent-all";
+      all.textContent = "Show all";
+      all.addEventListener("click", () => void toggleChats());
+      recent.append(all);
+    }
+  }
+
+  // The scope's kept chats by the day each was last used, the one showing
+  // checked, each row's right-click its own menu.
+  function chatRows(query: string): MenuItem[] {
+    const typed = query.trim().toLowerCase();
+    const rows: MenuItem[] = [];
+    let age: string | undefined;
+    for (const chat of scopeChats(showing.scope)) {
+      if (typed && !chat.title.toLowerCase().includes(typed)) continue;
+      const group = chatAge(chat.updated);
+      if (group !== age) rows.push({ label: group, group });
+      age = group;
+      rows.push({
+        label: chat.title,
+        group,
+        detail: shortWhen(chat.updated),
+        checked: () => showing.chat === chat.id,
+        run: () => openKept(chat),
+        rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },
+      });
+    }
+    return rows;
+  }
+
+  const chatsMenu: PickerMenu = {
+    items: chatRows,
+    search: "Search chats",
+    ariaLabel: "Chats",
+    align: "end",
+    className: "chat-list-menu",
+    empty: "No chats yet",
+  };
+
+  async function toggleChats(): Promise<void> {
+    if (deps.contextMenu.isOpen(chatsButton)) return deps.contextMenu.close();
+    await readChats();
+    togglePickerMenu(deps.contextMenu, chatsButton, chatsMenu);
+  }
+
+  chatsButton.addEventListener("click", () => void toggleChats());
+
+  async function renameKept(chat: ChatSummary): Promise<void> {
+    const title = await deps.dialog.prompt({ title: "Rename chat", value: chat.title, submitLabel: "Rename" });
+    if (title === null || !title.trim()) return;
+    try {
+      await postRenameChat(chat.id, title.trim());
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Couldn't rename the chat.");
+    }
+    await readChats();
+  }
+
+  // A chat showing when deleted gives way to a new one in its scope.
+  async function deleteKept(chat: ChatSummary): Promise<void> {
+    const confirmed = await deps.dialog.confirm({
+      title: "Delete chat",
+      message: `“${chat.title}” is deleted from this computer, with everything said in it.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await postDeleteChat(chat.id);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Couldn't delete the chat.");
+      return;
+    }
+    opened.delete(chat.id);
+    if (threads.get(chat.scope)?.chat === chat.id) {
+      const fresh = newThread(chat.scope);
+      if (showing.chat === chat.id) show(fresh);
+      else threads.set(chat.scope, fresh);
+    }
+    await readChats();
+  }
+
+  const chatOf = (arg: unknown) => arg as ChatSummary;
+  deps.menus.register(CHAT_ROW_MENU, [
+    { label: "Rename…", group: "edit", run: (_, arg) => renameKept(chatOf(arg)) },
+    { label: "Delete…", group: "remove", danger: true, run: (_, arg) => deleteKept(chatOf(arg)) },
+  ]);
 
   function syncTyping(): void {
     typing.hidden = waiting?.thread !== showing;
@@ -268,17 +508,31 @@ export function wireChat(deps: ChatDeps): Chat {
 
   // A turn still bound to the old chat lands there, out of sight.
   newChatButton.addEventListener("click", () => {
-    const fresh = newThread(showing.scope);
-    threads.set(fresh.scope, fresh);
-    show(fresh);
+    show(newThread(showing.scope));
     input.focus();
   });
 
   function append(thread: Thread, el: HTMLElement): void {
     thread.transcript.appendChild(el);
     arrive(el);
-    if (thread === showing) glideToEnd();
+    if (thread === showing) {
+      glideToEnd();
+      renderRecent();
+    }
     syncNewChat();
+  }
+
+  // Keeps what a card says now, its earlier words replaced where the card
+  // first stood, and what the copilot is told of it. One that isn't kept
+  // costs only how a reopened chat reads, never the turn.
+  function keep(thread: Thread, record: Omit<ChatRecordRequestBody, "id">): void {
+    thread.kept = thread.kept.then(() => postChatRecord({ id: thread.chat, ...record }).catch(() => undefined));
+  }
+
+  // A card's keeper: each call keeps the card's words as they now stand.
+  function cardKeeper(thread: Thread, failure?: true): (text: ChatSentence, note?: string) => void {
+    const id = randomId();
+    return (text, note) => keep(thread, { card: { id, text, ...(failure && { failure }) }, ...(note && { note }) });
   }
 
   // The glide's clock is an animation with no keyframes, so the browser eases
@@ -363,19 +617,34 @@ export function wireChat(deps: ChatDeps): Chat {
   // user's own turns stay plain text. A reply's paths are read as from a
   // document at the space root, since that is how the copilot is handed each
   // file's link to copy (chatHandler.ts): change one and the other breaks.
-  //
-  // `need`, on a failed turn's message, is the setting that fixes it.
-  function appendMessage(thread: Thread, message: ChatMessage, need?: SetupNeed): void {
+  function messageElement(message: ChatMessage): HTMLElement {
     const el = document.createElement("div");
     el.className = message.role === "assistant" ? "card prose chat-message assistant" : `chat-message ${message.role}`;
     if (message.role === "assistant") {
       const fragment = renderMarkdownInline(message.content, readingResolversIn(""));
       addCodeBlockCopyButtons(fragment);
-      el.append(fragment, ...settingLinks(need));
+      el.append(fragment);
     } else {
       el.textContent = message.content;
     }
-    append(thread, el);
+    return el;
+  }
+
+  // The reply, or why there was none, and each image the copilot looked at,
+  // since each one went to the model.
+  function answerElements(
+    answer: Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery">,
+  ): HTMLElement[] {
+    const elements: HTMLElement[] = [];
+    if (answer.unanswered) {
+      const { why, advice } = unansweredReason(answer.unanswered);
+      elements.push(createInlineError({ message: `${why}${advice}` }));
+    } else {
+      elements.push(messageElement({ role: "assistant", content: answer.reply }));
+    }
+    if (answer.lookedAt) elements.push(lookCard(lookedAtRow(answer.lookedAt)));
+    if (answer.lookedAtGallery) elements.push(lookCard(galleryLookRow(answer.lookedAtGallery)));
+    return elements;
   }
 
   // Shared by the confirm cards below, whose buttons are identical but for
@@ -388,16 +657,10 @@ export function wireChat(deps: ChatDeps): Chat {
     return node;
   }
 
-  // Appends a parenthetical to the chat's last assistant turn, rather than
-  // pushing a fresh synthetic user turn (which would leave two user turns in
-  // a row). This is how the copilot learns, on its next reply, whether the
-  // proposal it just made was accepted — without it, a vibe-coding
-  // back-and-forth would keep re-proposing against stale content.
-  function noteProposalOutcome(thread: Thread, note: string): void {
-    const last = thread.history[thread.history.length - 1];
-    if (last?.role !== "assistant") return;
-    thread.history = [...thread.history.slice(0, -1), { role: "assistant", content: `${last.content}\n\n${note}` }];
-  }
+  // A card's note is how the copilot learns, on its next reply, what the
+  // writer made of what it proposed: without it, a back-and-forth would keep
+  // re-proposing against stale content. The host joins it to the reply
+  // before it (chatLog.ts).
 
   // Rendered when the copilot calls propose_create_document — nothing is
   // created until the writer clicks Create. When the proposal carries
@@ -406,13 +669,20 @@ export function wireChat(deps: ChatDeps): Chat {
   function appendCreateConfirmCard(thread: Thread, proposed: NonNullable<ChatResponse["proposedDocument"]>): void {
     const displayPath = joinSpacePath(proposed.parentPath, proposed.name);
     const kind = proposed.type === "directory" ? "folder" : "file";
+    const keepCard = cardKeeper(thread);
+    const settle = (text: ChatSentence, note: string) => {
+      label.replaceChildren(...drawn(text));
+      keepCard(text, note);
+    };
 
     const el = document.createElement("div");
     el.className = "card chat-message confirm";
 
+    const asked: ChatSentence = [`Create ${kind} `, named(displayPath, "?")];
     const label = document.createElement("div");
-    label.append(`Create ${kind} `, named(displayPath, "?"));
+    label.append(...drawn(asked));
     el.appendChild(label);
+    keepCard([...asked, " Not decided."]);
 
     if (proposed.type === "file" && proposed.content) {
       el.appendChild(renderLineDiff(diffLines("", proposed.content)));
@@ -437,9 +707,8 @@ export function wireChat(deps: ChatDeps): Chat {
             proposed.type === "file" ? proposed.content : undefined,
           );
           await deps.revealCreatedEntry(created);
-          label.replaceChildren("Created ", named(created.path, "."));
+          settle(["Created ", named(created.path, ".")], `(The writer created "${created.path}".)`);
           actions.remove();
-          noteProposalOutcome(thread, `(The writer created "${created.path}".)`);
         } catch (error) {
           acceptButton.disabled = false;
           rejectButton.disabled = false;
@@ -449,9 +718,8 @@ export function wireChat(deps: ChatDeps): Chat {
     });
 
     rejectButton.addEventListener("click", () => {
-      label.replaceChildren("Not created: ", named(displayPath, "."));
+      settle(["Not created: ", named(displayPath, ".")], `(The writer declined creating "${displayPath}".)`);
       actions.remove();
-      noteProposalOutcome(thread, `(The writer declined creating "${displayPath}".)`);
     });
 
     actions.appendChild(acceptButton);
@@ -466,12 +734,19 @@ export function wireChat(deps: ChatDeps): Chat {
   // writer clicks Apply, which then goes through the same /api/file PUT an
   // ordinary save uses, and opens the file so the result is visible.
   function appendEditConfirmCard(thread: Thread, proposed: { path: string; before: string; newContent: string }): void {
+    const keepCard = cardKeeper(thread);
+    const settle = (text: ChatSentence, note: string) => {
+      label.replaceChildren(...drawn(text));
+      keepCard(text, note);
+    };
     const el = document.createElement("div");
     el.className = "card chat-message confirm";
 
+    const asked: ChatSentence = ["Apply this edit to ", named(proposed.path, "?")];
     const label = document.createElement("div");
-    label.append("Apply this edit to ", named(proposed.path, "?"));
+    label.append(...drawn(asked));
     el.appendChild(label);
+    keepCard([...asked, " Not decided."]);
 
     el.appendChild(renderLineDiff(diffLines(proposed.before, proposed.newContent)));
 
@@ -488,12 +763,11 @@ export function wireChat(deps: ChatDeps): Chat {
         rejectButton.disabled = true;
         try {
           await putFile(proposed.path, proposed.newContent, undefined, { source: "copilot" });
-          label.replaceChildren("Applied edit to ", named(proposed.path, "."));
-          actions.remove();
-          noteProposalOutcome(
-            thread,
+          settle(
+            ["Applied edit to ", named(proposed.path, ".")],
             `(The writer applied this edit — "${proposed.path}" is now saved with the new contents.)`,
           );
+          actions.remove();
           await deps.tabs.openSpacePath(proposed.path);
         } catch (error) {
           acceptButton.disabled = false;
@@ -504,9 +778,11 @@ export function wireChat(deps: ChatDeps): Chat {
     });
 
     rejectButton.addEventListener("click", () => {
-      label.replaceChildren("Edit not applied: ", named(proposed.path, "."));
+      settle(
+        ["Edit not applied: ", named(proposed.path, ".")],
+        `(The writer declined the proposed edit to "${proposed.path}".)`,
+      );
       actions.remove();
-      noteProposalOutcome(thread, `(The writer declined the proposed edit to "${proposed.path}".)`);
     });
 
     actions.appendChild(acceptButton);
@@ -519,7 +795,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // What the writer made of an inline proposal, for the card and for the
   // model's next turn. A replaced one says nothing to the model: the newer
   // proposal's own card speaks for that document now.
-  function describeOutcome(path: string, outcome: ProposalOutcome): { label: Sentence; note?: string } {
+  function describeOutcome(path: string, outcome: ProposalOutcome): { label: ChatSentence; note?: string } {
     if (outcome.replaced) return { label: ["Replaced by a newer proposal for ", named(path, ".")] };
     const { accepted, rejected, dropped } = outcome;
     const total = accepted + rejected + dropped;
@@ -547,6 +823,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // When that document has left the screen since the turn was sent, it falls
   // back to the confirm card.
   function appendInlineProposal(thread: Thread, edit: ProposedFileEdit): void {
+    const keepCard = cardKeeper(thread);
     const el = document.createElement("div");
     el.className = "card chat-message confirm";
     const label = document.createElement("div");
@@ -554,45 +831,66 @@ export function wireChat(deps: ChatDeps): Chat {
 
     const shown = deps.proposeEdit(edit, (outcome) => {
       const { label: text, note } = describeOutcome(edit.path, outcome);
-      label.replaceChildren(...text);
-      if (note) noteProposalOutcome(thread, note);
+      label.replaceChildren(...drawn(text));
+      keepCard(text, note);
     });
     if (shown === undefined) {
       appendEditConfirmCard(thread, edit);
       return;
     }
-    if (shown === 0) label.append("Nothing to change in ", named(edit.path, ":"), " the proposed text matches it.");
-    else label.append(...proposedChanges(shown, edit.path));
+    if (shown === 0) {
+      const text = ["Nothing to change in ", named(edit.path, ":"), " the proposed text matches it."];
+      label.append(...drawn(text));
+      keepCard(text);
+    } else {
+      label.append(...drawn(proposedChanges(shown, edit.path, " shown in the editor.")));
+      keepCard(proposedChanges(shown, edit.path, " not decided."));
+    }
     append(thread, el);
   }
 
-  function proposedChanges(shown: number, path: string): Sentence {
-    return [`${countText(shown, "proposed change")} to `, named(path, ","), " shown in the editor."];
+  function proposedChanges(shown: number, path: string, state: string): ChatSentence {
+    return [`${countText(shown, "proposed change")} to `, named(path, ","), state];
   }
 
   // A card with no decision left in it: what happened, said once. Its words
   // sit in one block, as a card's label does, or the card's column would set
   // a path label on a line of its own.
-  function appendNote(thread: Thread, ...sentence: Sentence): void {
+  function noteCard(sentence: ChatSentence): HTMLElement {
+    return lookCard(...drawn(sentence));
+  }
+
+  // A note drawn from what it holds, an image the copilot looked at included.
+  function lookCard(...parts: (string | Node)[]): HTMLElement {
     const el = document.createElement("div");
     el.className = "card chat-message confirm";
     const text = document.createElement("div");
-    text.append(...sentence);
+    text.append(...parts);
     el.appendChild(text);
-    append(thread, el);
+    return el;
+  }
+
+  function appendNote(thread: Thread, sentence: ChatSentence): void {
+    append(thread, noteCard(sentence));
+    cardKeeper(thread)(sentence);
   }
 
   // The sentence wrapped whole: the card lays its children out as a column,
   // so a path chip left loose would break the line.
-  function appendFailure(thread: Thread, ...sentence: Sentence): void {
+  function failureCard(sentence: ChatSentence): HTMLElement {
     const el = document.createElement("div");
     el.className = "inline-error";
     el.setAttribute("role", "alert");
     const text = document.createElement("div");
     text.className = "inline-error-message";
-    text.append(...sentence);
+    text.append(...drawn(sentence));
     el.appendChild(text);
-    append(thread, el);
+    return el;
+  }
+
+  function appendFailure(thread: Thread, sentence: ChatSentence, note: string): void {
+    append(thread, failureCard(sentence));
+    cardKeeper(thread, true)(sentence, note);
   }
 
   // A change Editing applied as the reply arrived: what it did, its diff when
@@ -601,14 +899,16 @@ export function wireChat(deps: ChatDeps): Chat {
   // leaves the button to try again.
   function appendAppliedCard(
     thread: Thread,
-    text: Sentence,
+    applied: { text: ChatSentence; note?: string },
     diff: HTMLElement | undefined,
-    undo: () => Promise<Sentence | undefined>,
+    undo: () => Promise<{ text: ChatSentence; note?: string } | undefined>,
   ): void {
+    const keepCard = cardKeeper(thread);
     const el = document.createElement("div");
     el.className = "card chat-message confirm";
     const label = document.createElement("div");
-    label.append(...text);
+    label.append(...drawn(applied.text));
+    keepCard(applied.text, applied.note);
     el.appendChild(label);
     if (diff) el.appendChild(diff);
     const actions = document.createElement("div");
@@ -623,7 +923,8 @@ export function wireChat(deps: ChatDeps): Chat {
             undoButton.disabled = false;
             return;
           }
-          label.replaceChildren(...outcome);
+          label.replaceChildren(...drawn(outcome.text));
+          keepCard(outcome.text, outcome.note);
           actions.remove();
         } catch (error) {
           undoButton.disabled = false;
@@ -643,6 +944,7 @@ export function wireChat(deps: ChatDeps): Chat {
   async function applyInlineEdit(thread: Thread, edit: ProposedFileEdit): Promise<void> {
     let applying = true;
     let applied: ProposalOutcome | undefined;
+    const keepCard = cardKeeper(thread);
     const el = document.createElement("div");
     el.className = "card chat-message confirm";
     const label = document.createElement("div");
@@ -655,46 +957,44 @@ export function wireChat(deps: ChatDeps): Chat {
           return;
         }
         const { label: text, note } = describeOutcome(edit.path, outcome);
-        label.replaceChildren(...text);
-        if (note) noteProposalOutcome(thread, note);
+        label.replaceChildren(...drawn(text));
+        keepCard(text, note);
       },
       true,
     );
     applying = false;
     if (shown === undefined) return applyFileEdit(thread, edit);
     if (shown === 0) {
-      return appendNote(thread, "Nothing to change in ", named(edit.path, ":"), " the copilot's text matches it.");
+      return appendNote(thread, ["Nothing to change in ", named(edit.path, ":"), " the copilot's text matches it."]);
     }
     if (!applied) {
-      label.append(...proposedChanges(shown, edit.path));
+      label.append(...drawn(proposedChanges(shown, edit.path, " shown in the editor.")));
+      keepCard(proposedChanges(shown, edit.path, " not decided."));
       append(thread, el);
       return;
     }
     const { accepted, dropped } = applied;
-    if (dropped) {
-      noteProposalOutcome(
-        thread,
-        `(${dropped} of your changes to "${edit.path}" ran into the writer's own edits and weren't applied.)`,
-      );
-    }
     appendAppliedCard(
       thread,
       dropped
-        ? [
-            `Applied ${accepted} of ${accepted + dropped} changes to `,
-            named(edit.path, "."),
-            " The rest ran into your own edits.",
-          ]
-        : [`Applied ${accepted === 1 ? "1 change" : `${accepted} changes`} to `, named(edit.path, ".")],
+        ? {
+            text: [
+              `Applied ${accepted} of ${accepted + dropped} changes to `,
+              named(edit.path, "."),
+              " The rest ran into your own edits.",
+            ],
+            note: `(${dropped} of your changes to "${edit.path}" ran into the writer's own edits and weren't applied.)`,
+          }
+        : { text: [`Applied ${accepted === 1 ? "1 change" : `${accepted} changes`} to `, named(edit.path, ".")] },
       undefined,
-      () => undoInlineEdit(thread, edit),
+      () => undoInlineEdit(edit),
     );
   }
 
   // Applies the reverse of the copilot's edit the way the edit was applied,
   // opening the document first if it has left the screen, so a change the
   // writer has since edited over stays theirs.
-  async function undoInlineEdit(thread: Thread, edit: ProposedFileEdit): Promise<Sentence> {
+  async function undoInlineEdit(edit: ProposedFileEdit): Promise<{ text: ChatSentence; note?: string }> {
     const reverse = { ...edit, before: edit.newContent, newContent: edit.before };
     let outcome: ProposalOutcome | undefined;
     const settle = (settled: ProposalOutcome) => {
@@ -705,15 +1005,18 @@ export function wireChat(deps: ChatDeps): Chat {
       await deps.tabs.openSpacePath(edit.path);
       shown = deps.proposeEdit(reverse, settle, true);
     }
-    if (shown === undefined) return ["Not undone: ", named(edit.path), " couldn't be opened."];
-    if (shown === 0) return ["Nothing left to undo in ", named(edit.path, ".")];
-    if (!outcome) return ["The undo is shown in ", named(edit.path), " for you to accept."];
-    noteProposalOutcome(thread, `(The writer undid your changes to "${edit.path}".)`);
+    if (shown === undefined) return { text: ["Not undone: ", named(edit.path), " couldn't be opened."] };
+    if (shown === 0) return { text: ["Nothing left to undo in ", named(edit.path, ".")] };
+    if (!outcome) return { text: ["The undo is shown in ", named(edit.path), " for you to accept."] };
+    const note = `(The writer undid your changes to "${edit.path}".)`;
     return outcome.dropped
-      ? [
-          `Undid ${outcome.accepted} of ${outcome.accepted + outcome.dropped} changes. The rest ran into your own edits.`,
-        ]
-      : ["Undid the changes to ", named(edit.path, ".")];
+      ? {
+          text: [
+            `Undid ${outcome.accepted} of ${outcome.accepted + outcome.dropped} changes. The rest ran into your own edits.`,
+          ],
+          note,
+        }
+      : { text: ["Undid the changes to ", named(edit.path, ".")], note };
   }
 
   // Editing: a file that isn't open is written at once, based on the
@@ -730,24 +1033,29 @@ export function wireChat(deps: ChatDeps): Chat {
           : error instanceof Error
             ? error.message
             : "the write failed";
-      noteProposalOutcome(thread, `(Your edit to "${edit.path}" wasn't applied: ${reason}.)`);
-      return appendFailure(thread, "The edit to ", named(edit.path), ` wasn't applied: ${reason}.`);
+      return appendFailure(
+        thread,
+        ["The edit to ", named(edit.path), ` wasn't applied: ${reason}.`],
+        `(Your edit to "${edit.path}" wasn't applied: ${reason}.)`,
+      );
     }
     appendAppliedCard(
       thread,
-      ["Edited ", named(edit.path, ".")],
+      { text: ["Edited ", named(edit.path, ".")] },
       renderLineDiff(diffLines(edit.before, edit.newContent)),
       async () => {
         try {
           await putFile(edit.path, edit.before, revision);
         } catch (error) {
           if (error instanceof SaveConflictError) {
-            return ["Not undone: ", named(edit.path), " has changed since this edit."];
+            return { text: ["Not undone: ", named(edit.path), " has changed since this edit."] };
           }
           throw error;
         }
-        noteProposalOutcome(thread, `(The writer undid your edit to "${edit.path}".)`);
-        return ["Undid the edit to ", named(edit.path, ".")];
+        return {
+          text: ["Undid the edit to ", named(edit.path, ".")],
+          note: `(The writer undid your edit to "${edit.path}".)`,
+        };
       },
     );
   }
@@ -767,17 +1075,22 @@ export function wireChat(deps: ChatDeps): Chat {
       );
     } catch (error) {
       const reason = error instanceof Error ? error.message : "the create failed";
-      noteProposalOutcome(thread, `("${displayPath}" wasn't created: ${reason}.)`);
-      return appendFailure(thread, named(displayPath), ` wasn't created: ${reason}.`);
+      return appendFailure(
+        thread,
+        [named(displayPath), ` wasn't created: ${reason}.`],
+        `("${displayPath}" wasn't created: ${reason}.)`,
+      );
     }
     const diff =
       proposed.type === "file" && proposed.content ? renderLineDiff(diffLines("", proposed.content)) : undefined;
-    appendAppliedCard(thread, ["Created ", named(created.path, ".")], diff, async () => {
+    appendAppliedCard(thread, { text: ["Created ", named(created.path, ".")] }, diff, async () => {
       const trashed = await deps.trashEntry(created.path);
       if (!trashed) return undefined;
-      noteProposalOutcome(thread, `(The writer undid creating "${created.path}"; it's in the Trash.)`);
       const unpublished = trashed.unpublishNote ? [` ${trashed.unpublishNote}`] : [];
-      return ["Moved ", named(created.path), " to the Trash.", ...unpublished];
+      return {
+        text: ["Moved ", named(created.path), " to the Trash.", ...unpublished],
+        note: `(The writer undid creating "${created.path}"; it's in the Trash.)`,
+      };
     });
     await deps.revealCreatedEntry(created);
   }
@@ -806,9 +1119,8 @@ export function wireChat(deps: ChatDeps): Chat {
     syncSendButton();
 
     const thread = showing;
-    const historyBeforeThisTurn = thread.history;
-    appendMessage(thread, { role: "user", content: text });
-    thread.history = [...thread.history, { role: "user", content: text }];
+    thread.reopens = false;
+    append(thread, messageElement({ role: "user", content: text }));
 
     // The dots go as soon as either branch below has something real to show
     // in their place, rather than in `finally`, which would leave them
@@ -817,21 +1129,12 @@ export function wireChat(deps: ChatDeps): Chat {
 
     try {
       await deps.flushPendingSave();
+      await thread.kept;
       const pick = deps.chatPick.request();
-      const { reply, unanswered, currentDocumentEdit, proposedDocument, proposedEdit, lookedAt, lookedAtGallery } =
-        await postChat(focused, historyBeforeThisTurn, text, pick, beside);
+      const response = await postChat(focused, { chat: thread.chat, scope: thread.scope, message: text }, pick, beside);
+      const { currentDocumentEdit, proposedDocument, proposedEdit } = response;
       stopWaiting();
-      if (unanswered) {
-        const { why, advice } = unansweredReason(unanswered);
-        append(thread, createInlineError({ message: `${why}${advice}` }));
-        thread.history = [...thread.history, { role: "assistant", content: `(${why})` }];
-      } else {
-        appendMessage(thread, { role: "assistant", content: reply });
-        thread.history = [...thread.history, { role: "assistant", content: reply }];
-      }
-      // Each image it looked at went to the model, which the writer is told.
-      if (lookedAt) appendNote(thread, lookedAtRow(lookedAt));
-      if (lookedAtGallery) appendNote(thread, galleryLookRow(lookedAtGallery));
+      for (const el of answerElements(response)) append(thread, el);
       // The mode the turn was sent in, not the chip's now: the model was told
       // its changes were made, so they're applied even if the chip moved. An
       // edit to another file goes over it in the editor while it's on screen.
@@ -853,6 +1156,7 @@ export function wireChat(deps: ChatDeps): Chat {
       syncSendButton();
       syncNewChat();
       input.focus();
+      void readChats();
     }
   }
 

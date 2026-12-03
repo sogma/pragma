@@ -1574,6 +1574,76 @@ export type ChatUnanswered =
   | { reason: "stepLimit"; steps: number }
   | { reason: "empty" };
 
+// ---- /api/chats
+
+/** A chat id: 32 lowercase hex digits, minted by the client that starts the
+ * chat, so a turn that fails still belongs to a chat it can name. */
+export function isChatId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+}
+
+/** A chat as the Chats list shows it. `scope` is the folder whose chat it is,
+ * "" for the space's own; `title` is the one given, else the first message's
+ * first line. Times are milliseconds since the epoch. */
+export interface ChatSummary {
+  id: string;
+  scope: string;
+  title: string;
+  created: number;
+  updated: number;
+}
+
+/** A card's words as kept: text, and paths drawn as path labels, each with
+ * what follows it at once. */
+export type ChatSentence = (string | { path: string; after?: string })[];
+
+export function isChatSentence(value: unknown): value is ChatSentence {
+  return (
+    Array.isArray(value) &&
+    value.every((part: unknown) => {
+      if (typeof part === "string") return true;
+      if (typeof part !== "object" || part === null) return false;
+      const { path, after } = part as Record<string, unknown>;
+      return typeof path === "string" && (after === undefined || typeof after === "string");
+    })
+  );
+}
+
+/** What a reopened chat shows, in order: each message, each reply or why
+ * there was none, each turn that failed, and each card in its last words. */
+export type ChatEntry =
+  | { kind: "asked"; text: string }
+  | ({ kind: "answered" } & Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery">)
+  | { kind: "failed"; message: string; need?: SetupNeed }
+  | { kind: "card"; text: ChatSentence; failure?: true };
+
+export interface ChatListResponse {
+  chats: ChatSummary[];
+}
+
+// /api/chats/open?id=
+export interface ChatLogResponse {
+  chat: ChatSummary;
+  entries: ChatEntry[];
+}
+
+/** /api/chats/record: a card's words as they stand now, its earlier words
+ * replaced in place, and what the copilot is told of the writer's decision. */
+export interface ChatRecordRequestBody {
+  id: string;
+  card?: { id: string; text: ChatSentence; failure?: true };
+  note?: string;
+}
+
+export interface ChatRenameRequestBody {
+  id: string;
+  title: string;
+}
+
+export interface ChatDeleteRequestBody {
+  id: string;
+}
+
 // ---- /api/git/*
 
 export interface GitFileEntry {
@@ -2371,7 +2441,11 @@ export interface FindContextRequestBody {
 }
 
 export interface ChatRequestBody {
-  history: ChatMessage[];
+  // The chat the turn belongs to, started by its first turn in `scope`, the
+  // folder whose chat it is ("" for the space's own). The host keeps the
+  // conversation, so a turn sends only its own message.
+  chat: string;
+  scope: string;
   message: string;
   // The chat panel's own model pick, a "<providerId>/<model>" ref. Blank runs
   // on config.json's default, and with none set is a `no_model` error.

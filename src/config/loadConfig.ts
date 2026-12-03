@@ -845,6 +845,12 @@ export function globalHistoryDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "history");
 }
 
+/** Where a space's Copilot chats are kept, one file each: the writer's own
+ * conversations, never inside the space, so no copy or sync of it holds them. */
+export function globalChatSessionsDir(spaceId: string): string {
+  return path.join(globalSpaceStorageDir(spaceId), "chatSessions");
+}
+
 /** Where the async jobs this install started are kept until their results
  * land: host state, never a cache, since losing one loses work paid for. */
 export function globalJobsDir(): string {

@@ -325,6 +325,39 @@
   min-width: 0;
 }
 
+/* An empty chat's list of its scope's latest chats, at the foot of the
+   transcript where its first message would be. */
+.chat-recent {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-recent-heading {
+  padding: 0 10px 4px;
+}
+
+.chat-recent-row {
+  padding-block: 6px;
+}
+
+.chat-recent-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: normal;
+}
+
+.chat-recent-when {
+  flex: none;
+}
+
+.chat-recent-all {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: var(--control-radius);
+}
+
 .chat-confirm-actions {
   display: flex;
   gap: 6px;

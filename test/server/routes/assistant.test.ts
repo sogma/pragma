@@ -1,10 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
-import { isolateConfig, tempDir } from "../../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
 
 // Every model resolves to the one a test sets, so a turn runs with no
@@ -21,10 +22,13 @@ let spaceRoot: string;
 let configDir: string;
 
 beforeEach(() => {
-  spaceRoot = tempDir("pragma-assistant-");
   configDir = isolateConfig();
+  spaceRoot = tempSpace("pragma-assistant-");
   resolvedTo.effortLevels = [];
 });
+
+// A turn names its chat; each starts one of its own.
+const newChat = () => randomBytes(16).toString("hex");
 
 function answering(text: string): MockLanguageModelV4 {
   return new MockLanguageModelV4({
@@ -57,7 +61,7 @@ describe("the chat route", () => {
       const res = await app.request("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
       return model.doStreamCalls[0].maxOutputTokens;
@@ -78,7 +82,7 @@ describe("the chat route", () => {
     const res = await app.request("/api/chat?path=knowledge/orders.md", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
+      body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
     });
 
     expect(res.status).toBe(200);
@@ -101,7 +105,7 @@ describe("the chat route", () => {
       const res = await app.request(`/api/chat?${query}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);
@@ -135,7 +139,7 @@ describe("the chat route", () => {
       const res = await app.request(`/api/chat?${query}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status, query).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);
@@ -173,7 +177,7 @@ describe("the chat route", () => {
       const res = await app.request(`/api/chat?${param}=${encodeURIComponent(libraryPath)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ history: [], message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);

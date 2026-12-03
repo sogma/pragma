@@ -1,0 +1,229 @@
+// A chat as kept: one event a line, appended and never rewritten, so a write
+// cut short loses at most its own line. What the Chats list, a reopened chat
+// and the model's next turn each see is folded from these events here, and
+// nowhere else, so a store keeps events alone.
+import type {
+  ChatEntry,
+  ChatMessage,
+  ChatResponse,
+  ChatSentence,
+  ChatSummary,
+  ChatUnanswered,
+} from "../protocol/api.ts";
+import { isChatSentence } from "../protocol/api.ts";
+import { unansweredReason } from "../protocol/chatUnanswered.ts";
+import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
+
+/** One line of a chat's log. `at` is when it happened, in milliseconds since
+ * the epoch. A card's latest words replace its earlier ones where the card
+ * first appeared; a note goes to the model at the end of the reply before it.
+ * A title the writer gives wins over the model's, whichever came last. */
+export type ChatEvent =
+  | { type: "created"; at: number; scope: string }
+  | { type: "moved"; at: number; scope: string }
+  | { type: "titled"; at: number; title: string; by?: "model" }
+  | { type: "asked"; at: number; text: string }
+  | ({ type: "answered"; at: number } & Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery">)
+  | { type: "failed"; at: number; message: string; need?: SetupNeed }
+  | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true }
+  | { type: "noted"; at: number; note: string };
+
+const TITLE_LENGTH = 80;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+function isUnanswered(value: unknown): value is ChatUnanswered {
+  if (!isRecord(value)) return false;
+  switch (value.reason) {
+    case "outputLimit":
+      return typeof value.outputTokens === "number" && typeof value.thinking === "boolean";
+    case "stepLimit":
+      return typeof value.steps === "number";
+    case "empty":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** One line read back as the event it names, or undefined for a line that
+ * doesn't parse or names no event: such a line is skipped, never fatal. */
+export function parseChatEvent(line: string): ChatEvent | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value) || typeof value.at !== "number") return undefined;
+  const { at } = value;
+  switch (value.type) {
+    case "created":
+    case "moved":
+      return typeof value.scope === "string" ? { type: value.type, at, scope: value.scope } : undefined;
+    case "titled":
+      if (typeof value.title !== "string") return undefined;
+      return value.by === "model"
+        ? { type: "titled", at, title: value.title, by: "model" }
+        : { type: "titled", at, title: value.title };
+    case "asked":
+      return typeof value.text === "string" ? { type: "asked", at, text: value.text } : undefined;
+    case "answered": {
+      if (typeof value.reply !== "string") return undefined;
+      const { unanswered, lookedAt, lookedAtGallery: gallery } = value;
+      return {
+        type: "answered",
+        at,
+        reply: value.reply,
+        ...(isUnanswered(unanswered) && { unanswered }),
+        ...(isStrings(lookedAt) && { lookedAt }),
+        ...(isRecord(gallery) &&
+          typeof gallery.folder === "string" &&
+          typeof gallery.images === "number" && {
+            lookedAtGallery: { folder: gallery.folder, images: gallery.images },
+          }),
+      };
+    }
+    case "failed": {
+      if (typeof value.message !== "string") return undefined;
+      const { need } = value;
+      return { type: "failed", at, message: value.message, ...(isSetupNeed(need) && { need }) };
+    }
+    case "card":
+      if (typeof value.card !== "string" || !isChatSentence(value.text)) return undefined;
+      return { type: "card", at, card: value.card, text: value.text, ...(value.failure === true && { failure: true }) };
+    case "noted":
+      return typeof value.note === "string" ? { type: "noted", at, note: value.note } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+export function parseChatLog(text: string): ChatEvent[] {
+  return text.split("\n").flatMap((line) => {
+    const event = line.trim() ? parseChatEvent(line) : undefined;
+    return event ? [event] : [];
+  });
+}
+
+export function formatChatEvents(events: readonly ChatEvent[]): string {
+  return events.map((event) => `${JSON.stringify(event)}\n`).join("");
+}
+
+/** A title as long as the list shows one, cut with an ellipsis. */
+export function clipTitle(text: string): string {
+  return text.length > TITLE_LENGTH ? `${text.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : text;
+}
+
+/** What the list calls a chat that has no title: its first message's first
+ * line with words on it. */
+function firstLine(text: string): string {
+  return clipTitle(
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean) ?? "",
+  );
+}
+
+/** The chat as the list shows it, or undefined for one never asked anything,
+ * which the list leaves out. */
+export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSummary | undefined {
+  let scope = "";
+  let created: number | undefined;
+  let updated = 0;
+  let asked: string | undefined;
+  let given: string | undefined;
+  let modelTitle: string | undefined;
+  for (const event of events) {
+    created ??= event.at;
+    switch (event.type) {
+      case "created":
+      case "moved":
+        scope = event.scope;
+        break;
+      case "titled":
+        if (event.by === "model") modelTitle = event.title;
+        else given = event.title;
+        break;
+      case "asked":
+        asked ??= event.text;
+        updated = Math.max(updated, event.at);
+        break;
+      default:
+        updated = Math.max(updated, event.at);
+    }
+  }
+  if (asked === undefined || created === undefined) return undefined;
+  return { id, scope, title: given ?? modelTitle ?? firstLine(asked), created, updated };
+}
+
+/** The chat as a reopened one shows it. A card keeps its first place, in the
+ * words it last had. */
+export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
+  const entries: ChatEntry[] = [];
+  const cards = new Map<string, number>();
+  for (const event of events) {
+    switch (event.type) {
+      case "asked":
+        entries.push({ kind: "asked", text: event.text });
+        break;
+      case "answered": {
+        const { type: _type, at: _at, ...answer } = event;
+        entries.push({ kind: "answered", ...answer });
+        break;
+      }
+      case "failed":
+        entries.push({ kind: "failed", message: event.message, ...(event.need && { need: event.need }) });
+        break;
+      case "card": {
+        const card: ChatEntry = { kind: "card", text: event.text, ...(event.failure && { failure: true }) };
+        const at = cards.get(event.card);
+        if (at === undefined) {
+          cards.set(event.card, entries.length);
+          entries.push(card);
+        } else entries[at] = card;
+        break;
+      }
+    }
+  }
+  return entries;
+}
+
+/** The conversation as the model reads it on the next turn. A reply that
+ * never came stands as its reason, in parentheses. A note on what the writer
+ * decided joins the reply before it, never a turn of its own, which would
+ * put two of the writer's turns in a row; with no reply before it, it is
+ * dropped. A failed turn leaves its message standing alone. */
+export function modelHistory(events: readonly ChatEvent[]): ChatMessage[] {
+  const history: ChatMessage[] = [];
+  for (const event of events) {
+    const last = history[history.length - 1];
+    switch (event.type) {
+      case "asked":
+        history.push({ role: "user", content: event.text });
+        break;
+      case "answered":
+        history.push({
+          role: "assistant",
+          content: event.unanswered ? `(${unansweredReason(event.unanswered).why})` : event.reply,
+        });
+        break;
+      case "noted":
+        if (last?.role === "assistant")
+          history[history.length - 1] = { ...last, content: `${last.content}\n\n${event.note}` };
+        break;
+    }
+  }
+  return history;
+}
+
+/** Whether the chat has had a reply worth naming it by, which the model's
+ * title waits for. */
+export function hasAnswer(events: readonly ChatEvent[]): boolean {
+  return events.some((event) => event.type === "answered" && !event.unanswered && event.reply.trim() !== "");
+}

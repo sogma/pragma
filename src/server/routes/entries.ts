@@ -35,6 +35,7 @@ import { presetsAfterDelete, presetsAfterMove } from "../../protocol/presets.ts"
 import { deleteSogmaDocument } from "../../protocol/publisher.ts";
 import { isLibraryPath, sameRoot } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile, rawFileTypeForPath } from "../../protocol/types.ts";
+import { moveChats } from "../chats.ts";
 import { followMove, forgottenContexts, isAtOrUnder, movedContexts } from "../contextMemory.ts";
 import { documentIndex } from "../documentIndex.ts";
 import { readFolderProperties, writeFolderProperties } from "../folderProperties.ts";
@@ -395,8 +396,10 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       return c.json<MoveEntryResponse>({ path: formatWithinRoot(to, toPath), rewritten: [], warnings: [] });
     }
 
-    // A file's earlier versions follow it, everything in a folder with it.
+    // A file's earlier versions follow it, everything in a folder with it,
+    // and so do a folder's chats.
     await moveHistory(spaceRoot, fromPath, toPath);
+    await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
 
     // A same-directory rename keeps the entry's position in its parent's
     // _structure.json. A move between directories only leaves the old

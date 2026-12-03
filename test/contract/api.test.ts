@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
@@ -35,6 +35,9 @@ import { isoVideo, visualEntry } from "../support/videoFixtures.ts";
 // Never parsed by anything under test: the server types a PDF by its
 // extension and passes the bytes through.
 const PDF_BYTES = Buffer.from("%PDF-1.4\n%%EOF\n", "latin1");
+
+// A turn names its chat; each test starts one of its own.
+const newChat = () => randomBytes(16).toString("hex");
 
 // An extended WebP's header and nothing after it: the thumbnail route reads
 // a stored image's type and size, never its pixels.
@@ -3041,7 +3044,7 @@ describe("API contract — libraries", () => {
     const res = await fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ history: [], message: "hi" }),
+      body: JSON.stringify({ chat: newChat(), scope: "", message: "hi" }),
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ need: { kind: "defaultModel", output: "text" } });
@@ -3055,7 +3058,7 @@ describe("API contract — libraries", () => {
       const res = await fetch(`${testServer.baseUrl}/api/chat${query}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ history: [], message: "hi" }),
+        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi" }),
       });
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ need: { kind: "defaultModel", output: "text" } });
@@ -3075,7 +3078,8 @@ describe("API contract — libraries", () => {
       expect((await post("/api/providers", { id: "anthropic", kind: "anthropic" })).status).toBe(204);
       vi.stubEnv("ANTHROPIC_API_KEY", "");
       const res = await post("/api/chat?folderPath=", {
-        history: [],
+        chat: newChat(),
+        scope: "",
         message: "hi",
         model: "anthropic/claude-sonnet-5",
       });
@@ -3102,7 +3106,8 @@ describe("API contract — libraries", () => {
     expect((await post("/api/providers", local)).status).toBe(204);
     try {
       const res = await post("/api/chat?folderPath=", {
-        history: [],
+        chat: newChat(),
+        scope: "",
         message: "hi",
         model: "nolevels/qwen",
         effort: "high",
@@ -3114,11 +3119,65 @@ describe("API contract — libraries", () => {
     }
   });
 
+  // A turn is kept before the model is asked, so one refused for a missing
+  // setting still shows in its chat, with the setting that fixes it.
+  it("keeps a chat from its first turn, refused or not, and opens, records, renames and deletes it", async () => {
+    const post = (route: string, body: Record<string, unknown>) =>
+      fetch(`${testServer.baseUrl}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const get = (route: string) => fetch(`${testServer.baseUrl}${route}`);
+    const chat = newChat();
+    expect((await post("/api/chat?folderPath=", { chat, scope: "notes", message: "Plan act two\nmore" })).status).toBe(
+      400,
+    );
+    expect((await (await get("/api/chats")).json()).chats).toContainEqual(
+      expect.objectContaining({ id: chat, scope: "notes", title: "Plan act two" }),
+    );
+
+    const card = { id: "c1", text: ["Created ", { path: "a.md", after: "." }] };
+    expect((await post("/api/chats/record", { id: chat, card, note: "(The writer created it.)" })).status).toBe(204);
+    expect(await (await get(`/api/chats/open?id=${chat}`)).json()).toMatchObject({
+      chat: { id: chat, scope: "notes" },
+      entries: [
+        { kind: "asked", text: "Plan act two\nmore" },
+        { kind: "failed", need: { kind: "defaultModel", output: "text" } },
+        { kind: "card", text: card.text },
+      ],
+    });
+
+    expect((await post("/api/chats/rename", { id: chat, title: "  Act two " })).status).toBe(204);
+    const titles = (await (await get("/api/chats")).json()).chats.map((each: { title: string }) => each.title);
+    expect(titles).toContain("Act two");
+    expect((await post("/api/chats/delete", { id: chat })).status).toBe(204);
+    expect((await get(`/api/chats/open?id=${chat}`)).status).toBe(404);
+  });
+
+  it("refuses a chat named by anything but its id, and a record or title with nothing in it", async () => {
+    const post = (route: string, body: Record<string, unknown>) =>
+      fetch(`${testServer.baseUrl}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await post("/api/chat?folderPath=", { chat: "../x", scope: "", message: "hi" })).status).toBe(400);
+    expect((await post("/api/chat?folderPath=", { chat: newChat(), message: "hi" })).status).toBe(400);
+    expect((await fetch(`${testServer.baseUrl}/api/chats/open?id=..%2Fconfig`)).status).toBe(404);
+    expect((await post("/api/chats/record", { id: newChat(), note: "(n)" })).status).toBe(404);
+    expect((await post("/api/chats/record", { id: newChat(), card: { id: "c", text: [{ at: "x" }] } })).status).toBe(
+      400,
+    );
+    expect((await post("/api/chats/rename", { id: newChat(), title: "  " })).status).toBe(400);
+    expect((await post("/api/chats/delete", { id: "x" })).status).toBe(400);
+  });
+
   it("POST /api/chat naming a provider that isn't configured is a 400 needing a provider for the model", async () => {
     const res = await fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ history: [], message: "hi", model: "anthropic/claude-sonnet-5" }),
+      body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "anthropic/claude-sonnet-5" }),
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({
@@ -5035,7 +5094,7 @@ describe("API contract — model providers", () => {
     };
     expect((await post("/api/providers", local)).status).toBe(204);
     const defaultModel = async () => (await (await fetch(`${testServer.baseUrl}/api/models`)).json()).defaultModel;
-    const turn = () => post("/api/chat?folderPath=", { history: [], message: "hi", effort: "high" });
+    const turn = () => post("/api/chat?folderPath=", { chat: newChat(), scope: "", message: "hi", effort: "high" });
 
     expect((await post("/api/models/default", { model: "deflocal/qwen" })).status).toBe(204);
     expect(await defaultModel()).toBe("deflocal/qwen");
@@ -5098,7 +5157,12 @@ describe("API contract — model providers", () => {
         /needs `pragma start` without `--external-url` on the machine this host runs on/,
       );
 
-      const turn = await post("/api/chat?folderPath=", { history: [], message: "hi", model: "chatgpt/gpt-6.1-sol" });
+      const turn = await post("/api/chat?folderPath=", {
+        chat: newChat(),
+        scope: "",
+        message: "hi",
+        model: "chatgpt/gpt-6.1-sol",
+      });
       expect(turn.status).toBe(401);
       expect(await turn.json()).toEqual({
         message:

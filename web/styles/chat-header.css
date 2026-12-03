@@ -1,5 +1,5 @@
 /* Whose chat shows: its scope, the focused tab's scope as a switch while
-   that is another, and New chat. It lies frosted over the transcript
+   that is another, the Chats list, and New chat. It lies frosted over the transcript
    (frost-header.css), its lift waiting out the gap above the first message
    (chat.css). */
 .chat-header {
@@ -11,8 +11,8 @@
   padding: 0 6px 0 8px;
 }
 
-/* The scope's own margin, not New chat's, takes the free space, so the
-   switch sits at the right beside New chat. */
+/* The scope's own margin, not the buttons', takes the free space, so the
+   switch sits at the right beside them. */
 .chat-scope {
   min-width: 0;
   display: flex;
@@ -30,6 +30,7 @@
 
 /* The header's buttons share one pill. */
 .chat-scope-switch,
+.chat-list,
 .chat-new {
   height: 24px;
   border: 1px solid var(--border-color);
@@ -54,15 +55,36 @@
   mask: var(--icon-arrow-right-left) center / contain no-repeat;
 }
 
+.chat-list,
 .chat-new {
   flex: none;
   width: auto;
   padding: 0 8px;
 }
 
+.chat-list-icon,
 .chat-new-icon {
   width: 16px;
   height: 16px;
   background-color: currentColor;
   mask: var(--icon-plus) center / contain no-repeat;
+}
+
+.chat-list-icon {
+  mask-image: var(--icon-messages);
+}
+
+/* A long title wraps rather than widening the menu past the panel, its
+   time kept whole on the first line. */
+.context-menu.chat-list-menu {
+  max-width: 320px;
+}
+
+.chat-list-menu button {
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.chat-list-menu .context-menu-detail {
+  white-space: nowrap;
 }

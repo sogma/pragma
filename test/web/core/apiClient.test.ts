@@ -227,6 +227,8 @@ describe("site settings", () => {
 });
 
 describe("postChat", () => {
+  const chat = "0123456789abcdef0123456789abcdef";
+  const turn = (message: string) => ({ chat, scope: "", message });
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -240,7 +242,7 @@ describe("postChat", () => {
 
   it("maps each view kind to its own query param", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
-    await postChat({ view: "folder", path: "projects/x" }, [], "hello");
+    await postChat({ view: "folder", path: "projects/x" }, turn("hello"));
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("/api/chat?folderPath=projects%2Fx");
   });
@@ -248,29 +250,28 @@ describe("postChat", () => {
   it("sends a document's selection as its line:column range", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
     const selection = { startLine: 3, startColumn: 7, endLine: 4, endColumn: 2 };
-    await postChat({ view: "document", path: "notes/a b.md", selection }, [], "hello");
+    await postChat({ view: "document", path: "notes/a b.md", selection }, turn("hello"));
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("/api/chat?path=notes%2Fa%20b.md&selection=3:7-4:2");
   });
 
   it("sends the node a Flow's canvas has selected, by its id", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
-    await postChat({ view: "flow", path: "a b.flow.html", node: "gen text&1" }, [], "hello");
+    await postChat({ view: "flow", path: "a b.flow.html", node: "gen text&1" }, turn("hello"));
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("/api/chat?flowPath=a%20b.flow.html&node=gen%20text%261");
   });
 
   it("sends the file the pane points at with any view, saying when its preview shows it", async () => {
     fetchMock.mockImplementation(async () => jsonResponse({ reply: "hi" }));
-    await postChat({ view: "folder", path: "stills", file: { path: "stills/a b.png", previewing: false } }, [], "hi");
+    await postChat({ view: "folder", path: "stills", file: { path: "stills/a b.png", previewing: false } }, turn("hi"));
     await postChat(
       { view: "folder", path: "stills", file: { path: "stills/a b.png", previewing: true } },
-      [],
-      "hi",
+      turn("hi"),
       {},
       { view: "document", path: "c.md" },
     );
-    await postChat({ view: "none", file: { path: "lib:footage/x&y.png", previewing: true } }, [], "hi");
+    await postChat({ view: "none", file: { path: "lib:footage/x&y.png", previewing: true } }, turn("hi"));
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/chat?folderPath=stills&selectedFile=stills%2Fa%20b.png",
       "/api/chat?folderPath=stills&selectedFile=stills%2Fa%20b.png&previewing=1&besidePath=c.md",
@@ -283,12 +284,11 @@ describe("postChat", () => {
     const selection = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 4 };
     await postChat(
       { view: "document", path: "a.md", selection },
-      [],
-      "hello",
+      turn("hello"),
       {},
       { view: "flow", path: "b c.flow.html", node: "prompt-1" },
     );
-    await postChat({ view: "none" }, [], "hello", {}, { view: "folder", path: "" });
+    await postChat({ view: "none" }, turn("hello"), {}, { view: "folder", path: "" });
     const urls = fetchMock.mock.calls.map(([url]) => url);
     expect(urls).toEqual([
       "/api/chat?path=a.md&selection=1:1-1:4&besideFlowPath=b%20c.flow.html",
@@ -298,35 +298,35 @@ describe("postChat", () => {
 
   it("names no view parameter when no file is open", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
-    await postChat({ view: "none" }, [], "hello");
+    await postChat({ view: "none" }, turn("hello"));
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("/api/chat");
   });
 
-  it("sends the chat model pick alongside the turn", async () => {
+  it("sends the turn by its chat, with the chat model pick, and never the conversation", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
-    await postChat({ view: "document", path: "a.md" }, [], "hello", { model: "lm/q" });
+    await postChat({ view: "document", path: "a.md" }, turn("hello"), { model: "lm/q" });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(JSON.parse(init.body as string)).toEqual({ history: [], message: "hello", model: "lm/q" });
+    expect(JSON.parse(init.body as string)).toEqual({ chat, scope: "", message: "hello", model: "lm/q" });
   });
 
   it("keeps the setting a refused turn names, beside its message", async () => {
     const need = { kind: "providerKey", provider: "anthropic" };
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: "no key set", need }), { status: 401 }));
-    const refused = await postChat({ view: "document", path: "a.md" }, [], "hi").catch((error: unknown) => error);
+    const refused = await postChat({ view: "document", path: "a.md" }, turn("hi")).catch((error: unknown) => error);
     expect((refused as Error).message).toBe("no key set");
     expect(setupNeedOf(refused)).toEqual(need);
   });
 
   it("names no setting for any other failure, nor for a need it doesn't know", async () => {
     fetchMock.mockResolvedValueOnce(new Response("boom", { status: 500 }));
-    expect(setupNeedOf(await postChat({ view: "folder", path: "" }, [], "hi").catch((error: unknown) => error))).toBe(
+    expect(setupNeedOf(await postChat({ view: "folder", path: "" }, turn("hi")).catch((error: unknown) => error))).toBe(
       undefined,
     );
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ message: "?", need: { kind: "providerKey" } }), { status: 400 }),
     );
-    expect(setupNeedOf(await postChat({ view: "folder", path: "" }, [], "hi").catch((error: unknown) => error))).toBe(
+    expect(setupNeedOf(await postChat({ view: "folder", path: "" }, turn("hi")).catch((error: unknown) => error))).toBe(
       undefined,
     );
   });

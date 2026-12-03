@@ -2,11 +2,18 @@ import type { Hono } from "hono";
 import {
   besideParam,
   CHAT_MODES,
+  type ChatDeleteRequestBody,
+  type ChatListResponse,
+  type ChatLogResponse,
+  type ChatRecordRequestBody,
+  type ChatRenameRequestBody,
   type ChatRequestBody,
   type ChatResponse,
   type ErrorBody,
   type FindContextRequestBody,
   type FindContextResponse,
+  isChatId,
+  isChatSentence,
   type SelectedRange,
 } from "../../protocol/api.ts";
 import { defaultTextModel, UnresolvedModelError } from "../../protocol/modelProvider.ts";
@@ -14,6 +21,16 @@ import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from 
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { type EditorContext, EffortLevelError, runChat, type SelectedFile } from "../chatHandler.ts";
+import {
+  ChatBusyError,
+  deleteChat,
+  listChats,
+  openChat,
+  recordInChat,
+  renameChat,
+  runChatTurn,
+  titleWith,
+} from "../chats.ts";
 import { runFindContext } from "../findContextHandler.ts";
 import { readLibraries } from "../libraries.ts";
 import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
@@ -135,20 +152,31 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       const context = parseEditorContext(spaceRoot, (name) => c.req.query(name));
       const beside = parseEditorContext(spaceRoot, (name) => c.req.query(besideParam(name)));
       const body = (await c.req.json()) as ChatRequestBody;
+      if (!isChatId(body.chat)) return c.text("A turn names its chat by id.", 400);
+      if (typeof body.scope !== "string" || typeof body.message !== "string") {
+        return c.text("A turn names its scope and its message.", 400);
+      }
       // Same precedence as every generation call: the chat panel's own pick,
       // else the default. With neither, the turn is refused, never guessed.
       const model = body.model || defaultTextModel();
       if (body.mode !== undefined && !CHAT_MODES.includes(body.mode)) {
         return c.text(`Unknown copilot mode "${body.mode}".`, 400);
       }
-      const result = await runChat(spaceRoot, context, body.history, body.message, model, {
-        effort: body.effort,
-        mode: body.mode,
-        beside: beside.view === "none" ? undefined : beside,
-        selected: parseSelectedFile(spaceRoot, (name) => c.req.query(name)),
-        contextSources,
-        thumbnails,
-      });
+      const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
+      const result = await runChatTurn(
+        spaceRoot,
+        body,
+        (history) =>
+          runChat(spaceRoot, context, history, body.message, model, {
+            effort: body.effort,
+            mode: body.mode,
+            beside: beside.view === "none" ? undefined : beside,
+            selected,
+            contextSources,
+            thumbnails,
+          }),
+        titleWith(model),
+      );
       return c.json<ChatResponse>(result);
     } catch (error) {
       const need = setupNeedOf(error);
@@ -158,7 +186,40 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       }
       if (error instanceof UnresolvedModelError) return c.text(error.message, 400);
       if (error instanceof EffortLevelError) return c.text(error.message, 400);
+      if (error instanceof ChatBusyError) return c.text(error.message, 409);
       throw error;
     }
+  });
+
+  app.get("/api/chats", async (c) => c.json<ChatListResponse>({ chats: await listChats(spaceRoot) }));
+
+  app.get("/api/chats/open", async (c) => {
+    const id = c.req.query("id");
+    const chat = isChatId(id) ? await openChat(spaceRoot, id) : undefined;
+    return chat ? c.json<ChatLogResponse>(chat) : c.text("No such chat", 404);
+  });
+
+  app.post("/api/chats/record", async (c) => {
+    const body = (await c.req.json()) as ChatRecordRequestBody;
+    const { card, note } = body;
+    const cardOk = card === undefined || (typeof card?.id === "string" && card.id !== "" && isChatSentence(card.text));
+    if (!isChatId(body.id) || !cardOk || (note !== undefined && typeof note !== "string")) {
+      return c.text("A record names its chat and holds a card or a note.", 400);
+    }
+    return (await recordInChat(spaceRoot, body)) ? c.body(null, 204) : c.text("No such chat", 404);
+  });
+
+  app.post("/api/chats/rename", async (c) => {
+    const body = (await c.req.json()) as ChatRenameRequestBody;
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
+    return (await renameChat(spaceRoot, body.id, title)) ? c.body(null, 204) : c.text("No such chat", 404);
+  });
+
+  app.post("/api/chats/delete", async (c) => {
+    const body = (await c.req.json()) as ChatDeleteRequestBody;
+    if (!isChatId(body.id)) return c.text("A chat is deleted by id.", 400);
+    await deleteChat(spaceRoot, body.id);
+    return c.body(null, 204);
   });
 }
