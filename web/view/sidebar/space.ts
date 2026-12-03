@@ -1144,15 +1144,15 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // as does a bookmark's, handed as `{ folder }`. A key or the palette hands
   // no row, so the entry open in the focused group stands in, as for every
   // palette command.
+  //
+  // A bookmark's folder zooms even when it is the zoomed one: from another
+  // view, that brings the Space view back up on it.
   type ZoomTarget = TreeTarget | { folder: unknown };
   const zoomedFolder = (context: CommandContext, arg?: ZoomTarget): string | undefined => {
     if (!arg) return zoomTarget(context);
     if ("folder" in arg) {
       const { folder } = arg;
-      return typeof folder === "string" &&
-        !isLibraryPath(folder) &&
-        folder !== zoomed &&
-        spaceTree.findDirectoryNode(folder) !== undefined
+      return typeof folder === "string" && !isLibraryPath(folder) && spaceTree.findDirectoryNode(folder) !== undefined
         ? folder
         : undefined;
     }

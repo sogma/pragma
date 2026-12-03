@@ -85,16 +85,29 @@ test("zooms into a bookmarked folder from the Bookmarks view's menu and on Alt+c
     const shown = line.locator(".folder-crumb-current");
     const rail = page.locator('#rail .rail-icon[data-view="bookmarks"]');
     const row = page.locator(`.bookmark-row .node-label[data-path="${folder}"]`);
+    const tree = page.locator("#tree-nodes");
     await rail.click();
     await row.click({ button: "right" });
     await page.locator(".context-menu button", { hasText: "Zoom In" }).click();
     await expect(shown).toHaveText("translation");
-    await expect(page.locator("#tree-nodes")).toBeVisible();
+    await expect(tree).toBeVisible();
+
+    // The zoomed folder's bookmark still zooms: it brings the Space view back.
+    await rail.click();
+    await expect(tree).toBeHidden();
+    await row.click({ button: "right" });
+    await page.locator(".context-menu button", { hasText: "Zoom In" }).click();
+    await expect(tree).toBeVisible();
+    await expect(shown).toHaveText("translation");
 
     await line.locator(".tree-zoom-close").click();
     await expect(line).toBeHidden();
     await rail.click();
     await row.click({ modifiers: ["Alt"] });
+    await expect(shown).toHaveText("translation");
+    await rail.click();
+    await row.click({ modifiers: ["Alt"] });
+    await expect(tree).toBeVisible();
     await expect(shown).toHaveText("translation");
   } finally {
     await request.post("/api/space/bookmarks", { data: { remove: folder } });
