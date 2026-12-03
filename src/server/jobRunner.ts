@@ -12,9 +12,11 @@ import path from "node:path";
 import { loadGlobalConfig } from "../config/loadConfig.ts";
 import { extensionForMediaType, RASTER_IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from "../protocol/types.ts";
 import { checkVideoJob, type VideoData, type VideoJob, type VideoOperation } from "../protocol/videoGeneration.ts";
-import { fetchPublicToFile } from "./fetchPublic.ts";
+import type { ChatImageData } from "./chatStore.ts";
+import { keepChatImage } from "./chats.ts";
+import { fetchPublic, fetchPublicToFile } from "./fetchPublic.ts";
 import { findResult, saveResult } from "./generatedResults.ts";
-import { type JobRecord, type JobStore, jobStore } from "./jobs.ts";
+import { type JobChat, type JobRecord, type JobStore, jobStore } from "./jobs.ts";
 import {
   type ResolvedImageModel,
   type ResolvedVideoModel,
@@ -78,6 +80,10 @@ export type NewJob = Omit<JobRecord, "id" | "stage" | "startedAt">;
  * hears so, and the runner tries again. */
 export class UnsavedResult extends Error {}
 
+// A result with nowhere left to keep it, its chat deleted: the job ends
+// without it rather than trying again.
+class Unkept extends Error {}
+
 const cancelledText = (job: JobRecord) => `This job was cancelled, so its ${KINDS[job.kind].noun} is never saved.`;
 
 export interface JobRunner {
@@ -114,6 +120,9 @@ export interface JobRunnerDeps {
   sleep(ms: number): Promise<void>;
   now(): number;
   spaceRoot(spaceId: string): string | undefined;
+  /** Keeps a chat's image with its chat, resolving with the name it took,
+   * or undefined when the chat is gone. */
+  keepChatImage(job: JobRecord & { chat: JobChat }, image: ChatImageData): Promise<string | undefined>;
 }
 
 interface Waiter {
@@ -179,8 +188,29 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     waiters.clear();
   }
 
+  // A chat's image, kept with the chat once: a record another process has
+  // already ended as saved names the image it kept.
+  async function keepWithChat(job: JobRecord & { chat: JobChat }, result: VideoData): Promise<{ file: string }> {
+    const stored = await deps.store().get(job.id);
+    if (stored?.stage === "saved" && stored.file !== undefined) return { file: stored.file };
+    const { noun, maxBytes, extensions } = KINDS[job.kind];
+    let image: ChatImageData;
+    if (result.type === "url") {
+      const { bytes, mediaType } = await fetchPublic(result.url, { maxBytes });
+      const typed = extensionForMediaType(mediaType, extensions) !== undefined;
+      image = { mediaType: typed ? mediaType : result.mediaType, data: bytes };
+    } else {
+      const data = result.type === "base64" ? Buffer.from(result.data, "base64") : result.data;
+      image = { mediaType: result.mediaType, data };
+    }
+    const file = await deps.keepChatImage(job, image);
+    if (file === undefined) throw new Unkept(`Its chat was deleted, so the ${noun} isn't kept.`);
+    return { file };
+  }
+
   // The saved file's name, and its path when this call wrote it.
   async function save(job: JobRecord, result: VideoData): Promise<{ file: string; written?: string }> {
+    if (job.chat) return keepWithChat({ ...job, chat: job.chat }, result);
     const kind = KINDS[job.kind];
     const spaceRoot = deps.spaceRoot(job.spaceId);
     if (spaceRoot === undefined) throw new Error("Its space is no longer registered here.");
@@ -285,6 +315,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
         const { file, written } = await save(job, check.file);
         return finish(job, waiters, { file }, written);
       } catch (error) {
+        if (error instanceof Unkept) return finish(job, waiters, { error: error.message });
         const message = `${errorText(error)} The ${noun} is made, and Pragma tries saving it again.`;
         job = await setProblem(job, message);
         for (const waiter of waiters) waiter.reject(new UnsavedResult(message));
@@ -469,6 +500,8 @@ export function jobRunner(): JobRunner {
       }),
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
+    keepChatImage: async ({ spaceId, model, chat }, image) =>
+      (await keepChatImage(spaceId, chat.id, { card: chat.card, model, prompt: chat.prompt }, image))?.name,
   });
   return runner;
 }

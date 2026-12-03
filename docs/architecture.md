@@ -126,7 +126,7 @@ For a missing folder, Electron and local servers may choose the most recent surv
 | Space layout | Host state keyed by space id: tabs, groups, modes, focus, folds and entry layouts. Unreadable layouts reset; absent groups open root `README.md`. |
 | Browser preferences | Settings service or format module. Panel dimensions belong to the browser. |
 | Document versions | Host history keyed by space id, unavailable to agent/copilot tools. |
-| Copilot chats | Host state keyed by space id, one log per chat, never in the space. |
+| Copilot chats | Host state keyed by space id, one log per chat and the images made in it, never in the space. |
 
 Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 
@@ -142,7 +142,7 @@ Derived data is rebuildable host cache outside every root. The browser decodes t
 
 Each root's index trusts content only while modification time, size and inode match. Queries check one file, or refresh and check the whole root for root-wide queries. Links resolve against that listing. A host with other storage installs its own index before anything asks.
 
-Async jobs are recorded at submission and resume at startup without resubmission. Unless canceled, results save into the approved folder even after the initiating run ends.
+Async jobs are recorded at submission and resume at startup without resubmission. Unless canceled, results save into the approved folder, or the chat that asked, even after the initiating run ends.
 
 ## Document writes and reference integrity
 

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { setCredentialHost } from "../../src/config/credentials.ts";
+import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type {
   ApiSettingsResponse,
   ClipFactsResponse,
@@ -19,13 +20,14 @@ import type {
   TableFileResponse,
   ThumbnailUsageResponse,
 } from "../../src/protocol/api.ts";
-import { FILE_VERSION_HEADER } from "../../src/protocol/api.ts";
+import { FILE_VERSION_HEADER, readWrittenPaths, WRITTEN_HEADER } from "../../src/protocol/api.ts";
 import type { ClassRow } from "../../src/protocol/class.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { localDayAfter } from "../../src/protocol/localDay.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { keepChatImage } from "../../src/server/chats.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../../src/server/launchTokenAuth.ts";
 import { tempDir } from "../support/isolation.ts";
 import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
@@ -3171,6 +3173,107 @@ describe("API contract — libraries", () => {
     );
     expect((await post("/api/chats/rename", { id: newChat(), title: "  " })).status).toBe(400);
     expect((await post("/api/chats/delete", { id: "x" })).status).toBe(400);
+  });
+
+  // An image is only ever made on a model, so the test keeps one in its chat
+  // as a model's would be kept, then reads and copies it through the routes.
+  it("serves a chat's image, saves copies of it into the space, and deletes it with its chat", async () => {
+    const post = (route: string, body: Record<string, unknown>) =>
+      fetch(`${testServer.baseUrl}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const get = (route: string) => fetch(`${testServer.baseUrl}${route}`);
+    const chat = newChat();
+    await post("/api/chat?folderPath=", { chat, scope: "", message: "a fox?" });
+    const spaceId = findSpaceId(loadGlobalConfig(), testServer.spaceRoot) ?? "";
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const made = { card: "c1", model: "test/m", prompt: "a red fox, in snow" };
+    expect(await keepChatImage(spaceId, chat, made, { mediaType: "image/png", data: png })).toEqual({
+      name: "a red fox 1.png",
+      model: "test/m",
+      prompt: made.prompt,
+    });
+
+    const served = await get(`/api/chats/images?id=${chat}&name=${encodeURIComponent("a red fox 1.png")}`);
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(served.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect(served.headers.get("content-security-policy")).toBe("sandbox");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
+
+    const saved = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "" });
+    expect(await saved.json()).toEqual({ path: "a red fox 1.png" });
+    expect(readWrittenPaths(saved.headers.get(WRITTEN_HEADER))).toEqual([""]);
+    expect(new Uint8Array(await readFile(path.join(testServer.spaceRoot, "a red fox 1.png")))).toEqual(png);
+    const again = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "" });
+    expect(await again.json()).toEqual({ path: "a red fox 1 2.png" });
+    const missing = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "missing" });
+    expect([missing.status, await missing.text()]).toEqual([404, "No such folder"]);
+
+    expect(await (await get(`/api/chats/open?id=${chat}`)).json()).toMatchObject({
+      entries: [
+        { kind: "asked" },
+        { kind: "failed" },
+        {
+          kind: "card",
+          text: [],
+          images: [{ name: "a red fox 1.png", saved: ["a red fox 1.png", "a red fox 1 2.png"] }],
+        },
+      ],
+    });
+
+    expect((await post("/api/chats/delete", { id: chat })).status).toBe(204);
+    expect((await get(`/api/chats/images?id=${chat}&name=${encodeURIComponent("a red fox 1.png")}`)).status).toBe(404);
+  });
+
+  it("refuses an image that names no chat, card or prompt, and makes none for a chat that's gone", async () => {
+    const post = (route: string, body: Record<string, unknown>) =>
+      fetch(`${testServer.baseUrl}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const refusal = async (route: string, body: Record<string, unknown>) => {
+      const res = await post(route, body);
+      return [res.status, await res.text()];
+    };
+    const image = { id: newChat(), card: "c1", prompt: "a fox" };
+    expect(await refusal("/api/chats/images", { ...image, id: "../x" })).toEqual([
+      400,
+      "An image names its chat and card.",
+    ]);
+    expect(await refusal("/api/chats/images", { ...image, card: "" })).toEqual([
+      400,
+      "An image names its chat and card.",
+    ]);
+    expect(await refusal("/api/chats/images", { ...image, prompt: "  " })).toEqual([400, "An image needs a prompt."]);
+    expect(await refusal("/api/chats/images", { ...image, model: 5 })).toEqual([400, "model must be a string"]);
+    expect(await refusal("/api/chats/images", { ...image, aspectRatio: "7:3" })).toEqual([
+      400,
+      'Unknown aspect ratio "7:3".',
+    ]);
+    expect(await refusal("/api/chats/images", image)).toEqual([404, "No such chat"]);
+
+    // With no image model to make it on, the refusal links the setting.
+    await post("/api/chat?folderPath=", { chat: image.id, scope: "", message: "a fox?" });
+    const unset = await post("/api/chats/images", image);
+    expect(unset.status).toBe(400);
+    expect(await unset.json()).toMatchObject({ need: { kind: "defaultModel", output: "image" } });
+
+    const get = (query: string) => fetch(`${testServer.baseUrl}/api/chats/images?${query}`);
+    expect((await get(`id=${image.id}&name=..%2Fsecret.png`)).status).toBe(404);
+    expect((await get(`id=${image.id}&name=notes.md`)).status).toBe(404);
+    expect((await get(`id=..&name=a.png`)).status).toBe(404);
+    expect(await refusal("/api/chats/images/save", { id: image.id, image: "a.png" })).toEqual([
+      400,
+      "A copy names its chat, its image and the folder it goes to.",
+    ]);
+    expect(await refusal("/api/chats/images/save", { id: image.id, image: "a.png", folder: "" })).toEqual([
+      404,
+      "No such image",
+    ]);
   });
 
   it("POST /api/chat naming a provider that isn't configured is a 400 needing a provider for the model", async () => {

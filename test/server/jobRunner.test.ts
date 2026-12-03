@@ -2,10 +2,12 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import path from "node:path";
 import { MockVideoModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ImageCheck } from "../../src/protocol/imageGeneration.ts";
 import type { VideoJob, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
+import type { ChatImageData } from "../../src/server/chatStore.ts";
 import { checkPause, createJobRunner, type JobRunner } from "../../src/server/jobRunner.ts";
 import type { JobRecord } from "../../src/server/jobs.ts";
-import type { ResolvedVideoModel } from "../../src/server/mediaModels.ts";
+import type { ResolvedImageModel, ResolvedVideoModel } from "../../src/server/mediaModels.ts";
 import { tempDir } from "../support/isolation.ts";
 import { memoryJobStore } from "../support/memoryJobStore.ts";
 
@@ -23,7 +25,12 @@ const records = new Map<string, JobRecord>();
 let clock: number;
 let status: () => Promise<VideoStatusResult>;
 let resolve: () => ResolvedVideoModel;
+let resolveImage: () => ResolvedImageModel;
 let runner: JobRunner;
+// A chat's image job keeps its image here, under the name the chat gives it;
+// undefined stands for a chat deleted meanwhile.
+let keptInChat: Array<{ job: JobRecord; image: ChatImageData }>;
+let keepInChat: (job: JobRecord, image: ChatImageData) => Promise<string | undefined>;
 
 const done = async (): Promise<VideoStatusResult> => ({
   status: "completed",
@@ -76,18 +83,25 @@ beforeEach(() => {
   clock = Date.UTC(2026, 10, 10, 12);
   status = done;
   resolve = model;
+  resolveImage = () => {
+    throw new Error("no image models here");
+  };
+  keptInChat = [];
+  keepInChat = async (job, image) => {
+    keptInChat.push({ job, image });
+    return `fox ${keptInChat.length}.png`;
+  };
   runner = createJobRunner({
     store: () => store,
     resolve: () => resolve(),
-    resolveImage: () => {
-      throw new Error("no image models here");
-    },
+    resolveImage: () => resolveImage(),
     sleep: async (ms) => {
       clock += ms;
       await new Promise((wake) => setTimeout(wake, 0));
     },
     now: () => clock,
     spaceRoot: (spaceId) => (spaceId === "spc_1" ? space : undefined),
+    keepChatImage: async (job, image) => keepInChat(job, image),
   });
 });
 
@@ -285,6 +299,68 @@ describe("createJobRunner", () => {
     });
     expect(records.get("elsewhere")).toMatchObject({ stage: "failed" });
     expect(readdirSync(path.join(space, "clips"))).toEqual([]);
+  });
+});
+
+describe("createJobRunner for a chat's image", () => {
+  const PNG = new Uint8Array([137, 80, 78, 71]);
+  // A chat's job names no folder: its image goes to the chat that asked.
+  const chatJob = (id: string): JobRecord =>
+    job(id, {
+      kind: "image",
+      document: "",
+      folder: "",
+      folderName: "",
+      chat: { id: "a".repeat(32), card: "c1", prompt: "a red fox" },
+    });
+  const imageJobs = (check: () => Promise<ImageCheck>): ResolvedImageModel => ({
+    model: {} as ResolvedImageModel["model"],
+    providerId: "test",
+    modelId: "img",
+    jobs: {
+      start: async () => {
+        throw new Error("a runner never starts a job");
+      },
+      check,
+    },
+  });
+  const made = async (): Promise<ImageCheck> => ({
+    status: "completed",
+    image: { type: "binary", data: PNG, mediaType: "image/png" },
+  });
+
+  it("keeps the image with its chat, writing nothing in the space", async () => {
+    resolveImage = () => imageJobs(made);
+    add(chatJob("fox"));
+    expect(await runner.collect(chatJob("fox"))).toEqual({ file: "fox 1.png" });
+    expect(keptInChat).toEqual([
+      { job: expect.objectContaining({ id: "fox" }), image: { mediaType: "image/png", data: PNG } },
+    ]);
+    expect(records.get("fox")).toMatchObject({ stage: "saved", file: "fox 1.png" });
+    expect(readdirSync(space)).toEqual(["clips"]);
+    expect(readdirSync(path.join(space, "clips"))).toEqual([]);
+  });
+
+  it("ends the job without its image once its chat is deleted, rather than trying again", async () => {
+    resolveImage = () => imageJobs(made);
+    keepInChat = async () => undefined;
+    add(chatJob("orphan"));
+    expect(await runner.collect(chatJob("orphan"))).toEqual({
+      error: "Its chat was deleted, so the image isn't kept.",
+    });
+    expect(records.get("orphan")?.stage).toBe("failed");
+  });
+
+  it("keeps the image once, when another process kept it while this one checked", async () => {
+    resolveImage = () =>
+      imageJobs(async () => {
+        const stored = records.get("twice");
+        if (stored) records.set("twice", { ...stored, stage: "saved", file: "fox 7.png" });
+        return made();
+      });
+    add(chatJob("twice"));
+    expect(await runner.collect(chatJob("twice"))).toEqual({ file: "fox 7.png" });
+    expect(keptInChat).toEqual([]);
   });
 });
 

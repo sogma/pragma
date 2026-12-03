@@ -9,21 +9,30 @@ import {
   fetchChat,
   fetchChats,
   postChat,
+  postChatImage,
   postChatRecord,
   postCreateEntry,
   postDeleteChat,
   postRenameChat,
+  postSaveChatImage,
   putFile,
   SaveConflictError,
 } from "../../../web/core/apiClient.ts";
 import type { ChatScreen } from "../../../web/core/chatContext.ts";
+import { CHAT_IMAGE_DRAG_TYPE } from "../../../web/core/paths.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import type { ProposalOutcome } from "../../../web/editProposal.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
-import { createDialogService } from "../../../web/services/dialog.ts";
+import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
+import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
+import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
 import { CHAT_LINK_MENU, CHAT_ROW_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
+import { fakeDrag } from "../support/drag.ts";
+
+// jsdom has no scrollIntoView, which an image card's new tile calls.
+Element.prototype.scrollIntoView ??= () => {};
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -35,6 +44,8 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postChatRecord: vi.fn(async () => {}),
   postRenameChat: vi.fn(async () => {}),
   postDeleteChat: vi.fn(async () => {}),
+  postChatImage: vi.fn(),
+  postSaveChatImage: vi.fn(),
 }));
 
 // The menus the chat registers, by id.
@@ -43,6 +54,12 @@ let menus: Map<string, MenuContribution>;
 // What the writer sees, as a test sets it, and the chat following it.
 let screen: ChatScreen;
 let chat: Chat;
+
+// An image card's model picker as the composer's hands one over: the pick a
+// Generate sends, and whether it must wait for one.
+function imagePicker(ref = "", needsPick = false): ImageModelPick {
+  return { button: document.createElement("button"), ref: () => ref, needsPick: () => needsPick };
+}
 
 // The composer as web/index.html has it, trimmed to what the module reads,
 // wired for a turn sent in `mode`.
@@ -61,7 +78,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     </section>`;
   screen = { focused: { view: "none" }, scopes: { focused: undefined, shown: [] } };
   const deps: ChatDeps = {
-    chatPick: { request: () => ({ model: "", effort: "high", mode }) },
+    chatPick: { request: () => ({ model: "", effort: "high", mode }), imageModel: () => imagePicker() },
     screen: () => screen,
     flushPendingSave: async () => {},
     proposeEdit: () => undefined,
@@ -109,6 +126,8 @@ beforeEach(() => {
   vi.mocked(postChatRecord).mockClear();
   vi.mocked(postRenameChat).mockClear();
   vi.mocked(postDeleteChat).mockClear();
+  vi.mocked(postChatImage).mockReset();
+  vi.mocked(postSaveChatImage).mockReset();
   setup();
 });
 
@@ -384,9 +403,9 @@ describe("a turn about the screen", () => {
     const reply = document.querySelector("#chat-messages .chat-message.assistant");
     expect(reply?.textContent).toBe("Two red dots.");
     const note = reply?.nextElementSibling;
-    expect(note?.querySelector(".chat-looked-at-words")?.textContent).toBe("Looked at:");
-    expect(note?.querySelector(".chat-looked-at")?.classList.contains("is-list")).toBe(true);
-    const labels = [...(note?.querySelectorAll<HTMLElement>(".chat-looked-at-paths > .path-label") ?? [])];
+    expect(note?.querySelector(".chat-paths-words")?.textContent).toBe("Looked at:");
+    expect(note?.querySelector(".chat-paths")?.classList.contains("is-list")).toBe(true);
+    const labels = [...(note?.querySelectorAll<HTMLElement>(".chat-paths-list > .path-label") ?? [])];
     expect(labels.map((label) => label.dataset.tooltip)).toEqual(["shots/frame.png", "logo.png"]);
     expect(labels.map((label) => label.textContent)).toEqual(["shots/frame.png", "logo.png"]);
   });
@@ -396,8 +415,8 @@ describe("a turn about the screen", () => {
 
     await sendTurn();
     const note = document.querySelector("#chat-messages .chat-message.assistant")?.nextElementSibling;
-    expect(note?.querySelector(".chat-looked-at")?.classList.contains("is-list")).toBe(false);
-    expect(note?.querySelectorAll(".chat-looked-at-paths > .path-label")).toHaveLength(1);
+    expect(note?.querySelector(".chat-paths")?.classList.contains("is-list")).toBe(false);
+    expect(note?.querySelectorAll(".chat-paths-list > .path-label")).toHaveLength(1);
   });
 
   it("says how many of a gallery's images the copilot looked at, and in which folder", async () => {
@@ -408,8 +427,8 @@ describe("a turn about the screen", () => {
 
     await sendTurn();
     const note = document.querySelector("#chat-messages .chat-message.assistant")?.nextElementSibling;
-    expect(note?.querySelector(".chat-looked-at-words")?.textContent).toBe("Looked at 20 images in");
-    const labels = [...(note?.querySelectorAll<HTMLElement>(".chat-looked-at-paths > .path-label") ?? [])];
+    expect(note?.querySelector(".chat-paths-words")?.textContent).toBe("Looked at 20 images in");
+    const labels = [...(note?.querySelectorAll<HTMLElement>(".chat-paths-list > .path-label") ?? [])];
     expect(labels.map((label) => label.dataset.tooltip)).toEqual(["shots"]);
   });
 
@@ -418,8 +437,8 @@ describe("a turn about the screen", () => {
 
     await sendTurn();
     const note = document.querySelector("#chat-messages .chat-message.assistant")?.nextElementSibling;
-    expect(note?.querySelector(".chat-looked-at-words")?.textContent).toBe("Looked at 1 image in the space");
-    expect(note?.querySelector(".chat-looked-at-paths")).toBeNull();
+    expect(note?.querySelector(".chat-paths-words")?.textContent).toBe("Looked at 1 image in the space");
+    expect(note?.querySelector(".chat-paths-list")).toBeNull();
   });
 });
 
@@ -705,9 +724,8 @@ describe("a kept chat", () => {
     vi.mocked(fetchChats).mockResolvedValue([today]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
     const dialog = createDialogService();
-    setup("suggesting", {
-      dialog: { ...dialog, prompt: vi.fn(async () => " Act three "), confirm: vi.fn(async () => true) },
-    });
+    const confirm = vi.fn(async (_options: ConfirmOptions) => true);
+    setup("suggesting", { dialog: { ...dialog, prompt: vi.fn(async () => " Act three "), confirm } });
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
     const row = (label: string) => (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
 
@@ -715,9 +733,206 @@ describe("a kept chat", () => {
     expect(postRenameChat).toHaveBeenCalledWith(today.id, "Act three");
     await row("Delete…")?.run?.({} as never, today);
     expect(postDeleteChat).toHaveBeenCalledWith(today.id);
+    expect(confirm.mock.lastCall?.[0].message).toContain("everything said in it and the images made in it.");
     expect(transcript()).toEqual([]);
     await say("fresh");
     expect(chatSent(0)).not.toBe(today.id);
+  });
+});
+
+describe("an image card", () => {
+  const proposal: ChatResponse = {
+    reply: "Here's one to try.",
+    proposedImage: { prompt: "a red fox in snow", aspectRatio: "16:9" },
+  };
+  const promptField = () => lastCard()?.querySelector<HTMLTextAreaElement>(".chat-image-prompt");
+  const tiles = () => [...(lastCard()?.querySelectorAll<HTMLElement>(".chat-image") ?? [])];
+  const records = () => vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
+  const made = (name: string) => ({ image: { name, model: "gemini/nano", prompt: "a fox at dusk" }, warnings: [] });
+
+  it("offers the copilot's prompt to change, and generates on the pick at the ratio proposed", async () => {
+    setup("suggesting", {
+      chatPick: {
+        request: () => ({ model: "", effort: "high", mode: "suggesting" }),
+        imageModel: () => imagePicker("gemini/nano"),
+      },
+    });
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    expect(cardLabel()).toBe("Generate an image?");
+    expect(promptField()?.value).toBe("a red fox in snow");
+    expect(lastCard()?.querySelector(".chat-image-options")?.textContent).toContain("16:9");
+    // Kept as not generated until the writer clicks.
+    await vi.waitFor(() => expect(records()).toHaveLength(1));
+    const card = records()[0].card;
+    expect(card?.text).toEqual(["No image generated."]);
+
+    (promptField() as HTMLTextAreaElement).value = "a fox at dusk";
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox at dusk 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(cardLabel()).toBe("Generated 1 image."));
+    expect(postChatImage).toHaveBeenCalledWith({
+      id: chatSent(0),
+      card: card?.id,
+      prompt: "a fox at dusk",
+      model: "gemini/nano",
+      aspectRatio: "16:9",
+    });
+    const picture = tiles()[0]?.querySelector("img");
+    expect(picture?.getAttribute("src")).toBe(
+      `/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("a fox at dusk 1.png")}`,
+    );
+    expect(picture?.alt).toBe("a fox at dusk");
+    expect(lastCard()?.querySelector(".inline-error")).toBeNull();
+    expect(cardButton("Don't generate")).toBeUndefined();
+    await vi.waitFor(() => expect(cardButton("Generate again")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(records()).toHaveLength(2));
+    expect(records()[1].card).toEqual({ id: card?.id, text: ["Generated 1 image."] });
+
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox at dusk 2.png"));
+    cardButton("Generate again")?.click();
+    await vi.waitFor(() => expect(cardLabel()).toBe("Generated 2 images."));
+    expect(tiles()).toHaveLength(2);
+  });
+
+  it("sends no model when the card follows the default, and waits for a pick when there is none", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a red fox in snow 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(postChatImage).toHaveBeenCalled());
+    expect(vi.mocked(postChatImage).mock.calls[0][0]).not.toHaveProperty("model");
+
+    setup("suggesting", {
+      chatPick: {
+        request: () => ({ model: "", effort: "high", mode: "suggesting" }),
+        imageModel: () => imagePicker("", true),
+      },
+    });
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    cardButton("Generate")?.click();
+    expect(lastCard()?.querySelector(".inline-error")?.textContent).toBe("Pick an image model first.");
+    expect(postChatImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("juggles where the image will land, in the shape asked for, until it does", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    let land: (made: Awaited<ReturnType<typeof postChatImage>>) => void = () => {};
+    vi.mocked(postChatImage).mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+    cardButton("Generate")?.click();
+    const pending = lastCard()?.querySelector<HTMLElement>(".chat-image-pending");
+    expect(pending?.querySelectorAll(".typing-juggle span")).toHaveLength(3);
+    expect(pending?.style.getPropertyValue("--chat-image-ratio")).toBe(String(16 / 9));
+    expect(cardButton("Generating…")?.disabled).toBe(true);
+
+    land(made("a fox at dusk 1.png"));
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(lastCard()?.querySelector(".chat-image-pending")).toBeNull();
+  });
+
+  it("keeps Generate off while the prompt is empty", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    const field = promptField() as HTMLTextAreaElement;
+    field.value = "  ";
+    field.dispatchEvent(new Event("input"));
+    expect(cardButton("Generate")?.disabled).toBe(true);
+  });
+
+  it("says why an image wasn't made, with the setting to fix, and offers Generate again", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    vi.mocked(postChatImage).mockRejectedValueOnce(
+      new SetupError("No image model selected.", { kind: "defaultModel", output: "image" }),
+    );
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(cardButton("Generate")?.disabled).toBe(false));
+    const failure = lastCard()?.querySelector(".inline-error");
+    expect(failure?.querySelector(".inline-error-message")?.textContent).toBe("No image model selected.");
+    expect(failure?.querySelector(".setting-link")).not.toBeNull();
+    expect(cardLabel()).toBe("Generate an image?");
+    expect(cardButton("Don't generate")).toBeDefined();
+  });
+
+  it("records Don't generate with a note for the copilot, leaving the card's prompt to read", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    cardButton("Don't generate")?.click();
+    expect(cardLabel()).toBe("No image generated.");
+    expect(cardButtons()).toHaveLength(0);
+    expect(promptField()?.readOnly).toBe(true);
+    await vi.waitFor(() => expect(records()).toHaveLength(2));
+    expect(records()[1]).toMatchObject({
+      card: { text: ["No image generated."] },
+      note: "(The writer decided not to generate the image.)",
+    });
+  });
+
+  it("drags an image as a copy of the chat's own, named as kept for a drop outside", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox at dusk 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    const picture = tiles()[0].querySelector("img") as HTMLImageElement;
+    expect(picture.draggable).toBe(true);
+    const { event, written } = fakeDrag("dragstart");
+    picture.dispatchEvent(event);
+    expect(JSON.parse(written.get(CHAT_IMAGE_DRAG_TYPE) ?? "")).toEqual({
+      chat: chatSent(0),
+      name: "a fox at dusk 1.png",
+    });
+    expect(written.get("DownloadURL")).toBe(`image/png:a fox at dusk 1.png:${picture.src}`);
+    expect(event.dataTransfer?.effectAllowed).toBe("copy");
+  });
+
+  it("lists each copy saved on the image's tile, whichever tree took it", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox at dusk 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+
+    vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path: "art/a fox at dusk 1.png" });
+    await saveChatImageCopy({ chat: chatSent(0) as string, name: "a fox at dusk 1.png" }, "art");
+    const saved = () => tiles()[0].querySelectorAll(".chat-image-copies .chat-paths-list > .path-label");
+    expect(tiles()[0].querySelector(".chat-image-copies .chat-paths-words")?.textContent).toBe("Saved as:");
+    expect([...saved()].map((label) => label.textContent)).toEqual(["art/a fox at dusk 1.png"]);
+    // Another chat's image of the same name is not this one.
+    vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path: "a fox at dusk 1.png" });
+    await saveChatImageCopy({ chat: "e".repeat(32), name: "a fox at dusk 1.png" }, "");
+    expect(saved()).toHaveLength(1);
+    vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path: "art/b/a fox at dusk 1.png" });
+    await saveChatImageCopy({ chat: chatSent(0) as string, name: "a fox at dusk 1.png" }, "art/b");
+    expect(saved()).toHaveLength(2);
+    expect(tiles()[0].querySelector(".chat-image-copies .chat-paths")?.classList.contains("is-list")).toBe(true);
+  });
+
+  it("reopens a card with its images and their copies, and nothing to generate", async () => {
+    const latest = kept("a", "Fox");
+    vi.mocked(fetchChats).mockResolvedValue([latest]);
+    const image = { name: "fox 1.png", model: "gemini/nano", prompt: "a fox", saved: ["art/fox 1.png"] };
+    vi.mocked(fetchChat).mockResolvedValue({
+      chat: latest,
+      entries: [
+        { kind: "asked", text: "a fox?" },
+        { kind: "answered", reply: "Here." },
+        { kind: "card", text: ["Generated 1 image."], images: [image] },
+        { kind: "card", text: ["No image generated."] },
+      ],
+    });
+    setup();
+    await vi.waitFor(() => expect(document.querySelector(".chat-image")).not.toBeNull());
+    const reopened = document.querySelector(".chat-image-card") as HTMLElement;
+    expect(reopened.firstElementChild?.textContent).toBe("Generated 1 image.");
+    expect(reopened.querySelector("img")?.getAttribute("src")).toBe(
+      `/api/chats/images?id=${latest.id}&name=${encodeURIComponent("fox 1.png")}`,
+    );
+    expect(reopened.querySelector(".chat-image-copies")?.textContent).toBe("Saved as:art/fox 1.png");
+    expect(reopened.querySelectorAll("button")).toHaveLength(0);
+    expect(lastCard()?.textContent).toBe("No image generated.");
   });
 });
 

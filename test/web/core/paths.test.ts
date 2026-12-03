@@ -4,11 +4,14 @@ import { basenameOf, dirnameOf } from "../../../src/protocol/rootedPath.ts";
 import type { LibraryRow, SpaceTreeNode } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import {
+  CHAT_IMAGE_DRAG_TYPE,
+  carriesChatImage,
   carriesDesktopFiles,
   DRAGGED_ENTRY_TYPE,
   desktopFiles,
   displayName,
   draggedPathInFlight,
+  droppedChatImage,
   extensionOf,
   fileTypeClass,
   fileTypeLabel,
@@ -25,6 +28,7 @@ import {
   rawTabKind,
   stripExtension,
   tableContentsLabel,
+  treeDropEffect,
   treeTakesDrag,
   treeTotalsLabel,
   wireEntryDrag,
@@ -341,6 +345,26 @@ describe("the files a drag brings from the desktop", () => {
   it("are all a confined tree takes", () => {
     expect([treeTakesDrag(desktop(), true), treeTakesDrag(picture(), true)]).toEqual([true, false]);
     expect([treeTakesDrag(desktop(), false), treeTakesDrag(picture(), false)]).toEqual([true, true]);
+  });
+
+  it("are never a chat's image, which a tree takes as a copy of the chat's own", () => {
+    const ref = { chat: "c".repeat(32), name: "fox 1.png" };
+    const image = () => fakeDrag("drop", { data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(ref) }, files: [png] }).event;
+    expect([carriesDesktopFiles(image()), desktopFiles(image()), carriesChatImage(image())]).toEqual([false, [], true]);
+    expect(droppedChatImage(image())).toEqual(ref);
+    expect([treeTakesDrag(image(), false), treeTakesDrag(image(), true)]).toEqual([true, false]);
+    expect([treeDropEffect(image()), treeDropEffect(desktop()), treeDropEffect(picture())]).toEqual([
+      "copy",
+      "copy",
+      "move",
+    ]);
+
+    const garbled = (text: string) => fakeDrag("drop", { data: { [CHAT_IMAGE_DRAG_TYPE]: text } }).event;
+    expect([droppedChatImage(garbled("{")), droppedChatImage(garbled('{"chat":1,"name":"a.png"}'))]).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(droppedChatImage(desktop())).toBeUndefined();
   });
 });
 

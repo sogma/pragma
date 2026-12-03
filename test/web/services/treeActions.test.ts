@@ -8,11 +8,12 @@ import {
   postCreateEntry,
   postDeleteEntry,
   postDuplicateEntry,
+  postSaveChatImage,
   type SpaceTreeNode,
   type Tab,
 } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
-import { DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
+import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import type { ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
@@ -31,6 +32,9 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postDuplicateEntry: vi.fn(async () => ({ path: "notes/a 2.md", type: "file" })),
   fetchFolderRows: vi.fn(async () => []),
   fetchLinkedFrom: vi.fn(async () => ({ files: [], links: 0 })),
+  postSaveChatImage: vi.fn(async ({ folder, image }: { folder: string; image: string }) => ({
+    path: `${folder}/${image}`,
+  })),
 }));
 
 vi.mock("../../../web/services/mediaImport.ts", async (importOriginal) => ({
@@ -306,6 +310,47 @@ describe("dropping", () => {
     await vi.waitFor(() => expect(deps.open).toHaveBeenCalledWith("notes/photo.png"));
     expect(tree.expand).toHaveBeenCalledWith("notes");
     expect(vi.mocked(importDroppedFiles).mock.calls[0][1]).toBe("notes");
+  });
+
+  // A picture dragged out of a chat carries the browser's copy of its bytes
+  // too, which is never what lands.
+  const chatImage = { chat: "c".repeat(32), name: "red fox 1.png" };
+  const imageDrop = (type = "drop") =>
+    fakeDrag(type, {
+      data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(chatImage) },
+      files: [new File(["x"], "images.png")],
+    }).event;
+
+  it("saves a chat's image dropped on a folder as a copy there", async () => {
+    const { actions, tree } = harness();
+    actions.editing().onDrop(imageDrop(), note, "before");
+    await vi.waitFor(() => expect(tree.refresh).toHaveBeenCalled());
+    expect(postSaveChatImage).toHaveBeenCalledWith({ id: chatImage.chat, image: chatImage.name, folder: "notes" });
+    expect(tree.expand).toHaveBeenCalledWith("notes");
+    expect(importDroppedFiles).not.toHaveBeenCalled();
+  });
+
+  it("takes a chat's image as a copy on a tree's open space and on a library's", async () => {
+    const { actions, libraryTree } = harness();
+    const over = imageDrop("dragover");
+    actions.acceptDrag(over);
+    expect([over.defaultPrevented, over.dataTransfer?.dropEffect]).toEqual([true, "copy"]);
+
+    actions.dropInto(imageDrop(), "lib:one/batch");
+    await vi.waitFor(() => expect(libraryTree.refresh).toHaveBeenCalled());
+    expect(postSaveChatImage).toHaveBeenCalledWith({
+      id: chatImage.chat,
+      image: chatImage.name,
+      folder: "lib:one/batch",
+    });
+  });
+
+  it("says why a chat's image wasn't saved", async () => {
+    vi.mocked(postSaveChatImage).mockRejectedValueOnce(new Error("No such image"));
+    const { actions, tree } = harness();
+    actions.dropInto(imageDrop(), "notes");
+    await vi.waitFor(() => expect(tree.refresh).toHaveBeenCalled());
+    expect(alert).toHaveBeenCalledWith("No such image");
   });
 
   it("lets the tree's owner take a drop of its own before the rows' drag", () => {

@@ -33,7 +33,7 @@ import {
   type SpaceTreeNode,
 } from "../../core/apiClient.ts";
 import { setLibraryPermissions } from "../../core/libraries.ts";
-import { desktopFiles } from "../../core/paths.ts";
+import { carriesChatImage, desktopFiles } from "../../core/paths.ts";
 import { onWritten, writesNotified } from "../../core/written.ts";
 import { buildAccordionRow, setRowExpanded } from "../../lib/accordion.ts";
 import { renderTreeLoading } from "../../lib/dom.ts";
@@ -371,7 +371,7 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
       deps.treeActions.dropInto(event, rootedIn(expandedId, ""));
       return;
     }
-    if (desktopFiles(event).length === 0) return;
+    if (desktopFiles(event).length === 0 && !carriesChatImage(event)) return;
     deps.notify(
       open
         ? "This library is read-only. Set it to Read & write in its Properties to drop files into it."

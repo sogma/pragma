@@ -26,7 +26,15 @@ import {
   rawFilePath,
   rawFileUrl,
 } from "../core/apiClient.ts";
-import { DRAGGED_ENTRY_TYPE, fileTypeClass, fileTypeLabel, readDraggedPath, wireEntryDrag } from "../core/paths.ts";
+import {
+  CHAT_IMAGE_NOT_SAVED,
+  carriesChatImage,
+  DRAGGED_ENTRY_TYPE,
+  fileTypeClass,
+  fileTypeLabel,
+  readDraggedPath,
+  wireEntryDrag,
+} from "../core/paths.ts";
 import { listedAsGone, writePathFrom } from "../core/spaceTree.ts";
 import { formatFileSize } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
@@ -538,6 +546,10 @@ export function createMediaField(spec: MediaFieldSpec): HTMLElement {
       event.preventDefault();
       event.stopPropagation();
       root.classList.remove("drag-over");
+      if (carriesChatImage(event)) {
+        spec.notify(CHAT_IMAGE_NOT_SAVED);
+        return;
+      }
       const named = event.dataTransfer?.types?.includes(DRAGGED_ENTRY_TYPE) ? readDraggedPath(event) : undefined;
       const files = event.dataTransfer?.files;
       const dragged = named ?? servedPicture(event) ?? (files?.length ? undefined : readDraggedPath(event));

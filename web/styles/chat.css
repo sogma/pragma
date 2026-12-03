@@ -154,18 +154,22 @@
    padding, a card's border and its padding. Up, their catch row, 10px above
    the box's foot, rests midway in the room.
 
-   The dots share one box and one path, a third of a loop apart. The
-   translate each sets is the row the juggle catches them on, where they
-   rest when the reduced-motion reset ends their animations at once. */
+   The dots share one box and one path, a third of a loop apart, here and
+   on an image card waiting for its image. The translate each sets is the
+   row the juggle catches them on, where they rest when the reduced-motion
+   reset ends their animations at once. */
 #chat-typing {
   position: absolute;
   left: calc(8px + 1px + 8px);
   bottom: calc(var(--chat-end-room) / 2 - 10px);
+}
+
+.typing-juggle {
   display: grid;
   grid-template: 31px / 27px;
 }
 
-#chat-typing span {
+.typing-juggle span {
   grid-area: 1 / 1;
   width: 6px;
   height: 6px;
@@ -177,12 +181,12 @@
     typing-juggle-y 1.4s linear infinite;
 }
 
-#chat-typing span:nth-child(2) {
+.typing-juggle span:nth-child(2) {
   translate: 10px 18.2px;
   animation-delay: -0.467s;
 }
 
-#chat-typing span:nth-child(3) {
+.typing-juggle span:nth-child(3) {
   translate: 20px 18.2px;
   animation-delay: -0.933s;
 }
@@ -294,12 +298,12 @@
   padding: 8px;
 }
 
-/* "Looked at:" and its image beside it, or several listed under it, one a
-   line. The paths' column may narrow past its widest path, so a long one
+/* Words and their path beside them, "Looked at:" or "Saved as:", or several
+   listed under them, one a line. The paths' column may narrow past its widest path, so a long one
    gives way from its start (path-label.css) where running text would drop
    it below the words, and the words keep to one line. Each path is only as
    wide as it reads, so its tooltip doesn't reach past it. */
-.chat-looked-at {
+.chat-paths {
   display: flex;
   align-items: baseline;
   gap: 0.3em;
@@ -307,17 +311,17 @@
 
 /* Under the words, the paths' column takes the row's width: sized to its
    paths, a long one would run past the card uncut. */
-.chat-looked-at.is-list {
+.chat-paths.is-list {
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
 }
 
-.chat-looked-at-words {
+.chat-paths-words {
   flex: none;
 }
 
-.chat-looked-at-paths {
+.chat-paths-list {
   display: flex;
   flex-direction: column;
   align-items: flex-start;

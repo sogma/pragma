@@ -2,8 +2,12 @@
 // installed chat store (chatStore.ts) by the space's id. The host keeps each
 // conversation, so a turn hands the model what the log says was said, never
 // what a client claims was.
+import { rename, rm, stat } from "node:fs/promises";
+import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import type {
+  ChatImage,
+  ChatImageSaveRequestBody,
   ChatLogResponse,
   ChatMessage,
   ChatRecordRequestBody,
@@ -11,19 +15,30 @@ import type {
   ChatResponse,
   ChatSummary,
 } from "../protocol/api.ts";
+import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { hasPathScheme } from "../protocol/rootedPath.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
-import { type ChatEvent, chatEntries, clipTitle, hasAnswer, modelHistory, summarizeChat } from "./chatLog.ts";
-import { chatStore } from "./chatStore.ts";
+import {
+  type ChatEvent,
+  chatEntries,
+  chatImageNames,
+  clipTitle,
+  hasAnswer,
+  modelHistory,
+  summarizeChat,
+} from "./chatLog.ts";
+import { type ChatImageData, chatStore } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
+import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
+import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 
 const spaceIdOf = (spaceRoot: string) => findSpaceId(loadGlobalConfig(), spaceRoot);
 
 /** A served space is always registered, so a chat for an unregistered one
  * means that invariant broke, and it throws rather than keeping the chat
  * where no one would find it. */
-function registered(spaceRoot: string): string {
+export function registeredSpaceId(spaceRoot: string): string {
   const id = spaceIdOf(spaceRoot);
   if (id === undefined) throw new Error(`Cannot keep the chat: ${spaceRoot} is not a registered space.`);
   return id;
@@ -57,17 +72,31 @@ export async function openChat(spaceRoot: string, chatId: string): Promise<ChatL
  * undefined when none comes. */
 export type ChatTitler = (question: string, reply: string) => Promise<string | undefined>;
 
+/** The images a chat keeps, as a turn of it may look at them. */
+export interface ChatImages {
+  names: string[];
+  read(name: string): Promise<ChatImageData | undefined>;
+}
+
+/** What a turn is handed: the conversation as the model reads it, and the
+ * chat's images. */
+export interface ChatTurnLog {
+  history: ChatMessage[];
+  images: ChatImages;
+}
+
 /** Runs one turn of a chat, starting the chat with it when there is none:
  * the message is kept before the model sees it, then the reply or why the
  * turn failed. The first reply worth the name has the model title the chat,
- * out of the turn's way. */
+ * out of the turn's way. A path in the history is handed with the link
+ * `linkTo` writes for it. */
 export async function runChatTurn(
   spaceRoot: string,
   { chat, scope, message }: Pick<ChatRequestBody, "chat" | "scope" | "message">,
-  run: (history: ChatMessage[]) => Promise<ChatResponse>,
-  title: ChatTitler,
+  run: (log: ChatTurnLog) => Promise<ChatResponse>,
+  { title, linkTo }: { title: ChatTitler; linkTo?: (rootedPath: string) => string | undefined },
 ): Promise<ChatResponse> {
-  const spaceId = registered(spaceRoot);
+  const spaceId = registeredSpaceId(spaceRoot);
   const key = `${spaceId}/${chat}`;
   if (answering.has(key)) throw new ChatBusyError();
   answering.add(key);
@@ -76,16 +105,20 @@ export async function runChatTurn(
     const events = (await store.read(spaceId, chat)) ?? [];
     const started: ChatEvent[] = events.length === 0 ? [{ type: "created", at: Date.now(), scope }] : [];
     await store.append(spaceId, chat, [...started, { type: "asked", at: Date.now(), text: message }]);
+    const images: ChatImages = {
+      names: chatImageNames(events),
+      read: (name) => store.readImage(spaceId, chat, name),
+    };
     let response: ChatResponse;
     try {
-      response = await run(modelHistory(events));
+      response = await run({ history: modelHistory(events, linkTo), images });
     } catch (error) {
       const need = setupNeedOf(error);
       const failure = error instanceof Error ? error.message : "Chat request failed.";
       await store.append(spaceId, chat, [{ type: "failed", at: Date.now(), message: failure, ...(need && { need }) }]);
       throw error;
     }
-    const { reply, unanswered, lookedAt, lookedAtGallery } = response;
+    const { reply, unanswered, lookedAt, lookedAtGallery, lookedAtChatImages } = response;
     const answered: ChatEvent = {
       type: "answered",
       at: Date.now(),
@@ -93,6 +126,7 @@ export async function runChatTurn(
       ...(unanswered && { unanswered }),
       ...(lookedAt && { lookedAt }),
       ...(lookedAtGallery && { lookedAtGallery }),
+      ...(lookedAtChatImages && { lookedAtChatImages }),
     };
     await store.append(spaceId, chat, [answered]);
     if (!hasAnswer(events) && hasAnswer([answered])) void nameChat(spaceId, chat, title(message, reply));
@@ -118,7 +152,7 @@ export async function recordInChat(
   spaceRoot: string,
   { id: chat, card, note }: ChatRecordRequestBody,
 ): Promise<boolean> {
-  const spaceId = registered(spaceRoot);
+  const spaceId = registeredSpaceId(spaceRoot);
   const store = chatStore();
   if ((await store.read(spaceId, chat)) === undefined) return false;
   const at = Date.now();
@@ -129,9 +163,91 @@ export async function recordInChat(
   return true;
 }
 
+const STEM_WORDS = 5;
+const STEM_LENGTH = 48;
+const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif)$/i;
+
+/** The start of the names of the images a prompt makes: its first few words,
+ * up to the first clause's end, as a file name; "image" when none are left. */
+export function chatImageStem(prompt: string): string {
+  const clause = prompt.trim().split(/[,.;:!?\n]/)[0] ?? "";
+  const words = clause.split(/\s+/).filter(Boolean).slice(0, STEM_WORDS).join(" ");
+  const stem = fileStemFor(words, IMAGE_EXTENSION)
+    .slice(0, STEM_LENGTH)
+    .replace(/[\s.-]+$/, "");
+  return stem || "image";
+}
+
+/** What an image a chat keeps was made from: the card that asked for it,
+ * the model it was made on, and the prompt as sent. */
+export type ChatImageMade = Pick<Extract<ChatEvent, { type: "image" }>, "card" | "model" | "prompt">;
+
+/** Keeps an image with a chat and records what it was made from, in that
+ * order, so a log never names an image the chat doesn't keep. Undefined
+ * when there is no such chat. */
+export async function keepChatImage(
+  spaceId: string,
+  chat: string,
+  made: ChatImageMade,
+  image: ChatImageData,
+): Promise<ChatImage | undefined> {
+  const store = chatStore();
+  if ((await store.read(spaceId, chat)) === undefined) return undefined;
+  const name = await store.addImage(spaceId, chat, chatImageStem(made.prompt), image);
+  await store.append(spaceId, chat, [{ type: "image", at: Date.now(), ...made, name }]);
+  return { name, model: made.model, prompt: made.prompt };
+}
+
+/** An image the chat keeps, or undefined when it keeps none of that name. */
+export async function readChatImage(spaceRoot: string, chat: string, name: string): Promise<ChatImageData | undefined> {
+  const spaceId = spaceIdOf(spaceRoot);
+  return spaceId === undefined ? undefined : chatStore().readImage(spaceId, chat, name);
+}
+
+/** A folder that isn't there to take a copy. */
+export class ChatImageSaveError extends Error {
+  readonly status = 404;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "ChatImageSaveError";
+  }
+}
+
+/** Copies an image the chat keeps into a folder of the space or of a
+ * library, its own name stepped around a taken one as a dropped file's is,
+ * and records where, answering with the copy's path. Undefined when the chat
+ * keeps no such image. */
+export async function saveChatImage(
+  spaceRoot: string,
+  { id: chat, image, folder }: ChatImageSaveRequestBody,
+): Promise<string | undefined> {
+  const spaceId = registeredSpaceId(spaceRoot);
+  const store = chatStore();
+  const kept = await store.readImage(spaceId, chat, image);
+  if (!kept) return undefined;
+  const parent = resolveRootedPath(spaceRoot, folder, "write");
+  if (!(await stat(parent.filePath).catch(() => undefined))?.isDirectory()) {
+    throw new ChatImageSaveError("No such folder");
+  }
+  // Written under a hidden name, then named, as an upload is: a name taken
+  // while the bytes were written is still seen.
+  const temp = path.join(parent.filePath, `.${image}.${process.pid}.${Date.now().toString(36)}.tmp`);
+  try {
+    await writeFileAtomic(temp, kept.data);
+    const target = path.join(parent.filePath, uniqueEntryName(parent.filePath, image));
+    await rename(temp, target);
+    const saved = formatWithinRoot(parent, target);
+    await store.append(spaceId, chat, [{ type: "saved", at: Date.now(), image, path: saved }]);
+    return saved;
+  } finally {
+    await rm(temp, { force: true }).catch(() => undefined);
+  }
+}
+
 /** False when there is no such chat. */
 export async function renameChat(spaceRoot: string, chat: string, title: string): Promise<boolean> {
-  const spaceId = registered(spaceRoot);
+  const spaceId = registeredSpaceId(spaceRoot);
   const store = chatStore();
   if ((await store.read(spaceId, chat)) === undefined) return false;
   await store.append(spaceId, chat, [{ type: "titled", at: Date.now(), title }]);

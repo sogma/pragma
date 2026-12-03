@@ -1,5 +1,5 @@
-// The chat composer's pickers, its model and the copilot's mode, and Settings'
-// default models, over the lists every model picker shares.
+// The chat composer's model and mode pickers, an image card's model, and
+// Settings' default models, over the lists every model picker shares.
 // Chat's model menu leads with a row that follows the default; a default's own
 // menu leads with None instead. Chat's also pins the effort slider under its
 // list, for a model that takes levels.
@@ -8,7 +8,15 @@ import { type ChatMode, effortFor } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
 import { must } from "../lib/dom.ts";
 import { effortSlider } from "../lib/effort.ts";
-import { type ModelKind, type ModelList, NONE_LABEL, renderModelPicker, toggleModelMenu } from "../lib/modelPicker.ts";
+import {
+  createModelPickerButton,
+  type ModelKind,
+  type ModelList,
+  NONE_LABEL,
+  renderModelPicker,
+  toggleModelMenu,
+} from "../lib/modelPicker.ts";
+import type { ImageModelPick } from "../services/chatImageCards.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { Setting } from "../services/settings.ts";
@@ -19,6 +27,7 @@ export interface ComposerSettings {
   chatModel: Setting<string>;
   chatEffort: Setting<string>;
   chatMode: Setting<ChatMode>;
+  chatImageModel: Setting<string>;
 }
 
 export interface ModelPickerDeps {
@@ -37,6 +46,9 @@ export interface ModelPickerDeps {
  * effort that model runs at, and what the copilot may change. */
 export interface ChatPick {
   request(): Pick<ChatRequestBody, "model" | "effort" | "mode">;
+  /** A new picker for an image card's model. Every card's names the one
+   * pick, the last made on any card, blank to follow the default. */
+  imageModel(): ImageModelPick;
 }
 
 // Settings' defaults: each one's button, what it is called, and what its menu
@@ -99,6 +111,43 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   };
   const chatEffortLevel = () => effortFor(settings.chatEffort.get(), chatLevels());
 
+  // Every image card's picker names the one pick, so each is redrawn as it
+  // changes; one gone with its chat is let go.
+  const imageButtons = new Set<WeakRef<HTMLButtonElement>>();
+  function renderImagePicker(button: HTMLButtonElement): void {
+    const stored = settings.chatImageModel.get();
+    renderModelPicker(button, stored || modelLists.defaultOf("image"), modelLists.get("image"), {
+      role: "Image model",
+      none: "No model",
+      follows: stored ? undefined : "image",
+    });
+  }
+
+  function imageModel(): ImageModelPick {
+    const button = createModelPickerButton("flat-button chat-image-chip");
+    button.addEventListener("click", () => {
+      const list = listOf("image");
+      const menu = {
+        stored: settings.chatImageModel.get(),
+        pick: (ref: string) => settings.chatImageModel.set(ref),
+        defaultRow: { fallback: modelLists.defaultOf("image") },
+        settingsRow: true,
+        ...(list.models.length === 0 && {
+          empty: "No image models yet: add a provider in Settings, or an MCP server that makes images.",
+        }),
+      };
+      toggleModelMenu(deps.contextMenu, button, list, menu, { ariaLabel: "Image model" });
+    });
+    imageButtons.add(new WeakRef(button));
+    renderImagePicker(button);
+    return {
+      button,
+      ref: () => settings.chatImageModel.get(),
+      needsPick: () =>
+        !settings.chatImageModel.get() && !modelLists.defaultOf("image") && listOf("image").models.length > 0,
+    };
+  }
+
   // Chat sends its own pick, else the default, so that is the model its chip
   // names, with the effort it runs at.
   function renderPickers(): void {
@@ -114,6 +163,11 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         role: DEFAULTS[kind].role,
         none: NONE_LABEL,
       });
+    }
+    for (const held of imageButtons) {
+      const button = held.deref();
+      if (button) renderImagePicker(button);
+      else imageButtons.delete(held);
     }
   }
 
@@ -165,6 +219,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   settings.chatModel.subscribe(renderPickers);
   settings.chatEffort.subscribe(renderPickers);
+  settings.chatImageModel.subscribe(renderPickers);
   modelLists.subscribe(renderPickers);
   modelLists.load("text");
   modelLists.load("image");
@@ -204,5 +259,6 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       effort: chatEffortLevel(),
       mode: settings.chatMode.get(),
     }),
+    imageModel,
   };
 }

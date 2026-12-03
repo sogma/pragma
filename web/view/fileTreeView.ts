@@ -6,7 +6,6 @@ import { ownSortOf } from "../core/folderOrder.ts";
 import {
   CANT_OPEN,
   CONFINED_DRAG_TYPE,
-  carriesDesktopFiles,
   displayName,
   entryIcon,
   extensionOf,
@@ -18,6 +17,7 @@ import {
   pragmaFileLabel,
   SELECTION_DRAG_TYPE,
   stripExtension,
+  treeDropEffect,
   treeTakesDrag,
   treeTotalsLabel,
   writeEntryDrag,
@@ -1228,11 +1228,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       label.classList.remove(...DROP_ZONE_CLASSES);
       return;
     }
-    if (event.dataTransfer) {
-      // An OS-file drag copies into the space rather than moving the
-      // dragged item, unlike an internal tree-node drag.
-      event.dataTransfer.dropEffect = carriesDesktopFiles(event) ? "copy" : "move";
-    }
+    if (event.dataTransfer) event.dataTransfer.dropEffect = treeDropEffect(event);
     const zone = dropZoneFor(event, label, row.node.type === "directory");
     label.classList.remove(...DROP_ZONE_CLASSES);
     label.classList.add(dropZoneClass(zone));

@@ -14,6 +14,7 @@ import type {
   LibraryRow,
   SelectedRange,
 } from "../protocol/api.ts";
+import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import {
@@ -38,6 +39,7 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
+import type { ChatImages } from "./chats.ts";
 import { checkProposal } from "./checkProposal.ts";
 import type { ContextSourceRegistry } from "./copilotContext.ts";
 import { libraryRows } from "./libraries.ts";
@@ -60,13 +62,13 @@ import { buildTree, filterPrivateNodes, isPrivateFile, scopesOnDisk, spaceListin
 
 /** The link the copilot copies to name an entry, a folder ending in `/`;
  * undefined for a path no root of the space holds. */
-type LinkTo = (rootedPath: string, folder?: boolean) => string | undefined;
+export type LinkTo = (rootedPath: string, folder?: boolean) => string | undefined;
 
-// Written as a document at the space root writes it, the way chat reads a
-// reply's paths (chat.ts): change one and the other breaks. The model is
-// handed links to copy, never the rule, so a change to the rule reaches the
-// links it writes too. A folder's scope is looked up once a turn.
-function linksFrom(spaceRoot: string): LinkTo {
+/** Written as a document at the space root writes it, the way chat reads a
+ * reply's paths (chat.ts): change one and the other breaks. The model is
+ * handed links to copy, never the rule, so a change to the rule reaches the
+ * links it writes too. A folder's scope is looked up once a turn. */
+export function linksFrom(spaceRoot: string): LinkTo {
   const onDisk = scopesOnDisk(spaceRoot);
   const known = new Map<string, boolean>();
   const scopes: ScopeFolders = {
@@ -749,13 +751,14 @@ export interface ExternalTools {
 }
 
 /** How one turn runs: the model's effort, what the copilot may change
- * (absent is "suggesting"), what the writer's other editor group shows, and
- * the file the focused pane points at. */
+ * (absent is "suggesting"), what the writer's other editor group shows, the
+ * file the focused pane points at, and the images made in the chat. */
 export interface ChatTurn {
   effort?: EffortLevel;
   mode?: ChatMode;
   beside?: EditorContext;
   selected?: SelectedFile;
+  chatImages?: ChatImages;
 }
 
 /** Read/write scoped to the open document, plus read-only navigation across
@@ -806,6 +809,7 @@ export async function runChatOn(
     mode = "suggesting",
     beside,
     selected,
+    chatImages,
     contextSources,
     thumbnails,
     imagesInToolResults = false,
@@ -837,6 +841,7 @@ export async function runChatOn(
   let currentDocumentEdit: ChatResponse["currentDocumentEdit"];
   let proposedDocument: ChatResponse["proposedDocument"];
   let proposedEdit: ChatResponse["proposedEdit"];
+  let proposedImage: ChatResponse["proposedImage"];
 
   // Checked up front (not just inside read_current_document's own run
   // callback) because it also decides whether edit_current_document and the
@@ -1053,6 +1058,42 @@ export async function runChatOn(
     });
   }
 
+  // An image made in this chat is the chat's, not the space's, so it is
+  // seen by the name the chat keeps it under rather than by a path.
+  const lookedAtChatImages: string[] = [];
+  const chatImageNames = chatImages?.names ?? [];
+  if (chatImages && chatImageNames.length > 0) {
+    const kept = chatImages;
+    imageTools.look_at_chat_image = tool({
+      description:
+        "See an image generated in this chat, by the name it's kept under. Each call sends you the whole " +
+        "image, so call it only when the answer depends on what the image depicts. You see it for this " +
+        "turn alone: for a later question about what it depicts, look again.",
+      inputSchema: z.object({
+        name: z.enum(chatImageNames as [string, ...string[]]).describe("The image's name, as the chat's notes give it"),
+      }),
+      execute: async ({ name }) => {
+        const image = await kept.read(name);
+        if (!image) throw new Error(`This chat keeps no image named "${name}".`);
+        if (!lookedAtChatImages.includes(name)) lookedAtChatImages.push(name);
+        if (!imagesInToolResults) {
+          imagesForNextStep.push({ caption: `The image "${name}" you asked to look at:`, ...image });
+        }
+        return { name, ...image };
+      },
+      toModelOutput: ({ output }) =>
+        imagesInToolResults
+          ? {
+              type: "content",
+              value: [
+                { type: "text", text: `The image "${output.name}":` },
+                { type: "file", data: { type: "data", data: output.data }, mediaType: output.mediaType },
+              ],
+            }
+          : { type: "text", value: `The image "${output.name}" follows, in the next message.` },
+    });
+  }
+
   const linkTo = linksFrom(spaceRoot);
   const reader = createSpaceReader({
     spaceRoot,
@@ -1234,6 +1275,29 @@ export async function runChatOn(
     },
   });
 
+  // Records the image the copilot would make, for the card where the writer
+  // picks the model and decides. Making one costs money, so Editing shows the
+  // card too rather than making it.
+  const proposeImageTool = tool({
+    description:
+      "Offer to generate an image the writer asks for. This makes nothing by itself: it shows the writer " +
+      "a card with your prompt, which they can change, where they pick the image model and the aspect " +
+      "ratio and decide whether to generate it. The image is kept with this chat, not in the space, until " +
+      "the writer saves a copy. Call it at most once per turn, then say in your reply what the image is " +
+      "meant to show. Never say an image was made until the writer has generated it.",
+    inputSchema: z.object({
+      prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
+      aspectRatio: z
+        .enum(IMAGE_ASPECT_RATIOS)
+        .optional()
+        .describe('The image\'s shape, as width:height; "1:1" when omitted'),
+    }),
+    execute: async ({ prompt, aspectRatio }) => {
+      proposedImage = aspectRatio ? { prompt, aspectRatio } : { prompt };
+      return "Card shown to the writer, who decides whether to generate the image. Don't call this again this turn.";
+    },
+  });
+
   const messages: ModelMessage[] = [...history, { role: "user", content: message }];
   const spaceContext = await buildSpaceContext(
     spaceRoot,
@@ -1296,7 +1360,9 @@ export async function runChatOn(
       (editing
         ? " Both apply at once, and the writer can undo them."
         : " Both show the writer a confirm card instead of writing immediately, so treat the change " +
-          "as not yet made until they accept.");
+          "as not yet made until they accept.") +
+      " If the writer asks for an image, call propose_image: they pick the model on its card and " +
+      "generate it there.";
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =
@@ -1355,6 +1421,7 @@ export async function runChatOn(
           ...(changes && {
             propose_create_document: proposeCreateDocumentTool,
             propose_edit_file: proposeEditFileTool,
+            propose_image: proposeImageTool,
           }),
           ...mcp.tools,
         },
@@ -1402,12 +1469,13 @@ export async function runChatOn(
       if (failure) throw failure.error;
       return { text: await turn.text, steps: await turn.steps };
     } catch (error) {
-      if ((lookedAt.length > 0 || lookedAtGallery) && refusedRequest(error)) {
+      const images = [...lookedAt, ...lookedAtChatImages];
+      if ((images.length > 0 || lookedAtGallery) && refusedRequest(error)) {
         const named = [
-          ...lookedAt.map((looked) => `"${looked}"`),
+          ...images.map((looked) => `"${looked}"`),
           ...(lookedAtGallery ? [`the thumbnails in "${lookedAtGallery.folder || "."}"`] : []),
         ].join(" and ");
-        const which = lookedAt.length === 1 && !lookedAtGallery ? "the image" : lookedAt.length > 0 ? "the images" : "";
+        const which = images.length === 1 && !lookedAtGallery ? "the image" : images.length > 0 ? "the images" : "";
         throw new Error(`This model couldn't take ${which ? `${which} ` : ""}${named}: ${error.message}`, {
           cause: error,
         });
@@ -1434,8 +1502,10 @@ export async function runChatOn(
     currentDocumentEdit,
     proposedDocument,
     proposedEdit,
+    proposedImage,
     lookedAt: lookedAt.length > 0 ? lookedAt : undefined,
     lookedAtGallery,
+    lookedAtChatImages: lookedAtChatImages.length > 0 ? lookedAtChatImages : undefined,
     unanswered,
   };
 }

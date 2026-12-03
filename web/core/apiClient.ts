@@ -16,6 +16,10 @@ import type {
   Backlink,
   BacklinksResponse,
   ChatDeleteRequestBody,
+  ChatImageRequestBody,
+  ChatImageResponse,
+  ChatImageSaveRequestBody,
+  ChatImageSaveResponse,
   ChatListResponse,
   ChatLogResponse,
   ChatRecordRequestBody,
@@ -1545,6 +1549,32 @@ export async function postDeleteChat(id: string): Promise<void> {
     method: "POST",
     body: { id } satisfies ChatDeleteRequestBody,
     fallback: "Failed to delete the chat",
+  });
+}
+
+/** Makes the image a chat's card asks for, kept with the chat. `signal`
+ * stops the wait, never the making. */
+export async function postChatImage(body: ChatImageRequestBody, signal?: AbortSignal): Promise<ChatImageResponse> {
+  return request<ChatImageResponse>("/api/chats/images", {
+    method: "POST",
+    body,
+    fallback: "Failed to generate the image",
+    signal,
+  });
+}
+
+/** An image a chat keeps, as an `<img>` src. */
+export function chatImageUrl(chat: string, name: string): string {
+  return `/api/chats/images?id=${encodeURIComponent(chat)}&name=${encodeURIComponent(name)}`;
+}
+
+/** Copies an image a chat keeps into a folder, answering with the copy's
+ * path. Without a `name`, the image's own steps around a taken one. */
+export async function postSaveChatImage(body: ChatImageSaveRequestBody): Promise<ChatImageSaveResponse> {
+  return request<ChatImageSaveResponse>("/api/chats/images/save", {
+    method: "POST",
+    body,
+    fallback: "Failed to save the image",
   });
 }
 

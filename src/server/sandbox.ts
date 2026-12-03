@@ -110,7 +110,7 @@ import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted 
 import { withHeaderReader } from "./headerReader.ts";
 import { writeDocument } from "./history.ts";
 import { type JobOutcome, type JobRunner, jobRunner, type NewJob } from "./jobRunner.ts";
-import type { JobRecord } from "./jobs.ts";
+import { type JobRecord, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
 import { type ModelSupport, modelSupport, supportWith } from "./modelSupport.ts";
 import { createPictureBudget, type PictureBudget, placeContext, readContext } from "./pathContext.ts";
@@ -1220,7 +1220,7 @@ export async function startSandboxGenerateImage(
           stem: start.filled,
           prefix: start.typed,
           model,
-          summary: summaryOf(body.prompt),
+          summary: jobSummary(body.prompt),
           settings: jobSettings({ aspectRatio: body.aspectRatio }),
         },
         async () => {
@@ -1296,12 +1296,6 @@ export async function performSandboxGenerateImage(
   const started = await startSandboxGenerateImage(spaceRoot, doc, body, signal, resolve, runner);
   if ("found" in started) return started.found;
   return imageResponse(spaceRoot, started, await collectJob(runner, started, signal, "image"));
-}
-
-// The prompt as the lists that show a job name it: one line, cut short.
-function summaryOf(prompt: string): string {
-  const line = prompt.replace(/\s+/g, " ").trim();
-  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
 // The job `record`'s digest and take name: joined while one runs, else
@@ -1486,7 +1480,7 @@ export async function startSandboxGenerateVideo(
         stem: start.filled,
         prefix: start.typed,
         model,
-        summary: summaryOf(body.prompt),
+        summary: jobSummary(body.prompt),
         settings: jobSettings({ aspectRatio: body.aspectRatio, resolution: body.resolution, duration }),
       },
       async () => {

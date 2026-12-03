@@ -28,6 +28,12 @@ export function formatAspectRatio(width: number, height: number): string {
   return width >= height ? `${a}:${b}` : `${b}:${a}`;
 }
 
+/** The ten ratios Gemini's image models take, a set most image models share:
+ * what Generate Image and a chat's image card offer. One a model lacks is
+ * changed or ignored and the result says so, so the list needn't follow the
+ * model. */
+export const IMAGE_ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"] as const;
+
 /** Whether `text` is a `W:H` ratio. Terms may be decimal: Load Image writes
  * 1.85:1 the way film does. */
 export function isAspectRatio(text: string): boolean {

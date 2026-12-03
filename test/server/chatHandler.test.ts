@@ -128,6 +128,7 @@ describe("runChatOn", () => {
       "read_pragma_spec",
       "propose_create_document",
       "propose_edit_file",
+      "propose_image",
     ]);
 
     const onFolder = scripted([{ text: "ok" }]);
@@ -1389,6 +1390,95 @@ describe("runChatOn", () => {
       }),
     ).rejects.toThrow("boom");
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a chat's images", () => {
+    const shown =
+      "Card shown to the writer, who decides whether to generate the image. Don't call this again this turn.";
+
+    it("offers propose_image in Suggesting and Editing, never in Viewing, and shows its card", async () => {
+      for (const mode of ["suggesting", "editing"] as const) {
+        const model = scripted([
+          { toolCall: { name: "propose_image", input: { prompt: "a red fox in snow", aspectRatio: "16:9" } } },
+          { text: "Here's a card for a fox." },
+        ]);
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "draw a fox", { mode });
+        expect(offeredTools(model)).toContain("propose_image");
+        expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+          "If the writer asks for an image, call propose_image: they pick the model on its card and generate it there.",
+        );
+        expect(toolOutput(model, 1)).toBe(shown);
+        expect(result.proposedImage).toEqual({ prompt: "a red fox in snow", aspectRatio: "16:9" });
+      }
+
+      const viewing = scripted([{ text: "ok" }]);
+      await runChatOn(viewing, spaceRoot, { view: "none" }, [], "draw a fox", { mode: "viewing" });
+      expect(offeredTools(viewing)).not.toContain("propose_image");
+      expect(String(viewing.doStreamCalls[0].prompt[0].content)).not.toContain("propose_image");
+    });
+
+    it("leaves the aspect ratio to the card when the model names none", async () => {
+      const model = scripted([{ toolCall: { name: "propose_image", input: { prompt: "a fox" } } }, { text: "Here." }]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "draw a fox", {});
+      expect(result.proposedImage).toEqual({ prompt: "a fox" });
+    });
+
+    const kept = {
+      names: ["red fox 1.png"],
+      read: async (name: string) => (name === "red fox 1.png" ? { mediaType: "image/png", data: PNG } : undefined),
+    };
+
+    it("looks at an image the chat keeps by its name, offered only once the chat keeps one", async () => {
+      const none = scripted([{ text: "ok" }]);
+      await runChatOn(none, spaceRoot, { view: "none" }, [], "hi", {
+        chatImages: { names: [], read: async () => undefined },
+      });
+      expect(offeredTools(none)).not.toContain("look_at_chat_image");
+
+      const model = scripted([
+        { toolCall: { name: "look_at_chat_image", input: { name: "red fox 1.png" } } },
+        { text: "A red dot." },
+      ]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "what's in it?", {
+        chatImages: kept,
+        imagesInToolResults: true,
+        mode: "viewing",
+      });
+      expect(offeredTools(model)).toContain("look_at_chat_image");
+      expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        role: "tool",
+        content: [
+          {
+            output: {
+              type: "content",
+              value: [{ text: 'The image "red fox 1.png":' }, { type: "file", mediaType: "image/png" }],
+            },
+          },
+        ],
+      });
+      expect(result.lookedAtChatImages).toEqual(["red fox 1.png"]);
+      expect(result.lookedAt).toBeUndefined();
+    });
+
+    it("shows a chat's image in a message after the tool's text to any other provider", async () => {
+      const model = scripted([
+        { toolCall: { name: "look_at_chat_image", input: { name: "red fox 1.png" } } },
+        { text: "A red dot." },
+      ]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "what's in it?", { chatImages: kept });
+      const afterLook = model.doStreamCalls[1].prompt;
+      expect(afterLook.at(-2)).toMatchObject({
+        role: "tool",
+        content: [{ output: { type: "text", value: 'The image "red fox 1.png" follows, in the next message.' } }],
+      });
+      expect(afterLook.at(-1)).toMatchObject({
+        role: "user",
+        content: [
+          { type: "text", text: 'The image "red fox 1.png" you asked to look at:' },
+          { type: "file", mediaType: "image/png" },
+        ],
+      });
+    });
   });
 
   it("in Viewing offers no tool that changes a file, and says why", async () => {

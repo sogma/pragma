@@ -63,10 +63,12 @@
   min-width: 0;
 }
 
-/* The model chip and the copilot's mode chip, flat buttons in the toolbar.
-   The model chip's mark lines up with the text above. */
+/* The model chip and the copilot's mode chip, flat buttons in the toolbar,
+   and an image card's chips. The model chip's mark lines up with the text
+   above. */
 .chat-model-chip,
-.chat-mode-chip {
+.chat-mode-chip,
+.chat-image-chip {
   height: 26px;
   padding: 0 6px 0 4px;
   border-radius: var(--control-radius);

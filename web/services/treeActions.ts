@@ -43,15 +43,17 @@ import {
 } from "../core/apiClient.ts";
 import { isWritableRoot } from "../core/libraries.ts";
 import {
-  carriesDesktopFiles,
+  type ChatImageRef,
   DRAGGED_ENTRY_TYPE,
   desktopFiles,
+  droppedChatImage,
   flattenTreeFilePaths,
   isEntryDrop,
   joinSpacePath,
   pathTitle,
   readDraggedPath,
   removalLabel,
+  treeDropEffect,
   treeTakesDrag,
 } from "../core/paths.ts";
 import { isPresetPath } from "../core/presets.ts";
@@ -67,6 +69,7 @@ import {
   SIDE_KEYS,
 } from "../lib/openPlace.ts";
 import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
+import { saveChatImageCopy } from "./chatImageCopies.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 import type { DialogService } from "./dialog.ts";
 import type { EntryMove } from "./entryMove.ts";
@@ -467,6 +470,18 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     if (problems) window.alert(problems);
   }
 
+  // A chat's image dropped on a folder: a copy saved there, its own name
+  // stepped around a taken one, as a desktop file's is.
+  async function saveDroppedImage(host: TreeHost, image: ChatImageRef, folder: string): Promise<void> {
+    host.expand(folder);
+    try {
+      await saveChatImageCopy(image, folder);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Failed to save the image.");
+    }
+    await host.refresh();
+  }
+
   // What a drop on a tree of `root` moves: the rows a tree's own drag holds,
   // else the entry another surface's drag names (a gallery tile, a
   // bookmark), never text that only reads as a path. Entries of another root
@@ -505,6 +520,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       void importDroppedFiles(host, files, destinationParentPath);
       return;
     }
+    const image = droppedChatImage(event);
+    if (image) {
+      void saveDroppedImage(host, image, destinationParentPath);
+      return;
+    }
 
     if (host.takeDrop?.(event, destinationParentPath)) return;
 
@@ -527,11 +547,12 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     void moveEntries(host, dragged, destinationParentPath);
   }
 
-  // By the rule the rows follow: the tree's own drags, and files.
+  // By the rule the rows follow: the tree's own drags, files and a chat's
+  // images.
   function acceptDrag(event: DragEvent): void {
     if (!treeTakesDrag(event, false)) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = carriesDesktopFiles(event) ? "copy" : "move";
+    if (event.dataTransfer) event.dataTransfer.dropEffect = treeDropEffect(event);
   }
 
   function dropInto(event: DragEvent, folder: string): void {
@@ -542,6 +563,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     const files = desktopFiles(event);
     if (files.length) {
       void importDroppedFiles(host, files, folder);
+      return;
+    }
+    const image = droppedChatImage(event);
+    if (image) {
+      void saveDroppedImage(host, image, folder);
       return;
     }
     if (host.takeDrop?.(event, folder)) return;

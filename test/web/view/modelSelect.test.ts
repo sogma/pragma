@@ -152,6 +152,7 @@ describe("wireModelPickers", () => {
       chatModel: new Emitter(chatModel),
       chatEffort: new Emitter(chatEffort),
       chatMode: new Emitter<ChatMode>(chatMode),
+      chatImageModel: new Emitter(""),
     };
     const button = (id: string) => document.querySelector<HTMLButtonElement>(id) as HTMLButtonElement;
     const chip = button("#chat-model-button");
@@ -412,6 +413,50 @@ describe("wireModelPickers", () => {
     expect(opened[1].slider).toBeUndefined();
     defaultButton.click();
     expect(opened[2].slider).toBeUndefined();
+  });
+
+  it("names an image card's model, its pick or else the image default, and every card's follows one pick", async () => {
+    const { chatPick, modelLists, name, opened, settings } = wire("", "");
+    const first = chatPick.imageModel();
+    await modelLists.refresh();
+    expect(name(first.button)).toBe("gemini-nano-banana-2.1");
+    expect(first.button.dataset.tooltip).toBe("Default image model: gemini-nano-banana-2.1 (Gemini)");
+    expect(first.ref()).toBe("");
+    expect(first.needsPick()).toBe(false);
+
+    first.button.click();
+    expect(opened[0]).toMatchObject({ anchor: first.button, ariaLabel: "Image model" });
+    const items = opened[0].items ?? [];
+    expect(items[0]).toMatchObject({ label: "Default", detail: "gemini-nano-banana-2.1" });
+    expect(items.at(-1)).toMatchObject({ command: "settings.open", arg: "models" });
+    pickRow(items, "Soul 2");
+    expect(settings.chatImageModel.get()).toBe("higgsfield/soul_2");
+    expect(postDefaultImageModel).not.toHaveBeenCalled();
+
+    // A card opened later starts on the last pick, and an earlier card shows it too.
+    const second = chatPick.imageModel();
+    expect([name(first.button), name(second.button)]).toEqual(["Soul 2", "Soul 2"]);
+    expect(second.ref()).toBe("higgsfield/soul_2");
+  });
+
+  it("waits for an image card's pick only while there are image models and no default names one", async () => {
+    saved.image = null;
+    const { chatPick, modelLists, opened, settings } = wire("", "");
+    const pick = chatPick.imageModel();
+    await modelLists.refresh();
+    expect(pick.needsPick()).toBe(true);
+    settings.chatImageModel.set("higgsfield/soul_2");
+    expect(pick.needsPick()).toBe(false);
+
+    settings.chatImageModel.set("");
+    vi.mocked(fetchImageModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, failures: [] });
+    await modelLists.refresh();
+    // Generate goes on, and the server says what to set up.
+    expect(pick.needsPick()).toBe(false);
+    pick.button.click();
+    expect(opened[0].empty).toBe(
+      "No image models yet: add a provider in Settings, or an MCP server that makes images.",
+    );
   });
 
   it("names the copilot's mode on its chip, offers each with what it does, and sends the pick", () => {

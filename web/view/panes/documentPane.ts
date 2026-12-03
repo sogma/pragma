@@ -94,7 +94,15 @@ import {
   isSpaceImageMediaType,
   pastedImageName,
 } from "../../core/imageAttach.ts";
-import { DRAGGED_ENTRY_TYPE, desktopFiles, linkedEntry, readDraggedPath, stripExtension } from "../../core/paths.ts";
+import {
+  CHAT_IMAGE_NOT_SAVED,
+  carriesChatImage,
+  DRAGGED_ENTRY_TYPE,
+  desktopFiles,
+  linkedEntry,
+  readDraggedPath,
+  stripExtension,
+} from "../../core/paths.ts";
 import { heightAtLine, type LineAnchor, lineAtHeight, risingAnchors } from "../../core/scrollPlace.ts";
 import { type DocumentLinks, imageFolderFor, readingResolvers } from "../../core/spaceTree.ts";
 import {
@@ -720,6 +728,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   const imageInputHandlers = EditorView.domEventHandlers({
     drop(event, target) {
+      if (carriesChatImage(event)) {
+        deps.notify(CHAT_IMAGE_NOT_SAVED);
+        return true;
+      }
       const files = desktopFiles(event);
       // Imprecise, as CodeMirror's own drop is: the precise lookup answers
       // null on an empty line or past a line's end, where a drop still lands.

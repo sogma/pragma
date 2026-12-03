@@ -1,6 +1,7 @@
 import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT, addRowPorts } from "./addRowNode.ts";
 import type { ModelSettingValue } from "./api.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
+import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
 import { columnIdOf } from "./columnId.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
@@ -895,11 +896,6 @@ const generateText: FlowNodeTypeDefinition = {
   contextPort: CONTEXT_PORT,
 };
 
-// The ten ratios Gemini's image models take, a set most image models share.
-// One a model lacks is changed or ignored and the node says so, so the list
-// needn't follow the model.
-const ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"];
-
 /** The seed Generate Image's take N sends: its `seed` plus N - 1, so each
  * take differs on a model that follows a seed. A blank seed sends none and
  * the provider picks one, since most providers warn about a seed they don't
@@ -963,7 +959,7 @@ const generateImage: FlowNodeTypeDefinition = {
   regenerate: { key: "take" },
   inputWidgets: [
     { portId: "model", type: "imageModel" },
-    { portId: "aspect_ratio", type: "select", options: ASPECT_RATIOS, defaultValue: "1:1" },
+    { portId: "aspect_ratio", type: "select", options: IMAGE_ASPECT_RATIOS, defaultValue: "1:1" },
     { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
   ],
   capabilityFor: (config) => {

@@ -320,6 +320,20 @@ export const chatEffort: Setting<string> = {
   subscribe: (listener) => chatEffortEmitter.subscribe(listener),
 };
 
+// The image model a chat's image card last generated on, which the next card
+// starts on: a "<providerId>/<model>" ref, or "" to follow the default image
+// model.
+const CHAT_IMAGE_MODEL_KEY = "pragma:chat-image-model";
+const chatImageModelEmitter = new Emitter<string>(localStorage.getItem(CHAT_IMAGE_MODEL_KEY) ?? "");
+export const chatImageModel: Setting<string> = {
+  get: () => chatImageModelEmitter.get(),
+  set(value: string): void {
+    localStorage.setItem(CHAT_IMAGE_MODEL_KEY, value);
+    chatImageModelEmitter.set(value);
+  },
+  subscribe: (listener) => chatImageModelEmitter.subscribe(listener),
+};
+
 // What the copilot may do in a turn, Suggesting by default. A stored value
 // this build doesn't know reads as Suggesting, never as a mode that grants
 // more.

@@ -4,6 +4,7 @@
 // nowhere else, so a store keeps events alone.
 import type {
   ChatEntry,
+  ChatImage,
   ChatMessage,
   ChatResponse,
   ChatSentence,
@@ -17,16 +18,22 @@ import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
 /** One line of a chat's log. `at` is when it happened, in milliseconds since
  * the epoch. A card's latest words replace its earlier ones where the card
  * first appeared; a note goes to the model at the end of the reply before it.
- * A title the writer gives wins over the model's, whichever came last. */
+ * A title the writer gives wins over the model's, whichever came last. An
+ * image made from a card, and a copy of one saved, reach the model as notes. */
 export type ChatEvent =
   | { type: "created"; at: number; scope: string }
   | { type: "moved"; at: number; scope: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
   | { type: "asked"; at: number; text: string }
-  | ({ type: "answered"; at: number } & Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery">)
+  | ({ type: "answered"; at: number } & Pick<
+      ChatResponse,
+      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages"
+    >)
   | { type: "failed"; at: number; message: string; need?: SetupNeed }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true }
-  | { type: "noted"; at: number; note: string };
+  | { type: "noted"; at: number; note: string }
+  | ({ type: "image"; at: number; card: string } & Omit<ChatImage, "saved">)
+  | { type: "saved"; at: number; image: string; path: string };
 
 const TITLE_LENGTH = 80;
 
@@ -74,7 +81,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
       return typeof value.text === "string" ? { type: "asked", at, text: value.text } : undefined;
     case "answered": {
       if (typeof value.reply !== "string") return undefined;
-      const { unanswered, lookedAt, lookedAtGallery: gallery } = value;
+      const { unanswered, lookedAt, lookedAtGallery: gallery, lookedAtChatImages: made } = value;
       return {
         type: "answered",
         at,
@@ -86,6 +93,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
           typeof gallery.images === "number" && {
             lookedAtGallery: { folder: gallery.folder, images: gallery.images },
           }),
+        ...(isStrings(made) && { lookedAtChatImages: made }),
       };
     }
     case "failed": {
@@ -98,6 +106,24 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
       return { type: "card", at, card: value.card, text: value.text, ...(value.failure === true && { failure: true }) };
     case "noted":
       return typeof value.note === "string" ? { type: "noted", at, note: value.note } : undefined;
+    case "image": {
+      const { card, name, model, prompt } = value;
+      const valid = [card, name, model, prompt].every((field) => typeof field === "string");
+      return valid
+        ? {
+            type: "image",
+            at,
+            card: card as string,
+            name: name as string,
+            model: model as string,
+            prompt: prompt as string,
+          }
+        : undefined;
+    }
+    case "saved":
+      return typeof value.image === "string" && typeof value.path === "string"
+        ? { type: "saved", at, image: value.image, path: value.path }
+        : undefined;
     default:
       return undefined;
   }
@@ -162,11 +188,23 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   return { id, scope, title: given ?? modelTitle ?? firstLine(asked), created, updated };
 }
 
+type CardEntry = Extract<ChatEntry, { kind: "card" }>;
+
 /** The chat as a reopened one shows it. A card keeps its first place, in the
- * words it last had. */
+ * words it last had, with the images made from it, each with the places it
+ * was saved to. */
 export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
   const entries: ChatEntry[] = [];
   const cards = new Map<string, number>();
+  const made = new Map<string, ChatImage[]>();
+  const named = new Map<string, ChatImage>();
+  const place = (id: string, card: CardEntry) => {
+    const at = cards.get(id);
+    if (at === undefined) {
+      cards.set(id, entries.length);
+      entries.push(card);
+    } else entries[at] = card;
+  };
   for (const event of events) {
     switch (event.type) {
       case "asked":
@@ -180,29 +218,55 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
       case "failed":
         entries.push({ kind: "failed", message: event.message, ...(event.need && { need: event.need }) });
         break;
-      case "card": {
-        const card: ChatEntry = { kind: "card", text: event.text, ...(event.failure && { failure: true }) };
-        const at = cards.get(event.card);
-        if (at === undefined) {
-          cards.set(event.card, entries.length);
-          entries.push(card);
-        } else entries[at] = card;
+      case "card":
+        place(event.card, { kind: "card", text: event.text, ...(event.failure && { failure: true }) });
+        break;
+      // An image whose card's words were never kept still shows, on a card
+      // of its own.
+      case "image": {
+        if (!cards.has(event.card)) place(event.card, { kind: "card", text: [] });
+        const image: ChatImage = { name: event.name, model: event.model, prompt: event.prompt };
+        made.set(event.card, [...(made.get(event.card) ?? []), image]);
+        named.set(event.name, image);
+        break;
+      }
+      case "saved": {
+        const image = named.get(event.image);
+        if (image) image.saved = [...(image.saved ?? []), event.path];
         break;
       }
     }
   }
+  for (const [id, at] of cards) {
+    const images = made.get(id);
+    if (images) entries[at] = { ...(entries[at] as CardEntry), images };
+  }
   return entries;
+}
+
+/** The names of the images made in the chat, in the order they were made. */
+export function chatImageNames(events: readonly ChatEvent[]): string[] {
+  return events.flatMap((event) => (event.type === "image" ? [event.name] : []));
 }
 
 /** The conversation as the model reads it on the next turn. A reply that
  * never came stands as its reason, in parentheses. A note on what the writer
  * decided joins the reply before it, never a turn of its own, which would
  * put two of the writer's turns in a row; with no reply before it, it is
- * dropped. A failed turn leaves its message standing alone. */
-export function modelHistory(events: readonly ChatEvent[]): ChatMessage[] {
+ * dropped. A failed turn leaves its message standing alone.
+ *
+ * A saved copy's note carries the link `linkTo` writes for its path, as
+ * every path the copilot is handed does. */
+export function modelHistory(
+  events: readonly ChatEvent[],
+  linkTo: (rootedPath: string) => string | undefined = () => undefined,
+): ChatMessage[] {
   const history: ChatMessage[] = [];
-  for (const event of events) {
+  const note = (text: string) => {
     const last = history[history.length - 1];
+    if (last?.role === "assistant") history[history.length - 1] = { ...last, content: `${last.content}\n\n${text}` };
+  };
+  for (const event of events) {
     switch (event.type) {
       case "asked":
         history.push({ role: "user", content: event.text });
@@ -214,9 +278,21 @@ export function modelHistory(events: readonly ChatEvent[]): ChatMessage[] {
         });
         break;
       case "noted":
-        if (last?.role === "assistant")
-          history[history.length - 1] = { ...last, content: `${last.content}\n\n${event.note}` };
+        note(event.note);
         break;
+      case "image":
+        note(
+          `(The writer generated an image on ${event.model} from the prompt "${event.prompt}". It's kept ` +
+            `with this chat as "${event.name}", not in the space.)`,
+        );
+        break;
+      case "saved": {
+        const link = linkTo(event.path);
+        note(
+          `(The writer saved a copy of "${event.image}" at \`${event.path}\`.${link ? ` Its link is ${link}.` : ""})`,
+        );
+        break;
+      }
     }
   }
   return history;

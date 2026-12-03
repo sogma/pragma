@@ -1,8 +1,12 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import {
   besideParam,
   CHAT_MODES,
   type ChatDeleteRequestBody,
+  type ChatImageRequestBody,
+  type ChatImageResponse,
+  type ChatImageSaveRequestBody,
+  type ChatImageSaveResponse,
   type ChatListResponse,
   type ChatLogResponse,
   type ChatRecordRequestBody,
@@ -16,26 +20,32 @@ import {
   isChatSentence,
   type SelectedRange,
 } from "../../protocol/api.ts";
+import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
 import { defaultTextModel, UnresolvedModelError } from "../../protocol/modelProvider.ts";
 import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
-import { type EditorContext, EffortLevelError, runChat, type SelectedFile } from "../chatHandler.ts";
+import { type EditorContext, EffortLevelError, linksFrom, runChat, type SelectedFile } from "../chatHandler.ts";
+import { ChatImageError, makeChatImage } from "../chatImages.ts";
+import { isChatImageName } from "../chatStore.ts";
 import {
   ChatBusyError,
+  ChatImageSaveError,
   deleteChat,
   listChats,
   openChat,
+  readChatImage,
   recordInChat,
   renameChat,
   runChatTurn,
+  saveChatImage,
   titleWith,
 } from "../chats.ts";
 import { runFindContext } from "../findContextHandler.ts";
 import { readLibraries } from "../libraries.ts";
 import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
 import { resolveWithinSpace } from "../spaceFiles.ts";
-import type { RouteContext } from "./shared.ts";
+import type { Incoming, RouteContext } from "./shared.ts";
 
 // The range the writer has selected, when the editor sent one.
 // Dropped rather than rejected when it doesn't parse: the selection is a
@@ -133,6 +143,14 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
   return shown ? { view: "document", ...shown, selection } : { view: "none" };
 }
 
+// A refusal a setting fixes, as JSON with the setting it needs: a key the
+// provider refused is the person's to fix, as 401; anything else as 400.
+function setupRefusal(c: Context, error: unknown): Response | undefined {
+  const need = setupNeedOf(error);
+  if (!need) return undefined;
+  return c.json<ErrorBody>({ message: (error as Error).message, need }, need.kind === "providerKey" ? 401 : 400);
+}
+
 export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thumbnails }: RouteContext): void {
   app.all("/api/find-context", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
@@ -163,30 +181,90 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
         return c.text(`Unknown copilot mode "${body.mode}".`, 400);
       }
       const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
+      // Read only for a history naming a saved copy, since each read looks
+      // through the space for its scopes.
+      let links: ReturnType<typeof linksFrom> | undefined;
+      const linkTo = (rootedPath: string) => {
+        links ??= linksFrom(spaceRoot);
+        return links(rootedPath);
+      };
       const result = await runChatTurn(
         spaceRoot,
         body,
-        (history) =>
+        ({ history, images }) =>
           runChat(spaceRoot, context, history, body.message, model, {
             effort: body.effort,
             mode: body.mode,
             beside: beside.view === "none" ? undefined : beside,
             selected,
+            chatImages: images,
             contextSources,
             thumbnails,
           }),
-        titleWith(model),
+        { title: titleWith(model), linkTo },
       );
       return c.json<ChatResponse>(result);
     } catch (error) {
-      const need = setupNeedOf(error);
-      if (need) {
-        const status = need.kind === "providerKey" ? 401 : 400;
-        return c.json<ErrorBody>({ message: (error as Error).message, need }, status);
-      }
+      const setup = setupRefusal(c, error);
+      if (setup) return setup;
       if (error instanceof UnresolvedModelError) return c.text(error.message, 400);
       if (error instanceof EffortLevelError) return c.text(error.message, 400);
       if (error instanceof ChatBusyError) return c.text(error.message, 409);
+      throw error;
+    }
+  });
+
+  // A card's Generate: waits for the image, which a closed window's request
+  // stops waiting for, never making.
+  app.post("/api/chats/images", async (c) => {
+    const { id, card, prompt, model, aspectRatio } = (await c.req.json()) as Incoming<ChatImageRequestBody>;
+    if (!isChatId(id) || typeof card !== "string" || !card) return c.text("An image names its chat and card.", 400);
+    if (typeof prompt !== "string" || !prompt.trim()) return c.text("An image needs a prompt.", 400);
+    if (model !== undefined && typeof model !== "string") return c.text("model must be a string", 400);
+    if (aspectRatio !== undefined && !IMAGE_ASPECT_RATIOS.some((ratio) => ratio === aspectRatio)) {
+      return c.text(`Unknown aspect ratio "${String(aspectRatio)}".`, 400);
+    }
+    try {
+      const made = await makeChatImage(
+        spaceRoot,
+        { id, card, prompt: prompt.trim(), model, aspectRatio: aspectRatio as string | undefined },
+        c.req.raw.signal,
+      );
+      return c.json<ChatImageResponse>(made);
+    } catch (error) {
+      const setup = setupRefusal(c, error);
+      if (setup) return setup;
+      if (error instanceof ChatImageError) return c.text(error.message, error.status);
+      throw error;
+    }
+  });
+
+  // A name is never reused within its chat, nor a chat's id, so a copy the
+  // browser keeps stays right.
+  app.get("/api/chats/images", async (c) => {
+    const id = c.req.query("id");
+    const name = c.req.query("name");
+    const image = isChatId(id) && isChatImageName(name) ? await readChatImage(spaceRoot, id, name) : undefined;
+    if (!image) return c.text("No such image", 404);
+    return c.body(new Uint8Array(image.data), 200, {
+      "content-type": image.mediaType,
+      "cache-control": "private, max-age=31536000, immutable",
+      "content-security-policy": "sandbox",
+    });
+  });
+
+  app.post("/api/chats/images/save", async (c) => {
+    const { id, image, folder } = (await c.req.json()) as Incoming<ChatImageSaveRequestBody>;
+    if (!isChatId(id) || !isChatImageName(image) || typeof folder !== "string") {
+      return c.text("A copy names its chat, its image and the folder it goes to.", 400);
+    }
+    try {
+      const saved = await saveChatImage(spaceRoot, { id, image, folder });
+      return saved === undefined ? c.text("No such image", 404) : c.json<ChatImageSaveResponse>({ path: saved });
+    } catch (error) {
+      if (error instanceof ChatImageSaveError || error instanceof PathAccessError) {
+        return c.text(error.message, error.status);
+      }
       throw error;
     }
   });

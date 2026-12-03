@@ -1,21 +1,27 @@
-import { appendFile, readdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, globalChatSessionsDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMessage, ChatResponse } from "../../src/protocol/api.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
 import { parseChatLog } from "../../src/server/chatLog.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
+import { type ChatImageData, chatStore } from "../../src/server/chatStore.ts";
 import {
   ChatBusyError,
+  ChatImageSaveError,
+  type ChatTurnLog,
+  chatImageStem,
   cleanTitle,
   deleteChat,
+  keepChatImage,
   listChats,
   moveChats,
   openChat,
+  readChatImage,
   recordInChat,
   renameChat,
   runChatTurn,
+  saveChatImage,
 } from "../../src/server/chats.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
@@ -40,7 +46,7 @@ const untitled = async () => undefined;
 
 // A turn whose model answers `reply`, recording the history it was handed.
 function answering(reply: string | ChatResponse, seen: ChatMessage[][] = []) {
-  return async (history: ChatMessage[]): Promise<ChatResponse> => {
+  return async ({ history }: ChatTurnLog): Promise<ChatResponse> => {
     seen.push(history);
     return typeof reply === "string" ? { reply } : reply;
   };
@@ -53,7 +59,7 @@ describe("a chat's turns", () => {
       root,
       { chat: A, scope: "projects/a", message: "Hi\nthere" },
       answering("Hello."),
-      untitled,
+      { title: untitled },
     );
     expect(response).toEqual({ reply: "Hello." });
 
@@ -67,13 +73,17 @@ describe("a chat's turns", () => {
   it("hands the model what the log says was said, a decision's note joined to the reply before it", async () => {
     const root = space();
     const seen: ChatMessage[][] = [];
-    await runChatTurn(root, { chat: A, scope: "", message: "tighten it" }, answering("Tightened.", seen), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "tighten it" }, answering("Tightened.", seen), {
+      title: untitled,
+    });
     await recordInChat(root, {
       id: A,
       card: { id: "c1", text: ["Applied the proposed changes to ", { path: "a.md", after: "." }] },
       note: '(The writer accepted every proposed change to "a.md".)',
     });
-    await runChatTurn(root, { chat: A, scope: "", message: "thanks" }, answering("Welcome.", seen), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "thanks" }, answering("Welcome.", seen), {
+      title: untitled,
+    });
 
     expect(seen).toEqual([
       [],
@@ -88,12 +98,14 @@ describe("a chat's turns", () => {
     const root = space();
     const seen: ChatMessage[][] = [];
     const empty = { reply: "", unanswered: { reason: "stepLimit" as const, steps: 20 } };
-    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering(empty, seen), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering(empty, seen), { title: untitled });
     const refusal = new SetupError("No model selected.", { kind: "defaultModel", output: "text" });
     await expect(
-      runChatTurn(root, { chat: A, scope: "", message: "two" }, async () => Promise.reject(refusal), untitled),
+      runChatTurn(root, { chat: A, scope: "", message: "two" }, async () => Promise.reject(refusal), {
+        title: untitled,
+      }),
     ).rejects.toBe(refusal);
-    await runChatTurn(root, { chat: A, scope: "", message: "three" }, answering("Three.", seen), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "three" }, answering("Three.", seen), { title: untitled });
 
     expect(seen[1]).toEqual([
       { role: "user", content: "one" },
@@ -117,13 +129,13 @@ describe("a chat's turns", () => {
       root,
       { chat: A, scope: "", message: "one" },
       () => new Promise((resolve) => (answer = resolve)),
-      untitled,
+      { title: untitled },
     );
     await vi.waitFor(async () => expect((await openChat(root, A))?.entries).toHaveLength(1));
     await expect(
-      runChatTurn(root, { chat: A, scope: "", message: "two" }, answering("No."), untitled),
+      runChatTurn(root, { chat: A, scope: "", message: "two" }, answering("No."), { title: untitled }),
     ).rejects.toBeInstanceOf(ChatBusyError);
-    await runChatTurn(root, { chat: B, scope: "", message: "elsewhere" }, answering("Yes."), untitled);
+    await runChatTurn(root, { chat: B, scope: "", message: "elsewhere" }, answering("Yes."), { title: untitled });
     answer({ reply: "One." });
     await first;
   });
@@ -133,9 +145,9 @@ describe("a chat's title", () => {
   it("is the model's after the first reply, asked once, and the writer's wins over it", async () => {
     const root = space();
     const title = vi.fn(async () => "Tightening the opening");
-    await runChatTurn(root, { chat: A, scope: "", message: "tighten it" }, answering("Done."), title);
+    await runChatTurn(root, { chat: A, scope: "", message: "tighten it" }, answering("Done."), { title });
     await vi.waitFor(async () => expect((await listChats(root))[0]?.title).toBe("Tightening the opening"));
-    await runChatTurn(root, { chat: A, scope: "", message: "more" }, answering("Done."), title);
+    await runChatTurn(root, { chat: A, scope: "", message: "more" }, answering("Done."), { title });
     expect(title).toHaveBeenCalledTimes(1);
     expect(title).toHaveBeenCalledWith("tighten it", "Done.");
 
@@ -151,10 +163,10 @@ describe("a chat's title", () => {
       root,
       { chat: A, scope: "", message: "\n  first words  \nmore" },
       answering({ reply: "", unanswered: { reason: "empty" } }),
-      title,
+      { title },
     );
     expect(title).not.toHaveBeenCalled();
-    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("Now."), title);
+    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("Now."), { title });
     expect(title).toHaveBeenCalledTimes(1);
     expect((await listChats(root))[0]?.title).toBe("first words");
   });
@@ -170,24 +182,24 @@ describe("a chat's title", () => {
 describe("the Chats list", () => {
   it("lists the chats asked anything, newest first, and reads only those that changed", async () => {
     const root = space();
-    await runChatTurn(root, { chat: A, scope: "", message: "older" }, answering("A."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "older" }, answering("A."), { title: untitled });
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await runChatTurn(root, { chat: B, scope: "notes", message: "newer" }, answering("B."), untitled);
+    await runChatTurn(root, { chat: B, scope: "notes", message: "newer" }, answering("B."), { title: untitled });
     await chatStore().append(idOf(root), "c".repeat(32), [{ type: "created", at: Date.now(), scope: "" }]);
     expect((await listChats(root)).map((chat) => chat.title)).toEqual(["newer", "older"]);
 
-    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("A."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("A."), { title: untitled });
     expect((await listChats(root)).map((chat) => chat.title)).toEqual(["older", "newer"]);
   });
 
   it("draws each card where it first stood, in its last words", async () => {
     const root = space();
-    await runChatTurn(root, { chat: A, scope: "", message: "make it" }, answering("Proposed."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "make it" }, answering("Proposed."), { title: untitled });
     await recordInChat(root, {
       id: A,
       card: { id: "c1", text: ["Create file ", { path: "a.md", after: "?" }, " Not decided."] },
     });
-    await runChatTurn(root, { chat: A, scope: "", message: "ok" }, answering("Fine."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "ok" }, answering("Fine."), { title: untitled });
     await recordInChat(root, {
       id: A,
       card: { id: "c1", text: ["Created ", { path: "a.md", after: "." }] },
@@ -208,8 +220,8 @@ describe("the Chats list", () => {
 
   it("follows a folder's move, every chat in it included, and forgets a deleted chat", async () => {
     const root = space();
-    await runChatTurn(root, { chat: A, scope: "projects/a", message: "a" }, answering("A."), untitled);
-    await runChatTurn(root, { chat: B, scope: "projects/ab", message: "ab" }, answering("B."), untitled);
+    await runChatTurn(root, { chat: A, scope: "projects/a", message: "a" }, answering("A."), { title: untitled });
+    await runChatTurn(root, { chat: B, scope: "projects/ab", message: "ab" }, answering("B."), { title: untitled });
     await moveChats(root, "projects/a", "archive/a");
     await moveChats(root, "projects/ab", "lib:x/ab");
     const scopes = Object.fromEntries((await listChats(root)).map((chat) => [chat.title, chat.scope]));
@@ -222,10 +234,10 @@ describe("the Chats list", () => {
 
   it("skips a line a crash cut short, and starts the next write on a line of its own", async () => {
     const root = space();
-    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering("One."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering("One."), { title: untitled });
     const file = path.join(globalChatSessionsDir(idOf(root)), `${A}.jsonl`);
     await appendFile(file, '{"type":"asked","at":1,"te');
-    await runChatTurn(root, { chat: A, scope: "", message: "two" }, answering("Two."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "two" }, answering("Two."), { title: untitled });
     expect((await openChat(root, A))?.entries.map((entry) => entry.kind === "asked" && entry.text)).toEqual([
       "one",
       false,
@@ -236,9 +248,159 @@ describe("the Chats list", () => {
 
   it("goes with its space when the space is removed from the list", async () => {
     const root = space();
-    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering("One."), untitled);
+    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering("One."), { title: untitled });
     await forgetSpaceStorage(idOf(root));
     expect(await listChats(root)).toEqual([]);
     await expect(readdir(globalChatSessionsDir(idOf(root)))).rejects.toThrow();
+  });
+});
+
+describe("a chat's images", () => {
+  const png = { mediaType: "image/png", data: new Uint8Array([137, 80, 78, 71, 1, 2, 3]) };
+  // Read back as a Buffer, which compares unequal to the bytes it holds.
+  const plain = (image: { mediaType: string; data: Uint8Array } | undefined) =>
+    image && { mediaType: image.mediaType, data: [...image.data] };
+  const fox = { card: "c1", model: "gemini/nano", prompt: "A red fox, in snow at dusk" };
+
+  async function chatWithImage(root: string) {
+    await runChatTurn(root, { chat: A, scope: "", message: "a fox?" }, answering("Here's a card."), {
+      title: untitled,
+    });
+    const image = await keepChatImage(idOf(root), A, fox, png);
+    if (!image) throw new Error("no chat to keep it");
+    return image;
+  }
+
+  it("keeps an image with its chat, not in the space, named by its prompt and numbered past the others", async () => {
+    const root = space();
+    const first = await chatWithImage(root);
+    expect(first).toEqual({ name: "A red fox 1.png", model: "gemini/nano", prompt: fox.prompt });
+    const second = await keepChatImage(idOf(root), A, fox, { mediaType: "image/jpeg", data: png.data });
+    expect(second?.name).toBe("A red fox 2.jpg");
+
+    const dir = path.join(globalChatSessionsDir(idOf(root)), A);
+    expect((await readdir(dir)).sort()).toEqual(["A red fox 1.png", "A red fox 2.jpg"]);
+    expect(await readdir(root)).not.toContain("A red fox 1.png");
+    expect(plain(await readChatImage(root, A, "A red fox 1.png"))).toEqual(plain(png));
+    expect(await readChatImage(root, A, "A red fox 3.png")).toBeUndefined();
+    expect(await keepChatImage(idOf(root), B, fox, png)).toBeUndefined();
+  });
+
+  it("shows each image on the card that asked for it, and tells the model it was made", async () => {
+    const root = space();
+    await chatWithImage(root);
+    await recordInChat(root, { id: A, card: { id: "c1", text: ["Generated 1 image."] } });
+    expect((await openChat(root, A))?.entries).toEqual([
+      { kind: "asked", text: "a fox?" },
+      { kind: "answered", reply: "Here's a card." },
+      {
+        kind: "card",
+        text: ["Generated 1 image."],
+        images: [{ name: "A red fox 1.png", model: "gemini/nano", prompt: fox.prompt }],
+      },
+    ]);
+
+    const seen: ChatMessage[][] = [];
+    await runChatTurn(root, { chat: A, scope: "", message: "nice" }, answering("Glad.", seen), { title: untitled });
+    expect(seen[0]?.[1]?.content).toBe(
+      "Here's a card.\n\n(The writer generated an image on gemini/nano from the prompt " +
+        '"A red fox, in snow at dusk". It\'s kept with this chat as "A red fox 1.png", not in the space.)',
+    );
+  });
+
+  it("hands a turn the images the chat keeps, by name, to read", async () => {
+    const root = space();
+    await chatWithImage(root);
+    let names: string[] = [];
+    let read: ChatImageData | undefined;
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "look at it" },
+      async ({ images }) => {
+        names = images.names;
+        read = await images.read("A red fox 1.png");
+        return { reply: "Seen.", lookedAtChatImages: ["A red fox 1.png"] };
+      },
+      { title: untitled },
+    );
+    expect(names).toEqual(["A red fox 1.png"]);
+    expect(plain(read)).toEqual(plain(png));
+    expect((await openChat(root, A))?.entries.at(-1)).toEqual({
+      kind: "answered",
+      reply: "Seen.",
+      lookedAtChatImages: ["A red fox 1.png"],
+    });
+  });
+
+  it("saves a copy into a folder, stepping around a taken name, and lists it on the image", async () => {
+    const root = space();
+    const { name } = await chatWithImage(root);
+    expect(await saveChatImage(root, { id: A, image: name, folder: "" })).toBe("A red fox 1.png");
+    expect(await saveChatImage(root, { id: A, image: name, folder: "" })).toBe("A red fox 1 2.png");
+    expect(new Uint8Array(await readFile(path.join(root, "A red fox 1.png")))).toEqual(png.data);
+    expect((await readdir(root)).filter((entry) => entry.endsWith(".tmp"))).toEqual([]);
+
+    const card = (await openChat(root, A))?.entries.find((entry) => entry.kind === "card");
+    expect(card?.kind === "card" && card.images?.[0]?.saved).toEqual(["A red fox 1.png", "A red fox 1 2.png"]);
+  });
+
+  it("steps around a name that only folds onto one taken, and saves nothing for a folder or image that's gone", async () => {
+    const root = space();
+    const { name } = await chatWithImage(root);
+    await mkdir(path.join(root, "art"));
+    await writeFile(path.join(root, "art", "a RED fox 1.png"), "taken");
+    expect(await saveChatImage(root, { id: A, image: name, folder: "art" })).toBe("art/A red fox 1 2.png");
+
+    const missing = await saveChatImage(root, { id: A, image: name, folder: "missing" }).catch(
+      (error: unknown) => error,
+    );
+    expect(missing).toBeInstanceOf(ChatImageSaveError);
+    expect([(missing as ChatImageSaveError).status, (missing as ChatImageSaveError).message]).toEqual([
+      404,
+      "No such folder",
+    ]);
+    expect(await saveChatImage(root, { id: A, image: "other 1.png", folder: "art" })).toBeUndefined();
+    expect((await readdir(path.join(root, "art"))).sort()).toEqual(["A red fox 1 2.png", "a RED fox 1.png"]);
+  });
+
+  it("names a saved copy to the model with its link", async () => {
+    const root = space();
+    const { name } = await chatWithImage(root);
+    await saveChatImage(root, { id: A, image: name, folder: "" });
+    const seen: ChatMessage[][] = [];
+    await runChatTurn(root, { chat: A, scope: "", message: "where?" }, answering("There.", seen), {
+      title: untitled,
+      linkTo: (rootedPath) => `[[${rootedPath}]]`,
+    });
+    expect(seen[0]?.[1]?.content).toMatch(
+      /\(The writer saved a copy of "A red fox 1\.png" at `A red fox 1\.png`\. Its link is \[\[A red fox 1\.png\]\]\.\)$/,
+    );
+  });
+
+  it("deletes a chat's images with it", async () => {
+    const root = space();
+    await chatWithImage(root);
+    await deleteChat(root, A);
+    expect(await readChatImage(root, A, "A red fox 1.png")).toBeUndefined();
+    expect(await readdir(globalChatSessionsDir(idOf(root)))).toEqual([]);
+  });
+
+  it("skips a line naming an image or a copy that leaves out what it was", () => {
+    const lines = [
+      { type: "image", at: 1, card: "c1", name: "fox 1.png", model: "m" },
+      { type: "image", at: 2, card: "c1", name: "fox 1.png", model: "m", prompt: "a fox" },
+      { type: "saved", at: 3, image: "fox 1.png" },
+      { type: "saved", at: 4, image: "fox 1.png", path: "art/fox 1.png" },
+    ];
+    expect(parseChatLog(lines.map((line) => JSON.stringify(line)).join("\n")).map((event) => event.at)).toEqual([2, 4]);
+  });
+
+  it("names an image by its prompt's first words, up to the first clause's end", () => {
+    expect(chatImageStem("a red fox in snow at dusk, low sun")).toBe("a red fox in snow");
+    expect(chatImageStem("Portrait: a woman in a hat")).toBe("Portrait");
+    expect(chatImageStem("  logo.png for the site")).toBe("logo");
+    expect(chatImageStem("cats/dogs")).toBe("cats-dogs");
+    expect(chatImageStem("x".repeat(100))).toHaveLength(48);
+    expect(chatImageStem("...")).toBe("image");
   });
 });

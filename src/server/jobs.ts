@@ -16,6 +16,14 @@ const JOB_STAGES = ["starting", "running", "saved", "failed", "cancelled"] as co
 export type JobStage = (typeof JOB_STAGES)[number];
 export type JobKind = "video" | "image";
 
+/** A chat's image job: the chat its result is kept with, the card that
+ * asked for it, and the prompt as sent. */
+export interface JobChat {
+  id: string;
+  card: string;
+  prompt: string;
+}
+
 /** One async job, shaped as a row: flat fields, and what the provider said
  * in one nested field. */
 export interface JobRecord {
@@ -32,9 +40,11 @@ export interface JobRecord {
   document: string;
   startId?: string;
   // Where the result goes, as a rooted path resolved in the space at save
-  // time, and the folder as the node names it, for messages.
+  // time, and the folder as the node names it, for messages. A chat's job
+  // keeps its result with `chat` instead, and names no folder.
   folder: string;
   folderName: string;
+  chat?: JobChat;
   // How the result's name begins: the prefix with its dates filled, and the
   // prefix as typed, placeholders and all, "" when blank
   // (generatedResults.ts's ResultStart).
@@ -89,6 +99,16 @@ export function jobStore(): JobStore {
   return installed;
 }
 
+/** The prompt as the lists that show a job name it: one line, cut short. */
+export function jobSummary(prompt: string): string {
+  const line = prompt.replace(/\s+/g, " ").trim();
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
+
+const isJobChat = (chat: Partial<JobChat> | undefined): boolean =>
+  chat === undefined ||
+  (typeof chat?.id === "string" && typeof chat.card === "string" && typeof chat.prompt === "string");
+
 function isJobRecord(value: unknown): value is JobRecord {
   const job = value as Partial<JobRecord> | null;
   return (
@@ -102,7 +122,8 @@ function isJobRecord(value: unknown): value is JobRecord {
     typeof job.stem === "string" &&
     typeof job.model === "string" &&
     typeof job.startedAt === "number" &&
-    (JOB_STAGES as readonly string[]).includes(job.stage ?? "")
+    (JOB_STAGES as readonly string[]).includes(job.stage ?? "") &&
+    isJobChat(job.chat)
   );
 }
 

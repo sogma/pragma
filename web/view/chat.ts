@@ -16,12 +16,12 @@ import type {
   ChatSummary,
   CreateEntryResponse,
   ProposedFileEdit,
+  ProposedImage,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   type ChatMessage,
-  type ChatRequestBody,
   type FileResponse,
   fetchChat,
   fetchChats,
@@ -41,6 +41,7 @@ import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, countText, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
+import { labeledPaths } from "../lib/labeledPaths.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
@@ -50,10 +51,12 @@ import { buildUpJuggle } from "../lib/typingJuggle.ts";
 import { diffLines, renderLineDiff } from "../lineDiff.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
+import { createChatImageCards } from "../services/chatImageCards.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import type { Tabs } from "../services/tabs.ts";
+import type { ChatPick } from "./modelSelect.ts";
 
 /** The menu above the text menu's items on a link in a reply: its ways to
  * open the file, or with `{ folder }`, the folder. */
@@ -72,39 +75,20 @@ const drawn = (sentence: ChatSentence): (string | Node)[] =>
     typeof part === "string" ? part : createPathLabel(part.path, pathNames, { after: part.after, compact: true }),
   );
 
-// "Looked at:" and the image beside it, or with several, the images listed
-// under it, one a line. Not a sentence: in running text a path too long for
-// the rest of the line drops below the words whole (chat.css).
-function lookedAtRow(paths: string[]): HTMLElement {
-  const words = document.createElement("span");
-  words.className = "chat-looked-at-words";
-  words.textContent = "Looked at:";
-  const images = document.createElement("div");
-  images.className = "chat-looked-at-paths";
-  images.append(...paths.map((path) => createPathLabel(path, pathNames, { compact: true })));
-  const row = document.createElement("div");
-  row.className = paths.length > 1 ? "chat-looked-at is-list" : "chat-looked-at";
-  row.append(words, images);
-  return row;
+// An image of the chat by its name: it is in no folder a path could show.
+function chatImageName(name: string): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "chat-looked-at-name";
+  el.textContent = name;
+  return el;
 }
 
 // "Looked at 20 images in" and the folder, on one line as one image is. The
 // space's own folder has no path to label, so the words name it.
 function galleryLookRow({ folder, images }: { folder: string; images: number }): HTMLElement {
-  const words = document.createElement("span");
-  words.className = "chat-looked-at-words";
   const count = `Looked at ${images} ${images === 1 ? "image" : "images"} in`;
-  words.textContent = folder ? count : `${count} the space`;
-  const row = document.createElement("div");
-  row.className = "chat-looked-at";
-  row.append(words);
-  if (folder) {
-    const where = document.createElement("div");
-    where.className = "chat-looked-at-paths";
-    where.append(createPathLabel(folder, pathNames, { compact: true, type: "directory" }));
-    row.append(where);
-  }
-  return row;
+  if (!folder) return labeledPaths(`${count} the space`, []);
+  return labeledPaths(count, [createPathLabel(folder, pathNames, { compact: true, type: "directory" })]);
 }
 
 // Where a chat falls in the Chats list, by the day it was last used.
@@ -125,8 +109,9 @@ const RECENT_CHATS = 5;
 const GLIDE: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 
 export interface ChatDeps {
-  /** The model, effort and mode the composer's chips name for the next turn. */
-  chatPick: { request(): Pick<ChatRequestBody, "model" | "effort" | "mode"> };
+  /** The model, effort and mode the composer's chips name for the next turn,
+   * and the picker of an image card's model. */
+  chatPick: Pick<ChatPick, "request" | "imageModel">;
   /** What the writer sees: what the next turn is about, and which scope's
    * chat shows. */
   screen(): ChatScreen;
@@ -235,6 +220,12 @@ export function wireChat(deps: ChatDeps): Chat {
   const recent = document.createElement("div");
   recent.className = "chat-recent";
 
+  const imageCards = createChatImageCards({
+    imageModel: deps.chatPick.imageModel,
+    contextMenu: deps.contextMenu,
+    drawn,
+  });
+
   // The chat each scope shows, and every chat shown this session by id, so
   // one opened again is the same one, its turn still landing there.
   const threads = new Map<string, Thread>();
@@ -308,7 +299,7 @@ export function wireChat(deps: ChatDeps): Chat {
   function restored({ chat, entries }: ChatLogResponse): Thread {
     const transcript = document.createElement("div");
     transcript.className = "chat-thread";
-    transcript.append(...entries.flatMap(entryElements));
+    transcript.append(...entries.flatMap((entry) => entryElements(chat, entry)));
     // Past the end, which the browser takes as the end.
     return {
       scope: chat.scope,
@@ -320,7 +311,7 @@ export function wireChat(deps: ChatDeps): Chat {
     };
   }
 
-  function entryElements(entry: ChatEntry): HTMLElement[] {
+  function entryElements(chat: ChatSummary, entry: ChatEntry): HTMLElement[] {
     switch (entry.kind) {
       case "asked":
         return [messageElement({ role: "user", content: entry.text })];
@@ -329,6 +320,7 @@ export function wireChat(deps: ChatDeps): Chat {
       case "failed":
         return [createInlineError({ message: entry.message, need: entry.need })];
       case "card":
+        if (entry.images) return [imageCards.kept({ chat: chat.id, scope: chat.scope }, entry.text, entry.images)];
         return [entry.failure ? failureCard(entry.text) : noteCard(entry.text)];
     }
   }
@@ -443,7 +435,7 @@ export function wireChat(deps: ChatDeps): Chat {
   async function deleteKept(chat: ChatSummary): Promise<void> {
     const confirmed = await deps.dialog.confirm({
       title: "Delete chat",
-      message: `“${chat.title}” is deleted from this computer, with everything said in it.`,
+      message: `“${chat.title}” is deleted from this computer, with everything said in it and the images made in it.`,
       confirmLabel: "Delete",
       danger: true,
     });
@@ -530,8 +522,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // A card's keeper: each call keeps the card's words as they now stand.
-  function cardKeeper(thread: Thread, failure?: true): (text: ChatSentence, note?: string) => void {
-    const id = randomId();
+  function cardKeeper(thread: Thread, failure?: true, id = randomId()): (text: ChatSentence, note?: string) => void {
     return (text, note) => keep(thread, { card: { id, text, ...(failure && { failure }) }, ...(note && { note }) });
   }
 
@@ -633,7 +624,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // The reply, or why there was none, and each image the copilot looked at,
   // since each one went to the model.
   function answerElements(
-    answer: Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery">,
+    answer: Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages">,
   ): HTMLElement[] {
     const elements: HTMLElement[] = [];
     if (answer.unanswered) {
@@ -642,9 +633,21 @@ export function wireChat(deps: ChatDeps): Chat {
     } else {
       elements.push(messageElement({ role: "assistant", content: answer.reply }));
     }
-    if (answer.lookedAt) elements.push(lookCard(lookedAtRow(answer.lookedAt)));
+    const label = (path: string) => createPathLabel(path, pathNames, { compact: true });
+    if (answer.lookedAt) elements.push(lookCard(labeledPaths("Looked at:", answer.lookedAt.map(label))));
     if (answer.lookedAtGallery) elements.push(lookCard(galleryLookRow(answer.lookedAtGallery)));
+    if (answer.lookedAtChatImages) {
+      elements.push(lookCard(labeledPaths("Looked at:", answer.lookedAtChatImages.map(chatImageName))));
+    }
     return elements;
+  }
+
+  // The copilot's image, made only once the writer generates it on the card:
+  // a click spends money, so Editing shows the card too.
+  function appendImageCard(thread: Thread, image: ProposedImage): void {
+    const card = randomId();
+    const place = { chat: thread.chat, scope: thread.scope, card, keep: cardKeeper(thread, undefined, card) };
+    append(thread, imageCards.proposed(place, image));
   }
 
   // Shared by the confirm cards below, whose buttons are identical but for
@@ -1132,7 +1135,7 @@ export function wireChat(deps: ChatDeps): Chat {
       await thread.kept;
       const pick = deps.chatPick.request();
       const response = await postChat(focused, { chat: thread.chat, scope: thread.scope, message: text }, pick, beside);
-      const { currentDocumentEdit, proposedDocument, proposedEdit } = response;
+      const { currentDocumentEdit, proposedDocument, proposedEdit, proposedImage } = response;
       stopWaiting();
       for (const el of answerElements(response)) append(thread, el);
       // The mode the turn was sent in, not the chip's now: the model was told
@@ -1147,6 +1150,7 @@ export function wireChat(deps: ChatDeps): Chat {
         if (proposedDocument) appendCreateConfirmCard(thread, proposedDocument);
         if (proposedEdit) appendInlineProposal(thread, proposedEdit);
       }
+      if (proposedImage) appendImageCard(thread, proposedImage);
     } catch (error) {
       stopWaiting();
       const message = error instanceof Error ? error.message : "Chat request failed.";

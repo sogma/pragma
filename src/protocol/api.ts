@@ -1555,14 +1555,26 @@ export interface ChatResponse {
   // the one currently open. `before` is the file's current text, sent down so
   // the confirm card can render the diff without a second fetch.
   proposedEdit?: ProposedFileEdit;
+  // Set when the copilot proposes an image. Nothing is made until the writer
+  // picks the image model on its card and generates it there.
+  proposedImage?: ProposedImage;
   // The images the copilot looked at this turn, by space path: each one was
   // sent to the model, which the writer is told under the reply.
   lookedAt?: string[];
+  // The same for images made in this chat, by name.
+  lookedAtChatImages?: string[];
   // Set when the copilot looked at a gallery's thumbnails this turn: the
   // folder, by space path ("" for the space's own), and how many were sent.
   lookedAtGallery?: { folder: string; images: number };
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
+}
+
+/** An image the copilot proposes: the prompt for an image model, and the
+ * aspect ratio it asks for, one of IMAGE_ASPECT_RATIOS (aspectRatio.ts). */
+export interface ProposedImage {
+  prompt: string;
+  aspectRatio?: string;
 }
 
 /** Why a turn ended without a reply: a model call spent its whole output
@@ -1609,13 +1621,27 @@ export function isChatSentence(value: unknown): value is ChatSentence {
   );
 }
 
+/** An image made in a chat and kept with it, never in the space: its name
+ * among the chat's images, the model that made it, the prompt it was made
+ * from, and the rooted paths the writer saved copies of it at. */
+export interface ChatImage {
+  name: string;
+  model: string;
+  prompt: string;
+  saved?: string[];
+}
+
 /** What a reopened chat shows, in order: each message, each reply or why
- * there was none, each turn that failed, and each card in its last words. */
+ * there was none, each turn that failed, and each card in its last words,
+ * with the images made from it. */
 export type ChatEntry =
   | { kind: "asked"; text: string }
-  | ({ kind: "answered" } & Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery">)
+  | ({ kind: "answered" } & Pick<
+      ChatResponse,
+      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages"
+    >)
   | { kind: "failed"; message: string; need?: SetupNeed }
-  | { kind: "card"; text: ChatSentence; failure?: true };
+  | { kind: "card"; text: ChatSentence; failure?: true; images?: ChatImage[] };
 
 export interface ChatListResponse {
   chats: ChatSummary[];
@@ -1642,6 +1668,36 @@ export interface ChatRenameRequestBody {
 
 export interface ChatDeleteRequestBody {
   id: string;
+}
+
+/** POST /api/chats/images: makes an image for a chat's card, on `model`, a
+ * "<providerId>/<model>" ref or blank for the default image model. */
+export interface ChatImageRequestBody {
+  id: string;
+  card: string;
+  prompt: string;
+  model?: string;
+  aspectRatio?: string;
+}
+
+/** The image made and kept with the chat, and what its model changed or
+ * ignored, said for a person to read. GET /api/chats/images?id=&name= serves
+ * its bytes. */
+export interface ChatImageResponse {
+  image: ChatImage;
+  warnings: string[];
+}
+
+/** POST /api/chats/images/save: copies a chat's image into `folder`, a rooted
+ * path, under its own name or, when that is taken, the name stepped around it. */
+export interface ChatImageSaveRequestBody {
+  id: string;
+  image: string;
+  folder: string;
+}
+
+export interface ChatImageSaveResponse {
+  path: string;
 }
 
 // ---- /api/git/*

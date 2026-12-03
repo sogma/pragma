@@ -137,6 +137,9 @@ beforeEach(async () => {
     sleep: () => new Promise((wake) => setTimeout(wake, 1)),
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
+    keepChatImage: async () => {
+      throw new Error("no chats here");
+    },
   });
 });
 
@@ -256,6 +259,9 @@ describe("performSandboxGenerateVideo", () => {
       sleep: () => new Promise((wake) => setTimeout(wake, 1)),
       now: Date.now,
       spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
+      keepChatImage: async () => {
+        throw new Error("no chats here");
+      },
     });
     const reference = (pin: number) => ({ pin, mediaType: "image/png", data: PNG_BASE64 });
     const references = [reference(2), reference(5)];
@@ -510,6 +516,9 @@ describe("video references", () => {
       sleep: () => new Promise((wake) => setTimeout(wake, 1)),
       now: Date.now,
       spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
+      keepChatImage: async () => {
+        throw new Error("no chats here");
+      },
     });
   const send = (fields: Partial<GenerateVideoRequestBody>, modelId = "seedance_2_0") =>
     performSandboxGenerateVideo(space, doc, body(fields), undefined, runnerOn(modelId));

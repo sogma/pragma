@@ -288,7 +288,7 @@ export function createSpaceManager(deps: SpaceManagerDeps): SpaceManager {
       const target = spaceTarget(arg);
       const confirmed = await deps.dialog.confirm({
         title: "Remove from list",
-        message: `Pragma stops listing “${target.label}” and deletes what this computer keeps for it: tabs and view settings, Copilot chats, approved capabilities, API tokens and History. The folder and its files are left alone.`,
+        message: `Pragma stops listing “${target.label}” and deletes what this computer keeps for it: tabs and view settings, Copilot chats and the images made in them, approved capabilities, API tokens and History. The folder and its files are left alone.`,
         confirmLabel: "Remove",
         danger: true,
       });

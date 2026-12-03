@@ -1,0 +1,89 @@
+/* A chat's image card: the prompt in a field of its own, the image model and
+   the aspect ratio under it as the composer's chips (chat-composer.css), and
+   each image made in a tile under those. */
+.chat-image-prompt {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: var(--ui-font-size);
+  line-height: 1.4;
+  resize: vertical;
+}
+
+/* Grows with its text up to the cap, where a textarea can size to its text. */
+@supports (field-sizing: content) {
+  .chat-image-prompt {
+    field-sizing: content;
+    max-height: 12lh;
+    resize: none;
+  }
+}
+
+/* The chips' marks line up with the prompt's text above them. */
+.chat-image-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: -4px;
+}
+
+.chat-image-chip {
+  min-width: 0;
+}
+
+.chat-image-tiles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* No room kept in the card's column before the first image. */
+.chat-image-tiles:empty {
+  display: none;
+}
+
+/* Positioned, its overflow shown, for the sweep that marks an image
+   arriving (sweep.ts). */
+.chat-image {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+/* The whole image, centered, as wide as the card lets it, never taller than
+   most of the chat. */
+.chat-image-picture {
+  display: block;
+  align-self: center;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: var(--control-radius);
+  cursor: grab;
+}
+
+.chat-image-name {
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where an image being made lands, in its asked shape within the picture's
+   own bounds, the juggling dots (chat.css) at its middle. */
+.chat-image-pending {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: min(100%, calc(360px * var(--chat-image-ratio)));
+  aspect-ratio: var(--chat-image-ratio);
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+
+.chat-image-name,
+.chat-image-warning,
+.chat-image-copies {
+  color: var(--text-secondary);
+}

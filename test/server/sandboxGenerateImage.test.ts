@@ -442,6 +442,9 @@ describe("an image a provider makes as a job", () => {
       sleep: () => new Promise((wake) => setTimeout(wake, 1)),
       now: Date.now,
       spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
+      keepChatImage: async () => {
+        throw new Error("no chats here");
+      },
     });
     return { records, starts, resolveJobs, runner, checks: () => checks };
   }
