@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import type { FlowNodeInstance } from "../../../../src/protocol/types.ts";
 import type { FlowFileResponse, Tab } from "../../../../web/core/apiClient.ts";
 import type { FlowViewDeps } from "../../../../web/flow/xyflowAdapter.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
@@ -11,7 +12,14 @@ import { testPreviewSources } from "../../support/previewSources.ts";
 
 type PaneHooks = Pick<
   FlowViewDeps,
-  "problems" | "spent" | "onRunsChange" | "previewResult" | "onViewportChange" | "onAppModeChange"
+  | "problems"
+  | "spent"
+  | "onRunsChange"
+  | "previewResult"
+  | "onViewportChange"
+  | "onAppModeChange"
+  | "onSelectedNodeChange"
+  | "showNodeInfo"
 >;
 
 // The canvas is xyflow's, and not what this pane adds; a stand-in keeps the
@@ -22,6 +30,7 @@ const canvas = vi.hoisted(() => ({
   render: undefined as undefined | ((file: unknown, local?: unknown) => void),
   differs: false,
   setDefaultView: undefined as undefined | (() => Promise<boolean>),
+  selected: undefined as undefined | FlowNodeInstance,
 }));
 vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
   createFlowView: (_elements: unknown, deps: PaneHooks) => {
@@ -36,6 +45,7 @@ vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
       clear: vi.fn(),
       getFileName: () => undefined,
       isAppModeActive: () => false,
+      selectedNode: () => canvas.selected,
       hasTransient: () => false,
       dismissTransient: vi.fn(),
       setMetadata: canvas.setMetadata,
@@ -181,6 +191,74 @@ describe("flowPane", () => {
     pane.clearInput();
     expect(preview.hidden).toBe(true);
     pane.element.remove();
+  });
+
+  it("shows the selected node's facts in Info, gives way to a result's preview, and comes back as it closes", async () => {
+    const pane = setup();
+    document.body.append(pane.element);
+    await pane.setInput(tab, current, file());
+    const select = (node: FlowNodeInstance | undefined) => {
+      canvas.selected = node;
+      canvas.deps?.onSelectedNodeChange();
+    };
+    const shownInInfo = () =>
+      [...(pane.inspector?.querySelectorAll<HTMLElement>(".inspector-section:not([hidden])") ?? [])].map((section) => [
+        section.querySelector(".inspector-section-title")?.textContent,
+        ...[...section.querySelectorAll(".meta-row")].map(
+          (row) => `${row.querySelector(".meta-key")?.textContent}: ${row.querySelector(".meta-value")?.textContent}`,
+        ),
+      ]);
+    const joinFacts = [
+      "Selected Node",
+      "Type: Text / Join Text",
+      "Id: joinText-1",
+      "Current version: 1.0",
+      "Saved version: 0.9",
+      "Description: Texts, joined by a separator.",
+    ];
+
+    select({
+      id: "joinText-1",
+      type: "joinText",
+      typeVersion: "0.9",
+      position: { x: 0, y: 0 },
+      config: { separator: ", " },
+    });
+    expect([pane.inspector?.hidden, shownInInfo()]).toEqual([false, [joinFacts]]);
+
+    canvas.deps?.previewResult("art/a-0123456789ab.png");
+    expect(shownInInfo().map(([title]) => title)).toEqual(["Selected Image"]);
+    pane.dismissTransient?.();
+    expect(shownInInfo()).toEqual([joinFacts]);
+
+    // An Applet's Path is the folder holding it on disk, as every Path in
+    // Info, its stored path read from the Flow's folder.
+    select({
+      id: "applet-1",
+      type: "applet",
+      position: { x: 0, y: 0 },
+      config: { appletPath: "tools/count.applet.html" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shownInInfo()[0]?.at(-1)).toBe("Path: /home/me/space/flows/tools");
+
+    select(undefined);
+    expect([pane.inspector?.hidden, shownInInfo()]).toEqual([true, []]);
+    pane.element.remove();
+  });
+
+  it("shows the Info tab on the node menu's Show info, marking the node's section there", async () => {
+    const showInfo = vi.fn();
+    const pane = setup(vi.fn(), { showInfo });
+    await pane.setInput(tab, current, file());
+    canvas.selected = { id: "joinText-1", type: "joinText", position: { x: 0, y: 0 }, config: {} };
+    canvas.deps?.onSelectedNodeChange();
+
+    canvas.deps?.showNodeInfo();
+    const section = pane.inspector?.querySelector<HTMLElement>(".inspector-section:not([hidden])");
+    expect([showInfo.mock.calls.length, section?.textContent?.startsWith("Selected Node")]).toEqual([1, true]);
+    expect(section?.classList.contains("flash")).toBe(true);
+    canvas.selected = undefined;
   });
 
   it("shows the flow's description to edit in its Properties-tab section, and nothing of it in Info", async () => {

@@ -18,6 +18,7 @@ export interface NodeSelection {
 export function createNodeSelection(
   pane: HTMLElement,
   cardOf: (nodeId: string) => HTMLElement | undefined,
+  onChange: () => void,
 ): NodeSelection {
   let id: string | null = null;
   function select(nodeId: string | null): void {
@@ -25,6 +26,7 @@ export function createNodeSelection(
     if (id) cardOf(id)?.classList.remove("selected");
     id = nodeId;
     if (id) cardOf(id)?.classList.add("selected");
+    onChange();
   }
   // In the capture phase: a mousedown on the pane also starts a d3-zoom pan,
   // which calls stopImmediatePropagation, and a pin's connection drag and
@@ -50,7 +52,9 @@ export function createNodeSelection(
     },
     select,
     forget(nodeId) {
-      if (id === nodeId) id = null;
+      if (id !== nodeId) return;
+      id = null;
+      onChange();
     },
   };
 }

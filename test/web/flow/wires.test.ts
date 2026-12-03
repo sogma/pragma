@@ -31,6 +31,7 @@ function setup(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[], locked?: Do
     contextMenu,
     modelLists: emptyModelLists(),
     onRendered: vi.fn(),
+    onSelectedNodeChange: vi.fn(),
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
   } as unknown as Parameters<typeof createFlowView>[1]);
   const file: FlowFileResponse = {

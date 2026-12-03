@@ -15,13 +15,16 @@ import {
   type PreviewSources,
   previewedFile,
   type SelectedReads,
+  type SelectedSection,
   servedPreviewSources,
 } from "../../filePreview.ts";
 import type { CanvasRunHost } from "../../flow/canvasRun.ts";
 import { createFlowElements } from "../../flow/flowElements.ts";
 import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
+import { createSelectedNodeSection } from "../../flow/selectedNodeSection.ts";
 import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyflowAdapter.ts";
+import { flash } from "../../lib/flash.ts";
 import { bindFrameStats } from "../../lib/frameStats.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
@@ -35,7 +38,15 @@ import type { MetadataProperties } from "../metadataProperties.ts";
 export interface FlowPaneDeps
   extends Omit<
       FlowViewDeps,
-      "problems" | "spent" | "previewResult" | "viewContext" | "onRunsChange" | "onViewportChange" | "onAppModeChange"
+      | "problems"
+      | "spent"
+      | "previewResult"
+      | "viewContext"
+      | "onRunsChange"
+      | "onViewportChange"
+      | "onAppModeChange"
+      | "onSelectedNodeChange"
+      | "showNodeInfo"
     >,
     CanvasRunHost {
   // How many runs and jobs of the shown Flow are going, for the toolbar.
@@ -47,6 +58,8 @@ export interface FlowPaneDeps
   onViewChange: () => void;
   // Keeps whether the Flow at `path` shows App mode on this install.
   saveAppMode: (path: string, appMode: boolean) => Promise<void>;
+  // The inspector's Info tab, shown.
+  showInfo: () => void;
   loadFile: (path: string) => Promise<FileResponse>;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
@@ -84,6 +97,7 @@ export type FlowPaneWiring = Omit<
   | "onPlaceChange"
   | "onViewChange"
   | "showRuns"
+  | "showInfo"
   | "notices"
   | "previewSources"
   | "openPath"
@@ -111,6 +125,7 @@ export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescripto
         onViewChange: () => group.viewChanged(),
         saveAppMode: postFlowAppMode,
         showRuns: () => group.showRuns(),
+        showInfo: () => group.showInfo(),
         notices: group.notices,
         openToSide: group.openToSide,
       }),
@@ -175,16 +190,36 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     onPlaceChange,
     onViewChange,
     saveAppMode,
+    showInfo,
     ...viewDeps
   } = deps;
   const elements = createFlowElements();
   // The context the Flow's tab is seen in: its previews' guides and look,
   // and the folder Save frame offers for its clips.
   let context = "";
+  // Info shows one at a time: a result's preview shows its file, and closing
+  // it brings back the node selected under it.
   const selected = createSelectedSection(previewSources);
+  const selectedNode = createSelectedNodeSection(previewSources, () => shown ?? "");
+  const inspector = document.createElement("div");
+  inspector.append(selectedNode.section, selected.section);
+  let previewing = false;
+  const showSelectedNode = (): void => {
+    selectedNode.show(previewing ? undefined : flowView.selectedNode());
+    inspector.hidden = selectedNode.section.hidden && selected.section.hidden;
+  };
+  const details: SelectedSection = {
+    section: selected.section,
+    show(entry) {
+      previewing = entry !== undefined;
+      selected.show(entry);
+      showSelectedNode();
+    },
+  };
+  inspector.hidden = true;
   const results = createResultPreview(elements.root, {
     ...previewSources,
-    details: selected,
+    details,
     context: () => context,
     loadFile,
     formats,
@@ -249,6 +284,12 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       void saveAppMode(shown, appMode).catch(() => undefined);
       onViewChange();
     },
+    onSelectedNodeChange: showSelectedNode,
+    // The node's facts were asked for where the writer may not be looking.
+    showNodeInfo: () => {
+      showInfo();
+      flash(selectedNode.section);
+    },
   });
   const stats = bindFrameStats(elements.hudStats, showStats);
   const properties = metadataProperties();
@@ -263,7 +304,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       toggle: () => flowView.appModeDesign.setDesigning(!flowView.appModeDesign.isDesigning()),
       available: () => flowView.isAppModeActive(),
     },
-    inspector: selected.section,
+    inspector,
     properties: properties.section,
     tools: jobs.element,
     flowView,

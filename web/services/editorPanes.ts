@@ -22,9 +22,9 @@ export interface EditorPane {
   // The pane's own DOM subtree, mounted into the group's host while active.
   readonly element: HTMLElement;
   // What this kind knows about the open file beyond the facts every file
-  // shares, such as an image's dimensions, and about the file it points at
-  // apart from its own. Mounted in the assistant's Info tab while the pane
-  // is. One element for the pane's life, kept current by the pane, so it
+  // shares, such as an image's dimensions, and about the file or Flow node it
+  // points at apart from its own. Mounted in the assistant's Info tab while
+  // the pane is. One element for the pane's life, kept current by the pane, so it
   // never has to be re-fetched on an open. Absent for a kind with neither.
   readonly inspector?: HTMLElement;
   // The pane's own controls in the floating toolbar, mounted before the
@@ -175,6 +175,8 @@ export interface PaneGroup {
   // the inspector's Tools tab.
   setFlowRuns(count: number): void;
   showRuns(): void;
+  // The inspector's Info tab, where the pane's own section is, shown.
+  showInfo(): void;
   setAddPropertyAvailable(available: boolean): void;
   // Shown in the status bar while this group has focus.
   reportWordCount(count: { words: number; chars: number }): void;

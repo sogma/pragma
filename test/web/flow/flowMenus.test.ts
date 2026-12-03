@@ -37,6 +37,8 @@ function setup(overrides: Partial<FlowMenuDeps> = {}) {
     createNode: vi.fn(async () => {}),
     cloneNode: vi.fn(),
     removeNode: vi.fn(),
+    select: vi.fn(),
+    showNodeInfo: vi.fn(),
     ...overrides,
   };
   return { menus: createFlowMenus(deps), deps, cards, graph, flowNodeById, opened };
@@ -89,7 +91,7 @@ describe("flowMenus: node menu", () => {
       "Rename…",
       "Comment…",
       "Hide unused pins",
-      "Info",
+      "Show info",
       "Disable",
       "Clone",
       "Remove",
@@ -179,7 +181,7 @@ describe("flowMenus: node menu", () => {
   });
 
   // contextMenu.ts draws a separator wherever the group changes.
-  it("sets Info apart from the edits above it and from Disable, Clone and Remove below it", () => {
+  it("sets Show info apart from the edits above it and from Disable, Clone and Remove below it", () => {
     const { menus, flowNodeById, opened } = setup();
     flowNodeById.set("toggleText-1", {
       id: "toggleText-1",
@@ -196,15 +198,17 @@ describe("flowMenus: node menu", () => {
       ["Rename…", undefined],
       ["Comment…", undefined],
       ["Hide unused pins", undefined],
-      ["Info", "info"],
+      ["Show info", "info"],
       ["Disable", "graph"],
       ["Clone", "graph"],
       ["Remove", "graph"],
     ]);
   });
 
-  it("names the node's id first under Info", () => {
-    const { menus, flowNodeById, opened } = setup();
+  // A menu opened with no press first, as a long press may, still shows
+  // its own node, not whichever was selected.
+  it("selects its node on Show info, then shows it in the Info tab, listing no facts of its own", () => {
+    const { menus, deps, flowNodeById, opened } = setup();
     flowNodeById.set("toggleText-1", {
       id: "toggleText-1",
       type: "toggleText",
@@ -213,11 +217,14 @@ describe("flowMenus: node menu", () => {
     } as FlowNodeInstance);
 
     menus.openNodeMenu(0, 0, "toggleText-1", vi.fn(), vi.fn(), vi.fn());
-    const info = opened[0].items?.find((item) => item.label === "Info")?.submenu;
-    if (!Array.isArray(info)) throw new Error("Info has no flyout");
+    const showInfo = opened[0].items?.find((item) => item.label === "Show info");
+    expect(showInfo?.submenu).toBeUndefined();
+    showInfo?.run?.({} as never, undefined);
 
-    expect(labels(info)).toEqual(["Id", "Current version", "Saved version"]);
-    expect(info[0].detail).toBe("toggleText-1");
+    expect(deps.select).toHaveBeenCalledWith("toggleText-1");
+    const [selected] = vi.mocked(deps.select).mock.invocationCallOrder;
+    const [shown] = vi.mocked(deps.showNodeInfo).mock.invocationCallOrder;
+    expect(selected).toBeLessThan(shown);
   });
 
   // No confirmation: Undo brings the node back.

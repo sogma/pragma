@@ -1,0 +1,69 @@
+// The Info tab's "Selected Node" section: facts about the node selected on
+// the canvas, never its values. Those are the Flow's content, and its card
+// already shows them.
+import { APPLET_NODE_TYPE, appletNodeConfig } from "../../src/protocol/appletNode.ts";
+import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
+import type { FlowNodeInstance } from "../../src/protocol/types.ts";
+import type { SelectedReads } from "../filePreview.ts";
+import {
+  appendCodeRow,
+  appendMetaRow,
+  appendSystemFolderRow,
+  createInspectorSection,
+  showSystemFolder,
+} from "../lib/dom.ts";
+import { flowTreePath } from "./flowPaths.ts";
+
+export interface SelectedNodeSection {
+  /** Hidden while no node is shown. */
+  readonly section: HTMLElement;
+  /** Shows `node`, or hides the section. The node already shown draws
+   * nothing again, so a caller may call it on every change. */
+  show(node: FlowNodeInstance | undefined): void;
+}
+
+/** `flowPath` names the Flow shown, which the paths its nodes store are
+ * read from. */
+export function createSelectedNodeSection(
+  reads: Pick<SelectedReads, "fileInfo">,
+  flowPath: () => string,
+): SelectedNodeSection {
+  const { section, body } = createInspectorSection("Selected Node");
+  body.className = "meta-rows";
+  let shown: string | undefined;
+
+  return {
+    section,
+    show(node) {
+      const stored = node?.type === APPLET_NODE_TYPE ? appletNodeConfig(node.config).appletPath : undefined;
+      const appletPath = stored ? flowTreePath(flowPath(), stored) : undefined;
+      const key = node && JSON.stringify([node.id, node.type, appletPath]);
+      if (key === shown) return;
+      shown = key;
+      section.hidden = node === undefined;
+      body.replaceChildren();
+      if (!node) return;
+      const definition = FLOW_NODE_REGISTRY[node.type];
+      // Category, then name: the way to the node in the add-node menu.
+      appendMetaRow(body, "Type", definition ? `${definition.category} / ${definition.label}` : node.type);
+      appendCodeRow(body, "Id", node.id);
+      // Current is the type's; Saved is the one stamped on the node as it was
+      // made, absent counting as current: a flag that its config may predate
+      // the type's shape, not a claim about which code ran.
+      appendMetaRow(body, "Current version", definition?.version ?? "Unknown");
+      appendMetaRow(body, "Saved version", node.typeVersion ?? definition?.version ?? "Unknown");
+      if (definition) appendMetaRow(body, "Description", definition.description);
+      if (!appletPath) return;
+      // The folder holding the Applet on disk, as every Path row in Info
+      // reads; its card names the file.
+      const path = appendSystemFolderRow(body);
+      reads.fileInfo(appletPath).then(
+        ({ systemFolder }) => {
+          if (systemFolder) showSystemFolder(path, systemFolder);
+          else path.parentElement?.remove();
+        },
+        () => path.parentElement?.remove(),
+      );
+    },
+  };
+}

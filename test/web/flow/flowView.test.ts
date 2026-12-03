@@ -91,6 +91,7 @@ function setup() {
     modelLists: emptyModelLists(),
     onRendered: vi.fn(),
     onAppModeChange: vi.fn(),
+    onSelectedNodeChange: vi.fn(),
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
   } as unknown as Parameters<typeof createFlowView>[1]);
   view.render(file());
@@ -243,6 +244,7 @@ describe("flowView default view", () => {
       onRendered: vi.fn(),
       onAppModeChange,
       onViewportChange,
+      onSelectedNodeChange: vi.fn(),
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
     // The toolbar's zoom slider: a d3-zoom gesture that ends at once.
@@ -439,6 +441,7 @@ describe("opening a Flow", () => {
       modelLists: emptyModelLists(),
       onRendered: vi.fn(),
       onAppModeChange: vi.fn(),
+      onSelectedNodeChange: vi.fn(),
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
     const first: FlowNodeInstance = {
@@ -477,6 +480,7 @@ function guardedView(nodes: FlowNodeInstance[]) {
     dialog: { confirm: vi.fn(async () => true) },
     onRendered: vi.fn(),
     onAppModeChange: vi.fn(),
+    onSelectedNodeChange: vi.fn(),
     problems: { onGraphChange, fileMissing: vi.fn() },
   } as unknown as Parameters<typeof createFlowView>[1]);
   view.render(flowFile("flows/guard.flow.html", nodes));
@@ -541,6 +545,7 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
   document.body.append(elements.root);
   const scheduleSave = vi.fn();
   const contextMenu = { open: vi.fn() };
+  const onSelectedNodeChange = vi.fn();
   const view = createFlowView(elements, {
     scheduleSave,
     saveNow: vi.fn(async () => true),
@@ -548,6 +553,7 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
     modelLists: emptyModelLists(),
     onRendered: vi.fn(),
     onAppModeChange: vi.fn(),
+    onSelectedNodeChange,
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     onRunsChange: vi.fn(),
     showRuns: vi.fn(),
@@ -588,7 +594,7 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
   };
   const saved = () => parseFlowFile(scheduleSave.mock.calls.at(-1)?.[1])?.graph;
   const savedIds = () => saved()?.nodes.map((node) => node.id);
-  return { card, click, contextMenu, elements, press, saved, savedIds, type, view };
+  return { card, click, contextMenu, elements, onSelectedNodeChange, press, saved, savedIds, type, view };
 }
 
 const joinNode = (id: string, x = 0): FlowNodeInstance => ({ id, type: "joinText", position: { x, y: 0 }, config: {} });
@@ -706,26 +712,43 @@ describe("flowView keys", () => {
     expect(card("joinText-1")?.classList.contains("selected")).toBe(false);
   });
 
-  // What the copilot is told of: the canvas's selection, which a press
-  // outside the canvas, such as in the chat, leaves alone.
+  // What the copilot is told of and Info shows: the canvas's selection,
+  // which a press outside the canvas, such as in the chat, leaves alone.
   it("reports the selected node until Escape or a press on empty canvas, and none in App mode", () => {
-    const { card, click, elements, view } = keyedView([joinNode("joinText-1"), showNode("showText-2")]);
-    expect(view.selectedNode()).toBeUndefined();
+    const { card, click, elements, onSelectedNodeChange, view } = keyedView([
+      joinNode("joinText-1"),
+      showNode("showText-2"),
+    ]);
+    const selected = () => view.selectedNode()?.id;
+    const told = () => {
+      const count = onSelectedNodeChange.mock.calls.length;
+      onSelectedNodeChange.mockClear();
+      return count > 0;
+    };
+    expect(selected()).toBeUndefined();
     click(card("showText-2") as HTMLElement);
-    expect(view.selectedNode()).toBe("showText-2");
+    expect([selected(), view.selectedNode()?.type, told()]).toEqual(["showText-2", "showText", true]);
     click(document.body);
-    expect(view.selectedNode()).toBe("showText-2");
+    expect([selected(), told()]).toEqual(["showText-2", false]);
 
     view.toggleAppMode();
-    expect(view.selectedNode()).toBeUndefined();
+    expect([selected(), told()]).toEqual([undefined, true]);
     view.toggleAppMode();
-    expect(view.selectedNode()).toBe("showText-2");
+    expect([selected(), told()]).toEqual(["showText-2", true]);
 
     view.dismissTransient();
-    expect(view.selectedNode()).toBeUndefined();
+    expect([selected(), told()]).toEqual([undefined, true]);
     click(card("joinText-1") as HTMLElement);
     click(elements.pane);
-    expect(view.selectedNode()).toBeUndefined();
+    expect([selected(), told()]).toEqual([undefined, true]);
+  });
+
+  it("tells of a selected node's removal", () => {
+    const { card, click, onSelectedNodeChange, press, view } = keyedView([joinNode("joinText-1")]);
+    click(card("joinText-1") as HTMLElement);
+    onSelectedNodeChange.mockClear();
+    press("Delete");
+    expect([view.selectedNode(), onSelectedNodeChange.mock.calls.length > 0]).toEqual([undefined, true]);
   });
 
   it("takes no keys in App mode or on a locked Flow", () => {

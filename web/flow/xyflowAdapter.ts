@@ -52,6 +52,7 @@ import { brokerCapability, flowBrokerCapabilities, flowUnattendedGrant } from ".
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { measureHandles, meetingPoint } from "./joinedPins.ts";
 import { createModelFields } from "./modelOptions.ts";
+import { freshNode, nextIdSuffix } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, NODE_WIDTH, type NodeCardDeps } from "./nodeCard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
 import { createWires } from "./wires.ts";
@@ -77,6 +78,11 @@ export interface FlowViewDeps {
   // reported for this install to keep, never saved to the file.
   onViewportChange: (viewport: Viewport) => void;
   onAppModeChange: (appMode: boolean) => void;
+  // What selectedNode() gives may have changed: the selection moved, App
+  // mode switched, or the graph changed under it.
+  onSelectedNodeChange: () => void;
+  // The node menu's Show info, once its node is selected.
+  showNodeInfo: () => void;
   // The pane's problem report: the live graph after every change, locked or not, and cards' missing files.
   problems: Pick<FlowSavesDeps, "onGraphChange"> & Pick<NodeCardDeps, "fileMissing">;
   // The status bar's indicator while a run's model call goes, and the
@@ -127,9 +133,9 @@ export interface FlowView {
   // the node selection.
   hasTransient(): boolean;
   dismissTransient(): void;
-  // The node selected on the canvas, which the copilot is told of. None
-  // while App mode hides the canvas.
-  selectedNode(): string | undefined;
+  // The node selected on the canvas, which the copilot is told of and the
+  // Info tab shows. None while App mode hides the canvas.
+  selectedNode(): FlowNodeInstance | undefined;
   // The canvas's keys (flowKeys.ts): Undo, Redo, and removing or disabling the
   // selected node. Each applies only while focus is on the canvas, not a field.
   canEdit(edit: CanvasEdit): boolean;
@@ -157,7 +163,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const flowNodeById = new Map<string, FlowNodeInstance>();
   const nodeLookup = new Map<string, InternalNodeBase>();
   const nodeEls = new Map<string, HTMLDivElement>();
-  const selection = createNodeSelection(elements.pane, (nodeId) => nodeEls.get(nodeId));
+  const selection = createNodeSelection(elements.pane, (nodeId) => nodeEls.get(nodeId), deps.onSelectedNodeChange);
   const dragInstances = new Map<string, XYDragInstance>();
   // loadImage's picked bytes plus the File's own name — ephemeral, never
   // persisted (see flowExecutors.ts's NodeExecutionContext).
@@ -187,9 +193,11 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     notice: elements.lockNotice,
   });
   // Every change also goes to the Flow's undo history (flowHistory.ts).
+  // Picking another Applet changes what the inspector shows of its node.
   const persistGraph = (): void => {
     saves.persist();
     if (!locked()) history.changed(graph);
+    deps.onSelectedNodeChange();
   };
   const saveGraphNow = saves.saveNow;
 
@@ -420,6 +428,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     createNode,
     cloneNode,
     removeNode,
+    select: selection.select,
+    showNodeInfo: deps.showNodeInfo,
   });
 
   // What the node cards and App mode both work through: this view's
@@ -536,12 +546,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   async function createNode(type: string, x: number, y: number, seed?: NodeConfig): Promise<void> {
     const definition = FLOW_NODE_REGISTRY[type];
     if (!definition) return;
-    const id = `${type}-${nextNodeSuffix++}`;
-    const config: NodeConfig = { ...seed };
-    for (const widget of definition.inputWidgets ?? []) {
-      if (widget.defaultValue !== undefined) config[widget.portId] ??= widget.defaultValue;
-    }
-    const flowNode: FlowNodeInstance = { id, type, typeVersion: definition.version, position: { x, y }, config };
+    const flowNode = freshNode(definition, `${type}-${nextNodeSuffix++}`, { x, y }, seed);
     const added = withEnd(flowNode, () => `forEachEnd-${nextNodeSuffix++}`);
     graph.nodes.push(...added);
     // A seeded path is a file the writer just dragged in. The grant and the
@@ -706,15 +711,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       for (const node of file.graph.nodes) mountNode(node);
       for (const node of file.graph.nodes) cards.syncWiring(node);
       canvasView.show(local?.viewport ?? file.graph.viewport);
-      // nextNodeSuffix always starts at 1 per view construction — bump it
-      // past any trailing "-N" already present in a loaded id, otherwise
-      // the "add node" menu can mint an id that collides with one already
-      // on the canvas (Map.set on collision silently overwrites, orphaning
-      // the earlier node's DOM).
-      for (const node of file.graph.nodes) {
-        const match = /-(\d+)$/.exec(node.id);
-        if (match) nextNodeSuffix = Math.max(nextNodeSuffix, Number(match[1]) + 1);
-      }
+      nextNodeSuffix = Math.max(nextNodeSuffix, nextIdSuffix(file.graph.nodes));
       renderEdges();
       // After every node has mounted and the edges are drawn: building the
       // App mode form reads the live graph's nodes and edges, not file.graph.
@@ -739,7 +736,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       if (zoom.isOpen()) zoom.dismiss();
       else selection.select(null);
     },
-    selectedNode: () => (appMode.isActive() ? undefined : (selection.id ?? undefined)),
+    selectedNode: () => (appMode.isActive() || selection.id === null ? undefined : flowNodeById.get(selection.id)),
     canEdit(edit) {
       if (!canvasHasKeys()) return false;
       if (edit !== "undo" && edit !== "redo") return selection.id !== null;
@@ -754,6 +751,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       if (!activeFlow) return;
       appMode.setActive(!appMode.isActive());
       deps.onAppModeChange(appMode.isActive());
+      deps.onSelectedNodeChange();
     },
     isAppModeActive: () => appMode.isActive(),
     appModeDesign: appMode,

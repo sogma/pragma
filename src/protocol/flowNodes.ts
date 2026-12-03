@@ -143,7 +143,7 @@ export interface FlowNodeTypeDefinition {
   // Groups the type in the editor's add-node menu — display-only, never
   // serialized (a node instance stores only `type`).
   category: FlowNodeCategory;
-  // Shown in the node's Properties popover; bump it when the type's behavior
+  // Shown in the inspector's Info tab; bump it when the type's behavior
   // changes in a way worth surfacing. No compatibility check reads it.
   version: string;
   inputs: FlowPort[];

@@ -404,6 +404,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       },
       setFlowRuns: (count) => chrome.setFlowRuns(count),
       showRuns: () => deps.inspector.show("tools"),
+      showInfo: () => deps.inspector.show("info"),
       setAddPropertyAvailable: (available) => chrome.setAddPropertyAvailable(available),
       reportWordCount: (count) => statusbar.setWordCount(count),
       reportReadout: (text) => statusbar.setReadout(text),
@@ -1148,7 +1149,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     focusedDocumentPane,
     focusedSelection: () => ({
       range: focusedDocumentPane()?.selectedRange(),
-      node: flowViewOf(focusedPane())?.selectedNode(),
+      node: flowViewOf(focusedPane())?.selectedNode()?.id,
       file: focusedPane()?.selectedFile?.(),
     }),
     focusDocumentIfIdle() {

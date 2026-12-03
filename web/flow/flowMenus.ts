@@ -53,6 +53,10 @@ export interface FlowMenuDeps {
   createNode: (type: string, x: number, y: number, seed?: NodeConfig) => Promise<void>;
   cloneNode: (nodeId: string) => void;
   removeNode: (nodeId: string) => void;
+  // The node menu's Show info: its node is selected, then shown in the
+  // inspector's Info tab.
+  select: (nodeId: string) => void;
+  showNodeInfo: () => void;
 }
 
 export interface FlowMenus {
@@ -170,14 +174,8 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   // A node title's right-click. The header always names the type, never the
   // custom label (a renamed Toggle still reads TOGGLE).
   //
-  // Info holds facts only, as the inspector's Info tab does; Properties there
-  // means values you edit. The edits, this menu's most used items, stay at
-  // the top level rather than in a flyout.
-  //
-  // "Current version" is the type's definition; "Saved version" is the
-  // instance's typeVersion stamped at creation (absent counts as current) —
-  // a flag that its config may predate the type's shape, not a claim about
-  // which code ran.
+  // The node's facts are the inspector's Info tab's, which Show info brings
+  // up; the menu lists none of its own.
   function openNodeMenu(
     clientX: number,
     clientY: number,
@@ -208,13 +206,12 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
           run: () => toggleUnusedPins(nodeId),
         },
         {
-          label: "Info",
+          label: "Show info",
           group: "info",
-          submenu: [
-            { label: "Id", detail: nodeId },
-            { label: "Current version", detail: definition?.version ?? "Unknown" },
-            { label: "Saved version", detail: flowNode?.typeVersion ?? definition?.version ?? "Unknown" },
-          ],
+          run: () => {
+            deps.select(nodeId);
+            deps.showNodeInfo();
+          },
         },
         // Named for where it goes, as Expose and Unexpose are.
         {
