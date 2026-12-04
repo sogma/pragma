@@ -93,6 +93,21 @@ describe("collecting the images a publish has to upload", () => {
     expect(skipped).toEqual([]);
   });
 
+  it("uploads no <img> tag's image, and says so", async () => {
+    const root = await space({ "blog/post.md": "", "blog/hero.png": PNG });
+    const markdown = '<img src="hero.png" width="300">\n\n<img src="https://example.com/x.png">';
+
+    const { images, skipped } = await collect(root, "blog/post.md", "blog", markdown);
+
+    expect(images).toEqual([]);
+    expect(describeImageNotes(images, skipped)).toEqual([
+      {
+        level: "warn",
+        text: "Left \"hero.png\" as written: an <img> tag's image isn't uploaded, only a ![alt](path) embed's.",
+      },
+    ]);
+  });
+
   it("passes over an image that is already on the web", async () => {
     const root = await space({ "blog/post.md": "" });
 

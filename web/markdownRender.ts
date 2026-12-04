@@ -5,6 +5,7 @@ import type { MarkdownParser } from "@lezer/markdown";
 import { documentBody, isListFrontmatterKey } from "../src/protocol/frontmatter.ts";
 import { highlightSyntax } from "../src/protocol/highlightSyntax.ts";
 import { decodeEntity } from "../src/protocol/htmlEntity.ts";
+import { type HtmlImage, htmlImages } from "../src/protocol/htmlImage.ts";
 import { holdsProse, tagsInProse } from "../src/protocol/inlineTags.ts";
 import { withoutComments } from "../src/protocol/markdownComments.ts";
 import { destinationText, foldReferenceLabel, referenceLabel } from "../src/protocol/markdownLinks.ts";
@@ -406,6 +407,36 @@ function linkReferences(tree: Tree, doc: string): Map<string, string> {
   return references;
 }
 
+// An embed, `![alt](href)` or an `<img>` tag, which alone may size it. An
+// http(s) source becomes a real <img> directly; anything else (a
+// space-relative embed path, most commonly) goes through the caller's
+// resolver — undefined means it isn't a servable image, so it degrades to its
+// alt text.
+function appendEmbed(
+  container: Node,
+  href: string,
+  alt: string,
+  resolvers: MarkdownResolvers,
+  size?: Pick<HtmlImage, "width" | "height">,
+): void {
+  const video = parseVideoEmbed(href);
+  if (video) {
+    container.appendChild(videoEmbedElement(video, alt));
+    return;
+  }
+  const src = SAFE_URL.test(href) ? href : resolvers.image(href);
+  if (!src) {
+    container.appendChild(document.createTextNode(alt ? `[image: ${alt}]` : "[image]"));
+    return;
+  }
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = alt;
+  if (size?.width) img.setAttribute("width", size.width);
+  if (size?.height) img.setAttribute("height", size.height);
+  container.appendChild(img);
+}
+
 function renderNode(node: SyntaxNode, doc: string, container: Node, resolvers: MarkdownResolvers): void {
   const heading = HEADING_TAGS[node.name];
   if (heading) {
@@ -526,12 +557,28 @@ function renderNode(node: SyntaxNode, doc: string, container: Node, resolvers: M
     }
 
     case "HTMLBlock":
-    case "HTMLTag":
+    case "HTMLTag": {
       // Shown as literal text, never interpreted — a space file is
       // untrusted content, and reading view rendering it must not become a
-      // way to run embedded HTML/script.
-      container.appendChild(document.createTextNode(doc.slice(node.from, node.to)));
+      // way to run embedded HTML/script. An `<img>` tag is an embed, built
+      // from the attributes it is read for and never from its markup.
+      const html = doc.slice(node.from, node.to);
+      const images = htmlImages(html);
+      if (!images) {
+        container.appendChild(document.createTextNode(html));
+        return;
+      }
+      const host = node.name === "HTMLBlock" ? blockElement("p", node, resolvers) : container;
+      let pos = 0;
+      for (const image of images) {
+        if (image.from > pos) host.appendChild(document.createTextNode(html.slice(pos, image.from)));
+        appendEmbed(host, image.src?.raw ?? "", decodeEntity(image.alt), resolvers, image);
+        pos = image.to;
+      }
+      if (pos < html.length) host.appendChild(document.createTextNode(html.slice(pos)));
+      if (host !== container) container.appendChild(host);
       return;
+    }
 
     case "Comment":
       return;
@@ -685,25 +732,7 @@ function renderNode(node: SyntaxNode, doc: string, container: Node, resolvers: M
       }
       const labelHost = document.createElement("span");
       appendLinkLabel(node, doc, labelHost, resolvers);
-      const alt = labelHost.textContent ?? "";
-      const video = parseVideoEmbed(href);
-      if (video) {
-        container.appendChild(videoEmbedElement(video, alt));
-        return;
-      }
-      // An http(s) source becomes a real <img> directly; anything else (a
-      // space-relative embed path, most commonly) goes through the caller's
-      // resolver — undefined means it isn't a servable image, so it degrades
-      // to its alt text same as always.
-      const src = SAFE_URL.test(href) ? href : resolvers.image(href);
-      if (src) {
-        const img = document.createElement("img");
-        img.src = src;
-        img.alt = alt;
-        container.appendChild(img);
-      } else {
-        container.appendChild(document.createTextNode(alt ? `[image: ${alt}]` : "[image]"));
-      }
+      appendEmbed(container, href, labelHost.textContent ?? "", resolvers);
       return;
     }
 

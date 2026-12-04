@@ -56,6 +56,40 @@ describe("a video embed in reading view", () => {
   });
 });
 
+describe("an <img> tag in reading view", () => {
+  const drawn = (markdown: string) => {
+    const host = document.createElement("div");
+    host.appendChild(renderMarkdown(markdown, { ...resolvers, image: (href: string) => `/raw/${href}` }));
+    return host;
+  };
+
+  it("is an embed, sized as the tag says, its block a paragraph", () => {
+    const host = drawn('<img src="Lina/still.png" alt="Lina &amp; son" width="300" onerror="alert(1)">\n\nNext');
+    expect(host.querySelector("p")?.outerHTML).toBe(
+      '<p data-line="1"><img src="/raw/Lina/still.png" alt="Lina &amp; son" width="300"></p>',
+    );
+  });
+
+  it("sits in the text of a paragraph, beside another", () => {
+    const host = drawn('See <img src="a.png" height="20"> and <img src=https://example.com/b.png>.');
+    expect([...host.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
+      "/raw/a.png",
+      "https://example.com/b.png",
+    ]);
+    expect(host.textContent).toBe("See  and .");
+  });
+
+  it("shows its alt text when its source is no image", () => {
+    expect(render('<img src="notes.md" alt="Cover">').textContent).toBe("[image: Cover]");
+  });
+
+  it("stays text in HTML holding any other tag", () => {
+    const host = drawn('<p align="center"><img src="a.png"></p>');
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.textContent).toBe('<p align="center"><img src="a.png"></p>');
+  });
+});
+
 describe("a web link in reading view", () => {
   it("links a bare URL, and a www. address over https, in a new window", () => {
     const host = render("see https://www.google.com/, and www.a.com.");

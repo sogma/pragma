@@ -219,7 +219,9 @@ describe("noteExcerpt", () => {
       "",
       "<!-- aside -->",
       "",
-      "Text ![inline](b.png) with a break\\",
+      '<img src="c.png" width="300">',
+      "",
+      'Text ![inline](b.png) with <img src="d.png"> a break\\',
       "here.",
     ].join("\n");
     expect(noteExcerpt(note, 1000)).toBe("Text with a break here.");

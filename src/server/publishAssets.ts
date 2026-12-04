@@ -138,6 +138,13 @@ export async function collectPublishImages(
 
     if (WEB_URL.test(raw)) continue;
 
+    // The publisher reads `asset:` only in a Markdown embed, and an uploaded
+    // file's URL waits on checks that finish after the publish.
+    if (reference.inTag) {
+      skipped.push({ raw, reason: "an <img> tag's image isn't uploaded, only a ![alt](path) embed's" });
+      continue;
+    }
+
     const spacePath = resolveFileReference(documentDir, raw);
     if (spacePath === undefined) {
       const reason = hasPathScheme(raw) ? "not a file in this space or a library" : "the path could not be resolved";

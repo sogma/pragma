@@ -106,6 +106,19 @@ describe("paths to a moved file", () => {
     expect(await read(root, "guide/index.md")).toBe("[plan](../archive/plan.md) and ![shot](../art/shot.png)");
   });
 
+  it("retargets an <img> tag's source and leaves the rest of the tag as written", async () => {
+    const root = await space({
+      "guide/index.md": '<img src="../art/shot.png" width="300">\n\nSee <img alt=x src=\'../art/shot.png\'>',
+      "art/shot.png": "",
+    });
+
+    await move(root, "art/shot.png", "art/Lina's shot.png");
+
+    expect(await read(root, "guide/index.md")).toBe(
+      '<img src="../art/Lina%27s%20shot.png" width="300">\n\nSee <img alt=x src=\'../art/Lina%27s%20shot.png\'>',
+    );
+  });
+
   it("retargets a percent-encoded destination a substring replace would miss", async () => {
     const root = await space({ "index.md": "[x](./my%20plan.md)", "my plan.md": "# Plan" });
 

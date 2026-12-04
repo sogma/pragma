@@ -11,6 +11,7 @@ import { GFM, parser, Subscript, Superscript } from "@lezer/markdown";
 import { documentBody } from "./frontmatter.ts";
 import { highlightSyntax } from "./highlightSyntax.ts";
 import { decodeEntity } from "./htmlEntity.ts";
+import { htmlImages } from "./htmlImage.ts";
 import { leadingCommentsEnd, withoutComments } from "./markdownComments.ts";
 import { referenceLabel } from "./markdownLinks.ts";
 import { mathSyntax } from "./mathSyntax.ts";
@@ -45,7 +46,7 @@ export function foldBlanks(text: string): string {
 
 // A title drops an inline HTML tag and keeps a picture's alt text. An excerpt
 // keeps the tag as reading view shows it, so a `<placeholder>` in prose
-// survives, and has no room for a picture. Neither keeps a comment, which
+// survives, and has no room for a picture, an `<img>` tag's included. Neither keeps a comment, which
 // reading view leaves out.
 const TITLE_SKIPS = new Set([...MARK_TYPES, "HTMLTag", "Comment"]);
 const EXCERPT_SKIPS = new Set([...MARK_TYPES, "Image", "Comment"]);
@@ -92,6 +93,10 @@ function childText(node: SyntaxNode, doc: string, skip: ReadonlySet<string>): st
       return decodeEntity(doc.slice(node.from, node.to));
     case "HardBreak":
       return " ";
+    case "HTMLTag": {
+      const html = doc.slice(node.from, node.to);
+      return skip.has("Image") && htmlImages(html) ? "" : html;
+    }
     // Math reads as written, its marks included: its TeX is no prose to
     // strip, and a title edited back keeps the formula.
     case "InlineMath":

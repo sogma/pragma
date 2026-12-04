@@ -10,7 +10,7 @@
 import { readFile } from "node:fs/promises";
 import { folderNamed, folderValueOf, isThisFolder } from "../protocol/class.ts";
 import { withoutBom } from "../protocol/frontmatter.ts";
-import { applyReferenceEdits, findMarkdownReferences } from "../protocol/markdownLinks.ts";
+import { applyReferenceEdits, findMarkdownReferences, inPlace } from "../protocol/markdownLinks.ts";
 import {
   createPathIndex,
   type FoundEntry,
@@ -168,7 +168,7 @@ export async function rewriteMovedReferences(
         const form: PathForm = reference.kind === "wikilink" ? "wikilink" : "markdown";
         const replacement = rewritePath(reference.raw, form, place, indexes);
         if (replacement !== undefined && replacement !== reference.raw) {
-          edits.push({ from: reference.from, to: reference.to, replacement });
+          edits.push({ from: reference.from, to: reference.to, replacement: inPlace(reference, replacement) });
         }
       }
       const linked = applyReferenceEdits(content, edits);

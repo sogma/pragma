@@ -123,6 +123,24 @@ describe("telling an image apart from a link", () => {
   it("never marks a wikilink, which has no embed form", () => {
     expect(images("[[cover.png]] [[a|b]]")).toEqual([]);
   });
+
+  it("marks an <img> tag's source, a block's or one in a paragraph", () => {
+    expect(images('<img src="Lina/still.png" width="300">\n\nSee <img src=\'b.png\'> and [a](c.png)')).toEqual([
+      "Lina/still.png",
+      "b.png",
+    ]);
+  });
+
+  it("reports an <img> tag's source inside its quotes", () => {
+    const text = 'Intro\n\n<img src="a.png">';
+    const [reference] = findMarkdownReferences(text);
+    expect(text.slice(reference.from, reference.to)).toBe("a.png");
+    expect(reference.inTag).toBe(true);
+  });
+
+  it("marks no <img> in HTML that reads as text, or in code", () => {
+    expect(images('<p align="center"><img src="a.png"></p>\n\n`<img src="b.png">`')).toEqual([]);
+  });
 });
 
 describe("what a note links to", () => {

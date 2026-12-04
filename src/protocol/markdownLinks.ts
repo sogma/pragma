@@ -6,6 +6,7 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { parser, Table } from "@lezer/markdown";
 import { documentBody } from "./frontmatter.ts";
+import { htmlImages } from "./htmlImage.ts";
 import { type InlineTag, tagsInTree } from "./inlineTags.ts";
 import { mathSyntax } from "./mathSyntax.ts";
 import type { PathForm } from "./relativeReference.ts";
@@ -53,6 +54,14 @@ export interface MarkdownReference {
    * publishing swaps an embed for an uploaded file's URL and must leave
    * prose links untouched — has nothing else to tell them apart by. */
   isImage: boolean;
+  /** True for an `<img>` tag's `src`, an embed too. A rewrite writes it with
+   * `inPlace`, since a quote would end the attribute. */
+  inTag?: boolean;
+}
+
+/** `replacement` as it can stand where `reference` is written. */
+export function inPlace(reference: MarkdownReference, replacement: string): string {
+  return reference.inTag ? replacement.replace(/"/g, "%22").replace(/'/g, "%27") : replacement;
 }
 
 /** A link's or embed's text as Markdown holds it: a bracket or backslash
@@ -73,7 +82,8 @@ export function destinationText(written: string): string {
 /** Locates every reference in `text`, in source order. A `URL` node covers
  * inline links, images, and `[ref]: path` definitions alike; an
  * angle-bracketed destination (`<./a file.md>`) reports the span inside the
- * brackets, so a rewrite leaves them in place.
+ * brackets, so a rewrite leaves them in place. An `<img>` tag reports its
+ * `src` value, inside the quotes.
  *
  * Frontmatter is cut off before parsing — a Markdown parser would read a
  * YAML flow sequence (`tags: [[a, b]]`) as a wikilink — and offsets are still
@@ -115,6 +125,15 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
           // immediate parent still gives each its own answer.
           isImage: ref.node.parent?.name === "Image",
         });
+        return false;
+      }
+
+      if (ref.name === "HTMLBlock" || ref.name === "HTMLTag") {
+        for (const { src } of htmlImages(body.slice(ref.from, ref.to)) ?? []) {
+          if (!src) continue;
+          const from = ref.from + src.from + offset;
+          references.push({ kind: "url", from, to: from + src.raw.length, raw: src.raw, isImage: true, inTag: true });
+        }
         return false;
       }
 

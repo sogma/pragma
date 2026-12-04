@@ -408,7 +408,7 @@ Each entry in `toolkits` is a resolved toolkit: `{ classPath, path, name, action
 
 #### Text embeds
 
-An image embed names its image by a path, read as every path a note holds is (see [Links](#links)); a note inside a library names only its own library's files. A library embed renders only where a host has located that library, and a move never rewrites one. An image embed whose destination is a YouTube video URL is a **video embed**: a reader shows that video's player, and a plain link to the same URL stays a link.
+An image embed names its image by a path, read as every path a note holds is (see [Links](#links)); a note inside a library names only its own library's files. A library embed renders only where a host has located that library, and a move never rewrites one. An image embed whose destination is a YouTube video URL is a **video embed**: a reader shows that video's player, and a plain link to the same URL stays a link. An HTML `<img>` tag is an image embed too: `src` is its destination, and `width` and `height`, in pixels or percent, size it. Other HTML reads as text, an `<img>` in a block of HTML holding another tag included.
 
 #### Text math
 
