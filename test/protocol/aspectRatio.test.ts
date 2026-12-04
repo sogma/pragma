@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aspectRatioValue,
   formatAspectRatio,
   isAspectRatio,
   nearestAspectRatio,
@@ -61,6 +62,16 @@ describe("isAspectRatio", () => {
     expect(isAspectRatio("omitted")).toBe(false);
     expect(isAspectRatio(" 16:9")).toBe(false);
     expect(isAspectRatio("")).toBe(false);
+  });
+});
+
+describe("aspectRatioValue", () => {
+  it("reads a ratio as width over height, and nothing that isn't a shape", () => {
+    expect(aspectRatioValue("4:5")).toBe(0.8);
+    expect(aspectRatioValue("1.85:1")).toBe(1.85);
+    expect(aspectRatioValue("auto")).toBeUndefined();
+    expect(aspectRatioValue("16:0")).toBeUndefined();
+    expect(aspectRatioValue("0:9")).toBeUndefined();
   });
 });
 

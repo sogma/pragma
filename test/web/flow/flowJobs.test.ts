@@ -151,6 +151,32 @@ describe("createFlowJobs", () => {
     expect(pictured()).toEqual(["blob:clips/video-b.mp4", undefined, undefined]);
   });
 
+  it("shapes each box as its job asked, and a saved one as the picture it made", async () => {
+    const { element } = setUp([
+      live("a", { settings: { aspectRatio: "4:5" } }),
+      live("b", {
+        stage: "saved",
+        file: "clips/video-b.mp4",
+        endedAt: Date.now(),
+        delivered: true,
+        settings: { aspectRatio: "9:16" },
+      }),
+      live("c", { stage: "failed", endedAt: Date.now(), settings: { aspectRatio: "auto" } }),
+    ]);
+    const shapes = () =>
+      [...element.querySelectorAll<HTMLElement>(".flow-jobs-thumb")].map((thumb) =>
+        thumb.style.getPropertyValue("--flow-jobs-ratio"),
+      );
+    jobs?.show("v.flow.html");
+    await vi.waitFor(() => expect(element.querySelector(".flow-jobs-thumb > img")).not.toBeNull());
+    expect(shapes()).toEqual(["0.8", "0.5625", ""]);
+
+    const img = element.querySelector(".flow-jobs-thumb > img") as HTMLImageElement;
+    Object.defineProperties(img, { naturalWidth: { value: 1280 }, naturalHeight: { value: 720 } });
+    img.dispatchEvent(new Event("load"));
+    expect(shapes()).toEqual(["0.8", String(1280 / 720), ""]);
+  });
+
   it("tells a live job's problem once, and shows it in place of the stage", async () => {
     const problem = "Can't reach the provider: fetch failed. Checking again.";
     const { element, add } = setUp([live("a", { problem })]);

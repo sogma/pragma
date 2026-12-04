@@ -2,6 +2,7 @@
 // note's toolkit runs alike: what is going, with Cancel and the dialog that
 // asks before credits already spent are given up, and how each job ended.
 import type { JobSettings, JobView } from "../../src/protocol/api.ts";
+import { aspectRatioValue } from "../../src/protocol/aspectRatio.ts";
 import { describeCost } from "../../src/protocol/flowExecutors.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { versionWhen } from "../lib/dateText.ts";
@@ -27,6 +28,8 @@ export interface LiveParts {
   detail?: string;
   // What its job makes: the model, then each setting known.
   settings?: string;
+  // The `W:H` shape its job asked for, which its box takes.
+  aspectRatio?: string;
   stage: string;
   problem: boolean;
   // Waiting on the person's answer, so drawn still, not spinning.
@@ -75,6 +78,7 @@ export function jobParts(job: JobView, models: JobModels, title = startedTitle(j
     title,
     detail: job.summary,
     settings: settingsLine(job, models),
+    aspectRatio: job.settings?.aspectRatio,
     stage: liveStage(job),
     problem: job.problem !== undefined,
   };
@@ -93,10 +97,20 @@ export function runParts(
     title,
     detail: job?.summary,
     settings: job && settingsLine(job, models),
+    aspectRatio: job?.settings?.aspectRatio,
     stage: live ? liveStage(job) : nodes.length > 0 ? nodes.join(", ") : "Starting",
     problem: live && job.problem !== undefined,
   };
 }
+
+// A box takes the shape of what its job makes; jobs.css keeps 16:9 for one
+// with no shape known.
+function shape(thumb: HTMLElement, ratio: number | undefined): void {
+  if (ratio !== undefined) thumb.style.setProperty("--flow-jobs-ratio", String(ratio));
+}
+
+const askedShape = (aspectRatio: string | undefined) =>
+  aspectRatio === undefined ? undefined : aspectRatioValue(aspectRatio);
 
 function line(className: string, text: string): HTMLSpanElement {
   const el = document.createElement("span");
@@ -111,6 +125,7 @@ export function liveRow(parts: LiveParts, tag: "div" | "span" = "div"): HTMLElem
   el.className = "flow-jobs-row";
   const thumb = document.createElement("span");
   thumb.className = `flow-jobs-thumb ${parts.waiting ? "is-waiting" : "is-running"}`;
+  shape(thumb, askedShape(parts.aspectRatio));
   if (!parts.waiting) thumb.appendChild(buildSpinner());
   const text = document.createElement("span");
   text.className = "flow-jobs-text";
@@ -164,12 +179,19 @@ export type JobPictures = Pick<FileThumbnails, "peek" | "load">;
 
 // Drawn into the row at once when it has loaded before, as it has for every
 // redraw after the first, so a poll's redraw never blanks it.
+//
+// The box then takes the picture's own shape, as a model may not keep to the
+// ratio asked. A picture loaded before is complete as soon as its src is set,
+// so a redraw takes that shape at once rather than the asked one first.
 function showPicture(thumb: HTMLElement, file: string, pictures: JobPictures): void {
   const place = (url: string | undefined) => {
     if (!url) return;
     const img = document.createElement("img");
     img.alt = "";
+    const takeShape = () => shape(thumb, img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : undefined);
+    img.addEventListener("load", takeShape, { once: true });
     img.src = url;
+    if (img.complete) takeShape();
     thumb.append(img);
     thumb.classList.add("has-picture");
   };
@@ -202,6 +224,7 @@ export function endedRow(
   const thumb = document.createElement("span");
   thumb.className = `flow-jobs-thumb is-${job.interrupted ? "interrupted" : job.stage}`;
   thumb.dataset.kind = job.kind;
+  shape(thumb, askedShape(job.settings?.aspectRatio));
   if (saved) showPicture(thumb, job.file as string, pictures);
   const text = document.createElement("span");
   text.className = "flow-jobs-text";

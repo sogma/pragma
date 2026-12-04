@@ -40,6 +40,14 @@ export function isAspectRatio(text: string): boolean {
   return /^\d+(\.\d+)?:\d+(\.\d+)?$/.test(text);
 }
 
+/** A `W:H` ratio as one number, width over height; undefined for text that
+ * isn't one, or a ratio with a zero term. */
+export function aspectRatioValue(text: string): number | undefined {
+  if (!isAspectRatio(text)) return undefined;
+  const [width, height] = text.split(":").map(Number);
+  return width > 0 && height > 0 ? width / height : undefined;
+}
+
 const logRatio = (ratio: string): number => {
   const [width, height] = ratio.split(":").map(Number);
   return Math.log(width / height);

@@ -49,13 +49,18 @@ button.flow-jobs-row:hover {
   background: var(--bg-hover);
 }
 
+/* Each box in its job's shape, 16:9 when none is known, fit within a 52px
+   square and centered in its width, so the rows' text lines up whatever the
+   shape. */
 .flow-jobs-thumb {
+  --flow-jobs-thumb-width: min(52px, calc(52px * var(--flow-jobs-ratio, 16 / 9)));
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 29px;
+  width: var(--flow-jobs-thumb-width);
+  margin-inline: calc((52px - var(--flow-jobs-thumb-width)) / 2);
+  aspect-ratio: var(--flow-jobs-ratio, 16 / 9);
   border-radius: var(--control-radius);
   background: var(--bg-hover);
   color: var(--color-accent);
