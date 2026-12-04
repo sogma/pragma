@@ -242,6 +242,15 @@ Writes its number in decimal, a whole number padded with leading zeros to at lea
 
 Reads `path` from the folder of the document `base` names, as a link written in it would be: `a.md` beside it, `../a.md` above it, `/a.md` from its root, with a `..` past the root naming nothing. A `base` ending in `/` is that folder itself, a blank one is the Flow, and `base` is read as any wired path is, from the Flow's folder. The output names the same entry from its root, `/a.md`, or `lib:<id>/a.md` in a library. With `as_link`, it is written as a link inside `base` would write it instead: relative when the two have the same closest parent scope, from the root otherwise, percent-encoded. A `path` ending in `/` keeps it. It reads nothing, so it declares no capability; a node the path is wired into asks for the file. A blank or unreadable `path` or `base` fails the node, and so does a link out of a library.
 
+### `parentFolder`
+
+**Parent Folder**: the folder a file or folder sits in.
+
+- **Inputs:** `path: text`
+- **Outputs:** `folder: text`
+
+Gives the folder holding the entry `path` names, read as any wired path is, from the Flow's folder: `/a/b.png` gives `/a/`, and a folder, with or without its `/`, the one above it. The output is from its root and ends in `/`, `lib:<id>/…/` in a library, so it feeds a Generate node's `folder` or a Resolve Path's `base` as that folder. It reads nothing, so it declares no capability; a node the folder is wired into asks for it. A blank `path`, one leading nowhere, or a space's or library's top folder fails the node.
+
 ### `toggleText`
 
 **Toggle**: one of two texts, picked by a boolean.

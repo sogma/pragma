@@ -451,6 +451,54 @@ describe("Resolve Path", () => {
   });
 });
 
+describe("Parent Folder", () => {
+  const parent = async (path: PortValue | undefined) =>
+    (await NODE_EXECUTORS.parentFolder(node("parentFolder"), path ? { path } : {}, context())).folder;
+
+  it("gives the folder holding a file, from the root and ending in `/`", async () => {
+    expect(await parent(text("/characters/lina/lina.png"))).toEqual(text("/characters/lina/"));
+    expect(await parent(text("/a.png"))).toEqual(text("/"));
+  });
+
+  it("gives the folder above a folder, with or without its `/`", async () => {
+    expect(await parent(text("/characters/lina/"))).toEqual(text("/characters/"));
+    expect(await parent(text("/characters/lina"))).toEqual(text("/characters/"));
+  });
+
+  it("reads a path as any wired path is, from this Flow's folder", async () => {
+    expect(await parent(text("shots/a.md"))).toEqual(text("/tools/shots/"));
+    expect(await parent(text("../world/places.md"))).toEqual(text("/world/"));
+  });
+
+  it("gives a library's folder, its top one ending in `/` too", async () => {
+    expect(await parent(text("lib:footage/renders/a.png"))).toEqual(text("lib:footage/renders/"));
+    expect(await parent(text("lib:footage/renders"))).toEqual(text("lib:footage/"));
+  });
+
+  it("fails on no path, one leading nowhere, or a top folder", async () => {
+    await expect(parent(undefined)).rejects.toThrow(/Parent Folder has no path connected/);
+    await expect(parent(text(" "))).rejects.toThrow(/Parent Folder has no path connected/);
+    await expect(parent(text("../../x.md"))).rejects.toThrow();
+    await expect(parent(text("/"))).rejects.toThrow(/top folder/);
+    await expect(parent(text("lib:footage/"))).rejects.toThrow(/top folder/);
+  });
+
+  it("feeds a Generate node's `folder` and a Resolve Path's `base` as that folder", async () => {
+    const folder = await parent(text("/characters/lina/lina.png"));
+    const beside = await NODE_EXECUTORS.resolvePath(
+      node("resolvePath"),
+      { base: folder, path: text("sheet.md") },
+      context(),
+    );
+    expect(beside.path).toEqual(text("/characters/lina/sheet.md"));
+    expect(FLOW_NODE_REGISTRY.generateImage.pathInput?.portId).toBe(FLOW_NODE_REGISTRY.parentFolder.outputs[0].id);
+  });
+
+  it("declares no capability", () => {
+    expect(FLOW_NODE_REGISTRY.parentFolder.capabilityFor).toBeUndefined();
+  });
+});
+
 describe("Current Document's path", () => {
   it("is the bound document's path from the root", async () => {
     const document = {

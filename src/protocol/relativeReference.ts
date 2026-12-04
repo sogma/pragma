@@ -198,9 +198,10 @@ export function formatWrittenPath(docDir: string, target: RootedPath, options: W
  * spelling from any folder, so a path a node hands on names one entry
  * wherever it is read. Unencoded, unless `form` is "markdown". */
 export function formatRootPath(target: RootedPath, folder = false, form: PathForm = "wikilink"): string {
-  const slash = folder && target.path !== "" ? "/" : "";
-  if (isLibraryRoot(target.root)) return `${libraryPath(target.root.library, target.path, form)}${slash}`;
-  return `/${joinSegments(target.path, form)}${slash}`;
+  if (isLibraryRoot(target.root)) {
+    return `${libraryPath(target.root.library, target.path, form)}${folder ? "/" : ""}`;
+  }
+  return `/${joinSegments(target.path, form)}${folder && target.path !== "" ? "/" : ""}`;
 }
 
 /** Whether a `/`-separated path names an entry a listing hides, one with a

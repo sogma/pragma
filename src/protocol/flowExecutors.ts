@@ -1715,6 +1715,16 @@ const resolvePath: NodeExecutor = async (node, inputs, context) => {
   return { path: { type: "text", value: link } };
 };
 
+// A folder's own `/` is dropped as the path is read, so a folder gives the
+// one above it, never itself.
+const parentFolder: NodeExecutor = async (_node, inputs, context) => {
+  const text = inputs.path?.type === "text" ? inputs.path.value.trim() : "";
+  if (!text) throw new Error("Parent Folder has no path connected");
+  const target = resolveDeclaredPath(dirnameOf(context.flowPath), text);
+  if (target.path === "") throw new Error(`"${text}" is a top folder, with none above it`);
+  return { folder: { type: "text", value: formatRootPath({ root: target.root, path: dirnameOf(target.path) }, true) } };
+};
+
 // Named rather than an empty read: a graph run without its document would
 // otherwise compute from nothing and look like it worked.
 function boundDocument(context: NodeExecutionContext): DocumentPort {
@@ -1873,6 +1883,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   getField,
   joinText,
   resolvePath,
+  parentFolder,
   templateVariables,
   currentDocument,
   replaceSelection,

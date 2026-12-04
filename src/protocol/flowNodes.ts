@@ -1518,6 +1518,23 @@ const resolvePath: FlowNodeTypeDefinition = {
   ],
 };
 
+/** The folder holding the entry a wired `path` names, from the root and
+ * ending in `/`, so it feeds a Generate node's `folder` or a Resolve Path's
+ * `base` as that folder itself. Like Resolve Path it reads nothing and
+ * declares no capability: the node the folder is wired into asks. */
+const parentFolder: FlowNodeTypeDefinition = {
+  type: "parentFolder",
+  label: "Parent Folder",
+  description: "The folder a file or folder sits in.",
+  category: "Text",
+  keywords: ["folder", "parent", "beside", "directory", "containing", "up", "path", "location"],
+  version: "1.0",
+  inputs: [textPort("path", "A file or folder, such as Load Image's path.")],
+  outputs: [textPort("folder", "The folder holding it, ending in /.")],
+  configFields: [],
+  configKeys: [],
+};
+
 // Template Variables' slot ceiling: real ports declared once on the type,
 // since the graph model has no per-instance ports. The editor reveals them
 // one "+" at a time and can walk them back; an unrevealed slot just sits
@@ -1799,6 +1816,7 @@ const REGISTERED = {
   forEachEnd,
   joinText,
   resolvePath,
+  parentFolder,
   templateVariables,
   currentDocument,
   replaceSelection,

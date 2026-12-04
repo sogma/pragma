@@ -166,6 +166,11 @@
   --node-glyph: var(--icon-corner-down-right);
 }
 
+/* A folder with an arrow up: the path's folder, one level above it. */
+[data-node-type="parentFolder"] {
+  --node-glyph: var(--icon-folder-up);
+}
+
 [data-node-type="templateVariables"] {
   --node-glyph: var(--icon-braces);
 }
