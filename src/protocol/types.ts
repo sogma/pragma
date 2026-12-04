@@ -1200,19 +1200,22 @@ export interface FlowSendContextCapability {
 
 /** Declares intent to generate images into one folder: spending credits
  * and writing results there, in one consent. Derived from a
- * `generateImage` node's configured folder; it names no provider, because a
+ * `generateImage` node's configured folder, or asked for one a wire brought
+ * (`wired`, as on FlowReadFileCapability); it names no provider, because a
  * node's model can arrive on a wire. */
 export interface FlowGenerateImageCapability {
   type: "generateImage";
   path: string;
+  wired?: true;
 }
 
 /** The same consent for videos, kept apart because a clip costs many times
  * what an image does: allowing one never allows the other. Derived from a
- * `generateVideo` node's configured folder. */
+ * `generateVideo` node's configured folder, or a wired one. */
 export interface FlowGenerateVideoCapability {
   type: "generateVideo";
   path: string;
+  wired?: true;
 }
 
 /** Declares intent to read every file one column of a Table names, whatever

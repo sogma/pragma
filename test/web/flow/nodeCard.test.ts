@@ -1964,6 +1964,27 @@ describe("a node's path pin", () => {
   });
 });
 
+// A Generate node's box shows its last result, which a wired folder leaves
+// in place. What shows is the stylesheet's.
+describe("a Generate node's folder", () => {
+  it("keeps the last result's place while a wire brings the folder", () => {
+    const { cards, graph } = setup();
+    const el = cards.build(node("generateImage", { outputFolderPath: "space:art" }));
+    const picker = el.querySelector(".flow-path-picker") as HTMLElement;
+    expect(picker.classList.contains("shows-result")).toBe(true);
+    expect(picker.querySelector(".flow-node-image-result")).not.toBeNull();
+    graph.edges.push({
+      id: "e1",
+      source: "resolve-1",
+      sourcePort: "path",
+      target: "generateImage-1",
+      targetPort: "folder",
+    });
+    cards.updateInputWidgetVisibility("generateImage-1", "folder");
+    expect(picker.classList.contains("wired")).toBe(true);
+  });
+});
+
 // A Load node hands on the file it read, so its `path` output sits right of
 // that file: in the path pin's row where there is one, and after a folder
 // loader's pick, never its folder. What shows is the stylesheet's.

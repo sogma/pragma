@@ -467,6 +467,17 @@ function writeCapability(context: NodeExecutionContext, path: string, wired: boo
   return { type: "writeDocument", path, ...(wired ? { wired: true as const } : {}) };
 }
 
+// A Generate node's results folder, dragged in or wired.
+function resultsFolder(
+  node: FlowNodeInstance,
+  inputs: Record<string, PortValue>,
+  context: NodeExecutionContext,
+): { folder: string; wired: boolean } {
+  const { path: folder, wired } = nodePath(node, inputs, context);
+  if (!folder) throw new Error(wired ? "Nothing reached its path input" : "Drag the folder for results onto this node");
+  return { folder, wired };
+}
+
 // A Generate node's prefix as typed, placeholders and all, which the host
 // matches a result already made against; none when a wire brings the prefix.
 function typedPrefix(node: FlowNodeInstance, inputs: Record<string, PortValue>): string | undefined {
@@ -541,8 +552,7 @@ type Details = Record<string, string | number | boolean | null>;
 const detailsOf = (record: Details): PortValue => ({ type: "object", value: record });
 
 const generateImage: NodeExecutor = async (node, inputs, context) => {
-  const folder = configString(node, "outputFolderPath");
-  if (!folder) throw new Error("Drag the folder for results onto this node");
+  const { folder, wired } = resultsFolder(node, inputs, context);
   const prompt = promptOf(inputs.prompt).text;
   if (!prompt.trim()) throw new Error("Generate Image has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
@@ -554,7 +564,11 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   const newTake = context.regenerating === node.id;
   const take = newTake ? undefined : configuredTake(node);
 
-  const granted = await context.ensureCapability({ type: "generateImage", path: folder });
+  const granted = await context.ensureCapability({
+    type: "generateImage",
+    path: folder,
+    ...(wired ? { wired: true as const } : {}),
+  });
   if (!granted) throw new Error(`Permission denied to generate images into "${folder}"`);
 
   const model = resolveTextInput(inputs, node, "model", context).trim() || undefined;
@@ -637,8 +651,7 @@ function configuredTake(node: FlowNodeInstance): string | undefined {
 }
 
 const generateVideo: NodeExecutor = async (node, inputs, context) => {
-  const folder = configString(node, "outputFolderPath");
-  if (!folder) throw new Error("Drag the folder for results onto this node");
+  const { folder, wired } = resultsFolder(node, inputs, context);
   const prompt = promptOf(inputs.prompt).text;
   if (!prompt.trim()) throw new Error("Generate Video has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
@@ -678,7 +691,11 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   });
   if (conflict) throw new Error(conflict.message);
 
-  const granted = await context.ensureCapability({ type: "generateVideo", path: folder });
+  const granted = await context.ensureCapability({
+    type: "generateVideo",
+    path: folder,
+    ...(wired ? { wired: true as const } : {}),
+  });
   if (!granted) throw new Error(`Permission denied to generate videos into "${folder}"`);
 
   const model = resolveTextInput(inputs, node, "model", context).trim() || undefined;

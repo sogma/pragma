@@ -257,6 +257,105 @@ describe("a path wired into a writer", () => {
   });
 });
 
+describe("a folder wired into a generation", () => {
+  const imageAnswer = {
+    image: { mediaType: "image/png", data: "iVBORw0KGgo=" },
+    path: "space:characters/lina/_0123456789ab_0001.png",
+    model: "test/m",
+    take: 1,
+    reused: false,
+    warnings: [],
+  };
+  const videoAnswer = {
+    path: "space:characters/lina/_0123456789ab_0001.mp4",
+    model: "test/v",
+    take: 1,
+    reused: false,
+    resumed: false,
+    warnings: [],
+  };
+  const prompt = { prompt: text("a headshot") };
+
+  function generating(ensureCapability: NodeExecutionContext["ensureCapability"]) {
+    const generateImage = vi.fn(async (..._args: unknown[]) => imageAnswer);
+    const generateVideo = vi.fn(async (..._args: unknown[]) => videoAnswer);
+    const base = context();
+    return {
+      generateImage,
+      generateVideo,
+      run: context({ ensureCapability, sandbox: { ...base.sandbox, generateImage, generateVideo } }),
+    };
+  }
+
+  it("generates an image into the folder the wire names, in place of the dragged one, asking for that folder", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const { generateImage, run } = generating(ensureCapability);
+
+    const outputs = await NODE_EXECUTORS.generateImage(
+      node("generateImage", { outputFolderPath: "space:art" }),
+      { ...prompt, folder: text("/characters/lina/") },
+      run,
+    );
+
+    expect(asked(ensureCapability)).toEqual([{ type: "generateImage", path: "space:characters/lina", wired: true }]);
+    expect(generateImage.mock.calls[0][2]).toMatchObject({ folder: "space:characters/lina" });
+    expect(outputs.path).toEqual(text("/characters/lina/_0123456789ab_0001.png"));
+  });
+
+  it("generates a clip into the folder the wire names, asking for a video generation there", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const { generateVideo, run } = generating(ensureCapability);
+
+    await NODE_EXECUTORS.generateVideo(node("generateVideo"), { ...prompt, folder: text("../characters/lina") }, run);
+
+    expect(asked(ensureCapability)).toEqual([{ type: "generateVideo", path: "space:characters/lina", wired: true }]);
+    expect(generateVideo.mock.calls[0][2]).toMatchObject({ folder: "space:characters/lina" });
+  });
+
+  it("asks as before, with no wired mark, when nothing is wired", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const { run } = generating(ensureCapability);
+
+    await NODE_EXECUTORS.generateImage(node("generateImage", { outputFolderPath: "../art" }), prompt, run);
+
+    expect(asked(ensureCapability)).toEqual([{ type: "generateImage", path: "../art" }]);
+  });
+
+  it("names a library's folder, as its drag may", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const { run } = generating(ensureCapability);
+
+    await NODE_EXECUTORS.generateImage(node("generateImage"), { ...prompt, folder: text("lib:footage/renders/") }, run);
+
+    expect(asked(ensureCapability)).toEqual([{ type: "generateImage", path: "lib:footage/renders", wired: true }]);
+  });
+
+  it("fails before asking or spending when the wire brings no folder, never falling back to the dragged one", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const { generateImage, run } = generating(ensureCapability);
+
+    await expect(
+      NODE_EXECUTORS.generateImage(
+        node("generateImage", { outputFolderPath: "space:art" }),
+        { ...prompt, folder: text("") },
+        run,
+      ),
+    ).rejects.toThrow(/Nothing reached its path input/);
+    expect(ensureCapability).not.toHaveBeenCalled();
+    expect(generateImage).not.toHaveBeenCalled();
+  });
+
+  it("generates nothing when the folder's grant is refused", async () => {
+    const ensureCapability = vi.fn(async () => false);
+    const { generateImage, run } = generating(ensureCapability);
+
+    await expect(
+      NODE_EXECUTORS.generateImage(node("generateImage"), { ...prompt, folder: text("/characters/lina") }, run),
+    ).rejects.toThrow(/Permission denied to generate images into "space:characters\/lina"/);
+    expect(generateImage).not.toHaveBeenCalled();
+  });
+});
+
 describe("Resolve Path", () => {
   const resolve = (inputs: Record<string, PortValue>, config: Record<string, unknown> = {}, scopes: string[] = []) =>
     NODE_EXECUTORS.resolvePath(node("resolvePath", config), inputs, context({ scopes: async () => new Set(scopes) }));
@@ -351,7 +450,7 @@ describe("Current Document's path", () => {
 });
 
 describe("the pins", () => {
-  it("are one optional text input named path on every path-taking node", () => {
+  it("are one optional text input on every path-taking node, named path but on a Generate node", () => {
     const pins = Object.values(FLOW_NODE_REGISTRY)
       .filter((definition) => definition.pathInput)
       .map((definition) => [definition.type, definition.pathInput?.portId, definition.pathInput?.configKey]);
@@ -368,6 +467,8 @@ describe("the pins", () => {
       ["addToNote", "path", "notePath"],
       ["writeFolderNote", "path", "folderPath"],
       ["openToSide", "path", "documentPath"],
+      ["generateImage", "folder", "outputFolderPath"],
+      ["generateVideo", "folder", "outputFolderPath"],
     ]);
     for (const definition of Object.values(FLOW_NODE_REGISTRY)) {
       if (!definition.pathInput) continue;
@@ -461,6 +562,27 @@ describe("wired path access", () => {
       { type: "readFile", path: "space:a/x.md" },
       { type: "readFile", path: "space:b/y.md", wired: true },
     ]);
+  });
+
+  it("asks a wired results folder for its own medium's generation, which no write grant covers", () => {
+    const g: FlowGraph = { nodes: [{ ...node("generateImage"), id: "gen" }], edges: [edge("gen", "folder")] };
+    const access = wiredPathAccess(g);
+    expect([...access]).toEqual(["generateImage"]);
+    expect(wiredCapability(access, "generateImage", "space:characters/lina")).toEqual({
+      type: "generateImage",
+      path: "space:characters/lina",
+    });
+    expect(wiredCapability(access, "generateImage", "lib:footage/renders")).toEqual({
+      type: "generateImage",
+      path: "lib:footage/renders",
+    });
+    expect(wiredCapabilityOfKey(access, "generateImage:space:characters/lina")).toBeDefined();
+    expect(wiredCapabilityOfKey(access, "generateVideo:space:characters/lina")).toBeUndefined();
+    expect(wiredCapabilityOfKey(access, "writeDocument:space:characters/lina")).toBeUndefined();
+    expect(wiredCapabilityOfKey(access, "generateImage:space:.git")).toBeUndefined();
+    expect(
+      flowPermissionRows(g, ["generateImage:space:characters/lina", "generateImage:art"], "flows/f.flow.html"),
+    ).toEqual([{ type: "generateImage", path: "space:characters/lina", wired: true }]);
   });
 
   it("lists a stored path a wire replaces as the wired grant it has become", () => {

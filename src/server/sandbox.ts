@@ -41,6 +41,7 @@ import type { AffixMode, FrameKind } from "../protocol/flowNodes.ts";
 import {
   columnCapabilityOfKey,
   computeFlowCapabilities,
+  type GenerationUse,
   modelSettingValues,
   rowColumnUses,
   seedForTake,
@@ -335,7 +336,11 @@ function resolveDeclared(doc: SandboxDocument, declaredPath: string): RootedPath
 /** The capability a wired path asks for, when the document has a pin a wire
  * could bring it on. It is no declaration: its key is as good as a person's
  * allowing it. */
-function wiredRequest(doc: SandboxDocument, access: WiredAccess, target: RootedPath): SandboxCapability | undefined {
+function wiredRequest(
+  doc: SandboxDocument,
+  access: WiredAccess | GenerationUse,
+  target: RootedPath,
+): SandboxCapability | undefined {
   const capability = wiredCapability(doc.wired, access, formatDeclaredPath(target));
   return capability && { key: flowCapabilityKey(capability), type: capability.type, path: capability.path };
 }
@@ -933,16 +938,19 @@ const IMAGE_NAME_EXTENSION = /\.(png|jpe?g|webp|gif)$/i;
 const VIDEO_NAME_EXTENSION = /\.(mp4|m4v|webm|mov)$/i;
 
 // The folder a generation writes into: the one the document declares for
-// `type` and has been granted, as a file path, and as the request names it.
+// `type`, or one a wire into its path pin brought, and has been granted, as
+// a file path, and as the request names it.
 async function resultsFolder(
   spaceRoot: string,
   doc: SandboxDocument,
   declared: string,
-  type: "generateImage" | "generateVideo",
+  type: GenerationUse,
 ): Promise<{ folderPath: string; folder: string; rooted: string }> {
   const target = resolveDeclared(doc, declared);
   const address = formatDeclaredPath(target);
-  const capability = doc.capabilities.find((candidate) => candidate.type === type && candidate.path === address);
+  const capability =
+    doc.capabilities.find((candidate) => candidate.type === type && candidate.path === address) ??
+    wiredRequest(doc, type, target);
   if (!capability) {
     const what = type === "generateImage" ? "image" : "video";
     throw new SandboxRequestError(400, `${doc.label} doesn't declare ${what} generation into "${declared}"`);

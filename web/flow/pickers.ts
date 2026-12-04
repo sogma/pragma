@@ -173,8 +173,7 @@ export interface Pickers {
 
 /** A Generate Image or Generate Video node's results folder, its last
  * result, and Regenerate. */
-export interface GenerationView {
-  el: HTMLDivElement;
+export interface GenerationView extends PathPicker {
   // A run's outputs, or none, and the lines the run reported under them.
   show(outputs: Record<string, PortValue | undefined> | undefined, lines: readonly string[]): void;
   dispose(): void;
@@ -1640,9 +1639,12 @@ export function createPickers(deps: PickerDeps): Pickers {
   // out of a space's git history). The drag isn't consent: the first run
   // asks. Below it, the last result, what the run reported, and Regenerate;
   // a click on the result previews its file.
+  //
+  // A wired folder hides only the target (`shows-result`): the result is the
+  // run's, wherever it went.
   function createGenerationPicker(node: FlowNodeInstance, onRegenerate: () => void): GenerationView {
     const wrap = document.createElement("div");
-    wrap.className = "flow-node-config";
+    wrap.className = "flow-node-config shows-result";
 
     const target = createSpaceDropTarget("folder", "Drag the folder for results here", deps);
     target.setPath(typeof node.config.outputFolderPath === "string" ? node.config.outputFolderPath : "");
@@ -1681,6 +1683,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     wrap.append(...target.elements, clip?.el ?? picture, report, regenerate);
     return {
       el: wrap,
+      target: target.elements[0],
       show(outputs, lines) {
         const image = outputs?.image?.type === "image" ? outputs.image : undefined;
         const path = outputs?.path?.type === "text" && outputs.path.value ? outputs.path.value : undefined;

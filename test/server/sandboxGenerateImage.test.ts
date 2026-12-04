@@ -405,6 +405,50 @@ describe("performSandboxGenerateImage", () => {
   });
 });
 
+describe("a results folder a wire brings", () => {
+  const WIRED = `<!DOCTYPE html><html data-format="flow" data-format-version="1.0" data-id="flow_w"><head><script type="application/json" data-role="graph">${JSON.stringify(
+    {
+      nodes: [
+        { id: "where", type: "resolvePath", position: { x: 0, y: 0 }, config: { path: "./" } },
+        { id: "n1", type: "generateImage", position: { x: 0, y: 0 }, config: {} },
+      ],
+      edges: [{ id: "e1", source: "where", sourcePort: "path", target: "n1", targetPort: "folder" }],
+    },
+  )}</script></head><body></body></html>`;
+  let wired: SandboxDocument;
+
+  beforeEach(async () => {
+    writeFileSync(path.join(space, "w.flow.html"), WIRED);
+    mkdirSync(path.join(space, "characters", "lina"), { recursive: true });
+    wired = await readSandboxDocument(space, "flow", "w.flow.html");
+  });
+
+  it("generates into the folder only once its own generation is granted, which a write grant isn't", async () => {
+    const into = body({ folder: "space:characters/lina" });
+    expect(wired.capabilities).toEqual([]);
+    expect(await statusOf(performSandboxGenerateImage(space, wired, into, undefined, resolve))).toBe(403);
+    await grantCapability(space, wired.subject, "writeDocument:space:characters/lina");
+    expect(await statusOf(performSandboxGenerateImage(space, wired, into, undefined, resolve))).toBe(403);
+    expect(calls).toHaveLength(0);
+
+    await grantCapability(space, wired.subject, "generateImage:space:characters/lina");
+    const result = await performSandboxGenerateImage(space, wired, into, undefined, resolve);
+    expect(result.path).toMatch(/^space:characters\/lina\/_[0-9a-f]{12}_0001\.png$/);
+    expect(readdirSync(path.join(space, "characters", "lina"))).toEqual([path.basename(result.path)]);
+  });
+
+  it("refuses a folder no wire may name, and generates into nothing for a Flow that wires no folder", async () => {
+    expect(
+      await statusOf(performSandboxGenerateImage(space, wired, body({ folder: "space:.git" }), undefined, resolve)),
+    ).toBe(400);
+    expect(
+      await statusOf(
+        performSandboxGenerateImage(space, flow, body({ folder: "space:characters/lina" }), undefined, resolve),
+      ),
+    ).toBe(400);
+  });
+});
+
 describe("an image a provider makes as a job", () => {
   // A provider whose images are jobs: started at once, done once `ready`
   // says so, at the second check unless a test says otherwise.

@@ -10,6 +10,8 @@ import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relative
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
 import type {
   FlowCapabilityDeclaration,
+  FlowGenerateImageCapability,
+  FlowGenerateVideoCapability,
   FlowGraph,
   FlowNodeInstance,
   FlowPort,
@@ -27,20 +29,25 @@ import { TABLE_SHAPE_KEYS, WRITE_TABLE_NODE_TYPE } from "./writeTableNode.ts";
 /** Whether a node reads or writes the file its path names. */
 export type WiredAccess = "read" | "write";
 
-/** What a wired pin may ask for: a read or a write of the file its path
- * names, or the context of the scope its path sits in. */
-export type WiredPin = WiredAccess | "context";
+/** A generation into the folder a path names, asked as its own grant per
+ * medium: it spends credits, so a write never covers it. */
+export type GenerationUse = "generateImage" | "generateVideo";
 
-/** What a node does with the file its path names: reads or writes it, or
- * only shows it to the person who started the run, which asks for nothing. */
-export type PathUse = WiredAccess | "show";
+/** What a wired pin may ask for: a read or a write of the file its path
+ * names, a generation into its folder, or the context of the scope its path
+ * sits in. */
+export type WiredPin = WiredAccess | GenerationUse | "context";
+
+/** What a node does with the file its path names: reads or writes it,
+ * generates into it, or only shows it to the person who started the run,
+ * which asks for nothing. */
+export type PathUse = WiredAccess | GenerationUse | "show";
 
 /** Where a node puts the text it adds: before what it adds it to, or after. */
 export type AffixMode = "prepend" | "append";
 
 /** The input a wire brings a node's path on, in place of the path its config
- * holds from a drag. The pin is the config key in snake_case, as a built-in
- * port's id is. */
+ * holds from a drag: `path`, or a Generate node's `folder`. */
 export interface FlowNodePathInput {
   portId: string;
   configKey: string;
@@ -283,7 +290,8 @@ function configString(config: Record<string, unknown>, key: string): string {
 }
 
 // A path pin is optional and comes first: the node's target, ahead of the
-// values it takes. It is `path` on every node that takes one.
+// values it takes. It is `path`, or `folder` on a Generate node, whose
+// `path` output is the result.
 const PATH_PORT = "path";
 
 function withPathInput(
@@ -292,11 +300,12 @@ function withPathInput(
   access: PathUse,
   pathDescription?: string,
   library?: true,
+  portId = PATH_PORT,
 ): FlowNodeTypeDefinition {
   return {
     ...definition,
-    inputs: [{ ...textPort(PATH_PORT, pathDescription), required: false }, ...definition.inputs],
-    pathInput: { portId: PATH_PORT, configKey, access, ...(library ? { library } : {}) },
+    inputs: [{ ...textPort(portId, pathDescription), required: false }, ...definition.inputs],
+    pathInput: { portId, configKey, access, ...(library ? { library } : {}) },
   };
 }
 
@@ -904,69 +913,81 @@ export function seedForTake(seed: string | undefined, take: number): number | un
   return seed && /^\d+$/.test(seed) ? Number(seed) + take - 1 : undefined;
 }
 
+// The Generate nodes' path pin, the folder their results go into.
+const FOLDER_PORT = "folder";
+const RESULTS_FOLDER = "The folder for results, in the space or a library.";
+
 // Int's randomize. Under 2^31, since many models take a seed as a signed
 // 32-bit number.
 function randomSeed(): string {
   return String(1 + Math.floor(Math.random() * 2_147_483_646));
 }
 
-/** Generates an image into a folder dragged onto the node
- * (docs/flow-nodes.md's "generateImage" section). The folder is
- * `config.outputFolderPath`, set by the picker, never a port: a folder on a
- * wire would be a write nothing granted. `prefix` may arrive on a wire
- * because it only starts a file name inside that folder, never a path.
+/** Generates an image into a folder dragged onto the node or named by a wire
+ * (docs/flow-nodes.md's "generateImage" section). Either way its grant is
+ * the generation into that folder, never a write, which would let a Write
+ * Folder Note's grant spend credits. `prefix` may arrive on a wire because
+ * it only starts a file name inside that folder, never a path.
  *
  * A result's name ends in a digest of its inputs and its take, so an
  * unchanged Run finds it instead of paying again, and Regenerate asks for
  * the next take. A random id there would pay on every Run. */
-const generateImage: FlowNodeTypeDefinition = {
-  type: "generateImage",
-  label: "Generate Image (AI)",
-  description: "An image from an image model, saved into a folder.",
-  category: "AI",
-  keywords: ["ai", "image", "picture", "illustration", "higgsfield", "art"],
-  version: "1.0",
-  reuse: "always",
-  inputs: [
-    promptPort("prompt", "It can name a reference as @image_1."),
-    ...imageReferencePorts(),
-    textPort("model"),
-    textPort("aspect_ratio"),
-    textPort("prefix", "The start of the result's file name. Never a path, so it stays in the folder."),
-  ],
-  outputs: [
-    imagePort("image"),
-    textPort("path"),
-    textPort("file_name", "Without its extension."),
-    detailsPort(IMAGE_DETAILS),
-  ],
-  referenceSlots: IMAGE_REFERENCE_SLOTS,
-  configFields: [
-    {
-      key: "seed",
-      label: "Seed",
-      type: "text",
-      description: "A number the model draws from for take 1, one more for each later take. Blank lets the model pick.",
+const generateImage = withPathInput(
+  {
+    type: "generateImage",
+    label: "Generate Image (AI)",
+    description: "An image from an image model, saved into a folder.",
+    category: "AI",
+    keywords: ["ai", "image", "picture", "illustration", "higgsfield", "art"],
+    version: "1.0",
+    reuse: "always",
+    inputs: [
+      promptPort("prompt", "It can name a reference as @image_1."),
+      ...imageReferencePorts(),
+      textPort("model"),
+      textPort("aspect_ratio"),
+      textPort("prefix", "The start of the result's file name. Never a path, so it stays in the folder."),
+    ],
+    outputs: [
+      imagePort("image"),
+      textPort("path"),
+      textPort("file_name", "Without its extension."),
+      detailsPort(IMAGE_DETAILS),
+    ],
+    referenceSlots: IMAGE_REFERENCE_SLOTS,
+    configFields: [
+      {
+        key: "seed",
+        label: "Seed",
+        type: "text",
+        description:
+          "A number the model draws from for take 1, one more for each later take. Blank lets the model pick.",
+      },
+      {
+        key: "take",
+        label: "Take",
+        type: "text",
+        description: "Which take of the image. Regenerate makes the next.",
+      },
+    ],
+    configKeys: ["outputFolderPath", "seed", "take", IMAGE_REFERENCE_SLOTS.slotsKey],
+    regenerate: { key: "take" },
+    inputWidgets: [
+      { portId: "model", type: "imageModel" },
+      { portId: "aspect_ratio", type: "select", options: IMAGE_ASPECT_RATIOS, defaultValue: "1:1" },
+      { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
+    ],
+    capabilityFor: (config) => {
+      const path = configString(config, "outputFolderPath");
+      return path ? { type: "generateImage", path } : undefined;
     },
-    {
-      key: "take",
-      label: "Take",
-      type: "text",
-      description: "Which take of the image. Regenerate makes the next.",
-    },
-  ],
-  configKeys: ["outputFolderPath", "seed", "take", IMAGE_REFERENCE_SLOTS.slotsKey],
-  regenerate: { key: "take" },
-  inputWidgets: [
-    { portId: "model", type: "imageModel" },
-    { portId: "aspect_ratio", type: "select", options: IMAGE_ASPECT_RATIOS, defaultValue: "1:1" },
-    { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
-  ],
-  capabilityFor: (config) => {
-    const path = configString(config, "outputFolderPath");
-    return path ? { type: "generateImage", path } : undefined;
   },
-};
+  "outputFolderPath",
+  "generateImage",
+  RESULTS_FOLDER,
+  true,
+  FOLDER_PORT,
+);
 
 // The ratios most video models take; one a model lacks is snapped and said.
 const VIDEO_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
@@ -977,65 +998,72 @@ const VIDEO_RESOLUTIONS = ["480p", "720p", "1080p", "4K"];
 // given one it doesn't make uses the nearest it does.
 const VIDEO_DURATIONS = ["3", "4", "5", "6", "8", "10", "12", "15", "20", "25", "30"];
 
-/** Generates a clip into a folder dragged onto the node, as generateImage
- * does an image (docs/flow-nodes.md's "generateVideo" section). The clip
- * leaves by its `path`. No video model takes a seed, so the take never
- * reaches the model and only names each result. */
-const generateVideo: FlowNodeTypeDefinition = {
-  type: "generateVideo",
-  label: "Generate Video (AI)",
-  description: "A clip from a video model, saved into a folder.",
-  category: "AI",
-  keywords: ["ai", "video", "clip", "movie", "animation", "higgsfield"],
-  version: "1.0",
-  reuse: "always",
-  inputs: [
-    promptPort("prompt", "It can name a reference as @image_1 or @video_1."),
-    { ...imagePort("start_frame"), required: false },
-    { ...imagePort("end_frame"), required: false },
-    ...imageReferencePorts(),
-    ...videoReferencePorts(),
-    textPort("model"),
-    textPort("aspect_ratio"),
-    textPort("resolution", "The clip's short side."),
-    numberPort("duration", "In whole seconds."),
-    textPort("prefix", "The start of the clip's file name. Never a path, so it stays in the folder."),
-  ],
-  outputs: [textPort("path"), textPort("file_name", "Without its extension."), detailsPort(VIDEO_DETAILS)],
-  referenceSlots: IMAGE_REFERENCE_SLOTS,
-  videoReferenceSlots: VIDEO_REFERENCE_SLOTS,
-  framePorts: { start: "start_frame", end: "end_frame" },
-  configFields: [
-    {
-      key: "take",
-      label: "Take",
-      type: "text",
-      description: "Which take of the clip, never sent to the model. Regenerate makes the next.",
+/** Generates a clip into a folder dragged onto the node or named by a wire,
+ * as generateImage does an image (docs/flow-nodes.md's "generateVideo"
+ * section). The clip leaves by its `path`. No video model takes a seed, so
+ * the take never reaches the model and only names each result. */
+const generateVideo = withPathInput(
+  {
+    type: "generateVideo",
+    label: "Generate Video (AI)",
+    description: "A clip from a video model, saved into a folder.",
+    category: "AI",
+    keywords: ["ai", "video", "clip", "movie", "animation", "higgsfield"],
+    version: "1.0",
+    reuse: "always",
+    inputs: [
+      promptPort("prompt", "It can name a reference as @image_1 or @video_1."),
+      { ...imagePort("start_frame"), required: false },
+      { ...imagePort("end_frame"), required: false },
+      ...imageReferencePorts(),
+      ...videoReferencePorts(),
+      textPort("model"),
+      textPort("aspect_ratio"),
+      textPort("resolution", "The clip's short side."),
+      numberPort("duration", "In whole seconds."),
+      textPort("prefix", "The start of the clip's file name. Never a path, so it stays in the folder."),
+    ],
+    outputs: [textPort("path"), textPort("file_name", "Without its extension."), detailsPort(VIDEO_DETAILS)],
+    referenceSlots: IMAGE_REFERENCE_SLOTS,
+    videoReferenceSlots: VIDEO_REFERENCE_SLOTS,
+    framePorts: { start: "start_frame", end: "end_frame" },
+    configFields: [
+      {
+        key: "take",
+        label: "Take",
+        type: "text",
+        description: "Which take of the clip, never sent to the model. Regenerate makes the next.",
+      },
+    ],
+    configKeys: [
+      "outputFolderPath",
+      "take",
+      IMAGE_REFERENCE_SLOTS.slotsKey,
+      VIDEO_REFERENCE_SLOTS.slotsKey,
+      "removedFrames",
+      "modelSettings",
+    ],
+    regenerate: { key: "take" },
+    inputWidgets: [
+      { portId: "model", type: "videoModel" },
+      { portId: "aspect_ratio", type: "select", options: VIDEO_ASPECT_RATIOS, defaultValue: "1:1" },
+      { portId: "resolution", type: "select", options: VIDEO_RESOLUTIONS, defaultValue: "480p" },
+      // A number pin's select keeps its pick as digits, as every field keeps
+      // text; a run reads them as the number.
+      { portId: "duration", type: "select", options: VIDEO_DURATIONS, defaultValue: "3" },
+      { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
+    ],
+    capabilityFor: (config) => {
+      const path = configString(config, "outputFolderPath");
+      return path ? { type: "generateVideo", path } : undefined;
     },
-  ],
-  configKeys: [
-    "outputFolderPath",
-    "take",
-    IMAGE_REFERENCE_SLOTS.slotsKey,
-    VIDEO_REFERENCE_SLOTS.slotsKey,
-    "removedFrames",
-    "modelSettings",
-  ],
-  regenerate: { key: "take" },
-  inputWidgets: [
-    { portId: "model", type: "videoModel" },
-    { portId: "aspect_ratio", type: "select", options: VIDEO_ASPECT_RATIOS, defaultValue: "1:1" },
-    { portId: "resolution", type: "select", options: VIDEO_RESOLUTIONS, defaultValue: "480p" },
-    // A number pin's select keeps its pick as digits, as every field keeps
-    // text; a run reads them as the number.
-    { portId: "duration", type: "select", options: VIDEO_DURATIONS, defaultValue: "3" },
-    { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
-  ],
-  capabilityFor: (config) => {
-    const path = configString(config, "outputFolderPath");
-    return path ? { type: "generateVideo", path } : undefined;
   },
-};
+  "outputFolderPath",
+  "generateVideo",
+  RESULTS_FOLDER,
+  true,
+  FOLDER_PORT,
+);
 
 // A Prompt's own images, each a path from a drag, named in its text as
 // `@image_N` by its place in the list, as a Generate node's pins are.
@@ -1993,7 +2021,7 @@ function columnUses(graph: FlowGraph): ColumnUse[] {
       const object = into(getter.id, "object");
       if (object?.source !== zone.forEach || object.sourcePort !== "item") continue;
       const spec = FLOW_NODE_REGISTRY[target.type]?.pathInput;
-      if (!spec || spec.access === "show" || spec.configKey === "folderPath" || edge.targetPort !== spec.portId)
+      if (!spec || !isWiredAccess(spec.access) || spec.configKey === "folderPath" || edge.targetPort !== spec.portId)
         continue;
       const slot = Number(/^field_(\d+)$/.exec(edge.sourcePort)?.[1]);
       const column = slot ? configString(getter.config, `field${slot}Key`) : "";
@@ -2071,13 +2099,26 @@ export function wiredOutputs(graph: FlowGraph): Map<string, Set<string>> {
   return wired;
 }
 
-type WiredCapability = FlowReadFileCapability | FlowWriteDocumentCapability | FlowSendContextCapability;
+type WiredCapability =
+  | FlowReadFileCapability
+  | FlowWriteDocumentCapability
+  | FlowGenerateImageCapability
+  | FlowGenerateVideoCapability
+  | FlowSendContextCapability;
 
 const WIRED_KEY_TYPES: Record<string, WiredPin> = {
   readFile: "read",
   writeDocument: "write",
+  generateImage: "generateImage",
+  generateVideo: "generateVideo",
   sendContext: "context",
 };
+
+// A file's read or write, which a Table column may hand a node; a folder a
+// generation goes into is asked for on its own.
+function isWiredAccess(use: PathUse): use is WiredAccess {
+  return use === "read" || use === "write";
+}
 
 /** The capability a wire's path asks for, or undefined when a wire may not
  * ask for it: the graph wires no such pin, or the path isn't an address in
@@ -2096,11 +2137,13 @@ export function wiredCapability(
   if (isHiddenPath(rooted.path)) return undefined;
   if (kind === "context") return rooted.root === "space" ? { type: "sendContext", path } : undefined;
   if (kind === "write") return { type: "writeDocument", path };
-  return { type: "readFile", path };
+  if (kind === "read") return { type: "readFile", path };
+  return { type: kind, path };
 }
 
 /** `wiredCapability` for a key as it is granted: `readFile:<address>`,
- * `writeDocument:<address>` or `sendContext:<address>`. */
+ * `writeDocument:<address>`, `generateImage:<address>`,
+ * `generateVideo:<address>` or `sendContext:<address>`. */
 export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string): WiredCapability | undefined {
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;

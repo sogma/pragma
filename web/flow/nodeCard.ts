@@ -2651,6 +2651,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       }
       const view = pickers.createGenerationPicker(flowNode, () => deps.regenerate(flowNode.id));
       generationViews.set(flowNode.id, view);
+      pathPicker = view;
       contentEl.appendChild(view.el);
     } else if (flowNode.type === "choice" && textPortLabelEl) {
       contentEl.appendChild(createChoiceContent(flowNode, textPortLabelEl));

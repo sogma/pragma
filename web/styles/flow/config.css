@@ -280,9 +280,12 @@
 /* Unwired, the target says what the pin takes, so the pin goes unnamed.
    Wired, the picker shows only the pins and their names: nothing it shows of
    the dragged file is what the run will read. An Add Row's Table still gives
-   its column pins, so while it does (`gives-columns`) it stays, as unwired. */
+   its column pins, so while it does (`gives-columns`) it stays, as unwired.
+
+   A Generate node's last result is the run's, wherever its folder came from,
+   so only its target goes (`shows-result`). */
 .flow-path-picker:is(:not(.wired), .gives-columns) > .flow-path-row > .flow-port-label,
-.flow-path-picker.wired:not(.gives-columns) > :not(.flow-path-row),
+.flow-path-picker.wired:not(.gives-columns, .shows-result) > :not(.flow-path-row),
 .flow-path-picker.wired:not(.gives-columns) > .flow-path-row > :not(.handle, .flow-port-label, .flow-port-row) {
   display: none;
 }

@@ -24,12 +24,9 @@ export interface FlowAction {
 // Whether a node changes or makes a file: a write through its path, or a
 // generation saved into a folder.
 function writes(node: FlowNodeInstance): boolean {
-  const definition = FLOW_NODE_REGISTRY[node.type];
-  if (definition?.pathInput?.access === "write") return true;
-  return nodeCapabilities(node).some(
-    (capability) =>
-      capability.type === "writeDocument" || capability.type === "generateImage" || capability.type === "generateVideo",
-  );
+  const access = FLOW_NODE_REGISTRY[node.type]?.pathInput?.access;
+  if (access === "write" || access === "generateImage" || access === "generateVideo") return true;
+  return nodeCapabilities(node).some((capability) => capability.type === "writeDocument");
 }
 
 // The glyph says what a click does, by the most telling node it runs: an
