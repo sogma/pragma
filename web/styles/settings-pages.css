@@ -334,6 +334,15 @@
   mask: var(--icon-plus) center / 16px no-repeat;
 }
 
+/* Not the grey hover of the rows beside it: red as a menu's danger row and
+   .btn.danger are, the tint at rest and the solid fill under the pointer or
+   keys. */
 .settings-danger-row {
+  background: var(--color-danger-bg);
   color: var(--color-danger);
+}
+
+.settings-danger-row:is(:hover, :focus-visible) {
+  background: var(--color-danger-fill);
+  color: var(--text-on-danger);
 }
