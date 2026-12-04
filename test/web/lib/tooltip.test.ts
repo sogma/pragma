@@ -66,6 +66,18 @@ describe("installTooltips", () => {
     expect(document.querySelector(".tooltip")?.classList.contains("is-hint")).toBe(false);
   });
 
+  it("draws in the look its element names, and the next one in none", () => {
+    const old = hinted(" / ");
+    old.dataset.tooltipLook = "removed";
+    over(old);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+    expect(shown()).toBe(" / ");
+    expect(document.querySelector(".tooltip")?.classList.contains("is-removed")).toBe(true);
+
+    over(hinted("Flow"));
+    expect(document.querySelector(".tooltip")?.className).toBe("tooltip is-instant");
+  });
+
   it("shows an element's data-tooltip after the hover delay, not before", () => {
     over(hinted("Flow"));
     vi.advanceTimersByTime(TOOLTIP_DELAY_MS - 1);
@@ -326,6 +338,25 @@ describe("installTooltips", () => {
     a.getBoundingClientRect = () => new DOMRect(500, window.innerHeight - 20, 20, 20);
     over(a);
     expect([tip.style.left, tip.style.top]).toEqual(["460px", `${window.innerHeight - 46}px`]);
+  });
+
+  it("sits from its element's left edge when it asks for the start, inside the window", () => {
+    const a = hinted("Yours kept");
+    a.dataset.tooltipAlign = "start";
+    const tip = document.querySelector<HTMLElement>(".tooltip");
+    if (!tip) throw new Error("no tooltip element");
+    Object.defineProperty(tip, "offsetWidth", { configurable: true, value: 100 });
+    Object.defineProperty(tip, "offsetHeight", { configurable: true, value: 20 });
+
+    a.getBoundingClientRect = () => new DOMRect(200, 100, 300, 20);
+    over(a);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+    expect([tip.style.left, tip.style.top]).toEqual(["200px", "126px"]);
+
+    over(document.body);
+    a.getBoundingClientRect = () => new DOMRect(window.innerWidth - 40, 100, 30, 20);
+    over(a);
+    expect(tip.style.left).toBe(`${window.innerWidth - 108}px`);
   });
 
   it("sits beside an element that asks for the side, and below it where the side has no room", () => {

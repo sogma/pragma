@@ -605,7 +605,7 @@ function reportSettled(update: ViewUpdate): void {
 }
 
 // Below this editor width the switch shows glyphs alone and the count goes.
-const NARROW_WIDTH = 600;
+export const NARROW_WIDTH = 600;
 
 function lineBetween(): HTMLElement {
   const line = el("span", "floating-toolbar-line");

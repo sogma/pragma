@@ -321,6 +321,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       available: () => flowView.isAppModeActive(),
     },
     inspector,
+    toolbar: proposals.controls,
     properties: properties.section,
     tools: jobs.element,
     flowView,

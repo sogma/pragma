@@ -6,7 +6,6 @@
 //   .icon-button[aria-label]   its accessible name, so the two can't drift
 //   data-tooltip="…"           fixed text, over the name where they differ
 //   data-tooltip-overflow      its own text, or a field's value, while cut off
-//   data-tooltip-side          "right" or "left": beside the element, not below
 //   data-tooltip-wait          on a list: each hint in it waits out the delay
 //
 // Never `title` beside them: the browser would draw its own on top.
@@ -14,6 +13,10 @@
 import { type Disposable, DisposableStore, listen } from "./disposable.ts";
 import { keyLabel } from "./dom.ts";
 
+// Beside one of those, an element says where and how its tooltip draws:
+//   data-tooltip-side    "right" or "left": beside the element, not below
+//   data-tooltip-align   "start": its left edge on the element's, not centered
+//   data-tooltip-look    "removed", "removed-words" (unstruck) or "warning"
 const SELECTOR = "[data-tooltip], [data-tooltip-overflow], .icon-button[aria-label]";
 export const TOOLTIP_DELAY_MS = 500;
 // A click hint (data-tooltip-hint), naming the clicks and keys that do what
@@ -48,10 +51,10 @@ function anchorFor(target: EventTarget | null): HTMLElement | null {
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
 
-// Centered below the anchor, above it where it won't fit, and never past the
-// window's edges. Beside it in a column of icons, the rail on the left or
-// the Format column on the right, where one below would cover the next
-// icon, unless there's no room on that side.
+// Below the anchor, centered or from its left edge, above it where it won't
+// fit, and never past the window's edges. Beside it in a column of icons,
+// the rail on the left or the Format column on the right, where one below
+// would cover the next icon, unless there's no room on that side.
 function place(tip: HTMLElement, anchor: HTMLElement): void {
   const rect = anchor.getBoundingClientRect();
   const width = tip.offsetWidth;
@@ -66,7 +69,8 @@ function place(tip: HTMLElement, anchor: HTMLElement): void {
     tip.style.top = `${top}px`;
     return;
   }
-  const left = clamp(rect.left + rect.width / 2 - width / 2, MARGIN, window.innerWidth - MARGIN - width);
+  const from = anchor.dataset.tooltipAlign === "start" ? rect.left : rect.left + rect.width / 2 - width / 2;
+  const left = clamp(from, MARGIN, window.innerWidth - MARGIN - width);
   let top = rect.bottom + GAP;
   if (top + height > window.innerHeight - MARGIN) top = Math.max(MARGIN, rect.top - GAP - height);
   tip.style.left = `${left}px`;
@@ -134,8 +138,11 @@ export function installTooltips(): Disposable {
     const text = tooltipText(next);
     if (!text) return;
     fill(next, text);
+    const look = next.dataset.tooltipLook;
+    tip.className = "tooltip";
     tip.classList.toggle("is-instant", instant);
     tip.classList.toggle("is-hint", next.hasAttribute("data-tooltip-hint"));
+    if (look) tip.classList.add(`is-${look}`);
     tip.hidden = false;
     place(tip, next);
     anchor = next;

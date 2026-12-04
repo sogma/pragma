@@ -97,6 +97,16 @@
   margin: 0;
 }
 
+/* A drawn change's fill on the text box it marks (flow/review.css), which
+   the dark theme's editor background below would cover. */
+html[data-theme="dark"]
+  #editor
+  .editor-flow
+  :is(.flow-review-field-changed, .flow-review-field-kept)
+  .flow-node-textbox-area {
+  background: var(--field-fill);
+}
+
 /* Flattens CodeMirror's panel-style gutter: faint numbers and fold arrows on
    the page background, the divider made transparent (not removed, so the
    width holds). Dark mode stays flat too: under a short note the gutter runs

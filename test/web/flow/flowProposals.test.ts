@@ -66,9 +66,8 @@ function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
   });
   const flashed = () => [...viewport.querySelectorAll<HTMLElement>(".flash")].map((card) => card.dataset.nodeId);
   const ids = () => canvas.graph.nodes.map((each) => each.id);
-  const bar = () => root.querySelector<HTMLElement>(".flow-review");
-  const position = () => root.querySelector(".flow-review-position")?.textContent;
-  return { bar, canvas, proposals, announce, flashed, ids, position };
+  const bar = () => proposals.controls;
+  return { bar, canvas, proposals, announce, flashed, ids, viewport };
 }
 
 function propose(proposals: ReturnType<typeof setup>["proposals"], change: ProposedFileEdit, apply = true) {
@@ -166,11 +165,11 @@ describe("flowProposals in Suggesting", () => {
     const outcomes: ProposalOutcome[] = [];
     expect(proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome))).toBe(2);
     expect(ids()).toEqual(["a", "b", "c"]);
-    expect(bar()?.hidden).toBe(false);
+    expect(bar().hidden).toBe(false);
     expect(outcomes).toEqual([]);
 
     expect(proposals.decideProposal(PATH, true)).toBe(true);
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
     expect(canvas.graph.nodes.map((each) => [each.id, each.config.text_1])).toEqual([
       ["a", "hi"],
       ["b", undefined],
@@ -189,7 +188,7 @@ describe("flowProposals in Suggesting", () => {
     expect(proposals.decideProposal("flows/b.flow.html", false)).toBe(false);
     expect(proposals.decideProposal(PATH, false)).toBe(true);
     expect(canvas.graph.nodes).toEqual(base.nodes);
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
     expect(announce).toHaveBeenCalledWith("Rejected Copilot's change.");
     expect(outcomes).toEqual([{ accepted: 0, rejected: 2, dropped: 0, replaced: false }]);
   });
@@ -231,13 +230,13 @@ describe("flowProposals in Suggesting", () => {
     canvas.shown = "flows/b.flow.html";
     proposals.shownChanged();
     expect(ids()).toEqual(["a", "b"]);
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
     expect(proposals.decideProposal(PATH, true)).toBe(false);
 
     canvas.shown = PATH;
     proposals.shownChanged();
     expect(ids()).toEqual(["a", "b", "c"]);
-    expect(bar()?.hidden).toBe(false);
+    expect(bar().hidden).toBe(false);
     expect(proposals.decideProposal(PATH, false)).toBe(true);
   });
 
@@ -254,11 +253,11 @@ describe("flowProposals in Suggesting", () => {
     first.canvas.shown = PATH;
     first.proposals.shownChanged();
     expect(first.ids()).toEqual(["a", "b"]);
-    expect(first.bar()?.hidden).toBe(true);
+    expect(first.bar().hidden).toBe(true);
   });
 
   it("tells the card a line per node, the one shown, and none once decided", () => {
-    const { proposals, position } = setup(base);
+    const { proposals } = setup(base);
     const heard = vi.fn<(lines: ProposalLines) => void>();
     proposals.propose(edit(base, theirs), () => undefined, false, heard);
     const lines = [
@@ -268,7 +267,6 @@ describe("flowProposals in Suggesting", () => {
     expect(heard).toHaveBeenLastCalledWith({ lines, current: 0 });
 
     expect(proposals.showLine(PATH, 1)).toBe(true);
-    expect(position()).toBe("2 of 2");
     expect(heard.mock.lastCall?.[0].current).toBe(1);
     expect(proposals.showLine("flows/b.flow.html", 0)).toBe(false);
 
@@ -277,7 +275,7 @@ describe("flowProposals in Suggesting", () => {
   });
 
   it("tells the lines of an applied change, and shows one by its node", () => {
-    const { bar, proposals, flashed } = setup(base);
+    const { proposals, flashed, viewport } = setup(base);
     const heard = vi.fn<(lines: ProposalLines) => void>();
     proposals.propose(edit(base, theirs), () => undefined, true, heard);
     expect(heard.mock.lastCall?.[0]).toEqual({
@@ -287,7 +285,7 @@ describe("flowProposals in Suggesting", () => {
       ],
       current: -1,
     });
-    for (const card of bar()?.parentElement?.querySelectorAll(".flash") ?? []) card.classList.remove("flash");
+    for (const card of viewport.querySelectorAll(".flash")) card.classList.remove("flash");
     expect(proposals.showLine(PATH, 1, "c")).toBe(true);
     expect(flashed()).toEqual(["c"]);
     expect(proposals.showLine(PATH, 0, "gone")).toBe(false);

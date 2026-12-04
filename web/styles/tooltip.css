@@ -53,3 +53,39 @@
   color: var(--text-secondary);
   font-size: var(--small-font-size);
 }
+
+/* An old value or a kept one on a drawn change, as the change's own tags
+   color them (flow/review.css): the value the change takes away, struck
+   with every space it holds unless it is said in words ("a space"), and
+   the value it keeps, after the sign a warning wears. */
+.tooltip:is(.is-removed, .is-removed-words, .is-warning) {
+  padding: 3px 7px;
+  color: var(--diff-mark-fg);
+  box-shadow: var(--shadow-card);
+  font-size: var(--small-font-size);
+  font-weight: 600;
+}
+
+.tooltip:is(.is-removed, .is-removed-words) {
+  background: var(--diff-del-bg);
+}
+
+.tooltip.is-removed {
+  white-space: pre-wrap;
+  text-decoration: line-through;
+}
+
+.tooltip.is-warning {
+  background: linear-gradient(var(--color-warning-bg) 0 0), var(--bg-primary);
+}
+
+.tooltip.is-warning::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 4px;
+  vertical-align: -1px;
+  background-color: var(--color-warning);
+  mask: var(--icon-triangle-alert) center / contain no-repeat;
+}

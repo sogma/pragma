@@ -183,6 +183,8 @@ describe("a turn's changes in Suggesting", () => {
     await set.start();
     button(set, "cast/Mara.md", "decline")?.click();
     await vi.waitFor(() => expect(footer(set, "Apply the rest")).toBeDefined());
+    // Declining is a destructive action's, as Move to trash on a menu.
+    expect(footer(set, "Don't apply the rest")?.classList.contains("danger")).toBe(true);
     footer(set, "Apply the rest")?.click();
     await vi.waitFor(() => expect(head(set)).toBe("Applied 4 of the 5 changes."));
     expect(putFile).toHaveBeenCalledWith("outline.md", OUTLINE.kind === "edit" && OUTLINE.newContent, "r1", {
@@ -428,7 +430,7 @@ describe("a Flow's change on the card", () => {
       ["Join Text · separator", '" " → " / "', ""],
       ["Prompt", "added", ""],
     ]);
-    expect(footerLabels(set)).toEqual(["Reject", "Accept"]);
+    expect(footerLabels(set)).toEqual(["Accept", "Reject"]);
 
     set.element.querySelectorAll<HTMLButtonElement>(".chat-change-line")[2].click();
     expect(surface.showProposalLine).toHaveBeenCalledWith("story.flow.html", 2, "prompt-3");
@@ -479,7 +481,7 @@ describe("a Flow's change on the card", () => {
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
       '(The writer took back accepting your change to "story.flow.html": it\'s drawn on the canvas again, undecided.)',
     );
-    expect(footerLabels(set)).toEqual(["Reject", "Accept"]);
+    expect(footerLabels(set)).toEqual(["Accept", "Reject"]);
   });
 
   it("rejects it whole, its lines left plain, and Undo draws it again", async () => {

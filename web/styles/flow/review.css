@@ -1,54 +1,15 @@
 /* A copilot change drawn on the canvas for the writer to take or leave
-   whole: the bar at the bottom center with its note above, and the marks on
-   the cards and wires the change touches. */
+   whole: its controls in the group's toolbar, and the marks on the cards,
+   fields and wires the change touches. */
 
-/* Above the row the canvas's position readout and zoom controls hold at
-   its bottom corners, so a narrow pane never puts the bar over them. */
-.flow-review {
-  position: absolute;
-  left: 50%;
-  bottom: 54px;
-  z-index: var(--z-pane-toolbar);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100% - 24px);
-  transform: translateX(-50%);
+.flow-review-controls {
+  display: contents;
 }
 
-/* Over cards and wires, so it lays a solid color under its wash. */
-.flow-review-note {
-  max-width: 440px;
-  background: linear-gradient(var(--inline-error-fill) 0 0), var(--bg-primary);
-  box-shadow: var(--shadow-menu);
-}
-
-.flow-review-bar {
-  max-width: 100%;
-  white-space: nowrap;
-}
-
-/* The count stays whole on a narrow pane: the node's name gives way. */
-.flow-review-bar .edit-proposal-summary {
-  flex-shrink: 0;
-}
-
-/* The change the steps are on, at one width, or ‹ and › would move from
-   under the pointer as names change. A long name is cut, whole in its
-   tooltip. */
-.flow-review-entry {
-  width: 22ch;
-  padding-left: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-primary);
-  font-size: var(--control-font-size);
-}
-
-.flow-review-position {
-  padding: 0 4px;
-  font-variant-numeric: tabular-nums;
+/* While a change waits, its controls take Run's and App mode's place: a
+   run waits for the decision, and App mode's form takes no edit until it. */
+.editor-toolbar-box:has(.flow-review-controls:not([hidden])) :is(.flow-run-button, .editor-toolbar-app-toggle) {
+  display: none;
 }
 
 /* Above the card, out of its layout: a mark inside it would move the pins
@@ -91,28 +52,12 @@
   background: var(--color-warning-bg);
 }
 
-.flow-review-was {
-  min-width: 0;
-  padding: 0 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border: 1px solid var(--border-color);
-  border-radius: var(--control-radius);
-  background: var(--bg-primary);
-  color: var(--text-muted);
+/* Laid over a marked field's control, which an inert card can't let hover:
+   it carries the field's tooltip. */
+.flow-review-hover {
+  position: absolute;
 }
 
-/* Its fill marks it removed: a line through a value of quoted spaces would
-   hide the quotes. */
-.flow-review-was del {
-  padding: 0 2px;
-  border-radius: var(--control-radius);
-  background: var(--diff-del-bg);
-  color: var(--diff-mark-fg);
-  text-decoration: none;
-}
-
-/* The card's own shadow and node-color rule stay under each halo. */
 .flow-node.flow-review-added {
   border-style: dashed;
   border-color: var(--diff-add-fg);
@@ -143,18 +88,30 @@
   outline-offset: 6px;
 }
 
-.flow-review-field-changed,
-.flow-review-field-kept {
-  border-radius: var(--control-radius);
-  box-shadow: 0 0 0 2px var(--field-mark);
-}
-
+/* A field the change sets fills as its node's Added tag, one the writer kept
+   as the Yours kept tag; its tooltip says the old value or that it was kept.
+   A field with no box to fill, a checkbox's, is ringed instead. */
 .flow-review-field-changed {
-  --field-mark: var(--diff-add-mark);
+  --field-fill: var(--diff-add-bg);
+  --field-edge: var(--diff-add-mark);
 }
 
 .flow-review-field-kept {
-  --field-mark: var(--color-warning);
+  --field-fill: var(--color-warning-bg);
+  --field-edge: var(--color-warning);
+}
+
+:is(.flow-review-field-changed, .flow-review-field-kept)
+  :is(select, input[type="text"], textarea, .flow-picker, .cm-editor) {
+  border-color: var(--field-edge);
+  background-color: var(--field-fill);
+}
+
+:is(.flow-review-field-changed, .flow-review-field-kept):not(
+  :has(select, input[type="text"], textarea, .flow-picker, .cm-editor)
+) {
+  border-radius: var(--control-radius);
+  box-shadow: 0 0 0 2px var(--field-edge);
 }
 
 /* After the type's stroke and a left-out wire's dashes, which these win

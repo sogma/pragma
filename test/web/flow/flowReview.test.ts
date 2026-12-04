@@ -101,63 +101,74 @@ function setup(live: FlowGraph = base) {
       path.dataset.edgeId,
       [...path.classList].filter((name) => name.startsWith("flow-review")),
     ]);
-  const bar = () => elements.root.querySelector<HTMLElement>(".flow-review");
+  const bar = () => review.controls;
   const button = (name: string) =>
-    [...(bar()?.querySelectorAll<HTMLElement>("button") ?? [])].find(
+    [...review.controls.querySelectorAll<HTMLElement>("button")].find(
       (each) => each.textContent === name || each.getAttribute("aria-label") === name,
     );
-  const text = (selector: string) => bar()?.querySelector(selector)?.textContent;
-  return { bar, button, card, cards, decide, elements, review, scheduleSave, select, tags, text, view, wires };
+  // What hovering a card's marked field shows, and how.
+  const hovers = (id: string) =>
+    [...(card(id)?.querySelectorAll<HTMLElement>(".flow-review-hover") ?? [])].map((over) => [
+      over.dataset.tooltip,
+      over.dataset.tooltipLook,
+      over.dataset.tooltipAlign,
+    ]);
+  return { bar, button, card, cards, decide, elements, hovers, review, scheduleSave, select, tags, view, wires };
 }
 
 describe("flowReview", () => {
   it("marks the change over the live graph, and saves nothing while it waits", () => {
-    const { bar, card, cards, review, scheduleSave, select, tags, text, view, wires } = setup();
+    const { bar, card, cards, hovers, review, scheduleSave, select, tags, view, wires } = setup();
     const drawn = review.draw(base, theirs);
     expect(drawn?.count).toBe(3);
     expect(cards()).toEqual(["joinText-1", "joinText-3", "showText-2"]);
-    expect(tags("joinText-1")).toEqual(["Changed", 'separator was " "']);
+    expect(tags("joinText-1")).toEqual(["Changed"]);
+    expect(hovers("joinText-1")).toEqual([["a space", "removed-words", "start"]]);
     expect(tags("joinText-3")).toEqual(["Added"]);
     expect(tags("showText-2")).toEqual(["Removed"]);
     expect(card("joinText-1")?.querySelector(".flow-review-field-changed")?.getAttribute("data-config-key")).toBe(
       "separator",
     );
     expect(wires()).toEqual([["e1", ["flow-review-removed"]]]);
-    expect(bar()?.hidden).toBe(false);
-    expect(text(".edit-proposal-summary")).toBe("3 changes from Copilot");
-    expect(text(".flow-review-position")).toBe("1 of 3");
-    expect(text(".flow-review-entry")).toBe("Join Text · separator");
+    expect(bar().hidden).toBe(false);
     expect(card("joinText-1")?.classList.contains("flow-review-current")).toBe(true);
     // The fields take no edit, and neither do the canvas's keys and menus.
-    const fields = card("joinText-1")?.querySelectorAll<HTMLElement>(":scope > :not(.flow-review-tags)") ?? [];
+    const marks = ":scope > :not(.flow-review-tags, .flow-review-hover)";
+    const fields = card("joinText-1")?.querySelectorAll<HTMLElement>(marks) ?? [];
     expect([...fields].every((child) => child.inert)).toBe(true);
     select("joinText-1");
     expect(view.canEdit("remove")).toBe(false);
     expect(scheduleSave).not.toHaveBeenCalled();
   });
 
+  it("strikes an old value on hover, but not one said in words", () => {
+    const set = (separator: string): FlowGraph => ({ nodes: [join("joinText-1", { separator })], edges: [] });
+    const real = setup(set("and"));
+    real.review.draw(set("and"), set("or"));
+    expect(real.hovers("joinText-1")).toEqual([["and", "removed", "start"]]);
+    const spaces = setup(set("   "));
+    spaces.review.draw(set("   "), set("or"));
+    expect(spaces.hovers("joinText-1")).toEqual([["3 spaces", "removed-words", "start"]]);
+  });
+
   it("shows the graph Accept leaves under Result, unmarked", () => {
-    const { button, cards, review, tags, wires } = setup();
+    const { button, cards, hovers, review, tags, wires } = setup();
     review.draw(base, theirs);
     button("Result")?.click();
     expect(cards()).toEqual(["joinText-1", "joinText-3"]);
     expect(tags("joinText-1")).toEqual([]);
+    expect(hovers("joinText-1")).toEqual([]);
     expect(wires()).toEqual([]);
   });
 
-  it("steps through the changes in the graph's order, back in Changes", () => {
-    const { button, card, review, text } = setup();
+  it("steps to the change a card line shows, back in Changes", () => {
+    const { button, card, review, tags } = setup();
     review.draw(base, theirs);
     button("Result")?.click();
-    button("Next change")?.click();
-    expect(text(".flow-review-position")).toBe("2 of 3");
-    expect(text(".flow-review-entry")).toBe("Join Text");
+    expect(review.show(1)).toBe(true);
+    expect(tags("joinText-3")).toEqual(["Added"]);
     expect(card("joinText-3")?.classList.contains("flow-review-current")).toBe(true);
     expect(card("joinText-1")?.classList.contains("flow-review-current")).toBe(false);
-    button("Previous change")?.click();
-    button("Previous change")?.click();
-    expect(text(".flow-review-position")).toBe("3 of 3");
-    expect(text(".flow-review-entry")).toBe("Show Text");
   });
 
   // The drawing isn't the Flow: what the writer may still change beside the
@@ -184,13 +195,13 @@ describe("flowReview", () => {
     review.draw(base, theirs, shown);
     expect(shown).toHaveBeenLastCalledWith({
       lines: [
-        { node: "joinText-1", name: "Join Text · separator", kind: "changed", said: '" " → " / "' },
+        { node: "joinText-1", name: "Join Text · separator", kind: "changed", said: 'a space → " / "' },
         { node: "joinText-3", name: "Join Text", kind: "added", said: "added" },
         { node: "showText-2", name: "Show Text", kind: "removed", said: "removed" },
       ],
       current: 0,
     });
-    button("Next change")?.click();
+    review.show(1);
     expect(shown.mock.lastCall?.[0].current).toBe(1);
     button("Result")?.click();
     expect(shown.mock.lastCall?.[0].current).toBe(-1);
@@ -210,25 +221,27 @@ describe("flowReview", () => {
   });
 
   it("brings the live graph back unmarked when it ends", () => {
-    const { bar, card, cards, review, select, tags, view, wires } = setup();
+    const { bar, card, cards, hovers, review, select, tags, view, wires } = setup();
     review.draw(base, theirs);
     review.end();
     expect(cards()).toEqual(["joinText-1", "showText-2"]);
     expect(tags("joinText-1")).toEqual([]);
+    expect(hovers("joinText-1")).toEqual([]);
     expect(card("joinText-1")?.classList.contains("flow-review-changed")).toBe(false);
     expect([...(card("joinText-1")?.children ?? [])].some((child) => (child as HTMLElement).inert)).toBe(false);
     expect(wires()).toEqual([["e1", []]]);
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
     select("joinText-1");
     expect(view.canEdit("remove")).toBe(true);
   });
 
-  it("says above the bar which of the writer's values Accept keeps", () => {
+  it("says on the field which of the writer's values Accept keeps", () => {
     const live: FlowGraph = { ...base, nodes: [join("joinText-1", { separator: "Replace" }), show("showText-2")] };
-    const { card, review, tags, text } = setup(live);
+    const { card, hovers, review, tags } = setup(live);
     const drawn = review.draw(base, theirs);
     expect(drawn?.merge.kept).toHaveLength(1);
-    expect(tags("joinText-1")).toEqual(["Yours kept"]);
+    expect(tags("joinText-1")).toEqual([]);
+    expect(hovers("joinText-1")).toEqual([["Yours kept", "warning", "start"]]);
     expect(linesOf(drawn?.merge as FlowMerge, live)[0]).toEqual({
       node: "joinText-1",
       name: "Join Text · separator",
@@ -236,15 +249,20 @@ describe("flowReview", () => {
       said: "yours kept",
     });
     expect(card("joinText-1")?.querySelector(".flow-review-field-kept")).not.toBeNull();
-    expect(text(".flow-review-note")).toBe(
-      "You set Join Text · separator to Replace after Copilot read the Flow. Accept keeps your Replace.",
-    );
+  });
+
+  it("tags the card Yours kept where no field shows what was kept", () => {
+    const moved = (x: number): FlowGraph => ({ nodes: [join("joinText-1", { separator: " " }, x)], edges: [] });
+    const { hovers, review, tags } = setup(moved(50));
+    expect(review.draw(moved(0), moved(100))?.merge.kept).toHaveLength(1);
+    expect(tags("joinText-1")).toEqual(["Yours kept"]);
+    expect(hovers("joinText-1")).toEqual([]);
   });
 
   it("draws nothing for a change the canvas already reads as, nor on a locked Flow", () => {
     const { bar, review, select, view } = setup(theirs);
     expect(review.draw(base, theirs)?.count).toBe(0);
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
     select("joinText-1");
     expect(view.canEdit("remove")).toBe(true);
 
@@ -252,7 +270,7 @@ describe("flowReview", () => {
     locked.locked = "newer-format";
     view.render(locked);
     expect(review.draw(base, theirs)).toBeUndefined();
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
   });
 
   it("marks a card the canvas builds again while the change shows", async () => {

@@ -915,22 +915,25 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     const buttons: HTMLButtonElement[] = [];
     const open = rows.filter(decides);
     if (suggesting && open.length > 0 && open.every(drawnFlow)) {
-      // The canvas bar's two, as it draws them.
+      // The canvas toolbar's two, as it draws them.
       buttons.push(
+        footerButton("Accept", applyAll, { action: "applyAll" }, buildProposalAction("Accept", "apply", "accept")),
         footerButton(
           "Reject",
           declineAll,
           { action: "declineAll" },
           buildProposalAction("Reject", "decline", "reject"),
         ),
-        footerButton("Accept", applyAll, { action: "applyAll" }, buildProposalAction("Accept", "apply", "accept")),
       );
     } else if (suggesting && open.length > 0) {
       buttons.push(
         footerButton(open.length < rows.length ? "Apply the rest" : "Apply all", applyAll, { action: "applyAll" }),
-        footerButton(open.length < rows.length ? "Don't apply the rest" : "Don't apply", declineAll, {
-          action: "declineAll",
-        }),
+        footerButton(
+          open.length < rows.length ? "Don't apply the rest" : "Don't apply",
+          declineAll,
+          { action: "declineAll" },
+          el("button", "btn danger", open.length < rows.length ? "Don't apply the rest" : "Don't apply"),
+        ),
       );
     } else if (!suggesting && rows.some(applied)) {
       buttons.push(footerButton(touched ? "Undo the rest" : "Undo all", undoAll, { action: "undoAll" }));

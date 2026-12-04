@@ -4,11 +4,11 @@
 // change waits, so what is drawn is what Accept lands.
 
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
-import { type FlowMerge, type KeptEdit, mergeFlowChange, type NodeValue } from "../../src/protocol/flowMerge.ts";
+import { type FlowMerge, mergeFlowChange, type NodeValue } from "../../src/protocol/flowMerge.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
-import type { ProposalLine, ProposalLines } from "../editProposal.ts";
-import { buildProposalAction, countText, el, iconButton } from "../lib/dom.ts";
+import { NARROW_WIDTH, type ProposalLine, type ProposalLines } from "../editProposal.ts";
+import { buildProposalAction, countText, el } from "../lib/dom.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import type { FlowElements } from "./flowElements.ts";
 import type { FlowView } from "./xyflowAdapter.ts";
@@ -18,12 +18,14 @@ type Tag = "added" | "removed" | "changed" | "kept";
 
 const TAG_TEXT: Record<Tag, string> = { added: "Added", removed: "Removed", changed: "Changed", kept: "Yours kept" };
 
-// What one node shows: its tags, the name and old value of each config key
-// the change sets, and the keys whose value stayed the writer's.
+// What one node shows: its tags, the old value of each config key the
+// change sets, the keys whose value stayed the writer's, and whether the
+// writer kept anything no field shows.
 interface NodeMarks {
   tags: Set<Tag>;
-  was: Map<string, { name: string; old: unknown }>;
+  was: Map<string, unknown>;
   kept: Set<string>;
+  keptElsewhere: boolean;
 }
 
 interface Drawing {
@@ -33,21 +35,23 @@ interface Drawing {
   changes: FlowGraph;
   nodes: Map<string, NodeMarks>;
   wires: Map<string, "added" | "removed">;
-  // What ‹ and › step through, in the graph's order: the chat card's lines.
+  // The chat card's lines, in the graph's order.
   entries: ProposalLine[];
-  note?: string;
 }
 
 export interface FlowReviewDeps {
   view: Pick<FlowView, "review" | "reveal">;
   elements: Pick<FlowElements, "root" | "viewport" | "edgeGroup" | "appModePane">;
-  // Accept or Reject, from the bar.
+  // Accept or Reject, from the toolbar.
   decide(accept: boolean): void;
 }
 
 export interface FlowReview {
+  /** Changes and Result, Accept and Reject, for the group's toolbar: hidden
+   * while nothing is drawn. */
+  readonly controls: HTMLElement;
   /** Draws the change from `base` to `theirs` over the live graph: gives the
-   * merge and how many changes the bar counts, or none on a locked Flow.
+   * merge and how many lines it makes, or none on a locked Flow.
    * `shown` hears the lines and which one shows, on every redraw. */
   draw(
     base: FlowGraph,
@@ -85,38 +89,23 @@ function valueChange(before: FlowNodeInstance, after: FlowNodeInstance | undefin
   return `${shortValue(read(before))} → ${shortValue(read(after))}`;
 }
 
-// A value as the note quotes it: short, blank said in words, and in quotes
-// when it starts or ends with a space, or a separator of " / " would lose
-// the spaces that make it.
-function shortValue(value: unknown): string {
+// A value nothing would show, said in words: blank, or its spaces counted.
+function inWords(value: unknown): string | undefined {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
   if (!text) return "blank";
-  const short = text.length > 40 ? `${text.slice(0, 39)}…` : text;
-  return text === text.trim() ? short : JSON.stringify(short);
+  if (/^ +$/.test(text)) return text.length === 1 ? "a space" : countText(text.length, "space");
+  return undefined;
 }
 
-// The note above the bar, naming what Accept keeps of the writer's.
-function keptNote(kept: readonly KeptEdit[], byId: Map<string, FlowNodeInstance>): string | undefined {
-  if (kept.length === 0) return undefined;
-  if (kept.length > 1) {
-    return `You changed ${countText(kept.length, "thing")} this change also changes after Copilot read the Flow. Accept keeps yours.`;
-  }
-  const [edit] = kept;
-  const node = "node" in edit ? byId.get(edit.node) : undefined;
-  const label = node ? nodeLabel(node) : "node" in edit ? edit.node : "";
-  const after = "after Copilot read the Flow";
-  switch (edit.kind) {
-    case "value":
-      return `You set ${label} · ${node ? valueName(node, edit.value) : ""} to ${shortValue(edit.yours)} ${after}. Accept keeps your ${shortValue(edit.yours)}.`;
-    case "node":
-      return `You changed ${label} ${after}, so Accept keeps it.`;
-    case "gone":
-      return `You removed ${label} ${after}, so its changes are left out.`;
-    case "wire":
-      return `You rewired ${label} ${after}. Accept keeps your wire.`;
-    default:
-      return `You changed the Flow's ${edit.field} ${after}. Accept keeps yours.`;
-  }
+// A value as a line or a tooltip quotes it: short, in words where nothing would show,
+// and in quotes when it starts or ends with a space, or a separator of " / "
+// would lose the spaces that make it.
+function shortValue(value: unknown): string {
+  const words = inWords(value);
+  if (words) return words;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const short = text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  return text === text.trim() ? short : JSON.stringify(short);
 }
 
 function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
@@ -124,7 +113,12 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
   const nodes = new Map<string, NodeMarks>();
   const values = new Map<string, NodeValue[]>();
   const marks = (id: string): NodeMarks => {
-    const found = nodes.get(id) ?? { tags: new Set<Tag>(), was: new Map(), kept: new Set<string>() };
+    const found = nodes.get(id) ?? {
+      tags: new Set<Tag>(),
+      was: new Map(),
+      kept: new Set<string>(),
+      keptElsewhere: false,
+    };
     nodes.set(id, found);
     return found;
   };
@@ -144,9 +138,7 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
       changedValues.set(change.node, change.values);
       for (const value of change.values) {
         named(change.node, value);
-        if ("config" in value && liveNode) {
-          node.was.set(value.config, { name: valueName(liveNode, value), old: liveNode.config[value.config] });
-        }
+        if ("config" in value && liveNode) node.was.set(value.config, liveNode.config[value.config]);
       }
     }
   }
@@ -159,10 +151,9 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
     if (kept.kind === "graph" || kept.kind === "gone") continue;
     const node = marks(kept.node);
     node.tags.add("kept");
-    if (kept.kind === "value") {
-      named(kept.node, kept.value);
-      if ("config" in kept.value) node.kept.add(kept.value.config);
-    }
+    if (kept.kind === "value") named(kept.node, kept.value);
+    if (kept.kind === "value" && "config" in kept.value) node.kept.add(kept.value.config);
+    else node.keptElsewhere = true;
   }
 
   const removed = live.nodes.filter((node) => nodes.get(node.id)?.tags.has("removed"));
@@ -210,7 +201,7 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
     if (kept.kind === "gone") entries.push({ name: kept.node, kind: "kept", said: "removed by you" });
   if (merge.changes.some((change) => change.kind === "graph"))
     entries.push({ name: "The Flow", kind: "changed", said: "changed" });
-  return { merge, changes, nodes, wires, entries, note: keptNote(merge.kept, liveById) };
+  return { merge, changes, nodes, wires, entries };
 }
 
 /** The lines a change makes on the chat card, as a drawing would list them. */
@@ -218,10 +209,34 @@ export const linesOf = (merge: FlowMerge, live: FlowGraph): ProposalLine[] => dr
 
 const REVIEW_CLASSES = ["added", "removed", "changed", "kept", "current"].map((tag) => `flow-review-${tag}`);
 const FIELD_CLASSES = ["flow-review-field-changed", "flow-review-field-kept"];
+const FIELD_CONTROL = "select, input[type='text'], textarea, .flow-picker, .cm-editor";
+
+// A field's mark takes its tooltip on a child of the card laid over its
+// control: the card's own children are inert while a change waits, and an
+// inert element takes no hover.
+type HoverLook = "removed" | "removed-words" | "warning";
+
+function hoverOver(card: HTMLElement, field: HTMLElement, text: string, look: HoverLook): HTMLElement {
+  const over = el("span", "flow-review-hover");
+  Object.assign(over.dataset, { tooltip: text, tooltipLook: look, tooltipAlign: "start" });
+  const control = field.querySelector<HTMLElement>(FIELD_CONTROL) ?? field;
+  let [left, top] = [0, 0];
+  let at: Element | null = control;
+  while (at instanceof HTMLElement && at !== card) {
+    left += at.offsetLeft;
+    top += at.offsetTop;
+    at = at.offsetParent;
+  }
+  if (at === card) {
+    const size = { width: `${control.offsetWidth}px`, height: `${control.offsetHeight}px` };
+    Object.assign(over.style, { left: `${left}px`, top: `${top}px`, ...size });
+  }
+  return over;
+}
 
 function unmark(card: HTMLElement): void {
   card.classList.remove(...REVIEW_CLASSES);
-  for (const added of card.querySelectorAll(".flow-review-tags")) added.remove();
+  for (const added of card.querySelectorAll(".flow-review-tags, .flow-review-hover")) added.remove();
   for (const field of card.querySelectorAll(FIELD_CLASSES.map((name) => `.${name}`).join(", "))) {
     field.classList.remove(...FIELD_CLASSES);
   }
@@ -239,13 +254,8 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   // marked already.
   let stamp = 0;
 
-  const root = el("div", "flow-review");
-  root.setAttribute("role", "toolbar");
-  root.setAttribute("aria-label", "Copilot's change");
-  root.hidden = true;
-  const note = el("div", "flow-review-note inline-warning");
-  const bar = el("div", "flow-review-bar floating-toolbar");
-  const summary = el("span", "edit-proposal-summary");
+  const controls = el("div", "flow-review-controls");
+  controls.hidden = true;
   const line = () => {
     const between = el("span", "floating-toolbar-line");
     between.setAttribute("aria-hidden", "true");
@@ -262,27 +272,16 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
       redraw();
     },
   );
-  const prev = iconButton("edit-proposal-step edit-proposal-prev", "Previous change");
-  const next = iconButton("edit-proposal-step edit-proposal-next", "Next change");
-  const entryName = el("span", "flow-review-entry");
-  entryName.dataset.tooltipOverflow = "";
-  const position = el("span", "caption flow-review-position");
-  const reject = buildProposalAction("Reject", "decline", "reject");
   const accept = buildProposalAction("Accept", "apply", "accept");
-  const step = (by: number) => {
-    const count = drawing?.entries.length ?? 0;
-    if (count === 0) return;
-    current = (current + by + count) % count;
-    showing = "changes";
-    redraw();
-  };
-  prev.addEventListener("click", () => step(-1));
-  next.addEventListener("click", () => step(1));
-  reject.addEventListener("click", () => deps.decide(false));
+  const reject = buildProposalAction("Reject", "decline", "reject");
   accept.addEventListener("click", () => deps.decide(true));
-  bar.append(summary, line(), show.element, line(), prev, entryName, position, next, line(), reject, accept);
-  root.append(note, bar);
-  elements.root.append(root);
+  reject.addEventListener("click", () => deps.decide(false));
+  controls.append(show.element, line(), accept, reject, line());
+  // As a note's: below this width the switch shows glyphs alone.
+  const fits = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fitWidth);
+  function fitWidth(): void {
+    show.setCompact(elements.root.clientWidth < NARROW_WIDTH);
+  }
 
   function markCard(card: HTMLElement): void {
     if (card.dataset.reviewStamp === String(stamp)) return;
@@ -295,22 +294,31 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     const marks = showing === "changes" ? drawing?.nodes.get(id) : undefined;
     if (drawing?.entries[current]?.node === id && showing === "changes") card.classList.add("flow-review-current");
     if (!marks) return;
+    const field = (key: string) => card.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(key)}"]`);
+    for (const [key, old] of marks.was) {
+      const shown = field(key);
+      shown?.classList.add("flow-review-field-changed");
+      // A line through words would read as the words taken away.
+      const look = inWords(old) ? "removed-words" : "removed";
+      if (shown) card.append(hoverOver(card, shown, shortValue(old), look));
+    }
+    // "Yours kept" moves from the card to the field that keeps it, unless
+    // some kept edit has no field to show it.
+    let keptOnCard = marks.keptElsewhere;
+    for (const key of marks.kept) {
+      const shown = field(key);
+      shown?.classList.add("flow-review-field-kept");
+      if (shown) card.append(hoverOver(card, shown, TAG_TEXT.kept, "warning"));
+      else keptOnCard = true;
+    }
     // Above the card, out of its layout: a line inside it would move its pins
     // from where the canvas measured them.
     const tags = el("div", "flow-review-tags");
     for (const tag of marks.tags) {
       card.classList.add(`flow-review-${tag}`);
-      tags.append(el("span", `flow-review-tag ${tag}`, TAG_TEXT[tag]));
+      if (tag !== "kept" || keptOnCard) tags.append(el("span", `flow-review-tag ${tag}`, TAG_TEXT[tag]));
     }
-    const field = (key: string) => card.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(key)}"]`);
-    for (const [key, { name, old }] of marks.was) {
-      field(key)?.classList.add("flow-review-field-changed");
-      const was = el("span", "flow-review-was", `${name} was `);
-      was.append(el("del", "", shortValue(old)));
-      tags.append(was);
-    }
-    for (const key of marks.kept) field(key)?.classList.add("flow-review-field-kept");
-    card.prepend(tags);
+    if (tags.childElementCount > 0) card.prepend(tags);
   }
 
   function markWire(path: SVGElement): void {
@@ -333,7 +341,8 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     redrawn.disconnect();
     drawing = undefined;
     told = undefined;
-    root.hidden = true;
+    controls.hidden = true;
+    fits?.disconnect();
     elements.appModePane.inert = false;
     deps.view.review();
     for (const card of elements.viewport.querySelectorAll<HTMLElement>(":scope > .flow-node")) unmark(card);
@@ -346,20 +355,14 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     deps.view.review(() => (showing === "changes" ? shown.changes : shown.merge.graph));
     stamp++;
     markAll();
-    const count = shown.entries.length;
-    summary.textContent = `${countText(count, "change")} from Copilot`;
     show.select(showing);
     const entry = shown.entries[current];
-    entryName.textContent = entry?.name ?? "";
-    entryName.dataset.tooltip = entry?.name ?? "";
-    position.textContent = count > 0 ? `${current + 1} of ${count}` : "";
-    note.textContent = shown.note ?? "";
-    note.hidden = !shown.note;
     if (entry?.node && showing === "changes") deps.view.reveal(entry.node);
     told?.({ lines: shown.entries, current: showing === "changes" ? current : -1 });
   }
 
   return {
+    controls,
     draw(base, theirs, shown) {
       const landed: { merge?: FlowMerge; drawing?: Drawing } = {};
       const live = deps.view.review((liveGraph) => {
@@ -381,7 +384,9 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
       redrawn.observe(elements.edgeGroup, { childList: true });
       // App mode's fields write the nodes the drawing stands in for.
       elements.appModePane.inert = true;
-      root.hidden = false;
+      controls.hidden = false;
+      fits?.observe(elements.root);
+      fitWidth();
       redraw();
       return { merge: drawing.merge, count: drawing.entries.length };
     },

@@ -18,12 +18,15 @@ export interface FlowProposalsDeps {
   view: Pick<FlowView, "applyChange" | "review" | "reveal">;
   // The Flow shown, by space path.
   shown(): string | undefined;
-  // Where its cards and wires are drawn, and the review's bar goes.
+  // Where its cards and wires are drawn.
   elements: Pick<FlowElements, "root" | "viewport" | "edgeGroup" | "appModePane">;
   announce(text: string): void;
 }
 
 export interface FlowProposals {
+  /** A drawn change's Changes and Result, Accept and Reject, for the
+   * group's toolbar. */
+  readonly controls: HTMLElement;
   /** As a document pane's: undefined when the edit isn't for the Flow
    * shown. Suggesting's change is drawn until it is decided, and a newer one
    * for the same Flow takes its place. `onLines` hears a line per node the
@@ -242,6 +245,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
   }
 
   return {
+    controls: review.controls,
     propose(edit, onSettled, apply, onLines) {
       if (edit.path !== deps.shown()) return undefined;
       const graphs = graphsFor(edit);
