@@ -288,7 +288,7 @@ function drawnAsChange(state: EditorState, proposal: Proposal, from: number): bo
 // drawn by identity.
 const drawnCache = new WeakMap<Proposal, { readOnly: boolean; hunks: readonly TextHunk[] }>();
 
-/** The changes drawn struck and inserted over the text, in document order:
+/** The changes drawn over the text, removed and inserted, in document order:
  * each one pending, or in Result only the opened line's. */
 export function drawnChanges(state: EditorState): readonly TextHunk[] {
   const proposal = state.field(proposalField, false);

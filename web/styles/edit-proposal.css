@@ -1,11 +1,8 @@
-/* A proposed edit drawn over the text: what it would remove is struck through
-   in place, and what it would insert follows as a tinted run that is not
-   document text. The strike is in the text's colour, since a red one is
-   lost on the red fill. */
+/* A proposed edit drawn over the text: what it would remove keeps its place
+   on a red fill, and what it would insert follows as a tinted run that is not
+   document text. */
 .cm-proposal-delete {
   background: var(--diff-del-bg);
-  text-decoration: line-through;
-  text-decoration-color: currentcolor;
 }
 
 .cm-proposal-insert {
@@ -79,12 +76,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A change's accept and reject are filled, in green and in red. */
+.cm-proposal-accept {
+  border-color: var(--color-accept);
+  background: var(--color-accept);
+  color: var(--text-on-accept);
+}
+
 .cm-proposal-accept:hover {
-  color: var(--diff-add-fg);
+  border-color: var(--color-accept-hover);
+  background: var(--color-accept-hover);
+}
+
+.cm-proposal-reject {
+  border-color: var(--color-reject-fill);
+  background: var(--color-reject-fill);
+  color: var(--text-on-accept);
 }
 
 .cm-proposal-reject:hover {
-  color: var(--diff-del-fg);
+  border-color: var(--color-reject-fill-hover);
+  background: var(--color-reject-fill-hover);
 }
 
 /* Reading view shows a proposal but decides none of it. */
