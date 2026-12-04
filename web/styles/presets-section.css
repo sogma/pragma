@@ -2,8 +2,14 @@
    source's heading under its mark, and the rows drawn without a tree:
    Pragma's own, and a folder this computer can't find. A folder's presets
    are the tree's own rows. */
-.presets-kind + .presets-kind {
-  margin-top: 4px;
+/* A line between kinds, inset by the headers' 8px so it spans chevron to +.
+   The section runs full bleed, so a border on the block would reach both
+   edges and read as another section's divider. */
+.presets-kind + .presets-kind::before {
+  content: "";
+  display: block;
+  margin: 4px 8px;
+  border-top: 1px dotted var(--border-color);
 }
 
 .presets-kind-header {
