@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TurnChange } from "../../../src/protocol/api.ts";
 import { postCreateEntry, putFile, SaveConflictError } from "../../../web/core/apiClient.ts";
 import type { ChangeView } from "../../../web/core/changeView.ts";
-import type { ProposalOutcome } from "../../../web/editProposal.ts";
+import type { ProposalLine, ProposalLines, ProposalOutcome } from "../../../web/editProposal.ts";
 import {
   type ChangeSet,
   type ChangeSetDeps,
   createChangeSet,
+  keptChangeRows,
   type ProposalSurface,
 } from "../../../web/services/changeSet.ts";
 
@@ -44,10 +45,14 @@ const allApplied = (count: number): ProposalOutcome => ({ accepted: count, rejec
 function setup(
   turn: TurnChange[],
   mode: "suggesting" | "editing",
-  { propose, decideProposal, ...overrides }: Partial<ChangeSetDeps & ProposalSurface> = {},
+  { propose, decideProposal, showProposalLine, ...overrides }: Partial<ChangeSetDeps & ProposalSurface> = {},
 ) {
   const deps: ChangeSetDeps = {
-    proposals: { propose: propose ?? vi.fn(() => undefined), decideProposal: decideProposal ?? vi.fn(() => false) },
+    proposals: {
+      propose: propose ?? vi.fn(() => undefined),
+      decideProposal: decideProposal ?? vi.fn(() => false),
+      showProposalLine: showProposalLine ?? vi.fn(() => false),
+    },
     revealCreatedEntry: vi.fn(async () => {}),
     trashEntry: vi.fn(async () => ({})),
     tabs: { openEntryBeside: vi.fn(async () => {}), openProposal: vi.fn(async () => {}) },
@@ -243,6 +248,8 @@ describe("a turn's changes in Suggesting", () => {
         revision: "r1",
       },
       expect.any(Function),
+      false,
+      expect.any(Function),
     );
     expect(rows(set)).toEqual([["outline.md", "2 in the editor", "pending"]]);
     expect(button(set, "outline.md", "apply")?.getAttribute("aria-label")).toBe("Accept its changes");
@@ -306,7 +313,7 @@ describe("a turn's changes in Suggesting", () => {
     await set.start();
     vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
     button(set, "story.flow.html", "apply")?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 in the editor", "changed"]]));
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "changed"]]));
     expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("story.flow.html");
     button(set, "story.flow.html", "apply")?.click();
     await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith("story.flow.html", true));
@@ -355,6 +362,164 @@ describe("a turn's changes in Suggesting", () => {
     await vi.waitFor(() =>
       expect(deps.revealCreatedEntry).toHaveBeenCalledWith({ path: "cast/Mara.md", type: "file" }),
     );
+  });
+});
+
+// A Flow open on the canvas, as its pane draws a change: a line per node,
+// decided whole from the card or the canvas.
+describe("a Flow's change on the card", () => {
+  const FLOW: TurnChange = { kind: "edit", path: "story.flow.html", before: "a\n", newContent: "b\n", revision: "r1" };
+  const LINES: ProposalLine[] = [
+    { node: "prompt-1", name: "Prompt · text", kind: "kept", said: "yours kept" },
+    { node: "join-2", name: "Join Text · separator", kind: "changed", said: '" " → " / "' },
+    { node: "prompt-3", name: "Prompt", kind: "added", said: "added" },
+  ];
+  const lines = (set: ChangeSet) =>
+    [...set.element.querySelectorAll<HTMLElement>(".chat-change-line")].map((line) => [
+      line.querySelector(".chat-change-line-name")?.textContent,
+      line.querySelector(".chat-change-line-said")?.textContent,
+      line.tagName === "BUTTON" ? (line.getAttribute("aria-current") ?? "") : "plain",
+    ]);
+  const footerLabels = (set: ChangeSet) =>
+    [...set.element.querySelectorAll<HTMLButtonElement>(".chat-confirm-actions button")].map(
+      (each) => each.textContent,
+    );
+
+  // The canvas's side: it draws the change, tells its lines, and settles
+  // as the writer decides.
+  function canvas() {
+    let settle: ((outcome: ProposalOutcome) => void) | undefined;
+    let tell: ((lines: ProposalLines) => void) | undefined;
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled, apply, onLines) => {
+      if (apply) return 2;
+      [settle, tell] = [onSettled, onLines];
+      onLines?.({ lines: LINES, current: 0 });
+      return 3;
+    });
+    const decideProposal = vi.fn((_path: string, accept: boolean) => {
+      tell?.({ lines: LINES, current: -1 });
+      settle?.(
+        accept
+          ? {
+              accepted: 2,
+              rejected: 0,
+              dropped: 1,
+              replaced: false,
+              note: "(The writer's `text` on `prompt-1` stayed.)",
+            }
+          : { accepted: 0, rejected: 3, dropped: 0, replaced: false },
+      );
+      return true;
+    });
+    const showProposalLine = vi.fn((_path: string, index: number) => {
+      tell?.({ lines: LINES, current: index });
+      return true;
+    });
+    return { propose, decideProposal, showProposalLine };
+  }
+
+  it("lists the change's nodes under the Flow's row, each showing its change on the canvas", async () => {
+    const surface = canvas();
+    const { set, deps } = setup([FLOW], "suggesting", surface);
+    await set.start();
+    expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "pending"]]);
+    expect(lines(set)).toEqual([
+      ["Prompt · text", "yours kept", "true"],
+      ["Join Text · separator", '" " → " / "', ""],
+      ["Prompt", "added", ""],
+    ]);
+    expect(footerLabels(set)).toEqual(["Reject", "Accept"]);
+
+    set.element.querySelectorAll<HTMLButtonElement>(".chat-change-line")[2].click();
+    expect(surface.showProposalLine).toHaveBeenCalledWith("story.flow.html", 2, "prompt-3");
+    expect(lines(set).map((line) => line[2])).toEqual(["", "", "true"]);
+    expect(deps.tabs.openEntryBeside).not.toHaveBeenCalled();
+    expect(vi.mocked(deps.keep).mock.lastCall?.[1]).toEqual([
+      {
+        path: "story.flow.html",
+        said: "Not decided",
+        state: "pending",
+        lines: LINES.map(({ name, said, kind }) => ({ name, said, kind })),
+      },
+    ]);
+  });
+
+  it("opens the Flow to show a line once its tab is gone", async () => {
+    const surface = canvas();
+    const { set, deps } = setup([FLOW], "suggesting", surface);
+    await set.start();
+    surface.showProposalLine.mockReturnValueOnce(false);
+    set.element.querySelectorAll<HTMLButtonElement>(".chat-change-line")[1].click();
+    await vi.waitFor(() => expect(surface.showProposalLine).toHaveBeenCalledTimes(2));
+    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("story.flow.html");
+  });
+
+  it("accepts it whole from the card, and its Undo draws it again to decide", async () => {
+    const surface = canvas();
+    const { set, deps } = setup([FLOW], "suggesting", surface);
+    await set.start();
+    footer(set, "Accept")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Accepted", "applied"]]));
+    expect(surface.decideProposal).toHaveBeenCalledWith("story.flow.html", true);
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
+      '(The writer accepted your change to "story.flow.html".) (The writer\'s `text` on `prompt-1` stayed.)',
+    );
+    expect(lines(set).map((line) => line[2])).toEqual(["", "", ""]);
+    expect(footerLabels(set)).toEqual([]);
+    const undo = button(set, "story.flow.html", "undo");
+    expect(undo?.getAttribute("aria-label")).toBe("Undo accepting, to decide again");
+
+    undo?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "pending"]]));
+    expect(surface.propose).toHaveBeenCalledWith(
+      { path: "story.flow.html", before: "b\n", newContent: "a\n", revision: "r1" },
+      expect.any(Function),
+      true,
+    );
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
+      '(The writer took back accepting your change to "story.flow.html": it\'s drawn on the canvas again, undecided.)',
+    );
+    expect(footerLabels(set)).toEqual(["Reject", "Accept"]);
+  });
+
+  it("rejects it whole, its lines left plain, and Undo draws it again", async () => {
+    const surface = canvas();
+    const { set, deps } = setup([FLOW], "suggesting", surface);
+    await set.start();
+    footer(set, "Reject")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Rejected", "declined"]]));
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe('(The writer rejected your change to "story.flow.html".)');
+    expect(lines(set).map((line) => line[2])).toEqual(["plain", "plain", "plain"]);
+
+    button(set, "story.flow.html", "undo")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "pending"]]));
+    expect(surface.propose).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
+  });
+
+  it("keeps the lines of a reopened chat's card, with nothing to click", () => {
+    const list = keptChangeRows([
+      {
+        path: "story.flow.html",
+        said: "Accepted",
+        state: "applied",
+        lines: [{ name: "Prompt", said: "added", kind: "added" }],
+      },
+    ]);
+    const line = list.querySelector(".chat-change-line");
+    expect(line?.tagName).toBe("DIV");
+    expect(line?.textContent).toBe("Promptadded");
+  });
+
+  it("says an applied change's nodes in Editing", async () => {
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled, _apply, onLines) => {
+      onLines?.({ lines: LINES, current: -1 });
+      onSettled({ accepted: 2, rejected: 0, dropped: 1, replaced: false });
+      return 3;
+    });
+    const { set } = setup([FLOW], "editing", { propose });
+    await set.start();
+    expect(rows(set)).toEqual([["story.flow.html", "Applied", "applied"]]);
+    expect(lines(set).map((line) => line[0])).toEqual(["Prompt · text", "Join Text · separator", "Prompt"]);
   });
 });
 

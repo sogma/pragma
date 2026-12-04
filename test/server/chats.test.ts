@@ -239,17 +239,26 @@ describe("the Chats list", () => {
     const rows = [
       { path: "cast", folder: true as const, said: "Created", state: "applied" as const },
       { path: "outline.md", said: "Not applied", state: "declined" as const },
+      {
+        path: "story.flow.html",
+        said: "Accepted",
+        state: "applied" as const,
+        lines: [{ name: "Prompt", said: "added", kind: "added" as const }],
+      },
     ];
-    await recordInChat(root, { id: A, card: { id: "c1", text: ["Applied 1 of the 2 changes."], rows } });
+    await recordInChat(root, { id: A, card: { id: "c1", text: ["Applied 2 of the 3 changes."], rows } });
     const file = path.join(globalChatSessionsDir(idOf(root)), `${A}.jsonl`);
     await appendFile(
       file,
       `${JSON.stringify({ type: "card", at: 1, card: "c2", text: ["x"], rows: [{ path: 3 }] })}\n`,
     );
+    const badLine = { path: "a.flow.html", said: "Accepted", state: "applied", lines: [{ name: "A", kind: "moved" }] };
+    await appendFile(file, `${JSON.stringify({ type: "card", at: 2, card: "c3", text: ["y"], rows: [badLine] })}\n`);
 
     expect((await openChat(root, A))?.entries.slice(2)).toEqual([
-      { kind: "card", text: ["Applied 1 of the 2 changes."], rows },
+      { kind: "card", text: ["Applied 2 of the 3 changes."], rows },
       { kind: "card", text: ["x"] },
+      { kind: "card", text: ["y"] },
     ]);
   });
 

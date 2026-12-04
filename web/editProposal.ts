@@ -19,6 +19,7 @@ import {
   type Text,
 } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import type { ChatCardLine } from "../src/protocol/api.ts";
 import { buildProposalAction, countText, el, iconButton } from "./lib/dom.ts";
 import { createSegmented } from "./lib/segmented.ts";
 import { diffWords, reviewHunks, type TextHunk } from "./lineDiff.ts";
@@ -32,6 +33,17 @@ export interface ProposalOutcome {
   replaced: boolean;
   // What the model is told in place of the count of dropped changes.
   note?: string;
+}
+
+/** A change a document draws in parts the card lists, a Flow's nodes: a
+ * line for each, with the node it is about, and the line shown, -1 for none. */
+export interface ProposalLines {
+  lines: readonly ProposalLine[];
+  current: number;
+}
+
+export interface ProposalLine extends ChatCardLine {
+  node?: string;
 }
 
 // A change outside the text — a lifted title, a property — decided by the

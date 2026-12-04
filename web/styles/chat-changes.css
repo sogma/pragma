@@ -151,6 +151,103 @@ button.chat-change-open:hover:not(:disabled) {
   opacity: 0.55;
 }
 
+/* Under a Flow's row: a line per node its change touches. A click shows
+   that change on the canvas; the line the canvas shows is marked. */
+.chat-change-lines {
+  margin: -2px 0 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+
+.chat-change-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 8px 0 26px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--small-font-size);
+  text-align: start;
+}
+
+button.chat-change-line {
+  cursor: pointer;
+}
+
+button.chat-change-line:hover {
+  background: var(--bg-hover);
+}
+
+.chat-change-line[aria-current="true"] {
+  background: var(--color-accent-bg-faint);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.chat-change-line-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+}
+
+.chat-change-line-glyph.added {
+  --glyph: var(--icon-plus);
+  color: var(--diff-add-fg);
+}
+
+.chat-change-line-glyph.removed {
+  --glyph: var(--icon-minus);
+  color: var(--diff-del-fg);
+}
+
+.chat-change-line-glyph.changed {
+  --glyph: var(--icon-arrow-right-left);
+}
+
+.chat-change-line-glyph.kept {
+  --glyph: var(--icon-triangle-alert-outline);
+  color: var(--color-warning);
+}
+
+.chat-change-line-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-change-line-said {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.chat-change-line-said.added {
+  color: var(--diff-add-fg);
+}
+
+.chat-change-line-said.removed {
+  color: var(--diff-del-fg);
+}
+
+.chat-change-line-said.kept {
+  color: var(--color-warning);
+}
+
+/* A change left whole leaves its lines as it found them. */
+.chat-change[data-state="declined"] .chat-change-line {
+  opacity: 0.55;
+}
+
 /* Under a row: the file its change uses, or why it wasn't written. */
 .chat-change-note {
   display: flex;

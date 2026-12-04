@@ -29,6 +29,11 @@
   white-space: nowrap;
 }
 
+/* The count stays whole on a narrow pane: the node's name gives way. */
+.flow-review-bar .edit-proposal-summary {
+  flex-shrink: 0;
+}
+
 /* The change the steps are on, at one width, or ‹ and › would move from
    under the pointer as names change. A long name is cut, whole in its
    tooltip. */

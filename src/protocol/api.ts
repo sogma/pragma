@@ -1635,30 +1635,61 @@ export function isChatSentence(value: unknown): value is ChatSentence {
 
 /** One row of a turn's change card as kept: the entry it changes, a folder
  * marked so, what the row last said of the change ("Created", "Not
- * applied") and how that went, the color a reopened chat draws it in. */
+ * applied") and how that went, the color a reopened chat draws it in. A
+ * Flow's row keeps a line for each node the change touched. */
 export interface ChatCardRow {
   path: string;
   folder?: true;
   said: string;
   state: ChatCardRowState;
+  lines?: ChatCardLine[];
 }
 
 export type ChatCardRowState = "pending" | "applied" | "changed" | "declined";
 
+/** A node a Flow change touched, by its label ("Join Text · separator"),
+ * and what the change does to it ("added", "Append → Prepend", "yours
+ * kept"). */
+export interface ChatCardLine {
+  name: string;
+  said: string;
+  kind: ChatCardLineKind;
+}
+
+export type ChatCardLineKind = "added" | "removed" | "changed" | "kept";
+
 const CARD_ROW_STATES: readonly string[] = ["pending", "applied", "changed", "declined"] satisfies ChatCardRowState[];
+const CARD_LINE_KINDS: readonly string[] = ["added", "removed", "changed", "kept"] satisfies ChatCardLineKind[];
+
+function isChatCardLines(value: unknown): value is ChatCardLine[] {
+  return (
+    Array.isArray(value) &&
+    value.every((line: unknown) => {
+      if (typeof line !== "object" || line === null) return false;
+      const { name, said, kind } = line as Record<string, unknown>;
+      return (
+        typeof name === "string" &&
+        typeof said === "string" &&
+        typeof kind === "string" &&
+        CARD_LINE_KINDS.includes(kind)
+      );
+    })
+  );
+}
 
 export function isChatCardRows(value: unknown): value is ChatCardRow[] {
   return (
     Array.isArray(value) &&
     value.every((row: unknown) => {
       if (typeof row !== "object" || row === null) return false;
-      const { path, folder, said, state } = row as Record<string, unknown>;
+      const { path, folder, said, state, lines } = row as Record<string, unknown>;
       return (
         typeof path === "string" &&
         (folder === undefined || folder === true) &&
         typeof said === "string" &&
         typeof state === "string" &&
-        CARD_ROW_STATES.includes(state)
+        CARD_ROW_STATES.includes(state) &&
+        (lines === undefined || isChatCardLines(lines))
       );
     })
   );

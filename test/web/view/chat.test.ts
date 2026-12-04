@@ -100,7 +100,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     chatPick: { request: () => ({ model: "", effort: "high", mode }), imageModel: () => imagePicker() },
     screen: () => screen,
     flushPendingSave: async () => {},
-    proposals: { propose: () => undefined, decideProposal: () => false },
+    proposals: { propose: () => undefined, decideProposal: () => false, showProposalLine: () => false },
     revealCreatedEntry: vi.fn(async () => {}),
     tabs: {
       openSpacePath: vi.fn(async () => {}),
@@ -313,12 +313,14 @@ describe("a turn's changes", () => {
 
   it("draws an edit to another document on screen over it, the row saying so", async () => {
     const proposeEdit = vi.fn<ChatDeps["proposals"]["propose"]>(() => 2);
-    setup("suggesting", { proposals: { propose: proposeEdit, decideProposal: () => false } });
+    setup("suggesting", {
+      proposals: { propose: proposeEdit, decideProposal: () => false, showProposalLine: () => false },
+    });
     const edit = { path: "b.md", before: "old\n", newContent: "new\n", revision: "r1" };
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here's a fix.", changes: [{ kind: "edit", ...edit }] });
 
     await sendTurn();
-    expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function));
+    expect(proposeEdit).toHaveBeenCalledWith(edit, expect.any(Function), false, expect.any(Function));
     expect(cardRows()).toEqual(["b.md 2 in the editor"]);
   });
 
@@ -578,6 +580,7 @@ describe("a chat per scope", () => {
           return 1;
         },
         decideProposal: () => false,
+        showProposalLine: () => false,
       },
     });
     let reply: (response: ChatResponse) => void = () => {};

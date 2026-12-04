@@ -285,10 +285,11 @@ describe("editor area", () => {
     expect(area.propose({ path: "elsewhere.md", before: "", newContent: "x", revision: "r" }, vi.fn())).toBeUndefined();
   });
 
-  it("hands a Flow's proposal and its decision to the Flow pane showing it", async () => {
+  it("hands a Flow's proposal, its decision and its lines to the Flow pane showing it", async () => {
     const harness = await setup();
     const propose = vi.fn(() => 2);
     const decideProposal = vi.fn((path: string) => path === "flows/a.flow.html");
+    const showProposalLine = vi.fn((path: string) => path === "flows/a.flow.html");
     harness.panes.register({
       kind: "flow",
       chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
@@ -302,12 +303,18 @@ describe("editor area", () => {
           dispose: () => undefined,
           propose,
           decideProposal,
+          showProposalLine,
         }) as unknown as EditorPane,
     });
     await harness.tabs.openEntry("a.md");
     await harness.tabs.openToSide("flows/a.flow.html");
     const change = { path: "flows/a.flow.html", before: "", newContent: "x", revision: "r" };
-    expect(harness.area.propose(change, vi.fn())).toBe(2);
+    const onLines = vi.fn();
+    expect(harness.area.propose(change, vi.fn(), false, onLines)).toBe(2);
+    expect(propose).toHaveBeenCalledWith(change, expect.any(Function), false, onLines);
+    expect(harness.area.showProposalLine("flows/a.flow.html", 1, "n")).toBe(true);
+    expect(showProposalLine).toHaveBeenCalledWith("flows/a.flow.html", 1, "n");
+    expect(harness.area.showProposalLine("a.md", 0)).toBe(false);
     expect(harness.area.decideProposal("flows/a.flow.html", true)).toBe(true);
     expect(decideProposal).toHaveBeenCalledWith("flows/a.flow.html", true);
     expect(harness.area.decideProposal("flows/b.flow.html", false)).toBe(false);

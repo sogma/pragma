@@ -7,11 +7,11 @@ import type { ProposedFileEdit } from "../../src/protocol/api.ts";
 import { emptyGraph, readGraph } from "../../src/protocol/flowGraph.ts";
 import { type FlowChange, type FlowMerge, type KeptEdit, mergeFlowChange } from "../../src/protocol/flowMerge.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
-import type { ProposalOutcome } from "../editProposal.ts";
+import type { ProposalLines, ProposalOutcome } from "../editProposal.ts";
 import { countText } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
 import type { FlowElements } from "./flowElements.ts";
-import { createFlowReview } from "./flowReview.ts";
+import { createFlowReview, linesOf } from "./flowReview.ts";
 import type { FlowView } from "./xyflowAdapter.ts";
 
 export interface FlowProposalsDeps {
@@ -26,13 +26,23 @@ export interface FlowProposalsDeps {
 export interface FlowProposals {
   /** As a document pane's: undefined when the edit isn't for the Flow
    * shown. Suggesting's change is drawn until it is decided, and a newer one
-   * for the same Flow takes its place. */
-  propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+   * for the same Flow takes its place. `onLines` hears a line per node the
+   * change touches, and which one the canvas shows. */
+  propose(
+    edit: ProposedFileEdit,
+    onSettled: (outcome: ProposalOutcome) => void,
+    apply?: boolean,
+    onLines?: (lines: ProposalLines) => void,
+  ): number | undefined;
   /** Accepts or rejects the change drawn on the Flow at `path`: false when
    * none is drawn there. */
   decideProposal(path: string, accept: boolean): boolean;
   /** The Flow shown changed: a change still waiting for it is drawn again. */
   shownChanged(): void;
+  /** Shows a line of a change to the Flow at `path`: the drawn change's
+   * line `index`, else its node on the canvas. False when that Flow isn't
+   * shown, or the line has nothing there to show. */
+  showLine(path: string, index: number, node?: string): boolean;
 }
 
 interface Graphs {
@@ -45,6 +55,9 @@ interface Graphs {
 interface Waiting extends Graphs {
   edit: ProposedFileEdit;
   onSettled: (outcome: ProposalOutcome) => void;
+  onLines?: (lines: ProposalLines) => void;
+  // The lines last drawn, which the card keeps once the change is decided.
+  lines: ProposalLines["lines"];
   count: number;
 }
 
@@ -163,7 +176,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
 
   // Lands the change as one Undo step: what it did, or none on a locked
   // Flow, which takes no change and is never saved over either.
-  function land(edit: ProposedFileEdit, graphs: Graphs) {
+  function land(edit: ProposedFileEdit, graphs: Graphs, onLines?: (lines: ProposalLines) => void) {
     const landed: { merge?: FlowMerge; prior?: FlowGraph } = {};
     const left = deps.view.applyChange((live) => {
       const merge = mergeFlowChange(graphs.base, graphs.theirs, live);
@@ -172,6 +185,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
     });
     const { merge, prior } = landed;
     if (!merge) return undefined;
+    if (prior && !graphs.undo) onLines?.({ lines: linesOf(merge, prior), current: -1 });
     const { all, removed } = touchedNodes(merge.changes);
     if (left && prior) {
       const at = graphs.undo ? applies.indexOf(graphs.undo) : -1;
@@ -207,6 +221,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
     if (!was || path !== deps.shown()) return false;
     waiting.delete(path);
     review.end();
+    was.onLines?.({ lines: was.lines, current: -1 });
     if (!accept) {
       deps.announce("Rejected Copilot's change.");
       was.onSettled({ accepted: 0, rejected: was.count, dropped: 0, replaced: false });
@@ -218,18 +233,27 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
     return true;
   }
 
+  // Draws a waiting change, its lines kept as the canvas shows them.
+  function draw(was: Waiting) {
+    return review.draw(was.base, was.theirs, (lines) => {
+      was.lines = lines.lines;
+      was.onLines?.(lines);
+    });
+  }
+
   return {
-    propose(edit, onSettled, apply) {
+    propose(edit, onSettled, apply, onLines) {
       if (edit.path !== deps.shown()) return undefined;
       const graphs = graphsFor(edit);
       if (!graphs) return undefined;
       replace(edit.path);
       if (!apply) {
-        const drawn = review.draw(graphs.base, graphs.theirs);
-        if (drawn && drawn.count > 0) waiting.set(edit.path, { ...graphs, edit, onSettled, count: drawn.count });
+        const was: Waiting = { ...graphs, edit, onSettled, onLines, lines: [], count: 0 };
+        const drawn = draw(was);
+        if (drawn && drawn.count > 0) waiting.set(edit.path, Object.assign(was, { count: drawn.count }));
         return drawn?.count;
       }
-      const landed = land(edit, graphs);
+      const landed = land(edit, graphs, onLines);
       if (!landed) return undefined;
       const { merge, touched, outcome } = landed;
       const shown = outcome.accepted + outcome.dropped;
@@ -243,7 +267,16 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
       review.end();
       const path = deps.shown();
       const was = path === undefined ? undefined : waiting.get(path);
-      if (was) review.draw(was.base, was.theirs);
+      if (was) draw(was);
+    },
+    showLine(path, index, node) {
+      if (path !== deps.shown()) return false;
+      if (waiting.has(path)) return review.show(index);
+      if (node === undefined || !deps.elements.viewport.querySelector(`[data-node-id="${CSS.escape(node)}"]`))
+        return false;
+      deps.view.reveal(node);
+      flashCards(new Set([node]));
+      return true;
     },
   };
 }

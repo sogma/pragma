@@ -4,6 +4,7 @@
 // apply and Undo what needs it; a button under the pointer marks every row
 // it would decide.
 import type {
+  ChatCardLine,
   ChatCardRow,
   ChatCardRowState,
   ChatSentence,
@@ -16,8 +17,8 @@ import { postCreateEntry, putFile, SaveConflictError } from "../core/apiClient.t
 import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts";
 import { joinSpacePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
-import type { ProposalOutcome } from "../editProposal.ts";
-import { countText, el } from "../lib/dom.ts";
+import type { ProposalLine, ProposalLines, ProposalOutcome } from "../editProposal.ts";
+import { buildProposalAction, countText, el } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { diffLines } from "../lineDiff.ts";
 import type { Tabs } from "./tabs.ts";
@@ -28,10 +29,18 @@ export interface ProposalSurface {
   /** Draws an edit over the document on screen, or with `apply` applies all
    * of it there: how many changes that shows, or undefined when no group
    * shows the document. */
-  propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+  propose(
+    edit: ProposedFileEdit,
+    onSettled: (outcome: ProposalOutcome) => void,
+    apply?: boolean,
+    onLines?: (lines: ProposalLines) => void,
+  ): number | undefined;
   /** Accepts or rejects what is left of the proposal drawn over `path`;
    * false when no group shows one there. */
   decideProposal(path: string, accept: boolean): boolean;
+  /** Shows line `index` of a Flow's change, else its node: false when no
+   * group shows the Flow. */
+  showProposalLine(path: string, index: number, node?: string): boolean;
 }
 
 export interface ChangeSetDeps {
@@ -62,11 +71,13 @@ type Mode = "suggesting" | "editing";
 // Where one change stands. `drawn` is over the file in the editor, decided
 // there change by change; `refused` is a write or an undo that didn't happen,
 // `unwritten` among them when the file changed since the copilot read it.
+// `whole`: a Flow's change, decided all at once, which its Undo puts back to
+// decide again.
 type Step =
   | { at: "pending" }
   | { at: "drawn"; shown: number; conflict: boolean }
-  | { at: "applied"; how: "created" | "written" | "inline"; revision?: string; said?: string }
-  | { at: "declined"; said?: string; why?: string }
+  | { at: "applied"; how: "created" | "written" | "inline"; revision?: string; said?: string; whole?: true }
+  | { at: "declined"; said?: string; why?: string; whole?: true }
   | { at: "undone"; why?: string }
   | { at: "refused"; said: string; why: string; unwritten?: true };
 
@@ -83,6 +94,10 @@ interface Row {
   step: Step;
   // Written at some point in Editing, whatever an undo did since.
   made: boolean;
+  // A Flow's change, a line per node it touches, and the line the canvas
+  // shows, -1 for none.
+  lines?: readonly ProposalLine[];
+  current: number;
   readonly view: ChangeView;
   readonly listeners: Set<() => void>;
 }
@@ -92,6 +107,9 @@ type Reach = { action: "apply" | "decline" | "undo"; row: number } | { action: "
 
 const decides = (row: Row) => row.step.at === "pending" || row.step.at === "drawn";
 const applied = (row: Row) => row.step.at === "applied";
+// A Flow's change decided whole, which Undo puts back to decide again.
+const decidedWhole = (row: Row) => (row.step.at === "applied" || row.step.at === "declined") && row.step.whole === true;
+const drawnFlow = (row: Row) => row.step.at === "drawn" && isFlowFile(row.path);
 const fileEdit = (row: Row): ProposedFileEdit => ({
   path: row.path,
   before: row.before,
@@ -120,6 +138,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       needs: change.needs ?? [],
       step: { at: "pending" },
       made: false,
+      current: -1,
       listeners,
       view: {
         get path() {
@@ -213,8 +232,10 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         const removed = ops.filter((op) => op.type === "remove").length;
         return { text: "", state: "pending", counts: [added, removed] };
       }
-      case "drawn":
-        return { text: `${step.shown} in the editor`, state: step.conflict ? "changed" : "pending" };
+      case "drawn": {
+        const where = isFlowFile(row.path) ? "on the canvas" : "in the editor";
+        return { text: `${step.shown} ${where}`, state: step.conflict ? "changed" : "pending" };
+      }
       case "applied": {
         const text =
           step.said ??
@@ -267,7 +288,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
               text: "Changed since the copilot read it, so its changes are drawn over the file: decide them there.",
               state: "changed",
             }
-          : { text: "The file is open, so its changes are drawn over it: decide them there." };
+          : isFlowFile(row.path)
+            ? { text: "The Flow is open, so its change is drawn on the canvas: accept or reject it there." }
+            : { text: "The file is open, so its changes are drawn over it: decide them there." };
         actions.push(showFile);
         break;
       case "pending":
@@ -372,6 +395,15 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (outcome.replaced) {
       row.step = { at: "declined", said: "Replaced", why: "A newer proposal for this file took its place." };
       commit([]);
+    } else if (row.lines) {
+      // A Flow's change is taken or left whole, what stayed the writer's
+      // named in its note.
+      const took = rejected === 0;
+      row.step = took
+        ? { at: "applied", how: "inline", said: "Accepted", whole: true }
+        : { at: "declined", said: "Rejected", whole: true };
+      const told = `(The writer ${took ? "accepted" : "rejected"} your change to "${row.path}".)`;
+      noted(took && outcome.note ? `${told} ${outcome.note}` : told);
     } else if (accepted === 0) {
       row.step = { at: "declined", ...(dropped ? { why: `Not applied:${overrun}` } : {}) };
       noted(`(The writer rejected the proposed changes to "${row.path}".${overrun})`);
@@ -389,13 +421,20 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     }
   }
 
+  // What a Flow tells of its change: the row's lines, and the one shown.
+  const heard = (row: Row) => (shown: ProposalLines) => {
+    row.lines = shown.lines;
+    row.current = shown.current;
+    render();
+  };
+
   // Draws the edit over the file in the editor, where it moves with the
   // writer's own edits. A Table isn't opened: its pane would hold the
   // copilot off the file.
   async function draw(row: Row, conflict: boolean): Promise<number | undefined> {
     if (isTableFile(row.path)) return undefined;
     await deps.tabs.openEntryBeside(row.path);
-    const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome));
+    const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome), false, heard(row));
     if (shown === 0)
       row.step = { at: "declined", said: "No change", why: "The file already reads as this change leaves it." };
     else if (shown !== undefined) row.step = { at: "drawn", shown, conflict };
@@ -532,6 +571,42 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     noted(`(The writer undid your changes to "${row.path}".)`);
   }
 
+  // A Flow's change back on the canvas to decide again: an accepted one is
+  // taken back first, as the canvas's own Undo would.
+  async function redecide(row: Row): Promise<void> {
+    if (!decidedWhole(row)) return;
+    const accepted = applied(row);
+    if (accepted) {
+      const reverse = { ...fileEdit(row), before: row.after, newContent: row.before };
+      const ignore = () => undefined;
+      let back = deps.proposals.propose(reverse, ignore, true);
+      if (back === undefined) {
+        await deps.tabs.openEntryBeside(row.path);
+        back = deps.proposals.propose(reverse, ignore, true);
+      }
+      if (back === undefined) {
+        row.step = { at: "refused", said: "Not undone", why: `Not undone: ${row.path} couldn't be opened.` };
+        return;
+      }
+    }
+    const shown = await draw(row, false);
+    if (shown === undefined) {
+      row.step = { at: "refused", said: "Not undone", why: `Not undone: ${row.path} couldn't be opened.` };
+      return;
+    }
+    noted(
+      `(The writer took back ${accepted ? "accepting" : "rejecting"} your change to "${row.path}": it's drawn on the canvas again, undecided.)`,
+    );
+  }
+
+  // A line of a Flow's change, shown on its canvas, which opens to show it.
+  async function showLine(row: Row, index: number): Promise<void> {
+    const node = row.lines?.[index]?.node;
+    if (deps.proposals.showProposalLine(row.path, index, node)) return;
+    await deps.tabs.openEntryBeside(row.path);
+    deps.proposals.showProposalLine(row.path, index, node);
+  }
+
   // ---- Editing's writes, as the reply arrives -----------------------------
 
   // An edit to a document on screen lands there as one edit the editor's own
@@ -546,6 +621,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         else settled(row, settledWith);
       },
       true,
+      heard(row),
     );
     applying = false;
     if (shown === undefined) return false;
@@ -555,11 +631,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "drawn", shown, conflict: false };
     } else {
       const { accepted, dropped } = outcome;
-      row.step = {
-        at: "applied",
-        how: "inline",
-        ...(dropped ? { said: `Applied ${accepted} of ${accepted + dropped}` } : {}),
-      };
+      // A Flow's lines say what stayed the writer's.
+      const said = row.lines ? "Applied" : dropped ? `Applied ${accepted} of ${accepted + dropped}` : undefined;
+      row.step = { at: "applied", how: "inline", ...(said ? { said } : {}) };
       const note =
         outcome.note ??
         (dropped
@@ -628,7 +702,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function drawOnScreen(): Promise<void> {
     for (const row of rows) {
       if (row.creates) continue;
-      const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome));
+      const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome), false, heard(row));
       if (shown === 0) {
         row.step = { at: "declined", said: "No change", why: "The file already reads as this change leaves it." };
       } else if (shown !== undefined) row.step = { at: "drawn", shown, conflict: false };
@@ -643,7 +717,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (suggesting) {
       const open = rows.filter(decides).length;
       if (open > 0) {
-        if (touched) return `${total - open} of ${changes(total)} decided.`;
+        if (open < total) return `${total - open} of ${changes(total)} decided.`;
         return one ? "Apply this change?" : `Apply these ${total} changes?`;
       }
       const done = rows.filter(applied).length;
@@ -661,8 +735,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   // A kept card has no buttons, so one still open says so.
   function keptHead(): ChatSentence {
-    const open = rows.some(decides);
-    if (suggesting && open && !touched) {
+    if (suggesting && rows.every(decides)) {
       return [rows.length === 1 ? "Proposed a change, not decided." : `Proposed ${rows.length} changes, not decided.`];
     }
     return [headText()];
@@ -671,11 +744,13 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   function keptRows(): ChatCardRow[] {
     return rows.map((row) => {
       const { text, state } = said(row);
+      const lines = row.lines?.map(({ name, said, kind }): ChatCardLine => ({ name, said, kind }));
       return {
         path: row.path,
         ...(row.folder ? { folder: true as const } : {}),
         said: decides(row) ? "Not decided" : text,
         state,
+        ...(lines ? { lines } : {}),
       };
     });
   }
@@ -745,12 +820,37 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (!suggesting && applied(row)) {
       buttons.append(iconButton("chat-change-undo", h.undo, () => undo(row), { action: "undo", row: at }));
     }
+    if (suggesting && decidedWhole(row)) {
+      const hint = applied(row) ? "Undo accepting, to decide again" : "Undo rejecting, to decide again";
+      buttons.append(iconButton("chat-change-undo", hint, () => redecide(row), { action: "undo", row: at }));
+    }
     line.append(open, buttons);
     item.append(line);
+    if (row.lines) item.append(linesElement(row));
 
     const note = noteOf(row);
     if (note) item.append(note);
     return item;
+  }
+
+  // Under a Flow's row: a line per node its change touches, each showing
+  // that change on the canvas while there is one to show.
+  function linesElement(row: Row): HTMLElement {
+    const shows = row.step.at === "drawn" || row.step.at === "applied";
+    const list = el("ul", "chat-change-lines");
+    for (const [index, line] of (row.lines ?? []).entries()) {
+      const item = el("li", "chat-change-line-item");
+      const button = shows ? el("button", "chat-change-line") : el("div", "chat-change-line");
+      if (button instanceof HTMLButtonElement) {
+        button.type = "button";
+        button.addEventListener("click", () => void showLine(row, index));
+      }
+      if (row.step.at === "drawn" && index === row.current) button.setAttribute("aria-current", "true");
+      button.append(...lineParts(line));
+      item.append(button);
+      list.append(item);
+    }
+    return list;
   }
 
   // Under a row: the file it uses, why it wasn't written, or what its undo
@@ -778,8 +878,12 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     return note;
   }
 
-  function footerButton(label: string, run: () => Promise<void>, pointed: Reach): HTMLButtonElement {
-    const button = el("button", "btn", label);
+  function footerButton(
+    label: string,
+    run: () => Promise<void>,
+    pointed: Reach,
+    button: HTMLButtonElement = el("button", "btn", label),
+  ): HTMLButtonElement {
     button.type = "button";
     button.disabled = busy;
     button.addEventListener("click", () => void act(run));
@@ -809,10 +913,24 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     head.textContent = headText();
     list.replaceChildren(...rows.map(rowElement));
     const buttons: HTMLButtonElement[] = [];
-    if (suggesting && rows.some(decides)) {
+    const open = rows.filter(decides);
+    if (suggesting && open.length > 0 && open.every(drawnFlow)) {
+      // The canvas bar's two, as it draws them.
       buttons.push(
-        footerButton(touched ? "Apply the rest" : "Apply all", applyAll, { action: "applyAll" }),
-        footerButton(touched ? "Don't apply the rest" : "Don't apply", declineAll, { action: "declineAll" }),
+        footerButton(
+          "Reject",
+          declineAll,
+          { action: "declineAll" },
+          buildProposalAction("Reject", "decline", "reject"),
+        ),
+        footerButton("Accept", applyAll, { action: "applyAll" }, buildProposalAction("Accept", "apply", "accept")),
+      );
+    } else if (suggesting && open.length > 0) {
+      buttons.push(
+        footerButton(open.length < rows.length ? "Apply the rest" : "Apply all", applyAll, { action: "applyAll" }),
+        footerButton(open.length < rows.length ? "Don't apply the rest" : "Don't apply", declineAll, {
+          action: "declineAll",
+        }),
       );
     } else if (!suggesting && rows.some(applied)) {
       buttons.push(footerButton(touched ? "Undo the rest" : "Undo all", undoAll, { action: "undoAll" }));
@@ -869,7 +987,28 @@ export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
     shown.append(path, meta);
     line.append(shown);
     item.append(line);
+    if (row.lines) {
+      const lines = el("ul", "chat-change-lines");
+      for (const each of row.lines) {
+        const kept = el("li", "chat-change-line-item");
+        const parts = el("div", "chat-change-line");
+        parts.append(...lineParts(each));
+        kept.append(parts);
+        lines.append(kept);
+      }
+      item.append(lines);
+    }
     list.append(item);
   }
   return list;
+}
+
+// A line's glyph, the node it names and what the change does there.
+function lineParts({ name, said, kind }: ChatCardLine): HTMLElement[] {
+  const glyph = el("span", `chat-change-glyph chat-change-line-glyph ${kind}`);
+  glyph.setAttribute("aria-hidden", "true");
+  const label = el("span", "chat-change-line-name", name);
+  label.dataset.tooltipOverflow = "";
+  label.dataset.tooltip = name;
+  return [glyph, label, el("span", `chat-change-line-said ${kind}`, said)];
 }

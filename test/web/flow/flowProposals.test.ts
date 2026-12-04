@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ProposedFileEdit } from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import type { ProposalOutcome } from "../../../web/editProposal.ts";
+import type { ProposalLines, ProposalOutcome } from "../../../web/editProposal.ts";
 import { createFlowProposals } from "../../../web/flow/flowProposals.ts";
 
 const PATH = "flows/a.flow.html";
@@ -67,7 +67,8 @@ function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
   const flashed = () => [...viewport.querySelectorAll<HTMLElement>(".flash")].map((card) => card.dataset.nodeId);
   const ids = () => canvas.graph.nodes.map((each) => each.id);
   const bar = () => root.querySelector<HTMLElement>(".flow-review");
-  return { bar, canvas, proposals, announce, flashed, ids };
+  const position = () => root.querySelector(".flow-review-position")?.textContent;
+  return { bar, canvas, proposals, announce, flashed, ids, position };
 }
 
 function propose(proposals: ReturnType<typeof setup>["proposals"], change: ProposedFileEdit, apply = true) {
@@ -254,5 +255,42 @@ describe("flowProposals in Suggesting", () => {
     first.proposals.shownChanged();
     expect(first.ids()).toEqual(["a", "b"]);
     expect(first.bar()?.hidden).toBe(true);
+  });
+
+  it("tells the card a line per node, the one shown, and none once decided", () => {
+    const { proposals, position } = setup(base);
+    const heard = vi.fn<(lines: ProposalLines) => void>();
+    proposals.propose(edit(base, theirs), () => undefined, false, heard);
+    const lines = [
+      { node: "a", name: "Join Text · text_1", kind: "changed", said: "blank → hi" },
+      { node: "c", name: "Join Text", kind: "added", said: "added" },
+    ];
+    expect(heard).toHaveBeenLastCalledWith({ lines, current: 0 });
+
+    expect(proposals.showLine(PATH, 1)).toBe(true);
+    expect(position()).toBe("2 of 2");
+    expect(heard.mock.lastCall?.[0].current).toBe(1);
+    expect(proposals.showLine("flows/b.flow.html", 0)).toBe(false);
+
+    proposals.decideProposal(PATH, true);
+    expect(heard).toHaveBeenLastCalledWith({ lines, current: -1 });
+  });
+
+  it("tells the lines of an applied change, and shows one by its node", () => {
+    const { bar, proposals, flashed } = setup(base);
+    const heard = vi.fn<(lines: ProposalLines) => void>();
+    proposals.propose(edit(base, theirs), () => undefined, true, heard);
+    expect(heard.mock.lastCall?.[0]).toEqual({
+      lines: [
+        { node: "a", name: "Join Text · text_1", kind: "changed", said: "blank → hi" },
+        { node: "c", name: "Join Text", kind: "added", said: "added" },
+      ],
+      current: -1,
+    });
+    for (const card of bar()?.parentElement?.querySelectorAll(".flash") ?? []) card.classList.remove("flash");
+    expect(proposals.showLine(PATH, 1, "c")).toBe(true);
+    expect(flashed()).toEqual(["c"]);
+    expect(proposals.showLine(PATH, 0, "gone")).toBe(false);
+    expect(proposals.showLine(PATH, 0)).toBe(false);
   });
 });

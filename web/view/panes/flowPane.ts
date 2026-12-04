@@ -87,6 +87,7 @@ export interface FlowPane extends EditorPane {
   // A copilot change to the Flow shown, reaching its canvas.
   propose: FlowProposals["propose"];
   decideProposal: FlowProposals["decideProposal"];
+  showProposalLine: FlowProposals["showLine"];
 }
 
 export function isFlowPane(pane: EditorPane): pane is FlowPane {
@@ -325,6 +326,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     flowView,
     propose: proposals.propose,
     decideProposal: proposals.decideProposal,
+    showProposalLine: proposals.showLine,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "flow") throw new Error(`the flow pane can't show a "${tab.kind}" tab`);
       const file = prefetched ?? (await loadFile(tab.path));

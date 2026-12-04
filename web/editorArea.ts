@@ -28,7 +28,7 @@ import { contextOfTab } from "./core/tabContext.ts";
 import type { Direction } from "./core/tabHistory.ts";
 import type { EditorGroup } from "./core/workspace.ts";
 import * as workspace from "./core/workspace.ts";
-import type { ProposalOutcome } from "./editProposal.ts";
+import type { ProposalLines, ProposalOutcome } from "./editProposal.ts";
 import { PREVIEW_PAGE_MENU } from "./filePreview.ts";
 import { registerFlowKeys } from "./flow/flowKeys.ts";
 import { CHIP_MENU, CLEAR_CHIP, chipClearOf } from "./flow/flowMenus.ts";
@@ -140,11 +140,19 @@ export interface EditorArea {
   noteSaved(path: string): void;
   /** Draws a proposed edit over the document it is for, in the focused group
    * when that shows it, else the other; undefined when neither does. With
-   * `apply`, accepts it there at once. */
-  propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+   * `apply`, accepts it there at once. A Flow tells `onLines` its lines. */
+  propose(
+    edit: ProposedFileEdit,
+    onSettled: (outcome: ProposalOutcome) => void,
+    apply?: boolean,
+    onLines?: (lines: ProposalLines) => void,
+  ): number | undefined;
   /** Accepts or rejects what is left of the proposal drawn over `path` in
    * either group; false when neither shows one there. */
   decideProposal(path: string, accept: boolean): boolean;
+  /** Shows a line of the change to the Flow at `path` in the group showing
+   * it; false when neither does. */
+  showProposalLine(path: string, index: number, node?: string): boolean;
   /** Unfolds every open tab of one kind, notes and screenplays or Edit
    * code: the views on screen directly, every other tab through its cached
    * state. */
@@ -1185,9 +1193,13 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     scrollPartner: (group) =>
       inScrollPair(group) ? workspace.groups().find((other) => other !== group && inScrollPair(other)) : undefined,
     stagePreview,
-    propose(edit, onSettled, apply) {
+    propose(edit, onSettled, apply, onLines) {
       for (const pane of visiblePanes()) {
-        const shown = isDocumentPane(pane) || isFlowPane(pane) ? pane.propose(edit, onSettled, apply) : undefined;
+        const shown = isFlowPane(pane)
+          ? pane.propose(edit, onSettled, apply, onLines)
+          : isDocumentPane(pane)
+            ? pane.propose(edit, onSettled, apply)
+            : undefined;
         if (shown !== undefined) return shown;
       }
       return undefined;
@@ -1198,6 +1210,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
           (isDocumentPane(pane) && pane.path() === path && pane.decideProposal(accept)) ||
           (isFlowPane(pane) && pane.decideProposal(path, accept)),
       );
+    },
+    showProposalLine(path, index, node) {
+      return visiblePanes().some((pane) => isFlowPane(pane) && pane.showProposalLine(path, index, node));
     },
     unfoldAll(kind) {
       for (const group of workspace.groups()) {

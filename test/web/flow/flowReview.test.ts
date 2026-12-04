@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
+import type { FlowMerge } from "../../../src/protocol/flowMerge.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../../../web/core/apiClient.ts";
+import type { ProposalLines } from "../../../web/editProposal.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
-import { createFlowReview } from "../../../web/flow/flowReview.ts";
+import { createFlowReview, linesOf } from "../../../web/flow/flowReview.ts";
 import { createFlowView } from "../../../web/flow/xyflowAdapter.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 
@@ -176,6 +178,29 @@ describe("flowReview", () => {
     expect(elements.appModePane.inert).toBe(false);
   });
 
+  it("tells a line per node and the one shown, which the card can step to", () => {
+    const { button, review } = setup();
+    const shown = vi.fn<(lines: ProposalLines) => void>();
+    review.draw(base, theirs, shown);
+    expect(shown).toHaveBeenLastCalledWith({
+      lines: [
+        { node: "joinText-1", name: "Join Text · separator", kind: "changed", said: '" " → " / "' },
+        { node: "joinText-3", name: "Join Text", kind: "added", said: "added" },
+        { node: "showText-2", name: "Show Text", kind: "removed", said: "removed" },
+      ],
+      current: 0,
+    });
+    button("Next change")?.click();
+    expect(shown.mock.lastCall?.[0].current).toBe(1);
+    button("Result")?.click();
+    expect(shown.mock.lastCall?.[0].current).toBe(-1);
+    expect(review.show(2)).toBe(true);
+    expect(shown.mock.lastCall?.[0].current).toBe(2);
+    expect(review.show(3)).toBe(false);
+    review.end();
+    expect(review.show(0)).toBe(false);
+  });
+
   it("hands Accept and Reject to its caller", () => {
     const { button, decide, review } = setup();
     review.draw(base, theirs);
@@ -204,6 +229,12 @@ describe("flowReview", () => {
     const drawn = review.draw(base, theirs);
     expect(drawn?.merge.kept).toHaveLength(1);
     expect(tags("joinText-1")).toEqual(["Yours kept"]);
+    expect(linesOf(drawn?.merge as FlowMerge, live)[0]).toEqual({
+      node: "joinText-1",
+      name: "Join Text · separator",
+      kind: "kept",
+      said: "yours kept",
+    });
     expect(card("joinText-1")?.querySelector(".flow-review-field-kept")).not.toBeNull();
     expect(text(".flow-review-note")).toBe(
       "You set Join Text · separator to Replace after Copilot read the Flow. Accept keeps your Replace.",

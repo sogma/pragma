@@ -7,6 +7,7 @@ import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { type FlowMerge, type KeptEdit, mergeFlowChange, type NodeValue } from "../../src/protocol/flowMerge.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import type { ProposalLine, ProposalLines } from "../editProposal.ts";
 import { buildProposalAction, countText, el, iconButton } from "../lib/dom.ts";
 import { createSegmented } from "../lib/segmented.ts";
 import type { FlowElements } from "./flowElements.ts";
@@ -32,8 +33,8 @@ interface Drawing {
   changes: FlowGraph;
   nodes: Map<string, NodeMarks>;
   wires: Map<string, "added" | "removed">;
-  // What ‹ and › step through, in the graph's order.
-  entries: { node?: string; name: string }[];
+  // What ‹ and › step through, in the graph's order: the chat card's lines.
+  entries: ProposalLine[];
   note?: string;
 }
 
@@ -46,8 +47,15 @@ export interface FlowReviewDeps {
 
 export interface FlowReview {
   /** Draws the change from `base` to `theirs` over the live graph: gives the
-   * merge and how many changes the bar counts, or none on a locked Flow. */
-  draw(base: FlowGraph, theirs: FlowGraph): { merge: FlowMerge; count: number } | undefined;
+   * merge and how many changes the bar counts, or none on a locked Flow.
+   * `shown` hears the lines and which one shows, on every redraw. */
+  draw(
+    base: FlowGraph,
+    theirs: FlowGraph,
+    shown?: (lines: ProposalLines) => void,
+  ): { merge: FlowMerge; count: number } | undefined;
+  /** Steps to line `index` in Changes: false with nothing drawn. */
+  show(index: number): boolean;
   /** Takes the drawing and its bar off, and brings the live graph back. */
   end(): void;
 }
@@ -67,13 +75,24 @@ function valueName(node: FlowNodeInstance, value: NodeValue): string {
   );
 }
 
-// A value as the note quotes it: short, blank said in words, and only
-// spaces in quotes, or a separator of one space would read as blank.
+// What a change does to one value, old to new.
+function valueChange(before: FlowNodeInstance, after: FlowNodeInstance | undefined, value: NodeValue): string {
+  if ("field" in value && value.field === "position") return "moved";
+  const read = (node: FlowNodeInstance | undefined) =>
+    "config" in value
+      ? node?.config[value.config]
+      : (node as unknown as Record<string, unknown> | undefined)?.[value.field];
+  return `${shortValue(read(before))} → ${shortValue(read(after))}`;
+}
+
+// A value as the note quotes it: short, blank said in words, and in quotes
+// when it starts or ends with a space, or a separator of " / " would lose
+// the spaces that make it.
 function shortValue(value: unknown): string {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
   if (!text) return "blank";
-  if (!text.trim()) return JSON.stringify(text);
-  return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  const short = text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  return text === text.trim() ? short : JSON.stringify(short);
 }
 
 // The note above the bar, naming what Accept keeps of the writer's.
@@ -110,6 +129,7 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
     return found;
   };
   const named = (id: string, value: NodeValue) => values.set(id, [...(values.get(id) ?? []), value]);
+  const changedValues = new Map<string, NodeValue[]>();
   // A wire counts with a node added or removed at either end, else with the
   // node it feeds.
   const comesOrGoes = new Set<string>();
@@ -121,6 +141,7 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
       const node = marks(change.node);
       node.tags.add("changed");
       const liveNode = liveById.get(change.node);
+      changedValues.set(change.node, change.values);
       for (const value of change.values) {
         named(change.node, value);
         if ("config" in value && liveNode) {
@@ -156,17 +177,44 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
   for (const edge of gone) wires.set(edge.id, "removed");
   const changes = { ...merge.graph, nodes: [...merge.graph.nodes, ...removed], edges: [...merge.graph.edges, ...gone] };
 
-  const entries: Drawing["entries"] = changes.nodes
-    .filter((node) => nodes.has(node.id))
-    .map((node) => {
-      const changed = values.get(node.id) ?? [];
-      const name = nodeLabel(node);
-      return { node: node.id, name: changed.length === 1 ? `${name} · ${valueName(node, changed[0])}` : name };
-    });
-  for (const kept of merge.kept) if (kept.kind === "gone") entries.push({ name: kept.node });
-  if (merge.changes.some((change) => change.kind === "graph")) entries.push({ name: "The Flow" });
+  const mergedById = new Map(merge.graph.nodes.map((node) => [node.id, node]));
+  // What each node's line says: how it came or went, else whether the
+  // writer's value stayed, else what changed on it.
+  const lineOf = (node: FlowNodeInstance, { tags }: NodeMarks): Pick<ProposalLine, "said" | "kind"> => {
+    if (tags.has("added")) return { kind: "added", said: "added" };
+    if (tags.has("removed")) return { kind: "removed", said: "removed" };
+    if (tags.has("kept")) return { kind: "kept", said: tags.has("changed") ? "changed, yours kept" : "yours kept" };
+    const changed = changedValues.get(node.id) ?? [];
+    if (changed.length === 0) return { kind: "changed", said: "rewired" };
+    const said =
+      changed.length === 1
+        ? valueChange(node, mergedById.get(node.id), changed[0])
+        : countText(changed.length, "value");
+    return { kind: "changed", said };
+  };
+  const entries: ProposalLine[] = changes.nodes.flatMap((node) => {
+    const marked = nodes.get(node.id);
+    if (!marked) return [];
+    const named = values.get(node.id) ?? [];
+    const name = nodeLabel(node);
+    const before = liveById.get(node.id) ?? node;
+    return [
+      {
+        node: node.id,
+        name: named.length === 1 ? `${name} · ${valueName(node, named[0])}` : name,
+        ...lineOf(before, marked),
+      },
+    ];
+  });
+  for (const kept of merge.kept)
+    if (kept.kind === "gone") entries.push({ name: kept.node, kind: "kept", said: "removed by you" });
+  if (merge.changes.some((change) => change.kind === "graph"))
+    entries.push({ name: "The Flow", kind: "changed", said: "changed" });
   return { merge, changes, nodes, wires, entries, note: keptNote(merge.kept, liveById) };
 }
+
+/** The lines a change makes on the chat card, as a drawing would list them. */
+export const linesOf = (merge: FlowMerge, live: FlowGraph): ProposalLine[] => drawingOf(merge, live).entries;
 
 const REVIEW_CLASSES = ["added", "removed", "changed", "kept", "current"].map((tag) => `flow-review-${tag}`);
 const FIELD_CLASSES = ["flow-review-field-changed", "flow-review-field-kept"];
@@ -184,6 +232,7 @@ function unmark(card: HTMLElement): void {
 export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   const { elements } = deps;
   let drawing: Drawing | undefined;
+  let told: ((lines: ProposalLines) => void) | undefined;
   let showing: Showing = "changes";
   let current = 0;
   // Bumped on every redraw: a card or wire that carries the last one is
@@ -283,6 +332,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   function end(): void {
     redrawn.disconnect();
     drawing = undefined;
+    told = undefined;
     root.hidden = true;
     elements.appModePane.inert = false;
     deps.view.review();
@@ -306,10 +356,11 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     note.textContent = shown.note ?? "";
     note.hidden = !shown.note;
     if (entry?.node && showing === "changes") deps.view.reveal(entry.node);
+    told?.({ lines: shown.entries, current: showing === "changes" ? current : -1 });
   }
 
   return {
-    draw(base, theirs) {
+    draw(base, theirs, shown) {
       const landed: { merge?: FlowMerge; drawing?: Drawing } = {};
       const live = deps.view.review((liveGraph) => {
         const merge = mergeFlowChange(base, theirs, liveGraph);
@@ -325,6 +376,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
         end();
         return { merge: landed.merge, count: 0 };
       }
+      told = shown;
       redrawn.observe(elements.viewport, { childList: true });
       redrawn.observe(elements.edgeGroup, { childList: true });
       // App mode's fields write the nodes the drawing stands in for.
@@ -332,6 +384,12 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
       root.hidden = false;
       redraw();
       return { merge: drawing.merge, count: drawing.entries.length };
+    },
+    show(index) {
+      if (!drawing?.entries[index]) return false;
+      [showing, current] = ["changes", index];
+      redraw();
+      return true;
     },
     end,
   };
