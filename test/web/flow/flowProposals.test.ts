@@ -19,12 +19,18 @@ function edit(base: FlowGraph, theirs: FlowGraph): ProposedFileEdit {
 }
 
 // The canvas as the proposals see it: the live graph, taking what a change
-// gives as the adapter does, and a card for each node.
+// gives as the adapter does, a card for each node, and the graph a review
+// shows in its place, held from edits until the review ends.
 function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
-  const canvas = { graph: structuredClone(live) };
+  const canvas = { graph: structuredClone(live), shown };
+  let held: FlowGraph | undefined;
   const root = document.createElement("div");
-  const cards = () => {
-    root.replaceChildren(
+  const viewport = document.createElement("div");
+  const edgeGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  root.append(viewport);
+  const show = (graph: FlowGraph) => {
+    canvas.graph = structuredClone(graph);
+    viewport.replaceChildren(
       ...canvas.graph.nodes.map((each) => {
         const card = document.createElement("div");
         card.className = "flow-node";
@@ -33,24 +39,35 @@ function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
       }),
     );
   };
-  cards();
+  show(live);
   const announce = vi.fn<(text: string) => void>();
   const proposals = createFlowProposals({
     view: {
       applyChange(change) {
-        const target = locked ? undefined : change(canvas.graph);
+        const target = locked || held ? undefined : change(canvas.graph);
         if (!target) return undefined;
-        canvas.graph = structuredClone(target);
-        cards();
+        show(target);
         return canvas.graph;
       },
+      review(change) {
+        if (locked) return undefined;
+        const was = held ?? structuredClone(canvas.graph);
+        const drawn = change?.(was);
+        if (!drawn && !held) return was;
+        held = drawn && was;
+        show(drawn ?? was);
+        return was;
+      },
+      reveal: vi.fn(),
     },
-    shown: () => shown,
-    root,
+    shown: () => canvas.shown,
+    elements: { root, viewport, edgeGroup, appModePane: document.createElement("div") },
     announce,
   });
-  const flashed = () => [...root.querySelectorAll<HTMLElement>(".flash")].map((card) => card.dataset.nodeId);
-  return { canvas, proposals, announce, flashed };
+  const flashed = () => [...viewport.querySelectorAll<HTMLElement>(".flash")].map((card) => card.dataset.nodeId);
+  const ids = () => canvas.graph.nodes.map((each) => each.id);
+  const bar = () => root.querySelector<HTMLElement>(".flow-review");
+  return { bar, canvas, proposals, announce, flashed, ids };
 }
 
 function propose(proposals: ReturnType<typeof setup>["proposals"], change: ProposedFileEdit, apply = true) {
@@ -119,10 +136,11 @@ describe("flowProposals", () => {
     expect(announce).not.toHaveBeenCalled();
   });
 
-  it("leaves Suggesting, another Flow and a locked canvas to the caller", () => {
+  it("leaves another Flow and a locked canvas to the caller", () => {
     for (const [options, apply] of [
-      [{}, false],
+      [{ shown: "flows/b.flow.html" }, false],
       [{ shown: "flows/b.flow.html" }, true],
+      [{ locked: true }, false],
       [{ locked: true }, true],
     ] as const) {
       const { canvas, proposals, announce } = setup(base, options);
@@ -135,5 +153,106 @@ describe("flowProposals", () => {
   it("leaves text that isn't a Flow to the caller", () => {
     const { proposals } = setup(base);
     expect(propose(proposals, { ...edit(base, theirs), newContent: "# a note" }).shown).toBeUndefined();
+  });
+});
+
+describe("flowProposals in Suggesting", () => {
+  const base: FlowGraph = { nodes: [node("a", { text_1: "" }), node("b")], edges: [] };
+  const theirs: FlowGraph = { nodes: [node("a", { text_1: "hi" }), node("b"), node("c")], edges: [] };
+
+  it("draws the change until the writer accepts it, landing it as one step", () => {
+    const { bar, canvas, proposals, announce, flashed, ids } = setup(base);
+    const outcomes: ProposalOutcome[] = [];
+    expect(proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome))).toBe(2);
+    expect(ids()).toEqual(["a", "b", "c"]);
+    expect(bar()?.hidden).toBe(false);
+    expect(outcomes).toEqual([]);
+
+    expect(proposals.decideProposal(PATH, true)).toBe(true);
+    expect(bar()?.hidden).toBe(true);
+    expect(canvas.graph.nodes.map((each) => [each.id, each.config.text_1])).toEqual([
+      ["a", "hi"],
+      ["b", undefined],
+      ["c", undefined],
+    ]);
+    expect(flashed()).toEqual(["a", "c"]);
+    expect(announce).toHaveBeenCalledWith("Accepted Copilot's change.");
+    expect(outcomes).toEqual([{ accepted: 2, rejected: 0, dropped: 0, replaced: false }]);
+    expect(proposals.decideProposal(PATH, true)).toBe(false);
+  });
+
+  it("leaves the canvas as it was when the writer rejects it", () => {
+    const { bar, canvas, proposals, announce } = setup(base);
+    const outcomes: ProposalOutcome[] = [];
+    proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome));
+    expect(proposals.decideProposal("flows/b.flow.html", false)).toBe(false);
+    expect(proposals.decideProposal(PATH, false)).toBe(true);
+    expect(canvas.graph.nodes).toEqual(base.nodes);
+    expect(bar()?.hidden).toBe(true);
+    expect(announce).toHaveBeenCalledWith("Rejected Copilot's change.");
+    expect(outcomes).toEqual([{ accepted: 0, rejected: 2, dropped: 0, replaced: false }]);
+  });
+
+  it("keeps the writer's value on Accept, and tells the copilot which", () => {
+    const live: FlowGraph = { nodes: [node("a", { text_1: "mine" }), node("b")], edges: [] };
+    const { canvas, proposals } = setup(live);
+    const outcomes: ProposalOutcome[] = [];
+    expect(proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome))).toBe(2);
+    proposals.decideProposal(PATH, true);
+    expect(canvas.graph.nodes.map((each) => [each.id, each.config.text_1])).toEqual([
+      ["a", "mine"],
+      ["b", undefined],
+      ["c", undefined],
+    ]);
+    expect(outcomes[0]).toMatchObject({ accepted: 1, dropped: 1 });
+    expect(outcomes[0].note).toContain("`text_1` on node `a`");
+  });
+
+  it("gives a waiting change's place to a newer one for its Flow", () => {
+    const { canvas, proposals, ids } = setup(base);
+    const outcomes: ProposalOutcome[] = [];
+    proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome));
+    const second: FlowGraph = { nodes: [...base.nodes, node("d")], edges: [] };
+    expect(proposals.propose(edit(base, second), (outcome) => outcomes.push(outcome))).toBe(1);
+    expect(outcomes).toEqual([{ accepted: 0, rejected: 0, dropped: 0, replaced: true }]);
+    expect(ids()).toEqual(["a", "b", "d"]);
+
+    // An applied one lands on the live graph, not on the drawing.
+    expect(proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome), true)).toBe(2);
+    expect(outcomes.at(-2)).toEqual({ accepted: 0, rejected: 0, dropped: 0, replaced: true });
+    expect(canvas.graph.nodes.map((each) => each.id)).toEqual(["a", "b", "c"]);
+    expect(proposals.decideProposal(PATH, true)).toBe(false);
+  });
+
+  it("draws a waiting change again when its Flow is shown again", () => {
+    const { bar, canvas, proposals, ids } = setup(base);
+    proposals.propose(edit(base, theirs), () => undefined);
+    canvas.shown = "flows/b.flow.html";
+    proposals.shownChanged();
+    expect(ids()).toEqual(["a", "b"]);
+    expect(bar()?.hidden).toBe(true);
+    expect(proposals.decideProposal(PATH, true)).toBe(false);
+
+    canvas.shown = PATH;
+    proposals.shownChanged();
+    expect(ids()).toEqual(["a", "b", "c"]);
+    expect(bar()?.hidden).toBe(false);
+    expect(proposals.decideProposal(PATH, false)).toBe(true);
+  });
+
+  it("follows its Flow to the other group's canvas", () => {
+    const first = setup(base);
+    const other = setup(base, { shown: "flows/b.flow.html" });
+    first.proposals.propose(edit(base, theirs), () => undefined);
+    first.canvas.shown = "flows/b.flow.html";
+    first.proposals.shownChanged();
+    other.canvas.shown = PATH;
+    other.proposals.shownChanged();
+    expect(other.ids()).toEqual(["a", "b", "c"]);
+    expect(other.proposals.decideProposal(PATH, true)).toBe(true);
+    first.canvas.shown = PATH;
+    first.proposals.shownChanged();
+    expect(first.ids()).toEqual(["a", "b"]);
+    expect(first.bar()?.hidden).toBe(true);
   });
 });

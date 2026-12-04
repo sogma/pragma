@@ -84,8 +84,9 @@ export interface FlowPaneDeps
 export interface FlowPane extends EditorPane {
   readonly kind: "flow";
   readonly flowView: FlowView;
-  // A copilot change to the Flow shown, landing on its canvas.
+  // A copilot change to the Flow shown, reaching its canvas.
   propose: FlowProposals["propose"];
+  decideProposal: FlowProposals["decideProposal"];
 }
 
 export function isFlowPane(pane: EditorPane): pane is FlowPane {
@@ -305,7 +306,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     },
   });
   const stats = bindFrameStats(elements.hudStats, showStats);
-  const proposals = createFlowProposals({ view: flowView, shown: () => shown, root: elements.root, announce });
+  const proposals = createFlowProposals({ view: flowView, shown: () => shown, elements, announce });
   const properties = metadataProperties();
 
   return {
@@ -323,6 +324,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     tools: jobs.element,
     flowView,
     propose: proposals.propose,
+    decideProposal: proposals.decideProposal,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "flow") throw new Error(`the flow pane can't show a "${tab.kind}" tab`);
       const file = prefetched ?? (await loadFile(tab.path));
@@ -338,6 +340,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       shownTab = tab;
       jobs.show(file.path);
       flowView.render(file, { viewport: tab.viewport, appMode: appModes.get(file.path) ?? file.localAppMode });
+      proposals.shownChanged();
       // Once per open: the view keeps this file, and each edit saves through it.
       properties.show(file.path, file.metadata, {
         onChange: file.locked === undefined ? (metadata) => flowView.setMetadata(metadata) : undefined,
@@ -347,6 +350,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       shownTab = undefined;
       results.close(false);
       flowView.clear();
+      proposals.shownChanged();
       properties.clear();
       jobs.clear();
     },

@@ -50,6 +50,8 @@ vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
       dismissTransient: vi.fn(),
       setMetadata: canvas.setMetadata,
       setRunCount: vi.fn(),
+      review: vi.fn(),
+      reveal: vi.fn(),
     };
   },
 }));

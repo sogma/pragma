@@ -16,7 +16,7 @@ import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
 import { ROW_CARD_MENU } from "../../web/rowCard.ts";
 import type { CommandContext } from "../../web/services/commands.ts";
 import type { DialogService } from "../../web/services/dialog.ts";
-import type { PaneGroup } from "../../web/services/editorPanes.ts";
+import type { EditorPane, PaneGroup } from "../../web/services/editorPanes.ts";
 import { COMMAND_PALETTE, type ResolvedMenuItem } from "../../web/services/menus.ts";
 import type { SaveQueue } from "../../web/services/saveQueue.ts";
 import type { Setting } from "../../web/services/settings.ts";
@@ -100,6 +100,7 @@ const applets: Record<string, FileResponse> = {
     revision: "rev-1",
     html: "<html><body>hi</body></html>",
   } as FileResponse,
+  "flows/a.flow.html": { kind: "flow", path: "flows/a.flow.html", revision: "rev-1" } as FileResponse,
 };
 
 // Fresh modules each time: the workspace is a module-level singleton, and
@@ -282,6 +283,34 @@ describe("editor area", () => {
     expect(columns()[0].querySelector(".edit-proposal-controls:not([hidden])")).not.toBeNull();
     expect(columns()[1].querySelector(".edit-proposal-controls:not([hidden])")).toBeNull();
     expect(area.propose({ path: "elsewhere.md", before: "", newContent: "x", revision: "r" }, vi.fn())).toBeUndefined();
+  });
+
+  it("hands a Flow's proposal and its decision to the Flow pane showing it", async () => {
+    const harness = await setup();
+    const propose = vi.fn(() => 2);
+    const decideProposal = vi.fn((path: string) => path === "flows/a.flow.html");
+    harness.panes.register({
+      kind: "flow",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: () =>
+        ({
+          kind: "flow" as const,
+          element: document.createElement("div"),
+          setInput: async () => undefined,
+          clearInput: () => undefined,
+          title: () => "a",
+          dispose: () => undefined,
+          propose,
+          decideProposal,
+        }) as unknown as EditorPane,
+    });
+    await harness.tabs.openEntry("a.md");
+    await harness.tabs.openToSide("flows/a.flow.html");
+    const change = { path: "flows/a.flow.html", before: "", newContent: "x", revision: "r" };
+    expect(harness.area.propose(change, vi.fn())).toBe(2);
+    expect(harness.area.decideProposal("flows/a.flow.html", true)).toBe(true);
+    expect(decideProposal).toHaveBeenCalledWith("flows/a.flow.html", true);
+    expect(harness.area.decideProposal("flows/b.flow.html", false)).toBe(false);
   });
 
   it("takes the group showing a proposal out of reading view, and only that group", async () => {

@@ -1193,7 +1193,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       return undefined;
     },
     decideProposal(path, accept) {
-      return visiblePanes().some((pane) => isDocumentPane(pane) && pane.path() === path && pane.decideProposal(accept));
+      return visiblePanes().some(
+        (pane) =>
+          (isDocumentPane(pane) && pane.path() === path && pane.decideProposal(accept)) ||
+          (isFlowPane(pane) && pane.decideProposal(path, accept)),
+      );
     },
     unfoldAll(kind) {
       for (const group of workspace.groups()) {

@@ -50,6 +50,8 @@ export interface CanvasZoom {
   isOpen(): boolean;
   // Closes the popover and hands focus back to its button.
   dismiss(): void;
+  // Centers a node at the zoom the canvas has, unless it already shows whole.
+  reveal(nodeId: string): void;
 }
 
 export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: CanvasZoomDeps): CanvasZoom {
@@ -157,6 +159,21 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
     dismiss() {
       closeZoomPopover();
       elements.canvasToolbarZoom.focus();
+    },
+    reveal(nodeId) {
+      const node = nodeLookup.get(nodeId);
+      if (!node) return;
+      const [x, y, zoom] = transform();
+      const rect = nodeToRect(node);
+      const pane = elements.pane.getBoundingClientRect();
+      const [left, top] = [x + rect.x * zoom, y + rect.y * zoom];
+      const right = left + rect.width * zoom;
+      const bottom = top + rect.height * zoom;
+      const margin = SPOT_MARGIN;
+      if (left >= margin && top >= margin && right <= pane.width - margin && bottom <= pane.height - margin) return;
+      const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      const viewport = { x: pane.width / 2 - center.x * zoom, y: pane.height / 2 - center.y * zoom, zoom };
+      void panZoom.setViewport(viewport, { duration: 200 });
     },
   };
 }

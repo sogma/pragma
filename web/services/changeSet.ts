@@ -238,8 +238,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   // A drawn change is decided in the editor, so its row shows the file.
   const showsFile = (row: Row) => row.step.at === "drawn" || (row.step.at === "applied" && row.step.how === "inline");
-  const canReview = (row: Row) =>
-    row.step.at === "refused" && row.step.unwritten === true && !isFlowFile(row.path) && !isTableFile(row.path);
+  const canReview = (row: Row) => row.step.at === "refused" && row.step.unwritten === true && !isTableFile(row.path);
 
   function look(row: Row): ChangeLook {
     const { step } = row;
@@ -378,20 +377,23 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       noted(`(The writer rejected the proposed changes to "${row.path}".${overrun})`);
     } else if (accepted === total) {
       row.step = { at: "applied", how: "inline", ...(suggesting ? { said: "Applied" } : {}) };
-      noted(`(The writer accepted every proposed change to "${row.path}".)`);
+      noted(`(The writer accepted every proposed change to "${row.path}".)${outcome.note ? ` ${outcome.note}` : ""}`);
     } else {
       row.step = { at: "applied", how: "inline", said: `Applied ${accepted} of ${total}` };
+      // A note says itself what stayed the writer's, for a change taken whole.
       noted(
-        `(The writer applied ${accepted} of the ${total} proposed changes to "${row.path}" and rejected ${rejected}.${overrun})`,
+        outcome.note
+          ? `(The writer accepted the proposed changes to "${row.path}".) ${outcome.note}`
+          : `(The writer applied ${accepted} of the ${total} proposed changes to "${row.path}" and rejected ${rejected}.${overrun})`,
       );
     }
   }
 
   // Draws the edit over the file in the editor, where it moves with the
-  // writer's own edits. A Flow or Table isn't opened: its pane would hold the
+  // writer's own edits. A Table isn't opened: its pane would hold the
   // copilot off the file.
   async function draw(row: Row, conflict: boolean): Promise<number | undefined> {
-    if (isFlowFile(row.path) || isTableFile(row.path)) return undefined;
+    if (isTableFile(row.path)) return undefined;
     await deps.tabs.openEntryBeside(row.path);
     const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome));
     if (shown === 0)
@@ -418,6 +420,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       if (opens && created.type === "file") await deps.revealCreatedEntry(created);
       return;
     }
+    // A Flow opened since the turn holds its file: its pane takes the change.
+    if (isFlowFile(row.path) && editOnScreen(row)) return;
     try {
       await putFile(row.path, row.after, fileEdit(row).revision, { source: "copilot" });
     } catch (error) {

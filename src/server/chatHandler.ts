@@ -246,16 +246,23 @@ function isPaneBackedView(context: EditorContext): context is Extract<EditorCont
   return context.view === "flow" || context.view === "table";
 }
 
-// Editing's change to an open Flow lands on its canvas instead, merged with
-// the writer's edits there. A Table, and Suggesting, refuse it while open.
+// A change to an open Flow reaches its canvas instead, merged with the
+// writer's edits there. A Table refuses it while open.
 function refusesChat(context: EditorContext, mode: ChatMode): boolean {
-  return isPaneBackedView(context) && !(context.view === "flow" && mode === "editing");
+  return isPaneBackedView(context) && (context.view === "table" || mode === "viewing");
 }
 
-const OPEN_FLOW_EDIT =
-  "To change it, read its file whole and give propose_edit_file the whole new file: the change lands on the " +
-  "writer's canvas as one step they can undo, and a value they've changed since you read it stays theirs. " +
-  "Its name, metadata and format version can't be changed while it's open.";
+function openFlowEdit(mode: ChatMode): string {
+  const lands =
+    mode === "editing"
+      ? "the change lands on the writer's canvas as one step they can undo"
+      : "the change is drawn on the writer's canvas, for them to accept or reject whole";
+  return (
+    `To change it, read its file whole and give propose_edit_file the whole new file: ${lands}, and a value ` +
+    "they've changed since you read it stays theirs. Its name, metadata and format version can't be changed " +
+    "while it's open."
+  );
+}
 
 // The parts of a Flow file outside its graph, which an open Flow's pane
 // saves from its own copy, so a change to them from chat would be lost.
@@ -540,7 +547,7 @@ async function describeBeside(
   }
   if (isPaneBackedView(beside)) {
     sentences.push(
-      refusesChat(beside, mode) || isPrivate ? "It can't be changed from chat while it's open." : OPEN_FLOW_EDIT,
+      refusesChat(beside, mode) || isPrivate ? "It can't be changed from chat while it's open." : openFlowEdit(mode),
     );
   }
   return sentences.join(" ");
@@ -693,7 +700,7 @@ async function buildSpaceContext(
       refusesChat(context, mode) || openDocumentIsPrivate
         ? "It can't be changed from chat while it's open: describe any change for the writer to make in the " +
           "pane instead."
-        : OPEN_FLOW_EDIT;
+        : openFlowEdit(mode);
     sections.push(
       `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +

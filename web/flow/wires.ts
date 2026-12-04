@@ -83,7 +83,7 @@ export function createWires(deps: WiresDeps): Wires {
     return { x: node.position.x + handle.x + handle.width / 2, y: node.position.y + handle.y + handle.height / 2 };
   }
 
-  function drawPath(from: Point, to: Point, className: string): void {
+  function drawPath(from: Point, to: Point, className: string, edgeId: string): void {
     const [path] = getBezierPath({
       sourceX: from.x,
       sourceY: from.y,
@@ -95,6 +95,7 @@ export function createWires(deps: WiresDeps): Wires {
     const pathEl = document.createElementNS(SVG_NS, "path");
     pathEl.setAttribute("class", className);
     pathEl.setAttribute("d", path);
+    pathEl.dataset.edgeId = edgeId;
     deps.edgeGroup.appendChild(pathEl);
   }
 
@@ -103,8 +104,8 @@ export function createWires(deps: WiresDeps): Wires {
   function drawLooseEnd(edge: FlowEdgeInstance, type: XYHandleType, pin: Point, end: Point, text: string): void {
     const [nodeId, handleId, missingId] =
       type === "source" ? [edge.source, edge.sourcePort, edge.target] : [edge.target, edge.targetPort, edge.source];
-    if (type === "source") drawPath(pin, end, "edge-path missing");
-    else drawPath(end, pin, "edge-path missing");
+    if (type === "source") drawPath(pin, end, "edge-path missing", edge.id);
+    else drawPath(end, pin, "edge-path missing", edge.id);
 
     const portType = deps.portTypeOf(nodeId, handleId, type);
     const locked = deps.locked();
@@ -170,6 +171,7 @@ export function createWires(deps: WiresDeps): Wires {
           source,
           target,
           `edge-path type-${pinType ?? "text"}${missing ? " missing" : ""}${idle ? " left-out" : ""}`,
+          edge.id,
         );
         continue;
       }

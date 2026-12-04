@@ -214,7 +214,11 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     // Running without the save would execute what's on disk instead of
     // what App mode's inputs show.
     if (deps.locked()) {
-      window.alert(`This Flow uses ${formatVersionPhrase(flow.file.version)}, so it can't be run here.`);
+      window.alert(
+        flow.file.locked
+          ? `This Flow uses ${formatVersionPhrase(flow.file.version)}, so it can't be run here.`
+          : "Accept or reject Copilot's change before running the Flow.",
+      );
       return;
     }
     // A node a run leaves out runs nothing, so Regenerate makes no take.

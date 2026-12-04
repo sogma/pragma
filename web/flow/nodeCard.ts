@@ -798,6 +798,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (field.type === "checkbox") {
       const wrap = document.createElement("div");
       wrap.className = "flow-config-field checkbox";
+      wrap.dataset.configKey = field.key;
       const input = document.createElement("input");
       input.type = "checkbox";
       input.className = "nodrag";
@@ -818,6 +819,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
     const wrap = document.createElement("div");
     wrap.className = "flow-config-field";
+    wrap.dataset.configKey = field.key;
     if (field.description) wrap.dataset.tooltip = field.description;
     const label = document.createElement("label");
     label.className = "flow-config-label";
@@ -1015,6 +1017,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   function createWidgetPortRow(node: FlowNodeInstance, port: FlowPort, widget: FlowNodeInputWidget): HTMLDivElement {
     const row = document.createElement("div");
     row.className = "flow-port-row input has-widget";
+    row.dataset.configKey = port.id;
     const handle = createHandleEl(node.id, port.id, "target", port.type);
     const label = document.createElement("span");
     label.className = "flow-port-label";
@@ -1317,6 +1320,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   function createAffixPortRow(node: FlowNodeInstance, port: FlowPort, whileWired: boolean): HTMLDivElement {
     const row = document.createElement("div");
     row.className = "flow-port-row input has-widget";
+    row.dataset.configKey = "affixMode";
     const handle = createHandleEl(node.id, port.id, "target", port.type);
     const label = document.createElement("span");
     label.className = "flow-port-label";
@@ -2020,6 +2024,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   function createEditableTextbox(node: FlowNodeInstance, extra: Extension = []): HTMLDivElement {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-textbox";
+    wrap.dataset.configKey = "text";
 
     const initialText = typeof node.config.text === "string" ? node.config.text : "";
     const spelling = new Compartment();
@@ -2093,6 +2098,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
     const optionsField = document.createElement("div");
     optionsField.className = "flow-config-field";
+    optionsField.dataset.configKey = "options";
     const optionsLabel = document.createElement("label");
     optionsLabel.className = "flow-config-label";
     optionsLabel.textContent = "Options, one per line";

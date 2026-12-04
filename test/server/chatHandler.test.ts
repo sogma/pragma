@@ -368,10 +368,10 @@ describe("runChatOn", () => {
     expect(JSON.stringify(editing.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
   });
 
-  // Editing's change lands on the canvas, merged with the writer's edits.
-  // Suggesting's has nowhere to be drawn, and the pane saves the name and
-  // metadata from its own copy, so neither is taken.
-  it("takes Editing's edit to an open Flow for its canvas, and refuses Suggesting's and one to its name", async () => {
+  // The change reaches the canvas, merged with the writer's edits. The pane
+  // saves the name and metadata from its own copy, so a change to them is
+  // refused.
+  it("takes an edit to an open Flow for its canvas in either mode, and refuses one to its name", async () => {
     const flowPath = path.join(spaceRoot, "pipeline.flow.html");
     const at = { x: 0, y: 0 };
     const flow = (text: string, name = "Pipeline") =>
@@ -405,8 +405,12 @@ describe("runChatOn", () => {
 
     const suggesting = editTo(flow("hello"));
     const suggested = await runChatOn(suggesting, spaceRoot, focused, [], "change it", { mode: "suggesting" });
-    expect(suggested.changes).toBeUndefined();
-    expect(system(suggesting)).toContain("can't be changed from chat while it's open");
+    expect(suggested.changes).toHaveLength(1);
+    expect(system(suggesting)).toContain("drawn on the writer's canvas, for them to accept or reject whole");
+
+    const viewing = scripted([{ text: "ok" }]);
+    await runChatOn(viewing, spaceRoot, focused, [], "what is it?", { mode: "viewing" });
+    expect(system(viewing)).toContain("can't be changed from chat while it's open");
 
     const renaming = editTo(flow("hello", "Renamed"));
     const renamed = await runChatOn(renaming, spaceRoot, focused, [], "rename it", { mode: "editing" });

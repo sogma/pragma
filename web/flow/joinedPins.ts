@@ -2,7 +2,13 @@
 // title or a folded settings group's summary: a small pin per wire, stacked
 // along the card's edge in its type's color, each its own wire's end. The
 // canvas measures them as it measures pins, ahead of the hidden ones.
-import { getHandleBounds, type Handle, Position, type HandleType as XYHandleType } from "@xyflow/system";
+import {
+  getHandleBounds,
+  type Handle,
+  type InternalNodeBase,
+  Position,
+  type HandleType as XYHandleType,
+} from "@xyflow/system";
 import type { FlowPortType } from "../../src/protocol/types.ts";
 
 export interface JoinedPin {
@@ -64,4 +70,27 @@ export function measureHandles(
 export function meetingPoint(nodeId: string, type: XYHandleType, x: number, y: number): Handle {
   const position = type === "target" ? Position.Left : Position.Right;
   return { id: null, nodeId, type, position, x, y, width: 0, height: 0 };
+}
+
+/** A card's measured size and the bounds its wires end at, from its rendered
+ * rect: needed after mount and every resize step, since XYHandle and the
+ * wires place ends off these, not off the live DOM. */
+export function measureCard(el: HTMLDivElement, internal: InternalNodeBase, scale: number, collapsed: boolean): void {
+  const rect = el.getBoundingClientRect();
+  internal.measured = { width: rect.width / scale, height: rect.height / scale };
+  const measured = (type: XYHandleType) => measureHandles(el, rect, scale, internal.id, type);
+  if (!collapsed) {
+    internal.internals.handleBounds = { source: measured("source"), target: measured("target") };
+    return;
+  }
+  // Collapsed: every real port is display:none, so a wire ends on its joined
+  // pin in the title, or, with none for its port, on one point per side
+  // centered on the title bar, which the handle lookup's fallback (exact port
+  // id, else an id-less entry) resolves any port id to.
+  const titleHeight = el.querySelector(".flow-node-title")?.getBoundingClientRect().height ?? rect.height;
+  const y = titleHeight / 2 / scale;
+  internal.internals.handleBounds = {
+    target: [...measured("target"), meetingPoint(internal.id, "target", 0, y)],
+    source: [...measured("source"), meetingPoint(internal.id, "source", rect.width / scale, y)],
+  };
 }

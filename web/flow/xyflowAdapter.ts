@@ -51,7 +51,7 @@ import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { brokerCapability, flowBrokerSubject } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
-import { measureHandles, meetingPoint } from "./joinedPins.ts";
+import { measureCard } from "./joinedPins.ts";
 import { createModelFields } from "./modelOptions.ts";
 import { freshNode } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, NODE_WIDTH, type NodeCardDeps } from "./nodeCard.ts";
@@ -144,6 +144,12 @@ export interface FlowView {
   // A change from outside the canvas, as one Undo step: `change` maps the live
   // graph to the one to show. Gives the graph left, or none on a locked Flow.
   applyChange(change: (live: FlowGraph) => RecordedGraph | undefined): FlowGraph | undefined;
+  // A change shown for review in place of the live graph: the canvas takes no
+  // edit and saves nothing until a call with no change brings the live graph
+  // back. Gives the live graph, or none on a locked Flow.
+  review(change?: (live: FlowGraph) => FlowGraph | undefined): FlowGraph | undefined;
+  // Pans the canvas to center a node, at the zoom it has.
+  reveal(nodeId: string): void;
 }
 
 // Owns the open `.flow.html` file's live graph, the interactive xyflow
@@ -157,12 +163,14 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   let graph: FlowGraph = { nodes: [], edges: [] };
   let activeFlow: { file: FlowFileResponse; grantedCapabilities: Set<string> } | undefined;
   const flowPath = (): string => activeFlow?.file.path ?? "";
+  // The live graph while a change shows for review in its place.
+  let held: FlowGraph | undefined;
   // A flow from a format major this build doesn't write, or whose markup
-  // couldn't be read, must not be saved over (docs/protocol.md's
-  // "Reading and write protection"). Gates both halves of every edit — the interaction that starts
-  // one (drag, the three context menus, dragging out a connection) and the
-  // write that would land it, including the run's own pre-flight save.
-  const locked = (): boolean => activeFlow?.file.locked !== undefined;
+  // couldn't be read, must not be saved over (docs/protocol.md's "Reading and
+  // write protection"), nor one under review edited. Gates both halves of an
+  // edit: what starts one (drag, the three context menus, dragging out a
+  // connection) and the write that lands it, the run's pre-flight save too.
+  const locked = (): boolean => activeFlow?.file.locked !== undefined || held !== undefined;
 
   const flowNodeById = new Map<string, FlowNodeInstance>();
   const nodeLookup = new Map<string, InternalNodeBase>();
@@ -187,10 +195,12 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const broker = createCapabilityBroker({ ...deps, grant: sandboxGrant, revoke: sandboxRevoke });
 
   // Every save goes through the check against dropped nodes (flowSaves.ts).
+  // Under review a save writes the live graph, never the drawing, so the
+  // writer's rename or metadata edit still lands.
   const saves = createFlowSaves({
-    graph: () => graph,
+    graph: () => held ?? graph,
     file: () => activeFlow?.file,
-    locked,
+    locked: () => activeFlow?.file.locked !== undefined,
     scheduleSave: deps.scheduleSave,
     saveNow: deps.saveNow,
     onGraphChange: deps.problems.onGraphChange,
@@ -199,7 +209,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // Every change also goes to the Flow's undo history (flowHistory.ts).
   // Picking another Applet changes what the inspector shows of its node.
   const persistGraph = (): void => {
-    saves.persist();
+    if (!held) saves.persist();
     if (!locked()) history.changed(graph);
     deps.onSelectedNodeChange();
   };
@@ -269,33 +279,9 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     el.style.transform = `translate(${internal.position.x}px, ${internal.position.y}px)`;
   }
 
-  // Recomputes a node's measured size and handle-hit-test bounds from its
-  // current rendered rect — needed after mount and after every resize-drag
-  // step, since XYHandle and the edge drawing below place endpoints off
-  // `internal.internals.handleBounds`, not off live DOM measurement.
   function measureNode(id: string): void {
-    const internal = nodeLookup.get(id);
-    const el = nodeEls.get(id);
-    if (!internal || !el) return;
-    const rect = el.getBoundingClientRect();
-    const scale = canvasView.transform()[2];
-    internal.measured = { width: rect.width / scale, height: rect.height / scale };
-    const measured = (type: XYHandleType) => measureHandles(el, rect, scale, id, type);
-    if (flowNodeById.get(id)?.collapsed) {
-      // Collapsed: every real port is display:none, so a wire ends on its
-      // joined pin in the title (joinedPins.ts), or, with none for its port,
-      // on one synthetic point per side centered on the title bar: the handle
-      // lookup's fallback (exact port id, else an id-less entry) resolves any
-      // port id to it.
-      const titleHeight = el.querySelector(".flow-node-title")?.getBoundingClientRect().height ?? rect.height;
-      const y = titleHeight / 2 / scale;
-      internal.internals.handleBounds = {
-        target: [...measured("target"), meetingPoint(id, "target", 0, y)],
-        source: [...measured("source"), meetingPoint(id, "source", rect.width / scale, y)],
-      };
-      return;
-    }
-    internal.internals.handleBounds = { source: measured("source"), target: measured("target") };
+    const [internal, el] = [nodeLookup.get(id), nodeEls.get(id)];
+    if (internal && el) measureCard(el, internal, canvasView.transform()[2], !!flowNodeById.get(id)?.collapsed);
   }
 
   // `from` needs manual conversion into screen space here: XYHandle's
@@ -544,7 +530,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
 
   async function createNode(type: string, x: number, y: number, seed?: NodeConfig): Promise<void> {
     const definition = FLOW_NODE_REGISTRY[type];
-    if (!definition) return;
+    if (!definition || locked()) return;
     const flowNode = freshNode(definition, newNodeId(type, nextNodeSuffix++), { x, y }, seed);
     const added = withEnd(flowNode, () => newNodeId("forEachEnd", nextNodeSuffix++));
     graph.nodes.push(...added);
@@ -578,6 +564,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   function clearGraph(): void {
+    held = undefined;
     elements.lockNotice.hidden = true;
     selection.select(null);
     for (const el of nodeEls.values()) el.remove();
@@ -738,6 +725,16 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       nextNodeSuffix = Math.max(nextNodeSuffix, nextIdSuffix(graph.nodes));
       return target && graph;
     },
+    review(change) {
+      if (!activeFlow || activeFlow.file.locked) return undefined;
+      const live = held ?? structuredClone(graph);
+      const shown = change?.(live);
+      if (!shown && !held) return live;
+      held = shown && live;
+      restore(shown ? structuredClone(shown) : live);
+      return live;
+    },
+    reveal: (nodeId) => zoom.reveal(nodeId),
     edit(edit) {
       if (edit === "undo" || edit === "redo") restore(edit === "undo" ? history.undo() : history.redo());
       else if (selection.id)

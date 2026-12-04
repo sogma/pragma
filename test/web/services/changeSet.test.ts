@@ -274,22 +274,77 @@ describe("a turn's changes in Suggesting", () => {
     );
   });
 
-  it("leaves a Flow changed since unopened and unwritten, for the copilot to redo", async () => {
-    const flow: TurnChange = {
+  it("leaves a Table changed since unopened and unwritten, for the copilot to redo", async () => {
+    const table: TurnChange = {
       kind: "edit",
-      path: "story.flow.html",
+      path: "cast.table.html",
       before: "a\n",
       newContent: "b\n",
       revision: "r1",
     };
-    const { set, deps } = setup([flow], "suggesting");
+    const { set, deps } = setup([table], "suggesting");
+    await set.start();
+    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
+    button(set, "cast.table.html", "apply")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["cast.table.html", "Not applied", "changed"]]));
+    expect(deps.tabs.openEntryBeside).not.toHaveBeenCalled();
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
+      `(Your edit to "cast.table.html" wasn't applied: it changed after you read it.)`,
+    );
+  });
+
+  const FLOW: TurnChange = { kind: "edit", path: "story.flow.html", before: "a\n", newContent: "b\n", revision: "r1" };
+
+  it("draws a Flow changed since over its canvas, rather than writing over it", async () => {
+    let open = false;
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, _onSettled, apply) => (open && !apply ? 3 : undefined));
+    const decideProposal = vi.fn(() => true);
+    const { set, deps } = setup([FLOW], "suggesting", { propose, decideProposal });
+    vi.mocked(deps.tabs.openEntryBeside).mockImplementation(async () => {
+      open = true;
+    });
     await set.start();
     vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
     button(set, "story.flow.html", "apply")?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Not applied", "changed"]]));
-    expect(deps.tabs.openEntryBeside).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 in the editor", "changed"]]));
+    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("story.flow.html");
+    button(set, "story.flow.html", "apply")?.click();
+    await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith("story.flow.html", true));
+  });
+
+  // Its pane holds the file, and a write under it would be saved over.
+  it("applies a Flow opened since the turn on its canvas, not over its file", async () => {
+    let open = false;
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled, apply) => {
+      if (!open || !apply) return undefined;
+      onSettled({ ...allApplied(1), dropped: 1, note: "(The writer's `text_1` on node `a` stayed.)" });
+      return 2;
+    });
+    const { set, deps } = setup([FLOW], "suggesting", { propose });
+    await set.start();
+    open = true;
+    button(set, "story.flow.html", "apply")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Applied 1 of 2", "applied"]]));
+    expect(putFile).not.toHaveBeenCalled();
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe("(The writer's `text_1` on node `a` stayed.)");
+  });
+
+  it("tells the copilot what stayed the writer's when a drawn Flow change is accepted", async () => {
+    let settle: ((outcome: ProposalOutcome) => void) | undefined;
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
+      settle = onSettled;
+      return 2;
+    });
+    const decideProposal = vi.fn(() => {
+      settle?.({ ...allApplied(1), dropped: 1, note: "(The writer's `text_1` on node `a` stayed.)" });
+      return true;
+    });
+    const { set, deps } = setup([FLOW], "suggesting", { propose, decideProposal });
+    await set.start();
+    button(set, "story.flow.html", "apply")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Applied 1 of 2", "applied"]]));
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      `(Your edit to "story.flow.html" wasn't applied: it changed after you read it.)`,
+      '(The writer accepted the proposed changes to "story.flow.html".) (The writer\'s `text_1` on node `a` stayed.)',
     );
   });
 
