@@ -16,9 +16,20 @@
   z-index: 1;
 }
 
+/* The scroller sets --frost-header-height to its header's. Its scroll
+   padding clears the header, so a row brought into view lands below it, and
+   its bar's track starts below it, so the thumb never slides under it. */
+.frost-header-scroller {
+  scroll-padding-top: var(--frost-header-height);
+}
+
+.frost-header-scroller::-webkit-scrollbar-track:vertical {
+  margin-top: var(--frost-header-height);
+}
+
 /* Under the header's own parts, which stay sharp. It spans the scroller's
-   bar too. With nothing under the header it shows nothing, so it needs no
-   scroll to hide it. */
+   bar column too. With nothing under the header it shows nothing, so it
+   needs no scroll to hide it. */
 .frost-header::before {
   content: "";
   position: absolute;

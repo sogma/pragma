@@ -15,14 +15,13 @@
 
 /* The top padding clears the header, which lies over the transcript, by the
    gap whose scroll the header's lift waits out (chat-header.css). The bottom
-   padding is the room the fade and the typing dots lie over. The scroll
-   padding clears the header and the fade, so a message brought into view
-   shows. */
+   padding is the room the fade and the typing dots lie over, and the scroll
+   padding there clears the fade, so a message brought into view shows. */
 #chat-messages {
+  --frost-header-height: var(--chat-header-height);
   flex: 1;
   overflow-y: auto;
   padding: calc(var(--chat-header-height) + var(--chat-header-gap)) 8px var(--chat-end-room);
-  scroll-padding-top: var(--chat-header-height);
   scroll-padding-bottom: var(--chat-end-room);
   display: flex;
   flex-direction: column;

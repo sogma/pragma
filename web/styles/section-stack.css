@@ -195,14 +195,13 @@
   overflow: clip;
 }
 
-/* Its padding and its scroll padding both clear the header lying over it,
-   so a row brought into view lands below the header. */
+/* Its padding clears the header lying over it. */
 .stack-section-body {
+  --frost-header-height: var(--section-header-height);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: var(--section-header-height) 8px 4px;
-  scroll-padding-top: var(--section-header-height);
 }
 
 /* Shutting, the body stays drawn until the slide ends. */
