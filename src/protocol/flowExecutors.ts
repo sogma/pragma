@@ -478,6 +478,12 @@ function resultsFolder(
   return { folder, wired };
 }
 
+// A Generate node's `folder`, ending in `/` so a Resolve Path given it as
+// `base` reads from inside it, not from beside it.
+function folderOutput(context: NodeExecutionContext, folder: string): PortValue {
+  return { type: "text", value: formatRootPath(resolveDeclaredPath(dirnameOf(context.flowPath), folder), true) };
+}
+
 // A Generate node's prefix as typed, placeholders and all, which the host
 // matches a result already made against; none when a wire brings the prefix.
 function typedPrefix(node: FlowNodeInstance, inputs: Record<string, PortValue>): string | undefined {
@@ -617,6 +623,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
         cost_unit: result.cost?.unit ?? null,
         path: path.type === "text" ? path.value : null,
       }),
+      folder: folderOutput(context, folder),
     };
   } finally {
     context.endLlmActivity(model ?? "");
@@ -750,6 +757,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
         cost_unit: result.quote?.unit ?? null,
         path: path.type === "text" ? path.value : null,
       }),
+      folder: folderOutput(context, folder),
     };
   } finally {
     context.endLlmActivity(model ?? "");

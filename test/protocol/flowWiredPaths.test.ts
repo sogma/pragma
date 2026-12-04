@@ -300,34 +300,50 @@ describe("a folder wired into a generation", () => {
     expect(asked(ensureCapability)).toEqual([{ type: "generateImage", path: "space:characters/lina", wired: true }]);
     expect(generateImage.mock.calls[0][2]).toMatchObject({ folder: "space:characters/lina" });
     expect(outputs.path).toEqual(text("/characters/lina/_0123456789ab_0001.png"));
+    expect(outputs.folder).toEqual(text("/characters/lina/"));
   });
 
   it("generates a clip into the folder the wire names, asking for a video generation there", async () => {
     const ensureCapability = vi.fn(async () => true);
     const { generateVideo, run } = generating(ensureCapability);
 
-    await NODE_EXECUTORS.generateVideo(node("generateVideo"), { ...prompt, folder: text("../characters/lina") }, run);
+    const outputs = await NODE_EXECUTORS.generateVideo(
+      node("generateVideo"),
+      { ...prompt, folder: text("../characters/lina") },
+      run,
+    );
 
     expect(asked(ensureCapability)).toEqual([{ type: "generateVideo", path: "space:characters/lina", wired: true }]);
     expect(generateVideo.mock.calls[0][2]).toMatchObject({ folder: "space:characters/lina" });
+    expect(outputs.folder).toEqual(text("/characters/lina/"));
   });
 
-  it("asks as before, with no wired mark, when nothing is wired", async () => {
+  it("asks as before, with no wired mark, when nothing is wired, and hands on the dragged folder", async () => {
     const ensureCapability = vi.fn(async () => true);
     const { run } = generating(ensureCapability);
 
-    await NODE_EXECUTORS.generateImage(node("generateImage", { outputFolderPath: "../art" }), prompt, run);
+    const outputs = await NODE_EXECUTORS.generateImage(
+      node("generateImage", { outputFolderPath: "../art" }),
+      prompt,
+      run,
+    );
 
     expect(asked(ensureCapability)).toEqual([{ type: "generateImage", path: "../art" }]);
+    expect(outputs.folder).toEqual(text("/art/"));
   });
 
   it("names a library's folder, as its drag may", async () => {
     const ensureCapability = vi.fn(async () => true);
     const { run } = generating(ensureCapability);
 
-    await NODE_EXECUTORS.generateImage(node("generateImage"), { ...prompt, folder: text("lib:footage/renders/") }, run);
+    const outputs = await NODE_EXECUTORS.generateImage(
+      node("generateImage"),
+      { ...prompt, folder: text("lib:footage/renders/") },
+      run,
+    );
 
     expect(asked(ensureCapability)).toEqual([{ type: "generateImage", path: "lib:footage/renders", wired: true }]);
+    expect(outputs.folder).toEqual(text("lib:footage/renders/"));
   });
 
   it("fails before asking or spending when the wire brings no folder, never falling back to the dragged one", async () => {

@@ -1964,9 +1964,31 @@ describe("a node's path pin", () => {
   });
 });
 
-// A Generate node's box shows its last result, which a wired folder leaves
-// in place. What shows is the stylesheet's.
+// A Generate node hands on its results folder, so its `folder` output sits
+// right of the folder's box, across from the `folder` pin, while the
+// result's own `path` stays among its outputs. What shows is the
+// stylesheet's.
 describe("a Generate node's folder", () => {
+  const GENERATORS = ["generateImage", "generateVideo"];
+
+  it("has its folder pin left of the box and its folder output right of it, one name for both", () => {
+    const { cards } = setup();
+    for (const type of GENERATORS) {
+      const el = cards.build(node(type, { outputFolderPath: "space:art" }));
+      const output = el.querySelector('.handle.source[data-handleid="folder"]') as HTMLElement;
+      const row = output.parentElement?.parentElement as HTMLElement;
+      expect(row.classList.contains("flow-path-row"), type).toBe(true);
+      expect(
+        [...row.children].map((child) => child.className.split(" ")[0]),
+        type,
+      ).toEqual(["handle", "flow-port-label", "flow-dropzone", "flow-port-row"]);
+      expect(row.firstElementChild?.matches('.handle.target[data-handleid="folder"]'), type).toBe(true);
+      expect(row.querySelector(":scope > .flow-port-label")?.textContent, type).toBe("folder");
+      expect(el.querySelector('.flow-node-outputs [data-handleid="folder"]'), type).toBeNull();
+      expect(el.querySelector('.flow-node-outputs .handle.source[data-handleid="path"]'), type).not.toBeNull();
+    }
+  });
+
   it("keeps the last result's place while a wire brings the folder", () => {
     const { cards, graph } = setup();
     const el = cards.build(node("generateImage", { outputFolderPath: "space:art" }));

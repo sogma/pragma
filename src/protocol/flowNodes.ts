@@ -291,7 +291,8 @@ function configString(config: Record<string, unknown>, key: string): string {
 
 // A path pin is optional and comes first: the node's target, ahead of the
 // values it takes. It is `path`, or `folder` on a Generate node, whose
-// `path` output is the result.
+// `path` output is the result and whose `folder` output hands the pin's
+// folder on: the pair beside the box share a name, as a loader's do.
 const PATH_PORT = "path";
 
 function withPathInput(
@@ -913,9 +914,14 @@ export function seedForTake(seed: string | undefined, take: number): number | un
   return seed && /^\d+$/.test(seed) ? Number(seed) + take - 1 : undefined;
 }
 
-// The Generate nodes' path pin, the folder their results go into.
+// The Generate nodes' path pin, and the output handing that folder on, one
+// name for both.
 const FOLDER_PORT = "folder";
 const RESULTS_FOLDER = "The folder for results, in the space or a library.";
+const RESULTS_FOLDER_OUTPUT = textPort(
+  FOLDER_PORT,
+  "The folder the result went into, ending in /. A node wired from it runs after the save.",
+);
 
 // Int's randomize. Under 2^31, since many models take a seed as a signed
 // 32-bit number.
@@ -953,6 +959,7 @@ const generateImage = withPathInput(
       textPort("path"),
       textPort("file_name", "Without its extension."),
       detailsPort(IMAGE_DETAILS),
+      RESULTS_FOLDER_OUTPUT,
     ],
     referenceSlots: IMAGE_REFERENCE_SLOTS,
     configFields: [
@@ -1023,7 +1030,12 @@ const generateVideo = withPathInput(
       numberPort("duration", "In whole seconds."),
       textPort("prefix", "The start of the clip's file name. Never a path, so it stays in the folder."),
     ],
-    outputs: [textPort("path"), textPort("file_name", "Without its extension."), detailsPort(VIDEO_DETAILS)],
+    outputs: [
+      textPort("path"),
+      textPort("file_name", "Without its extension."),
+      detailsPort(VIDEO_DETAILS),
+      RESULTS_FOLDER_OUTPUT,
+    ],
     referenceSlots: IMAGE_REFERENCE_SLOTS,
     videoReferenceSlots: VIDEO_REFERENCE_SLOTS,
     framePorts: { start: "start_frame", end: "end_frame" },

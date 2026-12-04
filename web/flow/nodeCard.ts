@@ -131,18 +131,21 @@ function defaultWidth(flowNode: FlowNodeInstance): number {
   return flowNode.type === APPLET_NODE_TYPE ? APPLET_NODE_WIDTH : NODE_WIDTH;
 }
 
-// The nodes whose `path` output, the file they read, sits beside that file
-// on the card. A writer's `path` stays among its outputs.
-const LOADER_TYPES = new Set([
-  "loadRow",
-  "loadRandomRow",
-  "loadTableRows",
-  "loadNote",
-  "loadFolderNote",
-  "loadImage",
-  "loadFolderImage",
-  "loadVideo",
-]);
+// The output that hands on what a node's box shows, by node type, placed
+// beside the box: a loader's `path`, the file it read, and a Generate node's
+// `folder`. A writer's `path`, the file it made, stays among its outputs.
+const BOX_OUTPUTS: Record<string, string> = {
+  loadRow: "path",
+  loadRandomRow: "path",
+  loadTableRows: "path",
+  loadNote: "path",
+  loadFolderNote: "path",
+  loadImage: "path",
+  loadFolderImage: "path",
+  loadVideo: "path",
+  generateImage: "folder",
+  generateVideo: "folder",
+};
 
 // A pin's row, built among the ports, and its port, for moving it beside
 // the file the node names.
@@ -761,9 +764,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     nameInTooltip(pin);
   }
 
-  // A loader's `path` output row, moved from the outputs to the right of the
-  // file it hands on, into the path pin's row where there is one. It is
-  // named only while that pin's wire stands in for the file.
+  // The output row handing on what the box shows, moved from the outputs to
+  // the right of the box, into the path pin's row where there is one. It is
+  // named only while that pin's wire stands in for the box.
   function placePathOutput(pin: PlacedPin, picker: PathPicker): void {
     let fileRow = picker.target.parentElement;
     if (!fileRow?.classList.contains("flow-path-row")) {
@@ -2556,7 +2559,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (port.id === "selected") selectedPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "rows") rowsPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "text") textPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
-      if (port.id === "path" && LOADER_TYPES.has(flowNode.type)) pathOutput = { port, row };
+      if (Object.hasOwn(BOX_OUTPUTS, flowNode.type) && port.id === BOX_OUTPUTS[flowNode.type])
+        pathOutput = { port, row };
       if (flowNode.type === "prompt" && port.id === "text") promptTextOutput = { port, row };
       outputsEl.appendChild(row);
     }

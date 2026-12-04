@@ -1714,6 +1714,7 @@ describe("the Generate Image node", () => {
           path: `/${answer.path}`,
         },
       },
+      folder: { type: "text", value: "/art/" },
     });
     // The card shows what changed of what it sent; the record keeps every note.
     expect(report).toHaveBeenCalledWith("gen-1", ["Spent 0.12 credits.", "aspect_ratio: asked for 16:10, used 3:2"]);
@@ -2512,7 +2513,7 @@ describe("the Generate Video node", () => {
       },
       undefined,
     );
-    // No port carries video: the clip leaves by its path, and its name.
+    // No port carries video: the clip leaves by its path, its name and its folder.
     expect(outputs).toEqual({
       path: { type: "text", value: `/${answer.path}` },
       file_name: { type: "text", value: "shot-12-0123456789ab" },
@@ -2530,6 +2531,7 @@ describe("the Generate Video node", () => {
           path: `/${answer.path}`,
         },
       },
+      folder: { type: "text", value: "/clips/" },
     });
     expect(report).toHaveBeenCalledWith("clip-1", ["Quoted 2.4 credits.", answer.warnings[0]]);
     expect(spent).toHaveBeenCalledWith("clip-1", {
