@@ -92,38 +92,107 @@
   display: none;
 }
 
-/* Floats over the foot of the pane rather than scrolling with the text, so
-   what is left to decide stays in reach wherever the writer has scrolled.
-   The box look is .floating-toolbar's. max-content because left: 50% alone
-   would leave the box only the right half of the pane to shrink into. */
-.edit-proposal-bar {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: var(--z-pane-toolbar);
-  gap: 8px;
-  width: max-content;
-  max-width: calc(100% - 32px);
-  padding: 4px 4px 4px 12px;
+/* A rewritten paragraph's new text starts on a line of its own, below the
+   old, and the rest of the line follows it. */
+.cm-proposal-break {
+  display: block;
+  height: 4px;
 }
 
+/* Result: a changed line reads as the note will, with a bar in its margin
+   that opens its changes in place, on a card while open. The card widens by
+   shadows, not padding, so opening a line never moves its text; sideways
+   only, since a positioned line paints over the lines around it. */
+.cm-line.cm-proposal-changed {
+  position: relative;
+}
+
+.cm-line.cm-proposal-opened {
+  border-radius: var(--box-radius);
+  background: var(--bg-secondary);
+  box-shadow:
+    -8px 0 0 var(--bg-secondary),
+    8px 0 0 var(--bg-secondary);
+}
+
+.cm-proposal-result {
+  white-space: pre-wrap;
+}
+
+/* 12px left of the text, clear of the 8px of a narrow pane's edge the
+   sidebar's resize strip takes. That puts it over the fold gutter, which
+   CodeMirror stacks at z-index 200 within the scroller: one above, or the
+   gutter's fill hides the bar. */
+.cm-proposal-bar {
+  position: absolute;
+  z-index: 201;
+  inset-block: 0;
+  inset-inline-start: -13px;
+  display: flex;
+  justify-content: center;
+  width: 14px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.cm-proposal-bar::before {
+  content: "";
+  width: 3px;
+  border-radius: var(--control-radius);
+  background: var(--diff-add-fg);
+  opacity: 0.7;
+}
+
+.cm-proposal-bar:is(:hover, [aria-expanded="true"])::before {
+  width: 4px;
+  opacity: 1;
+}
+
+/* While a proposal waits, its controls take the reading toggle's place in
+   the toolbar: reading view decides none of it. They hide in reading view,
+   which gives the toggle back. */
+.editor-toolbar-box:has(.edit-proposal-controls:not([hidden])) .editor-toolbar-reading-toggle {
+  display: none;
+}
+
+.edit-proposal-controls {
+  display: contents;
+}
+
+.edit-proposal-show-changes {
+  --segmented-icon: var(--icon-diff);
+}
+
+.edit-proposal-show-result {
+  --segmented-icon: var(--icon-file-check);
+}
+
+/* What is left to decide. A long lifted title is cut, whole in its
+   tooltip. */
 .edit-proposal-summary {
-  min-width: 0;
+  max-width: 28ch;
+  padding: 0 6px 0 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-primary);
+  font-size: var(--control-font-size);
 }
 
-.edit-proposal-bar .btn {
-  flex-shrink: 0;
-  white-space: nowrap;
+.edit-proposal-step::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--step-icon) center / contain no-repeat;
 }
 
-.edit-proposal-bar .cm-proposal-prev,
-.edit-proposal-bar .cm-proposal-next {
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
+.edit-proposal-prev {
+  --step-icon: var(--icon-chevron-left);
+}
+
+.edit-proposal-next {
+  --step-icon: var(--icon-chevron-right);
 }

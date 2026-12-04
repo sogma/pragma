@@ -130,7 +130,7 @@ import { syntaxHighlighters } from "../../lib/syntax.ts";
 import { paintTagPills } from "../../lib/tagPill.ts";
 import type { TagSource } from "../../lib/tagSuggestions.ts";
 import { leadTextMenu } from "../../lib/textMenu.ts";
-import { diffWords } from "../../lineDiff.ts";
+import { diffWords, reviewHunks } from "../../lineDiff.ts";
 import { renderFrontmatter } from "../../markdownRender.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { selectedText } from "../../pageFind.ts";
@@ -608,6 +608,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   element.append(editSurface, reading);
   // Where find's card shows: the group mounts it left of its toolbar.
   const findHost = el("div", "find-card-host");
+  // A proposal's switch, Accept all and Reject all, in the group's toolbar.
+  const proposalControls = el("div", "edit-proposal-controls");
+  proposalControls.hidden = true;
 
   const readingViewCompartment = new Compartment();
   const lineNumberOffsetCompartment = new Compartment();
@@ -830,7 +833,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       unclaimedKeys(format),
       highlighting,
       imageInputHandlers,
-      editProposal({ barHost: element }),
+      editProposal({ controls: proposalControls }),
       editorFlash,
       EditorView.lineWrapping,
       language,
@@ -1644,7 +1647,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     const lifting = holdsWholeFile(view.state) ? undefined : model;
     const before = splitForProposal(edit.before, lifting);
     const after = splitForProposal(edit.newContent, lifting);
-    const hunks = diffWords(before.body, after.body);
+    const hunks = reviewHunks(before.body, after.body);
     const extras = lifting ? proposedExtras(lifting, before, after) : [];
     // Reading view decides none of a proposal, so the group leaves it first:
     // an apply and the scroll to the first change both need the live editor.
@@ -1659,6 +1662,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   return {
     kind,
     element,
+    toolbar: proposalControls,
     toolbarAside: findHost,
     toolbarBelow: column.element,
     // Raw code has no links or properties.

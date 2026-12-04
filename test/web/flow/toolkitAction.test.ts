@@ -48,7 +48,10 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
       doc: "one two three",
       selection: { anchor: 4, head: 7 },
       // Reading view makes the editor read-only.
-      extensions: [editProposal({ barHost: document.body }), EditorState.readOnly.of(options.reading ?? false)],
+      extensions: [
+        editProposal({ controls: document.createElement("div") }),
+        EditorState.readOnly.of(options.reading ?? false),
+      ],
     }),
     parent: document.body,
   });

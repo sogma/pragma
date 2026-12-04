@@ -1,0 +1,60 @@
+/* One choice among a few (lib/segmented.ts): segments on a grey track, the
+   chosen one raised. The track is an icon button's 28px, so it sits in a
+   floating toolbar's row. A caller's class on each segment sets
+   --segmented-icon, the glyph its compact form shows in place of the name. */
+.segmented {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--box-radius);
+  background: var(--bg-secondary);
+}
+
+.segmented-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-default);
+  font-size: var(--control-font-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segmented-option:hover {
+  color: var(--text-primary);
+}
+
+.segmented-option[aria-pressed="true"] {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-button);
+}
+
+.segmented-icon {
+  display: none;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--segmented-icon) center / contain no-repeat;
+}
+
+.segmented.is-compact .segmented-option {
+  width: 26px;
+  padding: 0;
+}
+
+.segmented.is-compact .segmented-icon {
+  display: block;
+}
+
+.segmented.is-compact .segmented-label {
+  display: none;
+}

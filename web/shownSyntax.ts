@@ -1,11 +1,12 @@
 // Where a format's formatted view shows the syntax it otherwise hides, one
 // rule for every format: each selection range while the editor has focus, a
-// pending proposal's changes, so a removed `**` reads as removed, and find's
+// proposal's changes drawn as changes, so a removed `**` reads as removed,
+// but not those Result shows as accepted, and find's
 // matches while its card is open, so a match inside hidden syntax shows.
 import { getSearchQuery, searchPanelOpen } from "@codemirror/search";
 import type { EditorState } from "@codemirror/state";
 import { Decoration, type EditorView, type ViewUpdate } from "@codemirror/view";
-import { pendingChanges } from "./editProposal.ts";
+import { drawnChanges } from "./editProposal.ts";
 import type { TextHunk } from "./lineDiff.ts";
 
 export interface Span {
@@ -19,10 +20,10 @@ export const syntaxMark = Decoration.mark({ class: "cm-shown-syntax" });
 // Find's matches past this many on screen show no syntax of their own.
 const MATCH_LIMIT = 1000;
 
-/** Where syntax shows whatever the selection: a pending proposal's changes,
- * and find's matches within `ranges`. */
+/** Where syntax shows whatever the selection: a proposal's changes drawn as
+ * changes, and find's matches within `ranges`. */
 export function revealedSpans(state: EditorState, ranges: readonly Span[]): Span[] {
-  const spans: Span[] = pendingChanges(state).map(({ from, to }) => ({ from, to }));
+  const spans: Span[] = drawnChanges(state).map(({ from, to }) => ({ from, to }));
   const query = getSearchQuery(state);
   if (searchPanelOpen(state) && query.valid) {
     for (const { from, to } of ranges) {
@@ -52,7 +53,7 @@ export function shownSpansChanged(update: ViewUpdate): boolean {
   return (
     update.selectionSet ||
     update.focusChanged ||
-    !sameHunks(pendingChanges(before), pendingChanges(state)) ||
+    !sameHunks(drawnChanges(before), drawnChanges(state)) ||
     (searching &&
       (searchPanelOpen(before) !== searchPanelOpen(state) || getSearchQuery(before) !== getSearchQuery(state)))
   );

@@ -93,6 +93,8 @@ export interface TextHunk {
   from: number;
   to: number;
   insert: string;
+  // Set by reviewHunks on a paragraph it shows whole, old then new.
+  rewritten?: boolean;
 }
 
 // A word, a run of whitespace, or any other single character. Whitespace is a
@@ -139,18 +141,20 @@ function wordHunks(before: string, after: string, offset: number): TextHunk[] {
   return hunks;
 }
 
-/** The replacements that turn `before` into `after`, word by word, in order.
- * Lines are compared first and only a changed block is compared again by
- * word, so a one-word edit in a long document costs a table the size of its
- * paragraph rather than of the document. Two changes separated only by spaces
- * on one line merge into one, since they read as one rewritten phrase. */
-export function diffWords(before: string, after: string): TextHunk[] {
+// Lines are compared first and only a changed block is compared again, by
+// `blockHunks`, so a one-word edit in a long document costs a table the size
+// of its paragraph rather than of the document.
+function hunksByLine(
+  before: string,
+  after: string,
+  blockHunks: (before: string, after: string, offset: number) => TextHunk[],
+): TextHunk[] {
   const hunks: TextHunk[] = [];
   let pos = 0;
   let removed = "";
   let added = "";
   const flush = () => {
-    if (removed || added) hunks.push(...wordHunks(removed, added, pos));
+    if (removed || added) hunks.push(...blockHunks(removed, added, pos));
     pos += removed.length;
     removed = "";
     added = "";
@@ -165,6 +169,98 @@ export function diffWords(before: string, after: string): TextHunk[] {
   }
   flush();
   return hunks;
+}
+
+/** The smallest replacements that turn `before` into `after`, word by word,
+ * in order: what maps positions from one text onto the other. Two changes
+ * separated only by spaces on one line merge into one, since they read as one
+ * rewritten phrase. */
+export function diffWords(before: string, after: string): TextHunk[] {
+  return hunksByLine(before, after, wordHunks);
+}
+
+// A Markdown span is one token, so a change never splits its delimiters: an
+// inline code, bold, strike or highlight run, a wikilink, a link or image,
+// a comment, each on one line. Then a word, a line break, a run of spaces,
+// or any other single character.
+const REVIEW_TOKEN =
+  /`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|==[^=\n]+==|\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\([^)\n]*\)|<!--.*?-->|[\p{L}\p{N}_]+|\n|[^\S\n]+|[^\p{L}\p{N}_\s]/gu;
+const isWord = (token: string) => /[\p{L}\p{N}]/u.test(token);
+// A paragraph keeping fewer of its words than this reads as rewritten: shown
+// whole, old then new, rather than as a scatter of word changes.
+const REWRITTEN_BELOW = 0.5;
+// Unchanged words between two changes that still read as one phrase.
+const PHRASE_GAP_WORDS = 1;
+
+// One paragraph's ops: the run between two unchanged line breaks.
+function paragraphHunks(ops: readonly DiffOp<string>[], offset: number): TextHunk[] {
+  let kept = 0;
+  let wordsBefore = 0;
+  let wordsAfter = 0;
+  for (const { type, value } of ops) {
+    if (!isWord(value)) continue;
+    if (type !== "add") wordsBefore++;
+    if (type !== "remove") wordsAfter++;
+    if (type === "equal") kept++;
+  }
+  const first = ops.findIndex((op) => op.type !== "equal");
+  if (first < 0) return [];
+  const last = ops.findLastIndex((op) => op.type !== "equal");
+  const at = (end: number) =>
+    ops.slice(0, end).reduce((pos, op) => pos + (op.type === "add" ? 0 : op.value.length), offset);
+  if (kept < REWRITTEN_BELOW * Math.max(wordsBefore, wordsAfter)) {
+    const between = ops.slice(first, last + 1);
+    const insert = between.map((op) => (op.type === "remove" ? "" : op.value)).join("");
+    return [{ from: at(first), to: at(last + 1), insert, rewritten: true }];
+  }
+  const hunks: TextHunk[] = [];
+  let open: TextHunk | undefined;
+  let gap: string[] = [];
+  let pos = offset;
+  for (const op of ops) {
+    if (op.type === "equal") {
+      if (open) gap.push(op.value);
+      pos += op.value.length;
+      continue;
+    }
+    if (open && gap.filter(isWord).length <= PHRASE_GAP_WORDS) open.insert += gap.join("");
+    else {
+      if (open) hunks.push(open);
+      open = { from: pos, to: pos, insert: "" };
+    }
+    gap = [];
+    if (op.type === "remove") pos += op.value.length;
+    else open.insert += op.value;
+    open.to = pos;
+  }
+  if (open) hunks.push(open);
+  return hunks;
+}
+
+function reviewBlockHunks(before: string, after: string, offset: number): TextHunk[] {
+  const ops = diffSeq(before.match(REVIEW_TOKEN) ?? [], after.match(REVIEW_TOKEN) ?? []);
+  const hunks: TextHunk[] = [];
+  let start = 0;
+  let pos = offset;
+  let paragraphStart = offset;
+  ops.forEach((op, index) => {
+    if (op.type === "equal" && op.value === "\n") {
+      hunks.push(...paragraphHunks(ops.slice(start, index), paragraphStart));
+      start = index + 1;
+      paragraphStart = pos + 1;
+    }
+    if (op.type !== "add") pos += op.value.length;
+  });
+  hunks.push(...paragraphHunks(ops.slice(start), paragraphStart));
+  return hunks;
+}
+
+/** The replacements that turn `before` into `after`, grouped for a reader to
+ * decide: a paragraph mostly rewritten is one change, two changes a single
+ * word apart are one, and a Markdown span is never split. Rebuilds `after`
+ * exactly, as diffWords does, in fewer and larger pieces. */
+export function reviewHunks(before: string, after: string): TextHunk[] {
+  return hunksByLine(before, after, reviewBlockHunks);
 }
 
 // Unchanged lines kept visible on each side of a change.

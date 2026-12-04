@@ -185,7 +185,7 @@ button.chat-change-open:hover:not(:disabled) {
    are its own parts. */
 
 /* The quieter action beside a filled one, plain until the pointer is on it:
-   Don't apply beside Apply. */
+   Don't apply beside Apply (lib/dom.ts). */
 .proposal-action-plain {
   background: none;
   color: var(--text-secondary);
@@ -194,6 +194,27 @@ button.chat-change-open:hover:not(:disabled) {
 .proposal-action-plain:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* A note's Accept all and Reject all: green and red, the colors of the text
+   each keeps, where every other toolbar action fills blue. Reject all fills
+   only under the pointer, so two strong colors never sit side by side. */
+.proposal-action-accept {
+  background: var(--color-accept);
+  color: var(--text-on-accept);
+}
+
+.proposal-action-accept:hover:not(:disabled) {
+  background: var(--color-accept-hover);
+}
+
+.proposal-action-reject {
+  background: none;
+  color: var(--color-reject);
+}
+
+.proposal-action-reject:hover:not(:disabled) {
+  background: var(--color-danger-bg);
 }
 
 .proposal-action-icon {

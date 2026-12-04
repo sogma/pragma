@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   abandonProposal,
   acceptAll,
+  drawnChanges,
   editProposal,
   type NewProposal,
   pendingChanges,
@@ -14,23 +15,24 @@ import {
   proposeReplacement,
   rejectAll,
 } from "../../web/editProposal.ts";
-import { diffWords } from "../../web/lineDiff.ts";
+import { diffWords, reviewHunks } from "../../web/lineDiff.ts";
 import { polyfillRangeRects } from "./support/codemirrorJsdom.ts";
 
 polyfillRangeRects();
 
 function setup(doc: string, extra: { readOnly?: boolean } = {}) {
-  const barHost = document.createElement("div");
-  document.body.append(barHost);
+  const controls = document.createElement("div");
+  document.body.append(controls);
   const view = new EditorView({
     state: EditorState.create({
       doc,
-      extensions: [history(), editProposal({ barHost }), EditorState.readOnly.of(extra.readOnly ?? false)],
+      extensions: [history(), editProposal({ controls }), EditorState.readOnly.of(extra.readOnly ?? false)],
     }),
     parent: document.body,
   });
-  const bar = () => barHost.querySelector<HTMLElement>(".edit-proposal-bar");
-  return { view, bar };
+  const show = (as: "changes" | "result") =>
+    controls.querySelector<HTMLButtonElement>(`.edit-proposal-show-${as}`)?.click();
+  return { view, bar: () => controls, show };
 }
 
 function proposal(base: string, after: string, rest: Partial<NewProposal> = {}): NewProposal {
@@ -51,8 +53,8 @@ describe("editProposal", () => {
     expect(view.state.doc.toString()).toBe("one two three\n");
     expect([...view.dom.querySelectorAll(".cm-proposal-delete")].map((el) => el.textContent)).toEqual(["one", "three"]);
     expect([...view.dom.querySelectorAll(".cm-proposal-insert")].map((el) => el.textContent)).toEqual(["uno", "tres"]);
-    expect(bar()?.hidden).toBe(false);
-    expect(bar()?.textContent).toContain("2 proposed changes");
+    expect(bar().hidden).toBe(false);
+    expect(bar().querySelector(".edit-proposal-summary")?.textContent).toBe("2 changes");
   });
 
   it("decides each change on its own and reports once none is left", () => {
@@ -67,7 +69,7 @@ describe("editProposal", () => {
     click(view, ".cm-proposal-reject", 0);
     expect(view.state.doc.toString()).toBe("uno two three\n");
     expect(onSettled).toHaveBeenCalledWith({ accepted: 1, rejected: 1, dropped: 0, replaced: false });
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
   });
 
   it("accepts everything left as one undoable edit, then the extras", () => {
@@ -78,7 +80,7 @@ describe("editProposal", () => {
       view,
       proposal("one two three\n", "uno two tres\n", { extras: [{ label: 'Title: "Uno"', apply }], onSettled }),
     );
-    expect(bar()?.textContent).toContain('Title: "Uno"');
+    expect(bar().textContent).toContain('Title: "Uno"');
 
     acceptAll(view);
 
@@ -160,9 +162,88 @@ describe("editProposal", () => {
     proposeEdit(view, proposal("one two three\n", "uno two tres\n"));
 
     expect(view.dom.querySelectorAll(".cm-proposal-insert")).toHaveLength(2);
-    expect(bar()?.hidden).toBe(true);
+    expect(bar().hidden).toBe(true);
     acceptAll(view);
     expect(view.state.doc.toString()).toBe("one two three\n");
+  });
+
+  it("stacks a long rewritten paragraph's new text under the old, and keeps a short one on its line", () => {
+    const long = "The node changes one row of a Table on the wire it is given.\n";
+    const { view } = setup(long);
+    proposeEdit(view, {
+      base: long,
+      hunks: reviewHunks(long, "Each run updates specified cells in a matching row.\n"),
+    });
+    expect(view.dom.querySelectorAll(".cm-proposal-break")).toHaveLength(1);
+
+    const short = setup("Old title\n");
+    proposeEdit(short.view, { base: "Old title\n", hunks: reviewHunks("Old title\n", "New heading\n") });
+    expect(short.view.dom.querySelector(".cm-proposal-break")).toBeNull();
+  });
+
+  describe("Result", () => {
+    const before = "one two three\nfour five\nsix seven\n";
+    const after = "uno two three\nfour five\nsix siete\n";
+
+    it("draws the text as if every change were accepted, a bar beside each changed line", () => {
+      const { view, bar, show } = setup(before);
+      proposeEdit(view, proposal(before, after));
+      show("result");
+
+      expect(view.state.doc.toString()).toBe(before);
+      expect(view.dom.querySelector(".cm-proposal-delete")).toBeNull();
+      expect([...view.dom.querySelectorAll(".cm-proposal-result")].map((el) => el.textContent)).toEqual([
+        "uno",
+        "siete",
+      ]);
+      expect(view.dom.querySelectorAll(".cm-proposal-bar")).toHaveLength(2);
+      expect(view.dom.querySelectorAll(".cm-line.cm-proposal-changed")).toHaveLength(2);
+      expect(drawnChanges(view.state)).toEqual([]);
+      expect(bar().querySelector(".edit-proposal-show-result")?.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("opens one line's changes from its bar, to decide there, and closes it again", () => {
+      const { view, show } = setup(before);
+      proposeEdit(view, proposal(before, after));
+      show("result");
+
+      click(view, ".cm-proposal-bar", 1);
+      expect(drawnChanges(view.state).map((hunk) => hunk.insert)).toEqual(["siete"]);
+      expect(view.dom.querySelector(".cm-proposal-opened")?.textContent).toContain("siete");
+      expect(view.dom.querySelector(".cm-proposal-bar[aria-expanded='true']")).not.toBeNull();
+
+      click(view, ".cm-proposal-accept");
+      expect(view.state.doc.toString()).toBe("one two three\nfour five\nsix siete\n");
+      expect(view.dom.querySelectorAll(".cm-proposal-bar")).toHaveLength(1);
+
+      click(view, ".cm-proposal-bar");
+      expect(drawnChanges(view.state).map((hunk) => hunk.insert)).toEqual(["uno"]);
+      click(view, ".cm-proposal-bar");
+      expect(drawnChanges(view.state)).toEqual([]);
+    });
+
+    it("goes back to the changes marked, and draws every change in a read-only editor", () => {
+      const { view, show } = setup(before);
+      proposeEdit(view, proposal(before, after));
+      show("result");
+      show("changes");
+      expect(view.dom.querySelectorAll(".cm-proposal-delete")).toHaveLength(2);
+      expect(view.dom.querySelector(".cm-proposal-bar")).toBeNull();
+
+      const reading = setup(before, { readOnly: true });
+      proposeEdit(reading.view, proposal(before, after));
+      reading.show("result");
+      expect(reading.view.dom.querySelectorAll(".cm-proposal-delete")).toHaveLength(2);
+    });
+
+    it("starts a newer proposal in Changes", () => {
+      const { view, bar, show } = setup(before);
+      proposeEdit(view, proposal(before, after));
+      show("result");
+      proposeEdit(view, proposal(before, "one two three\nfour cinco\nsix seven\n"));
+      expect(view.dom.querySelectorAll(".cm-proposal-delete")).toHaveLength(1);
+      expect(bar().querySelector(".edit-proposal-show-changes")?.getAttribute("aria-pressed")).toBe("true");
+    });
   });
 
   describe("alternatives", () => {
@@ -176,8 +257,8 @@ describe("editProposal", () => {
 
       expect(shown(view)).toEqual(["swift"]);
       expect(view.dom.querySelector(".cm-proposal-position")?.textContent).toBe("1/3");
-      expect(bar()?.textContent).toContain("Alternative 1 of 3");
-      expect(bar()?.querySelector(".btn.primary")?.textContent).toBe("Accept");
+      expect(bar().textContent).toContain("Alternative 1 of 3");
+      expect(bar().querySelector(".proposal-action-accept")?.textContent).toBe("Accept");
       // A choice is decided whole: no per-hunk buttons on the candidate.
       expect(view.dom.querySelectorAll(".cm-proposal-accept")).toHaveLength(1);
 
@@ -197,7 +278,7 @@ describe("editProposal", () => {
       click(view, ".cm-proposal-accept");
 
       expect(view.state.doc.toString()).toBe("a sly fox\n");
-      expect(bar()?.hidden).toBe(true);
+      expect(bar().hidden).toBe(true);
       undo(view);
       expect(view.state.doc.toString()).toBe("a quick fox\n");
     });
@@ -225,14 +306,12 @@ describe("editProposal", () => {
   });
 
   it("marks an accepted change of a Flow's proposal with its Flow, and the copilot's with none", () => {
-    const barHost = document.createElement("div");
-    document.body.append(barHost);
     const marks: (string | undefined)[] = [];
     const view = new EditorView({
       state: EditorState.create({
         doc: "one two three\n",
         extensions: [
-          editProposal({ barHost }),
+          editProposal({ controls: document.createElement("div") }),
           EditorView.updateListener.of((update) => {
             for (const tr of update.transactions) if (tr.docChanged) marks.push(tr.annotation(proposalFlow));
           }),

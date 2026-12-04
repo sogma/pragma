@@ -239,6 +239,31 @@ export function setRunCount(button: HTMLButtonElement, count: number): void {
   (button.lastElementChild as HTMLElement).textContent = `${count} running`;
 }
 
+/** How a proposal's decision looks: a toolbar action's blue fill, plain,
+ * or a note's green Accept all and red Reject all. */
+export type ProposalActionLook = "primary" | "plain" | "accept" | "reject";
+
+const PROPOSAL_ACTION_CLASSES: Record<ProposalActionLook, string> = {
+  primary: "primary-fill",
+  plain: "proposal-action-plain",
+  accept: "proposal-action-accept",
+  reject: "proposal-action-reject",
+};
+
+/** A decision on a proposal in a pane's toolbar, its glyph then its word:
+ * the change tab's Apply and Don't apply, a note's Accept all and Reject
+ * all. `icon` names its glyph, as chat-changes.css draws them. The word is
+ * the button's last child. */
+export function buildProposalAction(label: string, icon: string, look: ProposalActionLook): HTMLButtonElement {
+  const button = el("button", `toolbar-action ${PROPOSAL_ACTION_CLASSES[look]}`);
+  button.type = "button";
+  const glyph = el("span", "proposal-action-icon");
+  glyph.dataset.icon = icon;
+  glyph.setAttribute("aria-hidden", "true");
+  button.append(glyph, el("span", "", label));
+  return button;
+}
+
 /** A Settings list row that opens its item's subpage: the whole row is the
  * button, ending in a chevron. `item` is the item's id, which outlives the
  * row, so Settings can find it again after the list is rebuilt. */

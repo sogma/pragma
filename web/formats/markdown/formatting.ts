@@ -46,7 +46,7 @@ import { CALLOUT_TITLES, type CalloutType, quoteCallout } from "../../markdownCa
 import { autolinkHref, isSafeHref, type LinkLead } from "../../markdownRender.ts";
 import { type Span, shownSpans, shownSpansChanged, syntaxMark } from "../../shownSyntax.ts";
 import { bareUrlHref, linkDestination } from "../../webLinks.ts";
-import { AS_WRITTEN, HEADING_LEVELS, headingMarks, isBlank, noteSyntax, RUN_DELIMITERS } from "./marks.ts";
+import { AS_WRITTEN, HEADING_LEVELS, headingMarks, isBlank, noteSyntax, RUN_CLASSES, RUN_DELIMITERS } from "./marks.ts";
 
 /** Where a link in the note leads, by reading view's resolvers, and how one
  * opens; the space's declared tags, which color a tag, and how a tag opens. */
@@ -101,16 +101,9 @@ function tagMark(name: string, definitions: readonly TagDefinition[]): Decoratio
   });
 }
 
-// How a run of inline formatting looks, by its node.
-const RUN_LOOKS: Record<string, Decoration> = {
-  Emphasis: Decoration.mark({ class: "cm-md-em" }),
-  StrongEmphasis: Decoration.mark({ class: "cm-md-strong" }),
-  Strikethrough: Decoration.mark({ class: "cm-md-strike" }),
-  Superscript: Decoration.mark({ class: "cm-md-sup" }),
-  Subscript: Decoration.mark({ class: "cm-md-sub" }),
-  Highlight: Decoration.mark({ class: "cm-md-highlight" }),
-  InlineCode: Decoration.mark({ class: "cm-md-code" }),
-};
+const RUN_LOOKS: Record<string, Decoration> = Object.fromEntries(
+  Object.entries(RUN_CLASSES).map(([name, className]) => [name, Decoration.mark({ class: className })]),
+);
 
 const hinted = (hint: string | undefined): Record<string, string> => (hint ? { "data-tooltip": hint } : {});
 

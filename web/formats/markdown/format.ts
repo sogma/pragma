@@ -21,6 +21,7 @@ import { webAutolink, webLinks } from "../../webLinks.ts";
 import { wikilinkCompletion } from "../../wikilinkCompletion.ts";
 import { markdownActions } from "./actions.ts";
 import { formattingChanged, markdownFormatting } from "./formatting.ts";
+import { markdownProposalLook } from "./proposalLook.ts";
 import { markdownSpellcheckSkips } from "./spelling.ts";
 
 export interface MarkdownFormatDeps {
@@ -70,7 +71,8 @@ export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
       }),
       tagCompletion(deps.tags),
     ],
-    formatting: (context) =>
+    formatting: (context) => [
+      markdownProposalLook,
       markdownFormatting({
         resolvers: () => {
           const path = context.path();
@@ -81,6 +83,7 @@ export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
         openTag: (name) => context.searchTag(name),
         watchTags: (redraw) => deps.tags.subscribe(redraw),
       }),
+    ],
     actions: markdownActions,
     spellcheckSkips: markdownSpellcheckSkips,
     // A note is read whole, frontmatter and title included, and the editor

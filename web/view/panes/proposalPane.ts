@@ -5,7 +5,7 @@
 import type { Tab } from "../../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../../core/changeView.ts";
 import { pathNames } from "../../core/spaceTree.ts";
-import { el } from "../../lib/dom.ts";
+import { buildProposalAction, el } from "../../lib/dom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { diffLines, renderLineDiff } from "../../lineDiff.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
@@ -42,13 +42,8 @@ export function createProposalPane(): EditorPane {
   });
 
   function actionButton(action: ChangeAction): HTMLButtonElement {
-    const button = el("button", `toolbar-action ${action.primary ? "primary-fill" : "proposal-action-plain"}`);
-    button.type = "button";
+    const button = buildProposalAction(action.label, action.icon, action.primary ? "primary" : "plain");
     button.dataset.tooltip = action.hint;
-    const icon = el("span", "proposal-action-icon");
-    icon.dataset.icon = action.icon;
-    icon.setAttribute("aria-hidden", "true");
-    button.append(icon, el("span", "", action.label));
     button.addEventListener("click", () => {
       action.point(false);
       action.run();

@@ -122,6 +122,7 @@
 @import "./styles/settings.css" layer(components);
 @import "./styles/permissions.css" layer(components);
 @import "./styles/controls.css" layer(primitives);
+@import "./styles/segmented.css" layer(primitives);
 @import "./styles/setting-link.css" layer(primitives);
 @import "./styles/inline-error.css" layer(primitives);
 @import "./styles/callout.css" layer(primitives);

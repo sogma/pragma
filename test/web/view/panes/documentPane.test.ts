@@ -1036,7 +1036,7 @@ describe("documentPane", () => {
     expect(shown).toBe(3);
     expect(model.body()).toBe("first line\n");
     expect(queue.schedule).not.toHaveBeenCalled();
-    expect(q(pane.element, ".edit-proposal-bar").textContent).toContain('Title: "Ballad"');
+    expect(pane.toolbar?.textContent).toContain('Title: "Ballad"');
 
     acceptAll(pane.view);
 
@@ -1066,7 +1066,7 @@ describe("documentPane", () => {
     expect(shown).toBe(1);
     expect(model.body()).toBe("first verse\n");
     expect(onSettled).toHaveBeenCalledWith({ accepted: 1, rejected: 0, dropped: 0, replaced: false });
-    expect(q(pane.element, ".edit-proposal-bar").hidden).toBe(true);
+    expect(pane.toolbar?.hidden).toBe(true);
     undo(pane.view);
     expect(model.body()).toBe("first line\n");
   });
@@ -1160,7 +1160,7 @@ describe("documentPane", () => {
     expect(pane.propose(rewrite(noteFile().content.replace("line", "verse")), vi.fn())).toBe(1);
     expect(deps.leaveReadingView).toHaveBeenCalledOnce();
     expect(q(pane.element, ".editor-reading").hidden).toBe(true);
-    expect(q(pane.element, ".edit-proposal-bar").hidden).toBe(false);
+    expect(pane.toolbar?.hidden).toBe(false);
   });
 
   it("propose() with apply lands a rewrite on a document left in reading view", async () => {

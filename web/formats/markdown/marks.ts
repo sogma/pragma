@@ -19,6 +19,17 @@ export const RUN_DELIMITERS: Readonly<Record<string, string>> = {
   InlineCode: "CodeMark",
 };
 
+/** How a run of inline formatting looks, by its node: its class. */
+export const RUN_CLASSES: Readonly<Record<string, string>> = {
+  Emphasis: "cm-md-em",
+  StrongEmphasis: "cm-md-strong",
+  Strikethrough: "cm-md-strike",
+  Superscript: "cm-md-sup",
+  Subscript: "cm-md-sub",
+  Highlight: "cm-md-highlight",
+  InlineCode: "cm-md-code",
+};
+
 export const HEADING_LEVELS: Readonly<Record<string, number>> = {
   ATXHeading1: 1,
   ATXHeading2: 2,

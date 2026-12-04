@@ -278,9 +278,9 @@ describe("editor area", () => {
       vi.fn(),
     );
     expect(shown).toBe(1);
-    // Every editor view carries a bar; only the one drawing the proposal shows it.
-    expect(columns()[0].querySelector(".edit-proposal-bar:not([hidden])")).not.toBeNull();
-    expect(columns()[1].querySelector(".edit-proposal-bar:not([hidden])")).toBeNull();
+    // Every editor view carries the controls; only the one drawing the proposal shows them.
+    expect(columns()[0].querySelector(".edit-proposal-controls:not([hidden])")).not.toBeNull();
+    expect(columns()[1].querySelector(".edit-proposal-controls:not([hidden])")).toBeNull();
     expect(area.propose({ path: "elsewhere.md", before: "", newContent: "x", revision: "r" }, vi.fn())).toBeUndefined();
   });
 
@@ -302,7 +302,7 @@ describe("editor area", () => {
     );
 
     expect(pressed()).toEqual(["false", "true"]);
-    expect(columns()[0].querySelector(".edit-proposal-bar:not([hidden])")).not.toBeNull();
+    expect(columns()[0].querySelector(".edit-proposal-controls:not([hidden])")).not.toBeNull();
   });
 
   // Leaving it would turn the group's reading view off for the next file,

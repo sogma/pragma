@@ -105,6 +105,9 @@
      past --bg-hover, and short of --indent-guide. */
   --bg-selected: #e9e9e9;
   --bg-inset: #fafafa;
+  /* A control lifted off a grey track: a segmented control's chosen
+     segment. */
+  --bg-raised: var(--bg-primary);
   --border-color: #ddd;
   --border-muted: #eee;
   --border-input: #ccc;
@@ -255,6 +258,13 @@
   --diff-add-fg: #16a34a;
   --diff-del-bg: #f9c9cf;
   --diff-del-fg: var(--color-danger);
+  /* A proposal's Accept all, filled in the inserted text's green, a step
+     deeper than the palette's so white reads on it, and its Reject all, in
+     red text a step deeper than --color-danger for the same reason. */
+  --color-accept: #008a3c;
+  --color-accept-hover: #007532;
+  --text-on-accept: #fff;
+  --color-reject: #d4203a;
   --run-button-bg: #efeeec;
   --run-button-bg-hover: #e3e2de;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -301,6 +311,7 @@ html[data-theme="dark"] {
   --bg-hover: #2a2a2a;
   --bg-selected: #333333;
   --bg-inset: #151617;
+  --bg-raised: var(--bg-hover);
   --border-color: #333;
   --border-muted: #292929;
   --border-input: #333;
@@ -314,6 +325,9 @@ html[data-theme="dark"] {
   --tooltip-hint-bg: var(--bg-hover);
   --color-danger: #c70c2a;
   --color-danger-bg: rgba(251, 70, 76, 0.18);
+  --color-accept: #0f8f40;
+  --color-accept-hover: #13a24a;
+  --color-reject: #ff6b7d;
   --color-warning: #e2a336;
   --color-warning-bg: rgba(226, 163, 54, 0.18);
   --problem-bg: #1b0001;

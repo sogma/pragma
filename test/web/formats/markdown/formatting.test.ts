@@ -431,7 +431,9 @@ describe("syntax shown for something other than the selection", () => {
   });
 
   it("shows a pending proposal's changes as written", () => {
-    const { view } = edit("a **b** c and *d*", { extensions: editProposal({ barHost: document.body }) });
+    const { view } = edit("a **b** c and *d*", {
+      extensions: editProposal({ controls: document.createElement("div") }),
+    });
     proposeEdit(view, { base: "a **b** c and *d*", hunks: [{ from: 2, to: 7, insert: "b" }] });
     expect(shown(view)[0]).toContain("a **b**");
     expect(shown(view)[0]).not.toContain("*d*");

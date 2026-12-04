@@ -58,7 +58,10 @@ function setup() {
   };
   const runner = createToolkitRunner(deps);
   const view = new EditorView({
-    state: EditorState.create({ doc: "hello", extensions: [editProposal({ barHost: document.body })] }),
+    state: EditorState.create({
+      doc: "hello",
+      extensions: [editProposal({ controls: document.createElement("div") })],
+    }),
     parent: document.body,
   });
   const access = {
