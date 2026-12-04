@@ -37,8 +37,8 @@
 }
 
 .btn.danger:hover {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
+  background: var(--color-danger-fill);
+  border-color: var(--color-danger-fill);
   color: var(--text-on-danger);
 }
 
@@ -64,8 +64,8 @@
 }
 
 .btn.primary.danger:hover:not(:disabled) {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
+  border-color: var(--color-danger-fill);
+  background: var(--color-danger-fill);
   color: var(--text-on-danger);
 }
 

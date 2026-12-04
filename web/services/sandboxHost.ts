@@ -66,7 +66,7 @@ const PRAGMA_APPLET_STYLE = `
     --border-muted: #292929;
     --text-muted: #868686;
     --bg-hover: #2a2a2a;
-    --danger: #c70c2a;
+    --danger: #f60634;
   }
 }
 * { box-sizing: border-box; }

@@ -69,13 +69,14 @@
 }
 
 .context-menu button.danger {
+  background: var(--color-danger-bg);
   color: var(--color-danger);
 }
 
 /* Delete is the one destructive action on this menu, so it alone gets the
    solid-red hover. */
 .context-menu button.danger:hover {
-  background: var(--color-danger);
+  background: var(--color-danger-fill);
   color: var(--text-on-danger);
 }
 

@@ -89,14 +89,14 @@
 }
 
 .cm-proposal-reject {
-  border-color: var(--color-reject-fill);
-  background: var(--color-reject-fill);
+  border-color: var(--color-danger-fill);
+  background: var(--color-danger-fill);
   color: var(--text-on-accept);
 }
 
 .cm-proposal-reject:hover {
-  border-color: var(--color-reject-fill-hover);
-  background: var(--color-reject-fill-hover);
+  border-color: var(--color-danger-fill-hover);
+  background: var(--color-danger-fill-hover);
 }
 
 /* Reading view shows a proposal but decides none of it. */

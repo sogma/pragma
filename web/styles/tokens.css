@@ -152,9 +152,14 @@
   --color-dialog-close-hover: #f85249;
   /* Destructive actions — ones that themselves delete something. */
   --color-danger: #e93147;
-  --color-danger-bg: rgba(233, 49, 71, 0.12);
-  /* The label over a solid --color-danger fill. One value for both themes:
-     the fill is dark enough in each that white is the readable side. */
+  --color-danger-bg: color-mix(in srgb, var(--color-danger-fill) 8%, transparent);
+  /* A solid red under white, such as a danger button or a menu row under
+     the pointer. Never --color-danger, which in dark is bright enough to
+     read as text and too bright for white on it. */
+  --color-danger-fill: #d4203a;
+  --color-danger-fill-hover: #b81a31;
+  /* The label over --color-danger-fill. One value for both themes: the fill
+     is dark enough in each that white is the readable side. */
   --text-on-danger: #fff;
   /* One step down from --color-danger: "this has a consequence" states.
      --color-danger stays reserved for actions that themselves delete
@@ -266,13 +271,11 @@
   /* A proposal's Accept all, filled in the inserted text's green, a step
      deeper than the palette's so white reads on it, and its Reject all, in
      red text a step deeper than --color-danger for the same reason. A
-     change's reject is filled in red, white on it as on the green. */
+     change's reject takes --color-danger-fill, white on it as on the green. */
   --color-accept: #008a3c;
   --color-accept-hover: #007532;
   --text-on-accept: #fff;
   --color-reject: #d4203a;
-  --color-reject-fill: #d4203a;
-  --color-reject-fill-hover: #b81a31;
   --run-button-bg: #efeeec;
   --run-button-bg-hover: #e3e2de;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06);
@@ -331,13 +334,13 @@ html[data-theme="dark"] {
   --indent-guide: #3d3d3d;
   --tooltip-bg: #e2e2e2;
   --tooltip-hint-bg: var(--bg-hover);
-  --color-danger: #c70c2a;
-  --color-danger-bg: rgba(251, 70, 76, 0.18);
+  --color-danger: #f60634;
+  --color-danger-bg: color-mix(in srgb, var(--color-danger-fill) 10%, transparent);
+  --color-danger-fill: #c70c2a;
+  --color-danger-fill-hover: #d62a46;
   --color-accept: #0f8f40;
   --color-accept-hover: #13a24a;
   --color-reject: #ff6b7d;
-  --color-reject-fill: #c41e3a;
-  --color-reject-fill-hover: #d62a46;
   --color-warning: #e2a336;
   --color-warning-bg: rgba(226, 163, 54, 0.18);
   --problem-bg: #1b0001;
