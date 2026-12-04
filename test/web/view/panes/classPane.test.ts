@@ -187,7 +187,7 @@ async function setup(
         return knownTags;
       }),
     },
-    removal: vi.fn((path: string) => ({ label: "Move to Trash", run: () => trashed.push(path) })),
+    removal: vi.fn((path: string) => ({ label: "Move to trash", run: () => trashed.push(path) })),
   };
   // The files a card's remove button trashed.
   const trashed: string[] = [];
@@ -1339,7 +1339,7 @@ describe("classPane: screenplays, Tables and media as rows", () => {
     const file = classFile({ views: [{ name: "Cards", layout: "cards", filter: [] }] });
     const { pane, trashed } = await setup(file);
     const removes = [...pane.element.querySelectorAll<HTMLButtonElement>(".data-cards-card > .data-cards-remove")];
-    expect(removes.map((each) => each.getAttribute("aria-label"))).toEqual(Array(3).fill("Move to Trash"));
+    expect(removes.map((each) => each.getAttribute("aria-label"))).toEqual(Array(3).fill("Move to trash"));
     removes[1].click();
     expect(trashed).toEqual(["shots/close.md"]);
 

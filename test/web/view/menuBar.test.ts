@@ -73,7 +73,7 @@ describe("the menu bar", () => {
     await tick();
 
     const file = menu("File");
-    expect(shown(file)).toEqual(["New Note", "New Folder", "—", "Move to Trash", "—", "(close)"]);
+    expect(shown(file)).toEqual(["New Note", "New Folder", "—", "Move to trash", "—", "(close)"]);
     expect(file[0]).toMatchObject({ command: "tree.newNote", enabled: true });
     expect(file[1]).toMatchObject({ command: "tree.newFolder", enabled: false });
     expect(file[5]).toEqual({ role: "close", chord: "Shift+Meta+W" });

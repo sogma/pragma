@@ -216,9 +216,9 @@ test("drags a Shift-selected run of rows into a folder, then trashes them from t
   await moved[0].click();
   await moved[2].click({ modifiers: ["Shift"] });
   await moved[1].click({ button: "right" });
-  await page.locator(".context-menu button", { hasText: "Move 3 Items to Trash" }).click();
+  await page.locator(".context-menu button", { hasText: "Move 3 Items to trash" }).click();
   const dialog = page.locator(".dialog-panel");
-  await expect(dialog.locator(".dialog-title")).toHaveText("Move 3 Items to Trash");
+  await expect(dialog.locator(".dialog-title")).toHaveText("Move 3 Items to trash");
   await dialog.locator("button.dialog-primary").click();
   for (const entry of moved) await expect(entry).toHaveCount(0);
 });

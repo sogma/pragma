@@ -65,7 +65,7 @@ export function linkedEntry(path: string): { file: string } | { folder: string }
 /** What a menu calls removing an entry, which Settings → Files → Move to
  * Trash sends to the Trash or deletes. */
 export function removalLabel(trash: boolean): string {
-  return trash ? "Move to Trash" : "Delete";
+  return trash ? "Move to trash" : "Delete";
 }
 
 // Extensions are hidden by default, with no per-file override — only a

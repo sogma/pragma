@@ -408,9 +408,9 @@ describe("deleting", () => {
     const { actions, confirm, trash } = harness();
     await actions.confirmDelete([note]);
     expect(confirm.mock.calls[0][0]).toMatchObject({
-      title: 'Move "a.md" to Trash',
+      title: 'Move "a.md" to trash',
       message: "This file will be moved to the Trash.",
-      confirmLabel: "Move to Trash",
+      confirmLabel: "Move to trash",
       danger: true,
     });
     trash.on = false;
@@ -426,7 +426,7 @@ describe("deleting", () => {
     const { actions, confirm } = harness({ removalWarning: async () => "It is published." });
     await actions.confirmDelete([notes]);
     expect(confirm.mock.calls[0][0]).toMatchObject({
-      title: 'Move "notes" folder to Trash',
+      title: 'Move "notes" folder to trash',
       warning:
         "This folder is not empty. If you continue, the 2 files inside this folder will be moved to the Trash too. It is published.",
     });
@@ -466,7 +466,7 @@ describe("deleting", () => {
     const { actions, confirm } = harness();
     await actions.confirmDelete(many);
     const { title, message } = confirm.mock.calls[0][0];
-    expect(title).toBe("Move 12 Items to Trash");
+    expect(title).toBe("Move 12 Items to trash");
     expect(message).toBe(
       `These 12 items will be moved to the Trash: ${many
         .slice(0, 10)
@@ -508,7 +508,7 @@ describe("deleting", () => {
     const { menus } = harness();
     const selection = [note, file("notes/b.md"), file("other/c.md")];
     const [item] = menus.resolve("tree-selection", emptyContext, { node: note, selection } satisfies TreeTarget);
-    expect(item.label).toBe("Move 3 Items to Trash");
+    expect(item.label).toBe("Move 3 Items to trash");
   });
 
   it("moves to the Trash for chat's Undo, asking only when the owner warns or links break", async () => {
@@ -552,9 +552,9 @@ describe("a library's tree", () => {
       "New Folder",
       "Rename…",
       "Add to Presets",
-      "Move to Trash",
+      "Move to trash",
     ]);
-    expect(labels(onRow(libraryNote))).toEqual(["Duplicate", "Rename…", "Move to Trash"]);
+    expect(labels(onRow(libraryNote))).toEqual(["Duplicate", "Rename…", "Move to trash"]);
     for (const id of ["tree.newTable", "tree.newFlow", "tree.newClass"]) {
       expect(commands.isEnabled(id, emptyContext, onRow(libraryNotes)), id).toBe(false);
     }
@@ -568,12 +568,12 @@ describe("a library's tree", () => {
     const { actions, confirm, trash } = harness();
     await actions.confirmDelete([libraryNote]);
     expect(confirm.mock.calls[0][0]).toMatchObject({
-      title: 'Move "a.md" to Trash',
+      title: 'Move "a.md" to trash',
       message: "This file will be moved to the .trash folder inside this library.",
     });
     await actions.confirmDelete([libraryNotes]);
     expect(confirm.mock.calls[1][0]).toMatchObject({
-      title: 'Move "notes" folder to Trash',
+      title: 'Move "notes" folder to trash',
       message: "This folder will be moved to the .trash folder inside this library.",
       warning: "Everything inside it will be moved too.",
     });
@@ -587,7 +587,7 @@ describe("a library's tree", () => {
     actions.editing(one).onDelete?.([file("lib:one/notes/a.md"), folder("lib:one/batch")]);
     await vi.waitFor(() => expect(deps.onDeleted).toHaveBeenCalledTimes(2));
     expect(confirm.mock.calls[0][0]).toMatchObject({
-      title: "Move 2 Items to Trash",
+      title: "Move 2 Items to trash",
       message: 'These 2 items will be moved to the .trash folder inside this library: "a.md" and "batch".',
       warning: "Everything inside the folder among them will be moved too.",
     });
@@ -714,7 +714,7 @@ describe("a library's tree", () => {
       ["Duplicate", "bookmark"],
       ["Rename…", "bookmark"],
       ["Bookmark", "bookmark"],
-      ["Move to Trash", "delete"],
+      ["Move to trash", "delete"],
     ]);
   });
 
@@ -803,7 +803,7 @@ describe("a key on a library's tab", () => {
     const { commands, confirm, deps } = harness({}, { library: { findEntry: () => undefined } });
     await commands.run("tree.delete", tabOf("document", "lib:one/far/x.md"));
     await vi.waitFor(() => expect(deps.onDeleted).toHaveBeenCalledWith("lib:one/far/x.md"));
-    expect(confirm.mock.calls[0][0]).toMatchObject({ title: 'Move "x.md" to Trash' });
+    expect(confirm.mock.calls[0][0]).toMatchObject({ title: 'Move "x.md" to trash' });
     expect(postDeleteEntry).toHaveBeenCalledWith("lib:one/far/x.md", true);
   });
 

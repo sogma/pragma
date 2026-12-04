@@ -765,7 +765,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       label: (_, arg) => {
         const count = (arg as TreeTarget).selection?.length ?? 0;
         const items = countText(count, "Item");
-        return deps.moveToTrash.get() ? `Move ${items} to Trash` : `Delete ${items}`;
+        return deps.moveToTrash.get() ? `Move ${items} to trash` : `Delete ${items}`;
       },
       danger: true,
     },
@@ -884,10 +884,10 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     if (also.owner) warnings.push(also.owner);
     const target = nodes.length > 1 ? count : node.type === "directory" ? `"${node.name}" folder` : `"${node.name}"`;
     return {
-      title: trash ? `Move ${target} to Trash` : `Delete ${target}`,
+      title: trash ? `Move ${target} to trash` : `Delete ${target}`,
       message,
       warning: warnings.join(" ") || undefined,
-      confirmLabel: trash ? "Move to Trash" : "Delete",
+      confirmLabel: trash ? "Move to trash" : "Delete",
       busyLabel: trash ? "Moving…" : "Deleting…",
       danger: true,
       failureMessage: trash ? "Failed to move to the Trash." : "Failed to delete.",

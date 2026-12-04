@@ -501,7 +501,7 @@ describe("editor area", () => {
       ["Reveal in space", "file"],
       ["Reveal in File Explorer", "file"],
       ["Copy path", "file"],
-      ["Move to Trash", "trash"],
+      ["Move to trash", "trash"],
     ]);
     expect(shared.at(-1)?.danger).toBe(true);
     // A tab alone in its group has no others to close.
@@ -519,8 +519,8 @@ describe("editor area", () => {
         .filter((item) => item.group === "trash")
         .map((item) => [item.label, item.command, item.arg, item.danger]);
     const row = expect.objectContaining({ node: expect.objectContaining({ path: "shots/one.md", type: "file" }) });
-    expect(trash(ROW_CARD_MENU, { file: "shots/one.md" })).toEqual([["Move to Trash", "tree.delete", row, true]]);
-    expect(trash(ROW_MENU, { file: "shots/one.md" })).toEqual([["Move to Trash", "tree.delete", row, true]]);
+    expect(trash(ROW_CARD_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true]]);
+    expect(trash(ROW_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true]]);
     // A Table's row is no file.
     expect(trash(ROW_CARD_MENU)).toEqual([]);
   });
@@ -546,7 +546,7 @@ describe("editor area", () => {
     });
     await harness.tabs.openFolder("shots");
     const removal = (group as PaneGroup).fileRemoval("shots/one.md");
-    expect(removal.label).toBe("Move to Trash");
+    expect(removal.label).toBe("Move to trash");
     removal.run();
     const row = expect.objectContaining({ node: expect.objectContaining({ path: "shots/one.md", type: "file" }) });
     await vi.waitFor(() =>

@@ -107,7 +107,7 @@ export interface EditorAreaDeps {
   split: Setting<number | undefined>;
   // Whether a name shows its extension, as a tab's rename field follows.
   showExtensions: Pick<Setting<boolean>, "get">;
-  // Whether a removal goes to the Trash, which a tab's names: Move to Trash
+  // Whether a removal goes to the Trash, which a tab's names: Move to trash
   // or Delete.
   moveToTrash: Pick<Setting<boolean>, "get">;
 }
@@ -891,7 +891,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     when: (_, arg) => (pillTab(arg)?.group.tabs.length ?? 0) > 1,
     run: (_, arg) => tabs.closeAll((arg as TabTarget).groupId),
   });
-  // A tab's entry as its tree row has it, for Rename and Move to Trash, the
+  // A tab's entry as its tree row has it, for Rename and Move to trash, the
   // name typed in a dialog: a pill can't hold a field, and the sidebar may be
   // hidden. A root has no name of its own to change, nor a trash.
   const rowOf = (tab: Tab) => {
