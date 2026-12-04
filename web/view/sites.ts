@@ -1,6 +1,7 @@
 // The two site dialogs (docs/publishing.md): New Site, from the space
-// tree's menu, and Site Settings, from the Websites list's per-site ⋮ menu —
-// both forms over the publishing routes and nothing else.
+// tree's menu, and Site Settings, from a site folder's tree menu and the
+// Websites list's per-site ⋮ menu — both forms over the publishing routes
+// and nothing else.
 //
 // Site Settings registers its own command and menu item, so its visibility
 // rule lives next to the action it guards; New Site's stays with the rest of
@@ -28,6 +29,7 @@ import { settingsNav } from "../lib/settingsNav.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { MenuRegistry } from "../services/menus.ts";
+import type { TreeTarget } from "../services/treeActions.ts";
 
 // The dialog's title: which site, and which service holds the settings
 // being edited. The publisher is named because a space's sites can sit on
@@ -237,6 +239,20 @@ export const siteSettingsApi: SiteSettingsApi = {
 
 export interface SiteDialogs {
   openNewSite(parentPath: string): void;
+}
+
+// The site a menu's argument names: a Websites row, or a tree row or gallery
+// tile on the folder holding `_site.json`. One "listItem" menu serves every
+// list, so the `kind` check keeps this off a library's ⋮ menu. A folder inside
+// a site isn't one: there the item would read as that folder's own settings.
+function sitePathOf(arg: unknown): string | undefined {
+  if (typeof arg !== "object" || arg === null) return undefined;
+  if ("kind" in arg) {
+    const row = arg as ListItemTarget;
+    return row.kind === "site" ? row.path : undefined;
+  }
+  const { node } = arg as TreeTarget;
+  return node?.type === "directory" && node.site ? node.path : undefined;
 }
 
 export function createSiteDialogs(deps: SiteDialogsDeps): SiteDialogs {
@@ -534,22 +550,21 @@ export function createSiteDialogs(deps: SiteDialogsDeps): SiteDialogs {
 
   deps.commands.register({
     id: "site.settings",
-    label: "Settings",
+    label: "Site Settings…",
     // Same publisher gate as New Site: with nothing stored in Settings >
-    // Publishing there is nowhere to sync these to. One
-    // menu id serves every accordion list, so the `kind` check is what keeps
-    // this off a library's own ⋮ menu.
-    when: (_, arg: ListItemTarget | undefined) => arg?.kind === "site" && deps.publishers().length > 0,
-    // `when` already narrowed this to a site row; the cast keeps that
-    // narrowing, since a command's arg arrives untyped from the menu.
-    run: (_, arg: ListItemTarget) => void openSiteSettings((arg as { kind: "site"; path: string }).path),
+    // Publishing there is nowhere to sync these to.
+    when: (_, arg) => sitePathOf(arg) !== undefined && deps.publishers().length > 0,
+    run: (_, arg) => {
+      const sitePath = sitePathOf(arg);
+      if (sitePath !== undefined) void openSiteSettings(sitePath);
+    },
   });
   deps.menus.register("listItem", (_, arg) => {
     const target = arg as ListItemTarget | undefined;
     return [
       { command: "site.settings" },
       // A site's folder is a space folder, revealed as any other is. Local,
-      // so unlike Settings it needs no publisher key.
+      // so unlike Site Settings… it needs no publisher key.
       ...(target?.kind === "site" ? [{ command: "space.reveal", arg: { folder: target.path } }] : []),
     ];
   });

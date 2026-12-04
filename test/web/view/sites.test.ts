@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SpaceTreeNode } from "../../../src/protocol/api.ts";
 import type { SiteSettingsChanges, SiteSettingsResponse } from "../../../web/core/apiClient.ts";
 import { createCommands } from "../../../web/services/commands.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
+import type { TreeTarget } from "../../../web/services/treeActions.ts";
 import { createSiteDialogs, type SiteDialogsDeps, type SiteSettingsApi } from "../../../web/view/sites.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -97,10 +99,11 @@ beforeEach(() => {
 });
 
 describe("createSiteDialogs: a site row's menu", () => {
-  it("contributes Settings, then the space's Reveal on the site's folder, to the listItem menu", () => {
+  it("contributes Site Settings…, then the space's Reveal on the site's folder, to the listItem menu", () => {
     const { menus } = setup();
     const items = menus.resolve("listItem", context, { kind: "site", path: "blog" });
     expect(items.map((item) => item.command)).toEqual(["site.settings", "space.reveal"]);
+    expect(items[0]?.label).toBe("Site Settings…");
     expect(items[1]?.arg).toEqual({ folder: "blog" });
   });
 
@@ -120,6 +123,36 @@ describe("createSiteDialogs: a site row's menu", () => {
 
     const keyless = setup({ publishers: () => [] });
     expect(keyless.commands.isEnabled("site.settings", context, { kind: "site", path: "blog" })).toBe(false);
+  });
+});
+
+describe("createSiteDialogs: a site's folder in the tree", () => {
+  const row = (node: SpaceTreeNode | null): TreeTarget => ({ node });
+  const siteFolder: SpaceTreeNode = { name: "blog", path: "blog", type: "directory", site: { name: "My blog" } };
+
+  it("applies to the folder holding _site.json, and only with a publisher key stored", () => {
+    const { commands } = setup();
+    expect(commands.isEnabled("site.settings", context, row(siteFolder))).toBe(true);
+
+    const keyless = setup({ publishers: () => [] });
+    expect(keyless.commands.isEnabled("site.settings", context, row(siteFolder))).toBe(false);
+  });
+
+  it("leaves out a folder inside a site, a file, and the tree's empty space", () => {
+    const { commands } = setup();
+    const inner: SpaceTreeNode = { name: "posts", path: "blog/posts", type: "directory" };
+    const file: SpaceTreeNode = { name: "index.md", path: "blog/index.md", type: "file" };
+    expect(commands.isEnabled("site.settings", context, row(inner))).toBe(false);
+    expect(commands.isEnabled("site.settings", context, row(file))).toBe(false);
+    expect(commands.isEnabled("site.settings", context, row(null))).toBe(false);
+  });
+
+  it("opens that site's settings", async () => {
+    const { commands, deps } = setup();
+    void commands.run("site.settings", context, row(siteFolder));
+    await tick();
+    expect(deps.settings.load).toHaveBeenCalledWith("blog");
+    expect(panel().textContent).toContain("My blog Settings");
   });
 });
 

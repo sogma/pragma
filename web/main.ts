@@ -316,8 +316,8 @@ async function main(): Promise<void> {
   // Control adopt their panels from index.html; the others build their own.
   const sidebarViews = createSidebarViews({ hidden: settings.sidebarHidden, active: settings.sidebarView });
   const websitesView = createWebsitesView({
-    // The publisher gate on this list's own "Settings" item reads a cached
-    // list, and the list is the only way to reach that item, so the list
+    // The publisher gate on a row's Site Settings… reads a cached list that
+    // this menu, unlike the tree's, doesn't refresh on opening, so the list
     // refreshes alongside the sites themselves.
     fetchSites: async () => {
       const [sites] = await Promise.all([fetchSites(), publishers.refresh()]);

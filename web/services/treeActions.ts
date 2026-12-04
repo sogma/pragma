@@ -726,6 +726,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       ],
     },
     { command: "tree.newSite", group: "site" },
+    { command: "site.settings", group: "site" },
     { command: "gallery.openFolder", group: "view", when: isDirectory },
     { command: "gallery.openFolderInNewTab", group: "view", clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "view", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
