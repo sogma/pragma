@@ -1,4 +1,5 @@
-import { expect, type Locator, test } from "@playwright/test";
+import type { Locator } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // The number of the first "Line N" row under the editor's top edge, two

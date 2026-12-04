@@ -1,4 +1,5 @@
-import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
 // Two editor groups (docs/architecture.md's Workspace and UI ownership section), end to end: the

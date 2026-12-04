@@ -1,4 +1,5 @@
-import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // The History section under the tree, opened whatever state an earlier test
@@ -12,12 +13,11 @@ async function versionsOf(page: Page, name: string) {
 }
 
 // The suite shares one layout, and the tests after these expect a group of
-// one tab: every tab but the active one closes, and the layout has saved.
+// one tab: every tab but the active one closes.
 async function closeOthers(page: Page) {
   await page.locator(".editor-tab.active").click({ button: "right" });
-  const saved = page.waitForResponse((response) => response.url().endsWith("/api/space/layout"));
   await page.locator(".context-menu button", { hasText: "Close others" }).click();
-  await saved;
+  await expect(page.locator(".editor-tab")).toHaveCount(1);
 }
 
 // A note whose one save kept its first text as a version.

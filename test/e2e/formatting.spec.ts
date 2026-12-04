@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // A note formatted while it is edited, and the ⋮ menu's Source mode, end to

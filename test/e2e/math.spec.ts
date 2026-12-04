@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // Math in reading view, typeset by the bundled MathJax: its fonts come from

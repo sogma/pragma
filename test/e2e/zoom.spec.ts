@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // The Space tree zoomed into a folder, end to end: the folder menu's Zoom In,

@@ -1,4 +1,5 @@
-import { expect, type Locator, test } from "@playwright/test";
+import type { Locator } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
 test("loads a space, opens a markdown document, and edits it", async ({ page }) => {

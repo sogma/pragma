@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
 // A toolkit button whose click ends in Open to the Side (docs/architecture.md's
