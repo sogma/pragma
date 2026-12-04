@@ -212,7 +212,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // Each folder above the named entry, with the separator after it, so a
   // folder the width drops takes its separator along.
   let steps: HTMLElement[] = [];
-  // Its "… / " comes from the stylesheet, so a copy of the path never holds
+  // Its "…/" comes from the stylesheet, so a copy of the path never holds
   // an ellipsis.
   const more = element("span", "editor-statusbar-path-more");
   let count: { words: number; chars: number } | undefined;
@@ -383,8 +383,19 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     });
     let named: Node | string | undefined;
     if (within) {
-      named = element("span", "editor-statusbar-path-name");
-      named.textContent = basenameOf(within);
+      const name = element("span", "editor-statusbar-path-name");
+      named = name;
+      // Only what follows the last "." goes grey, never a compound kind
+      // whole: `scene.flow.html` keeps `scene.flow` in the name's ink. A
+      // dotfile is all name.
+      const base = basenameOf(within);
+      const dot = base.lastIndexOf(".");
+      appendDotted(name, dot > 0 ? base.slice(0, dot) : base);
+      if (dot > 0) {
+        const ext = element("span", "editor-statusbar-path-ext");
+        appendDotted(ext, base.slice(dot));
+        name.append(ext);
+      }
     } else {
       // A library's top folder, shown as itself, ends at the library's name.
       named = folders.pop();
@@ -402,6 +413,19 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     elements.path.dataset.tooltip = filePath;
     drawNotices();
     fitPath();
+  }
+
+  // Each "." its own piece, so the stylesheet can space it without a space
+  // in the text a copy takes.
+  function appendDotted(parent: HTMLElement, text: string): void {
+    text.split(".").forEach((piece, index) => {
+      if (index > 0) {
+        const dot = element("span", "editor-statusbar-path-dot");
+        dot.textContent = ".";
+        parent.append(dot);
+      }
+      if (piece) parent.append(piece);
+    });
   }
 
   function drawNotices(): void {

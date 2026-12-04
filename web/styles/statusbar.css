@@ -116,18 +116,33 @@
   color: var(--text-primary);
 }
 
+/* The extension in the path's grey, so the name reads alone. */
+.editor-statusbar-path-ext {
+  color: var(--text-muted);
+}
+
+/* A hairline either side of each "." in the name, drawn as a margin for the
+   same reason as the separator's room below. */
+.editor-statusbar-path-dot {
+  margin-inline: 1px;
+}
+
 /* The path selects so it can be copied, and copies as a plain path,
-   projects/notes/a.md: the spaces either side of each "/" are drawn here,
-   not written in the text. */
-.editor-statusbar-path-separator::before,
-.editor-statusbar-path-separator::after {
-  content: " ";
+   projects/notes/a.md: the room either side of each "/" is a margin, never
+   a space written in the text. */
+.editor-statusbar-path-separator {
+  margin-inline: 2px;
 }
 
 /* The "…" standing in for the folders a narrow bar drops, drawn here for the
    same reason. */
 .editor-statusbar-path-more::before {
-  content: "… / ";
+  content: "…";
+}
+
+.editor-statusbar-path-more::after {
+  content: "/";
+  margin-inline: 2px;
 }
 
 /* A folder above the file, a library's own name included: a button that
