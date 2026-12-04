@@ -192,6 +192,17 @@ describe("mergeFlowChange", () => {
     expect(merged.edges.at(-1)).toEqual(wire("generateText-3.text", "generateImage-6.prompt"));
   });
 
+  it("takes a new node the writer added the same way, wire and all, as there already", () => {
+    const live = graph(
+      [...read.nodes, portrait],
+      [...read.edges, wire("generateText-3.text", "generateImage-5.prompt")],
+    );
+    const merged = mergeFlowChange(read, proposed, live);
+    expect(ids(merged.graph).filter((id) => id.startsWith("generateImage"))).toEqual(["generateImage-5"]);
+    expect(merged.changes.some((change) => change.kind === "added")).toBe(false);
+    expect(merged.graph.edges.filter((edge) => edge.target === "generateImage-5")).toHaveLength(1);
+  });
+
   it("keeps the writer's wire into an input both rewired", () => {
     const theirs = graph(read.nodes, [...read.edges.slice(0, 2), wire("loadRow-1.selected", "generateText-3.image_1")]);
     const live = graph(read.nodes, [...read.edges.slice(0, 2), wire("toggle-2.text", "generateText-3.image_1")]);

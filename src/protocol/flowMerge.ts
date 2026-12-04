@@ -99,11 +99,18 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
     wiresAt(other.edges, baseNode.id) !== wiresAt(base.edges, baseNode.id);
 
   // A node `theirs` adds takes its own id unless the live graph has used it
-  // since; then it gets a fresh one, and its wires follow.
+  // since for another node; then it gets a fresh one, and its wires follow.
+  // One the live graph added the same way is there already.
   const renamed = new Map<string, string>();
+  const addedAlready = (node: FlowNodeInstance) => {
+    const liveNode = liveNodes.get(node.id);
+    return liveNode !== undefined && same(withoutFrame(liveNode), withoutFrame(node));
+  };
   let suffix = nextIdSuffix([...base.nodes, ...theirs.nodes, ...live.nodes]);
   for (const node of theirs.nodes) {
-    if (!baseNodes.has(node.id) && liveNodes.has(node.id)) renamed.set(node.id, newNodeId(node.type, suffix++));
+    if (!baseNodes.has(node.id) && liveNodes.has(node.id) && !addedAlready(node)) {
+      renamed.set(node.id, newNodeId(node.type, suffix++));
+    }
   }
   const theirId = (id: string) => renamed.get(id) ?? id;
   const freshIds = new Set(renamed.values());
@@ -165,7 +172,7 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
     }
   }
   for (const theirNode of theirs.nodes) {
-    if (baseNodes.has(theirNode.id)) continue;
+    if (baseNodes.has(theirNode.id) || addedAlready(theirNode)) continue;
     const id = theirId(theirNode.id);
     nodes.push({ ...withoutFrame(theirNode), id });
     changes.push(

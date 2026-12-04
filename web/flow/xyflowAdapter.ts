@@ -34,7 +34,7 @@ import {
 } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage, takesTyping } from "../lib/dom.ts";
-import { type BrokerSubject, createCapabilityBroker } from "../services/capabilityBroker.ts";
+import { createCapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
@@ -49,7 +49,7 @@ import type { FlowElements } from "./flowElements.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
-import { brokerCapability, flowBrokerCapabilities, flowUnattendedGrant } from "./flowPermissions.ts";
+import { brokerCapability, flowBrokerSubject } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { measureHandles, meetingPoint } from "./joinedPins.ts";
 import { createModelFields } from "./modelOptions.ts";
@@ -141,6 +141,9 @@ export interface FlowView {
   // selected node. Each applies only while focus is on the canvas, not a field.
   canEdit(edit: CanvasEdit): boolean;
   edit(edit: CanvasEdit): void;
+  // A change from outside the canvas, as one Undo step: `change` maps the live
+  // graph to the one to show. Gives the graph left, or none on a locked Flow.
+  applyChange(change: (live: FlowGraph) => RecordedGraph | undefined): FlowGraph | undefined;
 }
 
 // Owns the open `.flow.html` file's live graph, the interactive xyflow
@@ -669,17 +672,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   // ---- Capabilities ----
-  // Derived from the graph as it is now, never stored; the server digests it.
-  function subjectFor(flow: NonNullable<typeof activeFlow>): BrokerSubject {
-    return {
-      kind: "flow",
-      path: flow.file.path,
-      name: flow.file.name ?? "",
-      capabilities: () => flowBrokerCapabilities(graph, flow.grantedCapabilities, flow.file.path),
-      grantedCapabilities: flow.grantedCapabilities,
-      unattended: flowUnattendedGrant(flow.file),
-    };
-  }
+  const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowBrokerSubject(flow, () => graph);
 
   // Lazy, first-use; resolves false on Deny or a flow replaced while the
   // prompt waited, and rejects, naming why, on a path that names nothing.
@@ -737,6 +730,13 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       if (!canvasHasKeys()) return false;
       if (edit !== "undo" && edit !== "redo") return selection.id !== null;
       return edit === "undo" ? history.canUndo() : history.canRedo();
+    },
+    applyChange(change) {
+      const target = activeFlow && !locked() ? change(graph) : undefined;
+      if (target) history.landing();
+      restore(target);
+      nextNodeSuffix = Math.max(nextNodeSuffix, nextIdSuffix(graph.nodes));
+      return target && graph;
     },
     edit(edit) {
       if (edit === "undo" || edit === "redo") restore(edit === "undo" ? history.undo() : history.redo());

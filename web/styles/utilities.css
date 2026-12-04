@@ -26,6 +26,22 @@
   }
 }
 
+/* The mark on a Flow card is a ring of the same yellow: the card's gradient
+   paints over the background colour the mark fades, and its text would
+   turn dark on a dark card. */
+.flow-node.flash {
+  animation-name: flow-node-flash;
+}
+
+@keyframes flow-node-flash {
+  from {
+    box-shadow:
+      var(--shadow-card),
+      inset 0 3px 0 var(--node-color),
+      0 0 0 4px var(--find-match-bg);
+  }
+}
+
 /* The keyboard cursor's ring (web/lib/cursorRing.ts): a grey, not the focus
    blue, so it still shows on a selected item, where the selection's own
    would merge into the fill. In this layer so it outranks a component's own

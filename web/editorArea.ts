@@ -1180,7 +1180,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     }),
     propose(edit, onSettled, apply) {
       for (const pane of visiblePanes()) {
-        const shown = isDocumentPane(pane) ? pane.propose(edit, onSettled, apply) : undefined;
+        const shown = isDocumentPane(pane) || isFlowPane(pane) ? pane.propose(edit, onSettled, apply) : undefined;
         if (shown !== undefined) return shown;
       }
       return undefined;

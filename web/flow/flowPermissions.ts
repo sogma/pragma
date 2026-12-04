@@ -11,7 +11,7 @@ import {
   type TableColumn,
 } from "../../src/protocol/types.ts";
 import { type FlowFileResponse, fetchFile, sandboxSetUnattended } from "../core/apiClient.ts";
-import type { BrokerCapability, UnattendedGrant } from "../services/capabilityBroker.ts";
+import type { BrokerCapability, BrokerSubject, UnattendedGrant } from "../services/capabilityBroker.ts";
 
 // Said beside a path a wire chose: the Flow computed it, so the next run may
 // ask for another file.
@@ -78,6 +78,22 @@ export function flowBrokerCapabilities(
   flowPath: string,
 ): BrokerCapability[] {
   return flowPermissionRows(graph, granted, flowPath).map((capability) => brokerCapability(capability, flowPath));
+}
+
+/** The Flow as the broker sees it. Its capabilities are derived from the
+ * graph as it is now, never stored: the server digests them. */
+export function flowBrokerSubject(
+  { file, grantedCapabilities }: { file: FlowFileResponse; grantedCapabilities: Set<string> },
+  graph: () => FlowGraph,
+): BrokerSubject {
+  return {
+    kind: "flow",
+    path: file.path,
+    name: file.name ?? "",
+    capabilities: () => flowBrokerCapabilities(graph(), grantedCapabilities, file.path),
+    grantedCapabilities,
+    unattended: flowUnattendedGrant(file),
+  };
 }
 
 /** The Flow's leave to run unattended, as its file was read. */

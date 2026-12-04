@@ -556,9 +556,12 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         how: "inline",
         ...(dropped ? { said: `Applied ${accepted} of ${accepted + dropped}` } : {}),
       };
-      if (dropped) {
-        noted(`(${dropped} of your changes to "${row.path}" ran into the writer's own edits and weren't applied.)`);
-      }
+      const note =
+        outcome.note ??
+        (dropped
+          ? `(${dropped} of your changes to "${row.path}" ran into the writer's own edits and weren't applied.)`
+          : undefined);
+      if (note) noted(note);
     }
     return true;
   }

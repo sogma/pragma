@@ -73,6 +73,20 @@ describe("flowHistory steps", () => {
     expect(history.canUndo()).toBe(false);
   });
 
+  it("makes a change from outside the canvas a step of its own, which typing never joins", () => {
+    const a = node("a", { text_1: "" });
+    const graph: FlowGraph = { nodes: [a], edges: [] };
+    const { history, type } = setup(graph);
+    type(a, "text_1", "h");
+    history.landing();
+    a.config.text_1 = "hello";
+    history.changed(graph);
+    type(a, "text_1", "hello!");
+    expect(history.undo()?.nodes[0].config.text_1).toBe("hello");
+    expect(history.undo()?.nodes[0].config.text_1).toBe("h");
+    expect(history.undo()?.nodes[0].config.text_1).toBe("");
+  });
+
   it("records no step for where the canvas looks or which mode it shows", () => {
     const graph: FlowGraph = { nodes: [node("a")], edges: [] };
     const { history, press } = setup(graph);

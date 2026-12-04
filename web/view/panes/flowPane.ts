@@ -22,6 +22,7 @@ import type { CanvasRunHost } from "../../flow/canvasRun.ts";
 import { createFlowElements } from "../../flow/flowElements.ts";
 import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
+import { createFlowProposals, type FlowProposals } from "../../flow/flowProposals.ts";
 import { createSelectedNodeSection } from "../../flow/selectedNodeSection.ts";
 import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyflowAdapter.ts";
 import { flash } from "../../lib/flash.ts";
@@ -60,6 +61,8 @@ export interface FlowPaneDeps
   saveAppMode: (path: string, appMode: boolean) => Promise<void>;
   // The inspector's Info tab, shown.
   showInfo: () => void;
+  // What a change from outside the pane did, on the group's status bar.
+  announce: (text: string) => void;
   loadFile: (path: string) => Promise<FileResponse>;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
@@ -81,6 +84,8 @@ export interface FlowPaneDeps
 export interface FlowPane extends EditorPane {
   readonly kind: "flow";
   readonly flowView: FlowView;
+  // A copilot change to the Flow shown, landing on its canvas.
+  propose: FlowProposals["propose"];
 }
 
 export function isFlowPane(pane: EditorPane): pane is FlowPane {
@@ -98,6 +103,7 @@ export type FlowPaneWiring = Omit<
   | "onViewChange"
   | "showRuns"
   | "showInfo"
+  | "announce"
   | "notices"
   | "previewSources"
   | "openPath"
@@ -126,6 +132,7 @@ export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescripto
         saveAppMode: postFlowAppMode,
         showRuns: () => group.showRuns(),
         showInfo: () => group.showInfo(),
+        announce: (text) => void group.announce(text),
         notices: group.notices,
         openToSide: group.openToSide,
       }),
@@ -191,6 +198,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     onViewChange,
     saveAppMode,
     showInfo,
+    announce,
     ...viewDeps
   } = deps;
   const elements = createFlowElements();
@@ -292,6 +300,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     },
   });
   const stats = bindFrameStats(elements.hudStats, showStats);
+  const proposals = createFlowProposals({ view: flowView, shown: () => shown, root: elements.root, announce });
   const properties = metadataProperties();
 
   return {
@@ -308,6 +317,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     properties: properties.section,
     tools: jobs.element,
     flowView,
+    propose: proposals.propose,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "flow") throw new Error(`the flow pane can't show a "${tab.kind}" tab`);
       const file = prefetched ?? (await loadFile(tab.path));

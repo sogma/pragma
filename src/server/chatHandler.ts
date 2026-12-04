@@ -240,10 +240,33 @@ function libraryRowOf(rows: readonly LibraryRow[], address: string): LibraryRow 
 }
 
 // A Flow or Table pane holds its file in memory and writes the whole
-// of it back on its next save, so a rewrite accepted from chat while one is
-// open would be silently overwritten.
+// of it back on its next save, so a write under one would turn that save
+// into a conflict.
 function isPaneBackedView(context: EditorContext): context is Extract<EditorContext, { view: "flow" | "table" }> {
   return context.view === "flow" || context.view === "table";
+}
+
+// Editing's change to an open Flow lands on its canvas instead, merged with
+// the writer's edits there. A Table, and Suggesting, refuse it while open.
+function refusesChat(context: EditorContext, mode: ChatMode): boolean {
+  return isPaneBackedView(context) && !(context.view === "flow" && mode === "editing");
+}
+
+const OPEN_FLOW_EDIT =
+  "To change it, read its file whole and give propose_edit_file the whole new file: the change lands on the " +
+  "writer's canvas as one step they can undo, and a value they've changed since you read it stays theirs. " +
+  "Its name, metadata and format version can't be changed while it's open.";
+
+// The parts of a Flow file outside its graph, which an open Flow's pane
+// saves from its own copy, so a change to them from chat would be lost.
+function offCanvasChanges(before: string, after: string): string[] {
+  const [was, wants] = [parseFlowFile(before), parseFlowFile(after)];
+  if (!was || !wants) return [];
+  return [
+    was.name !== wants.name ? "name" : "",
+    JSON.stringify(was.metadata ?? []) !== JSON.stringify(wants.metadata ?? []) ? "metadata" : "",
+    was.version !== wants.version ? "format version" : "",
+  ].filter(Boolean);
 }
 
 // How much of a selection is quoted into the prompt before only its range
@@ -483,7 +506,12 @@ async function lookAtGallery(
 /** The tab the writer's other editor group shows. Named, never quoted: the
  * model reads it when a question needs it, as it reads the focused document,
  * so a private one is named as private and never read. */
-async function describeBeside(spaceRoot: string, beside: EditorContext, linkTo: LinkTo): Promise<string | undefined> {
+async function describeBeside(
+  spaceRoot: string,
+  beside: EditorContext,
+  linkTo: LinkTo,
+  mode: ChatMode,
+): Promise<string | undefined> {
   if (beside.view === "none") return undefined;
   const relative = addressOf(spaceRoot, beside);
   const named = `\`${relative || "."}\``;
@@ -501,14 +529,20 @@ async function describeBeside(spaceRoot: string, beside: EditorContext, linkTo: 
     `The writer's other editor group shows ${surface}.${itsLink(linkTo, relative, beside.view === "folder")}`,
   ];
   if (beside.view === "image") sentences.push(howToSee(beside));
-  if (beside.view === "document" || beside.view === "applet" || isPaneBackedView(beside)) {
+  const hidden = beside.view === "document" || beside.view === "applet" || isPaneBackedView(beside);
+  const isPrivate = hidden && (await isPrivateFile(beside.filePath));
+  if (hidden) {
     sentences.push(
-      (await isPrivateFile(beside.filePath))
+      isPrivate
         ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
         : "Read it with read_space_file when answering needs what it contains.",
     );
   }
-  if (isPaneBackedView(beside)) sentences.push("It can't be changed from chat while it's open.");
+  if (isPaneBackedView(beside)) {
+    sentences.push(
+      refusesChat(beside, mode) || isPrivate ? "It can't be changed from chat while it's open." : OPEN_FLOW_EDIT,
+    );
+  }
   return sentences.join(" ");
 }
 
@@ -598,7 +632,7 @@ async function buildSpaceContext(
   contextSources: ContextSourceRegistry | undefined,
   linkTo: LinkTo,
   libraries: readonly LibraryRow[],
-  changes: boolean,
+  mode: ChatMode,
 ): Promise<string> {
   const sections: string[] = [];
   let startDir: string;
@@ -655,12 +689,15 @@ async function buildSpaceContext(
     const read = openDocumentIsPrivate
       ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
       : "Read its file with read_space_file when answering needs what it contains.";
+    const change =
+      refusesChat(context, mode) || openDocumentIsPrivate
+        ? "It can't be changed from chat while it's open: describe any change for the writer to make in the " +
+          "pane instead."
+        : OPEN_FLOW_EDIT;
     sections.push(
       `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
-        `${itsLink(linkTo, address)} ${read} ` +
-        `It can't be changed from chat while it's open: describe any change for the writer to make in the ` +
-        `pane instead.${libraryNote(libraries, address)}`,
+        `${itsLink(linkTo, address)} ${read} ${change}${libraryNote(libraries, address)}`,
     );
     // A private Flow's node is its content, which must not reach the model.
     if (context.view === "flow" && context.node !== undefined && !openDocumentIsPrivate) {
@@ -686,7 +723,7 @@ async function buildSpaceContext(
 
   if (selected) sections.push(await describeSelectedFile(selected, linkTo));
 
-  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo));
+  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo, mode));
   if (besideDescription) sections.push(besideDescription);
 
   const rules = await readSpaceRulesFile(spaceRoot);
@@ -699,7 +736,7 @@ async function buildSpaceContext(
     sections.push(`## Project context (${readme.path})\n\n${readme.content}`);
   }
 
-  const libraryList = describeLibraries(libraries, linkTo, changes);
+  const libraryList = describeLibraries(libraries, linkTo, mode !== "viewing");
   if (libraryList) sections.push(libraryList);
 
   for (const section of (await contextSources?.sections(spaceRoot, startDir)) ?? []) {
@@ -847,8 +884,11 @@ export async function runChatOn(
   // included; a library answers to its own Copilot setting instead.
   const inScope = (address: string) =>
     copilotAccessOf(libraries, address) !== "space" || isWithin(addressKey(scope), addressKey(address));
-  // In either group, a Flow or Table pane would save its copy over a rewrite.
-  const heldByPanes = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView).map((view) => view.filePath);
+  // What the panes on screen hold: a Flow on its canvas in Editing takes a
+  // change there, and every other one refuses it.
+  const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
+  const heldByPanes = onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath);
+  const onCanvas = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
   const staged = createStagedChanges();
   // What a proposal's paths find before the space's: the turn's other
   // proposals, a file by the text it's proposed with.
@@ -1442,6 +1482,14 @@ export async function runChatOn(
       }
       const checked = await checkProposal(spaceRoot, relative, input.newContent, read.content, proposedEntries);
       if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
+      const offCanvas = onCanvas.includes(resolved) ? offCanvasChanges(read.content, checked.content) : [];
+      if (offCanvas.length > 0) {
+        return (
+          `Nothing was changed: \`${relative}\` is open on the writer's canvas, which takes a change to its ` +
+          `graph only. Keep its ${offCanvas.join(" and ")} unchanged, and describe that change for the writer ` +
+          "to make instead."
+        );
+      }
       const replaced = staged.stage(
         { kind: "edit", path: relative, before: read.content, newContent: checked.content, revision: read.revision },
         checked.needs,
@@ -1530,7 +1578,7 @@ export async function runChatOn(
     contextSources,
     linkTo,
     libraries,
-    changes,
+    mode,
   );
 
   const systemForView =

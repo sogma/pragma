@@ -30,6 +30,8 @@ export interface ProposalOutcome {
   dropped: number;
   // A newer proposal took this one's place before it was decided.
   replaced: boolean;
+  // What the model is told in place of the count of dropped changes.
+  note?: string;
 }
 
 // A change outside the text — a lifted title, a property — decided by the

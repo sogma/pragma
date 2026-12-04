@@ -356,6 +356,62 @@ describe("runChatOn", () => {
 
     expect(result.changes).toBeUndefined();
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
+
+    const editing = scripted([
+      { toolCall: { name: "propose_edit_file", input: { path: "cast.table.html", newContent: "x" } } },
+      { text: "Can't." },
+    ]);
+    const context: EditorContext = { view: "table", filePath: tablePath };
+    expect(
+      (await runChatOn(editing, spaceRoot, context, [], "add a row", { mode: "editing" })).changes,
+    ).toBeUndefined();
+    expect(JSON.stringify(editing.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
+  });
+
+  // Editing's change lands on the canvas, merged with the writer's edits.
+  // Suggesting's has nowhere to be drawn, and the pane saves the name and
+  // metadata from its own copy, so neither is taken.
+  it("takes Editing's edit to an open Flow for its canvas, and refuses Suggesting's and one to its name", async () => {
+    const flowPath = path.join(spaceRoot, "pipeline.flow.html");
+    const at = { x: 0, y: 0 };
+    const flow = (text: string, name = "Pipeline") =>
+      serializeFlowFile({
+        version: "1.0",
+        name,
+        graph: { nodes: [{ id: "p", type: "prompt", position: at, config: { text } }], edges: [] },
+      });
+    await writeFile(flowPath, flow("hi"), "utf8");
+    const editTo = (newContent: string) =>
+      scripted([
+        { toolCall: { name: "read_space_file", input: { path: "pipeline.flow.html" } } },
+        { toolCall: { name: "propose_edit_file", input: { path: "pipeline.flow.html", newContent } } },
+        { text: "Done." },
+      ]);
+    const focused: EditorContext = { view: "flow", filePath: flowPath };
+    const note: EditorContext = { view: "document", filePath: notePath };
+    const system = (model: MockLanguageModelV4) => String(model.doStreamCalls[0].prompt[0].content);
+
+    const editing = editTo(flow("hello"));
+    const landed = await runChatOn(editing, spaceRoot, focused, [], "change it", { mode: "editing" });
+    expect(landed.changes).toMatchObject([
+      { kind: "edit", path: "pipeline.flow.html", before: flow("hi"), newContent: flow("hello") },
+    ]);
+    expect(system(editing)).toContain("the change lands on the writer's canvas");
+
+    const beside = editTo(flow("hello"));
+    const besideOptions = { mode: "editing" as const, beside: focused };
+    expect((await runChatOn(beside, spaceRoot, note, [], "change it", besideOptions)).changes).toHaveLength(1);
+    expect(system(beside)).toContain("the change lands on the writer's canvas");
+
+    const suggesting = editTo(flow("hello"));
+    const suggested = await runChatOn(suggesting, spaceRoot, focused, [], "change it", { mode: "suggesting" });
+    expect(suggested.changes).toBeUndefined();
+    expect(system(suggesting)).toContain("can't be changed from chat while it's open");
+
+    const renaming = editTo(flow("hello", "Renamed"));
+    const renamed = await runChatOn(renaming, spaceRoot, focused, [], "rename it", { mode: "editing" });
+    expect(renamed.changes).toBeUndefined();
+    expect(JSON.stringify(renaming.doStreamCalls[2].prompt)).toContain("Keep its name unchanged");
   });
 
   it("names the document the other group shows for the model to read, quoting none of it", async () => {

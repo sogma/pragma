@@ -46,6 +46,8 @@ interface Track {
   fresh: boolean;
   // The field the open step typed into, while more typing there joins it.
   typing?: string;
+  // The next change comes from outside the canvas.
+  landing?: boolean;
 }
 
 const STEP_LIMIT = 100;
@@ -128,6 +130,9 @@ export interface FlowHistory {
   changed(graph: FlowGraph): void;
   // A change no step takes back, such as the take a Regenerate made.
   settled(graph: FlowGraph): void;
+  // The next change comes from outside the canvas, such as the copilot's: a
+  // step of its own, which typing into a field it changed never joins.
+  landing(): void;
   canUndo(): boolean;
   canRedo(): boolean;
   // The graph to restore, or undefined when there is no step to take.
@@ -184,8 +189,8 @@ export function createFlowHistory(root: HTMLElement): FlowHistory {
       if (!track) return;
       const now = record(graph, track.frames);
       if (now.key === track.current.key) return;
-      const field = track.fresh ? typedChange(track.current, now)?.field : undefined;
-      if (track.fresh && (field === undefined || field !== track.typing)) {
+      const field = track.fresh && !track.landing ? typedChange(track.current, now)?.field : undefined;
+      if (track.landing || (track.fresh && (field === undefined || field !== track.typing))) {
         track.undo.push(track.current);
         if (track.undo.length > STEP_LIMIT) track.undo.shift();
         track.redo = [];
@@ -196,11 +201,15 @@ export function createFlowHistory(root: HTMLElement): FlowHistory {
       }
       track.current = now;
       track.fresh = false;
+      track.landing = false;
     },
     settled(graph) {
       if (!track) return;
       track.current = record(graph, track.frames);
       track.fresh = false;
+    },
+    landing() {
+      if (track) track.landing = true;
     },
     canUndo: () => (track?.undo.length ?? 0) > 0,
     canRedo: () => (track?.redo.length ?? 0) > 0,

@@ -419,6 +419,18 @@ describe("a turn's changes in Editing", () => {
     );
   });
 
+  it("tells the copilot what the surface says it kept of the writer's, in place of a count", async () => {
+    const note = "(The writer had changed these since you read it, so theirs stayed: `text` on node `p`.)";
+    const proposeEdit = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
+      onSettled({ accepted: 1, rejected: 0, dropped: 1, replaced: false, note });
+      return 2;
+    });
+    const { set, deps } = setup([OUTLINE], "editing", { propose: proposeEdit });
+    await set.start();
+    expect(rows(set)).toEqual([["outline.md", "Applied 1 of 2", "applied"]]);
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(note);
+  });
+
   it("says what is still left of a move to the Trash, and keeps Undo when the writer says no", async () => {
     const note = "1 published document couldn't be unpublished yet. It remains queued for later.";
     const trashEntry = vi.fn<ChangeSetDeps["trashEntry"]>().mockResolvedValueOnce(undefined);
