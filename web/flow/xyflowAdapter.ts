@@ -40,6 +40,7 @@ import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
+import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
 import { type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
 import { type CanvasRunHost, type CanvasRunInfo, createCanvasRun } from "./canvasRun.ts";
@@ -66,7 +67,7 @@ export interface FlowViewDeps {
   // Draws the canvas's menus (services/menus.ts).
   contextMenu: ContextMenuService;
   modelLists: ModelLists;
-  scheduleSave: (path: string, content: string) => void;
+  scheduleSave: (path: string, content: string, onWritten?: () => void, source?: SaveSource) => void;
   // Writes now and resolves whether the content is on disk. Same queue as
   // scheduleSave, so the write names its base like every other save.
   saveNow: (path: string, content: string) => Promise<boolean>;
@@ -141,9 +142,9 @@ export interface FlowView {
   // selected node. Each applies only while focus is on the canvas, not a field.
   canEdit(edit: CanvasEdit): boolean;
   edit(edit: CanvasEdit): void;
-  // A change from outside the canvas, as one Undo step: `change` maps the live
-  // graph to the one to show. Gives the graph left, or none on a locked Flow.
-  applyChange(change: (live: FlowGraph) => RecordedGraph | undefined): FlowGraph | undefined;
+  // A change from outside the canvas, as one Undo step whose save names `source`:
+  // `change` maps the live graph to the one to show. Gives the graph left, or none on a locked Flow.
+  applyChange(change: (live: FlowGraph) => RecordedGraph | undefined, source?: SaveSource): FlowGraph | undefined;
   // A change shown for review in place of the live graph: the canvas takes no
   // edit and saves nothing until a call with no change brings the live graph
   // back. Gives the live graph, or none on a locked Flow.
@@ -201,15 +202,15 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     graph: () => held ?? graph,
     file: () => activeFlow?.file,
     locked: () => activeFlow?.file.locked !== undefined,
-    scheduleSave: deps.scheduleSave,
+    scheduleSave: (path, content, source) => deps.scheduleSave(path, content, undefined, source),
     saveNow: deps.saveNow,
     onGraphChange: deps.problems.onGraphChange,
     notice: elements.lockNotice,
   });
   // Every change also goes to the Flow's undo history (flowHistory.ts).
   // Picking another Applet changes what the inspector shows of its node.
-  const persistGraph = (): void => {
-    if (!held) saves.persist();
+  const persistGraph = (source?: SaveSource): void => {
+    if (!held) saves.persist(source);
     if (!locked()) history.changed(graph);
     deps.onSelectedNodeChange();
   };
@@ -624,9 +625,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     }
   }
 
-  // Undo and Redo: the canvas brought to a recorded graph, building again
-  // only the cards whose node changed (flowHistory.ts).
-  function restore(target: RecordedGraph | undefined): void {
+  // Undo, Redo and an outside change: the canvas at a recorded graph, rebuilding changed cards only (flowHistory.ts).
+  function restore(target: RecordedGraph | undefined, source?: SaveSource): void {
     if (!target) return;
     const plan = planRestore(graph, target);
     const selected = selection.id;
@@ -648,7 +648,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     }
     selection.select(null);
     if (selected && flowNodeById.has(selected)) selection.select(selected);
-    persistGraph();
+    persistGraph(source);
   }
 
   // Keys are the canvas's while focus is on it or on a card's control that
@@ -718,10 +718,10 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       if (edit !== "undo" && edit !== "redo") return selection.id !== null;
       return edit === "undo" ? history.canUndo() : history.canRedo();
     },
-    applyChange(change) {
+    applyChange(change, source) {
       const target = activeFlow && !locked() ? change(graph) : undefined;
       if (target) history.landing();
-      restore(target);
+      restore(target, source);
       nextNodeSuffix = Math.max(nextNodeSuffix, nextIdSuffix(graph.nodes));
       return target && graph;
     },

@@ -473,7 +473,7 @@ export async function performSandboxWrite(
   if (!(await stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
     throw new SandboxRequestError(400, `"${formatRootPath(folderOf(target), true)}" isn't a folder`);
   }
-  await writeDocument(spaceRoot, filePath, content, { source: "flow", detail: doc.path });
+  await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
   await recordGrantedWrite(spaceRoot, filePath, rooted, content);
 }
 
@@ -514,7 +514,7 @@ export async function performSandboxAddToNote(
     if (before === undefined) throw new SandboxRequestError(400, noFileAt(target));
     const content = addTextToNote(before, text, mode);
     if (content === before) return;
-    await writeDocument(spaceRoot, filePath, content, { source: "flow", detail: doc.path });
+    await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
     await recordGrantedWrite(spaceRoot, filePath, rooted, content);
   });
 }
@@ -602,7 +602,7 @@ async function changeGrantedTable(
     if (!changed) return { path };
     table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
     const content = serializeTableFile(table);
-    await writeDocument(spaceRoot, filePath, content, { source: "flow", detail: doc.path });
+    await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
     await recordGrantedWrite(spaceRoot, filePath, rooted, content);
     return { path };
   });
@@ -768,7 +768,7 @@ export async function performSandboxWriteTable(
     if (serializeTableFile(table) === before) return { path: written };
     table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
     const content = serializeTableFile(table);
-    await writeDocument(spaceRoot, filePath, content, { source: "flow", detail: doc.path });
+    await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
     await recordGrantedWrite(spaceRoot, filePath, rooted, content);
     return { path: written };
   });

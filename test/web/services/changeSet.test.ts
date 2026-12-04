@@ -526,6 +526,16 @@ describe("a Flow's change on the card", () => {
 });
 
 describe("a turn's changes in Editing", () => {
+  it("names the model the turn ran on in a written edit's save", async () => {
+    if (OUTLINE.kind !== "edit") throw new Error("the outline's change is an edit");
+    const { set } = setup([{ ...OUTLINE, model: "anthropic/claude-x" }], "editing");
+    await set.start();
+    expect(putFile).toHaveBeenCalledWith("outline.md", OUTLINE.kind === "edit" && OUTLINE.newContent, "r1", {
+      source: "copilot",
+      sourceRef: "anthropic/claude-x",
+    });
+  });
+
   it("writes each in order, and Undo all takes them back newest first", async () => {
     const order: string[] = [];
     vi.mocked(postCreateEntry).mockImplementation(async (parent, name, type) => {

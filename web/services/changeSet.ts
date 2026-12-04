@@ -21,6 +21,7 @@ import type { ProposalLine, ProposalLines, ProposalOutcome } from "../editPropos
 import { buildProposalAction, countText, el } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { diffLines } from "../lineDiff.ts";
+import { copilotSave } from "./saveQueue.ts";
 import type { Tabs } from "./tabs.ts";
 
 /** Where an edit is drawn over the document it is for, as the editor area
@@ -115,6 +116,7 @@ const fileEdit = (row: Row): ProposedFileEdit => ({
   before: row.before,
   newContent: row.after,
   revision: row.change.kind === "edit" ? row.change.revision : "",
+  ...(row.change.kind === "edit" && row.change.model !== undefined && { model: row.change.model }),
 });
 // Rows marked by path alone: the change's text decides nothing in a list.
 const names = (paths: string[]) =>
@@ -462,7 +464,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     // A Flow opened since the turn holds its file: its pane takes the change.
     if (isFlowFile(row.path) && editOnScreen(row)) return;
     try {
-      await putFile(row.path, row.after, fileEdit(row).revision, { source: "copilot" });
+      await putFile(row.path, row.after, fileEdit(row).revision, copilotSave(fileEdit(row).model));
     } catch (error) {
       if (!(error instanceof SaveConflictError)) throw error;
       if ((await draw(row, true)) === undefined) {
@@ -649,7 +651,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function writeEdit(row: Row): Promise<void> {
     if (editOnScreen(row)) return;
     try {
-      const { revision } = await putFile(row.path, row.after, fileEdit(row).revision, { source: "copilot" });
+      const { revision } = await putFile(row.path, row.after, fileEdit(row).revision, copilotSave(fileEdit(row).model));
       row.step = { at: "applied", how: "written", revision };
     } catch (error) {
       if (error instanceof SaveConflictError) {

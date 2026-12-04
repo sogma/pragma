@@ -1534,6 +1534,9 @@ export interface ProposedFileEdit {
   // The file's revision when `before` was read. A write nobody reviewed names
   // it as its base, so it refuses a file that has changed since.
   revision: string;
+  // The "<providerId>/<model>" ref the turn ran on, which a save of the edit
+  // names, so History says which model made it.
+  model?: string;
 }
 
 // A file or folder the copilot proposes to create, under the name the
@@ -2004,8 +2007,9 @@ export interface HistoryVersion {
   /** When it was kept, in milliseconds since the epoch. */
   time: number;
   source: HistorySource;
-  /** The Flow that made the change, by its space path. */
-  detail?: string;
+  /** Which one made it: for `flow` the Flow's space path, for `copilot` the
+   * "<providerId>/<model>" ref its turn ran on. */
+  sourceRef?: string;
 }
 
 export interface HistoryFile {
@@ -2174,10 +2178,9 @@ export interface PutFileRequestBody {
   // Absent writes unconditionally.
   baseRevision?: string;
   // What wrote `content` when it wasn't the writer's own typing, which
-  // History labels the change by. `flow` names the Flow whose proposal it
-  // was, by its space path.
+  // History labels the change by, and as a version's `sourceRef`, which one.
   source?: "copilot" | "restored" | "flow";
-  flow?: string;
+  sourceRef?: string;
 }
 
 // /api/sandbox/*: every body names the document the request is about.

@@ -9,8 +9,9 @@ import {
   drawnChanges,
   editProposal,
   type NewProposal,
+  type ProposedBy,
   pendingChanges,
-  proposalFlow,
+  proposalBy,
   proposeEdit,
   proposeReplacement,
   rejectAll,
@@ -38,6 +39,8 @@ function setup(doc: string, extra: { readOnly?: boolean } = {}) {
 function proposal(base: string, after: string, rest: Partial<NewProposal> = {}): NewProposal {
   return { base, hunks: diffWords(base, after), ...rest };
 }
+
+const COPILOT: ProposedBy = { source: "copilot", sourceRef: "anthropic/claude-x" };
 
 function click(view: EditorView, selector: string, index = 0): void {
   const button = view.dom.querySelectorAll<HTMLButtonElement>(selector)[index];
@@ -305,15 +308,15 @@ describe("editProposal", () => {
     });
   });
 
-  it("marks an accepted change of a Flow's proposal with its Flow, and the copilot's with none", () => {
-    const marks: (string | undefined)[] = [];
+  it("marks an accepted change with who proposed it: a Flow, the copilot's model, or none", () => {
+    const marks: (ProposedBy | undefined)[] = [];
     const view = new EditorView({
       state: EditorState.create({
         doc: "one two three\n",
         extensions: [
           editProposal({ controls: document.createElement("div") }),
           EditorView.updateListener.of((update) => {
-            for (const tr of update.transactions) if (tr.docChanged) marks.push(tr.annotation(proposalFlow));
+            for (const tr of update.transactions) if (tr.docChanged) marks.push(tr.annotation(proposalBy));
           }),
         ],
       }),
@@ -322,12 +325,15 @@ describe("editProposal", () => {
 
     proposeEdit(view, proposal("one two three\n", "uno two three\n"));
     acceptAll(view);
-    proposeReplacement(view, { base: "uno two three\n", from: 4, to: 7 }, ["dos"], "flows/tidy.flow.html");
+    proposeEdit(view, proposal("uno two three\n", "uno two three!\n", { by: COPILOT }));
+    acceptAll(view);
+    proposeReplacement(view, { base: "uno two three!\n", from: 4, to: 7 }, ["dos"], "flows/tidy.flow.html");
     click(view, ".cm-proposal-accept");
-    proposeReplacement(view, { base: "uno dos three\n", from: 8, to: 13 }, ["tres", "três"], "flows/tidy.flow.html");
+    proposeReplacement(view, { base: "uno dos three!\n", from: 8, to: 13 }, ["tres", "três"], "flows/tidy.flow.html");
     acceptAll(view);
 
-    expect(view.state.doc.toString()).toBe("uno dos tres\n");
-    expect(marks).toEqual([undefined, "flows/tidy.flow.html", "flows/tidy.flow.html"]);
+    expect(view.state.doc.toString()).toBe("uno dos tres!\n");
+    const flow = { source: "flow", sourceRef: "flows/tidy.flow.html" };
+    expect(marks).toEqual([undefined, COPILOT, flow, flow]);
   });
 });

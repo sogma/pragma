@@ -8,6 +8,7 @@
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../core/apiClient.ts";
+import type { SaveSource } from "../services/saveQueue.ts";
 
 export interface FlowSavesDeps {
   // Read fresh: the view replaces both on every render.
@@ -15,7 +16,7 @@ export interface FlowSavesDeps {
   file(): FlowFileResponse | undefined;
   // A locked file is never saved over.
   locked(): boolean;
-  scheduleSave(path: string, content: string): void;
+  scheduleSave(path: string, content: string, source?: SaveSource): void;
   saveNow(path: string, content: string): Promise<boolean>;
   onGraphChange(path: string, graph: FlowGraph): void;
   // Where a refused save is reported.
@@ -23,12 +24,13 @@ export interface FlowSavesDeps {
 }
 
 export interface FlowSaves {
-  // After every change: the pane's problem report, then the debounced save.
+  // After every change: the pane's problem report, then the debounced save,
+  // naming `source` when the change wasn't the writer's.
   //
   // The content is composed now, not when the queue writes it: the view
   // shows every Flow its group opens, so a later compose could write
   // another Flow's graph to this one's path.
-  persist(): void;
+  persist(source?: SaveSource): void;
   // Writes now and resolves whether the content is on disk. A grant right
   // after a config edit needs it: the server checks a grant against the
   // graph on disk, and a save still waiting out the debounce would fail it.
@@ -67,12 +69,12 @@ export function createFlowSaves(deps: FlowSavesDeps): FlowSaves {
     return serializeFlowFile({ version, name, metadata, graph });
   }
 
-  function persist(): void {
+  function persist(source?: SaveSource): void {
     const file = deps.file();
     if (file) deps.onGraphChange(file.path, deps.graph());
     if (!file || deps.locked()) return;
     const content = compose(file);
-    if (content !== undefined) deps.scheduleSave(file.path, content);
+    if (content !== undefined) deps.scheduleSave(file.path, content, source);
   }
 
   async function saveNow(): Promise<boolean> {

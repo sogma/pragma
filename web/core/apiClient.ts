@@ -1138,7 +1138,7 @@ export async function putFile(
   filePath: string,
   content: string,
   baseRevision?: string,
-  source?: Pick<PutFileRequestBody, "source" | "flow">,
+  source?: Pick<PutFileRequestBody, "source" | "sourceRef">,
 ): Promise<PutFileResponse> {
   // A failed write throws, like every other call here. Everything that
   // writes a document goes through saveQueue, which catches this and retries

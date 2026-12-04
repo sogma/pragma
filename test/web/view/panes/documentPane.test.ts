@@ -1086,7 +1086,7 @@ describe("documentPane", () => {
     expect(model.body()).toBe("first line\n");
   });
 
-  it("saves an accepted proposal as the copilot's change, or as the Flow's that proposed it", async () => {
+  it("saves an accepted proposal as the copilot's change, on its model, or as the Flow's that proposed it", async () => {
     const { pane, documents, queue } = setup();
     const model = documents.adopt(noteFile());
     await pane.setInput(songTab(), current);
@@ -1104,7 +1104,17 @@ describe("documentPane", () => {
     proposeReplacement(pane.view, verse, ["chorus"], "flows/tidy.flow.html");
     acceptAll(pane.view);
     expect(model.body()).toBe("first chorus\n");
-    expect(lastSource()).toEqual({ source: "flow", flow: "flows/tidy.flow.html" });
+    expect(lastSource()).toEqual({ source: "flow", sourceRef: "flows/tidy.flow.html" });
+
+    const chorus = pane.view.state.doc.toString();
+    const newContent = model.content().replace("chorus", "refrain");
+    pane.propose(
+      { path: "notes/song.md", before: model.content(), newContent, revision: "r", model: "anthropic/x" },
+      vi.fn(),
+    );
+    acceptAll(pane.view);
+    expect(pane.view.state.doc.toString()).toBe(chorus.replace("chorus", "refrain"));
+    expect(lastSource()).toEqual({ source: "copilot", sourceRef: "anthropic/x" });
   });
 
   it("restore() refuses with no document open", () => {

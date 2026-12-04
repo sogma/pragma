@@ -5,6 +5,7 @@ import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import type { ProposalLines, ProposalOutcome } from "../../../web/editProposal.ts";
 import { createFlowProposals } from "../../../web/flow/flowProposals.ts";
+import type { SaveSource } from "../../../web/services/saveQueue.ts";
 
 const PATH = "flows/a.flow.html";
 
@@ -41,12 +42,14 @@ function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
   };
   show(live);
   const announce = vi.fn<(text: string) => void>();
+  const saves: (SaveSource | undefined)[] = [];
   const proposals = createFlowProposals({
     view: {
-      applyChange(change) {
+      applyChange(change, source) {
         const target = locked || held ? undefined : change(canvas.graph);
         if (!target) return undefined;
         show(target);
+        saves.push(source);
         return canvas.graph;
       },
       review(change) {
@@ -67,7 +70,7 @@ function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
   const flashed = () => [...viewport.querySelectorAll<HTMLElement>(".flash")].map((card) => card.dataset.nodeId);
   const ids = () => canvas.graph.nodes.map((each) => each.id);
   const bar = () => proposals.controls;
-  return { bar, canvas, proposals, announce, flashed, ids, viewport };
+  return { bar, canvas, proposals, announce, flashed, ids, saves, viewport };
 }
 
 function propose(proposals: ReturnType<typeof setup>["proposals"], change: ProposedFileEdit, apply = true) {
@@ -92,6 +95,13 @@ describe("flowProposals", () => {
     expect(flashed()).toEqual(["a", "c"]);
     expect(announce).toHaveBeenCalledWith("Copilot changed 2 nodes.");
     expect(outcome).toEqual({ accepted: 2, rejected: 0, dropped: 0, replaced: false });
+  });
+
+  it("saves the change as the copilot's, naming the model its turn ran on", () => {
+    const { proposals, saves } = setup(base);
+    propose(proposals, { ...edit(base, theirs), model: "anthropic/claude-x" });
+    propose(proposals, edit(theirs, { ...theirs, nodes: theirs.nodes.slice(0, 2) }));
+    expect(saves).toEqual([{ source: "copilot", sourceRef: "anthropic/claude-x" }, { source: "copilot" }]);
   });
 
   it("keeps the writer's value, and tells the copilot which", () => {

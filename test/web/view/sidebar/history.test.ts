@@ -56,7 +56,7 @@ describe("the History section", () => {
   it("opens a file to its versions, each opening beside it", async () => {
     files.push({ path: "a.md", latest: NOW });
     const edited: HistoryVersion = { id: "v2", time: NOW, source: "edit" };
-    const flowed: HistoryVersion = { id: "v1", time: NOW - HOUR, source: "flow", detail: "flows/tidy.flow.html" };
+    const flowed: HistoryVersion = { id: "v1", time: NOW - HOUR, source: "flow", sourceRef: "flows/tidy.flow.html" };
     versions.set("a.md", [edited, flowed]);
     const { history, openVersion, rows } = section();
     history.refresh();

@@ -60,13 +60,20 @@ export interface NewProposal {
   hunks: readonly TextHunk[];
   extras?: readonly ProposalExtra[];
   onSettled?(outcome: ProposalOutcome): void;
-  // The Flow whose run proposed it, by its space path; the copilot's have none.
-  flow?: string;
+  // Who proposed it; absent is the copilot, on a model it wasn't told.
+  by?: ProposedBy;
 }
 
-/** On an accepted change of a Flow's proposal: that Flow's space path, which
- * the change's save names so History labels it by the Flow. */
-export const proposalFlow = Annotation.define<string>();
+/** Who proposed a change: a Flow by its space path, the copilot by the
+ * "<providerId>/<model>" ref its turn ran on. */
+export interface ProposedBy {
+  source: "flow" | "copilot";
+  sourceRef: string;
+}
+
+/** On an accepted change: who proposed it, which the change's save names so
+ * History labels it by them. */
+export const proposalBy = Annotation.define<ProposedBy>();
 
 interface PendingHunk extends TextHunk {
   id: number;
@@ -92,15 +99,15 @@ interface Proposal {
   outcome: ProposalOutcome;
   onSettled?(outcome: ProposalOutcome): void;
   choice?: Choice;
-  flow?: string;
+  by?: ProposedBy;
   showing: ProposalShowing;
   // In Result, the start of the line whose changes are drawn as changes.
   opened?: number;
 }
 
 // What an accepted change of `proposal` carries beside its user event.
-function acceptedBy(proposal: Proposal): Annotation<string>[] {
-  return proposal.flow === undefined ? [] : [proposalFlow.of(proposal.flow)];
+function acceptedBy(proposal: Proposal): Annotation<ProposedBy>[] {
+  return proposal.by === undefined ? [] : [proposalBy.of(proposal.by)];
 }
 
 interface Resolution {
@@ -226,7 +233,7 @@ export function proposeEdit(view: EditorView, proposal: NewProposal): number {
     extras: proposal.extras ?? [],
     outcome: { accepted: 0, rejected: 0, dropped: 0, replaced: false },
     onSettled: proposal.onSettled,
-    flow: proposal.flow,
+    by: proposal.by,
     showing: "changes",
   });
 }
@@ -244,6 +251,9 @@ function place(view: EditorView, base: string, proposal: Proposal): number {
   return pendingCount(placed);
 }
 
+const flowBy = (flow: string | undefined): ProposedBy | undefined =>
+  flow === undefined ? undefined : { source: "flow", sourceRef: flow };
+
 /** Proposes a replacement for `[from, to)` of `base`, marked word by word so
  * only what differs from the replaced text shows as a change. Several
  * alternatives make one choice, the first showing. `flow` is the Flow whose
@@ -259,7 +269,7 @@ export function proposeReplacement(
     return proposeEdit(view, {
       base: range.base,
       hunks: hunksAt(range.from, range.base.slice(range.from, range.to), only),
-      flow,
+      by: flowBy(flow),
     });
   }
   if (!alternatives.length) return 0;
@@ -269,7 +279,7 @@ export function proposeReplacement(
     extras: [],
     outcome: { accepted: 0, rejected: 0, dropped: 0, replaced: false },
     choice: { from: range.from, to: range.to, texts: alternatives, index: 0 },
-    flow,
+    by: flowBy(flow),
     showing: "changes",
   });
 }

@@ -14,6 +14,7 @@ import type {
   EffortLevel,
   LibraryRow,
   SelectedRange,
+  TurnChange,
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
@@ -834,7 +835,7 @@ export async function runChat(
   }
   const servers = resolveMcpServers(loadGlobalConfig()).filter((server) => server.copilot);
   // A refused key or lapsed sign-in is named here, where the provider is known.
-  return runChatOn(model.languageModel, spaceRoot, context, history, message, {
+  const response = await runChatOn(model.languageModel, spaceRoot, context, history, message, {
     ...turn,
     external: { servers },
     imagesInToolResults: model.imagesInToolResults,
@@ -842,6 +843,13 @@ export async function runChat(
   }).catch((error: unknown) => {
     throw credentialRefusal(error, model.providerId, modelRef) ?? error;
   });
+  if (!response.changes) return response;
+  return { ...response, changes: response.changes.map((change) => madeOn(change, modelRef)) };
+}
+
+// An edit names the model that made it, which its save hands to History.
+function madeOn(change: TurnChange, modelRef: string): TurnChange {
+  return change.kind === "edit" ? { ...change, model: modelRef } : change;
 }
 
 /** The loop itself, on an already-resolved model — split from the entry

@@ -74,7 +74,7 @@ describe("writeDocument", () => {
     const root = await space({ "note.md": "mine" });
     const file = path.join(root, "note.md");
     await writeDocument(root, file, "mine, edited", { source: "edit" });
-    await writeDocument(root, file, "the flow's", { source: "flow", detail: "flows/tidy.flow.html" });
+    await writeDocument(root, file, "the flow's", { source: "flow", sourceRef: "flows/tidy.flow.html" });
     await writeDocument(root, file, "mine again", { source: "edit" });
 
     expect(await kept(root, "note.md")).toEqual([
@@ -82,7 +82,7 @@ describe("writeDocument", () => {
       { text: "mine, edited", source: "flow" },
       { text: "mine", source: "edit" },
     ]);
-    expect((await historyVersions(root, "note.md"))[1].detail).toBe("flows/tidy.flow.html");
+    expect((await historyVersions(root, "note.md"))[1].sourceRef).toBe("flows/tidy.flow.html");
   });
 
   it("never keeps a text twice in a row", async () => {
@@ -97,7 +97,7 @@ describe("writeDocument", () => {
   it("keeps nothing for a write that changes nothing, so the next change keeps its own label", async () => {
     const root = await space({ "note.md": "mine" });
     const file = path.join(root, "note.md");
-    await writeDocument(root, file, "mine", { source: "flow", detail: "flows/tidy.flow.html" });
+    await writeDocument(root, file, "mine", { source: "flow", sourceRef: "flows/tidy.flow.html" });
     expect(await kept(root, "note.md")).toEqual([]);
 
     await writeDocument(root, file, "mine, edited", { source: "edit" });
@@ -109,10 +109,10 @@ describe("writeDocument", () => {
     const file = path.join(root, "note.md");
     await writeDocument(root, file, "typed", { source: "edit" });
     await writeDocument(root, file, "first", { source: "edit" });
-    await writeDocument(root, file, "the flow's", { source: "flow", detail: "flows/tidy.flow.html" });
+    await writeDocument(root, file, "the flow's", { source: "flow", sourceRef: "flows/tidy.flow.html" });
 
     expect(await kept(root, "note.md")).toEqual([{ text: "first", source: "flow" }]);
-    expect((await historyVersions(root, "note.md"))[0].detail).toBe("flows/tidy.flow.html");
+    expect((await historyVersions(root, "note.md"))[0].sourceRef).toBe("flows/tidy.flow.html");
   });
 
   it("keeps nothing for a new file, another kind, a dot folder, a large file, or a space without an id", async () => {
@@ -282,7 +282,7 @@ describe("the history routes", () => {
     expect(await readFile(path.join(root, "gone", "away.md"), "utf8")).toBe("back");
   });
 
-  it("names the Flow whose proposal a save was, by a Flow file's path only", async () => {
+  it("names the Flow by a Flow file's path only, and the copilot's model by a ref's shape", async () => {
     const root = await space({ "note.md": "typed" });
     const put = (body: object) =>
       request(root, "/api/file?path=note.md", {
@@ -291,12 +291,16 @@ describe("the history routes", () => {
         body: JSON.stringify(body),
       });
 
-    expect((await put({ content: "tidied", source: "flow", flow: "flows/tidy.flow.html" })).status).toBe(200);
-    expect((await put({ content: "odd", source: "flow", flow: "notes/plain.md" })).status).toBe(200);
+    expect((await put({ content: "tidied", source: "flow", sourceRef: "flows/tidy.flow.html" })).status).toBe(200);
+    expect((await put({ content: "odd", source: "flow", sourceRef: "notes/plain.md" })).status).toBe(200);
+    expect((await put({ content: "drafted", source: "copilot", sourceRef: "anthropic/claude-x" })).status).toBe(200);
+    expect((await put({ content: "bare", source: "copilot", sourceRef: "claude-x" })).status).toBe(200);
     const versions = await historyVersions(root, "note.md");
-    expect(versions.map(({ source, detail }) => ({ source, detail }))).toEqual([
-      { source: "flow", detail: undefined },
-      { source: "flow", detail: "flows/tidy.flow.html" },
+    expect(versions.map(({ source, sourceRef }) => ({ source, sourceRef }))).toEqual([
+      { source: "copilot", sourceRef: undefined },
+      { source: "copilot", sourceRef: "anthropic/claude-x" },
+      { source: "flow", sourceRef: undefined },
+      { source: "flow", sourceRef: "flows/tidy.flow.html" },
     ]);
   });
 

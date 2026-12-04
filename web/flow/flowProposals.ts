@@ -10,6 +10,7 @@ import type { FlowGraph } from "../../src/protocol/types.ts";
 import type { ProposalLines, ProposalOutcome } from "../editProposal.ts";
 import { countText } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
+import { copilotSave } from "../services/saveQueue.ts";
 import type { FlowElements } from "./flowElements.ts";
 import { createFlowReview, linesOf } from "./flowReview.ts";
 import type { FlowView } from "./xyflowAdapter.ts";
@@ -185,7 +186,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
       const merge = mergeFlowChange(graphs.base, graphs.theirs, live);
       Object.assign(landed, { merge, prior: structuredClone(live) });
       return merge.changes.length > 0 ? merge.graph : undefined;
-    });
+    }, copilotSave(edit.model));
     const { merge, prior } = landed;
     if (!merge) return undefined;
     if (prior && !graphs.undo) onLines?.({ lines: linesOf(merge, prior), current: -1 });

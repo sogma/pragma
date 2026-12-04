@@ -173,6 +173,15 @@ describe("flowReview", () => {
 
   // The drawing isn't the Flow: what the writer may still change beside the
   // canvas is saved with the graph Accept or Reject comes back to.
+  it("names who made a change from outside the canvas on its save, and only on its own", () => {
+    const { scheduleSave, view } = setup();
+    const copilot = { source: "copilot", sourceRef: "anthropic/claude-x" } as const;
+    view.applyChange((live) => ({ ...live, nodes: live.nodes.slice(0, 1) }), copilot);
+    expect(scheduleSave.mock.lastCall?.[3]).toEqual(copilot);
+    view.setMetadata([{ key: "description", values: ["Joins the prompts."] }]);
+    expect(scheduleSave.mock.lastCall?.[3]).toBeUndefined();
+  });
+
   it("saves a metadata edit with the live graph, and keeps App mode's fields out of reach", () => {
     const { elements, review, scheduleSave, view } = setup();
     review.draw(base, theirs);

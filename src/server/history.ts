@@ -28,10 +28,10 @@ const KEEP_PER_FILE = 50;
 const EDIT_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_BYTES = 1024 * 1024;
 
-/** The write a version is kept for: who wrote, and for a Flow, which. */
+/** The write a version is kept for: who wrote, and which Flow or model. */
 export interface HistoryChange {
   source: HistorySource;
-  detail?: string;
+  sourceRef?: string;
 }
 
 /** Writes `content` over a space document, keeping the text it replaces
@@ -112,9 +112,9 @@ async function keepText({ spaceId, spacePath }: Target, content: string, change:
     const now = Date.now();
     if (change.source === "edit" && latest?.source === "edit" && now - latest.time < EDIT_INTERVAL_MS) return;
     const repeated = latest !== undefined && (await store.read(spaceId, spacePath, latest.id)) === content;
-    if (repeated && latest.source === change.source && latest.detail === change.detail) return;
+    if (repeated && latest.source === change.source && latest.sourceRef === change.sourceRef) return;
     const version: HistoryVersion = { id: randomUUID(), time: now, source: change.source };
-    if (change.detail !== undefined) version.detail = change.detail;
+    if (change.sourceRef !== undefined) version.sourceRef = change.sourceRef;
     await store.add(spaceId, spacePath, version, content);
     const dropped = versions.filter(
       (old, index) => (repeated && index === 0) || index >= KEEP_PER_FILE - 1 || now - old.time > KEEP_MS,

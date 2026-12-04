@@ -36,6 +36,7 @@ import {
   titleBarOf,
 } from "../core/documentContent.ts";
 import { stripExtension } from "../core/paths.ts";
+import type { ProposedBy } from "../editProposal.ts";
 import { diffWords } from "../lineDiff.ts";
 import type { SaveQueue, SaveSource } from "./saveQueue.ts";
 
@@ -52,8 +53,8 @@ export type DocumentEvent =
 export interface BodyChangeSource {
   origin?: unknown;
   userEvent?: string;
-  /** The Flow whose accepted proposal made the change, by its space path. */
-  proposedBy?: string;
+  /** Who proposed the accepted change that made it. */
+  proposedBy?: ProposedBy;
 }
 
 export interface DocumentModel {
@@ -148,13 +149,13 @@ export interface DocumentsDeps {
   fetchFile: (path: string) => Promise<FileResponse>;
 }
 
-// A restore and an accepted proposal say so in their transaction, a Flow's
-// proposal naming its Flow, and the save they make carries it, so History
-// labels the change by who made it.
+// A restore and an accepted proposal say so in their transaction, a
+// proposal naming its Flow or model, and the save they make carries it, so
+// History labels the change by who made it.
 function saveSourceOf({ userEvent, proposedBy }: BodyChangeSource): SaveSource | undefined {
   if (userEvent === "input.restore") return { source: "restored" };
   if (userEvent !== "input.proposal") return undefined;
-  return proposedBy === undefined ? { source: "copilot" } : { source: "flow", flow: proposedBy };
+  return proposedBy ?? { source: "copilot" };
 }
 
 function heldBy(frontmatter: string | undefined): Record<string, unknown> {

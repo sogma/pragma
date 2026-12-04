@@ -23,7 +23,7 @@ const VERSION: HistoryVersion = {
   id: "v1",
   time: new Date(2026, 10, 1, 14, 30).getTime(),
   source: "flow",
-  detail: "flows/tidy.flow.html",
+  sourceRef: "flows/tidy.flow.html",
 };
 const tabFor = (version: HistoryVersion = VERSION): Tab => ({ kind: "version", path: "notes/song.md", version });
 const current = { isCurrent: () => true };

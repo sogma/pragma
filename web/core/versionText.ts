@@ -13,7 +13,7 @@ export function replacedBy(version: HistoryVersion): string {
     case "copilot":
       return "Copilot";
     case "flow":
-      return version.detail === undefined ? "Flow" : `Flow: ${stripExtension(basenameOf(version.detail))}`;
+      return version.sourceRef === undefined ? "Flow" : `Flow: ${stripExtension(basenameOf(version.sourceRef))}`;
     case "links":
       return "Links updated";
     case "published":

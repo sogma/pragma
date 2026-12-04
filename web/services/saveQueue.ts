@@ -18,7 +18,11 @@ import {
 import { Emitter } from "../lib/emitter.ts";
 
 /** What wrote a save's content when it wasn't the writer's typing. */
-export type SaveSource = Required<Pick<PutFileRequestBody, "source">> & Pick<PutFileRequestBody, "flow">;
+export type SaveSource = Required<Pick<PutFileRequestBody, "source">> & Pick<PutFileRequestBody, "sourceRef">;
+
+/** A save of the copilot's change, naming the model its turn ran on. */
+export const copilotSave = (model: string | undefined): SaveSource =>
+  model === undefined ? { source: "copilot" } : { source: "copilot", sourceRef: model };
 
 export interface SaveQueueDeps {
   putFile: (path: string, content: string, baseRevision?: string, source?: SaveSource) => Promise<PutFileResponse>;
