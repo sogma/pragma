@@ -45,6 +45,20 @@
   color: var(--diff-del-fg);
 }
 
+/* The words a changed line differs from its pair by, a step deeper than
+   the line's own fill. */
+.diff-mark {
+  color: var(--diff-mark-fg);
+}
+
+.diff-line-add .diff-mark {
+  background: var(--diff-add-mark);
+}
+
+.diff-line-remove .diff-mark {
+  background: var(--diff-del-mark);
+}
+
 .diff-fold {
   padding: 2px 2ch;
   color: var(--text-muted);

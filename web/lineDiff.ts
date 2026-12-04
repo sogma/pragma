@@ -266,9 +266,129 @@ export function reviewHunks(before: string, after: string): TextHunk[] {
 // Unchanged lines kept visible on each side of a change.
 const CONTEXT = 3;
 
+// Character ranges of one line, `[from, to)`.
+type Marks = [from: number, to: number][];
+
+// Past this many cells a changed block's words aren't compared: its lines
+// show without marks, as a rewrite's do.
+const MARK_TABLE_CELLS = 1_000_000;
+
+// Each line's own share of ranges over the lines joined by "\n".
+function marksByLine(lines: readonly string[], ranges: Marks): Marks[] {
+  let start = 0;
+  return lines.map((line) => {
+    const end = start + line.length;
+    const own = ranges
+      .filter(([from, to]) => to > start && from < end)
+      .map(([from, to]): [number, number] => [Math.max(from, start) - start, Math.min(to, end) - start]);
+    start = end + 1;
+    return own;
+  });
+}
+
+interface MarkSide {
+  lines: readonly string[];
+  text: string;
+  tokens: string[];
+  // Where each line starts in `text`.
+  starts: number[];
+  marks: Marks;
+  pos: number;
+  line: number;
+  words: number[];
+  kept: number[];
+}
+
+function markSide(lines: readonly string[]): MarkSide {
+  const text = lines.join("\n");
+  const starts: number[] = [];
+  let at = 0;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 1;
+  }
+  const zeros = () => lines.map(() => 0);
+  return {
+    lines,
+    text,
+    tokens: text.match(WORD_TOKEN) ?? [],
+    starts,
+    marks: [],
+    pos: 0,
+    line: 0,
+    words: zeros(),
+    kept: zeros(),
+  };
+}
+
+/** The words a changed block's removed and added lines differ by, each
+ * line's ranges in order. Nothing when one side is empty. A line that kept
+ * fewer than half its words gets none: it would be marked end to end. */
+export function lineWordMarks(
+  removed: readonly string[],
+  added: readonly string[],
+): { removed: Marks[]; added: Marks[] } | undefined {
+  if (!removed.length || !added.length) return undefined;
+  const a = markSide(removed);
+  const b = markSide(added);
+  if (a.tokens.length * b.tokens.length > MARK_TABLE_CELLS) return undefined;
+  const step = (side: MarkSide, value: string, equal: boolean) => {
+    if (isWord(value)) {
+      while (side.line + 1 < side.starts.length && side.pos >= side.starts[side.line + 1]) side.line++;
+      side.words[side.line]++;
+      if (equal) side.kept[side.line]++;
+    }
+    if (!equal) {
+      // Two changes a run of spaces apart on one line read as one phrase.
+      const last = side.marks.at(-1);
+      const to = side.pos + value.length;
+      if (last && /^[^\S\n]*$/.test(side.text.slice(last[1], side.pos))) last[1] = to;
+      else side.marks.push([side.pos, to]);
+    }
+    side.pos += value.length;
+  };
+  for (const { type, value } of diffSeq(a.tokens, b.tokens)) {
+    if (type !== "add") step(a, value, type === "equal");
+    if (type !== "remove") step(b, value, type === "equal");
+  }
+  const own = (side: MarkSide) =>
+    marksByLine(side.lines, side.marks).map((marks, i) =>
+      side.kept[i] < REWRITTEN_BELOW * side.words[i] ? [] : marks,
+    );
+  return { removed: own(a), added: own(b) };
+}
+
+// Each changed line's word marks, by its index in `ops`.
+function marksByOp(ops: readonly LineDiffOp[]): Map<number, Marks> {
+  const byOp = new Map<number, Marks>();
+  let i = 0;
+  while (i < ops.length) {
+    if (ops[i].type === "equal") {
+      i++;
+      continue;
+    }
+    const removed: number[] = [];
+    const added: number[] = [];
+    for (; i < ops.length && ops[i].type !== "equal"; i++) (ops[i].type === "remove" ? removed : added).push(i);
+    const marks = lineWordMarks(
+      removed.map((at) => ops[at].text),
+      added.map((at) => ops[at].text),
+    );
+    if (!marks) continue;
+    removed.forEach((at, k) => {
+      byOp.set(at, marks.removed[k]);
+    });
+    added.forEach((at, k) => {
+      byOp.set(at, marks.added[k]);
+    });
+  }
+  return byOp;
+}
+
 /** Builds the `.diff` DOM for a confirm card. A long run of unchanged lines
  * with no change nearby collapses to a "⋯ N unchanged lines" row, so a small
- * edit in a big file stays readable. */
+ * edit in a big file stays readable, and the words a changed line's pair
+ * differ by are marked inside it. */
 export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
   const container = document.createElement("div");
   container.className = "diff";
@@ -287,7 +407,8 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
     return false;
   });
 
-  const appendLine = (type: DiffOpType, text: string): void => {
+  const marks = marksByOp(ops);
+  const appendLine = (type: DiffOpType, text: string, own: Marks = []): void => {
     const row = document.createElement("div");
     row.className = `diff-line diff-line-${type}`;
     const gutter = document.createElement("span");
@@ -296,7 +417,17 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
     gutter.textContent = type === "add" ? "+" : type === "remove" ? "−" : " ";
     const body = document.createElement("span");
     body.className = "diff-text";
-    body.textContent = text === "" ? " " : text;
+    let pos = 0;
+    for (const [from, to] of own) {
+      if (from > pos) body.append(text.slice(pos, from));
+      const word = document.createElement("span");
+      word.className = "diff-mark";
+      word.textContent = text.slice(from, to);
+      body.append(word);
+      pos = to;
+    }
+    if (pos < text.length) body.append(text.slice(pos));
+    if (text === "") body.textContent = " ";
     row.append(gutter, body);
     container.appendChild(row);
   };
@@ -304,7 +435,7 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
   let i = 0;
   while (i < ops.length) {
     if (ops[i].type !== "equal" || nearChange[i]) {
-      appendLine(ops[i].type, ops[i].text);
+      appendLine(ops[i].type, ops[i].text, marks.get(i));
       i++;
       continue;
     }

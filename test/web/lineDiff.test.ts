@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffWords, reviewHunks, type TextHunk } from "../../web/lineDiff.ts";
+import { diffWords, lineWordMarks, reviewHunks, type TextHunk } from "../../web/lineDiff.ts";
 
 function apply(text: string, hunks: readonly TextHunk[]): string {
   let out = text;
@@ -125,5 +125,47 @@ describe("reviewHunks", () => {
       ["**bold** and *em* `code`\n- item one\n- item two\n", "**bolder** and *em*\n- item 1\n\n- item two, longer\n"],
     ];
     for (const [before, after] of pairs) expect(apply(before, reviewHunks(before, after))).toBe(after);
+  });
+});
+
+describe("lineWordMarks", () => {
+  const words = (lines: string[], marks: [number, number][][]) =>
+    lines.map((line, i) => marks[i].map(([from, to]) => line.slice(from, to)));
+
+  it("marks the words a changed line differs from its pair by", () => {
+    const removed = ["Publish draft: gh workflow run publish.yml --ref v0.6.7"];
+    const added = ["Publish draft: gh workflow run publish.yml --ref v0.6.8"];
+    const marks = lineWordMarks(removed, added);
+    expect(marks && words(removed, marks.removed)).toEqual([["7"]]);
+    expect(marks && words(added, marks.added)).toEqual([["8"]]);
+  });
+
+  it("joins changes only spaces apart into one mark", () => {
+    const removed = ["the quick brown fox jumps over the dog"];
+    const added = ["the slow red fox jumps over the dog"];
+    const marks = lineWordMarks(removed, added);
+    expect(marks && words(removed, marks.removed)).toEqual([["quick brown"]]);
+    expect(marks && words(added, marks.added)).toEqual([["slow red"]]);
+  });
+
+  it("splits a block's marks among its lines, leaving a line with no pair unmarked", () => {
+    const removed = ["one two three four", "five six seven eight"];
+    const added = ["one two 3 four", "five six seven eight", "nine ten"];
+    const marks = lineWordMarks(removed, added);
+    expect(marks && words(removed, marks.removed)).toEqual([["three"], []]);
+    expect(marks && words(added, marks.added)).toEqual([["3"], [], []]);
+  });
+
+  it("leaves a rewritten line unmarked, and still marks a light edit beside it", () => {
+    const removed = ["The quick fox jumps over the lazy dog today.", "A line rewritten from top to bottom."];
+    const added = ["The slow fox jumps over the lazy dog today.", "Nothing of the old wording survives."];
+    const marks = lineWordMarks(removed, added);
+    expect(marks && words(removed, marks.removed)).toEqual([["quick"], []]);
+    expect(marks && words(added, marks.added)).toEqual([["slow"], []]);
+  });
+
+  it("marks nothing where one side is empty", () => {
+    expect(lineWordMarks([], ["new line"])).toBeUndefined();
+    expect(lineWordMarks(["old line"], [])).toBeUndefined();
   });
 });

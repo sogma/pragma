@@ -89,6 +89,17 @@ describe("the version pane", () => {
     expect(lines("add")).toEqual(["next line"]);
   });
 
+  it("marks the words a changed line differs by", async () => {
+    answers.set("v1", { content: "kept\nthe older line here\n", next: "kept\nthe newer line here\n" });
+    const { pane } = setup();
+    await pane.setInput(tabFor(), current);
+
+    const marked = (type: "add" | "remove") =>
+      [...pane.element.querySelectorAll(`.diff-line-${type} .diff-mark`)].map((mark) => mark.textContent);
+    expect(marked("remove")).toEqual(["older"]);
+    expect(marked("add")).toEqual(["newer"]);
+  });
+
   it("switches to everything changed since, and back, keeping the switch it was clicked on", async () => {
     answers.set("v1", { content: "kept\nolder line\n", next: "kept\nnext line\n", current: "kept\nnewer line\n" });
     const { pane, lines, scope, pressed } = setup();

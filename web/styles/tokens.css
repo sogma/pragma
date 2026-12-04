@@ -258,6 +258,11 @@
   --diff-add-fg: #16a34a;
   --diff-del-bg: #f9c9cf;
   --diff-del-fg: var(--color-danger);
+  /* The changed words inside a line diff's added and removed lines. In dark
+     the deeper fills are lighter, so their text goes white to keep 4.5:1. */
+  --diff-add-mark: #8fd1a8;
+  --diff-del-mark: #f19aa6;
+  --diff-mark-fg: var(--text-primary);
   /* A proposal's Accept all, filled in the inserted text's green, a step
      deeper than the palette's so white reads on it, and its Reject all, in
      red text a step deeper than --color-danger for the same reason. A
@@ -367,6 +372,9 @@ html[data-theme="dark"] {
   --diff-add-bg: #265f3b;
   --diff-add-fg: #4ade80;
   --diff-del-bg: #73272a;
+  --diff-add-mark: #317d4d;
+  --diff-del-mark: #a3383e;
+  --diff-mark-fg: #fff;
   --run-button-bg: #2a2a2a;
   --run-button-bg-hover: #333;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
