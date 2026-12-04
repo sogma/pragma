@@ -15,6 +15,7 @@ import { displayName, fileTypeClass, fileTypeLabel } from "../../core/paths.ts";
 import { replacedBy } from "../../core/versionText.ts";
 import { dateTimeLabel, shortWhen, versionWhen } from "../../lib/dateText.ts";
 import { el, renderTreeIcon } from "../../lib/dom.ts";
+import { flash } from "../../lib/flash.ts";
 
 export interface HistorySectionDeps {
   /** Whether the space still holds the file. */
@@ -29,6 +30,8 @@ export interface HistorySection {
   readonly body: HTMLElement;
   // Reads the files afresh and draws them.
   refresh(): void;
+  // Reads afresh, then brings up the file with its changes open, flashed.
+  reveal(path: string): Promise<void>;
   // Where the section's header shows how many files it lists.
   showCountIn(setCount: (text: string) => void): void;
 }
@@ -59,20 +62,49 @@ export function createHistorySection(deps: HistorySectionDeps): HistorySection {
   const open = new Set<string>();
   const versions = new Map<string, HistoryVersion[]>();
 
-  async function refresh(): Promise<void> {
+  let unread = false;
+  // Only the latest read draws: opening the section starts a read of its own,
+  // and one that lands late would draw over a reveal's rows and its flash.
+  let reads = 0;
+  async function refresh(): Promise<boolean> {
+    const read = ++reads;
+    let next: HistoryFile[] = [];
+    let failed = false;
     try {
-      files = await fetchHistoryFiles();
-      message.textContent = "No earlier versions yet.";
+      next = await fetchHistoryFiles();
     } catch {
-      files = [];
-      message.textContent = "Couldn't read the history.";
+      failed = true;
     }
+    if (read !== reads) return false;
+    files = next;
+    unread = failed;
+    message.textContent = unread ? "Couldn't read the history." : "No earlier versions yet.";
     versions.clear();
     for (const path of [...open]) {
       if (!files.some((file) => file.path === path)) open.delete(path);
       else await readVersions(path);
     }
+    if (read !== reads) return false;
     render();
+    return true;
+  }
+
+  // A file with no versions kept says so where its row would be.
+  async function reveal(path: string): Promise<void> {
+    open.add(path);
+    if (!(await refresh())) return;
+    const label = list.querySelector<HTMLElement>(`.history-file > .node-label[data-path="${CSS.escape(path)}"]`);
+    if (label) {
+      label.scrollIntoView({ block: "nearest" });
+      flash(label);
+      return;
+    }
+    if (!unread) {
+      const name = displayName({ name: basenameOf(path), type: "file" }, deps.showExtensions());
+      message.textContent = `No earlier versions of ${name} yet.`;
+    }
+    message.hidden = false;
+    flash(message);
   }
 
   async function readVersions(path: string): Promise<void> {
@@ -97,6 +129,7 @@ export function createHistorySection(deps: HistorySectionDeps): HistorySection {
     row.classList.toggle("gone", gone);
     const label = el("span", "node-label");
     label.setAttribute("aria-expanded", String(open.has(file.path)));
+    label.dataset.path = file.path;
     label.dataset.tooltip = gone ? `${file.path}, deleted` : file.path;
     const name = basenameOf(file.path);
     const type = fileTypeClass(file.path);
@@ -140,6 +173,7 @@ export function createHistorySection(deps: HistorySectionDeps): HistorySection {
   return {
     body,
     refresh: () => void refresh(),
+    reveal,
     showCountIn(set) {
       setCount = set;
     },

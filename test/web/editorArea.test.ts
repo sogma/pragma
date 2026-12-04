@@ -475,6 +475,12 @@ describe("editor area", () => {
     commands.register({ id: "tree.delete", label: "Delete", when: isRow, run: vi.fn() });
     commands.register({ id: "space.reveal", label: "Reveal in space", run: vi.fn() });
     commands.register({ id: "library.show", label: "Reveal in library", when: () => false, run: vi.fn() });
+    commands.register({
+      id: "history.reveal",
+      label: "Open history",
+      when: (_, arg) => typeof arg === "object" && arg !== null && "file" in arg,
+      run: vi.fn(),
+    });
     commands.register({ id: "file.showInFolder", label: "Reveal in File Explorer", run: vi.fn() });
     installCopyPath({
       commands,
@@ -499,6 +505,7 @@ describe("editor area", () => {
       ["Replace…", "find"],
       ["Rename…", "file"],
       ["Reveal in space", "file"],
+      ["Open history", "file"],
       ["Reveal in File Explorer", "file"],
       ["Copy path", "file"],
       ["Move to trash", "trash"],
@@ -565,6 +572,7 @@ describe("editor area", () => {
     expect(file.map((item) => item.label)).toEqual([
       "Rename…",
       "Reveal in space",
+      "Open history",
       "Reveal in File Explorer",
       "Copy path",
     ]);
@@ -606,6 +614,7 @@ describe("editor area", () => {
     expect(fileGroup(0)).toEqual([
       ["tree.rename", row("a.md", "file")],
       ["space.reveal", { file: "a.md" }],
+      ["history.reveal", { file: "a.md" }],
       ["file.showInFolder", { file: "a.md" }],
       ["Copy path", { file: "a.md" }],
       ["tree.delete", row("a.md", "file")],

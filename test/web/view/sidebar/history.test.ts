@@ -2,6 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryFile, HistoryVersion } from "../../../../web/core/apiClient.ts";
 
+// jsdom has no scrollIntoView, which a revealed row calls.
+Element.prototype.scrollIntoView ??= () => {};
+
 const files: HistoryFile[] = [];
 const versions = new Map<string, HistoryVersion[]>();
 
@@ -71,6 +74,52 @@ describe("the History section", () => {
 
     rows()[0].click();
     expect(versionRows()).toHaveLength(0);
+  });
+
+  it("reveals a file read afresh, its changes open and its row flashed", async () => {
+    files.push({ path: "a.md", latest: NOW });
+    const { history, rows } = section();
+    history.refresh();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    // A save since the last read kept the second file's first version.
+    files.unshift({ path: "notes/b.md", latest: NOW + HOUR });
+    versions.set("notes/b.md", [{ id: "v1", time: NOW + HOUR, source: "copilot" }]);
+
+    await history.reveal("notes/b.md");
+    const row = rows()[0];
+    expect(row.dataset.path).toBe("notes/b.md");
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(row.classList.contains("flash")).toBe(true);
+    expect([...history.body.querySelectorAll(".history-source")].map((source) => source.textContent)).toEqual([
+      "Copilot",
+    ]);
+  });
+
+  it("says a revealed file has no versions in its row's place", async () => {
+    files.push({ path: "a.md", latest: NOW });
+    const { history, rows } = section();
+    await history.reveal("plans/new.md");
+    const message = history.body.querySelector<HTMLElement>(".stack-section-message");
+    expect(message?.textContent).toBe("No earlier versions of new yet.");
+    expect(message?.hidden).toBe(false);
+    expect(message?.classList.contains("flash")).toBe(true);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("draws only its latest read, so an earlier one landing late can't redraw over a reveal", async () => {
+    const { fetchHistoryFiles } = await import("../../../../web/core/apiClient.ts");
+    let land: (files: HistoryFile[]) => void = () => undefined;
+    vi.mocked(fetchHistoryFiles).mockImplementationOnce(() => new Promise((resolve) => (land = resolve)));
+    files.push({ path: "a.md", latest: NOW });
+    const { history, rows } = section();
+    history.refresh();
+    await history.reveal("a.md");
+    const revealed = rows()[0];
+    expect(revealed.classList.contains("flash")).toBe(true);
+
+    land([]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rows()[0]).toBe(revealed);
   });
 
   it("marks a file the space no longer holds as deleted", async () => {

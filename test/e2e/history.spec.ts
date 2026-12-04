@@ -65,6 +65,22 @@ test("compares a version with the file, and restores it as an edit Undo takes ba
   await closeOthers(page);
 });
 
+test("opens a file's history from its tab, its changes shown and its row flashed", async ({ page, request }) => {
+  const name = `history-tab-${Date.now()}`;
+  await noteWithOneVersion(request, name);
+
+  await page.goto("/");
+  await (await treeRow(page, `${name}.md`)).click();
+  await expect(page.locator(".editor-cm")).toContainText("second draft");
+  await page.locator(".editor-tab.active").click({ button: "right" });
+  await page.locator(".context-menu button", { hasText: "Open history" }).click();
+
+  const file = page.locator(".history-file").filter({ has: page.locator(".node-name", { hasText: name }) });
+  await expect(file.locator(":scope > .node-label")).toHaveClass(/\bflash\b/);
+  await expect(file.locator(".history-version .history-source")).toHaveText(["You"]);
+  if ((await page.locator(".editor-tab").count()) > 1) await closeOthers(page);
+});
+
 test("brings back a deleted file from its version", async ({ page, request }) => {
   const name = `history-gone-${Date.now()}`;
   await noteWithOneVersion(request, name);

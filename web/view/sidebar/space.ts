@@ -1241,6 +1241,25 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       if (path !== undefined) revealEntry(path);
     },
   });
+  // A space file's changes, from its tab, as `{ file }`. Offered whether or
+  // not History lists it, since a save keeps a version without re-reading
+  // the section: the reveal reads afresh and says so when it has none.
+  const historyFileOf = (arg: unknown): string | undefined => {
+    const path = typeof arg === "object" && arg !== null && "file" in arg ? arg.file : undefined;
+    return typeof path === "string" && !isLibraryPath(path) ? path : undefined;
+  };
+  commands.register({
+    id: "history.reveal",
+    label: "Open history",
+    when: (_, arg) => historyFileOf(arg) !== undefined,
+    run: (_, arg) => {
+      const path = historyFileOf(arg);
+      if (path === undefined) return;
+      deps.show();
+      if (!historySection.isOpen()) historySection.setOpen(true);
+      void history.reveal(path);
+    },
+  });
   // A preset picker's Manage row, as `{ kind }`.
   const presetKindIn = (arg: unknown): PresetKind | undefined => {
     const kind = typeof arg === "object" && arg !== null && "kind" in arg ? arg.kind : undefined;

@@ -962,10 +962,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   };
   deps.menus.register(ROW_CARD_MENU, rowFileItems);
   deps.menus.register(ROW_MENU, rowFileItems);
-  // The tab's file or folder: its name, its bookmark, where it sits and its
-  // path, then its trash. Both views' Reveal get it, each offering itself
-  // only for what its own view lists. A folder's tab never offers the
-  // folder's trash, as no key or palette entry does.
+  // The tab's file or folder: its name, its bookmark, where it sits, its
+  // history and its path, then its trash. Both views' Reveal get it, each
+  // offering itself only for what its own view lists. A folder's tab never
+  // offers the folder's trash, as no key or palette entry does.
   const fileItems = (target: TabTarget): MenuItem[] => {
     const tab = pillTab(target)?.tab;
     if (!tab || tab.kind === "empty" || isCarriedTab(tab)) return [];
@@ -977,6 +977,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       { command: "bookmarks.edit", arg: target, group: "file" },
       { command: "space.reveal", arg: entry, group: "file" },
       { command: "library.show", arg: entry, group: "file" },
+      { command: "history.reveal", arg: entry, group: "file" },
       { command: "file.showInFolder", arg: entry, group: "file" },
       // The space's own top has no path to copy.
       ...(tab.path ? [copyPathItem({ group: "file", arg: entry })] : []),
