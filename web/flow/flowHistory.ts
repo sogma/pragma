@@ -10,7 +10,7 @@
 // Keys typed into one field stay one step until a pointer press or another
 // field takes over: the field's own Undo takes typing back in finer steps.
 
-import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
+import { APPLET_NODE_TYPE, withoutFrame } from "../../src/protocol/appletNode.ts";
 import { canonicalize } from "../../src/protocol/canonical.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { missingPortIds } from "../../src/protocol/flowProblems.ts";
@@ -55,12 +55,6 @@ const FLOW_LIMIT = 10;
 
 const canonical = (value: unknown): string => JSON.stringify(canonicalize(value));
 const frameKey = (node: FlowNodeInstance): string => JSON.stringify([node.id, node.config.appletPath]);
-
-function withoutFrame(node: FlowNodeInstance): FlowNodeInstance {
-  if (node.type !== APPLET_NODE_TYPE) return node;
-  const { state, outputs, ...config } = node.config;
-  return { ...node, config };
-}
 
 function record(graph: FlowGraph, frames: Map<string, Frame>): Recorded {
   const { viewport, appModeActive, ...rest } = graph;

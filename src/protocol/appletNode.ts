@@ -6,6 +6,7 @@ import {
   type AppletPorts,
   appletRefusal,
   type FlowGraph,
+  type FlowNodeInstance,
   type FlowPort,
   isBase64,
   RASTER_IMAGE_MEDIA_TYPES,
@@ -27,6 +28,15 @@ export interface AppletNodeConfig {
   ports?: AppletPorts;
   state?: unknown;
   outputs?: Record<string, PortValue>;
+}
+
+/** The node without what its Applet's frame wrote into its config, `state`
+ * and `outputs`: those are the Applet's own, which no Undo step and no
+ * change from outside the canvas takes back or sets. */
+export function withoutFrame(node: FlowNodeInstance): FlowNodeInstance {
+  if (node.type !== APPLET_NODE_TYPE) return node;
+  const { state, outputs, ...config } = node.config;
+  return { ...node, config };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

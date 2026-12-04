@@ -14,6 +14,7 @@ import {
   type HandleType as XYHandleType,
 } from "@xyflow/system";
 import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
+import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
 import { FLOW_NODE_REGISTRY, nodeCapabilities, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -52,7 +53,7 @@ import { brokerCapability, flowBrokerCapabilities, flowUnattendedGrant } from ".
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { measureHandles, meetingPoint } from "./joinedPins.ts";
 import { createModelFields } from "./modelOptions.ts";
-import { freshNode, nextIdSuffix } from "./newNodes.ts";
+import { freshNode } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, NODE_WIDTH, type NodeCardDeps } from "./nodeCard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
 import { createWires } from "./wires.ts";
@@ -319,17 +320,12 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const renderConnectionLine = (): void => wires.drawConnection(connectionState, canvasView.transform());
 
   function addEdge(connection: Connection): void {
-    const id = `e-${connection.source}-${connection.sourceHandle}-${connection.target}-${connection.targetHandle}`;
-    if (graph.edges.some((e) => e.id === id)) return;
     if (!connection.sourceHandle || !connection.targetHandle) return;
     // xyflow calls a pin a handle; the saved graph keeps Pragma's own names (protocol.md, Storage).
-    const edge: FlowEdgeInstance = {
-      id,
-      source: connection.source,
-      sourcePort: connection.sourceHandle,
-      target: connection.target,
-      targetPort: connection.targetHandle,
-    };
+    const { source, sourceHandle: sourcePort, target, targetHandle: targetPort } = connection;
+    const ends = { source, sourcePort, target, targetPort };
+    const edge: FlowEdgeInstance = { id: wireId(ends), ...ends };
+    if (graph.edges.some((e) => e.id === edge.id)) return;
     // An input port takes at most one edge — connecting a new one replaces
     // whatever was already wired into this exact (target, targetPort),
     // the way dragging onto an already-filled config field overwrites.
@@ -546,8 +542,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   async function createNode(type: string, x: number, y: number, seed?: NodeConfig): Promise<void> {
     const definition = FLOW_NODE_REGISTRY[type];
     if (!definition) return;
-    const flowNode = freshNode(definition, `${type}-${nextNodeSuffix++}`, { x, y }, seed);
-    const added = withEnd(flowNode, () => `forEachEnd-${nextNodeSuffix++}`);
+    const flowNode = freshNode(definition, newNodeId(type, nextNodeSuffix++), { x, y }, seed);
+    const added = withEnd(flowNode, () => newNodeId("forEachEnd", nextNodeSuffix++));
     graph.nodes.push(...added);
     // A seeded path is a file the writer just dragged in. The grant and the
     // picker's first read are both checked against the graph on disk, so the
@@ -570,7 +566,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     // instance authored against the current shape.
     const flowNode: FlowNodeInstance = {
       ...structuredClone(source),
-      id: `${source.type}-${nextNodeSuffix++}`,
+      id: newNodeId(source.type, nextNodeSuffix++),
       position: { x: source.position.x + 30, y: source.position.y + 30 },
     };
     graph.nodes.push(flowNode);
