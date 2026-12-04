@@ -59,6 +59,7 @@ afterEach(() => {
 function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists(), pictures = stubPictures()) {
   const add = vi.fn();
   const openPath = vi.fn();
+  const preview = vi.fn();
   const onCount = vi.fn();
   const fetchJobs = vi.fn(async () => ({ jobs: answer }));
   const markJobsShown = vi.fn(async () => undefined);
@@ -68,6 +69,7 @@ function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists(), pi
   jobs = createFlowJobs({
     notices: { add },
     openPath,
+    preview,
     onCount,
     feed,
     dialog: { confirm },
@@ -75,7 +77,18 @@ function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists(), pi
     modelLists,
     pictures,
   });
-  return { add, openPath, onCount, feed, confirm, cancelJob, fetchJobs, markJobsShown, element: jobs.element };
+  return {
+    add,
+    openPath,
+    preview,
+    onCount,
+    feed,
+    confirm,
+    cancelJob,
+    fetchJobs,
+    markJobsShown,
+    element: jobs.element,
+  };
 }
 
 const run = (id: number, fields: Partial<CanvasRunInfo> = {}): CanvasRunInfo => ({
@@ -104,7 +117,7 @@ describe("createFlowJobs", () => {
   });
 
   it("lists running and ended jobs, tells only a clip saved with nobody waiting, and says them shown", async () => {
-    const { element, add, markJobsShown, openPath } = setUp([
+    const { element, add, markJobsShown, openPath, preview } = setUp([
       live("a"),
       live("b", { stage: "saved", file: "clips/video-b.mp4", endedAt: Date.now() }),
       live("c", { stage: "saved", file: "clips/video-c.mp4", endedAt: Date.now(), delivered: true }),
@@ -123,8 +136,14 @@ describe("createFlowJobs", () => {
     ]);
     expect(markJobsShown).toHaveBeenCalledWith(["b", "c", "d"], []);
 
-    (element.querySelector("button.flow-jobs-row") as HTMLButtonElement).click();
-    expect(openPath).toHaveBeenCalledWith("clips/video-b.mp4", undefined);
+    // A click shows the file over the Flow, the arrows stepping through
+    // every file the list saved; the middle button opens it in a tab.
+    const saved = element.querySelectorAll<HTMLButtonElement>("button.flow-jobs-row");
+    saved[1].click();
+    expect(preview).toHaveBeenCalledWith(["clips/video-b.mp4", "clips/video-c.mp4"], 1);
+    expect(openPath).not.toHaveBeenCalled();
+    saved[0].dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(openPath).toHaveBeenCalledWith("clips/video-b.mp4", "tab");
   });
 
   it("pictures what a saved job made, at once on every draw after its first, and nothing a job that failed", async () => {
@@ -432,7 +451,7 @@ describe("createFlowJobs", () => {
     expect(texts(element, ".flow-jobs-title")[0]).toMatch(/^Generate Image · started /);
     expect(texts(element, ".flow-jobs-settings")[0]).toBe("seedance_2_5 · 3:2");
     expect(texts(element, ".flow-jobs-stage")).toContain("The job ended without an image.");
-    expect(element.querySelector("button.flow-jobs-row")?.getAttribute("data-tooltip")).toBe("Open the image");
+    expect(element.querySelector("button.flow-jobs-row")?.getAttribute("data-tooltip")).toBe("Preview the image");
     expect(add.mock.calls.map(([, , notice]) => [notice.kind, notice.label])).toEqual([
       ["IMAGE", "Generate Image · higgsfield/seedance_2_5"],
       ["IMAGE", "Generate Image · higgsfield/seedance_2_5"],

@@ -44,9 +44,12 @@ function setUp(answer: JobView[]) {
   const confirm = vi.fn(async (_options: ConfirmOptions) => true);
   const cancelJob = vi.fn(async () => undefined);
   const onCount = vi.fn();
+  const openPath = vi.fn();
+  const preview = vi.fn();
   runs = createToolkitRuns({
     confirm,
-    openPath: vi.fn(),
+    openPath,
+    preview,
     onCount,
     feed: createJobsFeed({ fetchJobs, markJobsShown }),
     cancelJob,
@@ -64,6 +67,8 @@ function setUp(answer: JobView[]) {
     add,
     stop,
     openToSide,
+    openPath,
+    preview,
     fetchJobs,
     markJobsShown,
     confirm,
@@ -157,6 +162,24 @@ describe("createToolkitRuns", () => {
       "blob:renders/kite-3f2a.mp4",
     );
   });
+
+  it("shows a saved file over the open tab on a click, and opens it in a tab on the middle button", async () => {
+    const answer = [job("j1", { stage: "saved", file: "renders/kite-3f2a.mp4", endedAt: Date.now() })];
+    const { element, runs, add, openPath, preview } = setUp(answer);
+    runs.show("shots.md");
+    const listed = add("Make clip");
+    listed.jobStarting("start-1")("j1");
+    listed.ended();
+    await vi.advanceTimersByTimeAsync(2000);
+    const row = element.querySelector<HTMLButtonElement>("button.flow-jobs-row");
+    expect(row?.getAttribute("data-tooltip")).toBe("Preview the clip");
+
+    row?.click();
+    expect(preview).toHaveBeenCalledWith(["renders/kite-3f2a.mp4"], 0);
+    expect(openPath).not.toHaveBeenCalled();
+    row?.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(openPath).toHaveBeenCalledWith("renders/kite-3f2a.mp4", "tab");
+  });
 });
 
 describe("a run's ask", () => {
@@ -188,6 +211,17 @@ describe("a run's ask", () => {
     void add("Make clips").ask(ask, new AbortController().signal);
     element.querySelectorAll<HTMLButtonElement>(".flow-jobs-ask-file")[1].click();
     expect(openToSide).toHaveBeenCalledWith("notes/dawn.md");
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("shows a picture it made over the open tab, the arrows stepping through its pictures", () => {
+    const { element, runs, add, preview, openToSide, stop } = setUp([]);
+    runs.show("shots.md");
+    const pictures = { ...ask, files: ["renders/dawn.png", "notes/dawn.md", "renders/dusk.png"] };
+    void add("Make clips").ask(pictures, new AbortController().signal);
+    element.querySelectorAll<HTMLImageElement>(".flow-jobs-ask img")[1].click();
+    expect(preview).toHaveBeenCalledWith(["renders/dawn.png", "renders/dusk.png"], 1);
+    expect(openToSide).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
   });
 

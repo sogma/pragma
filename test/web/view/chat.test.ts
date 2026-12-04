@@ -27,6 +27,7 @@ import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
+import { createStagePreview } from "../../../web/services/stagePreview.ts";
 import { CHAT_LINK_MENU, CHAT_ROW_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
 import { fakeDrag } from "../support/drag.ts";
 
@@ -130,7 +131,14 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       },
     },
     trashEntry: vi.fn(async () => ({})),
-    imageStage: () => ({ host: document.getElementById("pane-host") as HTMLElement, context: "art" }),
+    stagePreview: createStagePreview({
+      stage: () => ({ host: document.getElementById("pane-host") as HTMLElement, context: "art" }),
+      loadFile: vi.fn(),
+      formats: createFormats(),
+      contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
+      dialog: createDialogService(),
+      openPath: vi.fn(),
+    }),
     ...overrides,
   };
   chat = wireChat(deps);
@@ -1073,7 +1081,7 @@ describe("an image card", () => {
 
     (tiles()[1].querySelector("img") as HTMLImageElement).click();
     const host = document.getElementById("pane-host") as HTMLElement;
-    const box = host.querySelector<HTMLElement>(":scope > .chat-image-preview");
+    const box = host.querySelector<HTMLElement>(":scope > .stage-preview");
     const shownSrc = () => box?.querySelector(".file-preview-frame img")?.getAttribute("src");
     expect(shownSrc()).toBe(`/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("by night 2.png")}`);
     expect(document.activeElement).toBe(box);

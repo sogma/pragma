@@ -540,12 +540,12 @@ async function main(): Promise<void> {
   const toolkitPanel = createToolkitPanel(
     { buttons: buttonList, results: actionResults },
     {
-      target: toolkitTargets.target,
-      activePath: toolkitTargets.activePath,
+      ...toolkitTargets,
       tabs: () => tabs,
       confirm: (options) => dialog.confirm(options),
       reveal: () => inspector.show("tools"),
       start: (invocation, actionId, row) => toolkitRunner.start(invocation, actionId, row),
+      previewFiles: (paths, index) => editorArea.stagePreview.showFiles(paths, index),
       contextMenu,
       modelLists,
     },
@@ -786,7 +786,7 @@ async function main(): Promise<void> {
     tabs,
     ...paneDeps,
     trashEntry: space.trash,
-    imageStage: () => editorArea.focusedStage(),
+    stagePreview: editorArea.stagePreview,
   });
   for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed]) on(chat.follow);
 

@@ -339,14 +339,18 @@ describe("editor area", () => {
     expect(strips().map((strip) => strip.classList.contains("unfocused"))).toEqual([false, true]);
   });
 
-  it("names the focused group's pane host as the stage over the open tab, with its tab's context", async () => {
+  it("shows a side panel's files over the focused group's pane", async () => {
     const { tabs, area, columns } = await setup();
     await tabs.openEntry("a.md");
     await tabs.openToSide("b.md");
-    const hosts = columns().map((column) => column.querySelector(".editor-pane-host"));
-    expect(area.focusedStage()).toEqual({ host: hosts[1], context: "" });
+    const hosts = columns().map((column) => column.querySelector(".editor-pane-host") as HTMLElement);
+    const shownOver = (host: HTMLElement) =>
+      host.querySelector<HTMLElement>(":scope > .stage-preview .file-preview")?.hidden === false;
+    area.stagePreview.showFiles(["renders/dawn.png"], 0);
+    expect(hosts.map(shownOver)).toEqual([false, true]);
     columns()[0].dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(area.focusedStage().host).toBe(hosts[0]);
+    area.stagePreview.showFiles(["renders/dawn.png"], 0);
+    expect(hosts.map(shownOver)).toEqual([true, false]);
   });
 
   it("flashes the tab a run opens beside, and leaves the writer's strip focused", async () => {

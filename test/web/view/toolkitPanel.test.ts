@@ -73,6 +73,7 @@ function setup() {
       tabs: () => tabs,
       reveal,
       start,
+      previewFiles: vi.fn(),
       confirm,
       contextMenu: { open: menuOpen, isOpen: menuIsOpen, close: menuClose } as unknown as ContextMenuService,
       modelLists: emptyModelLists(),

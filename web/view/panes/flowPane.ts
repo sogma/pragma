@@ -141,19 +141,20 @@ export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescripto
 
 type ResultPreviewDeps = Omit<FilePreviewDeps, "host" | "refocus" | "count" | "fileAt" | "openInPlace" | "shown">;
 
-// A Generate node's result over the whole pane, canvas or App mode, with
-// the gallery's preview: one file, so no arrows, and a double-click or
-// Enter opens nothing. While it shows, the pane's box holds focus for its
-// keys, off the canvas, whose own keys would act on the node behind it.
+// A Generate node's result, or a file the Tools tab's jobs saved, over the
+// whole pane, canvas or App mode, with the gallery's preview: the arrows
+// step through the files it was shown with, and a double-click or Enter
+// opens nothing. While it shows, the pane's box holds focus for its keys,
+// off the canvas, whose own keys would act on the node behind it.
 function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
-  let file: PreviewFile | undefined;
+  let files: readonly PreviewFile[] = [];
   // Where focus was as the preview opened, given back as it closes.
   let opener: HTMLElement | undefined;
   const preview = createFilePreview({
     ...deps,
     host,
-    count: () => (file ? 1 : 0),
-    fileAt: (index) => (index === 0 ? file : undefined),
+    count: () => files.length,
+    fileAt: (index) => files[index],
     refocus: () => {
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     },
@@ -166,15 +167,18 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
   const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => preview.fit());
   resize?.observe(host);
   return {
-    show(path: string) {
+    show(paths: readonly string[], index: number) {
       const focused = document.activeElement;
       opener = focused instanceof HTMLElement && focused !== host ? focused : undefined;
-      file = { path, name: basenameOf(path) };
-      preview.show(0);
+      files = paths.map((path) => ({ path, name: basenameOf(path) }));
+      preview.show(index);
       host.focus({ preventScroll: true });
     },
     isOpen: () => preview.shownIndex() !== undefined,
-    shownPath: () => (preview.shownIndex() === undefined ? undefined : file?.path),
+    shownPath: () => {
+      const index = preview.shownIndex();
+      return index === undefined ? undefined : files[index]?.path;
+    },
     close: (refocus?: boolean) => preview.close(refocus),
     dispose() {
       resize?.disconnect();
@@ -239,6 +243,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   const jobs = createFlowJobs({
     notices,
     openPath,
+    preview: results.show,
     dialog: deps.dialog,
     modelLists: deps.modelLists,
     onCount: (count) => {
@@ -262,7 +267,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   let going = new Set<string>();
   const flowView = createFlowView(elements, {
     ...viewDeps,
-    previewResult: results.show,
+    previewResult: (path) => results.show([path], 0),
     viewContext: () => context,
     problems,
     onRunsChange: (runs) => {

@@ -18,7 +18,7 @@ import type { CanvasRunInfo } from "./canvasRun.ts";
 import {
   cancelButton,
   confirmCancel,
-  endedRow,
+  finishedSection,
   isLive,
   type JobPictures,
   jobParts,
@@ -32,7 +32,10 @@ import { type JobsFeed, jobsFeed } from "./jobsFeed.ts";
 
 export interface FlowJobsDeps {
   notices: Pick<FileNotices, "add">;
-  openPath(path: string, place?: OpenPlace): void;
+  // Where a saved file opens on a click that asks for a place.
+  openPath(path: string, place: OpenPlace): void;
+  // Shows `paths[index]` over the Flow, the arrows stepping through `paths`.
+  preview(paths: readonly string[], index: number): void;
   // Asks before Cancel gives up a job whose credits are spent.
   dialog: Pick<DialogService, "confirm">;
   // Where a row names a job's model from, redrawn as a list arrives.
@@ -142,7 +145,6 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   }
 
   function row(job: JobView): HTMLElement {
-    if (!isLive(job)) return endedRow(job, deps.openPath, deps.modelLists, pictures);
     const el = liveRow(jobParts(job, deps.modelLists));
     const path = shown;
     if (path !== undefined) el.append(cancelButton("Cancel this job", () => cancelOnItsOwn(path, job)));
@@ -185,7 +187,8 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
     const done = shown === undefined ? [] : (finished.get(shown) ?? []);
     const parts: HTMLElement[] = [];
     if (live.length > 0) parts.push(section("Running", live));
-    if (done.length > 0) parts.push(section("Finished", done.map(row)));
+    if (done.length > 0)
+      parts.push(finishedSection(done, { preview: deps.preview, open: deps.openPath }, deps.modelLists, pictures));
     element.replaceChildren(...parts);
     element.toggleAttribute("data-empty", parts.length === 0);
     if (live.length > 0) element.setAttribute("data-running", String(live.length));

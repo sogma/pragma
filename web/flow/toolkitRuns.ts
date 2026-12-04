@@ -17,6 +17,7 @@ import { stripExtension } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
 import { versionWhen } from "../lib/dateText.ts";
 import { setEntryIcon } from "../lib/dom.ts";
+import type { OpenPlace } from "../lib/openPlace.ts";
 import type { DialogService } from "../services/dialog.ts";
 import { fileThumbnails } from "../services/fileThumbnails.ts";
 import type { ContextMenuService } from "../services/menus.ts";
@@ -25,7 +26,7 @@ import type { JobStarting } from "./browserEnvironment.ts";
 import {
   cancelButton,
   confirmCancel,
-  endedRow,
+  finishedSection,
   isLive,
   type JobPictures,
   type LiveParts,
@@ -44,7 +45,11 @@ const MISSES = 3;
 export interface ToolkitRunsDeps {
   // Asks before Cancel gives up a job whose credits are spent.
   confirm: DialogService["confirm"];
-  openPath(path: string): void;
+  // Where a saved file opens on a click that asks for a place.
+  openPath(path: string, place: OpenPlace): void;
+  // Shows `paths[index]` over the open tab, the arrows stepping through
+  // `paths`, the document left open.
+  preview(paths: readonly string[], index: number): void;
   // How many rows Running lists for the shown document.
   onCount(count: number): void;
   // Where a row names a job's model from, redrawn as a list arrives.
@@ -132,18 +137,21 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
     return runParts(title, liveJob(entry), entry.nodes, deps.modelLists);
   }
 
-  // What the item made, a clip playing in place and a picture shown, each
-  // file a click from opening beside the document: opening it in the
-  // document's own group would stop the run.
+  // What the item made, a clip playing in place and a picture shown, each a
+  // click from showing over the open tab, and each file a click from opening
+  // beside the document: opening it in the document's own group would stop
+  // the run.
   function askCard(entry: Entry, ask: ToolkitAsk, answer: (go: boolean) => void, clips: ResultClip[]): HTMLElement {
     const card = document.createElement("div");
     card.className = "flow-jobs-ask";
     card.setAttribute("role", "group");
     card.setAttribute("aria-label", ask.title);
     const open = (path: string) => void entry.openToSide(path).catch(() => undefined);
+    const media = ask.files.filter((file) => videoMediaTypeForPath(file) || imageMediaTypeForPath(file));
+    const preview = (path: string) => deps.preview(media, media.indexOf(path));
     for (const file of ask.files) {
       if (videoMediaTypeForPath(file)) {
-        const clip = createResultClip("flow-jobs-ask-media", open, deps.contextMenu, () => "");
+        const clip = createResultClip("flow-jobs-ask-media", preview, deps.contextMenu, () => "");
         clip.show(file);
         clips.push(clip);
         card.append(clip.el);
@@ -152,7 +160,7 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
         image.className = "flow-jobs-ask-media";
         image.src = rawFileUrl(file);
         image.alt = "";
-        image.addEventListener("click", () => open(file));
+        image.addEventListener("click", () => preview(file));
         card.append(image);
       }
       const link = document.createElement("button");
@@ -207,12 +215,7 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
     const sections: HTMLElement[] = [];
     if (rows.length > 0) sections.push(section("Running", rows));
     if (done.length > 0)
-      sections.push(
-        section(
-          "Finished",
-          done.map((job) => endedRow(job, deps.openPath, deps.modelLists, pictures)),
-        ),
-      );
+      sections.push(finishedSection(done, { preview: deps.preview, open: deps.openPath }, deps.modelLists, pictures));
     element.replaceChildren(...sections);
     element.toggleAttribute("data-empty", sections.length === 0);
     const running = rows.filter((row) => row.classList.contains("flow-jobs-row")).length;

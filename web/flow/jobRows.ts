@@ -200,25 +200,52 @@ function showPicture(thumb: HTMLElement, file: string, pictures: JobPictures): v
   else void pictures.load(file).then(place);
 }
 
-/** How a job ended: what it saved, pictured, as a button that opens it; a
- * cancel, with what it spent; or why it failed. */
-export function endedRow(
-  job: JobView,
-  openPath: (path: string, place?: OpenPlace) => void,
+const isSaved = (job: JobView) => job.stage === "saved" && job.file !== undefined;
+
+/** Where a saved job's file goes from its row under Finished. */
+export interface FinishedOpens {
+  /** A plain click: `paths[index]` over the open tab, the arrows stepping
+   * through every file the list saved, newest first. */
+  preview(paths: readonly string[], index: number): void;
+  /** A click that asks for a new tab or the group beside. */
+  open(path: string, place: OpenPlace): void;
+}
+
+/** Finished: the jobs that ended, newest first, each as its row. */
+export function finishedSection(
+  jobs: readonly JobView[],
+  opens: FinishedOpens,
   models: JobModels,
   pictures: JobPictures,
 ): HTMLElement {
-  const saved = job.stage === "saved" && job.file !== undefined;
+  const saved = jobs.filter(isSaved);
+  const paths = saved.map((job) => job.file as string);
+  const rows = jobs.map((job) =>
+    endedRow(job, () => opens.preview(paths, saved.indexOf(job)), opens.open, models, pictures),
+  );
+  return section("Finished", rows);
+}
+
+// How a job ended: what it saved, pictured, as a button that shows it; a
+// cancel, with what it spent; or why it failed.
+function endedRow(
+  job: JobView,
+  preview: () => void,
+  open: FinishedOpens["open"],
+  models: JobModels,
+  pictures: JobPictures,
+): HTMLElement {
+  const saved = isSaved(job);
   const el = document.createElement(saved ? "button" : "div");
   el.className = "flow-jobs-row";
   if (saved) {
     (el as HTMLButtonElement).type = "button";
-    el.setAttribute("data-tooltip", `Open the ${madeBy[job.kind].noun}`);
+    el.setAttribute("data-tooltip", `Preview the ${madeBy[job.kind].noun}`);
     const file = job.file as string;
     listenForOpens(
       el,
       () => el,
-      (_, place) => openPath(file, place),
+      (_, place) => (place ? open(file, place) : preview()),
     );
   }
   const thumb = document.createElement("span");

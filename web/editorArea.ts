@@ -55,6 +55,7 @@ import type { KeybindingRegistry } from "./services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./services/menus.ts";
 import { saveFrameMenuItem } from "./services/saveFrame.ts";
 import { formatColumn, type Setting } from "./services/settings.ts";
+import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
 import { guidesMenuItem, lutsMenuItem, MEDIA_MENU } from "./services/videoMenu.ts";
 import type { Inspector } from "./view/assistantPanel.ts";
@@ -150,10 +151,9 @@ export interface EditorArea {
   unfoldAll(kind: DocumentPaneKind): void;
   /** The other group, while its active tab and `group`'s scroll as one. */
   scrollPartner(group: EditorGroup): EditorGroup | undefined;
-  /** Where the focused group's pane shows, and the context its tab is seen
-   * in: what is shown over the open tab fills the one and takes the other's
-   * guides and look. */
-  focusedStage(): { host: HTMLElement; context: string };
+  /** What a side panel shows over the focused group's pane, which it fills,
+   * in the guides and look of the context its tab is seen in. */
+  readonly stagePreview: StagePreview;
 }
 
 /** Back and Forward in the focused tab, as commands. */
@@ -266,6 +266,16 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     contextMenu: deps.contextMenu,
     pathNames: spaceTree.pathNames,
     areaOf: (pill) => shownParts().find((record) => record.view.strip.contains(pill))?.host,
+  });
+
+  // One for every side panel, so a second shown closes the first.
+  const stagePreview = createStagePreview({
+    stage: () => ({ host: partsFor(workspace.focusedGroup()).host, context: contextOfTab(workspace.activeTab()) }),
+    loadFile: deps.loadFile,
+    formats: deps.formats,
+    contextMenu: deps.contextMenu,
+    dialog: deps.dialog(),
+    openPath: (path, place) => void tabs.openSpacePath(path, { place }),
   });
 
   // The two tabs of a file that scrolls as one wear a mark; the pointer on
@@ -1174,10 +1184,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     noteSaved,
     scrollPartner: (group) =>
       inScrollPair(group) ? workspace.groups().find((other) => other !== group && inScrollPair(other)) : undefined,
-    focusedStage: () => ({
-      host: partsFor(workspace.focusedGroup()).host,
-      context: contextOfTab(workspace.activeTab()),
-    }),
+    stagePreview,
     propose(edit, onSettled, apply) {
       for (const pane of visiblePanes()) {
         const shown = isDocumentPane(pane) || isFlowPane(pane) ? pane.propose(edit, onSettled, apply) : undefined;

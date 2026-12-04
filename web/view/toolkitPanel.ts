@@ -49,6 +49,9 @@ export interface ToolkitPanelDeps {
    * button was, and the user may have switched away while it ran. */
   reveal(): void;
   start(invocation: ToolkitInvocation, actionId: string, row: ToolkitRow): StartedToolkitRun;
+  /** Shows `paths[index]` over the open tab, the arrows stepping through
+   * `paths`: a run's pictures and clips, which leave its document open. */
+  previewFiles(paths: readonly string[], index: number): void;
   // Asks before Cancel gives up a run's job whose credits are spent.
   confirm: DialogService["confirm"];
   contextMenu: ContextMenuService;
@@ -72,7 +75,8 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
   });
   const runs = createToolkitRuns({
     confirm: (options) => deps.confirm(options),
-    openPath: (path) => void deps.tabs().openSpacePath(path),
+    openPath: (path, place) => void deps.tabs().openSpacePath(path, { place }),
+    preview: (paths, index) => deps.previewFiles(paths, index),
     modelLists: deps.modelLists,
     contextMenu: deps.contextMenu,
     onCount: (count) => {

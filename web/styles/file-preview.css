@@ -154,3 +154,25 @@
 .file-preview-document:hover > .media-hud {
   --hud-shown: 1;
 }
+
+/* A file shown over the open tab from a side panel (stagePreview.ts): the
+   pane host places the box only while the overlay shows, so no pane's own
+   layout ever counts from it, and the box takes no press, leaving the pane
+   under it to the backdrop alone. */
+.editor-pane-host:has(> .stage-preview > .pane-overlay:not([hidden])) {
+  position: relative;
+}
+
+.stage-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.stage-preview:focus {
+  outline: none;
+}
+
+.stage-preview > .pane-overlay {
+  pointer-events: auto;
+}

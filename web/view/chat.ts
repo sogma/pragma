@@ -49,10 +49,10 @@ import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
-import { createChatImagePreview } from "../services/chatImagePreview.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
+import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
 import type { ChatPick } from "./modelSelect.ts";
 
@@ -124,9 +124,9 @@ export interface ChatDeps {
   /** Moves an entry the copilot created to the Trash, for its Undo: what a
    * failed unpublish left queued, or undefined when the writer kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
-  /** Where the open tab's pane shows, and the context its tab is seen in,
-   * where a chat's image is shown at a size the chat has no room for. */
-  imageStage(): { host: HTMLElement; context: string };
+  /** Shows a chat's image over the open tab, at a size the chat has no
+   * room for. */
+  stagePreview: Pick<StagePreview, "showChatImages">;
 }
 
 /** The chat, kept on the scope the screen calls for. */
@@ -205,14 +205,6 @@ export function wireChat(deps: ChatDeps): Chat {
   const recent = document.createElement("div");
   recent.className = "chat-recent";
 
-  const imagePreview = createChatImagePreview({
-    stage: deps.imageStage,
-    loadFile: deps.loadFile,
-    formats: deps.formats,
-    contextMenu: deps.contextMenu,
-    dialog: deps.dialog,
-    openPath: (path, place) => void deps.tabs.openSpacePath(path, { place }),
-  });
   const imageCards = createChatImageCards({
     imageModel: deps.chatPick.imageModel,
     contextMenu: deps.contextMenu,
@@ -220,7 +212,7 @@ export function wireChat(deps: ChatDeps): Chat {
     // Every image the chat shows, in its order, for the arrows to step through.
     open: (image) => {
       const names = [...messages.querySelectorAll<HTMLElement>(".chat-image")].map((tile) => tile.dataset.image ?? "");
-      imagePreview.show(
+      deps.stagePreview.showChatImages(
         names.map((name) => ({ chat: image.chat, name })),
         names.indexOf(image.name),
       );
