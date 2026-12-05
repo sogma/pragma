@@ -526,6 +526,50 @@ describe("a Flow's change on the card", () => {
 });
 
 describe("a turn's changes in Editing", () => {
+  // The copilot's instructions for its scope, its name in another case.
+  const RULES: TurnChange = {
+    kind: "edit",
+    path: "notes/agents.md",
+    before: "Be brief.\n",
+    newContent: "Be terse.\n",
+    revision: "r1",
+  };
+
+  it("holds a change to an AGENTS.md for the writer, and writes the rest", async () => {
+    const { set } = setup([RULES, OUTLINE], "editing");
+    await set.start();
+    expect(putFile).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(putFile).mock.lastCall?.[0]).toBe("outline.md");
+    expect(head(set)).toBe("Made 1 of 2 changes. 1 waits for you.");
+    expect(footer(set, "Undo all")).toBeDefined();
+    expect(button(set, "outline.md", "apply")).toBeNull();
+
+    button(set, "notes/agents.md", "apply")?.click();
+    await vi.waitFor(() => expect(head(set)).toBe("Made 2 changes."));
+    expect(putFile).toHaveBeenLastCalledWith("notes/agents.md", "Be terse.\n", "r1", { source: "copilot" });
+    expect(button(set, "notes/agents.md", "undo")).toBeNull();
+    expect(button(set, "outline.md", "undo")).not.toBeNull();
+  });
+
+  it("draws an AGENTS.md open in the editor over it, to decide there, instead of applying it", async () => {
+    const propose = vi.fn<ProposalSurface["propose"]>(() => 1);
+    const { set } = setup([RULES], "editing", { propose });
+    await set.start();
+    expect(propose).toHaveBeenCalledTimes(1);
+    expect(propose.mock.lastCall?.[2]).toBe(false);
+    expect(rows(set)).toEqual([["notes/agents.md", "1 in the editor", "pending"]]);
+    expect(putFile).not.toHaveBeenCalled();
+  });
+
+  it("reads as Suggesting's when every change waits: an AGENTS.md and what needs it", async () => {
+    const note: TurnChange = { kind: "create", parentPath: "", name: "notes.md", type: "file", needs: [0] };
+    const { set } = setup([{ kind: "create", parentPath: "", name: "AGENTS.md", type: "file" }, note], "editing");
+    await set.start();
+    expect(postCreateEntry).not.toHaveBeenCalled();
+    expect(head(set)).toBe("Apply these 2 changes?");
+    expect(footer(set, "Apply all")).toBeDefined();
+  });
+
   it("names the model the turn ran on in a written edit's save", async () => {
     if (OUTLINE.kind !== "edit") throw new Error("the outline's change is an edit");
     const { set } = setup([{ ...OUTLINE, model: "anthropic/claude-x" }], "editing");

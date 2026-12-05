@@ -12,6 +12,7 @@ import type {
   ProposedFileEdit,
   TurnChange,
 } from "../../src/protocol/api.ts";
+import { isAgentsFile } from "../../src/protocol/scopes.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import { postCreateEntry, putFile, SaveConflictError } from "../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts";
@@ -92,6 +93,8 @@ interface Row {
   readonly before: string;
   readonly after: string;
   readonly needs: readonly number[];
+  // Decided by the writer, as every change is in Suggesting.
+  readonly held: boolean;
   step: Step;
   // Written at some point in Editing, whatever an undo did since.
   made: boolean;
@@ -108,6 +111,8 @@ type Reach = { action: "apply" | "decline" | "undo"; row: number } | { action: "
 
 const decides = (row: Row) => row.step.at === "pending" || row.step.at === "drawn";
 const applied = (row: Row) => row.step.at === "applied";
+// Applied as Editing writes, which Undo takes back: not one the writer decided.
+const written = (row: Row) => applied(row) && !row.held;
 // A Flow's change decided whole, which Undo puts back to decide again.
 const decidedWhole = (row: Row) => (row.step.at === "applied" || row.step.at === "declined") && row.step.whole === true;
 const drawnFlow = (row: Row) => row.step.at === "drawn" && isFlowFile(row.path);
@@ -125,7 +130,16 @@ const changes = (count: number) => countText(count, "change");
 const reason = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[], mode: Mode): ChangeSet {
-  const suggesting = mode === "suggesting";
+  // A change to an AGENTS.md, its scope's instructions for the copilot, waits
+  // for the writer in Editing too, and so does one that needs it. The server
+  // tells the model so with the same rule.
+  const held: boolean[] = [];
+  for (const change of turn) {
+    const target = change.kind === "create" ? change.name : change.path;
+    held.push(mode === "suggesting" || isAgentsFile(target) || (change.needs ?? []).some((need) => held[need]));
+  }
+  // A card whose every change waits reads as Suggesting's.
+  const proposing = held.every(Boolean);
   const rows: Row[] = turn.map((change, index) => {
     const listeners = new Set<() => void>();
     const creates = change.kind === "create";
@@ -138,6 +152,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       before: creates ? "" : change.before,
       after: creates ? (change.content ?? "") : change.newContent,
       needs: change.needs ?? [],
+      held: held[index],
       step: { at: "pending" },
       made: false,
       current: -1,
@@ -153,7 +168,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           return row.after;
         },
         creates,
-        proposed: suggesting,
+        proposed: held[index],
         look: () => look(row),
         watch(listener) {
           listeners.add(listener);
@@ -197,7 +212,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   function reached(target: Reach | undefined): Set<Row> {
     if (!target) return new Set();
-    if (!("row" in target)) return new Set(rows.filter(target.action === "undoAll" ? applied : decides));
+    if (!("row" in target)) return new Set(rows.filter(target.action === "undoAll" ? written : decides));
     const row = rows[target.row];
     if (target.action === "apply") return new Set([row, ...closure(row, needsOf, decides)]);
     if (target.action === "decline") return new Set([row, ...closure(row, dependents, decides)]);
@@ -243,7 +258,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           step.said ??
           (step.how === "created"
             ? "Created"
-            : suggesting
+            : row.held
               ? "Applied"
               : step.how === "inline"
                 ? "Applied in the editor"
@@ -303,7 +318,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         );
         break;
       case "applied":
-        if (suggesting) outcome = { text: said(row).text, state: "applied" };
+        if (row.held) outcome = { text: said(row).text, state: "applied" };
         else if (!busy) {
           actions.push(action("Undo", "undo", false, h.undo, () => void act(() => undo(row)), point("undo")));
         }
@@ -340,7 +355,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         ? { words: "Used by", path: user.path, after: ", proposed with it" }
         : undefined;
     const who =
-      suggesting || (step.at === "refused" && step.unwritten)
+      row.held || (step.at === "refused" && step.unwritten)
         ? "Proposed by the copilot"
         : row.creates
           ? "Created by the copilot"
@@ -410,7 +425,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "declined", ...(dropped ? { why: `Not applied:${overrun}` } : {}) };
       noted(`(The writer rejected the proposed changes to "${row.path}".${overrun})`);
     } else if (accepted === total) {
-      row.step = { at: "applied", how: "inline", ...(suggesting ? { said: "Applied" } : {}) };
+      row.step = { at: "applied", how: "inline", ...(row.held ? { said: "Applied" } : {}) };
       noted(`(The writer accepted every proposed change to "${row.path}".)${outcome.note ? ` ${outcome.note}` : ""}`);
     } else {
       row.step = { at: "applied", how: "inline", said: `Applied ${accepted} of ${total}` };
@@ -685,7 +700,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function writeAll(): Promise<void> {
     let created: CreateEntryResponse | undefined;
     for (const row of rows) {
-      if (blocked(row)) {
+      if (row.held) drawOnScreen([row]);
+      else if (blocked(row)) {
         const missing = names(
           needsOf(row)
             .filter((need) => !applied(need))
@@ -700,9 +716,10 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (rows.length === 1 && created?.type === "file") await deps.revealCreatedEntry(created);
   }
 
-  // In Suggesting an edit to a document on screen is drawn over it at once.
-  async function drawOnScreen(): Promise<void> {
-    for (const row of rows) {
+  // A change that waits for the writer is drawn over its document at once
+  // when one is on screen.
+  function drawOnScreen(only: readonly Row[] = rows): void {
+    for (const row of only) {
       if (row.creates) continue;
       const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome), false, heard(row));
       if (shown === 0) {
@@ -716,7 +733,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   function headText(): string {
     const total = rows.length;
     const one = total === 1;
-    if (suggesting) {
+    if (proposing) {
       const open = rows.filter(decides).length;
       if (open > 0) {
         if (open < total) return `${total - open} of ${changes(total)} decided.`;
@@ -727,9 +744,15 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       if (done === 0) return one ? "Didn't apply the change." : `Applied none of the ${total} changes.`;
       return `Applied ${done} of the ${total} changes.`;
     }
+    const waiting = rows.filter((row) => row.held && decides(row)).length;
+    const waits = waiting === 0 ? "" : ` ${waiting} ${waiting === 1 ? "waits" : "wait"} for you.`;
+    return madeText(total) + waits;
+  }
+
+  function madeText(total: number): string {
     const made = rows.filter((row) => row.made).length;
     const undone = rows.filter((row) => row.step.at === "undone").length;
-    if (made === 0) return one ? "Didn't make the change." : `Made none of the ${total} changes.`;
+    if (made === 0) return total === 1 ? "Didn't make the change." : `Made none of the ${total} changes.`;
     if (undone === 0) return made === total ? `Made ${changes(total)}.` : `Made ${made} of ${changes(total)}.`;
     if (undone === made) return made === 1 ? "Undid the change." : `Undid all ${made} changes.`;
     return `Made ${changes(made)}. Undid ${undone}.`;
@@ -737,7 +760,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   // A kept card has no buttons, so one still open says so.
   function keptHead(): ChatSentence {
-    if (suggesting && rows.every(decides)) {
+    if (proposing && rows.every(decides)) {
       return [rows.length === 1 ? "Proposed a change, not decided." : `Proposed ${rows.length} changes, not decided.`];
     }
     return [headText()];
@@ -813,16 +836,16 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     const buttons = el("span", "chat-change-actions");
     const h = hints(row);
     const at = row.index;
-    if (decides(row) && (suggesting || row.step.at === "drawn")) {
+    if (decides(row) && (row.held || row.step.at === "drawn")) {
       buttons.append(
         iconButton("chat-change-apply", h.apply, () => apply(row, rows.length === 1), { action: "apply", row: at }),
         iconButton("chat-change-decline", h.decline, () => decline(row), { action: "decline", row: at }),
       );
     }
-    if (!suggesting && applied(row)) {
+    if (!row.held && applied(row)) {
       buttons.append(iconButton("chat-change-undo", h.undo, () => undo(row), { action: "undo", row: at }));
     }
-    if (suggesting && decidedWhole(row)) {
+    if (row.held && decidedWhole(row)) {
       const hint = applied(row) ? "Undo accepting, to decide again" : "Undo rejecting, to decide again";
       buttons.append(iconButton("chat-change-undo", hint, () => redecide(row), { action: "undo", row: at }));
     }
@@ -903,7 +926,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   }
 
   async function undoAll(): Promise<void> {
-    for (const row of [...rows].reverse()) if (applied(row)) await undo(row);
+    for (const row of [...rows].reverse()) if (written(row)) await undo(row);
   }
 
   // Redrawn whole on every change. A button that had the focus hands it to
@@ -916,7 +939,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     list.replaceChildren(...rows.map(rowElement));
     const buttons: HTMLButtonElement[] = [];
     const open = rows.filter(decides);
-    if (suggesting && open.length > 0 && open.every(drawnFlow)) {
+    if (proposing && open.length > 0 && open.every(drawnFlow)) {
       // The canvas toolbar's two, as it draws them.
       buttons.push(
         footerButton("Accept", applyAll, { action: "applyAll" }, buildProposalAction("Accept", "apply", "accept")),
@@ -927,7 +950,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           buildProposalAction("Reject", "decline", "reject"),
         ),
       );
-    } else if (suggesting && open.length > 0) {
+    } else if (proposing && open.length > 0) {
       buttons.push(
         footerButton(open.length < rows.length ? "Apply the rest" : "Apply all", applyAll, { action: "applyAll" }),
         footerButton(
@@ -937,7 +960,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           el("button", "btn danger", open.length < rows.length ? "Don't apply the rest" : "Don't apply"),
         ),
       );
-    } else if (!suggesting && rows.some(applied)) {
+    } else if (!proposing && rows.some(written)) {
       buttons.push(footerButton(touched ? "Undo the rest" : "Undo all", undoAll, { action: "undoAll" }));
     }
     footer.replaceChildren(...buttons);
@@ -955,7 +978,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       notes = [];
       busy = true;
       try {
-        if (suggesting) await drawOnScreen();
+        if (proposing) drawOnScreen();
         else await writeAll();
       } finally {
         const said = notes;
