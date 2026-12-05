@@ -26,6 +26,7 @@ import {
   type FileResponse,
   fetchChat,
   fetchChats,
+  fetchSkills,
   postChat,
   postChatRecord,
   postDeleteChat,
@@ -43,6 +44,7 @@ import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
 import { randomId } from "../lib/randomId.ts";
+import { attachSkillSuggestions } from "../lib/skillSuggestions.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
 import { buildUpJuggle } from "../lib/typingJuggle.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
@@ -127,6 +129,9 @@ export interface ChatDeps {
   /** Shows a chat's image over the open tab, at a size the chat has no
    * room for. */
   stagePreview: Pick<StagePreview, "showChatImages">;
+  /** Asks whether to trust the open space, from the `/` list's Trust space
+   * row. */
+  spaceTrust: { askForOpenSpace(): Promise<void> };
 }
 
 /** The chat, kept on the scope the screen calls for. */
@@ -790,10 +795,23 @@ export function wireChat(deps: ChatDeps): Chat {
     void send();
   });
   input.addEventListener("input", syncSendButton);
+  attachSkillSuggestions(
+    input,
+    {
+      read: fetchSkills,
+      trust: () =>
+        deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : "Couldn't trust the space.";
+          append(showing, createInlineError({ message }));
+        }),
+    },
+    () => form.getBoundingClientRect(),
+  );
   // Enter sends and Shift+Enter breaks the line. A key that confirms an IME
-  // composition is the composition's, not a send.
+  // composition is the composition's, not a send, and so is one the `/`
+  // list, attached first, took.
   input.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.defaultPrevented) return;
     event.preventDefault();
     form.requestSubmit();
   });

@@ -51,6 +51,7 @@
 @import "./styles/properties.css" layer(components);
 @import "./styles/suggestion-list.css" layer(components);
 @import "./styles/tag-suggestions.css" layer(components);
+@import "./styles/skill-suggestions.css" layer(components);
 @import "./styles/panes.css" layer(components);
 @import "./styles/media-panes.css" layer(components);
 @import "./styles/media-hud-badges.css" layer(components);

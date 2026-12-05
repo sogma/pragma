@@ -8,6 +8,7 @@ import {
   type FileResponse,
   fetchChat,
   fetchChats,
+  fetchSkills,
   postChat,
   postChatImage,
   postChatRecord,
@@ -41,6 +42,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   putFile: vi.fn(),
   fetchChats: vi.fn(async () => []),
   fetchChat: vi.fn(),
+  fetchSkills: vi.fn(async () => ({ version: "1", trusted: true, skills: [] })),
   postChatRecord: vi.fn(async () => {}),
   postRenameChat: vi.fn(async () => {}),
   postDeleteChat: vi.fn(async () => {}),
@@ -139,6 +141,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       dialog: createDialogService(),
       openPath: vi.fn(),
     }),
+    spaceTrust: { askForOpenSpace: vi.fn(async () => {}) },
     ...overrides,
   };
   chat = wireChat(deps);
@@ -197,6 +200,24 @@ describe("the chat composer", () => {
     expect(input().value).toBe("");
     expect(sendButton().disabled).toBe(true);
     expect(document.querySelector("#chat-messages .chat-message.assistant")?.textContent).toBe("Noted.");
+  });
+
+  it("gives Enter to the `/` list while it shows a skill, and sends the name picked as text", async () => {
+    const review = { folder: "review", description: "Reviews a draft.", problems: [], private: false };
+    vi.mocked(fetchSkills).mockResolvedValueOnce({
+      version: "2",
+      trusted: true,
+      skills: [{ ...review, files: [{ path: "SKILL.md" }] }],
+    });
+    type("/re");
+    await vi.waitFor(() => expect(document.querySelector(".skill-suggestions [role=option]")).not.toBeNull());
+    expect(press({}).defaultPrevented).toBe(true);
+    expect(input().value).toBe("/review ");
+    expect(postChat).not.toHaveBeenCalled();
+
+    press({});
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ message: "/review" });
   });
 
   it("shows a refused turn's message with the link to the setting that fixes it", async () => {

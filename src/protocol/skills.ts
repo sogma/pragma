@@ -2,6 +2,7 @@
 // folder holding SKILL.md, whose frontmatter names the skill and says when
 // to use it. These are the rules a skill can break that agents would refuse
 // or misread it for, worded for the person who will fix them.
+import type { SkillEntry } from "./api.ts";
 import { readFrontmatter } from "./frontmatter.ts";
 
 export const SKILL_FILE = "SKILL.md";
@@ -46,4 +47,24 @@ export function readSkillHead(folder: string, content: string): SkillHead {
     problems.push(`Its description runs past ${SKILL_DESCRIPTION_MAX.toLocaleString("en-US")} characters`);
   }
   return { name, description, problems };
+}
+
+/** Whether a model may read the skill at all: its SKILL.md is there and
+ * not private. Trust is the caller's to check. */
+export function isReadableSkill(skill: SkillEntry): boolean {
+  return !skill.private && skill.files[0]?.path === SKILL_FILE;
+}
+
+// `/name` starting a word, the name ending there: `/review-draft` never
+// reads as `/review`, and `notes/review` names nothing.
+const NAMED_SKILL = /(?<=^|[\s(])\/([\p{Ll}\p{Nd}]+(?:-[\p{Ll}\p{Nd}]+)*)(?=$|[\s.,;:!?)])/gu;
+
+/** The skills a chat message names with `/name`, each once, in order, among
+ * `known`; any other `/word` is plain text. */
+export function skillsNamedIn(message: string, known: readonly string[]): string[] {
+  const named: string[] = [];
+  for (const [, name] of message.matchAll(NAMED_SKILL)) {
+    if (known.includes(name) && !named.includes(name)) named.push(name);
+  }
+  return named;
 }

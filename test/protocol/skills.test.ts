@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readSkillHead, skillNameProblem } from "../../src/protocol/skills.ts";
+import { isReadableSkill, readSkillHead, skillNameProblem, skillsNamedIn } from "../../src/protocol/skills.ts";
 
 const skill = (frontmatter: string, body = "Steps.\n") => `---\n${frontmatter}\n---\n\n${body}`;
 
@@ -54,5 +54,31 @@ describe("a skill's name", () => {
       expect(skillNameProblem(name), name).toBe("Its name takes only lowercase letters, digits and single hyphens");
     }
     expect(skillNameProblem("a".repeat(65))).toBe("Its name runs past 64 characters");
+  });
+});
+
+describe("the skills a chat message names", () => {
+  const known = ["review", "review-draft", "outline"];
+
+  it("are each /name starting a word, once each, in order", () => {
+    expect(skillsNamedIn("/outline then /review, and /review-draft.", known)).toEqual([
+      "outline",
+      "review",
+      "review-draft",
+    ]);
+    expect(skillsNamedIn("/review\n(/outline) /review", known)).toEqual(["review", "outline"]);
+  });
+
+  it("leave out a /word no skill has, a path, and a name run on into more", () => {
+    expect(skillsNamedIn("/reviews notes/review /review_x /Review http://x/outline", known)).toEqual([]);
+  });
+});
+
+describe("a readable skill", () => {
+  it("has its SKILL.md, not private", () => {
+    const skill = { folder: "review", problems: [], private: false, files: [{ path: "SKILL.md" }] };
+    expect(isReadableSkill(skill)).toBe(true);
+    expect(isReadableSkill({ ...skill, private: true })).toBe(false);
+    expect(isReadableSkill({ ...skill, files: [{ path: "notes.md" }] })).toBe(false);
   });
 });

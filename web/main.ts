@@ -579,9 +579,8 @@ async function main(): Promise<void> {
   guardUnload(saveQueue);
 
   // Resolves to the queue's state when something is still unwritten, else
-  // undefined. Navigation (switching tabs, opening a file) carries on either
-  // way: the content is safe in the queue and the status bar says so. A move
-  // and the git actions refuse, and name the file.
+  // undefined. Navigation carries on either way, the content safe in the
+  // queue; a move, a rename and the git actions refuse, naming the file.
   async function flushPendingSave(): Promise<SaveQueueState | undefined> {
     return (await saveQueue.flush()) ? undefined : saveQueue.state();
   }
@@ -796,6 +795,7 @@ async function main(): Promise<void> {
     ...paneDeps,
     trashEntry: space.trash,
     stagePreview: editorArea.stagePreview,
+    spaceTrust,
   });
   for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed]) on(chat.follow);
 

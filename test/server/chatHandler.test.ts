@@ -2238,6 +2238,24 @@ describe("runChatOn", () => {
       const model = scripted([{ text: "ok" }]);
       expect((await runChatOn(model, spaceRoot, folder(), [], "hi")).usedSkills).toBeUndefined();
     });
+
+    it("named with /name are read into the turn before it starts, once each", async () => {
+      trust(true);
+      const model = scripted([{ toolCall: { name: "read_skill", input: { skill: "review" } } }, { text: "Done." }]);
+      const result = await runChatOn(model, spaceRoot, folder(), [], "/review this, then /review again and /outline");
+      const instructions = String(model.doStreamCalls[0].prompt[0].content);
+      expect(instructions).toContain("## Skills the writer named\n\n");
+      expect(instructions).toContain("The skill `review`:\n\n---\nname: review");
+      expect(instructions.match(/Quokka steps\./g)).toHaveLength(1);
+      expect(result.usedSkills).toEqual(["review"]);
+    });
+
+    it("named in a space nobody trusted are left as text", async () => {
+      const model = scripted([{ text: "ok" }]);
+      const result = await runChatOn(model, spaceRoot, folder(), [], "/review this");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("Quokka steps.");
+      expect(result.usedSkills).toBeUndefined();
+    });
   });
 });
 

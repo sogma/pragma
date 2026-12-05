@@ -1,0 +1,20 @@
+/* The chat composer's `/` list: a skill's name whole, its description cut
+   short at the list's width. */
+.context-menu.skill-suggestions {
+  max-width: 360px;
+}
+
+.skill-suggestion-name {
+  flex: none;
+}
+
+.skill-suggestions .context-menu-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The row saying there is no skill to offer, in a menu's empty-row ink. */
+.skill-suggestions .skill-suggestion-empty:not(.highlighted) {
+  color: var(--text-faint);
+}

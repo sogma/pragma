@@ -6,9 +6,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
-import type { SkillEntry } from "../protocol/api.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
-import { SKILL_FILE } from "../protocol/skills.ts";
+import { isReadableSkill, SKILL_FILE } from "../protocol/skills.ts";
 import { linkBelow } from "./entryOnDisk.ts";
 import { listSkills } from "./skills.ts";
 
@@ -22,13 +21,11 @@ export interface CopilotSkill {
  * skill by it, and the whole of it comes with SKILL.md. */
 export const LISTED_DESCRIPTION_MAX = 200;
 
-const readable = (skill: SkillEntry) => !skill.private && skill.files[0]?.path === SKILL_FILE;
-
 /** The skills the copilot is told of: none unless the space is trusted. */
 export async function copilotSkills(spaceRoot: string, trusted: boolean): Promise<CopilotSkill[]> {
   if (!trusted) return [];
   return (await listSkills(spaceRoot)).skills
-    .filter(readable)
+    .filter(isReadableSkill)
     .map(({ folder, description }) => ({ folder, ...(description !== undefined && { description }) }));
 }
 
@@ -43,6 +40,15 @@ export function skillsSection(skills: readonly CopilotSkill[], limit: number): s
   );
   const full = `${intro}\n\n${described.join("\n")}`;
   return full.length <= limit ? full : `${intro}\n\n${skills.map(({ folder }) => `- \`${folder}\``).join("\n")}`;
+}
+
+/** The instructions' section holding the skills the writer named with
+ * `/name`, each as read_skill would have answered. */
+export function namedSkillsSection(reads: readonly string[]): string {
+  const intro =
+    "## Skills the writer named\n\nThe writer named these skills in their message, so each was read for " +
+    "you: follow them for this request.";
+  return `${intro}\n\n${reads.join("\n\n")}`;
 }
 
 // Whole characters only, so the cut never splits a surrogate pair.
@@ -64,7 +70,8 @@ export async function readSkillForCopilot(
   const refused = (text: string) => ({ text, read: false });
   const privateSkill = `The skill "${folder}" is private, so it can't be read here.`;
   const skill = (await listSkills(spaceRoot)).skills.find((each) => each.folder === folder);
-  if (!skill || !readable(skill)) return refused(skill?.private ? privateSkill : `There's no skill "${folder}".`);
+  if (!skill || !isReadableSkill(skill))
+    return refused(skill?.private ? privateSkill : `There's no skill "${folder}".`);
   const wanted = file ?? SKILL_FILE;
   try {
     parseSkillAddress(formatSkillAddress(folder, wanted));

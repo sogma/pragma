@@ -30,6 +30,7 @@ import {
 import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import type { ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
+import { skillsNamedIn } from "../protocol/skills.ts";
 import {
   type FlowEdgeInstance,
   type FlowGraph,
@@ -45,7 +46,13 @@ import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
-import { type CopilotSkill, copilotSkills, readSkillForCopilot, skillsSection } from "./copilotSkills.ts";
+import {
+  type CopilotSkill,
+  copilotSkills,
+  namedSkillsSection,
+  readSkillForCopilot,
+  skillsSection,
+} from "./copilotSkills.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
@@ -1237,6 +1244,19 @@ export async function runChatOn(
       },
     });
   }
+  // A skill the writer named with `/name` is read before the turn starts, so
+  // the model never has to choose to read it.
+  const namedReads: string[] = [];
+  const named = skillsNamedIn(
+    message,
+    skills.map((each) => each.folder),
+  );
+  for (const folder of named) {
+    const answer = await readSkillForCopilot(spaceRoot, folder, undefined, CHAT_ANSWER_LIMIT);
+    if (!answer.read) continue;
+    usedSkills.push(folder);
+    namedReads.push(answer.text);
+  }
 
   const linkTo = linksFrom(spaceRoot);
   const reader = createSpaceReader({
@@ -1718,7 +1738,8 @@ export async function runChatOn(
   const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
   const systemExternal = describeExternalTools(mcp.described, mcp.failures, !changes);
 
-  const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemExternal}\n\n${spaceContext}`;
+  const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
+  const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemExternal}\n\n${spaceContext}${systemNamed}`;
   const outputTokens = reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS;
   const systemLastStep =
     " This is the turn's last step, so no tool can run now. Answer the writer: say what you did " +
