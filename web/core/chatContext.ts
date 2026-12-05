@@ -1,6 +1,6 @@
 import type { SelectedRange } from "../../src/protocol/api.ts";
 import { scopeOf } from "../../src/protocol/scopes.ts";
-import type { ChatViewContext, SelectedFile, Tab } from "./apiClient.ts";
+import { type ChatViewContext, type SelectedFile, type Tab, tabPath } from "./apiClient.ts";
 import { isForeignRootTab } from "./paths.ts";
 import { scopesOf } from "./spaceTree.ts";
 import { activeTabOf, type EditorGroup } from "./workspace.ts";
@@ -73,10 +73,11 @@ export interface ChatScreen {
 }
 
 // A tab with no space file sits in no scope: a blank tab, a Find in context
-// answer, a library's file.
+// answer, a library's file, a skill's.
 function scopeOfTab(tab: Tab): string | undefined {
-  if (tab.kind === "empty" || tab.kind === "find-context" || isForeignRootTab(tab)) return undefined;
-  return scopeOf(scopesOf(tab.path), tab.path);
+  const path = tabPath(tab);
+  if (path === undefined || tab.kind === "find-context" || isForeignRootTab(tab)) return undefined;
+  return scopeOf(scopesOf(path), path);
 }
 
 export function chatScreen(

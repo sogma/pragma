@@ -17,6 +17,7 @@ import {
   postFoldedBookmarkGroups,
   postSpaceBookmarkChange,
   type Tab,
+  tabPath,
 } from "../core/apiClient.ts";
 import * as workspace from "../core/workspace.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -172,7 +173,10 @@ function tabAt(arg: unknown): Tab | undefined {
  * bookmark can't name, which hides the menu's bookmark items. */
 export function bookmarkTargetOf(arg: unknown, context: CommandContext): string | undefined {
   const tab = arg === undefined ? context.tab : tabAt(arg);
-  if (tab !== undefined) return tab.kind === "empty" || isCarriedTab(tab) ? undefined : bookmarkPath(tab.path);
+  if (tab !== undefined) {
+    const path = isCarriedTab(tab) ? undefined : tabPath(tab);
+    return path === undefined ? undefined : bookmarkPath(path);
+  }
   if (typeof arg !== "object" || arg === null) return undefined;
   if ("bookmark" in arg) return typeof arg.bookmark === "string" ? bookmarkPath(arg.bookmark) : undefined;
   if (!("node" in arg)) return undefined;

@@ -157,6 +157,17 @@ describe("Copy path in an entry's menu", () => {
     installed.dispose();
   });
 
+  it("copies a skill's file from the space's folder, and offers no Pragma link for it", async () => {
+    const { commands, items, installed, systemPath } = setup(onDisk(), async () => "My Notes");
+    const rows = items({ file: "agents:skills/review/SKILL.md" })[0].submenu ?? [];
+    expect(rows.map((row) => row.label)).toEqual(["from space folder", "from system root"]);
+    await commands.run(COPY_PATH, context, rows[0].arg);
+    expect(clipboard.writeText).toHaveBeenLastCalledWith(".agents/skills/review/SKILL.md");
+    await commands.run(COPY_SYSTEM_PATH, context, rows[1].arg);
+    expect(systemPath).toHaveBeenCalledWith("agents:skills/review/SKILL.md");
+    installed.dispose();
+  });
+
   it("copies nothing from the system root when the server refuses the path", async () => {
     const systemPath = vi.fn(async (_path: string): Promise<string> => Promise.reject(new Error("No library")));
     const { commands, installed } = setup(systemPath);

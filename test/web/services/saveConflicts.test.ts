@@ -25,6 +25,20 @@ async function setup(choice: string | null) {
 }
 
 describe("createSaveConflicts", () => {
+  it("offers no copy for a skill's file, which only the skill routes write beside", async () => {
+    const putFile = vi.fn(async (): Promise<PutFileResponse> => ({ revision: "rev-new" }));
+    putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
+    const queue = createSaveQueue({ putFile, delayMs: 10 });
+    const pick = vi.fn(async (_options: { options: readonly { id: string }[] }) => null);
+    const deps = { createFile: vi.fn(), reloadPath: vi.fn(), onCopySaved: vi.fn(), notify: vi.fn() };
+    createSaveConflicts({ queue, dialog: { pick }, ...deps });
+    queue.noteRevision("agents:skills/review/SKILL.md", "rev-0");
+    queue.schedule("agents:skills/review/SKILL.md", "mine");
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pick.mock.calls[0][0].options.map((option) => option.id)).toEqual(["discard", "overwrite"]);
+  });
+
   it("asks once when a conflict appears", async () => {
     const { pick } = await setup(null);
     expect(pick).toHaveBeenCalledTimes(1);

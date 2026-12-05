@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FileResponse, HistoryVersion, LayoutTab, Tab, TextFileResponse } from "../../../web/core/apiClient.ts";
+import {
+  type FileResponse,
+  type HistoryVersion,
+  type LayoutTab,
+  type Tab,
+  type TextFileResponse,
+  tabPath,
+} from "../../../web/core/apiClient.ts";
 import type { ChangeView } from "../../../web/core/changeView.ts";
 import type { Tabs, TabsDeps } from "../../../web/services/tabs.ts";
 
@@ -282,10 +289,7 @@ describe("restore", () => {
     await tabs.openEntry("clicked.md");
     await tabs.showRestored();
 
-    expect(workspace.focusedGroup().tabs.map((tab) => (tab.kind === "empty" ? "empty" : tab.path))).toEqual([
-      "clicked.md",
-      "b.png",
-    ]);
+    expect(workspace.focusedGroup().tabs.map((tab) => tabPath(tab) ?? tab.kind)).toEqual(["clicked.md", "b.png"]);
     expect(deps.loadFile).toHaveBeenCalledExactlyOnceWith("clicked.md");
     expect(deps.documents.release).not.toHaveBeenCalled(); // the restored tab it replaced held nothing
     expect(log.filter((entry) => entry.startsWith("mount"))).toEqual(["mount document clicked.md"]);
@@ -443,6 +447,78 @@ describe("a Class", () => {
     });
     await launch(restored.tabs);
     expect(restored.workspace.focusedGroup().tabs).toEqual([{ kind: "class", path: "shots/shots.class.html" }]);
+  });
+});
+
+describe("a skill's file", () => {
+  const SKILL = "agents:skills/review/SKILL.md";
+
+  it("opens in place in a tab of its own kind, reading no file, and comes back from the layout", async () => {
+    const { tabs, workspace, deps, log } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openSkill(SKILL);
+    expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "skill", address: SKILL }]);
+    expect(deps.loadFile).toHaveBeenCalledTimes(1);
+    expect(log.at(-1)).toBe("mount skill");
+    // Never a recent path: no rooted path names it.
+    expect(tabs.recentPaths()).toEqual(["a.md"]);
+    await vi.waitFor(() =>
+      expect(vi.mocked(deps.saveGroups).mock.calls.at(-1)?.[0][0].tabs).toEqual([{ kind: "skill", path: SKILL }]),
+    );
+
+    const restored = await setup({
+      loadLayout: persisted([
+        {
+          tabs: [
+            { kind: "skill", path: SKILL },
+            { kind: "skill", path: "agents:skills/review" },
+            { kind: "skill", path: "notes/a.md" },
+          ],
+          activeTabIndex: 0,
+        },
+      ]),
+    });
+    await launch(restored.tabs);
+    expect(restored.workspace.focusedGroup().tabs).toEqual([{ kind: "skill", address: SKILL }]);
+  });
+
+  it("focuses its tab already open rather than opening it twice, and goes Back to it", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openSkill(SKILL);
+    await tabs.openEntry("a.md");
+    await tabs.go("back");
+    expect(workspace.activeTab()).toMatchObject({ kind: "skill", address: SKILL });
+    await tabs.openNew(GROUP);
+    await tabs.openSkill(SKILL);
+    expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["skill", "empty"]);
+    expect(workspace.focusedGroup().activeTabIndex).toBe(0);
+  });
+
+  it("shows in one group at a time: a split leaves it, and an open from the other group focuses it", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openSkill(SKILL);
+    await tabs.split();
+    const [left, right] = workspace.groups();
+    expect(right.tabs).toEqual([{ kind: "empty" }]);
+    await tabs.openSkill(SKILL);
+    expect(workspace.focusedGroup()).toBe(left);
+    expect(right.tabs).toEqual([{ kind: "empty" }]);
+  });
+
+  it("is a copy the change ask follows, read again when chosen over, and emptied when gone", async () => {
+    const { tabs, workspace, log } = await setup();
+    await tabs.openSkill(SKILL);
+    expect(tabs.openCopies()).toEqual([SKILL]);
+
+    const tab = workspace.activeTab();
+    if (tab.kind === "skill") tab.state = {} as never;
+    log.length = 0;
+    await tabs.reloadPath(SKILL);
+    expect(workspace.activeTab()).toMatchObject({ kind: "skill", state: undefined });
+    expect(log).toEqual(["mount skill"]);
+
+    tabs.dropGone([SKILL]);
+    expect(workspace.focusedGroup().tabs).toEqual([{ kind: "empty", history: undefined }]);
   });
 });
 
@@ -1169,7 +1245,9 @@ describe("openBeside", () => {
   async function withFocus(overrides: Partial<TabsDeps> = {}) {
     const context = await setup({ loadFile: vi.fn(async (path: string) => servedFile(path)), ...overrides });
     const focused: string[] = [];
-    context.tabs.onFocus((tab) => focused.push(tab.kind === "empty" ? "empty" : tab.path));
+    context.tabs.onFocus((tab) =>
+      focused.push(tab.kind === "empty" ? "empty" : tab.kind === "skill" ? tab.address : tab.path),
+    );
     return { ...context, focused };
   }
   const paths = (tabs: Tab[]) => tabs.map((tab) => ("path" in tab ? tab.path : tab.kind));
@@ -1274,7 +1352,9 @@ describe("two groups", () => {
   async function withGroups(overrides: Partial<TabsDeps> = {}) {
     const context = await setup({ loadFile: vi.fn(async (path: string) => servedFile(path)), ...overrides });
     const focused: string[] = [];
-    context.tabs.onFocus((tab) => focused.push(tab.kind === "empty" ? "empty" : tab.path));
+    context.tabs.onFocus((tab) =>
+      focused.push(tab.kind === "empty" ? "empty" : tab.kind === "skill" ? tab.address : tab.path),
+    );
     return { ...context, focused };
   }
 
@@ -1823,7 +1903,7 @@ describe("a pair that scrolls as one", () => {
     const shows = () =>
       context.workspace.groups().map((group) => {
         const tab = context.workspace.activeTabOf(group);
-        return tab.kind === "empty" ? "empty" : tab.path;
+        return tabPath(tab) ?? tab.kind;
       });
     const unpair = () => {
       paired = false;
@@ -1858,7 +1938,7 @@ describe("a pair that scrolls as one", () => {
     left.tabs.push({ kind: "document", path: "c.md", documentType: "note" });
     await tabs.openEntry("c.md");
     expect(shows()).toEqual(["c.md", "c.md"]);
-    expect(left.tabs.map((tab) => tab.kind !== "empty" && tab.path)).toEqual(["a.md", "c.md"]);
+    expect(left.tabs.map((tab) => tabPath(tab) ?? false)).toEqual(["a.md", "c.md"]);
   });
 
   it("leaves the other side for a new tab, anything but a note, a note only ever read, and no pair", async () => {
@@ -1896,7 +1976,7 @@ describe("a pair that scrolls as one", () => {
 describe("Back and Forward", () => {
   const paths = (workspace: { activeTab(): Tab }) => {
     const tab = workspace.activeTab();
-    return tab.kind === "empty" ? "empty" : tab.path;
+    return tab.kind === "empty" ? "empty" : tab.kind === "skill" ? tab.address : tab.path;
   };
 
   it("walks the places an open replaced in place, and a new open drops what lay ahead", async () => {
@@ -1930,7 +2010,7 @@ describe("Back and Forward", () => {
     expect(tabs.canGo("back")).toBe(false);
     await tabs.switchTo(GROUP, 0);
     expect(tabs.canGo("back")).toBe(true);
-    expect(workspace.focusedGroup().tabs.map((tab) => tab.kind !== "empty" && tab.path)).toEqual(["b.md", "c.md"]);
+    expect(workspace.focusedGroup().tabs.map((tab) => tabPath(tab) ?? false)).toEqual(["b.md", "c.md"]);
   });
 
   it("takes another view of the same place for no step", async () => {

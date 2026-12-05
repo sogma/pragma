@@ -7,6 +7,7 @@ import {
   type AppletFileResponse,
   type Backlink,
   type FileResponse,
+  fetchSkillFile,
   getBacklinks,
   type Tab,
   type TextFileResponse,
@@ -92,6 +93,11 @@ interface LinkSources {
 vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()),
   getBacklinks: vi.fn(async () => []),
+  fetchSkillFile: vi.fn(async (address: string) => ({
+    address,
+    content: "---\nname: review\ndescription: Reviews a draft.\n---\n\nRead it twice.\n",
+    revision: "rev-skill",
+  })),
 }));
 
 const opened: DocumentPane[] = [];
@@ -1247,6 +1253,57 @@ describe("documentPane", () => {
     );
   });
 
+  describe("the skill variant", () => {
+    const SKILL = "agents:skills/review/SKILL.md";
+    const text = "---\nname: review\ndescription: Reviews a draft.\n---\n\nRead it twice.\n";
+
+    it("edits the whole file as written and saves it by its address", async () => {
+      const { pane, queue, loadFile, setReadingView } = setup("skill");
+      await pane.setInput({ kind: "skill", address: SKILL }, current);
+
+      expect(fetchSkillFile).toHaveBeenLastCalledWith(SKILL);
+      expect(loadFile).not.toHaveBeenCalled();
+      expect(pane.view.state.doc.toString()).toBe(text);
+      expect(queue.noteRevision).toHaveBeenCalledWith(SKILL, "rev-skill");
+      const title = q<HTMLInputElement>(pane.element, ".editor-document > .editor-title-bar .editor-title-input");
+      expect([title.readOnly, title.value]).toEqual([true, "review"]);
+      // No rooted path, so nothing bound to one: toolkits, Links, properties.
+      expect(pane.path()).toBeUndefined();
+      expect(pane.links).toBeUndefined();
+      expect(pane.properties).toBeUndefined();
+      expect(pane.hasSourceMode()).toBe(false);
+      expect(pane.element.classList.contains("editor-applet-source")).toBe(false);
+
+      typeAtEnd(pane.view, "!");
+      expect(queue.schedule).toHaveBeenCalledWith(SKILL, `${text}!`);
+
+      setReadingView(true);
+      pane.refresh();
+      expect(pane.view.state.facet(EditorView.editable)).toBe(true);
+      expect(pane.view.state.doc.toString()).toBe(`${text}!`);
+    });
+
+    it("keeps its cached state, reading nothing, and renders nothing for an open gone stale", async () => {
+      const { pane } = setup("skill");
+      const tab: Tab = { kind: "skill", address: SKILL };
+      await pane.setInput(tab, current);
+      typeAtEnd(pane.view, "!");
+      pane.clearInput();
+      vi.mocked(fetchSkillFile).mockClear();
+      await pane.setInput(tab, current);
+      expect(fetchSkillFile).not.toHaveBeenCalled();
+      expect(pane.view.state.doc.toString()).toBe(`${text}!`);
+
+      const stale = setup("skill").pane;
+      await stale.setInput({ kind: "skill", address: SKILL }, { isCurrent: () => false });
+      expect(stale.view.state.doc.toString()).toBe("");
+    });
+
+    it("is a document pane: find and the fold commands reach it", () => {
+      expect(isDocumentPane(setup("skill").pane)).toBe(true);
+    });
+  });
+
   describe("the applet-source variant", () => {
     it("edits the raw HTML and saves it straight to the queue", async () => {
       const { pane, loadFile, queue, setReadingView } = setup("applet-source", applet());
@@ -1942,6 +1999,16 @@ describe("documentPane spellcheck", () => {
     setting.set(true);
     await pane.setInput({ kind: "document", path: "scene.fountain", documentType: "screenplay" }, current);
     expect(checked(pane)).toBe("true");
+  });
+
+  it("checks a skill's text, never its frontmatter, following the setting live", async () => {
+    const setting = memorySetting(true);
+    const { pane } = setup("skill", noteFile(), { spellcheck: setting });
+    await pane.setInput({ kind: "skill", address: "agents:skills/review/SKILL.md" }, current);
+    expect(spellcheckAt(pane, "Reviews")).toBe("false");
+    expect(spellcheckAt(pane, "twice")).toBe("true");
+    setting.set(false);
+    expect(checked(pane)).toBe("false");
   });
 
   it("never checks raw code", async () => {

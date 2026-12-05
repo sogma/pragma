@@ -10,9 +10,19 @@
 // Nothing here may be a singleton — a group is instantiable any number of
 // times, and a second group brings its own strip up into the app header's
 // tab area.
+import { parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { SKILL_FILE } from "../../src/protocol/skills.ts";
 import type { FileResponse, Tab } from "../core/apiClient.ts";
-import { type EntryIcon, folderTitle, isForeignRootTab, pageKind, stripExtension } from "../core/paths.ts";
+import {
+  type EntryIcon,
+  fileTypeClass,
+  folderTitle,
+  isForeignRootTab,
+  pageKind,
+  skillFileLabel,
+  stripExtension,
+} from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
 import { dateTimeLabel, versionWhen } from "../lib/dateText.ts";
 import { must, setEntryIcon } from "../lib/dom.ts";
@@ -86,6 +96,7 @@ export interface EditorGroupOptions {
 // path has no name of its own, reads as the space or the library's name.
 function tabLabel(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
+  if (tab.kind === "skill") return skillFileLabel(tab.address);
   if (tab.kind === "find-context") return "Find in context";
   if (tab.kind === "gallery") return folderTitle(tab.path);
   if (tab.kind === "version") return `${stripExtension(basenameOf(tab.path))} (${versionWhen(tab.version.time)})`;
@@ -95,6 +106,7 @@ function tabLabel(tab: Tab): string {
 
 function tabTitle(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
+  if (tab.kind === "skill") return tab.address;
   if (tab.kind === "find-context") return `Find in context: ${tab.path || "(space root)"}`;
   if (tab.kind === "version") return `${tab.path}, kept ${dateTimeLabel(tab.version.time)}`;
   if (tab.kind === "proposal") return `${tab.path}, as the copilot ${tab.change.proposed ? "proposes it" : "wrote it"}`;
@@ -123,6 +135,10 @@ function setData(element: HTMLElement, key: string, value: string | undefined): 
 // the library's icon, as a path label marks a library.
 function tabIcon(tab: Tab): EntryIcon {
   if (tab.kind === "empty" || tab.kind === "find-context") return {};
+  if (tab.kind === "skill") {
+    const { path } = parseSkillAddress(tab.address);
+    return { glyph: path === SKILL_FILE ? "skill" : fileTypeClass(path) };
+  }
   if (tab.kind !== "gallery") return entryIconAt(tab.path, "file");
   const { root, path } = parseRootedPath(tab.path);
   return isLibraryRoot(root) && path === "" ? { glyph: "library" } : entryIconAt(tab.path, "directory");
@@ -135,7 +151,7 @@ function tabIcon(tab: Tab): EntryIcon {
 export function pillContent(tab: Tab): string {
   if (tab.kind === "empty") return "empty";
   const icon = tabIcon(tab);
-  return `${tab.kind}:${tab.path}:${icon.glyph ?? ""}${icon.scope ? ":scope" : ""}:${tabLabel(tab)}`;
+  return `${tab.kind}:${tab.kind === "skill" ? tab.address : tab.path}:${icon.glyph ?? ""}${icon.scope ? ":scope" : ""}:${tabLabel(tab)}`;
 }
 
 const CLOSE_ICON =

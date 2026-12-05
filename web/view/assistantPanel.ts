@@ -6,7 +6,14 @@
 // Following the active tab never changes the inspector's view — a switch the
 // user did not ask for moves the ground under them. Only an explicit reveal
 // does: Add property, or a toolkit run showing its result.
-import { type FileInfoResponse, getFileInfo, getFileSha256, isCarriedTab, type Tab } from "../core/apiClient.ts";
+import {
+  type FileInfoResponse,
+  getFileInfo,
+  getFileSha256,
+  isCarriedTab,
+  type Tab,
+  tabPath,
+} from "../core/apiClient.ts";
 import { fileTypeText, isForeignRootTab } from "../core/paths.ts";
 import { fileTypeAt, folderTotalsAt } from "../core/spaceTree.ts";
 import { dateTimeLabel } from "../lib/dateText.ts";
@@ -442,7 +449,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     factsToken++;
     facts.body.replaceChildren();
     entryName = systemFolder = size = contains = modified = sha256 = undefined;
-    factsPath = tab.kind === "empty" || isCarriedTab(tab) ? undefined : tab.path;
+    factsPath = isCarriedTab(tab) ? undefined : tabPath(tab);
     facts.section.hidden = factsPath === undefined;
     empty.hidden = factsPath !== undefined;
     applyLinksEmpty();

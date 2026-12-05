@@ -7,6 +7,7 @@
 // current tab, or with Mod or Mod+Alt in a new tab or to the side.
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { hasKnownKind } from "../../src/protocol/types.ts";
+import { tabPath } from "../core/apiClient.ts";
 import { displayName } from "../core/paths.ts";
 import { rankPaths, scoreLabel } from "../core/quickOpenMatch.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
@@ -68,7 +69,7 @@ export function createQuickOpen(deps: QuickOpenDeps): void {
     const files = deps.files();
     const known = new Set(files);
     const tab = deps.context().tab;
-    const active = tab.kind === "empty" ? undefined : tab.path;
+    const active = tabPath(tab);
     const recent = deps.recentPaths().filter((path) => known.has(path));
     const items = recent
       .filter((path) => path !== active)

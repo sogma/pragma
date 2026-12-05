@@ -5,7 +5,7 @@ import { foldEffect, foldedRanges } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { NAME_ORDER, type SortChoice } from "../../src/protocol/folderSort.ts";
-import type { FileResponse, Tab, TextFileResponse } from "../../web/core/apiClient.ts";
+import { type FileResponse, type Tab, type TextFileResponse, tabPath } from "../../web/core/apiClient.ts";
 import { PREVIEW_PAGE_MENU } from "../../web/filePreview.ts";
 import { CHIP_MENU, CLEAR_CHIP } from "../../web/flow/flowMenus.ts";
 import { COPY_PATH, COPY_PRAGMA_URL, COPY_SYSTEM_PATH, installCopyPath } from "../../web/lib/copyPath.ts";
@@ -127,7 +127,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const { createCommands } = await import("../../web/services/commands.ts");
   const { createMenus } = await import("../../web/services/menus.ts");
   const { createKeybindings } = await import("../../web/services/keybindings.ts");
-  const { appletSourcePane, documentPane } = await import("../../web/view/panes/documentPane.ts");
+  const { appletSourcePane, documentPane, skillPane } = await import("../../web/view/panes/documentPane.ts");
   const { emptyPane } = await import("../../web/view/panes/emptyPane.ts");
   const { createPropertyEditor } = await import("../../web/view/propertyEditor.ts");
   const { createLinksList } = await import("../../web/view/linksList.ts");
@@ -176,6 +176,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   };
   panes.register(documentPane({ ...documentPaneDeps, layout: testLayout() }));
   panes.register(appletSourcePane({ ...documentPaneDeps, layout: testLayout() }));
+  panes.register(skillPane({ ...documentPaneDeps, layout: testLayout() }));
   const commands = createCommands();
   const menus = createMenus(commands);
   panes.register(emptyPane({ menus, commands }));
@@ -625,6 +626,25 @@ describe("editor area", () => {
     ]);
   });
 
+  it("offers a skill's tab only Close and Copy path, and its ⋮ only Find and Copy path", async () => {
+    const content = "---\nname: review\ndescription: Reviews.\n---\n";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ address: "agents:skills/review/SKILL.md", content, revision: "r" })),
+    );
+    const harness = await setup();
+    registerFileCommands(harness);
+    await harness.tabs.openEntry("a.md");
+    await harness.tabs.openNew("group-1");
+    await harness.tabs.openSkill("agents:skills/review/SKILL.md");
+
+    expect(pillMenu(harness, 1).map((item) => item.label)).toEqual(["Close", "Copy path"]);
+    const context = { tab: harness.workspace.activeTab(), pane: harness.area.focusedPane() };
+    const toolbar = harness.menus.resolve("editor.toolbar", context).filter((item) => item.group !== undefined);
+    expect(toolbar.map((item) => item.label)).toEqual(["Find…", "Replace…", "Copy path"]);
+    vi.unstubAllGlobals();
+  });
+
   // A gallery's tab names its folder, and never offers the folder's trash.
   it("names a tab's file, or a gallery's folder, to the file group, and trashes only a file", async () => {
     const harness = await setup();
@@ -961,7 +981,7 @@ describe("editor area", () => {
     await commands.run("editor.readToSide", context());
 
     expect(
-      workspace.groups().map((group) => [group.tabs.map((tab) => tab.kind !== "empty" && tab.path), group.readingView]),
+      workspace.groups().map((group) => [group.tabs.map((tab) => tabPath(tab) ?? false), group.readingView]),
     ).toEqual([
       [["a.md"], false],
       [["a.md"], true],
@@ -984,7 +1004,7 @@ describe("editor area", () => {
     await commands.run("editor.editToSide", context());
 
     expect(
-      workspace.groups().map((group) => [group.tabs.map((tab) => tab.kind !== "empty" && tab.path), group.readingView]),
+      workspace.groups().map((group) => [group.tabs.map((tab) => tabPath(tab) ?? false), group.readingView]),
     ).toEqual([
       [["a.md"], true],
       [["a.md"], false],
@@ -1036,7 +1056,7 @@ describe("editor area", () => {
     const shown = () =>
       workspace.groups().map((group) => {
         const tab = workspace.activeTabOf(group);
-        return [tab.kind === "empty" ? "empty" : tab.path, group.readingView];
+        return [tabPath(tab) ?? tab.kind, group.readingView];
       });
     await commands.run("editor.readToSide", context());
     await frames();

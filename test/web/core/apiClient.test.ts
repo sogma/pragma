@@ -14,6 +14,8 @@ import {
   postSiteSettings,
   postSwitchSpace,
   postUploadFile,
+  putFile,
+  SaveConflictError,
   sandboxGenerate,
 } from "../../../web/core/apiClient.ts";
 import { onWritten } from "../../../web/core/written.ts";
@@ -120,6 +122,35 @@ describe("postCreateEntry", () => {
   it("throws the response body text on failure, falling back to the status", async () => {
     fetchMock.mockResolvedValue(new Response("name already taken", { status: 409 }));
     await expect(postCreateEntry("notes", "x.md", "file")).rejects.toThrow("name already taken");
+  });
+});
+
+describe("putFile", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn(async () => jsonResponse({ revision: "rev-2" }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("saves a skill's file through the skills' route, a space file through the file route", async () => {
+    await putFile("agents:skills/review/SKILL.md", "text", "rev-1");
+    await putFile("notes/a.md", "text");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/space/skills/file?address=agents%3Askills%2Freview%2FSKILL.md",
+      "/api/file?path=notes%2Fa.md",
+    ]);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect([init.method, JSON.parse(init.body as string)]).toEqual(["PUT", { content: "text", baseRevision: "rev-1" }]);
+  });
+
+  it("throws a conflict for a skill's stale save as for any file's", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("changed", { status: 409 }));
+    await expect(putFile("agents:skills/review/SKILL.md", "text", "rev-0")).rejects.toBeInstanceOf(SaveConflictError);
   });
 });
 

@@ -3,7 +3,7 @@
 // scope drawn in pragma's marks. The renderer and its library load the first
 // time the tab is shown, and the graph is read again when the space changes.
 import type { SpaceGraphResponse } from "../../src/protocol/api.ts";
-import { fetchSpaceGraph, isCarriedTab, type Tab } from "../core/apiClient.ts";
+import { fetchSpaceGraph, isCarriedTab, type Tab, tabPath } from "../core/apiClient.ts";
 import { linkedEntry } from "../core/paths.ts";
 import { bindFrameStats } from "../lib/frameStats.ts";
 import { createInlineError } from "../lib/inlineError.ts";
@@ -254,7 +254,8 @@ export function createGraphTab(deps: GraphTabDeps): InspectorTab {
     icon: ICON,
     panel,
     setTab(tab: Tab) {
-      focusId = tab.kind === "empty" || isCarriedTab(tab) ? null : tab.kind === "gallery" ? `${tab.path}/` : tab.path;
+      const path = isCarriedTab(tab) ? undefined : tabPath(tab);
+      focusId = path === undefined ? null : tab.kind === "gallery" ? `${path}/` : path;
       if (visible && data && focusId !== drawnFor) draw();
     },
     onShow() {

@@ -17,6 +17,7 @@ import {
   putFile,
   sandboxGrant,
   sandboxRevoke,
+  tabPath,
 } from "./core/apiClient.ts";
 import { chatScreen } from "./core/chatContext.ts";
 import * as spaceTree from "./core/spaceTree.ts";
@@ -85,7 +86,7 @@ import { createMetadataProperties } from "./view/metadataProperties.ts";
 import { wireModelPickers } from "./view/modelSelect.ts";
 import { appletPane } from "./view/panes/appletPane.ts";
 import { classPane } from "./view/panes/classPane.ts";
-import { appletSourcePane, DOCUMENT_KEYMAP, documentPane } from "./view/panes/documentPane.ts";
+import { appletSourcePane, DOCUMENT_KEYMAP, documentPane, skillPane } from "./view/panes/documentPane.ts";
 import { emptyPane } from "./view/panes/emptyPane.ts";
 import { findContextPane } from "./view/panes/findContextPane.ts";
 import { flowPane } from "./view/panes/flowPane.ts";
@@ -663,6 +664,7 @@ async function main(): Promise<void> {
   };
   editorPanes.register(documentPane({ ...documentPaneDeps, layout: settings.editorLayout }));
   editorPanes.register(appletSourcePane({ ...documentPaneDeps, layout: codeLayout }));
+  editorPanes.register(skillPane({ ...documentPaneDeps, layout: settings.editorLayout }));
   // Table and Class share a field vocabulary and its editing, so share wiring too.
   const dataPaneDeps = {
     ...paneDeps,
@@ -774,10 +776,8 @@ async function main(): Promise<void> {
     );
 
     // The tree's highlighted row follows the active tab however the switch
-    // happened. Only file rows are ever highlighted, so a tab showing no file
-    // (blank, a folder's gallery, a Find in context answer) clears it.
-    const showsFile = tab.kind !== "empty" && tab.kind !== "gallery" && tab.kind !== "find-context";
-    activeRow.set(showsFile ? tab.path : undefined);
+    // happened; a tab showing none of the tree's files clears it.
+    activeRow.set(tab.kind !== "gallery" && tab.kind !== "find-context" ? tabPath(tab) : undefined);
   });
 
   const chat = wireChat({

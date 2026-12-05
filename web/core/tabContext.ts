@@ -4,9 +4,10 @@
 // shown in the tab takes it, wherever the media it shows lives: the guides
 // and look over that media, and the folder a frame saved from it is offered.
 import { rootedScopeOf } from "../../src/protocol/scopes.ts";
-import type { Tab } from "./apiClient.ts";
+import { type Tab, tabPath } from "./apiClient.ts";
 import { scopesOf } from "./spaceTree.ts";
 
 export function contextOfTab(tab: Tab): string {
-  return tab.kind === "empty" ? "" : rootedScopeOf(scopesOf(""), tab.path);
+  const path = tabPath(tab);
+  return path === undefined ? "" : rootedScopeOf(scopesOf(""), path);
 }

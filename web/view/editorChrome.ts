@@ -7,7 +7,7 @@
 // The toolbar's commands register once and act on the focused group's
 // chrome; a press on a toolbar focuses its group before its click runs.
 
-import type { Tab } from "../core/apiClient.ts";
+import { type Tab, tabPath } from "../core/apiClient.ts";
 import { activeTitleFor } from "../core/documentContent.ts";
 import { isReadOnlyTab } from "../core/paths.ts";
 import type { FlowView } from "../flow/xyflowAdapter.ts";
@@ -164,13 +164,13 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
   }
 
   function refreshTitle(): void {
-    const tab = deps.activeTab();
+    const path = tabPath(deps.activeTab());
     const pane = deps.activePane();
-    if (tab.kind === "empty" || !pane?.titleHost) {
+    if (path === undefined || !pane?.titleHost) {
       deps.titleBar.hide();
       return;
     }
-    deps.titleBar.show(activeTitleFor(pane.title(), tab.path), pane.titleHost());
+    deps.titleBar.show(activeTitleFor(pane.title(), path), pane.titleHost());
   }
 
   function refreshFlowRun(): void {

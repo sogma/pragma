@@ -7,6 +7,7 @@
 // Activation is published *before* the pane mounts: chrome that must be torn
 // down (the group's title bar) has to go before the next pane can re-mount it.
 
+import { parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind, isAppletFile } from "../../src/protocol/types.ts";
@@ -22,6 +23,8 @@ import {
   type postSetGroups,
   type Tab,
   type TabHistory,
+  tabCopyKey,
+  tabPath,
 } from "../core/apiClient.ts";
 import type { ChangeView } from "../core/changeView.ts";
 import { ensureLibraryPermissions } from "../core/libraries.ts";
@@ -200,6 +203,9 @@ export interface Tabs {
    * a file. A folder may show in both groups, so nothing elsewhere is
    * focused instead. */
   openFolderToSide(dirPath: string): Promise<void>;
+  /** A skill's file, by its `agents:` address, in the focused group as a
+   * tree click opens a file, or its tab already open focused. */
+  openSkill(address: string): Promise<void>;
   /** Source mode: the running applet's tab becomes its raw source in
    * CodeMirror, an open in the focused group asking for the `code` view. */
   openAppletCode(path: string): Promise<void>;
@@ -229,6 +235,7 @@ export interface Tabs {
 function toLayoutTab(tab: Tab): LayoutTab {
   if (tab.kind === "empty") return { kind: "empty" };
   if (isCarriedTab(tab)) return { kind: "empty" };
+  if (tab.kind === "skill") return { kind: "skill", path: tab.address };
   if (tab.kind === "document" && tab.place) return { kind: tab.kind, path: tab.path, place: tab.place };
   if (tab.kind === "flow" && tab.viewport) return { kind: tab.kind, path: tab.path, viewport: tab.viewport };
   return { kind: tab.kind, path: tab.path };
@@ -256,6 +263,21 @@ function under(path: string, from: string): boolean {
   return path === from || path.startsWith(`${from}/`);
 }
 
+/** Whether `tab` shows the entry at `from` or something inside it. */
+function shownUnder(tab: Tab, from: string): boolean {
+  const path = tabPath(tab);
+  return path !== undefined && under(path, from);
+}
+
+/** Whether a saved skill tab's address names a file a skill tab can show. */
+function isSkillFile(address: string): boolean {
+  try {
+    return parseSkillAddress(address).path !== "";
+  } catch {
+    return false;
+  }
+}
+
 // A pane of one of these kinds keeps its own copy of the file and saves the
 // whole of it, while the save queue holds one base revision per path: two
 // such panes on one file would each save over the other's edits, and no
@@ -264,7 +286,7 @@ function under(path: string, from: string): boolean {
 //
 // A running Applet saves nothing, so it may run in both groups; its Edit
 // code is in one.
-const SINGLE_GROUP_KINDS: ReadonlySet<Tab["kind"]> = new Set(["table", "class", "flow", "applet-source"]);
+const SINGLE_GROUP_KINDS: ReadonlySet<Tab["kind"]> = new Set(["table", "class", "flow", "applet-source", "skill"]);
 
 /** Whether `tab` is a file only one group may show at a time. */
 export function inOneGroupOnly(tab: Tab): boolean {
@@ -342,8 +364,8 @@ export function createTabs(deps: TabsDeps): Tabs {
 
   const recent: string[] = [];
   function remember(tab: Tab): void {
-    if (tab.kind === "empty" || isCarriedTab(tab)) return;
-    const { path } = tab;
+    const path = isCarriedTab(tab) ? undefined : tabPath(tab);
+    if (path === undefined) return;
     const index = recent.indexOf(path);
     if (index !== -1) recent.splice(index, 1);
     recent.unshift(path);
@@ -466,8 +488,10 @@ export function createTabs(deps: TabsDeps): Tabs {
   // running applet and its Source mode are one file, and the tab
   // already holding it is where its unsaved edits live. A blank tab gets no
   // exception. A second view of one file is a split, never a second tab.
+  //
+  // `path` may be a skill's address: no rooted path starts `agents:`.
   function tabShowing(group: EditorGroup, path: string): number {
-    return group.tabs.findIndex((tab) => tab.kind !== "empty" && !isCarriedTab(tab) && tab.path === path);
+    return group.tabs.findIndex((tab) => !isCarriedTab(tab) && tabCopyKey(tab) === path);
   }
 
   // A tab in a group other than `except` showing `path` the way only one
@@ -483,8 +507,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       if (group === except) continue;
       const index = group.tabs.findIndex(
         (tab) =>
-          tab.kind !== "empty" &&
-          tab.path === path &&
+          tabCopyKey(tab) === path &&
           SINGLE_GROUP_KINDS.has(tab.kind) &&
           (kind === undefined ? tab.kind !== "applet-source" : tab.kind === kind),
       );
@@ -657,11 +680,12 @@ export function createTabs(deps: TabsDeps): Tabs {
     if (!alive(target)) return;
     // A Source mode state is the old pane's, wired to its saves: the new
     // pane reads the file again instead. A document's is rebuilt anyway.
-    if (tab.kind === "applet-source") tab.state = undefined;
+    if (tab.kind === "applet-source" || tab.kind === "skill") tab.state = undefined;
 
     nextToken(target); // an open still loading there must not land over it
     if (focus) focusGroup(target.id);
-    const open = tab.kind === "empty" || isCarriedTab(tab) ? -1 : tabShowing(target, tab.path);
+    const key = isCarriedTab(tab) ? undefined : tabCopyKey(tab);
+    const open = key === undefined ? -1 : tabShowing(target, key);
     if (open !== -1) {
       releaseModel(tab);
       await switchToIndex(target, open);
@@ -767,6 +791,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     if (!arrival) return;
     const { to } = arrival;
     if (to.kind === "gallery") return openFolderIn(group, to.path, false, arrival);
+    if (to.kind === "skill") return openSkillIn(group, to.address, arrival);
     if (!isCarriedTab(to)) return openInPlace(group, to.path, arrival);
     const token = nextToken(group);
     await deps.flush();
@@ -775,9 +800,26 @@ export function createTabs(deps: TabsDeps): Tabs {
     await deps.mount(group, activeTabOf(group));
   }
 
+  // As a tree click opens a file: in place of the group's tab, or the tab
+  // already showing it focused, in either group, as it is in one only.
+  async function openSkillIn(group: EditorGroup, address: string, arrival?: Step): Promise<void> {
+    const held = heldElsewhere(address, group);
+    if (held) {
+      focusGroup(held.group.id);
+      return switchToIndex(held.group, held.index);
+    }
+    const open = tabShowing(group, address);
+    if (open !== -1) return switchToIndex(group, open);
+    const token = nextToken(group);
+    await deps.flush();
+    if (!isCurrent(group, token)) return;
+    activate(group, { kind: "skill", address }, false, arrival);
+    await deps.mount(group, activeTabOf(group));
+  }
+
   // What a split brings along: the same file in `target`, in a new tab
   // unless the group shows only a blank one.
-  async function showIn(target: EditorGroup, tab: Exclude<Tab, { kind: "empty" }>): Promise<void> {
+  async function showIn(target: EditorGroup, tab: Exclude<Tab, { kind: "empty" | "skill" }>): Promise<void> {
     const beside = activeTabOf(target).kind !== "empty";
     if (tab.kind === "gallery" || isCarriedTab(tab)) {
       const open = tabShowing(target, tab.path);
@@ -796,7 +838,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // code's queued edit is on disk before the running view reads it.
   async function showApplet(group: EditorGroup, kind: "applet" | "applet-source", token: number): Promise<void> {
     const tab = activeTabOf(group);
-    if (tab.kind === "empty" || tab.kind === kind) return;
+    if (tab.kind === "empty" || tab.kind === "skill" || tab.kind === kind) return;
     await deps.flush();
     const file = await deps.loadFile(tab.path);
     if (!isCurrent(group, token) || file.kind !== "applet") return;
@@ -846,6 +888,8 @@ export function createTabs(deps: TabsDeps): Tabs {
         return { kind: "applet", path };
       case "applet-source":
         return { kind: "applet-source", path };
+      case "skill":
+        return isSkillFile(path) ? { kind: "skill", address: path } : undefined;
     }
 
     if (!hasKnownKind(path)) return undefined;
@@ -1017,7 +1061,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       const target = await sideGroupOf(from);
       if (!alive(target)) return;
       focusGroup(target.id);
-      if (tab.kind !== "empty" && !SINGLE_GROUP_KINDS.has(tab.kind)) await showIn(target, tab);
+      if (tab.kind !== "empty" && tab.kind !== "skill" && !SINGLE_GROUP_KINDS.has(tab.kind)) await showIn(target, tab);
     },
 
     // The tab itself moves, its document reference with it: a file only one
@@ -1085,7 +1129,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       // A file only one group may show, shown by the run's own group, stays:
       // a Flow opening itself.
       const shown = activeTabOf(from);
-      if (shown.kind !== "empty" && shown.path === path && inOneGroupOnly(shown)) return;
+      if (tabPath(shown) === path && inOneGroupOnly(shown)) return;
       const alone = workspace.groups().length === 1;
       const target = await sideGroupOf(from);
       if (!alive(target)) return;
@@ -1114,10 +1158,10 @@ export function createTabs(deps: TabsDeps): Tabs {
       await deps.documents.get(path)?.reload();
       for (const group of workspace.groups()) {
         const tab = activeTabOf(group);
-        if (tab.kind === "empty" || tab.kind === "document" || tab.path !== path) continue;
+        if (tab.kind === "document" || tabCopyKey(tab) !== path) continue;
         // A cached editor state is the working copy being discarded; without
         // it the mount reads the file again, as every other kind's does.
-        if (tab.kind === "applet-source") tab.state = undefined;
+        if (tab.kind === "applet-source" || tab.kind === "skill") tab.state = undefined;
         await deps.mount(group, tab);
       }
     },
@@ -1127,7 +1171,8 @@ export function createTabs(deps: TabsDeps): Tabs {
       for (const group of workspace.groups()) {
         for (const tab of group.tabs) if (tab.kind === "document" && !tab.deferred) paths.add(tab.path);
         const active = activeTabOf(group);
-        if (active.kind !== "empty" && (inOneGroupOnly(active) || active.kind === "applet")) paths.add(active.path);
+        const key = tabCopyKey(active);
+        if (key !== undefined && (inOneGroupOnly(active) || active.kind === "applet")) paths.add(key);
       }
       return [...paths];
     },
@@ -1140,8 +1185,9 @@ export function createTabs(deps: TabsDeps): Tabs {
         // file, so re-pointing it is what keeps a gallery, table, applet or
         // image open rather than closing and reopening it.
         group.tabs = group.tabs.map((tab) => {
-          const path = tab.kind === "empty" ? undefined : rename(tab.path);
-          if (tab.kind === "empty" || path === undefined) return tab;
+          if (tab.kind === "empty" || tab.kind === "skill") return tab;
+          const path = rename(tab.path);
+          if (path === undefined) return tab;
           changed = true;
           return { ...tab, path };
         });
@@ -1154,8 +1200,9 @@ export function createTabs(deps: TabsDeps): Tabs {
     async followMove(to) {
       for (const group of workspace.groups()) {
         const tab = activeTabOf(group);
-        if (tab.kind === "empty" || tab.kind === "document" || tab.kind === "applet-source") continue;
-        if (under(tab.path, to)) await renderActive(group);
+        const path = tabPath(tab);
+        if (path === undefined || tab.kind === "document" || tab.kind === "applet-source") continue;
+        if (under(path, to)) await renderActive(group);
       }
     },
 
@@ -1164,11 +1211,11 @@ export function createTabs(deps: TabsDeps): Tabs {
       const gone = new Set(paths);
       let anyAffected = false;
       for (const group of workspace.groups()) {
-        const affected = emptyTabs(group, (tab) => gone.has(tab.path));
+        const affected = emptyTabs(group, (tab) => gone.has(tabCopyKey(tab) ?? ""));
         if (affected.activeAffected) void renderActive(group);
         else anyAffected ||= affected.anyAffected;
       }
-      rewriteHistories((history, tab) => pruned(history, tab, (place) => !gone.has(place.path)));
+      rewriteHistories((history, tab) => pruned(history, tab, (place) => !gone.has(tabCopyKey(place) ?? "")));
       if (anyAffected) listChanged();
     },
 
@@ -1182,12 +1229,12 @@ export function createTabs(deps: TabsDeps): Tabs {
       let anyAffected = false;
       const landing: EditorGroup[] = [];
       for (const group of workspace.groups()) {
-        const affected = emptyTabs(group, (tab) => under(tab.path, path));
+        const affected = emptyTabs(group, (tab) => shownUnder(tab, path));
         if (affected.activeAffected) landing.push(group);
         else anyAffected ||= affected.anyAffected;
       }
       // Before the landing, so the folder's tab takes a history the deleted entry is already out of.
-      rewriteHistories((history, tab) => pruned(history, tab, (place) => !under(place.path, path)));
+      rewriteHistories((history, tab) => pruned(history, tab, (place) => !shownUnder(place, path)));
       for (const group of landing) void openFolderIn(group, dirnameOf(path));
       if (anyAffected) listChanged();
     },
@@ -1211,6 +1258,8 @@ export function createTabs(deps: TabsDeps): Tabs {
     openProposal: (change) => openProposal(workspace.focusedGroup(), change),
     openFolder,
     openFolderToSide,
+
+    openSkill: (address) => openSkillIn(workspace.focusedGroup(), address),
 
     openAppletCode: (path) => openEntry(path, { view: "code" }),
     async runApplet(path) {

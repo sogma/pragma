@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Place, Tab } from "../../../web/core/apiClient.ts";
+import { type Place, type Tab, tabPath } from "../../../web/core/apiClient.ts";
 import { historyAfter, pruned, samePlace, step } from "../../../web/core/tabHistory.ts";
 
 const doc = (path: string): Place => ({ kind: "document", path, documentType: "note" });
@@ -10,6 +10,13 @@ describe("samePlace", () => {
       true,
     );
     expect(samePlace({ kind: "gallery", path: "notes" }, { kind: "find-context", path: "notes" } as Place)).toBe(false);
+  });
+
+  it("is a skill's file by its address, and never a space file", () => {
+    const skill = (address: string): Place => ({ kind: "skill", address });
+    expect(samePlace(skill("agents:skills/a/SKILL.md"), skill("agents:skills/a/SKILL.md"))).toBe(true);
+    expect(samePlace(skill("agents:skills/a/SKILL.md"), skill("agents:skills/b/SKILL.md"))).toBe(false);
+    expect(samePlace(skill("agents:skills/a/SKILL.md"), doc("agents:skills/a/SKILL.md"))).toBe(false);
   });
 });
 
@@ -42,7 +49,7 @@ describe("step", () => {
 describe("pruned", () => {
   it("folds a twin left beside its own, and a place next to where the tab already is", () => {
     const history = { back: [doc("a.md"), doc("gone.md"), doc("a.md"), doc("c.md")], forward: [doc("c.md")] };
-    const kept = pruned(history, doc("c.md"), (place) => place.path !== "gone.md");
+    const kept = pruned(history, doc("c.md"), (place) => tabPath(place) !== "gone.md");
     expect(kept).toEqual({ back: [doc("a.md")], forward: [] });
   });
 });

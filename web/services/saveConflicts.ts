@@ -5,6 +5,7 @@
 //
 // Each conflict is asked about once; closing the dialog leaves the save held
 // (the status bar and unload guard still see it) until it is reviewed again.
+import { isAgentsAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { splitDocumentName } from "../../src/protocol/types.ts";
 import { ApiError } from "../core/apiClient.ts";
@@ -61,12 +62,18 @@ export function createSaveConflicts(deps: SaveConflictsDeps): SaveConflicts {
     const choice = await deps.dialog.pick({
       title: "This file changed while you were editing it",
       message: `Something else saved ${basenameOf(path)} after you opened it: another tab or device, an applet, or another program. Your latest edits haven't been saved over it.`,
+      // No copy is made in a skill: only the skill routes write there, and
+      // none of them makes a file beside another.
       options: [
-        {
-          id: "copy",
-          label: "Keep both",
-          description: "Save your version as a copy next to it, then show the file as it is now.",
-        },
+        ...(isAgentsAddress(path)
+          ? []
+          : [
+              {
+                id: "copy",
+                label: "Keep both",
+                description: "Save your version as a copy next to it, then show the file as it is now.",
+              },
+            ]),
         { id: "discard", label: "Use the file as it is now", description: "Throw away your unsaved edits." },
         { id: "overwrite", label: "Keep your version", description: "Replace the file with your version." },
       ],

@@ -83,6 +83,7 @@ import {
   type Backlink,
   type BacklinkMention,
   type FileResponse,
+  fetchSkillFile,
   getBacklinks,
   type Tab,
   type TabPlace,
@@ -101,6 +102,7 @@ import {
   desktopFiles,
   linkedEntry,
   readDraggedPath,
+  skillFileLabel,
   stripExtension,
 } from "../../core/paths.ts";
 import { heightAtLine, type LineAnchor, lineAtHeight, risingAnchors } from "../../core/scrollPlace.ts";
@@ -159,7 +161,7 @@ import type { PlacedOpenOptions } from "../../services/tabs.ts";
 import type { createLinksList } from "../linksList.ts";
 import type { createPropertyEditor } from "../propertyEditor.ts";
 
-export type DocumentPaneKind = "document" | "applet-source";
+export type DocumentPaneKind = "document" | "applet-source" | "skill";
 
 /** The menu a right-click on a row in Links opens. Its argument is
  * `{ file }`, the linked file's rooted path. */
@@ -334,7 +336,7 @@ export interface DocumentPane extends EditorPane {
 export type ScrollChange = "scroll" | "reflow" | "view";
 
 export function isDocumentPane(pane: EditorPane): pane is DocumentPane {
-  return pane.kind === "document" || pane.kind === "applet-source";
+  return pane.kind === "document" || pane.kind === "applet-source" || pane.kind === "skill";
 }
 
 // What a descriptor is wired with: everything but the hooks a pane takes
@@ -385,6 +387,16 @@ export function appletSourcePane(deps: DocumentPaneWiring): EditorPaneDescriptor
     kind: "applet-source",
     chrome: { toolbar: true, readingView: false, statusbar: true, actions: [] }, // raw code has no reading view
     create: (group) => createDocumentPane("applet-source", inGroup(deps, group)),
+  };
+}
+
+// A skill's Markdown file as written, frontmatter and all, in a note's font
+// and spellcheck: no formatted view, reading view, properties or links.
+export function skillPane(deps: DocumentPaneWiring): EditorPaneDescriptor {
+  return {
+    kind: "skill",
+    chrome: { toolbar: true, readingView: false, statusbar: true, actions: [] },
+    create: (group) => createDocumentPane("skill", inGroup(deps, group)),
   };
 }
 
@@ -619,13 +631,22 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   const view = new EditorView({ parent: cm });
 
   // The open tab and, for a document, its model. `undefined` between inputs.
-  let current: { tab: DocumentTab; model?: DocumentModel; unsubscribe?: () => void } | undefined;
+  // `path` is the tab's rooted path, which a skill's tab has none of, and
+  // `key` what its saves go by: the path, or the skill's address.
+  let current:
+    | { tab: DocumentTab; path?: string; key: string; model?: DocumentModel; unsubscribe?: () => void }
+    | undefined;
   let appliedLineOffset = 0;
 
   const formatOf = (model: DocumentModel): TextFormat => deps.formats.get(model.documentType);
 
+  // What the text showing is read as: its document's format, Markdown for a
+  // skill's file, or nothing for raw code.
+  const shownFormat = (model: DocumentModel | undefined): TextFormat | undefined =>
+    model ? formatOf(model) : kind === "skill" ? deps.formats.get("note") : undefined;
+
   const formatContext: FormatContext = {
-    path: () => current?.tab.path,
+    path: () => current?.path,
     openPath: (path, anchor, place) => deps.openPath(path, { from: { anchor }, place }),
     searchTag: (name) => deps.runCommand("search.forTag", { tag: name }),
   };
@@ -661,7 +682,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // Source mode as the whole file. A format without formatting has one way.
   function viewOf(format: TextFormat | "code" | undefined): NoteView | undefined {
     if (format === undefined || format === "code" || !format.formatting) return undefined;
-    return deps.isSourceMode() ? "whole" : "formatted";
+    return kind === "skill" || deps.isSourceMode() ? "whole" : "formatted";
   }
 
   function noteViewFor(format: TextFormat | "code" | undefined): Extension {
@@ -682,8 +703,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   store.add(
     deps.spellcheck.subscribe(() => {
       if (!current) return;
-      const format = current.model && formatOf(current.model);
-      view.dispatch({ effects: spellcheckCompartment.reconfigure(spellcheckFor(format)) });
+      view.dispatch({ effects: spellcheckCompartment.reconfigure(spellcheckFor(shownFormat(current.model))) });
     }),
   );
 
@@ -707,7 +727,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // dropped-on word across lines, a worse answer than an image inline where
   // it was aimed.
   function insertImageMarkdown(markdown: string, pos: number, pathAtStart: string, userEvent: string): void {
-    if (current?.tab.path !== pathAtStart) return;
+    if (current?.path !== pathAtStart) return;
     const at = Math.min(pos, view.state.doc.length);
     view.dispatch({ changes: { from: at, insert: markdown }, selection: { anchor: at + markdown.length }, userEvent });
     view.focus();
@@ -716,7 +736,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // Every file is copied in before anything is inserted, so one drop of five
   // images is one edit and one undo rather than five of each.
   async function attachImages(files: { blob: Blob; name: string }[], pos: number): Promise<void> {
-    const docPath = current?.tab.path;
+    const docPath = current?.path;
     if (docPath === undefined) return;
     const embeds: string[] = [];
     let failure: string | undefined;
@@ -759,7 +779,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       // where it is: an image's embed, or a link to anything else.
       const dragged = readDraggedPath(event);
       if (!dragged || !acceptsImages() || pos === null) return false;
-      const docPath = current?.tab.path;
+      const docPath = current?.path;
       if (docPath === undefined) return false;
       const folder = event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory";
       const reference = imageMediaTypeForPath(dragged.path)
@@ -782,7 +802,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       if (!data || data.getData("text/plain")) return false;
       const image = [...data.files].find((file) => isSpaceImageMediaType(file.type));
       if (!image) return false;
-      const docPath = current?.tab.path;
+      const docPath = current?.path;
       if (docPath === undefined) return false;
       const pos = target.state.selection.main.from;
       void attachImageToDocument(image, pastedImageName(image.type), docPath, imageFolderFor(docPath))
@@ -800,9 +820,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   function extensionsFor(format: TextFormat | "code", lineOffset: number): Extension[] {
     const language = format === "code" ? [htmlLang(), codeIndentation] : format.extensions(formatContext);
     const highlighting = format === "code" ? codeHighlighting : syntaxHighlighting(markdownLinkHighlightStyle);
-    // Raw code stays editable whatever the reading-view toggle says; the
-    // toggle applies to prose only.
-    const readingActive = format !== "code" && deps.isReadingView();
+    // Raw code and a skill's file stay editable whatever the reading-view
+    // toggle says; the toggle applies to a document only.
+    const readingActive = kind === "document" && deps.isReadingView();
     return [
       stateOwner.of(view),
       // CodeMirror's gutter plugin otherwise sets an inline `position:
@@ -859,7 +879,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
               else model.applyBodyChanges(tr.changes, source);
             }
           } else {
-            deps.saveQueue.schedule(current.tab.path, update.state.doc.toString());
+            deps.saveQueue.schedule(current.key, update.state.doc.toString());
           }
         }
         if (update.docChanged || update.selectionSet) {
@@ -1135,7 +1155,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     }
     const { tab, model } = current;
     if (!model) {
-      fillTitleBar(filename(tab.path), { editable: false }); // raw code: the filename, read-only
+      // Raw code or a skill's file: its name, read-only.
+      fillTitleBar(tab.kind === "skill" ? skillFileLabel(tab.address) : filename(current.key), { editable: false });
       mountTitleBar(editSurface);
       return;
     }
@@ -1151,7 +1172,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     const title = model.title();
     fillTitleBar(title?.text ?? "", {
       editable: !readingActive,
-      placeholder: title?.placeholder ?? filename(tab.path),
+      placeholder: title?.placeholder ?? filename(current.key),
     });
     mountTitleBar(readingActive ? reading : editSurface);
   }
@@ -1186,7 +1207,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       const card = contextOf()?.card(data);
       const shown = card ? { ...data, pragma: "" } : data;
       properties.replaceChildren(
-        empty ? propertiesNote("No properties.") : renderFrontmatter(shown, current?.tab.path, model?.fields),
+        empty ? propertiesNote("No properties.") : renderFrontmatter(shown, current?.path, model?.fields),
       );
       if (card) properties.append(card);
       paintTagPills(properties, deps.tags);
@@ -1213,7 +1234,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // The context a space folder's own AGENTS.md opens, never the space's:
   // its settings shown read-only, each opening the Context dialog at it.
   function contextOf(): { card(data: Record<string, unknown>): HTMLElement | undefined; open(): void } | undefined {
-    const path = current?.tab.path;
+    const path = current?.path;
     if (path === undefined || !isAgentsFile(path) || isLibraryPath(path)) return undefined;
     const folder = dirnameOf(path);
     if (folder === "") return undefined;
@@ -1235,7 +1256,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     return deps.createPropertyEditor(properties, data, () => model.notePropertiesChanged(propertiesSection), {
       contextMenu: deps.contextMenu,
       tags: deps.tags,
-      path: current?.tab.path,
+      path: current?.path,
       context: contextOf(),
       fields: model.fields,
     });
@@ -1252,7 +1273,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   function refresh(options: { restoringTab?: boolean } = {}): void {
     if (!current) return;
     const model = current.model;
-    const format = model && formatOf(model);
+    const format = shownFormat(model);
     const readingActive = !!model && deps.isReadingView();
     // A format with a page of its own renders it; any other is read in
     // CodeMirror, locked.
@@ -1533,7 +1554,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     snapshot();
     detach();
     linkPreview.close();
-    current = { tab, model, unsubscribe: model?.subscribe(onModelChange) };
+    const path = tab.kind === "skill" ? undefined : tab.path;
+    const key = tab.kind === "skill" ? tab.address : tab.path;
+    current = { tab, path, key, model, unsubscribe: model?.subscribe(onModelChange) };
     reportFrontmatter();
     view.setState(state);
     // A cached state may predate a frontmatter edit made through another
@@ -1640,7 +1663,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     apply: boolean,
     userEvent?: string,
   ): number | undefined {
-    if (!current || current.tab.path !== edit.path) return undefined;
+    if (!current || current.path !== edit.path) return undefined;
     const model = current.model;
     // The whole file the editor holds in Source mode takes a rewrite whole,
     // its title and properties changes among the text's.
@@ -1670,7 +1693,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     links: kind === "document" ? links.element : undefined,
     properties: kind === "document" ? propertiesSection : undefined,
     view,
-    path: () => current?.tab.path,
+    path: () => current?.path,
     selectedRange() {
       const { from, to } = view.state.selection.main;
       if (from === to) return undefined;
@@ -1712,14 +1735,20 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         return;
       }
       let state = tab.state;
-      if (!state) {
+      if (!state && tab.kind === "skill") {
+        const file = await fetchSkillFile(tab.address);
+        if (!ctx.isCurrent()) return;
+        deps.saveQueue.noteRevision(file.address, file.revision);
+        const markdown = deps.formats.get("note");
+        state = EditorState.create({ doc: file.content, extensions: extensionsFor(markdown, 0) });
+      } else if (!state && tab.kind === "applet-source") {
         const file = prefetched ?? (await deps.loadFile(tab.path));
         if (!ctx.isCurrent()) return;
         if (file.kind !== "applet") throw new Error(`${tab.path} is not an applet`);
         deps.saveQueue.noteRevision(file.path, file.revision);
         state = EditorState.create({ doc: file.html, extensions: extensionsFor("code", 0) });
       }
-      show(tab, undefined, state);
+      if (state) show(tab, undefined, state);
     },
     clearInput() {
       snapshot();
@@ -1817,7 +1846,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     restore(text) {
       const model = current?.model;
       if (!current || !model) return false;
-      const edit = { path: current.tab.path, before: model.content(), newContent: text, revision: "" };
+      const edit = { path: current.key, before: model.content(), newContent: text, revision: "" };
       showProposal(edit, () => undefined, true, "input.restore");
       return true;
     },

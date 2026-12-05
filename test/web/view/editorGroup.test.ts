@@ -416,6 +416,27 @@ describe("createEditorGroupView", () => {
     expect(labels()).toEqual(["Space", "Footage", "day 1", "v1.2"]);
   });
 
+  it("names a skill's SKILL.md by its skill and any other file by its own name, by address in its tooltip", () => {
+    const { stripHost, group } = setup();
+    group.renderTabs(
+      [
+        { kind: "skill", address: "agents:skills/review/SKILL.md" },
+        { kind: "skill", address: "agents:skills/review/references/voice.md" },
+      ],
+      0,
+    );
+    const pills = [...stripHost.querySelectorAll<HTMLElement>(".editor-tab")];
+    expect(pills.map((pill) => pill.querySelector(".editor-tab-label")?.textContent)).toEqual(["review", "voice"]);
+    expect(pills.map((pill) => pill.dataset.tooltip)).toEqual([
+      "agents:skills/review/SKILL.md",
+      "agents:skills/review/references/voice.md",
+    ]);
+    expect(pills.map((pill) => pill.querySelector<HTMLElement>(".editor-tab-icon")?.dataset.entryIcon)).toEqual([
+      "skill",
+      "markdown",
+    ]);
+  });
+
   it("gives a pill its entry's tree glyph, and none to a plain file", () => {
     const { stripHost, group } = setup();
     group.renderTabs(

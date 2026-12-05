@@ -40,6 +40,7 @@ import {
   postDuplicateEntry,
   postUploadFile,
   type SpaceTreeNode,
+  tabPath,
 } from "../core/apiClient.ts";
 import { isWritableRoot } from "../core/libraries.ts";
 import {
@@ -596,21 +597,24 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // a tab outside the space's tree), and Rename and Delete take it when it is
   // a file in a tree that writes. For a name, the tree comes up, since it is
   // typed into a row there.
-  const focusedEntry = (context: CommandContext): SpaceTreeNode | null =>
-    (context.tab.kind === "empty" ? undefined : hostOf("space")?.findEntry(context.tab.path)) ?? null;
+  const focusedEntry = (context: CommandContext): SpaceTreeNode | null => {
+    const path = tabPath(context.tab);
+    return (path === undefined ? undefined : hostOf("space")?.findEntry(path)) ?? null;
+  };
   // A library's tab may hold a file its tree hasn't listed, so its node is
   // built from the tab, as a gallery tile's is.
   function focusedTarget(context: CommandContext): TreeTarget | undefined {
     const { tab } = context;
-    if (tab.kind === "empty") return undefined;
-    if (!isLibraryPath(tab.path)) {
+    const rooted = tabPath(tab);
+    if (rooted === undefined) return undefined;
+    if (!isLibraryPath(rooted)) {
       const node = focusedEntry(context);
       return node ? { node } : undefined;
     }
-    const { root, path } = parseRootedPath(tab.path);
+    const { root, path } = parseRootedPath(rooted);
     if (!path) return undefined;
     const type = tab.kind === "gallery" ? "directory" : "file";
-    return { root, node: hostOf(root)?.findEntry(tab.path) ?? { name: basenameOf(path), path: tab.path, type } };
+    return { root, node: hostOf(root)?.findEntry(rooted) ?? { name: basenameOf(path), path: rooted, type } };
   }
   const focusedFile = (context: CommandContext): SpaceTreeNode | undefined => {
     const target = focusedTarget(context);

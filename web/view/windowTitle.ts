@@ -3,6 +3,8 @@
 // and the path inside it, since its `lib:<id>` address is for storage and the
 // wire. A library's name can arrive, or change, after its tab shows, so the
 // title is drawn again then.
+
+import { tabCopyKey } from "../core/apiClient.ts";
 import { onLibraryNames } from "../core/libraries.ts";
 import { pathTitle } from "../core/paths.ts";
 import type { Tabs } from "../services/tabs.ts";
@@ -16,7 +18,7 @@ export function wireWindowTitle(appName: string, tabs: Pick<Tabs, "onFocus">): (
     shown = path;
     document.title = titleFor(appName, path);
   };
-  tabs.onFocus((tab) => show(tab.kind === "empty" ? undefined : tab.path));
+  tabs.onFocus((tab) => show(tabCopyKey(tab)));
   onLibraryNames(() => show(shown));
   return show;
 }

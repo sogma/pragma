@@ -1,6 +1,7 @@
 // Space paths as the interface shows them: an entry's name, file type and
 // icon, whether a tab is foreign or read-only, and what a dragged entry
 // carries.
+import { parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type { FolderEntry } from "../../src/protocol/api.ts";
 import type { PragmaFileRole } from "../../src/protocol/pragmaFiles.ts";
 import {
@@ -13,6 +14,7 @@ import {
   type RootedPath,
 } from "../../src/protocol/rootedPath.ts";
 import { isAgentsFile, isReadme } from "../../src/protocol/scopes.ts";
+import { SKILL_FILE } from "../../src/protocol/skills.ts";
 import {
   documentTypeFor,
   fileKindForPath,
@@ -38,6 +40,13 @@ import { isWritableRoot, libraryName } from "./libraries.ts";
 // ".applet" on the displayed name would be redundant as well as wrong.
 export function stripExtension(name: string): string {
   return splitDocumentName(name).stem;
+}
+
+/** A skill's file as its tab names it: SKILL.md by its skill, any other by
+ * its own name. */
+export function skillFileLabel(address: string): string {
+  const { skill, path } = parseSkillAddress(address);
+  return path === SKILL_FILE ? skill : stripExtension(basenameOf(path));
 }
 
 /** What a row, tile or menu says of a file Pragma can't open. */

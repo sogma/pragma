@@ -12,7 +12,7 @@ import type { ProposedFileEdit } from "../src/protocol/api.ts";
 import { isNamed } from "../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPath.ts";
 import { isAppletFile, isMarkdownFile } from "../src/protocol/types.ts";
-import { type FileResponse, isCarriedTab, putFile, type Tab } from "./core/apiClient.ts";
+import { type FileResponse, isCarriedTab, putFile, type Tab, tabCopyKey, tabPath } from "./core/apiClient.ts";
 import type { PaneSelection } from "./core/chatContext.ts";
 import { onLibraryNames } from "./core/libraries.ts";
 import {
@@ -774,8 +774,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // In the file's own tab, Open and Open in new tab would leave it where it
   // is, as a group holds one tab per file, so they hide there. Open to the
   // side still shows it in the other group.
-  const elsewhere = (context: CommandContext, arg: unknown) =>
-    context.tab.kind === "empty" || context.tab.path !== fileOf(arg);
+  const elsewhere = (context: CommandContext, arg: unknown) => tabPath(context.tab) !== fileOf(arg);
   deps.menus.register(MEDIA_MENU, [
     { command: "editor.open", group: "open", when: elsewhere },
     { command: "editor.openInNewTab", group: "open", when: elsewhere },
@@ -916,10 +915,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // name typed in a dialog: a pill can't hold a field, and the sidebar may be
   // hidden. A root has no name of its own to change, nor a trash.
   const rowOf = (tab: Tab) => {
-    if (tab.kind === "empty" || isCarriedTab(tab)) return undefined;
-    if (!parseRootedPath(tab.path).path) return undefined;
+    const path = isCarriedTab(tab) ? undefined : tabPath(tab);
+    if (path === undefined || !parseRootedPath(path).path) return undefined;
     const type = tab.kind === "gallery" ? "directory" : "file";
-    const entry = { name: basenameOf(tab.path), path: tab.path, type } as const;
+    const entry = { name: basenameOf(path), path, type } as const;
     return { type, arg: treeRowTarget(entry, renameDialog(entry)) };
   };
   // The name shows as the entry's row shows it, and a hidden extension goes
@@ -989,6 +988,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // offers the folder's trash, as no key or palette entry does.
   const fileItems = (target: TabTarget): MenuItem[] => {
     const tab = pillTab(target)?.tab;
+    if (tab?.kind === "skill") return [copyPathItem({ group: "file", arg: { file: tab.address } })];
     if (!tab || tab.kind === "empty" || isCarriedTab(tab)) return [];
     const entry = tab.kind === "gallery" ? { folder: tab.path } : { file: tab.path };
     const row = rowOf(tab);
@@ -1008,19 +1008,32 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // What the tab menu and the ⋮ share, in that order, for the tab `target`
   // names. Read on the side and Find act on the focused group's showing tab,
   // so they come only with it; the rest name the tab itself.
-  const sharedItems = (target: TabTarget, showing: boolean): MenuItem[] => [
-    { command: "tab.split", arg: target, group: "split" },
-    { command: "tab.moveToOtherGroup", arg: target, group: "split" },
-    ...(showing
-      ? [
-          { command: "editor.readToSide", group: "split" },
-          { command: "editor.editToSide", group: "split", when: showsDocument },
-          { command: "document.find", group: "find" },
-          { command: "document.replace", group: "find" },
-        ]
-      : []),
-    ...fileItems(target),
-  ];
+  //
+  // A skill's tab keeps to its own file: Find, then Copy path.
+  const sharedItems = (target: TabTarget, showing: boolean): MenuItem[] => {
+    const skill = pillTab(target)?.tab.kind === "skill";
+    return [
+      ...(skill
+        ? []
+        : [
+            { command: "tab.split", arg: target, group: "split" },
+            { command: "tab.moveToOtherGroup", arg: target, group: "split" },
+          ]),
+      ...(showing && !skill
+        ? [
+            { command: "editor.readToSide", group: "split" },
+            { command: "editor.editToSide", group: "split", when: showsDocument },
+          ]
+        : []),
+      ...(showing
+        ? [
+            { command: "document.find", group: "find" },
+            { command: "document.replace", group: "find" },
+          ]
+        : []),
+      ...fileItems(target),
+    ];
+  };
   // An Applet's Edit on the side follows the chrome's Source mode with no line
   // between; a document's sits with Split, the other way to a side.
   deps.menus.register("editor.toolbar", () => {
@@ -1036,6 +1049,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   function openTabMenu(target: TabTarget, event: MouseEvent): void {
     const group = workspace.groupById(target.groupId);
     const showing = group === workspace.focusedGroup() && group.activeTabIndex === target.index;
+    if (pillTab(target)?.tab.kind === "skill") {
+      const items: MenuItem[] = [{ command: "tab.close", arg: target, group: "close" }, ...fileItems(target)];
+      deps.contextMenu.open({ items, at: { x: event.clientX, y: event.clientY }, ariaLabel: "Tab actions" });
+      return;
+    }
     const close: MenuItem[] = [
       { command: "tab.close", arg: target, group: "close" },
       { command: "tab.closeOthers", arg: target, group: "close" },
@@ -1137,8 +1155,8 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     }
     record.stripShows = shows;
     record.view.strip.classList.toggle("unfocused", workspace.groups().length > 1 && !isFocused(group));
-    const tab = workspace.activeTabOf(group);
-    if (tab.kind !== "empty") record.statusbar.setPath(tab.path);
+    const key = tabCopyKey(workspace.activeTabOf(group));
+    if (key !== undefined) record.statusbar.setPath(key);
   }
 
   function noteSpaceChanged(): void {

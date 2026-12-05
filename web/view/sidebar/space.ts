@@ -8,6 +8,7 @@
 // moving an entry (which re-points every tab on it), and what happens to
 // tabs after a delete all arrive as dependencies, so this view stays
 // correct whatever the editor does with the paths it hands over.
+import { isAgentsAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { FindContextResponse, SpaceInfoResponse } from "../../../src/protocol/api.ts";
 import { entryNameKey, isNamed } from "../../../src/protocol/entryName.ts";
 import { toSortValue } from "../../../src/protocol/folderSort.ts";
@@ -48,6 +49,7 @@ import {
   postZoomedFolder,
   type SpaceTreeNode,
   type TrashEntry,
+  tabPath,
 } from "../../core/apiClient.ts";
 import { splitDocumentProperties } from "../../core/documentContent.ts";
 import { ownSortOf } from "../../core/folderOrder.ts";
@@ -404,7 +406,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   const refreshOnce = oneAtATime(refresh);
   spaceChanges.followSpace(refreshOnce);
   onWritten((paths, through) => {
-    if (paths.some((path) => !isLibraryPath(path)) && !spaceTree.listingCovers(through)) refreshOnce();
+    const inTree = (path: string) => !isLibraryPath(path) && !isAgentsAddress(path);
+    if (paths.some(inTree) && !spaceTree.listingCovers(through)) refreshOnce();
   });
   onPresetsChanged(() => renderPresets());
 
@@ -439,8 +442,9 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // A zoom into a file shows the folder holding it.
   const zoomFolderOf = (node: SpaceTreeNode) => (node.type === "directory" ? node.path : dirnameOf(node.path));
   function zoomTarget({ tab }: CommandContext): string | undefined {
-    if (tab.kind === "empty") return undefined;
-    const folder = tab.kind === "gallery" || tab.kind === "find-context" ? tab.path : dirnameOf(tab.path);
+    const path = tabPath(tab);
+    if (path === undefined) return undefined;
+    const folder = tab.kind === "gallery" || tab.kind === "find-context" ? path : dirnameOf(path);
     if (folder === "" || folder === zoomed || isLibraryPath(folder)) return undefined;
     return spaceTree.findDirectoryNode(folder) ? folder : undefined;
   }

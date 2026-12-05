@@ -6,6 +6,7 @@
 // module — so nothing in web/ can end up depending on it circularly.
 
 import type { EditorState } from "@codemirror/state";
+import { isAgentsAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   Access,
   ActivityResponse,
@@ -109,6 +110,8 @@ import type {
   MoveEntryResponse,
   MoveFromTrashRequestBody,
   MoveFromTrashResponse,
+  NewSkillRequest,
+  NewSkillResponse,
   PixelFormatResponse,
   PragmaTemplatesResponse,
   ProviderIdRequestBody,
@@ -155,6 +158,7 @@ import type {
   SiteSettingsChanges,
   SiteSettingsErrorBody,
   SiteSettingsResponse,
+  SkillFileResponse,
   SkillsResponse,
   SortKeysResponse,
   SpaceBookmarkChangeRequestBody,
@@ -355,6 +359,9 @@ export type Tab = (
   // chat's card behind it. Carried on the tab and never persisted, as the
   // card's buttons live only in this session.
   | { kind: "proposal"; path: string; change: ChangeView }
+  // A skill's Markdown file, by its `agents:` address: no space path names
+  // it, so it has none, and a surface that acts on a tab's file passes it by.
+  | { kind: "skill"; address: string; state?: EditorState; scrollTop?: number }
   | { kind: "empty" }
 ) & {
   // Back and Forward, for the session only. A blank tab may carry one too:
@@ -372,6 +379,18 @@ export type CarriedTab = Extract<Tab, { kind: "find-context" | "version" | "prop
 
 export function isCarriedTab(tab: Tab): tab is CarriedTab {
   return tab.kind === "find-context" || tab.kind === "version" || tab.kind === "proposal";
+}
+
+/** The rooted path of what a tab shows, or undefined for a blank tab and a
+ * skill's, whose file no rooted path names. */
+export function tabPath(tab: Tab): string | undefined {
+  return tab.kind === "empty" || tab.kind === "skill" ? undefined : tab.path;
+}
+
+/** What the save queue and the change ask know a tab's copy by: its path,
+ * or a skill's address. */
+export function tabCopyKey(tab: Tab): string | undefined {
+  return tab.kind === "skill" ? tab.address : tabPath(tab);
 }
 
 /** The places a tab showed before something replaced them in place, and the
@@ -424,6 +443,20 @@ export async function fetchSpaceChanges(
 /** The space's skills, with its trust. */
 export async function fetchSkills(): Promise<SkillsResponse> {
   return request<SkillsResponse>("/api/space/skills", { fallback: "Couldn't read the skills" });
+}
+
+export async function fetchSkillFile(address: string): Promise<SkillFileResponse> {
+  return request<SkillFileResponse>(`/api/space/skills/file?address=${encodeURIComponent(address)}`, {
+    fallback: "Couldn't read the skill's file",
+  });
+}
+
+export async function postNewSkill(name: string, description: string): Promise<NewSkillResponse> {
+  return request<NewSkillResponse>("/api/space/skills", {
+    method: "POST",
+    body: { name, description } satisfies NewSkillRequest,
+    fallback: "Couldn't make the skill",
+  });
 }
 
 export async function fetchSpaceSearch(query: string, dir: string | undefined): Promise<SpaceSearchResponse> {
@@ -1164,7 +1197,13 @@ export async function putFile(
   // writes a document goes through saveQueue, which catches this and retries
   // — or, for a SaveConflictError, holds the content until the writer
   // decides.
-  return request<PutFileResponse>(`/api/file?path=${encodeURIComponent(filePath)}`, {
+  //
+  // A skill's file saves through the skills' route, as /api/file takes no
+  // agents: address, so this one queue writes both.
+  const url = isAgentsAddress(filePath)
+    ? `/api/space/skills/file?address=${encodeURIComponent(filePath)}`
+    : `/api/file?path=${encodeURIComponent(filePath)}`;
+  return request<PutFileResponse>(url, {
     method: "PUT",
     body: { content, baseRevision, ...source } satisfies PutFileRequestBody,
     fallback: "Write failed",
