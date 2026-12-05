@@ -59,6 +59,26 @@
   outline-offset: -1px;
 }
 
+/* While a section is carried, those it passes step aside on the tab drag's
+   curve. Only then: dropping the class with the transforms, as it lands,
+   slides nothing back. */
+.section-stack.carrying {
+  cursor: grabbing;
+}
+
+.section-stack.carrying > .stack-section:not(.carried) {
+  transition:
+    --section-reveal var(--panel-slide-duration) var(--panel-slide-easing),
+    transform var(--tab-move-duration) var(--tab-move-easing);
+}
+
+/* Above the other sections' headers and resize edges as it passes them. */
+.stack-section.carried {
+  z-index: 3;
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-menu);
+}
+
 /* Above the scroller or section it straddles into, and above its own
    section's header, which lies under the strip's lower part. */
 .stack-section > .resize-handle {

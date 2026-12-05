@@ -354,50 +354,59 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     showExtensions: () => settings.showExtensions.get(),
     openVersion: (path, version) => void deps.open(path, { version }),
   });
-  const stack = createSectionStack(elements.nodes, [
-    {
-      title: "Trash",
-      glyph: "trash",
-      body: trashBody,
-      actions: [emptyTrash],
-      open: settings.trashSectionOpen,
-      height: settings.trashSectionHeight,
-    },
-    {
-      title: "Tags",
-      glyph: "tag",
-      body: deps.tagsSection.body,
-      actions: deps.tagsSection.actions,
-      open: settings.tagsSectionOpen,
-      height: settings.tagsSectionHeight,
-      onOpen: deps.tagsSection.refresh,
-    },
-    {
-      title: "Presets",
-      glyph: "template",
-      body: presetsBody,
-      open: settings.presetsSectionOpen,
-      height: settings.presetsSectionHeight,
-      onOpen: () => renderPresets(),
-    },
-    {
-      title: "Skills",
-      glyph: "skill",
-      body: deps.skillsSection.body,
-      actions: deps.skillsSection.actions,
-      open: settings.skillsSectionOpen,
-      height: settings.skillsSectionHeight,
-      onOpen: deps.skillsSection.refresh,
-    },
-    {
-      title: "History",
-      glyph: "history",
-      body: history.body,
-      open: settings.historySectionOpen,
-      height: settings.historySectionHeight,
-      onOpen: history.refresh,
-    },
-  ]);
+  const stack = createSectionStack(
+    elements.nodes,
+    [
+      {
+        id: "trash",
+        title: "Trash",
+        glyph: "trash",
+        body: trashBody,
+        actions: [emptyTrash],
+        open: settings.trashSectionOpen,
+        height: settings.trashSectionHeight,
+      },
+      {
+        id: "tags",
+        title: "Tags",
+        glyph: "tag",
+        body: deps.tagsSection.body,
+        actions: deps.tagsSection.actions,
+        open: settings.tagsSectionOpen,
+        height: settings.tagsSectionHeight,
+        onOpen: deps.tagsSection.refresh,
+      },
+      {
+        id: "presets",
+        title: "Presets",
+        glyph: "template",
+        body: presetsBody,
+        open: settings.presetsSectionOpen,
+        height: settings.presetsSectionHeight,
+        onOpen: () => renderPresets(),
+      },
+      {
+        id: "skills",
+        title: "Skills",
+        glyph: "skill",
+        body: deps.skillsSection.body,
+        actions: deps.skillsSection.actions,
+        open: settings.skillsSectionOpen,
+        height: settings.skillsSectionHeight,
+        onOpen: deps.skillsSection.refresh,
+      },
+      {
+        id: "history",
+        title: "History",
+        glyph: "history",
+        body: history.body,
+        open: settings.historySectionOpen,
+        height: settings.historySectionHeight,
+        onOpen: history.refresh,
+      },
+    ],
+    settings.stackSectionOrder,
+  );
   const [trashSection, tagsSection, presetsSection, skillsSection, historySection] = stack.sections;
   deps.tagsSection.showCountIn(tagsSection.setCount);
   deps.skillsSection.showCountIn(skillsSection.setCount);
@@ -407,10 +416,21 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     deps.skillsSection.drop(event);
   });
   history.showCountIn(historySection.setCount);
-  trashSection.header.addEventListener("contextmenu", (event) => {
-    if (trashEntries.length > 0) openTrashMenu(event, null);
-    else event.preventDefault();
-  });
+  // Any header offers to reset the sections' order once it was changed; the
+  // Trash's offers its own actions first.
+  for (const section of stack.sections) {
+    section.header.addEventListener("contextmenu", (event) => {
+      const trash = section === trashSection && trashEntries.length > 0;
+      const reset: MenuItem[] = stack.isDefaultOrder()
+        ? []
+        : [{ label: "Reset Section Order", group: "order", run: () => stack.resetOrder() }];
+      if (trash) openTrashMenu(event, null, reset);
+      else if (reset.length > 0) {
+        event.preventDefault();
+        deps.contextMenu.open({ items: reset, at: { x: event.clientX, y: event.clientY }, ariaLabel: "Sections" });
+      } else if (section === trashSection) event.preventDefault();
+    });
+  }
   elements.panel.append(stack.element);
   // A change made outside this window (another program, another device, an
   // agent) re-reads the tree the way the refresh button does, and so does a
@@ -1120,12 +1140,13 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     trashList.replaceChildren(...rows);
   }
 
-  function openTrashMenu(event: MouseEvent, entry: TrashEntry | null): void {
+  function openTrashMenu(event: MouseEvent, entry: TrashEntry | null, itemsAfter?: MenuItem[]): void {
     event.preventDefault();
     event.stopPropagation();
     deps.contextMenu.open({
       menu: "trash",
       arg: { entry },
+      itemsAfter,
       at: { x: event.clientX, y: event.clientY },
       ariaLabel: "Trash actions",
     });

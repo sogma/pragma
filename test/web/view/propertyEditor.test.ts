@@ -362,8 +362,7 @@ describe("remove", () => {
 
 describe("move", () => {
   // jsdom has no pointer capture and lays nothing out: each row is given
-  // 24px of height on a 30px pitch, so row i's middle is at 30i + 12. A box
-  // stays with its row as the row moves, as jsdom can't lay it out afresh.
+  // 24px of height on a 30px pitch, so row i's middle is at 30i + 12.
   function laidOut(data: Record<string, unknown>) {
     const editor = setup(data);
     document.body.appendChild(editor.container);
@@ -379,15 +378,21 @@ describe("move", () => {
     [...container.querySelectorAll<HTMLElement>(".property-editor > .property-editor-row")].map(
       (row) => row.dataset.key,
     );
+  const transforms = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>(".property-editor > .property-editor-row")].map(
+      (row) => row.style.transform,
+    );
   const pointer = (type: string, on: EventTarget, y: number) =>
     on.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: y, pointerId: 1 }));
   const click = (on: Element) => on.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 
-  afterEach(() => {
+  // A turn of the event loop ends the swallowing of a carry's release click.
+  afterEach(async () => {
     for (const name of ["setPointerCapture", "releasePointerCapture", "hasPointerCapture"]) {
       Reflect.deleteProperty(HTMLElement.prototype, name);
     }
     document.body.replaceChildren();
+    await new Promise((resolve) => setTimeout(resolve));
   });
   function stubPointerCapture() {
     Object.assign(HTMLElement.prototype, {
@@ -418,25 +423,23 @@ describe("move", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it("lifts a dragged row under the pointer, moves its place as it goes, and the release opens no menu", () => {
+  it("carries a dragged row under the pointer as the rows it passes step aside, and the release opens no menu", () => {
     stubPointerCapture();
     const { container, data, onChange, contextMenu } = laidOut({ a: 1, b: 2, c: 3 });
     const handle = menuButton(container, "c");
     pointer("pointerdown", handle, 72);
     pointer("pointermove", document, 60);
     pointer("pointermove", document, 5);
-    const ghost = container.querySelector<HTMLElement>(".property-editor-drag-ghost");
-    expect(ghost?.getAttribute("aria-hidden")).toBe("true");
-    expect(ghost?.querySelector<HTMLInputElement>("input.property-editor-key")?.value).toBe("c");
-    expect(shown(container)).toEqual(["c", "a", "b"]);
-    expect(container.querySelector('.property-editor-row[data-key="c"]')?.classList).toContain("dragging");
+    expect(transforms(container)).toEqual(["translateY(30px)", "translateY(30px)", "translateY(-60px)"]);
+    expect(container.querySelector('.property-editor-row[data-key="c"]')?.classList).toContain("carried");
     expect(order(data)).toEqual(["a", "b", "c"]);
     pointer("pointerup", document, 5);
-    click(handle);
+    click(menuButton(container, "c"));
 
     expect(order(data)).toEqual(["c", "a", "b"]);
+    expect(shown(container)).toEqual(["c", "a", "b"]);
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(container.querySelector(".property-editor-drag-ghost")).toBeNull();
+    expect(container.querySelector(".carried")).toBeNull();
     expect(contextMenu.open).not.toHaveBeenCalled();
   });
 
@@ -445,7 +448,7 @@ describe("move", () => {
     const { container } = laidOut({ a: 1 });
     pointer("pointerdown", menuButton(container, "a"), 12);
     pointer("pointermove", document, 80);
-    expect(container.querySelector(".property-editor-drag-ghost")).toBeNull();
+    expect(container.querySelector(".carried")).toBeNull();
     pointer("pointerup", document, 80);
   });
 
@@ -467,10 +470,10 @@ describe("move", () => {
     const handle = menuButton(container, "a");
     pointer("pointerdown", handle, 12);
     pointer("pointermove", document, 80);
-    expect(shown(container)).toEqual(["b", "c", "a"]);
+    expect(transforms(container)).toEqual(["translateY(60px)", "translateY(-30px)", "translateY(-30px)"]);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    expect(shown(container)).toEqual(["a", "b", "c"]);
-    expect(container.querySelector(".property-editor-drag-ghost")).toBeNull();
+    expect(transforms(container)).toEqual(["", "", ""]);
+    expect(container.querySelector(".carried")).toBeNull();
     pointer("pointerup", document, 80);
     click(handle);
     expect(order(data)).toEqual(["a", "b", "c"]);

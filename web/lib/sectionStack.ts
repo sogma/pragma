@@ -1,14 +1,20 @@
 // Sections pinned under a sidebar panel's scroller. Closed, a section is its
 // header alone, at the panel's foot; open, it rises to the height it was
-// left at. Which are open and how tall each is are the caller's to keep.
+// left at. Which are open, how tall each is and their order are the caller's
+// to keep.
 //
 // A drag on an open section's top edge trades height across that edge only:
 // with the nearest open section above it, else with the scroller. Dragging
 // the line between two open sections leaves the scroller where it was.
+//
+// A press on a header that travels lifts its section: those it passes step
+// aside, and it lands in its slot when let go. Escape puts it back.
 import { type Disposable, DisposableStore, listen } from "./disposable.ts";
 import { el } from "./dom.ts";
 import { createFrostHeader } from "./frostHeader.ts";
+import { carryFrom } from "./listCarry.ts";
 import { pixelToken, wirePanelResize } from "./panelResize.ts";
+import { mergeOrder, sameOrder } from "./savedOrder.ts";
 
 export interface Stored<T> {
   get(): T;
@@ -16,6 +22,8 @@ export interface Stored<T> {
 }
 
 export interface StackSectionSpec {
+  // Its name in the saved order.
+  id: string;
   title: string;
   // One of web/styles/section-stack.css's glyphs, drawn after the chevron.
   glyph: string;
@@ -43,7 +51,11 @@ export interface StackSection {
 
 export interface SectionStack extends Disposable {
   readonly element: HTMLElement;
+  // In the specs' order, whatever order they stand in.
   readonly sections: readonly StackSection[];
+  // Whether they stand in the specs' order, for a reset to offer.
+  isDefaultOrder(): boolean;
+  resetOrder(): void;
 }
 
 /** An icon button for a section's header, drawn with one of its glyphs. */
@@ -58,7 +70,11 @@ export function createSectionAction(label: string, glyph: string, run: () => voi
   return button;
 }
 
-export function createSectionStack(scroller: HTMLElement, specs: readonly StackSectionSpec[]): SectionStack {
+export function createSectionStack(
+  scroller: HTMLElement,
+  specs: readonly StackSectionSpec[],
+  order: Stored<readonly string[]>,
+): SectionStack {
   const store = new DisposableStore();
   const element = el("div", "section-stack");
 
@@ -114,11 +130,19 @@ export function createSectionStack(scroller: HTMLElement, specs: readonly StackS
       }),
     );
 
-    const part: StackSection & { spec: StackSectionSpec; handle: HTMLElement; setHeight(px: number): void } = {
+    const part: StackSection & {
+      spec: StackSectionSpec;
+      handle: HTMLElement;
+      toggle: HTMLButtonElement;
+      actions: HTMLElement;
+      setHeight(px: number): void;
+    } = {
       element: section,
       header,
       spec,
       handle,
+      toggle,
+      actions,
       setHeight,
       isOpen: () => spec.open.get(),
       setCount: (text) => {
@@ -133,10 +157,69 @@ export function createSectionStack(scroller: HTMLElement, specs: readonly StackS
     return part;
   });
 
-  const shown = (part: (typeof parts)[number]) => part.isOpen() && !part.element.hidden;
+  type Part = (typeof parts)[number];
+  const visible = (part: Part) => !part.element.hidden;
+  const shown = (part: Part) => part.isOpen() && visible(part);
   const height = (node: HTMLElement) => node.getBoundingClientRect().height;
 
-  for (const [index, part] of parts.entries()) {
+  // ---- order ----
+
+  const defaultOrder = specs.map((spec) => spec.id);
+  let ordered: Part[] = [];
+  // A section the saved order lacks goes after the one it follows by default.
+  const place = () => {
+    ordered = mergeOrder([...new Set(order.get())], defaultOrder).flatMap((id) =>
+      parts.filter((part) => part.spec.id === id),
+    );
+    element.append(...ordered.map((part) => part.element));
+  };
+  place();
+
+  // Puts `part` at `slot` among the other visible sections, a hidden one
+  // keeping its place, and saves the order with the places of ids not here.
+  const moveTo = (part: Part, slot: number) => {
+    const rest = ordered.filter((each) => each !== part);
+    const others = rest.filter(visible);
+    if (others.length === 0) return;
+    const at = slot < others.length ? rest.indexOf(others[slot]) : rest.indexOf(others[others.length - 1]) + 1;
+    const next = rest.map((each) => each.spec.id);
+    next.splice(at, 0, part.spec.id);
+    order.set(mergeOrder(next, order.get()));
+    place();
+  };
+
+  for (const part of parts) {
+    store.add(
+      listen(part.header, "pointerdown", (event: Event) => {
+        if (!(event instanceof PointerEvent)) return;
+        if (event.button !== 0 || part.actions.contains(event.target as Node)) return;
+        carryFrom(event, {
+          list: element,
+          items: ordered.filter(visible).map((each) => each.element),
+          item: part.element,
+          onDrop: (to) => moveTo(part, to),
+        });
+      }),
+    );
+    // Alt+Up and Alt+Down move the section past the next one shown.
+    store.add(
+      listen(part.toggle, "keydown", (event: Event) => {
+        if (!(event instanceof KeyboardEvent)) return;
+        const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+        if (!step || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        const line = ordered.filter(visible);
+        const slot = line.indexOf(part) + step;
+        if (slot < 0 || slot >= line.length) return;
+        moveTo(part, slot);
+        part.toggle.focus();
+      }),
+    );
+  }
+
+  // ---- heights ----
+
+  for (const part of parts) {
     // What the edge trades with, fixed when a drag starts.
     let above: (typeof parts)[number] | undefined;
     let pair = 0;
@@ -146,7 +229,7 @@ export function createSectionStack(scroller: HTMLElement, specs: readonly StackS
         axis: "ns",
         minSize: pixelToken("--stack-section-min-height"),
         beginDrag: () => {
-          above = parts.slice(0, index).reverse().find(shown);
+          above = ordered.slice(0, ordered.indexOf(part)).reverse().find(shown);
           const own = height(part.element);
           const bottom = part.element.getBoundingClientRect().bottom;
           pair = above ? own + height(above.element) : 0;
@@ -168,5 +251,18 @@ export function createSectionStack(scroller: HTMLElement, specs: readonly StackS
     );
   }
 
-  return { element, sections: parts, dispose: () => store.dispose() };
+  return {
+    element,
+    sections: parts,
+    isDefaultOrder: () =>
+      sameOrder(
+        ordered.map((part) => part.spec.id),
+        defaultOrder,
+      ),
+    resetOrder: () => {
+      order.set([]);
+      place();
+    },
+    dispose: () => store.dispose(),
+  };
 }

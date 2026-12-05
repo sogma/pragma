@@ -130,6 +130,7 @@ export const inspectorCollapsed = createBooleanSetting("pragma:inspector-collaps
 // moved. Ids of tabs not registered now stay listed, so a tab that comes
 // back takes its place again. A stored value of another shape reads as empty.
 export const inspectorTabOrder = createListSetting("pragma:inspector-tab-order");
+export const stackSectionOrder = createListSetting("pragma:stack-section-order");
 
 function createListSetting(key: string): Setting<readonly string[]> {
   let stored: unknown;

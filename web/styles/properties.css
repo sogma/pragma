@@ -170,46 +170,35 @@
   color: var(--text-primary);
 }
 
-/* The form holds the pointer while a property is dragged, so its cursor is
-   the one shown wherever the pointer goes. */
-.property-editor.dragging {
+/* The form holds the pointer while a property is carried (listCarry.ts),
+   so its cursor is the one shown wherever the pointer goes. */
+.property-editor.carrying {
   cursor: grabbing;
   user-select: none;
 }
 
-/* The dragged row keeps its place in the list as a tinted slot, which moves
-   through the list as the pointer does. */
-.property-editor-row.dragging {
-  position: relative;
-  visibility: hidden;
+/* While a property is carried, the rows it passes step aside on the tab
+   drag's curve. Only then: dropping the class with the transforms, as it
+   lands, slides nothing back. */
+.property-editor.carrying > .property-editor-row:not(.carried) {
+  transition: transform var(--tab-move-duration) var(--tab-move-easing);
 }
 
-.property-editor-row.dragging::before {
+/* The carried row rides above the rows it passes, on a card that stands out
+   from it by the slot's margin, so its cells keep their places in the grid. */
+.property-editor-row.carried {
+  position: relative;
+  z-index: 1;
+}
+
+.property-editor-row.carried::before {
   content: "";
   position: absolute;
   inset: -2px -4px;
-  border-radius: var(--control-radius);
-  background: var(--color-accent-bg);
-  visibility: visible;
-}
-
-/* The row lifted under the pointer, where it was taken up. It sits in the
-   form, so the form's styles still reach its cells; fixed, it takes no place
-   in the grid, so it is given the grid's columns in pixels.
-
-   It stands out from the row by the slot's margin, its padding giving the
-   content back its place: content-box, since its size is the row's. */
-.property-editor-drag-ghost {
-  position: fixed;
-  z-index: var(--z-dialog);
-  display: grid;
-  box-sizing: content-box;
-  margin: -2px -4px;
-  padding: 2px 4px;
+  z-index: -1;
   border-radius: var(--control-radius);
   background: var(--bg-primary);
   box-shadow: var(--shadow-menu);
-  pointer-events: none;
 }
 
 /* The key stays inline, not flex: the read-only rows align on their first

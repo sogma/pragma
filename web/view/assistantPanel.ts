@@ -28,6 +28,7 @@ import {
   showSystemFolder,
 } from "../lib/dom.ts";
 import { pixelToken, wirePanelResize } from "../lib/panelResize.ts";
+import { mergeOrder, sameOrder } from "../lib/savedOrder.ts";
 import { createTabDrag, type TabDragStrip } from "../lib/tabDrag.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { EditorPane } from "../services/editorPanes.ts";
@@ -39,19 +40,6 @@ import type { Setting } from "../services/settings.ts";
 export type InspectorView = "info" | "links" | "properties" | "tools";
 
 const VIEWS: readonly InspectorView[] = ["tools", "links", "properties", "info"];
-
-// `first` as it is, then each id of `rest` it lacks, after the id `rest` has
-// before it, or at the start when `rest` has none.
-function mergeOrder(first: readonly string[], rest: readonly string[]): string[] {
-  const merged = [...first];
-  rest.forEach((id, index) => {
-    if (!merged.includes(id)) merged.splice(index === 0 ? 0 : merged.indexOf(rest[index - 1]) + 1, 0, id);
-  });
-  return merged;
-}
-
-const sameOrder = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((id, index) => id === b[index]);
 
 export interface InspectorDeps {
   fileInfo(path: string): Promise<FileInfoResponse>;

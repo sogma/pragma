@@ -77,7 +77,8 @@
   /* A tab carried along its strip: how the pills it passes step aside and
      its gap opens and closes, and, quicker, how it settles into its slot once
      let go. A quadratic ease-out, as a browser's tabs move. The drag's script
-     reads all three here too. */
+     reads all three here too, and a section carried through the stack under
+     the space tree moves on them as well. */
   --tab-move-duration: 200ms;
   --tab-land-duration: 150ms;
   --tab-move-easing: cubic-bezier(0.33, 0.67, 0.67, 1);

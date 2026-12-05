@@ -8,15 +8,12 @@ import { coerceScalarPropertyValue } from "../core/documentContent.ts";
 import { openColorPicker } from "../lib/colorPicker.ts";
 import { openDatePicker, parseDatePrefix } from "../lib/datePicker.ts";
 import { type CellControls, createCell, propertyField } from "../lib/fieldValue.ts";
+import { carryFrom } from "../lib/listCarry.ts";
 import { propertyIcon } from "../lib/propertyIcon.ts";
 import { createPill, createTagPill, paintTagPills } from "../lib/tagPill.ts";
 import { attachTagSuggestions, type TagSource } from "../lib/tagSuggestions.ts";
 import { createWrappingField } from "../lib/wrappingField.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
-
-// How far a press on a row's icon travels before it drags the property
-// rather than clicking to open its menu.
-const DRAG_THRESHOLD_PX = 4;
 
 export interface PropertyEditorOptions {
   onStructuralChange?: () => void;
@@ -85,10 +82,6 @@ export function createPropertyEditor(
     onKeyRemoved,
   }: PropertyEditorOptions,
 ): { render: () => void; addProperty: () => HTMLElement | undefined } {
-  // Set as a drag ends, for the click its release sends, which must not open
-  // the icon's menu. It runs in the same task, before the timeout clears this.
-  let swallowClick = false;
-
   // Refills `data` in place, in the entries' order, rather than pointing it
   // at a fresh object, so a caller's own reference to it stays valid.
   function refill(entries: [string, unknown][]): void {
@@ -272,7 +265,6 @@ export function createPropertyEditor(
             : [...(keyItems?.(key) ?? []), remove],
       });
     button.addEventListener("click", () => {
-      if (swallowClick) return;
       if (contextMenu.isOpen(button)) contextMenu.close();
       else open();
     });
@@ -292,138 +284,20 @@ export function createPropertyEditor(
     return button;
   }
 
-  // A press that travels past the threshold lifts the property's row: a copy
-  // follows the pointer while the row itself, hidden behind a tinted slot,
-  // moves through the list to where it would land, and the list scrolls near
-  // its edges. Escape puts it back, though the release still clicks nothing.
+  // A press that travels past the threshold carries the property's row, and
+  // the list scrolls near its edges.
   function dragFrom(button: HTMLElement, key: string, down: PointerEvent): void {
     const form = button.closest<HTMLElement>(".property-editor");
     const row = button.closest<HTMLElement>(".property-editor-row");
-    const rows = () => [...(form?.querySelectorAll<HTMLElement>(":scope > .property-editor-row") ?? [])];
-    if (!form || !row || rows().length < 2) return;
-    const home = row.nextElementSibling;
-    const scroller = scrollParent(form);
-    let ghost: HTMLElement | undefined;
-    let grab = { x: 0, y: 0, height: 0 };
-    let origin = { x: 0, y: 0 };
-    let pointer = { x: down.clientX, y: down.clientY };
-    let cancelled = false;
-    let frame = 0;
-
-    // The form holds the pointer rather than the icon: moving the row through
-    // the list would take a hold on anything inside it away.
-    const lift = () => {
-      const box = row.getBoundingClientRect();
-      grab = { x: down.clientX - box.left, y: down.clientY - box.top, height: box.height };
-      ghost = row.cloneNode(true) as HTMLElement;
-      ghost.className = "property-editor-drag-ghost";
-      ghost.removeAttribute("data-key");
-      ghost.setAttribute("aria-hidden", "true");
-      ghost.inert = true;
-      const grid = getComputedStyle(form);
-      Object.assign(ghost.style, {
-        width: `${box.width}px`,
-        height: `${box.height}px`,
-        gridTemplateColumns: grid.gridTemplateColumns,
-        columnGap: grid.columnGap,
-        alignItems: grid.alignItems,
-        left: "0px",
-        top: "0px",
-      });
-      form.append(ghost);
-      // Where 0, 0 lands: an ancestor with a transform holds a fixed box.
-      const at = ghost.getBoundingClientRect();
-      origin = { x: at.left, y: at.top };
-      row.classList.add("dragging");
-      form.classList.add("dragging");
-      form.setPointerCapture(down.pointerId);
-      window.getSelection()?.removeAllRanges();
-      if (scroller) frame = requestAnimationFrame(scrollNearEdge);
-    };
-    // The row goes before the first other row whose middle lies below the
-    // lifted copy's, so a row passed over moves out of its way.
-    const follow = () => {
-      if (!ghost) return;
-      ghost.style.left = `${pointer.x - grab.x - origin.x}px`;
-      ghost.style.top = `${pointer.y - grab.y - origin.y}px`;
-      const middle = pointer.y - grab.y + grab.height / 2;
-      const others = rows().filter((each) => each !== row);
-      const next = others.find((each) => {
-        const { top, bottom } = each.getBoundingClientRect();
-        return (top + bottom) / 2 > middle;
-      });
-      const before = next ?? others.at(-1)?.nextElementSibling ?? null;
-      if (before !== row && row.nextElementSibling !== before) form.insertBefore(row, before);
-    };
-    // The list scrolls under a lifted copy near its top or bottom edge, faster
-    // the nearer the copy is.
-    const scrollNearEdge = () => {
-      if (!scroller) return;
-      const edge = scroller.getBoundingClientRect();
-      const reach = Math.min(50, edge.height / 3);
-      const top = pointer.y - grab.y;
-      const bottom = top + grab.height;
-      const lean =
-        top < edge.top + reach
-          ? (top - edge.top - reach) / reach
-          : bottom > edge.bottom - reach
-            ? (bottom - edge.bottom + reach) / reach
-            : 0;
-      if (lean !== 0) {
-        scroller.scrollTop += Math.round(10 * Math.max(-1, Math.min(1, lean)));
-        follow();
-      }
-      frame = requestAnimationFrame(scrollNearEdge);
-    };
-    const settle = () => {
-      if (frame) cancelAnimationFrame(frame);
-      ghost?.remove();
-      row.classList.remove("dragging");
-      form.classList.remove("dragging");
-      if (form.hasPointerCapture(down.pointerId)) form.releasePointerCapture(down.pointerId);
-    };
-    const putBack = () => {
-      form.insertBefore(row, home);
-      settle();
-      button.focus({ preventScroll: true });
-    };
-    const onMove = (event: PointerEvent) => {
-      if (cancelled) return;
-      pointer = { x: event.clientX, y: event.clientY };
-      if (!ghost) {
-        if (Math.hypot(pointer.x - down.clientX, pointer.y - down.clientY) < DRAG_THRESHOLD_PX) return;
-        lift();
-      }
-      follow();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !ghost || cancelled) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancelled = true;
-      putBack();
-    };
-    const finish = (drop: boolean) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKey, true);
-      if (!ghost) return;
-      swallowClick = true;
-      setTimeout(() => {
-        swallowClick = false;
-      });
-      if (cancelled) return;
-      if (!drop) return putBack();
-      settle();
-      moveProperty(key, rows().indexOf(row));
-    };
-    const onUp = () => finish(true);
-    const onCancel = () => finish(false);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKey, true);
+    if (!form || !row) return;
+    carryFrom(down, {
+      list: form,
+      items: [...form.querySelectorAll<HTMLElement>(":scope > .property-editor-row")],
+      item: row,
+      scroller: scrollParent(form),
+      onDrop: (to) => moveProperty(key, to),
+      landed: () => form.querySelector<HTMLElement>(`.property-editor-row[data-key="${CSS.escape(key)}"]`),
+    });
   }
 
   // Moves `key` to place `to` among the keys and saves. Focus goes back to
