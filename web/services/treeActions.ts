@@ -53,6 +53,7 @@ import {
   joinSpacePath,
   pathTitle,
   readDraggedPath,
+  removalDialog,
   removalLabel,
   treeDropEffect,
   treeTakesDrag,
@@ -927,15 +928,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     if (also.links) warnings.push(also.links);
     if (also.owner) warnings.push(also.owner);
     const target = nodes.length > 1 ? count : node.type === "directory" ? `"${node.name}" folder` : `"${node.name}"`;
-    return {
-      title: trash ? `Move ${target} to trash` : `Delete ${target}`,
-      message,
-      warning: warnings.join(" ") || undefined,
-      confirmLabel: trash ? "Move to trash" : "Delete",
-      busyLabel: trash ? "Moving…" : "Deleting…",
-      danger: true,
-      failureMessage: trash ? "Failed to move to the Trash." : "Failed to delete.",
-    };
+    return { ...removalDialog(target, trash), message, warning: warnings.join(" ") || undefined };
   }
 
   // Async only because of the links and published-document pre-checks.
@@ -950,8 +943,9 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
 
     let pendingUnpublish = 0;
     let failed: string[] = [];
+    const prompt = removalPrompt(host, nodes, trash, also);
     const deleted = await deps.dialog().confirm({
-      ...removalPrompt(host, nodes, trash, also),
+      ...prompt,
       action: async () => {
         pendingUnpublish = 0;
         failed = [];
@@ -964,8 +958,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
             pendingUnpublish += result.pendingUnpublish;
           } catch (error) {
             if (nodes.length === 1) throw error;
-            const reason =
-              error instanceof Error ? error.message : trash ? "Failed to move to the Trash." : "Failed to delete.";
+            const reason = error instanceof Error ? error.message : prompt.failureMessage;
             failed.push(`${node.name}: ${reason}`);
           }
         }

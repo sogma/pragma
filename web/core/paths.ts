@@ -77,6 +77,19 @@ export function removalLabel(trash: boolean): string {
   return trash ? "Move to trash" : "Delete";
 }
 
+/** A removal dialog's title, buttons and failure, for `target` as the title
+ * names it: `"notes" folder`, `3 Items`, `"review" skill`. What the removal
+ * takes and warns of is the caller's to say. */
+export function removalDialog(target: string, trash: boolean) {
+  return {
+    title: trash ? `Move ${target} to trash` : `Delete ${target}`,
+    confirmLabel: removalLabel(trash),
+    busyLabel: trash ? "Moving…" : "Deleting…",
+    danger: true,
+    failureMessage: trash ? "Failed to move to the Trash." : "Failed to delete.",
+  };
+}
+
 // Extensions are hidden by default, with no per-file override — only a
 // document-type distinction. A file Pragma can't open keeps its extension,
 // which is all that says what it is.

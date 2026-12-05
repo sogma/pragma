@@ -19,7 +19,7 @@ import {
   postRenameSkill,
   postRestoreSkill,
 } from "../../core/apiClient.ts";
-import { fileTypeClass, fileTypeLabel, removalLabel } from "../../core/paths.ts";
+import { fileTypeClass, fileTypeLabel, removalDialog, removalLabel } from "../../core/paths.ts";
 import { onWritten } from "../../core/written.ts";
 import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
@@ -281,14 +281,10 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   function confirmDelete(folder: string): void {
     const trash = deps.moveToTrash.get();
     void deps.dialog().confirm({
-      title: trash ? `Move "${folder}" skill to trash` : `Delete "${folder}" skill`,
+      ...removalDialog(`"${folder}" skill`, trash),
       message: trash
         ? "This skill and its files will be moved to the Trash."
         : "This permanently deletes the skill and its files. This cannot be undone.",
-      confirmLabel: removalLabel(trash),
-      busyLabel: trash ? "Moving…" : "Deleting…",
-      danger: true,
-      failureMessage: trash ? "Failed to move to the Trash." : "Failed to delete.",
       action: async () => {
         await postDeleteSkill(folder, trash);
         deps.tabs().dropDeleted(formatSkillAddress(folder));

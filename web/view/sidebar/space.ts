@@ -62,6 +62,7 @@ import {
   fileTypeLabel,
   flattenTreeFilePaths,
   hasScope,
+  removalDialog,
   TRASH_DRAG_TYPE,
   treeTotalsLabel,
 } from "../../core/paths.ts";
@@ -1115,15 +1116,12 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   function confirmDeleteFromTrash(entry: TrashEntry): Promise<boolean> {
     return deps.dialog().confirm({
+      ...removalDialog(`"${entry.name}"`, false),
       title: `Permanently delete "${entry.name}"?`,
       message:
         entry.type === "directory"
           ? "This permanently deletes the folder and everything inside it. This cannot be undone."
           : "This permanently deletes the file. This cannot be undone.",
-      confirmLabel: "Delete",
-      busyLabel: "Deleting…",
-      danger: true,
-      failureMessage: "Failed to delete.",
       action: async () => {
         await postDeleteFromTrash(entry.name);
         await reloadTrash();
