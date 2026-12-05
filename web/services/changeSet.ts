@@ -12,7 +12,7 @@ import type {
   ProposedFileEdit,
   TurnChange,
 } from "../../src/protocol/api.ts";
-import { isAgentsFile } from "../../src/protocol/scopes.ts";
+import { waitingChanges } from "../../src/protocol/copilotRules.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import { postCreateEntry, putFile, SaveConflictError } from "../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts";
@@ -130,14 +130,7 @@ const changes = (count: number) => countText(count, "change");
 const reason = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[], mode: Mode): ChangeSet {
-  // A change to an AGENTS.md, its scope's instructions for the copilot, waits
-  // for the writer in Editing too, and so does one that needs it. The server
-  // tells the model so with the same rule.
-  const held: boolean[] = [];
-  for (const change of turn) {
-    const target = change.kind === "create" ? change.name : change.path;
-    held.push(mode === "suggesting" || isAgentsFile(target) || (change.needs ?? []).some((need) => held[need]));
-  }
+  const held = waitingChanges(turn, mode);
   // A card whose every change waits reads as Suggesting's.
   const proposing = held.every(Boolean);
   const rows: Row[] = turn.map((change, index) => {
@@ -451,6 +444,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function draw(row: Row, conflict: boolean): Promise<number | undefined> {
     if (isTableFile(row.path)) return undefined;
     await deps.tabs.openEntryBeside(row.path);
+    return drawIfShown(row, conflict);
+  }
+
+  // The same over a file a group shows already; undefined when none does.
+  function drawIfShown(row: Row, conflict = false): number | undefined {
     const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome), false, heard(row));
     if (shown === 0)
       row.step = { at: "declined", said: "No change", why: "The file already reads as this change leaves it." };
@@ -696,12 +694,15 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     }
   }
 
-  // A lone new file opens, as one made by hand does; several open none.
-  async function writeAll(): Promise<void> {
+  // As the reply arrives: Editing writes each change, and one that waits for
+  // the writer is drawn over its document when that is on screen. A lone new
+  // file opens, as one made by hand does; several open none.
+  async function land(): Promise<void> {
     let created: CreateEntryResponse | undefined;
     for (const row of rows) {
-      if (row.held) drawOnScreen([row]);
-      else if (blocked(row)) {
+      if (row.held) {
+        if (!row.creates) drawIfShown(row);
+      } else if (blocked(row)) {
         const missing = names(
           needsOf(row)
             .filter((need) => !applied(need))
@@ -714,18 +715,6 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       else await writeEdit(row);
     }
     if (rows.length === 1 && created?.type === "file") await deps.revealCreatedEntry(created);
-  }
-
-  // A change that waits for the writer is drawn over its document at once
-  // when one is on screen.
-  function drawOnScreen(only: readonly Row[] = rows): void {
-    for (const row of only) {
-      if (row.creates) continue;
-      const shown = deps.proposals.propose(fileEdit(row), (outcome) => settled(row, outcome), false, heard(row));
-      if (shown === 0) {
-        row.step = { at: "declined", said: "No change", why: "The file already reads as this change leaves it." };
-      } else if (shown !== undefined) row.step = { at: "drawn", shown, conflict: false };
-    }
   }
 
   // ---- the card --------------------------------------------------------
@@ -978,8 +967,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       notes = [];
       busy = true;
       try {
-        if (proposing) drawOnScreen();
-        else await writeAll();
+        await land();
       } finally {
         const said = notes;
         notes = undefined;

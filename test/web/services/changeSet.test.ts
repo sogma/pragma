@@ -561,6 +561,20 @@ describe("a turn's changes in Editing", () => {
     expect(putFile).not.toHaveBeenCalled();
   });
 
+  it("holds the space's root CLAUDE.md too, never one in a folder", async () => {
+    const edit = (path: string): TurnChange => ({
+      kind: "edit",
+      path,
+      before: "a\n",
+      newContent: "b\n",
+      revision: "r1",
+    });
+    const { set } = setup([edit("CLAUDE.md"), edit("notes/CLAUDE.md")], "editing");
+    await set.start();
+    expect(vi.mocked(putFile).mock.calls.map(([path]) => path)).toEqual(["notes/CLAUDE.md"]);
+    expect(button(set, "CLAUDE.md", "apply")).not.toBeNull();
+  });
+
   it("reads as Suggesting's when every change waits: an AGENTS.md and what needs it", async () => {
     const note: TurnChange = { kind: "create", parentPath: "", name: "notes.md", type: "file", needs: [0] };
     const { set } = setup([{ kind: "create", parentPath: "", name: "AGENTS.md", type: "file" }, note], "editing");

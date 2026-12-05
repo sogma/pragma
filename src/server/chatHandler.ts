@@ -17,6 +17,7 @@ import type {
   TurnChange,
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
+import { isCopilotRulesFile, waitingChanges } from "../protocol/copilotRules.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY, IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -28,7 +29,7 @@ import {
   resolveModel,
 } from "../protocol/modelProvider.ts";
 import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
-import { isAgentsFile, type ScopeFolders } from "../protocol/scopes.ts";
+import type { ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { skillsNamedIn } from "../protocol/skills.ts";
 import {
@@ -261,10 +262,10 @@ function refusesChat(context: EditorContext, mode: ChatMode): boolean {
   return isPaneBackedView(context) && (context.view === "table" || mode === "viewing");
 }
 
-// Editing's one exception, in its tools' words and its prompt's.
-const AGENTS_WAIT =
-  "A change to an `AGENTS.md`, or one that needs it, waits for the writer to accept it, in Editing " +
-  "too: nothing is written until they do.";
+// Editing's one exception, in its prompt's, its tools' and their results' words.
+const RULES_WAIT =
+  "A change to your instructions, an `AGENTS.md` or the space's root `CLAUDE.md`, waits for the writer " +
+  "to accept it in Editing too, and so does a change that needs one: nothing is written until they do.";
 
 function openFlowEdit(mode: ChatMode): string {
   const lands =
@@ -921,22 +922,15 @@ export async function runChatOn(
   const heldByPanes = onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath);
   const onCanvas = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
   const staged = createStagedChanges();
-  // A change to an AGENTS.md, its scope's instructions for the copilot, waits
-  // for the writer in Editing too, and so does one that needs it: the client
-  // draws both as Suggesting does, so what the model is told says so.
-  const waiting = new Set<string>();
-  const writesNow = (target: string, needs: readonly string[] = []): boolean => {
-    const waits = !editing || isAgentsFile(target) || needs.some((need) => waiting.has(addressKey(need)));
-    if (waits) waiting.add(addressKey(target));
-    else waiting.delete(addressKey(target));
-    return !waits;
+  // Whether the change staged for `target` is written as the reply arrives,
+  // by the rule the change card applies, over the turn as it stands.
+  const writesNow = (target: string): boolean => {
+    if (!editing) return false;
+    const turn = staged.ordered();
+    const at = turn.findIndex((change) => addressKey(changeAddress(change)) === addressKey(target));
+    return !waitingChanges(turn, "editing")[at];
   };
-  const waitsWhy = (target: string): string =>
-    !editing
-      ? ""
-      : isAgentsFile(target)
-        ? " A change to an `AGENTS.md` waits for the writer to accept it, in Editing too."
-        : " It needs a change that waits for the writer to accept it, so it waits too.";
+  const waitsWhy = editing ? ` ${RULES_WAIT}` : "";
   // What a proposal's paths find before the space's: the turn's other
   // proposals, a file by the text it's proposed with.
   const proposedEntries: ProposedEntries = {
@@ -1034,7 +1028,7 @@ export async function runChatOn(
       },
     });
     if (changesOpen) {
-      const editsOpen = editing && !isAgentsFile(relativePath);
+      const editsOpen = editing && !isCopilotRulesFile(relativePath);
       documentTools.edit_current_document = tool({
         description:
           (editsOpen
@@ -1072,10 +1066,9 @@ export async function runChatOn(
           const edit = { path: relativePath, before, newContent: checked.content, revision: read.revision };
           const replaced = staged.stage({ kind: "edit", ...edit }, checked.needs);
           return (
-            (writesNow(relativePath, checked.needs)
+            (writesNow(relativePath)
               ? "Changes applied to the document; the writer can undo them."
-              : "Changes shown to the writer for review; nothing is applied until they accept." +
-                waitsWhy(relativePath)) +
+              : `Changes shown to the writer for review; nothing is applied until they accept.${waitsWhy}`) +
             (replaced ? " They take the place of your earlier edit to it." : "") +
             filledIn(input.newContent, checked.content) +
             (await recheckStaged(relativePath))
@@ -1378,7 +1371,7 @@ export async function runChatOn(
       (editing
         ? "Create a new file or directory in the space. It's created as your reply reaches the writer, " +
           "who can undo it, which moves it to the Trash. Pass `content` when the new file should start " +
-          `with text (scaffolding an \`.applet.html\`, say). ${AGENTS_WAIT} `
+          `with text (scaffolding an \`.applet.html\`, say). ${RULES_WAIT} `
         : "Propose creating a new file or directory in the space. This creates nothing by itself: the " +
           "writer reviews the turn's proposals once you reply, and an entry is created only if they " +
           "accept it. Pass `content` when the new file should start with text (scaffolding an " +
@@ -1444,9 +1437,7 @@ export async function runChatOn(
         needs,
       );
       return (
-        (writesNow(target, needs)
-          ? `Created \`${target}\`; the writer can undo it.`
-          : `Proposed \`${target}\`.${waitsWhy(target)}`) +
+        (writesNow(target) ? `Created \`${target}\`; the writer can undo it.` : `Proposed \`${target}\`.${waitsWhy}`) +
         (replaced ? " It takes the place of your earlier proposal for that path." : "") +
         filledIn(input.content ?? "", content ?? "") +
         (await recheckStaged(target))
@@ -1494,7 +1485,7 @@ export async function runChatOn(
       (editing
         ? "Replace the entire contents of an existing space file that ISN'T the one the writer " +
           "currently has open (for that one, use edit_current_document). The new text is written as " +
-          `your reply reaches the writer, who can undo it. ${AGENTS_WAIT} `
+          `your reply reaches the writer, who can undo it. ${RULES_WAIT} `
         : "Propose replacing the entire contents of an existing space file that ISN'T the one the " +
           "writer currently has open (for that one, use edit_current_document). This writes nothing by " +
           "itself — it shows the writer the change, over the file in their editor when it's open " +
@@ -1552,10 +1543,10 @@ export async function runChatOn(
         const checked = await checkProposal(spaceRoot, relative, input.newContent, undefined, proposedEntries);
         if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
         staged.stage({ ...creating, content: checked.content }, checked.needs);
-        const now = writesNow(relative, checked.needs);
+        const now = writesNow(relative);
         return (
           `${now ? "Created" : "Proposed"} \`${relative}\` with this text in place of what you gave it before.` +
-          (now ? "" : waitsWhy(relative)) +
+          (now ? "" : waitsWhy) +
           filledIn(input.newContent, checked.content) +
           (await recheckStaged(relative))
         );
@@ -1585,9 +1576,9 @@ export async function runChatOn(
         checked.needs,
       );
       return (
-        (writesNow(relative, checked.needs)
+        (writesNow(relative)
           ? `Written to \`${relative}\`; the writer can undo it.`
-          : `Proposed the edit to \`${relative}\`.${waitsWhy(relative)}`) +
+          : `Proposed the edit to \`${relative}\`.${waitsWhy}`) +
         (replaced ? " It takes the place of your earlier edit to that file." : "") +
         filledIn(input.newContent, checked.content) +
         (await recheckStaged(relative))
@@ -1725,7 +1716,7 @@ export async function runChatOn(
       "that isn't the one currently open, call propose_edit_file. When a request needs several files " +
       "created or changed, call the tool once for each, one call at a time." +
       (editing
-        ? ` They apply as your reply arrives, and the writer can undo each. ${AGENTS_WAIT}`
+        ? ` They apply as your reply arrives, and the writer can undo each. ${RULES_WAIT}`
         : " The writer reviews them once you reply instead of their being written immediately, so " +
           "treat each change as not yet made until they accept it.") +
       " If the writer asks for an image, call propose_image: they pick the model on its card and " +

@@ -484,11 +484,11 @@ describe("runChatOn", () => {
     ]);
   });
 
-  it("tells the model a change to any AGENTS.md waits for the writer in Editing, and writes the rest", async () => {
+  it("tells the model a change to its instructions waits for the writer in Editing, and writes the rest", async () => {
     await mkdir(path.join(spaceRoot, "notes"));
     await writeFile(path.join(spaceRoot, "notes", "agents.md"), "Be brief.\n", "utf8");
     await writeFile(path.join(spaceRoot, "other.md"), "old\n", "utf8");
-    const create = { parentPath: "", name: "AGENTS.md", type: "file", content: "# Space\n" };
+    const create = { parentPath: "", name: "claude.md", type: "file", content: "# Space\n" };
     const model = scripted([
       { toolCall: { name: "read_space_file", input: { path: "notes/agents.md" } } },
       { toolCall: { name: "propose_edit_file", input: { path: "notes/agents.md", newContent: "Be terse.\n" } } },
@@ -500,13 +500,11 @@ describe("runChatOn", () => {
 
     const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "tidy up", { mode: "editing" });
 
-    const waits = "A change to an `AGENTS.md` waits for the writer to accept it, in Editing too.";
+    const waits = "A change to your instructions, an `AGENTS.md` or the space's root `CLAUDE.md`, waits";
     expect(toolOutput(model, 2)).toContain(`Proposed the edit to \`notes/agents.md\`. ${waits}`);
     expect(toolOutput(model, 4)).toContain("Written to `other.md`");
-    expect(toolOutput(model, 5)).toContain(`Proposed \`AGENTS.md\`. ${waits}`);
-    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-      "A change to an `AGENTS.md`, or one that needs it, waits for the writer to accept it, in Editing too",
-    );
+    expect(toolOutput(model, 5)).toContain(`Proposed \`claude.md\`. ${waits}`);
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(waits);
     expect(result.changes?.map((change) => change.kind)).toEqual(["edit", "edit", "create"]);
   });
 

@@ -2,7 +2,7 @@
 // tree, the folder itself included. Every rule about scopes is a function
 // here: a host hands one the folders its scopes open over, and never
 // restates it.
-import { entryNameKey } from "./entryName.ts";
+import { isNamed } from "./entryName.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -33,12 +33,12 @@ export function isScopeAgentsFile(path: string, opens: (folder: string) => boole
 
 /** Whether `path` names a folder's AGENTS.md, its name in any case. */
 export function isAgentsFile(path: string): boolean {
-  return entryNameKey(basenameOf(path)) === "agents.md";
+  return isNamed(basenameOf(path), "AGENTS.md");
 }
 
 /** Whether `path` names a folder's README, its name in any case. */
 export function isReadme(path: string): boolean {
-  return entryNameKey(basenameOf(path)) === "readme.md";
+  return isNamed(basenameOf(path), "README.md");
 }
 
 /** Which folders open a scope in one root, asked one folder at a time: a

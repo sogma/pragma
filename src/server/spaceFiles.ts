@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TrashEntry } from "../protocol/api.ts";
+import { SPACE_RULES_FILES } from "../protocol/copilotRules.ts";
 import { entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
 import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/frontmatter.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
@@ -429,12 +430,6 @@ export async function readNamedForPrompt(
   const content = await readForPrompt(spaceRoot, relativePath);
   return content === null ? null : { path: relativePath, content };
 }
-
-/** The space-root operating-rules filenames, in the order they win. The
- * scaffold writes `AGENTS.md`; `CLAUDE.md` is still read so a space holding
- * only that keeps loading its rules instead of silently losing them, and a
- * space carrying both resolves to the tool-neutral name. */
-const SPACE_RULES_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
 
 export interface SpaceRules {
   /** Which of SPACE_RULES_FILES was found, spelled as on disk — the copilot's

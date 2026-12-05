@@ -29,7 +29,7 @@ const REFERENCE_SECTION = "Reference implementation";
 // Bytes. A doc over its limit fails; a doc not listed gets DEFAULT_LIMIT.
 // Raise a limit deliberately, in the same change that needs it.
 const SIZE_LIMITS = {
-  "architecture.md": 30_800,
+  "architecture.md": 30_870,
   "protocol.md": 115_638,
   "flow-nodes.md": 45_165,
   "publishing.md": 17_900,
@@ -52,7 +52,7 @@ const SOURCE_EXT = /\.(ts|mjs|js|html|css|md|json|jsonc|yml|yaml)$/;
 // Gitignored and created per machine. Check 6 skips them, since they would
 // make its counts local; check 7 lets a doc cite them, since the doc marks
 // each one gitignored and says where it comes from.
-const LOCAL_FILES = new Set(["dev-app-update.yml"]);
+const LOCAL_FILES = new Set(["dev-app-update.yml", "CLAUDE.md"]);
 
 const failures = [];
 function fail(file, line, message) {
