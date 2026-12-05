@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { findSpaceId, keepsHistory, loadGlobalConfig } from "../config/loadConfig.ts";
+import { AGENTS_FOLDER, formatSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
 import type { HistoryFile, HistorySource, HistoryVersion } from "../protocol/api.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
@@ -16,7 +17,7 @@ import {
   isMarkdownFile,
   isTableFile,
 } from "../protocol/types.ts";
-import { historyStore } from "./historyStore.ts";
+import { type HistoryStore, historyStore, skillHistoryStore } from "./historyStore.ts";
 import { revisionOf, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 
 // A week, and fifty a file: enough to outlast a weekend away, short enough
@@ -62,19 +63,31 @@ async function keepVersion(spaceRoot: string, filePath: string, next: string, ch
   }
 }
 
+// `spacePath` is the file's key in `store`: a skill file's is its address.
 interface Target {
+  store: HistoryStore;
   spaceId: string;
   spacePath: string;
 }
 
+const SKILLS_PREFIX = `${AGENTS_FOLDER}/${SKILLS_FOLDER}/`;
+
 // Nothing is kept with history off, for a space with no id, or for a file
 // outside the space, under a dot folder, or of a kind Pragma doesn't write.
+// A skill's Markdown files are the one exception, kept in their own store.
 function historyTarget(spaceRoot: string, filePath: string): Target | undefined {
   const spacePath = spacePathOf(spaceRoot, filePath);
-  if (spacePath === undefined || isHiddenPath(spacePath) || !keepsVersionsOf(spacePath)) return undefined;
+  if (spacePath === undefined || !keepsVersionsOf(spacePath)) return undefined;
+  const inSkill = spacePath.startsWith(SKILLS_PREFIX) ? spacePath.slice(SKILLS_PREFIX.length) : undefined;
+  if (inSkill === undefined ? isHiddenPath(spacePath) : !isMarkdownFile(inSkill) || isHiddenPath(inSkill)) {
+    return undefined;
+  }
   const config = loadGlobalConfig();
   const spaceId = keepsHistory(config) ? findSpaceId(config, spaceRoot) : undefined;
-  return spaceId === undefined ? undefined : { spaceId, spacePath };
+  if (spaceId === undefined) return undefined;
+  if (inSkill === undefined) return { store: historyStore(), spaceId, spacePath };
+  const [skill, ...rest] = inSkill.split("/");
+  return { store: skillHistoryStore(), spaceId, spacePath: formatSkillAddress(skill, rest.join("/")) };
 }
 
 function spacePathOf(spaceRoot: string, filePath: string): string | undefined {
@@ -93,8 +106,8 @@ function keepsVersionsOf(spacePath: string): boolean {
 
 // A key no file has, so a writer already holding the file's own lock can
 // keep a version without waiting on itself.
-function historyLock(spaceId: string, spacePath: string): string {
-  return `history\0${spaceId}\0${spacePath}`;
+function historyLock(spaceId: string, spacePath: string, store: HistoryStore = historyStore()): string {
+  return `${store === historyStore() ? "history" : "skills"}\0${spaceId}\0${spacePath}`;
 }
 
 // Your own saves keep one version per five minutes of them, unless another
@@ -103,10 +116,9 @@ function historyLock(spaceId: string, spacePath: string): string {
 // A version starts its writer's change, which runs to the next version. A
 // text the same as the newest version's is never kept twice by one writer;
 // from another, it takes the newest's place, whose change came to nothing.
-async function keepText({ spaceId, spacePath }: Target, content: string, change: HistoryChange): Promise<void> {
+async function keepText({ store, spaceId, spacePath }: Target, content: string, change: HistoryChange): Promise<void> {
   if (Buffer.byteLength(content) > MAX_BYTES) return;
-  const store = historyStore();
-  await withFileLock(historyLock(spaceId, spacePath), async () => {
+  await withFileLock(historyLock(spaceId, spacePath, store), async () => {
     const versions = await store.versions(spaceId, spacePath);
     const latest = versions[0];
     const now = Date.now();
@@ -252,5 +264,5 @@ export async function moveHistory(spaceRoot: string, fromPath: string, toPath: s
 
 export async function clearHistory(spaceRoot: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
-  if (spaceId !== undefined) await historyStore().clear(spaceId);
+  if (spaceId !== undefined) await Promise.all([historyStore().clear(spaceId), skillHistoryStore().clear(spaceId)]);
 }

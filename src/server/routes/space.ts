@@ -12,6 +12,7 @@ import {
   showsAllFileTypes,
   spaceIdsByRecency,
 } from "../../config/loadConfig.ts";
+import { isAgentsAddress } from "../../protocol/agentsAddress.ts";
 import type {
   ClassRowsResponse,
   ContextViewRequestBody,
@@ -80,6 +81,7 @@ import { isAccess, isCopilotAccess, libraryRows, readLibraries } from "../librar
 import { folderSortState, saveFlowAppMode, saveFolderLayout, saveLocalSort, saveTableLayout } from "../localSorts.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { listSites } from "../sites.ts";
+import { skillFilePath } from "../skills.ts";
 import { currentRevision } from "../spaceFiles.ts";
 import {
   COPILOT_ABOVE_ACCESS,
@@ -109,7 +111,10 @@ async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promi
   await Promise.all(
     paths.map(async (input) => {
       try {
-        const { filePath, rootDir } = resolveRootedPath(spaceRoot, input, "read");
+        // A skill file open in a tab is followed as any file is.
+        const { filePath, rootDir } = isAgentsAddress(input)
+          ? { filePath: skillFilePath(spaceRoot, input), rootDir: spaceRoot }
+          : resolveRootedPath(spaceRoot, input, "read");
         const revision = await currentRevision(filePath);
         if (revision !== undefined) revisions[input] = revision;
         else if (existsSync(rootDir)) revisions[input] = null;
@@ -579,6 +584,7 @@ export function mountSpaceRoutes(
     "flow",
     "applet",
     "applet-source",
+    "skill",
     "empty",
   ]);
 

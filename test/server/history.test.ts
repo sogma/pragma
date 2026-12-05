@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   historyFiles,
   historyVersion,
@@ -11,6 +11,7 @@ import {
   noticeRevision,
   writeDocument,
 } from "../../src/server/history.ts";
+import { skillHistoryStore } from "../../src/server/historyStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
@@ -203,6 +204,45 @@ describe("moveHistory", () => {
   });
 });
 
+describe("a skill's files", () => {
+  // The texts kept of a skill's file, newest first, from the skills' store.
+  async function keptOfSkill(root: string, address: string): Promise<(string | undefined)[]> {
+    const spaceId = findSpaceId(loadGlobalConfig(), root) ?? "";
+    const store = skillHistoryStore();
+    const versions = await store.versions(spaceId, address);
+    return Promise.all(versions.map((version) => store.read(spaceId, address, version.id)));
+  }
+
+  it("keep what a save replaces in the skills' own store, keyed by address", async () => {
+    const root = await space({
+      ".agents/skills/review/SKILL.md": "first",
+      ".agents/skills/review/rows.table.html": "<table></table>",
+      ".agents/skills/review/.notes.md": "hidden",
+      ".agents/rules.md": "not a skill",
+    });
+    const write = (relative: string) => writeDocument(root, path.join(root, relative), "next", { source: "edit" });
+    await write(".agents/skills/review/SKILL.md");
+    await write(".agents/skills/review/rows.table.html");
+    await write(".agents/skills/review/.notes.md");
+    await write(".agents/rules.md");
+    expect(await keptOfSkill(root, "agents:skills/review/SKILL.md")).toEqual(["first"]);
+    expect((await skillHistoryStore().files(findSpaceId(loadGlobalConfig(), root) ?? "")).length).toBe(1);
+    // None of them is a space file's version.
+    expect(await historyFiles(root)).toEqual([]);
+  });
+
+  it("keep what a change outside Pragma replaced", async () => {
+    const root = await space({ ".agents/skills/review/SKILL.md": "as served" });
+    const file = path.join(root, ".agents/skills/review/SKILL.md");
+    noteKnown(root, file, "as served");
+    await writeFile(file, "an agent's");
+    noticeRevision(root, file, revisionOf("an agent's"));
+    await vi.waitFor(async () =>
+      expect(await keptOfSkill(root, "agents:skills/review/SKILL.md")).toEqual(["as served"]),
+    );
+  });
+});
+
 describe("the history routes", () => {
   function request(root: string, url: string, init?: RequestInit) {
     return spaceRoutes(createServedSpace(root), { ownMachine: true })().request(url, init);
@@ -258,6 +298,22 @@ describe("the history routes", () => {
 
     expect((await request(root, "/api/history/clear", { method: "POST" })).status).toBe(204);
     expect(await historyFiles(root)).toEqual([]);
+  });
+
+  it("keeps a version for a save through the skill file route, and clears those too", async () => {
+    const root = await space({ ".agents/skills/review/SKILL.md": "before" });
+    const address = "agents:skills/review/SKILL.md";
+    const saved = await request(root, `/api/space/skills/file?address=${encodeURIComponent(address)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: "after" }),
+    });
+    expect(saved.status).toBe(200);
+    const spaceId = findSpaceId(loadGlobalConfig(), root) ?? "";
+    expect(await skillHistoryStore().versions(spaceId, address)).toHaveLength(1);
+
+    expect((await request(root, "/api/history/clear", { method: "POST" })).status).toBe(204);
+    expect(await skillHistoryStore().versions(spaceId, address)).toEqual([]);
   });
 
   it("labels a save by what made it, and brings back a deleted file's folder for a restore", async () => {

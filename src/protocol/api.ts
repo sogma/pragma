@@ -208,6 +208,28 @@ export interface SkillFileEntry {
   private?: boolean;
 }
 
+// GET /api/space/skills/file?address=agents:skills/<skill>/<path>: one of a
+// skill's Markdown files as written. A PUT there takes a PutFileRequestBody
+// and answers a PutFileResponse, refusing a stale `baseRevision` with a 409
+// as /api/file does.
+export interface SkillFileResponse {
+  address: string;
+  content: string;
+  revision: string;
+}
+
+// POST /api/space/skills: makes `.agents/skills/<name>/SKILL.md` holding the
+// format's two fields, refusing with a 409 a name a skill already has.
+export interface NewSkillRequest {
+  name: string;
+  description: string;
+}
+
+export interface NewSkillResponse {
+  // The new SKILL.md's address.
+  address: string;
+}
+
 export const CHANGES_HEADER = "X-Pragma-Changes";
 
 // The entries a request wrote into a space or library, rooted, which the page
@@ -440,7 +462,9 @@ export interface LayoutTab {
     | "flow"
     | "applet"
     | "applet-source"
+    | "skill"
     | "empty";
+  /** A skill's tab holds its file's `agents:` address here. */
   path?: string;
   /** A document's, once it has shown. */
   place?: TabPlace;

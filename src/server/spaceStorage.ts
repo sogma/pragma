@@ -4,7 +4,7 @@
 import { removeSpaceStorage } from "../config/loadConfig.ts";
 import { chatStore } from "./chatStore.ts";
 import { grantStore } from "./grantStore.ts";
-import { historyStore } from "./historyStore.ts";
+import { historyStore, skillHistoryStore } from "./historyStore.ts";
 import { layoutStore } from "./layoutStore.ts";
 
 /** Clears each per-space store, then deletes the space's host folder. A store
@@ -15,6 +15,7 @@ export async function forgetSpaceStorage(spaceId: string): Promise<void> {
     chatStore().clear(spaceId),
     grantStore().clear(spaceId),
     historyStore().clear(spaceId),
+    skillHistoryStore().clear(spaceId),
     layoutStore().clear(spaceId),
   ]);
   await removeSpaceStorage(spaceId);

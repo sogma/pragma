@@ -1,8 +1,17 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import type { SkillsResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
+import {
+  type LayoutResponse,
+  type NewSkillResponse,
+  type PutFileResponse,
+  readWrittenPaths,
+  type SkillFileResponse,
+  type SkillsResponse,
+  type SpaceChangesResponse,
+  WRITTEN_HEADER,
+} from "../../src/protocol/api.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
 // /api/space/skills over real HTTP, against its own copy of the template
@@ -77,7 +86,89 @@ describe("API contract — skills", () => {
     }
   });
 
-  it("takes only a GET", async () => {
-    expect((await fetch(`${testServer.baseUrl}/api/space/skills`, { method: "POST" })).status).toBe(405);
+  it("takes a GET for the list and a POST for a new skill, nothing else", async () => {
+    expect((await fetch(`${testServer.baseUrl}/api/space/skills`, { method: "PUT" })).status).toBe(405);
+    expect((await fetch(`${testServer.baseUrl}/api/space/skills`, { method: "POST" })).status).toBe(400);
+  });
+
+  const fileUrl = (address: string) =>
+    `${testServer.baseUrl}/api/space/skills/file?address=${encodeURIComponent(address)}`;
+
+  function save(address: string, content: string, baseRevision?: string): Promise<Response> {
+    return fetch(fileUrl(address), {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content, baseRevision }),
+    });
+  }
+
+  it("reads a skill's Markdown file and saves it over the revision it was read at", async () => {
+    await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Reviews.\n---\nSteps.\n");
+    const address = "agents:skills/review/SKILL.md";
+    const read = (await (await fetch(fileUrl(address))).json()) as SkillFileResponse;
+    expect(read).toMatchObject({ address, content: "---\nname: review\ndescription: Reviews.\n---\nSteps.\n" });
+
+    const saved = await save(address, "---\nname: review\ndescription: Reviews a draft.\n---\nSteps.\n", read.revision);
+    expect(saved.status).toBe(200);
+    // A save of a file that was there changes no listing, so names nothing.
+    expect(saved.headers.get(WRITTEN_HEADER)).toBeNull();
+    const { revision } = (await saved.json()) as PutFileResponse;
+    expect(revision).not.toBe(read.revision);
+    expect((await skills()).skills.find((skill) => skill.folder === "review")?.description).toBe("Reviews a draft.");
+
+    // A copy read before that save is refused, and nothing is written.
+    const stale = await save(address, "an old copy", read.revision);
+    expect(stale.status).toBe(409);
+    expect(await readFile(path.join(testServer.spaceRoot, ".agents/skills/review/SKILL.md"), "utf8")).toContain(
+      "Reviews a draft.",
+    );
+  });
+
+  it("refuses a file a tab can't show, and says a missing one isn't there", async () => {
+    await place(".agents/skills/review/run.py", "print(1)\n");
+    expect((await fetch(fileUrl("agents:skills/review/run.py"))).status).toBe(400);
+    expect((await fetch(fileUrl("notes/a.md"))).status).toBe(400);
+    expect((await fetch(fileUrl("agents:skills/review/gone.md"))).status).toBe(404);
+  });
+
+  it("follows a skill file's revision in the change ask, as any open file's", async () => {
+    await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Reviews.\n---\n");
+    const address = "agents:skills/review/SKILL.md";
+    const ask = async () => (await changes(`?file=${encodeURIComponent(address)}`)).files?.[address];
+    const { revision } = (await (await fetch(fileUrl(address))).json()) as SkillFileResponse;
+    expect(await ask()).toBe(revision);
+    await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Changed outside.\n---\n");
+    expect(await ask()).not.toBe(revision);
+  });
+
+  it("makes a skill, naming its SKILL.md as written, and refuses its name again", async () => {
+    const post = (name: string, description: string) =>
+      fetch(`${testServer.baseUrl}/api/space/skills`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, description }),
+      });
+    const made = await post("outline-story", "Outlines a story.");
+    expect(made.status).toBe(200);
+    expect(((await made.json()) as NewSkillResponse).address).toBe("agents:skills/outline-story/SKILL.md");
+    expect(readWrittenPaths(made.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/outline-story/SKILL.md"]);
+    expect((await skills()).skills.map((skill) => skill.folder)).toContain("outline-story");
+
+    const again = await post("outline-story", "Again.");
+    expect(again.status).toBe(409);
+    expect(await again.text()).toBe("A skill named “outline-story” is already here");
+    expect((await post("Outline", "Outlines.")).status).toBe(400);
+  });
+
+  it("keeps a skill's tab with the layout, by its address", async () => {
+    const groups = [{ tabs: [{ kind: "skill", path: "agents:skills/review/SKILL.md" }], activeTabIndex: 0 }];
+    const posted = await fetch(`${testServer.baseUrl}/api/space/layout`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ groups, focusedGroup: 0 }),
+    });
+    expect(posted.ok).toBe(true);
+    const layout = (await (await fetch(`${testServer.baseUrl}/api/space/layout`)).json()) as LayoutResponse;
+    expect(layout.groups?.[0]?.tabs).toEqual(groups[0].tabs);
   });
 });

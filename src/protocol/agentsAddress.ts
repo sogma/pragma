@@ -43,6 +43,12 @@ export function formatSkillAddress(skill: string, path = ""): string {
   return `${AGENTS_SCHEME}${SKILLS_FOLDER}/${skill}${path ? `/${path}` : ""}`;
 }
 
+/** Where a skill or its file sits from the space's folder, as an agent
+ * opened on the folder names it. */
+export function skillFolderPath({ skill, path }: SkillAddress): string {
+  return `${AGENTS_FOLDER}/${SKILLS_FOLDER}/${skill}${path ? `/${path}` : ""}`;
+}
+
 function segmentProblem(segment: string): string | null {
   if (segment === "") return "it has an empty segment";
   if (segment === "." || segment === "..") return `it has a "${segment}" segment`;

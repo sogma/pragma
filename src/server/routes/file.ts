@@ -5,6 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Hono } from "hono";
+import { isAgentsAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AppletFileResponse,
   BacklinksResponse,
@@ -66,6 +67,7 @@ import { parseByteRange } from "../rangeRequest.ts";
 import { resolveToolkits } from "../resolveToolkits.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { saveDocument } from "../saveDocument.ts";
+import { skillFilePath } from "../skills.ts";
 import { classesHolding, classLinkedFiles } from "../spaceClasses.ts";
 import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
 import {
@@ -430,7 +432,9 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
   app.get("/api/file/system-path", (c) => {
     const relativePath = c.req.query("path");
     if (!relativePath) return c.text("Missing path query parameter", 400);
-    const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
+    const filePath = isAgentsAddress(relativePath)
+      ? skillFilePath(spaceRoot, relativePath)
+      : resolveRootedPath(spaceRoot, relativePath, "read").filePath;
     return c.json<SystemPathResponse>({ systemPath: filePath });
   });
 

@@ -1,7 +1,7 @@
-import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { listSkills, skillsVersion } from "../../src/server/skills.ts";
+import { createSkill, listSkills, SkillRequestError, skillFilePath, skillsVersion } from "../../src/server/skills.ts";
 import { createSpaceReader } from "../../src/server/spaceReader.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -104,6 +104,76 @@ describe("the space's skills", () => {
 
     put(".agents/skills/review/references/pacing.md", "Pacing.\n");
     expect(await skillsVersion(space)).not.toBe(edited);
+  });
+});
+
+describe("a skill's file for a tab", () => {
+  it("is a Markdown file in a skill, by its address", () => {
+    const file = put(".agents/skills/review/references/voice.md", "Warm.\n");
+    expect(skillFilePath(space, "agents:skills/review/references/voice.md")).toBe(file);
+    // One not there yet still has its place, for a save to make it.
+    expect(skillFilePath(space, "agents:skills/review/new.md")).toBe(path.join(space, ".agents/skills/review/new.md"));
+  });
+
+  it("is refused for another kind, a folder, a hidden entry, a link, or another address", () => {
+    put(".agents/skills/review/run.py", "print(1)\n");
+    writeFileSync(path.join(outside, "SKILL.md"), "");
+    symlinkSync(outside, path.join(space, ".agents/skills/linked"));
+    const refusal = (address: string) => {
+      try {
+        skillFilePath(space, address);
+      } catch (error) {
+        return error instanceof SkillRequestError ? error.message : "not a refusal";
+      }
+      return undefined;
+    };
+    expect(refusal("agents:skills/review/run.py")).toBe("Only a skill's Markdown files open in a tab");
+    expect(refusal("agents:skills/review")).toBe("Only a skill's Markdown files open in a tab");
+    expect(refusal("agents:skills/review/.notes.md")).toMatch(/can't be read/);
+    expect(refusal("agents:skills/linked/SKILL.md")).toBe(
+      ".agents/skills/linked is a link, which Pragma doesn't follow",
+    );
+    expect(refusal("agents:skills/review/../other/SKILL.md")).toMatch(/".." segment/);
+    expect(refusal("notes/a.md")).toMatch(/is not an agents: address/);
+  });
+});
+
+describe("making a skill", () => {
+  it("writes its folder and a SKILL.md holding the format's two fields", async () => {
+    const made = await createSkill(space, "review-draft", "  Reviews a draft: pacing, clarity.  ");
+    expect(made.address).toBe("agents:skills/review-draft/SKILL.md");
+    expect(readFileSync(made.filePath, "utf8")).toBe(
+      '---\nname: review-draft\ndescription: "Reviews a draft: pacing, clarity."\n---\n\n',
+    );
+    const [listed] = (await listSkills(space)).skills;
+    expect(listed).toMatchObject({
+      folder: "review-draft",
+      description: "Reviews a draft: pacing, clarity.",
+      problems: [],
+    });
+  });
+
+  it("refuses a name the format won't take, a missing or long description, and a name taken", async () => {
+    put(".agents/skills/Outline/SKILL.md", "---\nname: Outline\n---\n");
+    const refusal = (name: string, description: string) =>
+      createSkill(space, name, description).then(
+        () => undefined,
+        (error: unknown) => (error instanceof SkillRequestError ? [error.status, error.message] : error),
+      );
+    expect(await refusal("Review", "Reviews.")).toEqual([
+      400,
+      "Its name takes only lowercase letters, digits and single hyphens",
+    ]);
+    expect(await refusal("review", " ")).toEqual([400, "A skill needs a description: what it does and when to use it"]);
+    expect(await refusal("review", "x".repeat(1025))).toEqual([400, "A description runs to 1,024 characters at most"]);
+    expect(await refusal("outline", "Outlines.")).toEqual([409, "A skill named “Outline” is already here"]);
+  });
+
+  it("refuses a linked .agents", async () => {
+    symlinkSync(outside, path.join(space, ".agents"));
+    await expect(createSkill(space, "review", "Reviews.")).rejects.toThrow(
+      ".agents is a link, which Pragma doesn't follow",
+    );
   });
 });
 

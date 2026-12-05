@@ -845,6 +845,12 @@ export function globalHistoryDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "history");
 }
 
+/** Where earlier versions of a space's skill files are kept, apart from its
+ * files' versions so no space path can share a skill's key. */
+export function globalSkillHistoryDir(spaceId: string): string {
+  return path.join(globalSpaceStorageDir(spaceId), "skillHistory");
+}
+
 /** Where a space's Copilot chats are kept, one file each: the writer's own
  * conversations, never inside the space, so no copy or sync of it holds them. */
 export function globalChatSessionsDir(spaceId: string): string {

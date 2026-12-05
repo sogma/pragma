@@ -8,6 +8,7 @@ import type { ChangeFeeds } from "../changeFeeds.ts";
 import type { ContextSourceRegistry } from "../copilotContext.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import { PathAccessError } from "../rootedFiles.ts";
+import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
 
 // Lets a route hand "switch which space this process serves" to whoever owns
@@ -76,6 +77,7 @@ export function sendTextError(c: Context, error: unknown): Response {
 export function answerError(error: unknown, c: Context): Response {
   if (error instanceof PathAccessError) return c.text(error.message, error.status);
   if (error instanceof EntryListFileError) return c.text(error.message, 409);
+  if (error instanceof SkillRequestError) return c.text(error.message, error.status);
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return c.text("Not found", 404);
   return sendTextError(c, error);
 }

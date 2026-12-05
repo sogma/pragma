@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { globalHistoryDir } from "../config/loadConfig.ts";
+import { globalHistoryDir, globalSkillHistoryDir } from "../config/loadConfig.ts";
 import type { HistoryFile, HistoryVersion } from "../protocol/api.ts";
 import { writeFileAtomic } from "./spaceFiles.ts";
 
@@ -32,6 +32,19 @@ export function historyStore(): HistoryStore {
   return installed;
 }
 
+let installedSkills: HistoryStore | undefined;
+
+/** The versions of skill files, keyed by `agents:` address: a store apart
+ * from the space's, since a space path may be spelled like an address. */
+export function installSkillHistoryStore(store: HistoryStore): void {
+  installedSkills = store;
+}
+
+export function skillHistoryStore(): HistoryStore {
+  installedSkills ??= createLocalHistoryStore(globalSkillHistoryDir);
+  return installedSkills;
+}
+
 interface Entries {
   path: string;
   versions: HistoryVersion[];
@@ -50,9 +63,9 @@ function isEntries(value: unknown): value is Entries {
 /** One folder per file, named by a hash of its space path so any path makes
  * a short, safe name; its entries.json names the path, so the store lists
  * without the space. Each version is a file of its own beside it. */
-export function createLocalHistoryStore(): HistoryStore {
+export function createLocalHistoryStore(dirOf: (spaceId: string) => string = globalHistoryDir): HistoryStore {
   const fileDir = (spaceId: string, spacePath: string) =>
-    path.join(globalHistoryDir(spaceId), createHash("sha256").update(spacePath).digest("hex"));
+    path.join(dirOf(spaceId), createHash("sha256").update(spacePath).digest("hex"));
   const versionFile = (dir: string, id: string) => path.join(dir, `${id}.txt`);
   const entriesFile = (dir: string) => path.join(dir, "entries.json");
 
@@ -66,7 +79,7 @@ export function createLocalHistoryStore(): HistoryStore {
   }
 
   async function everyFile(spaceId: string): Promise<{ dir: string; entries: Entries }[]> {
-    const root = globalHistoryDir(spaceId);
+    const root = dirOf(spaceId);
     const names = await readdir(root).catch((): string[] => []);
     const read = await Promise.all(
       names.map(async (name) => ({ dir: path.join(root, name), entries: await readEntries(path.join(root, name)) })),
@@ -129,7 +142,7 @@ export function createLocalHistoryStore(): HistoryStore {
       }
     },
     async clear(spaceId) {
-      await rm(globalHistoryDir(spaceId), { recursive: true, force: true });
+      await rm(dirOf(spaceId), { recursive: true, force: true });
     },
   };
 }

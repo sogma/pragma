@@ -4,16 +4,24 @@
 // below a root is, and nothing else under `.agents/` is listed or read.
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { AGENTS_FOLDER, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
 import type { SkillEntry, SkillFileEntry } from "../protocol/api.ts";
-import { isHiddenName } from "../protocol/entryName.ts";
+import { entryNameKey, isHiddenName } from "../protocol/entryName.ts";
+import { editFrontmatter } from "../protocol/frontmatter.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
-import { readSkillHead, SKILL_FILE, type SkillHead } from "../protocol/skills.ts";
+import {
+  readSkillHead,
+  SKILL_DESCRIPTION_MAX,
+  SKILL_FILE,
+  type SkillHead,
+  skillNameProblem,
+} from "../protocol/skills.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
-import { linkBelow } from "./entryOnDisk.ts";
+import { hiddenBelow, linkBelow } from "./entryOnDisk.ts";
+import { recordWrite } from "./writtenPaths.ts";
 
 /** The most files a skill lists: as many as the MCP skills extension
  * serves of one. */
@@ -142,4 +150,74 @@ async function readSkill(skill: WalkedSkill): Promise<SkillEntry> {
     private: kept,
     files,
   };
+}
+
+/** A request about a skill the space can't take, worded for the writer. */
+export class SkillRequestError extends Error {
+  readonly status: 400 | 409;
+  constructor(message: string, status: 400 | 409 = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const skillsDir = (spaceRoot: string) => path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
+
+function refuseLink(spaceRoot: string, absolute: string): void {
+  const linked = linkBelow(spaceRoot, absolute);
+  if (linked !== undefined) throw new SkillRequestError(`${linked} is a link, which Pragma doesn't follow`);
+}
+
+/** Where on disk the skill file `address` names is, for a tab to read and
+ * save: a Markdown file, reached through no link and no hidden name. */
+export function skillFilePath(spaceRoot: string, address: string): string {
+  let inside: string;
+  let skill: string;
+  try {
+    ({ skill, path: inside } = parseSkillAddress(address));
+  } catch (error) {
+    throw new SkillRequestError(error instanceof Error ? error.message : String(error));
+  }
+  if (!isMarkdownFile(inside)) throw new SkillRequestError("Only a skill's Markdown files open in a tab");
+  const filePath = path.join(skillsDir(spaceRoot), skill, ...inside.split("/"));
+  // The link first: the hidden check reads names on disk, through a link.
+  refuseLink(spaceRoot, filePath);
+  if (hiddenBelow(skillsDir(spaceRoot), filePath)) throw new SkillRequestError(`"${address}" names a hidden entry`);
+  return filePath;
+}
+
+/** Why `description` can't describe a skill, or undefined when it can. */
+export function skillDescriptionProblem(description: string): string | undefined {
+  if (!description.trim()) return "A skill needs a description: what it does and when to use it";
+  if (description.trim().length > SKILL_DESCRIPTION_MAX) {
+    return `A description runs to ${SKILL_DESCRIPTION_MAX.toLocaleString("en-US")} characters at most`;
+  }
+  return undefined;
+}
+
+/** Makes a skill: its folder and a SKILL.md holding the format's two fields,
+ * named as written for the request's response. Refuses a name a skill folder
+ * already has, folded as entry names are, and a linked `.agents` or `skills`. */
+export async function createSkill(
+  spaceRoot: string,
+  name: string,
+  description: string,
+): Promise<{ address: string; filePath: string }> {
+  const problem = skillNameProblem(name) ?? skillDescriptionProblem(description);
+  if (problem) throw new SkillRequestError(problem);
+  const dir = path.join(skillsDir(spaceRoot), name);
+  refuseLink(spaceRoot, dir);
+  const taken = (await readdir(skillsDir(spaceRoot)).catch((): string[] => [])).find(
+    (folder) => entryNameKey(folder) === entryNameKey(name),
+  );
+  if (taken !== undefined) throw new SkillRequestError(`A skill named “${taken}” is already here`, 409);
+  const filePath = path.join(dir, SKILL_FILE);
+  const address = formatSkillAddress(name, SKILL_FILE);
+  recordWrite(address, filePath);
+  await mkdir(dir, { recursive: true });
+  const content = editFrontmatter("", { name, description: description.trim() });
+  await writeFile(filePath, content, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "EEXIST" ? new SkillRequestError(`A skill named “${name}” is already here`, 409) : error;
+  });
+  return { address, filePath };
 }

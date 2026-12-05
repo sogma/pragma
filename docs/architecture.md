@@ -156,7 +156,7 @@ Every create, upload, move, delete and save resolves a rooted path through one s
 
 No `/api/*` route accepts a filesystem path, since remote access serves these routes to other devices. Creation uses the configured base directory; switching requires registration. Arbitrary folder selection/relocation requires Electron's native picker or a library folder already located by that host. Path-free metadata changes use ordinary routes.
 
-Trash stays in the entry's root. Other dot-prefixed writes are confined to server-selected space `.pragma/` paths. Delete requests carry the confirmed choice; changing a setting cannot convert trash into permanent deletion.
+Trash stays in the entry's root. Other dot-prefixed writes are confined to server-selected space `.pragma/` paths and to skills under `.agents/skills/`. Delete requests carry the confirmed choice; changing a setting cannot convert trash into permanent deletion.
 
 ### Revisions and shared working copies
 

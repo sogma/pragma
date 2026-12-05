@@ -97,7 +97,7 @@ A parser's empty value does not permit an unsafe save. Under the [node catalog](
 
 A name a host writes must be portable between filesystems. The same rules govern names in every directory of a space or library.
 
-- **Legal characters.** Reject `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters, and a leading dot. A host must not create an entry its own tree would then hide.
+- **Legal characters.** Reject `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters, and a leading dot. A host must not create an entry its own tree would then hide, except `.agents/skills/` at the space root and the skills in it, which it shows in a place of its own.
 - **Collisions.** Names that differ only by case or canonically equivalent Unicode are the same for collision checking on every platform. `é` as one code point and as `e` plus a combining accent therefore collide. An entry is not its own collision: a case-only or normalization-only rename is permitted.
 - **Protocol names.** For names such as `README.md`, `index.md`, `_structure.json`, and `_presets.json`, use the exactly spelled entry if present; otherwise use the entry whose name folds to it. Write back under the spelling found.
 - **Invalid input.** Reject an invalid name typed by a person so they can correct it. A name arriving without someone to ask, such as an OS drag or clipboard paste, may be repaired instead.

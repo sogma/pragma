@@ -1,11 +1,22 @@
-// The space's skills (src/server/skills.ts), for the Skills section. The
-// space's trust comes with them, since no skill reaches a model in a space
-// nobody trusted.
+// The space's skills (src/server/skills.ts), for the Skills section and the
+// tabs their files open in. The space's trust comes with the list, since no
+// skill reaches a model in a space nobody trusted.
+import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { loadGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
-import type { SkillsResponse } from "../../protocol/api.ts";
-import { listSkills, skillsVersion } from "../skills.ts";
-import type { RouteContext } from "./shared.ts";
+import type {
+  NewSkillRequest,
+  NewSkillResponse,
+  PutFileRequestBody,
+  PutFileResponse,
+  SkillFileResponse,
+  SkillsResponse,
+} from "../../protocol/api.ts";
+import { noteKnown, writeDocument } from "../history.ts";
+import { createSkill, listSkills, skillFilePath, skillsVersion } from "../skills.ts";
+import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
+import { recordWrite } from "../writtenPaths.ts";
+import type { Incoming, RouteContext } from "./shared.ts";
 
 const isTrusted = (spaceRoot: string) => spaceTrust(loadGlobalConfig(), spaceRoot) === true;
 
@@ -21,9 +32,48 @@ export async function skillsShownVersion(spaceRoot: string): Promise<string> {
 
 export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   app.all("/api/space/skills", async (c) => {
+    if (c.req.method === "POST") {
+      const body = (await c.req.json().catch(() => ({}))) as Incoming<NewSkillRequest>;
+      if (typeof body.name !== "string" || typeof body.description !== "string") {
+        return c.text("A new skill takes a name and a description", 400);
+      }
+      const { address } = await createSkill(spaceRoot, body.name, body.description);
+      return c.json<NewSkillResponse>({ address });
+    }
     if (c.req.method !== "GET") return c.body(null, 405);
     const listed = await listSkills(spaceRoot);
     const trusted = isTrusted(spaceRoot);
     return c.json<SkillsResponse>({ ...listed, version: shownVersion(listed.version, trusted), trusted });
+  });
+
+  // A skill file saves through the one write that keeps the text it
+  // replaces, its versions going to the skills' own store.
+  app.all("/api/space/skills/file", async (c) => {
+    const address = c.req.query("address") ?? "";
+    const filePath = skillFilePath(spaceRoot, address);
+    if (c.req.method === "GET") {
+      const bytes = await readFile(filePath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (bytes === undefined) return c.text("Not found", 404);
+      const content = bytes.toString("utf8");
+      noteKnown(spaceRoot, filePath, content);
+      return c.json<SkillFileResponse>({ address, content, revision: revisionOf(bytes) });
+    }
+    if (c.req.method !== "PUT") return c.body(null, 405);
+    const body = (await c.req.json().catch(() => ({}))) as Incoming<PutFileRequestBody>;
+    const { content, baseRevision } = body;
+    if (typeof content !== "string" || (baseRevision !== undefined && typeof baseRevision !== "string")) {
+      return c.text("A save takes the file's content", 400);
+    }
+    return withFileLock(filePath, async () => {
+      if (baseRevision !== undefined && (await readRevision(filePath)) !== baseRevision) {
+        return c.text("The file changed since this copy of it was read", 409);
+      }
+      recordWrite(address, filePath);
+      await writeDocument(spaceRoot, filePath, content, { source: "edit" });
+      return c.json<PutFileResponse>({ revision: revisionOf(content) });
+    });
   });
 }
