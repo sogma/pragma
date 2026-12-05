@@ -376,6 +376,21 @@ describe("a chat's images", () => {
     });
   });
 
+  it("keeps the skills an answer read with it", async () => {
+    const root = space();
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "review it" },
+      answering({ reply: "Reviewed.", usedSkills: ["review"] }),
+      { title: untitled },
+    );
+    expect((await openChat(root, A))?.entries.at(-1)).toEqual({
+      kind: "answered",
+      reply: "Reviewed.",
+      usedSkills: ["review"],
+    });
+  });
+
   it("saves a copy into a folder, stepping around a taken name, and lists it on the image", async () => {
     const root = space();
     const { name } = await chatWithImage(root);

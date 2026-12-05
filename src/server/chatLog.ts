@@ -30,7 +30,7 @@ export type ChatEvent =
   | { type: "asked"; at: number; text: string }
   | ({ type: "answered"; at: number } & Pick<
       ChatResponse,
-      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages"
+      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
     >)
   | { type: "failed"; at: number; message: string; need?: SetupNeed }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
@@ -99,7 +99,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
       return typeof value.text === "string" ? { type: "asked", at, text: value.text } : undefined;
     case "answered": {
       if (typeof value.reply !== "string") return undefined;
-      const { unanswered, lookedAt, lookedAtGallery: gallery, lookedAtChatImages: made } = value;
+      const { unanswered, lookedAt, lookedAtGallery: gallery, lookedAtChatImages: made, usedSkills } = value;
       return {
         type: "answered",
         at,
@@ -112,6 +112,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
             lookedAtGallery: { folder: gallery.folder, images: gallery.images },
           }),
         ...(isStrings(made) && { lookedAtChatImages: made }),
+        ...(isStrings(usedSkills) && { usedSkills }),
       };
     }
     case "failed": {

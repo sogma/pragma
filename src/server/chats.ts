@@ -126,7 +126,7 @@ export async function runChatTurn(
       await store.append(spaceId, chat, [{ type: "failed", at: Date.now(), message: failure, ...(need && { need }) }]);
       throw error;
     }
-    const { reply, unanswered, lookedAt, lookedAtGallery, lookedAtChatImages } = response;
+    const { reply, unanswered, lookedAt, lookedAtGallery, lookedAtChatImages, usedSkills } = response;
     const answered: ChatEvent = {
       type: "answered",
       at: Date.now(),
@@ -135,6 +135,7 @@ export async function runChatTurn(
       ...(lookedAt && { lookedAt }),
       ...(lookedAtGallery && { lookedAtGallery }),
       ...(lookedAtChatImages && { lookedAtChatImages }),
+      ...(usedSkills && { usedSkills }),
     };
     await store.append(spaceId, chat, [answered]);
     if (!hasAnswer(events) && hasAnswer([answered])) void nameChat(spaceId, chat, title(message, reply));

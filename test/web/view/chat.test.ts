@@ -440,6 +440,15 @@ describe("a turn about the screen", () => {
     expect(note?.querySelector(".chat-paths-words")?.textContent).toBe("Looked at 1 image in the space");
     expect(note?.querySelector(".chat-paths-list")).toBeNull();
   });
+
+  it("says under the reply which of the space's skills the copilot read", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Reviewed.", usedSkills: ["review"] });
+
+    await sendTurn();
+    const note = document.querySelector("#chat-messages .chat-message.assistant")?.nextElementSibling;
+    expect(note?.querySelector(".chat-paths-words")?.textContent).toBe("Used skill:");
+    expect(note?.querySelector(".chat-paths-list .chat-skill-name")?.textContent).toBe("review");
+  });
 });
 
 // The scopes on screen: the focused tab's, then every group's.

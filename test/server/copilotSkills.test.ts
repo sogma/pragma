@@ -1,0 +1,119 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  copilotSkills,
+  LISTED_DESCRIPTION_MAX,
+  readSkillForCopilot,
+  skillsSection,
+} from "../../src/server/copilotSkills.ts";
+import { tempDir } from "../support/isolation.ts";
+
+let space: string;
+
+beforeEach(() => {
+  space = tempDir("pragma-copilot-skills-");
+});
+
+function put(relative: string, content: string | Buffer): void {
+  const absolute = path.join(space, relative);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+  writeFileSync(absolute, content);
+}
+
+const skillFile = (name: string, description: string, extra = "") =>
+  `---\nname: ${name}\ndescription: ${description}\n${extra}---\n\nSteps for ${name}.\n`;
+
+describe("the skills the copilot is told of", () => {
+  beforeEach(() => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews a draft."));
+    put(".agents/skills/secret/SKILL.md", skillFile("secret", "Private steps.", "visibility: private\n"));
+    put(".agents/skills/empty/notes.md", "No SKILL.md here.\n");
+    put(".agents/skills/broken/SKILL.md", "---\nname: [broken\n---\n");
+  });
+
+  it("are none in a space nobody trusted", async () => {
+    expect(await copilotSkills(space, false)).toEqual([]);
+  });
+
+  // A broken frontmatter reads as private, so it is left out with the rest.
+  it("leave out a private skill and one with no SKILL.md", async () => {
+    expect(await copilotSkills(space, true)).toEqual([{ folder: "review", description: "Reviews a draft." }]);
+  });
+});
+
+describe("the prompt's section on them", () => {
+  it("names each with its description, cut short past the listed length", () => {
+    const long = "x".repeat(LISTED_DESCRIPTION_MAX + 20);
+    const section = skillsSection(
+      [
+        { folder: "review", description: "Reviews a draft." },
+        { folder: "bare" },
+        { folder: "long", description: long },
+      ],
+      8000,
+    );
+    expect(section).toContain("read it with read_skill");
+    expect(section).toContain("- `review`: Reviews a draft.");
+    expect(section).toContain("- `bare`\n");
+    expect(section).toContain(`- \`long\`: ${"x".repeat(LISTED_DESCRIPTION_MAX)}…`);
+  });
+
+  it("names them only once the descriptions would run past the limit", () => {
+    const skills = Array.from({ length: 60 }, (_, index) => ({
+      folder: `skill-${index}`,
+      description: "y".repeat(LISTED_DESCRIPTION_MAX),
+    }));
+    const section = skillsSection(skills, 8000);
+    expect(section).toContain("- `skill-59`");
+    expect(section).not.toContain("yyyy");
+  });
+});
+
+describe("read_skill's answer", () => {
+  beforeEach(() => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews a draft."));
+    put(".agents/skills/review/references/pacing.md", "Pacing notes.\n");
+    put(".agents/skills/review/references/kept.md", "---\nvisibility: private\n---\nKept notes.\n");
+    put(".agents/skills/review/assets/frame.bin", Buffer.from([0x50, 0x00, 0x4e, 0x47]));
+    put(".agents/skills/secret/SKILL.md", skillFile("secret", "Private steps.", "visibility: private\n"));
+  });
+
+  it("is SKILL.md, with every other file it may read", async () => {
+    const answer = await readSkillForCopilot(space, "review", undefined, 20_000);
+    expect(answer.read).toBe(true);
+    expect(answer.text).toContain("Steps for review.");
+    expect(answer.text).toContain("- assets/frame.bin\n- references/pacing.md");
+    expect(answer.text).not.toContain("kept.md");
+  });
+
+  it("is one of its files, by the path its list gives", async () => {
+    const answer = await readSkillForCopilot(space, "review", "references/pacing.md", 20_000);
+    expect(answer).toEqual({
+      text: "`references/pacing.md` from the skill `review`:\n\nPacing notes.\n",
+      read: true,
+    });
+  });
+
+  it("is cut short at the limit", async () => {
+    put(".agents/skills/review/references/long.md", "z".repeat(500));
+    const { text } = await readSkillForCopilot(space, "review", "references/long.md", 100);
+    expect(text).toContain(`${"z".repeat(100)}\n\n[Cut short at the copilot's size limit.]`);
+    expect(text).not.toContain("z".repeat(101));
+  });
+
+  it.each([
+    ["missing", undefined, 'There\'s no skill "missing".'],
+    ["secret", undefined, 'The skill "secret" is private, so it can\'t be read here.'],
+    [
+      "review",
+      "references/kept.md",
+      '"references/kept.md" in the skill "review" is private, so it can\'t be read here.',
+    ],
+    ["review", "references/none.md", 'The skill "review" has no file "references/none.md".'],
+    ["review", "../secret/SKILL.md", '"../secret/SKILL.md" isn\'t a path in the skill "review".'],
+    ["review", "assets/frame.bin", '"assets/frame.bin" in the skill "review" isn\'t text.'],
+  ])("refuses %s %s", async (skill, file, refusal) => {
+    expect(await readSkillForCopilot(space, skill, file, 20_000)).toEqual({ text: refusal, read: false });
+  });
+});

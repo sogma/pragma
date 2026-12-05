@@ -4,7 +4,13 @@ import { APICallError, tool } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { ResolvedMcpServer } from "../../src/config/loadConfig.ts";
+import {
+  findSpaceId,
+  loadGlobalConfig,
+  type ResolvedMcpServer,
+  rememberSpace,
+  saveGlobalConfig,
+} from "../../src/config/loadConfig.ts";
 import type { ChatResponse, CopilotAccess } from "../../src/protocol/api.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
@@ -2173,6 +2179,64 @@ describe("runChatOn", () => {
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
         "only inside it and in a library you may change",
       );
+    });
+  });
+
+  // A skill steers the copilot, so it reaches the copilot only in a space
+  // the person trusted.
+  describe("the space's skills", () => {
+    const folder = (): EditorContext => ({ view: "folder", dirPath: spaceRoot });
+    const trust = (trusted: boolean) => {
+      const config = rememberSpace(loadGlobalConfig(), spaceRoot);
+      const id = findSpaceId(config, spaceRoot);
+      if (id === undefined) throw new Error("The space isn't registered");
+      saveGlobalConfig({
+        ...config,
+        spaces: { ...config.spaces, [id]: { ...config.spaces?.[id], path: spaceRoot, trusted } },
+      });
+    };
+
+    beforeEach(async () => {
+      isolateConfig();
+      await mkdir(path.join(spaceRoot, ".agents", "skills", "review"), { recursive: true });
+      await writeFile(
+        path.join(spaceRoot, ".agents", "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Reviews a draft.\n---\n\nQuokka steps.\n",
+      );
+    });
+
+    it("are neither listed nor offered in a space nobody trusted", async () => {
+      for (const trusted of [undefined, false]) {
+        if (trusted !== undefined) trust(trusted);
+        const model = scripted([{ text: "ok" }]);
+        await runChatOn(model, spaceRoot, folder(), [], "hi");
+        expect(offeredTools(model)).not.toContain("read_skill");
+        expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("This space's skills");
+      }
+    });
+
+    it("are listed in a trusted space, and each one read is named on the answer", async () => {
+      trust(true);
+      const model = scripted([
+        { toolCall: { name: "read_skill", input: { skill: "review" } } },
+        { toolCall: { name: "read_skill", input: { skill: "review", file: "none.md" } } },
+        { text: "Reviewed." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, folder(), [], "review my draft");
+
+      expect(offeredTools(model)).toContain("read_skill");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("## This space's skills\n\n");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("- `review`: Reviews a draft.");
+      expect(toolOutput(model, 1)).toContain("Quokka steps.");
+      expect(toolOutput(model, 2)).toBe('The skill "review" has no file "none.md".');
+      expect(result.usedSkills).toEqual(["review"]);
+    });
+
+    it("name none on an answer that read none", async () => {
+      trust(true);
+      const model = scripted([{ text: "ok" }]);
+      expect((await runChatOn(model, spaceRoot, folder(), [], "hi")).usedSkills).toBeUndefined();
     });
   });
 });

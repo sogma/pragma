@@ -35,7 +35,7 @@ import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatConte
 import { folderTitle, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
-import { addCodeBlockCopyButtons, buildCopyButton, must, setEntryIcon } from "../lib/dom.ts";
+import { addCodeBlockCopyButtons, buildCopyButton, el, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -625,10 +625,13 @@ export function wireChat(deps: ChatDeps): Chat {
     return el;
   }
 
-  // The reply, or why there was none, and each image the copilot looked at,
-  // since each one went to the model.
+  // The reply, or why there was none, each image the copilot looked at,
+  // since each one went to the model, and each skill it read.
   function answerElements(
-    answer: Pick<ChatResponse, "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages">,
+    answer: Pick<
+      ChatResponse,
+      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
+    >,
   ): HTMLElement[] {
     const elements: HTMLElement[] = [];
     if (answer.unanswered) {
@@ -642,6 +645,11 @@ export function wireChat(deps: ChatDeps): Chat {
     if (answer.lookedAtGallery) elements.push(lookCard(galleryLookRow(answer.lookedAtGallery)));
     if (answer.lookedAtChatImages) {
       elements.push(lookCard(labeledPaths("Looked at:", answer.lookedAtChatImages.map(chatImageName))));
+    }
+    if (answer.usedSkills) {
+      const words = answer.usedSkills.length === 1 ? "Used skill:" : "Used skills:";
+      const names = answer.usedSkills.map((name) => el("span", "chat-skill-name", name));
+      elements.push(lookCard(labeledPaths(words, names)));
     }
     return elements;
   }

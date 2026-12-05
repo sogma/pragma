@@ -1617,6 +1617,9 @@ export interface ChatResponse {
   lookedAt?: string[];
   // The same for images made in this chat, by name.
   lookedAtChatImages?: string[];
+  // The skills the copilot read this turn, by folder name, which the writer
+  // is told under the reply.
+  usedSkills?: string[];
   // Set when the copilot looked at a gallery's thumbnails this turn: the
   // folder, by space path ("" for the space's own), and how many were sent.
   lookedAtGallery?: { folder: string; images: number };
@@ -1762,7 +1765,7 @@ export type ChatEntry =
   | { kind: "asked"; text: string }
   | ({ kind: "answered" } & Pick<
       ChatResponse,
-      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages"
+      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
     >)
   | { kind: "failed"; message: string; need?: SetupNeed }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };

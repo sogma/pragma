@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
-import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers } from "../config/loadConfig.ts";
+import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers, spaceTrust } from "../config/loadConfig.ts";
 import type {
   ChatImageReference,
   ChatMessage,
@@ -44,7 +44,8 @@ import {
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
-import type { ContextSourceRegistry } from "./copilotContext.ts";
+import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
+import { type CopilotSkill, copilotSkills, readSkillForCopilot, skillsSection } from "./copilotSkills.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
@@ -641,6 +642,7 @@ async function buildSpaceContext(
   linkTo: LinkTo,
   libraries: readonly LibraryRow[],
   mode: ChatMode,
+  skills: readonly CopilotSkill[],
 ): Promise<string> {
   const sections: string[] = [];
   let startDir: string;
@@ -746,6 +748,8 @@ async function buildSpaceContext(
 
   const libraryList = describeLibraries(libraries, linkTo, mode !== "viewing");
   if (libraryList) sections.push(libraryList);
+
+  if (skills.length > 0) sections.push(`## This space's skills\n\n${skillsSection(skills, CONTEXT_SECTION_LIMIT)}`);
 
   for (const section of (await contextSources?.sections(spaceRoot, startDir)) ?? []) {
     sections.push(`## ${section.title}\n\n${section.body}`);
@@ -1210,6 +1214,30 @@ export async function runChatOn(
     });
   }
 
+  // Registered here alone, never on the shared reader, which the look and
+  // the agent API take whole.
+  const skills = await copilotSkills(spaceRoot, spaceTrust(loadGlobalConfig(), spaceRoot) === true);
+  const usedSkills: string[] = [];
+  const skillTools: ToolSet = {};
+  if (skills.length > 0) {
+    skillTools.read_skill = tool({
+      description:
+        "Read one of the space's skills: its SKILL.md and the list of its other files, or one of those " +
+        "files by `file`. Read a skill before doing a task it describes.",
+      inputSchema: z.object({
+        skill: z
+          .enum(skills.map((each) => each.folder) as [string, ...string[]])
+          .describe("The skill's name, as the space's skills list gives it"),
+        file: z.string().optional().describe("One of the skill's other files, by the path its list gives"),
+      }),
+      execute: async ({ skill, file }) => {
+        const answer = await readSkillForCopilot(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
+        if (answer.read && !usedSkills.includes(skill)) usedSkills.push(skill);
+        return answer.text;
+      },
+    });
+  }
+
   const linkTo = linksFrom(spaceRoot);
   const reader = createSpaceReader({
     spaceRoot,
@@ -1594,6 +1622,7 @@ export async function runChatOn(
     linkTo,
     libraries,
     mode,
+    skills,
   );
 
   const systemForView =
@@ -1713,6 +1742,7 @@ export async function runChatOn(
           ...imageTools,
           ...toolSet(readerTools),
           ...specTools,
+          ...skillTools,
           ...(changes && {
             propose_create_document: proposeCreateDocumentTool,
             propose_edit_file: proposeEditFileTool,
@@ -1800,6 +1830,7 @@ export async function runChatOn(
     lookedAt: lookedAt.length > 0 ? lookedAt : undefined,
     lookedAtGallery,
     lookedAtChatImages: lookedAtChatImages.length > 0 ? lookedAtChatImages : undefined,
+    usedSkills: usedSkills.length > 0 ? usedSkills : undefined,
     unanswered,
   };
 }

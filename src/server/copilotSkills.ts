@@ -1,0 +1,98 @@
+// What the copilot is told of the space's skills, and how it reads one. No
+// skill reaches it in a space nobody trusted, since a skill can steer it,
+// and no private file ever does (docs/architecture.md's Privacy): a skill
+// whose SKILL.md is private is never named, and a private file in one is
+// refused as a private document is.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+import type { SkillEntry } from "../protocol/api.ts";
+import { isPrivateContent } from "../protocol/privacy.ts";
+import { SKILL_FILE } from "../protocol/skills.ts";
+import { linkBelow } from "./entryOnDisk.ts";
+import { listSkills } from "./skills.ts";
+
+/** A skill the copilot is told of, by its folder's name. */
+export interface CopilotSkill {
+  readonly folder: string;
+  readonly description?: string;
+}
+
+/** The longest a description runs in the copilot's list: a model chooses a
+ * skill by it, and the whole of it comes with SKILL.md. */
+export const LISTED_DESCRIPTION_MAX = 200;
+
+const readable = (skill: SkillEntry) => !skill.private && skill.files[0]?.path === SKILL_FILE;
+
+/** The skills the copilot is told of: none unless the space is trusted. */
+export async function copilotSkills(spaceRoot: string, trusted: boolean): Promise<CopilotSkill[]> {
+  if (!trusted) return [];
+  return (await listSkills(spaceRoot)).skills
+    .filter(readable)
+    .map(({ folder, description }) => ({ folder, ...(description !== undefined && { description }) }));
+}
+
+/** The prompt's section on them. Past `limit`, the list names them only. */
+export function skillsSection(skills: readonly CopilotSkill[], limit: number): string {
+  const intro =
+    "The space keeps these skills: instructions for a kind of task, each with files of its own. When the " +
+    "writer asks for something a skill is for, read it with read_skill and follow it. You can read a " +
+    "skill but not change it, and its scripts can't run here: use its instructions and reference files.";
+  const described = skills.map(({ folder, description }) =>
+    description === undefined ? `- \`${folder}\`` : `- \`${folder}\`: ${cut(description)}`,
+  );
+  const full = `${intro}\n\n${described.join("\n")}`;
+  return full.length <= limit ? full : `${intro}\n\n${skills.map(({ folder }) => `- \`${folder}\``).join("\n")}`;
+}
+
+// Whole characters only, so the cut never splits a surrogate pair.
+function cut(text: string): string {
+  const characters = [...text];
+  return characters.length <= LISTED_DESCRIPTION_MAX
+    ? text
+    : `${characters.slice(0, LISTED_DESCRIPTION_MAX).join("").trimEnd()}…`;
+}
+
+/** What read_skill answers: the file, cut at `limit`, or why it can't be
+ * read. `read` says whether the skill was read, for the chat to show. */
+export async function readSkillForCopilot(
+  spaceRoot: string,
+  folder: string,
+  file: string | undefined,
+  limit: number,
+): Promise<{ text: string; read: boolean }> {
+  const refused = (text: string) => ({ text, read: false });
+  const privateSkill = `The skill "${folder}" is private, so it can't be read here.`;
+  const skill = (await listSkills(spaceRoot)).skills.find((each) => each.folder === folder);
+  if (!skill || !readable(skill)) return refused(skill?.private ? privateSkill : `There's no skill "${folder}".`);
+  const wanted = file ?? SKILL_FILE;
+  try {
+    parseSkillAddress(formatSkillAddress(folder, wanted));
+  } catch {
+    return refused(`"${wanted}" isn't a path in the skill "${folder}".`);
+  }
+  const entry = skill.files.find((each) => each.path === wanted);
+  if (!entry) return refused(`The skill "${folder}" has no file "${wanted}".`);
+  const kept = `"${wanted}" in the skill "${folder}" is private, so it can't be read here.`;
+  if (entry.private) return refused(kept);
+
+  const absolute = path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER, folder, ...wanted.split("/"));
+  if (linkBelow(spaceRoot, absolute) !== undefined) return refused(`The skill "${folder}" has no file "${wanted}".`);
+  let content: string;
+  try {
+    content = await readFile(absolute, "utf8");
+  } catch {
+    return refused(`"${wanted}" in the skill "${folder}" couldn't be read.`);
+  }
+  // Read again since it was listed, so a file made private since is too.
+  if (isPrivateContent(wanted, content)) return refused(wanted === SKILL_FILE ? privateSkill : kept);
+  if (content.includes("\u0000")) return refused(`"${wanted}" in the skill "${folder}" isn't text.`);
+  const shown =
+    content.length <= limit ? content : `${content.slice(0, limit)}\n\n[Cut short at the copilot's size limit.]`;
+  if (file !== undefined) return { text: `\`${wanted}\` from the skill \`${folder}\`:\n\n${shown}`, read: true };
+  const others = skill.files.filter((each) => each.path !== SKILL_FILE && !each.private).map((each) => each.path);
+  const list = others.length
+    ? `\n\nIts other files, each read by passing its path as \`file\`:\n${others.map((each) => `- ${each}`).join("\n")}`
+    : "";
+  return { text: `The skill \`${folder}\`:\n\n${shown}${list}`, read: true };
+}
