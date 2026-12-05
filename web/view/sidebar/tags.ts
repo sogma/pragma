@@ -3,23 +3,26 @@
 // declared here or from a tag input's "Add to Tags" row; applying one to a
 // document never declares it.
 //
-// The pill only shows the tag. Its color changes through the row's context
-// menu, which leaves a click on the pill free to open the tag itself.
+// A click on the pill searches the space for the tag, as a click on a tag
+// in a note does. Its color changes through the row's context menu.
 
 import type { SpaceTagChangeRequestBody } from "../../../src/protocol/api.ts";
 import { illegalTagNameReason, sameTag, type TagDefinition, tagKey, tagNameOf } from "../../../src/protocol/tags.ts";
 import type { TagVocabulary } from "../../core/tagVocabulary.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
-import { el } from "../../lib/dom.ts";
+import { actionable, el } from "../../lib/dom.ts";
 import { flash } from "../../lib/flash.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
 import { createTagPill } from "../../lib/tagPill.ts";
+import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
 
 export interface TagsSectionDeps {
   tags: TagVocabulary;
   contextMenu: ContextMenuService;
+  commands: Pick<CommandRegistry, "run">;
+  context: () => CommandContext;
 }
 
 export interface TagsSection {
@@ -88,6 +91,8 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
     const pill = createTagPill(tag.name, deps.tags.known());
     pill.classList.add("tags-section-pill");
     pill.dataset.tooltipOverflow = "";
+    const name = pill.dataset.tag;
+    if (name) actionable(pill, () => void deps.commands.run("search.forTag", deps.context(), { tag: name }));
     item.append(pill);
     item.addEventListener("contextmenu", (event) => {
       event.preventDefault();

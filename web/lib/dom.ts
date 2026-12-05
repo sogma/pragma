@@ -432,6 +432,18 @@ export function onLinkClick(button: HTMLElement, open: (place?: OpenPlace) => vo
   );
 }
 
+/** Makes `element` a button the keyboard reaches and runs, as a click does. */
+export function actionable(element: HTMLElement, run: () => void): void {
+  element.tabIndex = 0;
+  element.setAttribute("role", "button");
+  element.addEventListener("click", run);
+  element.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    run();
+  });
+}
+
 const TYPED_INPUT_TYPES = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
 
 /** Whether an element takes typed text, and so its own Undo and Delete. A

@@ -14,7 +14,7 @@ import {
 import { displayName, fileTypeClass, fileTypeLabel } from "../../core/paths.ts";
 import { replacedBy } from "../../core/versionText.ts";
 import { dateTimeLabel, shortWhen, versionWhen } from "../../lib/dateText.ts";
-import { el, renderTreeIcon } from "../../lib/dom.ts";
+import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
 import { flash } from "../../lib/flash.ts";
 
 export interface HistorySectionDeps {
@@ -34,18 +34,6 @@ export interface HistorySection {
   reveal(path: string): Promise<void>;
   // Where the section's header shows how many files it lists.
   showCountIn(setCount: (text: string) => void): void;
-}
-
-// A row the keyboard reaches and runs, as a click does.
-function actionable(label: HTMLElement, run: () => void): void {
-  label.tabIndex = 0;
-  label.setAttribute("role", "button");
-  label.addEventListener("click", run);
-  label.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    run();
-  });
 }
 
 export function createHistorySection(deps: HistorySectionDeps): HistorySection {

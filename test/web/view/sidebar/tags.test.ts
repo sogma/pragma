@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpaceTagChangeRequestBody, SpaceTagsResponse } from "../../../../src/protocol/api.ts";
 import type { TagDefinition } from "../../../../src/protocol/tags.ts";
 import type { TagVocabulary } from "../../../../web/core/tagVocabulary.ts";
+import type { CommandContext } from "../../../../web/services/commands.ts";
 import type { ContextMenuService, MenuItem, MenuOpenOptions } from "../../../../web/services/menus.ts";
 import { createTagsSection } from "../../../../web/view/sidebar/tags.ts";
 
@@ -50,10 +51,14 @@ function menu() {
   return { contextMenu, opened, last, item };
 }
 
+const context = {} as CommandContext;
+const commandDeps = () => ({ commands: { run: vi.fn(async () => true) }, context: () => context });
+
 async function shown(answer: SpaceTagsResponse) {
   const vocab = vocabulary(answer);
   const menus = menu();
-  const section = createTagsSection({ tags: vocab.tags, contextMenu: menus.contextMenu });
+  const deps = commandDeps();
+  const section = createTagsSection({ tags: vocab.tags, contextMenu: menus.contextMenu, ...deps });
   document.body.append(section.body, ...section.actions);
   section.refresh();
   await vi.waitFor(() => expect(vocab.tags.read).toHaveBeenCalled());
@@ -62,7 +67,8 @@ async function shown(answer: SpaceTagsResponse) {
   const rowOf = (name: string) => rows().find((row) => row.dataset.tagName === name) as HTMLElement;
   const empty = section.body.querySelector(".stack-section-message") as HTMLElement;
   const add = section.actions[0] as HTMLButtonElement;
-  return { section, ...vocab, ...menus, rows, rowOf, empty, add };
+  const pillOf = (name: string) => rowOf(name).querySelector(".tags-section-pill") as HTMLElement;
+  return { section, ...vocab, ...menus, commands: deps.commands, rows, rowOf, pillOf, empty, add };
 }
 
 const rightClick = (row: HTMLElement) =>
@@ -79,7 +85,7 @@ afterEach(() => {
 describe("createTagsSection", () => {
   it("hands the panel its body and an Add tag action, and draws nothing before a read", () => {
     const vocab = vocabulary({ tags: [tag("art")] });
-    const section = createTagsSection({ tags: vocab.tags, contextMenu: menu().contextMenu });
+    const section = createTagsSection({ tags: vocab.tags, contextMenu: menu().contextMenu, ...commandDeps() });
     expect(section.actions.map((action) => action.getAttribute("aria-label"))).toEqual(["Add tag"]);
     expect(section.body.querySelector<HTMLElement>(".stack-section-message")?.hidden).toBe(true);
     expect(section.body.querySelectorAll(".tags-section-row")).toHaveLength(0);
@@ -98,6 +104,26 @@ describe("createTagsSection", () => {
     expect(pill?.style.background).not.toBe("");
     // The first entry is the tag's, in any case, so a later one lends it no color.
     expect(art.querySelector<HTMLElement>(".tags-section-pill")?.style.background).toBe("");
+  });
+
+  it("searches the space for a tag when its pill is clicked or pressed from the keyboard", async () => {
+    const { pillOf, commands } = await shown({ tags: [tag("art"), tag("#draft")] });
+    const pill = pillOf("#draft");
+    expect(pill.getAttribute("role")).toBe("button");
+    expect(pill.tabIndex).toBe(0);
+
+    pill.click();
+    expect(commands.run).toHaveBeenLastCalledWith("search.forTag", context, { tag: "draft" });
+    pillOf("art").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(commands.run).toHaveBeenLastCalledWith("search.forTag", context, { tag: "art" });
+    expect(commands.run).toHaveBeenCalledTimes(2);
+  });
+
+  it("searches for nothing from a pill that names no tag", async () => {
+    const { pillOf, commands } = await shown({ tags: [tag("two words")] });
+    pillOf("two words").click();
+    expect(pillOf("two words").hasAttribute("role")).toBe(false);
+    expect(commands.run).not.toHaveBeenCalled();
   });
 
   it("counts the tags it lists in the header, and shows none for none or a file that doesn't read", async () => {

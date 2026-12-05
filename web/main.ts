@@ -275,7 +275,7 @@ async function main(): Promise<void> {
       modelConsole,
       createTree,
       createHistorySection,
-      tagsSection: createTagsSection({ tags: tagVocabulary, contextMenu }),
+      tagsSection: createTagsSection({ tags: tagVocabulary, contextMenu, commands, context: commandContext }),
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
