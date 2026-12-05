@@ -266,9 +266,19 @@ export function hasScope(node: SpaceTreeNode): boolean {
 /** The glyph an entry's icon draws (web/styles/entry-icons.css): a file
  * kind, a folder, a site root's globe, the folder a scope's World setting
  * names, a library's root, the space or Pragma named as a source beside
- * libraries, the Bookmarks list over its groups, or a plain file's page,
- * which only a surface that must show something for one asks for. */
-export type EntryGlyph = FileType | "folder" | "site" | "world" | "library" | "space" | "pragma" | "bookmarks" | "file";
+ * libraries, the Bookmarks list over its groups, a skill, or a plain file's
+ * page, which only a surface that must show something for one asks for. */
+export type EntryGlyph =
+  | FileType
+  | "folder"
+  | "site"
+  | "world"
+  | "library"
+  | "space"
+  | "pragma"
+  | "bookmarks"
+  | "file"
+  | "skill";
 
 export interface EntryIcon {
   // Absent for a plain file, which most surfaces leave bare.

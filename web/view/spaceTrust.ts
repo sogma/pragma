@@ -1,8 +1,11 @@
 // Space trust: git runs only in a space the person has said they trust, since
 // a repository's own settings can make git run any program
-// (docs/architecture.md's Space identity and state ownership). This module asks —
-// unprompted, once, for an open space whose repository nobody has been asked
-// about, and on request from Source Control and Manage Spaces.
+// (docs/architecture.md's Space identity and state ownership), and its skills
+// reach the copilot only there, since a skill can steer it.
+//
+// This module asks unprompted, once, for an open space whose repository
+// nobody has been asked about, and on request from Source Control, Skills
+// and Manage Spaces.
 import type { SpaceListResponse } from "../core/apiClient.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { GitStatusState, gitStatusStore } from "../services/gitStatus.ts";
@@ -32,9 +35,9 @@ export function createSpaceTrust(deps: SpaceTrustDeps): SpaceTrust {
       title: "Do you trust this space?",
       icon: "space",
       message:
-        `Pragma runs git in “${space.label}” to show its changes and sync it. A repository's own settings ` +
-        "can make git run any program on this computer, so trust a space only if you made it or got it " +
-        "from someone you trust.",
+        `Pragma runs git in “${space.label}” to show its changes and sync it, and lets the copilot use its ` +
+        "skills. A repository's own settings can make git run any program on this computer, and a skill " +
+        "can steer the copilot, so trust a space only if you made it or got it from someone you trust.",
       warning: parentRepo ? `Its git repository starts above the space, at ${parentRepo}.` : undefined,
       confirmLabel: "Trust space",
       cancelLabel: "Don't trust",

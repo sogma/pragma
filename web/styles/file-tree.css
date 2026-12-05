@@ -206,8 +206,9 @@
 }
 
 /* Mask chevron, rotated to point right when collapsed rather than swapped for
-   a second glyph. A History file row folds its versions under the same one. */
-.file-tree :is(.directory, .history-file) > .node-label::before {
+   a second glyph. A History file row folds its versions under the same one,
+   and a skill its files. */
+.file-tree :is(.directory, .history-file, .skill-row) > .node-label::before {
   /* --text-muted rather than currentColor: a bit faded relative to the folder
      name, and not tracking the row's active/hover colour. */
   background-color: var(--text-muted);
@@ -215,7 +216,7 @@
   transition: transform var(--folder-slide-duration) ease;
 }
 
-.file-tree :is(.directory, .history-file).collapsed > .node-label::before {
+.file-tree :is(.directory, .history-file, .skill-row).collapsed > .node-label::before {
   transform: rotate(-90deg);
 }
 

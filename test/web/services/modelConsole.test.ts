@@ -187,8 +187,9 @@ describe("entry text for copying", () => {
 
   it("finds no entry off one, such as on the welcome line", () => {
     const { modelConsole, consoleEntries } = setup();
-    const welcome = document.createElement("div");
-    consoleEntries.appendChild(welcome);
+    modelConsole.welcome("Welcome to Pragma");
+    const welcome = consoleEntries.querySelector(".console-welcome") as HTMLElement;
+    expect(welcome.textContent).toBe("Welcome to Pragma");
     expect(modelConsole.entryAt(welcome)).toBeUndefined();
     expect(modelConsole.entryAt(consoleEntries)).toBeUndefined();
   });
@@ -197,9 +198,7 @@ describe("entry text for copying", () => {
     const { modelConsole, consoleEntries } = setup();
     modelConsole.logEntry("info", "GIT", "Pull", "ok");
     consoleEntries.replaceChildren();
-    const welcome = document.createElement("div");
-    welcome.textContent = "Welcome";
-    consoleEntries.appendChild(welcome);
+    modelConsole.welcome("Welcome");
     expect(modelConsole.allText()).toBe("");
     modelConsole.logEntry("info", "GIT", "Push", "ok");
     modelConsole.logEntry("warn", "Problems", "a.md", "one\ntwo");

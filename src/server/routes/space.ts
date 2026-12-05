@@ -97,6 +97,7 @@ import { forgetSpaceStorage } from "../spaceStorage.ts";
 import { fileVersion } from "../thumbnailStore.ts";
 import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
+import { skillsShownVersion } from "./skills.ts";
 
 const MAX_UI_SEARCH_MATCHES = 1000;
 
@@ -377,8 +378,9 @@ export function mountSpaceRoutes(
   });
 
   // Each tree's version (changeFeeds.ts): the space's always, a library's
-  // when one is named. Asking is what keeps a tree followed, so a client
-  // asks on a short interval while it is in view.
+  // when one is named, and the skills' when asked for, which is read from
+  // their files at each ask. Asking is what keeps a tree followed, so a
+  // client asks on a short interval while it is in view.
   app.all("/api/space/changes", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
 
@@ -391,6 +393,7 @@ export function mountSpaceRoutes(
     }
     const files = c.req.queries("file");
     if (files) response.files = await fileRevisions(spaceRoot, files);
+    if (c.req.query("skills") !== undefined) response.skills = await skillsShownVersion(spaceRoot);
     return c.json(response);
   });
 

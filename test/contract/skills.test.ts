@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import type { SkillsResponse } from "../../src/protocol/api.ts";
+import type { SkillsResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
 // /api/space/skills over real HTTP, against its own copy of the template
@@ -26,6 +26,10 @@ describe("API contract — skills", () => {
 
   async function skills(): Promise<SkillsResponse> {
     return (await (await fetch(`${testServer.baseUrl}/api/space/skills`)).json()) as SkillsResponse;
+  }
+
+  async function changes(query: string): Promise<SpaceChangesResponse> {
+    return (await (await fetch(`${testServer.baseUrl}/api/space/changes${query}`)).json()) as SpaceChangesResponse;
   }
 
   it("lists the skills in .agents/skills/ with the space's trust", async () => {
@@ -52,6 +56,16 @@ describe("API contract — skills", () => {
     expect(trusted.trusted).toBe(true);
     // The trust is in the version, so a page following it sees it change.
     expect(trusted.version).not.toBe(listed.version);
+  });
+
+  it("answers the skills' version in the change ask when asked, the one their list comes with", async () => {
+    expect((await changes("")).skills).toBeUndefined();
+    await place(".agents/skills/outline/SKILL.md", "---\nname: outline\ndescription: Outlines.\n---\n");
+    const before = (await changes("?skills")).skills;
+    expect(before).toBe((await skills()).version);
+
+    await place(".agents/skills/outline/SKILL.md", "---\nname: outline\ndescription: Outlines a story.\n---\n");
+    expect((await changes("?skills")).skills).not.toBe(before);
   });
 
   it("lets no file route read a skill", async () => {

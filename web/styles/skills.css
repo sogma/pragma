@@ -1,0 +1,66 @@
+/* The Skills section under the space tree (view/sidebar/skills.ts): its
+   rows are the tree's, a skill's chevron the folder's (file-tree.css). */
+.skills-list,
+.skill-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file-tree .skill-file > .node-label {
+  --depth: 2;
+}
+
+/* Only the room the name leaves, so the description is cut short first. */
+.skill-description {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-inline-start: 8px;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+}
+
+/* At the row's end, past a description cut short. */
+.skill-marks {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+}
+
+.skill-mark {
+  width: 1em;
+  height: 1em;
+  background-color: var(--text-muted);
+  mask: var(--icon-eye-off) center / contain no-repeat;
+}
+
+.skill-mark[data-mark="problem"] {
+  background-color: var(--color-warning);
+  mask-image: var(--icon-triangle-alert);
+}
+
+/* Above the list in a space nobody trusted: why the copilot can't use the
+   skills, and the one control that lets it. */
+.skills-trust {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 4px 8px;
+  color: var(--text-muted);
+}
+
+.skills-trust-words {
+  margin: 0;
+}
+
+.skills-trust-words.is-error {
+  color: var(--color-danger);
+}
+
+.skills-trust .btn {
+  font-size: inherit;
+  padding: 6px 10px;
+}

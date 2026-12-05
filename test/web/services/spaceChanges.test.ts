@@ -7,7 +7,7 @@ import { createSpaceChanges } from "../../../web/services/spaceChanges.ts";
 // last read at.
 let answer: SpaceChangesResponse;
 let readAt: string | undefined;
-const fetch = vi.fn(async (_library?: string, _files?: readonly string[]) => answer);
+const fetch = vi.fn(async (_library?: string, _files?: readonly string[], _skills?: boolean) => answer);
 
 function changes() {
   return createSpaceChanges({ fetch, treeChanges: () => readAt });
@@ -94,7 +94,7 @@ describe("following a library", () => {
     answer = { space: "1.0", library: "4.0" };
     const stop = changes().followLibrary("footage", () => listedAt, changed);
     await tick(0);
-    expect(fetch).toHaveBeenLastCalledWith("footage", []);
+    expect(fetch).toHaveBeenLastCalledWith("footage", [], false);
     expect(changed).not.toHaveBeenCalled();
 
     answer = { space: "1.0", library: "4.1" };
@@ -118,7 +118,7 @@ describe("following a library", () => {
     fetch.mockClear();
     const stop = following.followLibrary("footage", () => "4.0", vi.fn());
     await tick(0);
-    expect(fetch).toHaveBeenCalledWith("footage", []);
+    expect(fetch).toHaveBeenCalledWith("footage", [], false);
     stop();
     stopSpace();
   });
@@ -134,7 +134,7 @@ describe("following a library", () => {
     release({ space: "1.0" });
     await tick(0);
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenLastCalledWith("footage", []);
+    expect(fetch).toHaveBeenLastCalledWith("footage", [], false);
     stop();
     stopSpace();
   });
@@ -148,7 +148,7 @@ describe("following files", () => {
 
     await tick();
 
-    expect(fetch).toHaveBeenLastCalledWith(undefined, ["a.md", "lib:x/b.md", "c.md"]);
+    expect(fetch).toHaveBeenLastCalledWith(undefined, ["a.md", "lib:x/b.md", "c.md"], false);
     // c.md, which the server said nothing about, is left out; other.md was never asked about.
     expect(onRevisions).toHaveBeenLastCalledWith(
       new Map<string, string | null>([
@@ -164,12 +164,41 @@ describe("following files", () => {
     const stopFirst = following.followFiles({ paths: () => ["a.md"], onRevisions: vi.fn() });
     const stopSecond = following.followFiles({ paths: () => ["a.md", "b.md"], onRevisions: vi.fn() });
     await tick();
-    expect(fetch).toHaveBeenLastCalledWith(undefined, ["a.md", "b.md"]);
+    expect(fetch).toHaveBeenLastCalledWith(undefined, ["a.md", "b.md"], false);
 
     stopFirst();
     stopSecond();
     const asked = fetch.mock.calls.length;
     await tick();
     expect(fetch.mock.calls.length).toBe(asked);
+  });
+});
+
+describe("following the skills", () => {
+  it("asks for their version only while followed, and tells once when it moves past the one read", async () => {
+    const following = changes();
+    const stopSpace = following.followSpace(vi.fn());
+    await tick();
+    expect(fetch).toHaveBeenLastCalledWith(undefined, [], false);
+
+    let read: string | undefined = "s1";
+    const changed = vi.fn();
+    const stop = following.followSkills(() => read, changed);
+    answer = { space: "1.0", skills: "s1" };
+    await tick(0);
+    expect(fetch).toHaveBeenLastCalledWith(undefined, [], true);
+    expect(changed).not.toHaveBeenCalled();
+
+    answer = { space: "1.0", skills: "s2" };
+    await tick();
+    expect(changed).toHaveBeenCalledTimes(1);
+    await tick();
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    read = "s2";
+    stop();
+    await tick();
+    expect(fetch).toHaveBeenLastCalledWith(undefined, [], false);
+    stopSpace();
   });
 });

@@ -105,6 +105,7 @@ import { createHistorySection } from "./view/sidebar/history.ts";
 import { createLibrariesPanel } from "./view/sidebar/libraries.ts";
 import { createSearchView, SEARCH_VIEW_ID } from "./view/sidebar/search.ts";
 import { createSidebarShell, registerSidebarCommands } from "./view/sidebar/shell.ts";
+import { createSkillsSection } from "./view/sidebar/skills.ts";
 import { createSourceControlView, wireSourceControlPanel } from "./view/sidebar/sourceControl.ts";
 import { createSpaceView } from "./view/sidebar/space.ts";
 import { createTagsSection } from "./view/sidebar/tags.ts";
@@ -276,6 +277,7 @@ async function main(): Promise<void> {
       createTree,
       createHistorySection,
       tagsSection: createTagsSection({ tags: tagVocabulary, contextMenu, commands, context: commandContext }),
+      skillsSection: createSkillsSection({ trustSpace: () => spaceTrust.askForOpenSpace() }),
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
@@ -803,10 +805,7 @@ async function main(): Promise<void> {
     } catch {
       // Best-effort — the settings row stays blank and the banner omits the version.
     }
-    const welcome = document.createElement("div");
-    welcome.className = "console-welcome";
-    welcome.textContent = version ? `Welcome to ${APP_NAME} v${version}` : `Welcome to ${APP_NAME}`;
-    consoleEntries.appendChild(welcome);
+    modelConsole.welcome(version ? `Welcome to ${APP_NAME} v${version}` : `Welcome to ${APP_NAME}`);
   }
 
   // Both before space.refresh(): its first render reflects the saved folds,

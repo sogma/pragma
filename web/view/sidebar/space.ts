@@ -118,6 +118,7 @@ import type { ContextMenu } from "../contextMenu.ts";
 import type { TreeRenderContext, TreeView } from "../fileTreeView.ts";
 import type { ActiveRowMarker } from "../treeRows.ts";
 import type { HistorySection, HistorySectionDeps } from "./history.ts";
+import type { SkillsSection } from "./skills.ts";
 import type { TagsSection } from "./tags.ts";
 
 export interface SpaceViewElements {
@@ -147,6 +148,8 @@ export interface SpaceViewDeps
   createHistorySection: (deps: HistorySectionDeps) => HistorySection;
   // The Tags section's content, held under the tree beside the Trash.
   tagsSection: TagsSection;
+  // The Skills section's content, the space's skills the tree hides.
+  skillsSection: SkillsSection;
   /** A document kind's words for the settings it declares in a context, by
    * the kind's name: the Context dialog's group headings and rows. */
   settingWords(kind: string): ScopeSettingWords | undefined;
@@ -369,6 +372,14 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       onOpen: () => renderPresets(),
     },
     {
+      title: "Skills",
+      glyph: "skill",
+      body: deps.skillsSection.body,
+      open: settings.skillsSectionOpen,
+      height: settings.skillsSectionHeight,
+      onOpen: deps.skillsSection.refresh,
+    },
+    {
       title: "History",
       glyph: "history",
       body: history.body,
@@ -377,8 +388,9 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       onOpen: history.refresh,
     },
   ]);
-  const [trashSection, tagsSection, presetsSection, historySection] = stack.sections;
+  const [trashSection, tagsSection, presetsSection, skillsSection, historySection] = stack.sections;
   deps.tagsSection.showCountIn(tagsSection.setCount);
+  deps.skillsSection.showCountIn(skillsSection.setCount);
   history.showCountIn(historySection.setCount);
   trashSection.header.addEventListener("contextmenu", (event) => {
     if (trashEntries.length > 0) openTrashMenu(event, null);

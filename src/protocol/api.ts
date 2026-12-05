@@ -167,11 +167,13 @@ export interface SpaceListResponse {
 //
 // Each `file` query names a rooted path, and `files` answers its revision
 // now, as a read would: null when nothing is there, left out when its root
-// can't be read.
+// can't be read. With a `skills` query, `skills` answers the version
+// GET /api/space/skills would.
 export interface SpaceChangesResponse {
   space: string;
   library?: string;
   files?: Record<string, string | null>;
+  skills?: string;
 }
 
 // GET /api/space/skills: the skills in the space root's `.agents/skills/`,

@@ -267,7 +267,8 @@ export function createSpaceManager(deps: SpaceManagerDeps): SpaceManager {
     },
   });
 
-  // No confirmation: revoking only turns git off, and asking again undoes it.
+  // No confirmation: revoking only turns git off and keeps the space's skills
+  // from the copilot, and asking again undoes it.
   deps.commands.register({
     id: "space.untrust",
     label: "Revoke trust",

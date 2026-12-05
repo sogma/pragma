@@ -75,6 +75,8 @@ export interface ModelConsole {
   allText(): string;
   // Empties the Console, the welcome line with it.
   clear(): void;
+  // The welcome line the Console opens with.
+  welcome(text: string): void;
 }
 
 const DEFAULT_LLM_ACTIVITY_TITLE = "Working on a model request…";
@@ -235,5 +237,12 @@ export function createModelConsole({ consoleEntries, activityIndicator }: ModelC
     return { reveal: () => revealEntry(entry), kept: () => entry.isConnected };
   }
 
-  return { logLlmCall, logEntry, beginLlmActivity, endLlmActivity, entryAt, allText, clear };
+  function welcome(text: string): void {
+    const line = document.createElement("div");
+    line.className = "console-welcome";
+    line.textContent = text;
+    consoleEntries.append(line);
+  }
+
+  return { logLlmCall, logEntry, beginLlmActivity, endLlmActivity, entryAt, allText, clear, welcome };
 }

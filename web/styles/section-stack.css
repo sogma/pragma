@@ -115,6 +115,10 @@
   --glyph: var(--icon-history);
 }
 
+.stack-section-glyph[data-glyph="skill"] {
+  --glyph: var(--icon-list-sparkle);
+}
+
 .stack-section-glyph[data-glyph="file-plus"] {
   --glyph: var(--icon-file-plus);
 }

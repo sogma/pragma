@@ -155,6 +155,7 @@ import type {
   SiteSettingsChanges,
   SiteSettingsErrorBody,
   SiteSettingsResponse,
+  SkillsResponse,
   SortKeysResponse,
   SpaceBookmarkChangeRequestBody,
   SpaceBookmarksResponse,
@@ -404,18 +405,25 @@ export async function fetchLibraryPaths(id: string): Promise<RootPathsResponse> 
 }
 
 /** The space's change version, and with `library`, that library's too; with
- * `files`, each file's revision now. */
+ * `files`, each file's revision now; with `skills`, the skills' version. */
 export async function fetchSpaceChanges(
   library?: string,
   files: readonly string[] = [],
+  skills = false,
 ): Promise<SpaceChangesResponse> {
   const params = new URLSearchParams();
   if (library !== undefined) params.set("library", library);
   for (const file of files) params.append("file", file);
+  if (skills) params.set("skills", "");
   const query = params.toString();
   return request<SpaceChangesResponse>(`/api/space/changes${query ? `?${query}` : ""}`, {
     fallback: "Failed to check for changes",
   });
+}
+
+/** The space's skills, with its trust. */
+export async function fetchSkills(): Promise<SkillsResponse> {
+  return request<SkillsResponse>("/api/space/skills", { fallback: "Couldn't read the skills" });
 }
 
 export async function fetchSpaceSearch(query: string, dir: string | undefined): Promise<SpaceSearchResponse> {

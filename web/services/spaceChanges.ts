@@ -1,8 +1,8 @@
-// Follows the space, the library the Libraries panel has open, and the files
-// open in tabs, for changes this window did not make: another program,
-// another device, an agent. It asks the server on a short interval while the
-// page is in view, and at once when the page comes back, rather than holding
-// a connection open: an ask is one small read, through any proxy.
+// Follows the space, the library the Libraries panel has open, the files
+// open in tabs and the space's skills, for changes this window did not make:
+// another program, another device, an agent. It asks on a short interval
+// while the page is in view, and at once when it comes back, rather than
+// holding a connection open: an ask is one small read, through any proxy.
 import { fetchSpaceChanges } from "../core/apiClient.ts";
 import * as spaceTree from "../core/spaceTree.ts";
 
@@ -17,6 +17,8 @@ export interface SpaceChanges {
   followLibrary(id: string, readAt: () => string | undefined, onChanged: () => void): () => void;
   /** Asks about `follower`'s files with every ask. */
   followFiles(follower: FileFollower): () => void;
+  /** The same as `followLibrary`, for the skills in `.agents/skills/`. */
+  followSkills(readAt: () => string | undefined, onChanged: () => void): () => void;
 }
 
 /** Files asked about along with the trees, by rooted path. */
@@ -55,11 +57,12 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const space = new Set<Follower>();
   const libraries = new Map<string, Set<Follower>>();
   const files = new Set<FileFollower>();
+  const skills = new Set<Follower>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let asking = false;
   let askAgain = false;
 
-  const following = () => space.size > 0 || libraries.size > 0 || files.size > 0;
+  const following = () => space.size > 0 || libraries.size > 0 || files.size > 0 || skills.size > 0;
 
   // An ask wanted while one is out runs as soon as it is back, so a tree
   // just followed learns where it starts without waiting a whole interval.
@@ -74,8 +77,9 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     const [library] = libraries.keys();
     const asked = new Map([...files].map((follower) => [follower, follower.paths()] as const));
     try {
-      const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())]);
+      const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
       for (const follower of space) tell(follower, versions.space);
+      for (const follower of skills) tell(follower, versions.skills);
       if (library !== undefined) for (const follower of libraries.get(library) ?? []) tell(follower, versions.library);
       for (const [follower, paths] of asked) {
         if (!files.has(follower)) continue;
@@ -130,6 +134,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
         if (libraries.get(id) === followers) libraries.delete(id);
       });
     },
+    followSkills: (readAt, onChanged) => follow(skills, { readAt, onChanged }, () => undefined),
     followFiles(follower) {
       files.add(follower);
       startOrStop();
