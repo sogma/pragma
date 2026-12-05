@@ -41,7 +41,13 @@ export function takeDrops(
     dragOver(event);
     target.classList.toggle("drag-over", event.defaultPrevented);
   });
-  target.addEventListener("dragleave", () => target.classList.remove("drag-over"));
+  // A drag crossing into one of its own children leaves only the child, and
+  // the next dragover can come late: a browser may fire none on the move
+  // that changes element, so the mark would blink off at every row line.
+  target.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return;
+    target.classList.remove("drag-over");
+  });
   target.addEventListener("drop", (event) => {
     target.classList.remove("drag-over");
     drop(event);

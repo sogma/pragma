@@ -8,6 +8,11 @@ import { readFrontmatter } from "./frontmatter.ts";
 export const SKILL_FILE = "SKILL.md";
 export const SKILL_NAME_MAX = 64;
 export const SKILL_DESCRIPTION_MAX = 1024;
+/** The most files a skill lists: as many as the MCP skills extension
+ * serves of one. */
+export const SKILL_FILES_MAX = 512;
+/** The most a folder brought in from outside the space may hold, in bytes. */
+export const SKILL_IMPORT_BYTES_MAX = 20 * 1024 * 1024;
 
 /** What a skill's SKILL.md says of it, and each rule it breaks. */
 export interface SkillHead {

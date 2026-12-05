@@ -51,6 +51,14 @@
   --section-reveal: 1;
 }
 
+/* A section that takes a drop, while one it would take is over it: the
+   tree's drop-into look. */
+.stack-section.drag-over {
+  background: var(--color-accent-bg);
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+}
+
 /* Above the scroller or section it straddles into, and above its own
    section's header, which lies under the strip's lower part. */
 .stack-section > .resize-handle {

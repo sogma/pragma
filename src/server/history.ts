@@ -273,6 +273,35 @@ export async function moveSkillHistory(spaceRoot: string, from: string, to: stri
   }
 }
 
+/** Carries the versions of everything in the space folder `fromPath` into
+ * the skills' store, under the skill `address` it became, the space's copies
+ * dropped. Best effort, as a move's is. */
+export async function carryHistoryIntoSkill(spaceRoot: string, fromPath: string, address: string): Promise<void> {
+  const from = spacePathOf(spaceRoot, fromPath);
+  try {
+    const spaceId = spaceIdOf(spaceRoot);
+    if (spaceId === undefined || from === undefined) return;
+    const [space, skills] = [historyStore(), skillHistoryStore()];
+    for (const file of await space.files(spaceId)) {
+      if (file.path !== from && !file.path.startsWith(`${from}/`)) continue;
+      const to = address + file.path.slice(from.length);
+      const versions = await space.versions(spaceId, file.path);
+      // Oldest first: each one added goes before those already kept.
+      for (const version of [...versions].reverse()) {
+        const content = await space.read(spaceId, file.path, version.id);
+        if (content !== undefined) await skills.add(spaceId, to, version, content);
+      }
+      await space.remove(
+        spaceId,
+        file.path,
+        versions.map(({ id }) => id),
+      );
+    }
+  } catch {
+    // see moveHistory
+  }
+}
+
 export async function clearHistory(spaceRoot: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
   if (spaceId !== undefined) await Promise.all([historyStore().clear(spaceId), skillHistoryStore().clear(spaceId)]);

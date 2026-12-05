@@ -198,6 +198,37 @@ describe("API contract — skills", () => {
     expect((await fetch(`${testServer.baseUrl}/api/space/skills/delete`)).status).toBe(405);
   });
 
+  it("brings a folder in and moves a space folder in, naming what each wrote", async () => {
+    const post = (route: string, body: object) =>
+      fetch(`${testServer.baseUrl}/api/space/skills/${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+
+    const brought = await post("import", {
+      name: "pacing",
+      files: [
+        { path: "SKILL.md", content: base64("---\nname: pacing\ndescription: Pacing.\n---\n") },
+        { path: "references/beats.md", content: base64("Beats.\n") },
+      ],
+    });
+    expect(brought.status).toBe(200);
+    expect(((await brought.json()) as NewSkillResponse).address).toBe("agents:skills/pacing/SKILL.md");
+    expect(readWrittenPaths(brought.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/pacing"]);
+    const beats = path.join(testServer.spaceRoot, ".agents/skills/pacing/references/beats.md");
+    expect(await readFile(beats, "utf8")).toBe("Beats.\n");
+    expect((await post("import", { name: "x", files: [{ path: "SKILL.md" }] })).status).toBe(400);
+
+    await place("drafts/voice/SKILL.md", "---\nname: voice\ndescription: Voice.\n---\n");
+    const moved = await post("adopt", { from: "drafts/voice", name: "voice" });
+    expect(moved.status).toBe(200);
+    expect(readWrittenPaths(moved.headers.get(WRITTEN_HEADER))).toEqual(["drafts/voice", "agents:skills/voice"]);
+    expect((await skills()).skills.map((skill) => skill.folder)).toEqual(expect.arrayContaining(["pacing", "voice"]));
+    expect((await post("adopt", { from: "drafts/voice" })).status).toBe(400);
+  });
+
   it("deletes a skill for good only when the request says so", async () => {
     await place(".agents/skills/scratch/SKILL.md", "---\nname: scratch\ndescription: Scratch.\n---\n");
     const deleted = await fetch(`${testServer.baseUrl}/api/space/skills/delete`, {

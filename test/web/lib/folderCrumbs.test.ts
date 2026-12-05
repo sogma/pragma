@@ -147,6 +147,12 @@ describe("createFolderCrumbs", () => {
 
     top.dispatchEvent(new Event("dragover", { cancelable: true }));
     expect(top.classList.contains("drag-over")).toBe(true);
+    const inside = top.appendChild(document.createElement("span"));
+    top.dispatchEvent(new MouseEvent("dragleave", { relatedTarget: inside }));
+    expect(top.classList.contains("drag-over")).toBe(true);
+    top.dispatchEvent(new MouseEvent("dragleave", { relatedTarget: document.body }));
+    expect(top.classList.contains("drag-over")).toBe(false);
+    top.dispatchEvent(new Event("dragover", { cancelable: true }));
     top.dispatchEvent(new Event("drop"));
     expect(top.classList.contains("drag-over")).toBe(false);
     more.dispatchEvent(new Event("drop"));

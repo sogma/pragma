@@ -1,27 +1,55 @@
 // The Skills section under the space tree: the folders in `.agents/skills/`
 // at the space root, which the tree hides. A skill opens to its files, and
 // its Markdown files open in tabs. One that breaks the format is marked with
-// what to fix, and one kept from models with that. A skill is renamed in its
-// row and deleted from its menu, and a deleted one comes back from the Trash.
+// what to fix, and one kept from models with that.
+//
+// A skill is renamed in its row and deleted from its menu, and a deleted one
+// comes back from the Trash. A folder holding a SKILL.md, dropped on the
+// section from the computer or the space tree, comes in as a skill.
 //
 // An untrusted space's skills are listed all the same, with the way to trust
 // it, since none reaches the copilot until then.
 
 import { formatSkillAddress, isAgentsAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { SkillEntry, SkillsResponse, TrashEntry } from "../../../src/protocol/api.ts";
-import { SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, skillNameProblem } from "../../../src/protocol/skills.ts";
+import { readFrontmatter } from "../../../src/protocol/frontmatter.ts";
+import { isLibraryRoot } from "../../../src/protocol/rootedPath.ts";
+import {
+  SKILL_DESCRIPTION_MAX,
+  SKILL_FILE,
+  SKILL_FILES_MAX,
+  SKILL_IMPORT_BYTES_MAX,
+  SKILL_NAME_MAX,
+  skillNameProblem,
+} from "../../../src/protocol/skills.ts";
 import { isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
   ApiError,
+  fetchFile,
   fetchSkills,
+  postAdoptSkill,
   postDeleteSkill,
+  postImportSkill,
   postNewSkill,
   postRenameSkill,
   postRestoreSkill,
 } from "../../core/apiClient.ts";
-import { fileTypeClass, fileTypeLabel, removalDialog, removalLabel } from "../../core/paths.ts";
+import {
+  carriesDesktopFiles,
+  carriesEntries,
+  DRAGGED_ENTRY_TYPE,
+  draggedPathInFlight,
+  fileTypeClass,
+  fileTypeLabel,
+  readDraggedSpacePath,
+  removalDialog,
+  removalLabel,
+  SELECTION_DRAG_TYPE,
+} from "../../core/paths.ts";
 import { onWritten } from "../../core/written.ts";
+import { bytesToBase64 } from "../../lib/base64.ts";
 import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
+import { type DroppedFolder, droppedFolders } from "../../lib/droppedFolders.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
 import type { DialogService } from "../../services/dialog.ts";
@@ -30,6 +58,7 @@ import { describeUnsaved, type SaveQueueState } from "../../services/saveQueue.t
 import type { Setting } from "../../services/settings.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import { linksWarning } from "../../services/treeActions.ts";
 
 export interface SkillsSectionDeps {
   /** Asks whether to trust the open space, as Source Control's Trust does. */
@@ -56,6 +85,46 @@ export interface SkillsSection {
   showCountIn(setCount: (text: string) => void): void;
   // Puts a skill from the Trash back among the skills.
   restore(entry: TrashEntry): Promise<void>;
+  // A drag over the section, taken by preventing its default: a folder from
+  // the computer, copied in, or one from the space tree, moved in.
+  dragOver(event: DragEvent): void;
+  drop(event: DragEvent): void;
+}
+
+// What naming a skill coming in says, for each way it comes.
+interface PlaceWords {
+  title: string;
+  submit: string;
+  // After a refusal for a name taken.
+  again: string;
+  failed: string;
+}
+
+const RESTORE: PlaceWords = {
+  title: "Restore skill",
+  submit: "Restore",
+  again: "Restore this one under another name.",
+  failed: "Couldn't restore the skill.",
+};
+const ADOPT: PlaceWords = {
+  title: "Move to Skills",
+  submit: "Move",
+  again: "Move this one in under another name.",
+  failed: "Couldn't move the folder into the skills.",
+};
+const BRING_IN: PlaceWords = {
+  title: "Add skill",
+  submit: "Add",
+  again: "Add this one under another name.",
+  failed: "Couldn't add the skill.",
+};
+
+// The name a skill coming in asks for: its SKILL.md's when the format takes
+// it, else its folder's, which the ask then shows to mend.
+function wantedName(head: string, folder: string): string {
+  const { data } = readFrontmatter(head);
+  const named = typeof data.name === "string" ? data.name.trim() : "";
+  return named && !skillNameProblem(named) ? named : folder;
 }
 
 const PRIVATE = "Private: kept from every model";
@@ -293,46 +362,129 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     });
   }
 
-  // Back under the name its SKILL.md gives, when the format takes it and no
-  // skill has it; otherwise the name is asked, since a stepped name such as
-  // "review 2" is one the format refuses.
-  async function restore(entry: TrashEntry): Promise<void> {
-    const wanted = entry.skill?.name;
+  // In under `wanted` when the format takes it and no skill has it; otherwise
+  // the name is asked, prefilled, since a stepped name such as "review 2" is
+  // one the format refuses. Resolves once it is in or the ask is closed.
+  async function placeSkill(wanted: string, words: PlaceWords, put: (name: string) => Promise<unknown>): Promise<void> {
+    const land = async (name: string) => {
+      await put(name);
+      open.add(name);
+      await refresh();
+    };
     let why = "Give it a name: lowercase letters, digits and single hyphens.";
-    if (wanted !== undefined && !skillNameProblem(wanted)) {
+    if (!skillNameProblem(wanted)) {
       try {
-        await restored(entry.name, wanted);
+        await land(wanted);
         return;
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409)) {
-          return window.alert(error instanceof Error ? error.message : "Couldn't restore the skill.");
+          return window.alert(error instanceof Error ? error.message : words.failed);
         }
-        why = `${error.message}. Restore this one under another name.`;
+        why = `${error.message}. ${words.again}`;
       }
     }
-    void deps.dialog().prompt({
-      title: "Restore skill",
+    await deps.dialog().prompt({
+      title: words.title,
       icon: { glyph: "skill" },
       message: why,
       label: "Name",
-      value: wanted ?? "",
-      submitLabel: "Restore",
+      value: wanted,
+      submitLabel: words.submit,
       validate: (value) => skillNameProblem(value.trim()),
       submit: async (value) => {
         try {
-          await restored(entry.name, value.trim());
+          await land(value.trim());
           return undefined;
         } catch (error) {
-          return error instanceof Error ? error.message : "Couldn't restore the skill.";
+          return error instanceof Error ? error.message : words.failed;
         }
       },
     });
   }
 
-  async function restored(entry: string, name: string): Promise<void> {
-    await postRestoreSkill(entry, name);
-    open.add(name);
-    await refresh();
+  // Back under the name its SKILL.md gives.
+  async function restore(entry: TrashEntry): Promise<void> {
+    await placeSkill(entry.skill?.name ?? "", RESTORE, (name) => postRestoreSkill(entry.name, name));
+  }
+
+  // A folder from the computer, or one from the space tree, whose kind only
+  // the drop tells. A library's entries stay in their library, and several
+  // picked together are refused at the drop rather than taken in part.
+  function dragOver(event: DragEvent): void {
+    const desktop = carriesDesktopFiles(event);
+    const dragged = draggedPathInFlight();
+    const types = event.dataTransfer?.types ?? [];
+    const fromTree =
+      carriesEntries(event) && !types.includes(SELECTION_DRAG_TYPE) && dragged && !isLibraryRoot(dragged.root);
+    if (!desktop && !fromTree) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = desktop ? "copy" : "move";
+  }
+
+  function drop(event: DragEvent): void {
+    if (carriesDesktopFiles(event)) {
+      event.preventDefault();
+      const folders = droppedFolders(event);
+      if (folders.length > 0) void bringIn(folders);
+      else window.alert(`Drop a skill's folder: one holding a ${SKILL_FILE}.`);
+      return;
+    }
+    const from = readDraggedSpacePath(event);
+    if (from === undefined) return;
+    event.preventDefault();
+    if (event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory") void adopt(from);
+    else window.alert(`Only a folder holding a ${SKILL_FILE} can become a skill.`);
+  }
+
+  // One after another, so a name asked for is asked for one folder at a time.
+  async function bringIn(folders: readonly DroppedFolder[]): Promise<void> {
+    for (const folder of folders) {
+      const refused = await bringInOne(folder);
+      if (refused) window.alert(refused);
+    }
+  }
+
+  // What stops a folder coming in, before anything is sent.
+  async function bringInOne(folder: DroppedFolder): Promise<string | undefined> {
+    const files = await folder.read(SKILL_FILES_MAX).catch(() => undefined);
+    if (!files) return `Couldn't read “${folder.name}”.`;
+    if (files.length > SKILL_FILES_MAX)
+      return `“${folder.name}” holds more than the ${SKILL_FILES_MAX} files a skill takes.`;
+    const head = files.find(({ path }) => path === SKILL_FILE);
+    if (!head) return `“${folder.name}” holds no ${SKILL_FILE}, so it can't be a skill.`;
+    if (files.reduce((sum, { file }) => sum + file.size, 0) > SKILL_IMPORT_BYTES_MAX) {
+      return `“${folder.name}” is over the ${SKILL_IMPORT_BYTES_MAX / 1024 / 1024} MB a skill brought in takes.`;
+    }
+    const sent = await Promise.all(
+      files.map(async ({ path, file }) => ({ path, content: bytesToBase64(new Uint8Array(await file.arrayBuffer())) })),
+    );
+    await placeSkill(wantedName(await head.file.text(), folder.name), BRING_IN, (name) => postImportSkill(name, sent));
+    return undefined;
+  }
+
+  // Unsaved edits are written first, or one would land where the folder has
+  // left. Links into it break, so it asks first when there are any.
+  async function adopt(from: string): Promise<void> {
+    const folder = from.split("/").at(-1) ?? from;
+    const head = await fetchFile(`${from}/${SKILL_FILE}`).catch(() => undefined);
+    if (head?.kind !== "text") return window.alert(`“${folder}” holds no ${SKILL_FILE}, so it can't be a skill.`);
+    const unsaved = await deps.flushPendingSave();
+    if (unsaved) return window.alert(describeUnsaved(unsaved, "moving it"));
+    const warning = await linksWarning([from]);
+    if (warning) {
+      const moving = await deps.dialog().confirm({
+        title: `Move "${folder}" folder to Skills`,
+        icon: { glyph: "skill" },
+        message: "It leaves the space's files and becomes a skill, which the tree doesn't show.",
+        warning,
+        confirmLabel: "Move to Skills",
+      });
+      if (!moving) return;
+    }
+    await placeSkill(wantedName(head.content, folder), ADOPT, async (name) => {
+      await postAdoptSkill(from, name);
+      deps.tabs().dropDeleted(from);
+    });
   }
 
   function render(): void {
@@ -369,5 +521,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       setCount = set;
     },
     restore,
+    dragOver,
+    drop,
   };
 }

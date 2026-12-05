@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/
 import path from "node:path";
 import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
 import type { SkillEntry, SkillFileEntry, TrashEntry } from "../protocol/api.ts";
-import { entryNameKey, isHiddenName } from "../protocol/entryName.ts";
+import { entryNameKey, illegalEntryNameReason, isHiddenName } from "../protocol/entryName.ts";
 import { editFrontmatter, readFrontmatter } from "../protocol/frontmatter.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
@@ -16,18 +16,19 @@ import {
   readSkillHead,
   SKILL_DESCRIPTION_MAX,
   SKILL_FILE,
+  SKILL_FILES_MAX,
+  SKILL_IMPORT_BYTES_MAX,
   type SkillHead,
   skillNameProblem,
 } from "../protocol/skills.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
 import { hiddenBelow, linkBelow } from "./entryOnDisk.ts";
-import { moveSkillHistory, writeDocument } from "./history.ts";
+import { forgetEntry } from "./forgetEntry.ts";
+import { carryHistoryIntoSkill, moveSkillHistory, writeDocument } from "./history.ts";
+import { isSpaceTarget, resolveRootedPath } from "./rootedFiles.ts";
+import { resolveSiteForPath } from "./sites.ts";
 import { moveEntryToTrash, trashEntryPath } from "./spaceFiles.ts";
 import { recordWrite } from "./writtenPaths.ts";
-
-/** The most files a skill lists: as many as the MCP skills extension
- * serves of one. */
-export const SKILL_FILES_MAX = 512;
 
 export interface SkillsOnDisk {
   version: string;
@@ -246,14 +247,8 @@ async function skillFolder(spaceRoot: string, folder: unknown): Promise<string> 
 const segmentRefused = (name: string) =>
   !name || name === "." || name === ".." || isHiddenName(name) || /[/\\]/.test(name);
 
-// SKILL.md's text with `name` set, read before anything moves, so a
-// frontmatter that doesn't read stops a rename whole. Undefined when the
-// skill has no SKILL.md or already says `name`.
-async function renamedHead(spaceRoot: string, dir: string, name: string): Promise<string | undefined> {
-  const file = path.join(dir, SKILL_FILE);
-  refuseLink(spaceRoot, file);
-  const content = await readFile(file, "utf8").catch(() => undefined);
-  if (content === undefined) return undefined;
+// SKILL.md's text with `name` set, undefined when it already says so.
+function namedHead(content: string, name: string): string | undefined {
   const { data, error } = readFrontmatter(content);
   if (error !== undefined) {
     throw new SkillRequestError(`Its ${SKILL_FILE}'s frontmatter doesn't read, so its name can't follow: ${error}`);
@@ -261,6 +256,22 @@ async function renamedHead(spaceRoot: string, dir: string, name: string): Promis
   const renamed = editFrontmatter(content, { ...data, name });
   return renamed === content ? undefined : renamed;
 }
+
+// The same read from disk before anything moves, so a frontmatter that
+// doesn't read stops a rename whole. Undefined when there is no SKILL.md.
+async function renamedHead(spaceRoot: string, dir: string, name: string): Promise<string | undefined> {
+  const file = path.join(dir, SKILL_FILE);
+  refuseLink(spaceRoot, file);
+  const content = await readFile(file, "utf8").catch(() => undefined);
+  return content === undefined ? undefined : namedHead(content, name);
+}
+
+// A SKILL.md whose frontmatter doesn't read comes in as written, for the
+// section to mark, rather than refused at the door.
+const leftAsWritten = (error: unknown): undefined => {
+  if (error instanceof SkillRequestError) return undefined;
+  throw error;
+};
 
 /** Renames a skill: its folder moves to `to` and its SKILL.md's `name` is set
  * to match, the versions of its files following it. */
@@ -303,26 +314,128 @@ export async function trashedSkill(spaceRoot: string, entry: TrashEntry): Promis
   return name ? { name } : {};
 }
 
-/** Puts a skill from the trash back among the skills as `name`, its
- * SKILL.md's `name` set to match unless its frontmatter doesn't read, which
- * the section then marks for repair. */
+/** Puts a skill from the trash back among the skills as `name`. */
 export async function restoreSkill(spaceRoot: string, entry: string, name: string): Promise<{ address: string }> {
   const problem = skillNameProblem(name);
   if (problem) throw new SkillRequestError(problem);
-  const source = trashEntryPath(spaceRoot, entry);
   if ((await trashedSkill(spaceRoot, { name: entry, type: "directory" })) === undefined) {
     throw new SkillRequestError(`“${entry}” in the trash is no skill: it holds no ${SKILL_FILE}`);
   }
+  return moveInAsSkill(spaceRoot, trashEntryPath(spaceRoot, entry), name);
+}
+
+/** Moves the space folder `from`, holding a SKILL.md, in among the skills as
+ * `name`. The space forgets it as a delete forgets an entry, and its files'
+ * versions go with it into the skills' store. A folder in a site stays, as
+ * its pages would leave the site with no unpublish. */
+export async function adoptSkill(spaceRoot: string, from: string, name: string): Promise<{ address: string }> {
+  const problem = skillNameProblem(name);
+  if (problem) throw new SkillRequestError(problem);
+  const source = resolveRootedPath(spaceRoot, from, "write");
+  const { filePath } = source;
+  if (!isSpaceTarget(source) || filePath === source.rootDir) {
+    throw new SkillRequestError("Only a folder in the space can become a skill");
+  }
+  const folder = path.basename(filePath);
+  if (!(await lstat(filePath).catch(() => undefined))?.isDirectory()) {
+    throw new SkillRequestError(`“${folder}” is no folder in the space`, 404);
+  }
+  const head = path.join(filePath, SKILL_FILE);
+  if (!(await lstat(head).catch(() => undefined))?.isFile()) {
+    throw new SkillRequestError(`“${folder}” holds no ${SKILL_FILE}, so it can't be a skill`);
+  }
+  if (resolveSiteForPath(spaceRoot, path.relative(spaceRoot, head).split(path.sep).join("/"))) {
+    throw new SkillRequestError(`“${folder}” is in a site, so its pages can't leave the space`);
+  }
+  return moveInAsSkill(spaceRoot, filePath, name, async () => {
+    await forgetEntry(spaceRoot, source);
+    await carryHistoryIntoSkill(spaceRoot, filePath, formatSkillAddress(name));
+  });
+}
+
+// Moves the folder `source` in among the skills as `name`, its SKILL.md's
+// `name` set to match. `landed` runs once the folder is in, before that
+// write, for what follows it from where it was.
+async function moveInAsSkill(
+  spaceRoot: string,
+  source: string,
+  name: string,
+  landed?: () => Promise<void>,
+): Promise<{ address: string }> {
   const dir = path.join(skillsDir(spaceRoot), name);
   refuseLink(spaceRoot, dir);
   await refuseTaken(spaceRoot, name);
-  const head = await renamedHead(spaceRoot, source, name).catch((error: unknown) => {
-    if (error instanceof SkillRequestError) return undefined;
-    throw error;
-  });
+  const head = await renamedHead(spaceRoot, source, name).catch(leftAsWritten);
   recordWrite(formatSkillAddress(name), dir);
   await mkdir(skillsDir(spaceRoot), { recursive: true });
   await rename(source, dir);
+  await landed?.();
   if (head !== undefined) await writeDocument(spaceRoot, path.join(dir, SKILL_FILE), head, { source: "edit" });
+  return { address: formatSkillAddress(name, SKILL_FILE) };
+}
+
+// SKILL.md's bytes with `name` set, or as they came when its frontmatter
+// doesn't read.
+function namedBytes(content: Buffer, name: string): Buffer | string {
+  try {
+    return namedHead(content.toString("utf8"), name) ?? content;
+  } catch {
+    return content;
+  }
+}
+
+/** A file of a folder brought in from outside the space: its path inside the
+ * folder, `/`-separated, and its bytes. */
+export interface IncomingSkillFile {
+  path: string;
+  content: Buffer;
+}
+
+/** Makes the skill `name` from a folder brought in from outside the space,
+ * its SKILL.md's `name` set to match. Every path is checked before anything
+ * is written, and a write that fails takes the whole folder back out. */
+export async function importSkill(
+  spaceRoot: string,
+  name: string,
+  files: readonly IncomingSkillFile[],
+): Promise<{ address: string }> {
+  const problem = skillNameProblem(name);
+  if (problem) throw new SkillRequestError(problem);
+  if (files.length > SKILL_FILES_MAX) throw new SkillRequestError(`A skill holds ${SKILL_FILES_MAX} files at most`);
+  if (files.reduce((sum, file) => sum + file.content.length, 0) > SKILL_IMPORT_BYTES_MAX) {
+    throw new SkillRequestError(`A skill brought in holds ${SKILL_IMPORT_BYTES_MAX / 1024 / 1024} MB at most`);
+  }
+  const keys = new Set<string>();
+  for (const file of files) {
+    const segments = file.path.split("/");
+    if (segments.some((segment) => segmentRefused(segment) || illegalEntryNameReason(segment) !== null)) {
+      throw new SkillRequestError(`“${file.path}” can't name a file in a skill`);
+    }
+    // Folded as entry names are, so two can't land on one file on a disk
+    // that ignores case.
+    const key = segments.map(entryNameKey).join("/");
+    if (keys.has(key)) throw new SkillRequestError(`“${file.path}” comes twice`);
+    keys.add(key);
+  }
+  const head = files.find((file) => file.path === SKILL_FILE);
+  if (!head) throw new SkillRequestError(`The folder holds no ${SKILL_FILE}, so it can't be a skill`);
+  const dir = path.join(skillsDir(spaceRoot), name);
+  refuseLink(spaceRoot, dir);
+  await refuseTaken(spaceRoot, name);
+  recordWrite(formatSkillAddress(name), dir);
+  await mkdir(skillsDir(spaceRoot), { recursive: true });
+  await mkdir(dir).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "EEXIST" ? new SkillRequestError(`A skill named “${name}” is already here`, 409) : error;
+  });
+  try {
+    for (const file of files) {
+      const target = path.join(dir, ...file.path.split("/"));
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, file === head ? namedBytes(file.content, name) : file.content, { flag: "wx" });
+    }
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
   return { address: formatSkillAddress(name, SKILL_FILE) };
 }

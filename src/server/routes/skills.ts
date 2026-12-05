@@ -5,7 +5,9 @@ import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { loadGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
 import type {
+  AdoptSkillRequest,
   DeleteSkillRequest,
+  ImportSkillRequest,
   NewSkillRequest,
   NewSkillResponse,
   PutFileRequestBody,
@@ -17,8 +19,10 @@ import type {
 } from "../../protocol/api.ts";
 import { noteKnown, writeDocument } from "../history.ts";
 import {
+  adoptSkill,
   createSkill,
   deleteSkill,
+  importSkill,
   listSkills,
   renameSkill,
   restoreSkill,
@@ -84,6 +88,31 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       return c.text("A restore takes the trash entry and the skill's name", 400);
     }
     return c.json<NewSkillResponse>(await restoreSkill(spaceRoot, body.entry, body.name));
+  });
+
+  app.all("/api/space/skills/adopt", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const body = (await c.req.json().catch(() => ({}))) as Incoming<AdoptSkillRequest>;
+    if (typeof body.from !== "string" || typeof body.name !== "string") {
+      return c.text("A move into the skills takes the space folder and the skill's name", 400);
+    }
+    return c.json<NewSkillResponse>(await adoptSkill(spaceRoot, body.from, body.name));
+  });
+
+  app.all("/api/space/skills/import", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const body = (await c.req.json().catch(() => ({}))) as Incoming<ImportSkillRequest>;
+    const files = Array.isArray(body.files) ? body.files : undefined;
+    const wellFormed = (file: unknown): file is { path: string; content: string } =>
+      typeof file === "object" &&
+      file !== null &&
+      typeof (file as { path?: unknown }).path === "string" &&
+      typeof (file as { content?: unknown }).content === "string";
+    if (typeof body.name !== "string" || !files?.every(wellFormed)) {
+      return c.text("A skill brought in takes its name and its files", 400);
+    }
+    const incoming = files.map(({ path, content }) => ({ path, content: Buffer.from(content, "base64") }));
+    return c.json<NewSkillResponse>(await importSkill(spaceRoot, body.name, incoming));
   });
 
   // A skill file saves through the one write that keeps the text it

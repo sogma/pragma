@@ -27,11 +27,25 @@ vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   postRenameSkill: vi.fn(async () => undefined),
   postDeleteSkill: vi.fn(async () => undefined),
   postRestoreSkill: vi.fn(async (_entry: string, name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
+  postAdoptSkill: vi.fn(async (_from: string, name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
+  postImportSkill: vi.fn(async (name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
+  fetchFile: vi.fn(),
+  fetchLinkedFrom: vi.fn(async () => ({ files: [], links: 0 })),
 }));
 
-const { ApiError, fetchSkills, postNewSkill, postRenameSkill, postDeleteSkill, postRestoreSkill } = await import(
-  "../../../../web/core/apiClient.ts"
-);
+const {
+  ApiError,
+  fetchFile,
+  fetchLinkedFrom,
+  fetchSkills,
+  postAdoptSkill,
+  postImportSkill,
+  postNewSkill,
+  postRenameSkill,
+  postDeleteSkill,
+  postRestoreSkill,
+} = await import("../../../../web/core/apiClient.ts");
+const { DRAGGED_ENTRY_TYPE, noteDragInFlight, SELECTION_DRAG_TYPE } = await import("../../../../web/core/paths.ts");
 const { notifyWritten } = await import("../../../../web/core/written.ts");
 const { createSkillsSection } = await import("../../../../web/view/sidebar/skills.ts");
 type FormOptions = import("../../../../web/services/dialog.ts").FormOptions;
@@ -382,5 +396,154 @@ describe("the Skills section", () => {
     followed()?.onChanged();
     await vi.waitFor(() => expect(rows()).toHaveLength(0));
     expect(followed()?.readAt()).toBe("v2");
+  });
+});
+
+// A drag as the section's handlers read it: its types, what `getData` gives
+// at the drop, and a dropped folder's entries for a drag from the computer.
+function drag(types: string[], data: Record<string, string> = {}, items: unknown[] = []) {
+  const transfer = { types, items, dropEffect: "none", getData: (type: string) => data[type] ?? "" };
+  const event = { dataTransfer: transfer, defaultPrevented: false, preventDefault: () => undefined };
+  event.preventDefault = () => {
+    event.defaultPrevented = true;
+  };
+  return event as unknown as DragEvent & { dataTransfer: typeof transfer };
+}
+
+type FakeEntry = { name: string; isFile: boolean; isDirectory: boolean };
+
+function fileEntry(name: string, text: string): FakeEntry {
+  return {
+    name,
+    isFile: true,
+    isDirectory: false,
+    file: (take: (file: File) => void) => take(new File([text], name)),
+  } as FakeEntry;
+}
+
+// Its entries in two batches, as a reader may hand them over.
+function folderEntry(name: string, children: FakeEntry[]): FakeEntry {
+  const batches = [children.slice(0, 1), children.slice(1), []];
+  return {
+    name,
+    isFile: false,
+    isDirectory: true,
+    createReader: () => ({ readEntries: (take: (entries: FakeEntry[]) => void) => take(batches.shift() ?? []) }),
+  } as FakeEntry;
+}
+
+const asItem = (entry: FakeEntry) => ({ kind: "file", webkitGetAsEntry: () => entry });
+const decoded = (content: string) => Buffer.from(content, "base64").toString("utf8");
+
+describe("a folder dropped on the Skills section", () => {
+  beforeEach(() => {
+    answer = { version: "v1", trusted: true, skills: [review] };
+    noteDragInFlight(undefined);
+    vi.mocked(postImportSkill).mockClear();
+    vi.mocked(postAdoptSkill).mockClear();
+    vi.spyOn(window, "alert").mockImplementation(() => undefined);
+  });
+
+  it("is taken from the computer or the space tree, never a library's or several picked together", () => {
+    const { skills } = section();
+    const desktop = drag(["Files"]);
+    skills.dragOver(desktop);
+    expect([desktop.defaultPrevented, desktop.dataTransfer.dropEffect]).toEqual([true, "copy"]);
+
+    noteDragInFlight("drafts/review");
+    const fromTree = drag([DRAGGED_ENTRY_TYPE, "text/plain"]);
+    skills.dragOver(fromTree);
+    expect([fromTree.defaultPrevented, fromTree.dataTransfer.dropEffect]).toEqual([true, "move"]);
+    const together = drag([DRAGGED_ENTRY_TYPE, SELECTION_DRAG_TYPE, "text/plain"]);
+    skills.dragOver(together);
+    expect(together.defaultPrevented).toBe(false);
+
+    noteDragInFlight("lib:refs/review");
+    const fromLibrary = drag([DRAGGED_ENTRY_TYPE, "text/plain"]);
+    skills.dragOver(fromLibrary);
+    expect(fromLibrary.defaultPrevented).toBe(false);
+    const words = drag(["text/plain"]);
+    skills.dragOver(words);
+    expect(words.defaultPrevented).toBe(false);
+  });
+
+  it("comes in from the computer under its SKILL.md's name, its hidden entries left behind", async () => {
+    const { skills } = section();
+    const head = "---\nname: review-draft\ndescription: Reviews.\n---\n";
+    const folder = folderEntry("Review Draft", [
+      fileEntry("SKILL.md", head),
+      folderEntry("references", [fileEntry("pacing.md", "Pacing.\n")]),
+      folderEntry(".git", [fileEntry("HEAD", "ref")]),
+    ]);
+    skills.drop(drag(["Files"], {}, [asItem(folder), asItem(fileEntry("loose.md", ""))]));
+    await vi.waitFor(() => expect(postImportSkill).toHaveBeenCalledOnce());
+    const [name, files] = vi.mocked(postImportSkill).mock.calls[0];
+    expect(name).toBe("review-draft");
+    expect(files.map((file) => [file.path, decoded(file.content)])).toEqual([
+      ["SKILL.md", head],
+      ["references/pacing.md", "Pacing.\n"],
+    ]);
+  });
+
+  it("asks a name for one whose SKILL.md names none the format takes, showing its folder's", async () => {
+    const { skills, prompt } = section();
+    const folder = folderEntry("Review Draft", [fileEntry("SKILL.md", "---\ndescription: Reviews.\n---\n")]);
+    skills.drop(drag(["Files"], {}, [asItem(folder)]));
+    await vi.waitFor(() => expect(prompt()).toMatchObject({ title: "Add skill", value: "Review Draft" }));
+    expect(postImportSkill).not.toHaveBeenCalled();
+    expect(await prompt()?.submit?.("review-draft")).toBeUndefined();
+    expect(postImportSkill).toHaveBeenLastCalledWith("review-draft", expect.any(Array));
+  });
+
+  it("refuses loose files, and a folder with no SKILL.md", async () => {
+    const { skills } = section();
+    skills.drop(drag(["Files"], {}, [asItem(fileEntry("loose.md", ""))]));
+    expect(window.alert).toHaveBeenLastCalledWith("Drop a skill's folder: one holding a SKILL.md.");
+    skills.drop(drag(["Files"], {}, [asItem(folderEntry("notes", [fileEntry("a.md", "")]))]));
+    await vi.waitFor(() =>
+      expect(window.alert).toHaveBeenLastCalledWith("“notes” holds no SKILL.md, so it can't be a skill."),
+    );
+    expect(postImportSkill).not.toHaveBeenCalled();
+  });
+
+  it("moves in from the space tree after unsaved edits are written, closing its tabs", async () => {
+    const { skills, tabs, flushPendingSave, confirm } = section();
+    vi.mocked(fetchFile).mockResolvedValueOnce({
+      kind: "text",
+      content: "---\nname: review-notes\ndescription: Notes.\n---\n",
+    } as never);
+    noteDragInFlight("drafts/review");
+    skills.drop(drag([DRAGGED_ENTRY_TYPE], { "text/plain": "drafts/review", [DRAGGED_ENTRY_TYPE]: "directory" }));
+    await vi.waitFor(() => expect(postAdoptSkill).toHaveBeenLastCalledWith("drafts/review", "review-notes"));
+    expect(fetchFile).toHaveBeenLastCalledWith("drafts/review/SKILL.md");
+    expect(flushPendingSave).toHaveBeenCalled();
+    expect(confirm()).toBeUndefined();
+    expect(tabs.dropDeleted).toHaveBeenLastCalledWith("drafts/review");
+  });
+
+  it("asks first when links into the folder would break", async () => {
+    const { skills, confirm } = section();
+    vi.mocked(fetchFile).mockResolvedValueOnce({ kind: "text", content: "---\nname: review\n---\n" } as never);
+    vi.mocked(fetchLinkedFrom).mockResolvedValueOnce({ files: ["chapter.md"], links: 1 });
+    skills.drop(drag([DRAGGED_ENTRY_TYPE], { "text/plain": "drafts/review", [DRAGGED_ENTRY_TYPE]: "directory" }));
+    await vi.waitFor(() =>
+      expect(confirm()).toMatchObject({
+        title: 'Move "review" folder to Skills',
+        warning: 'Linked from 1 file: "chapter.md". That link will break.',
+      }),
+    );
+    expect(postAdoptSkill).not.toHaveBeenCalled();
+  });
+
+  it("refuses a file from the tree, and a folder with no SKILL.md", async () => {
+    const { skills } = section();
+    skills.drop(drag([DRAGGED_ENTRY_TYPE], { "text/plain": "note.md", [DRAGGED_ENTRY_TYPE]: "file" }));
+    expect(window.alert).toHaveBeenLastCalledWith("Only a folder holding a SKILL.md can become a skill.");
+    vi.mocked(fetchFile).mockRejectedValueOnce(new Error("Not found"));
+    skills.drop(drag([DRAGGED_ENTRY_TYPE], { "text/plain": "notes", [DRAGGED_ENTRY_TYPE]: "directory" }));
+    await vi.waitFor(() =>
+      expect(window.alert).toHaveBeenLastCalledWith("“notes” holds no SKILL.md, so it can't be a skill."),
+    );
+    expect(postAdoptSkill).not.toHaveBeenCalled();
   });
 });

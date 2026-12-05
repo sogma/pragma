@@ -11,6 +11,7 @@ import type {
   Access,
   ActivityResponse,
   AddRowResponse,
+  AdoptSkillRequest,
   ApiSettingsRequestBody,
   ApiSettingsResponse,
   AppletInfoResponse,
@@ -82,6 +83,7 @@ import type {
   HistoryVersionResponse,
   HistoryVersionsResponse,
   ImageModelsResponse,
+  ImportSkillRequest,
   JobCancelRequestBody,
   JobsResponse,
   JobsShownRequestBody,
@@ -476,6 +478,22 @@ export async function postRestoreSkill(entry: string, name: string): Promise<New
     method: "POST",
     body: { entry, name } satisfies RestoreSkillRequest,
     fallback: "Couldn't restore the skill",
+  });
+}
+
+export async function postAdoptSkill(from: string, name: string): Promise<NewSkillResponse> {
+  return request<NewSkillResponse>("/api/space/skills/adopt", {
+    method: "POST",
+    body: { from, name } satisfies AdoptSkillRequest,
+    fallback: "Couldn't move the folder into the skills",
+  });
+}
+
+export async function postImportSkill(name: string, files: ImportSkillRequest["files"]): Promise<NewSkillResponse> {
+  return request<NewSkillResponse>("/api/space/skills/import", {
+    method: "POST",
+    body: { name, files } satisfies ImportSkillRequest,
+    fallback: "Couldn't bring the skill in",
   });
 }
 

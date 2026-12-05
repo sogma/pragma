@@ -27,7 +27,7 @@ import type {
   SortKeysResponse,
   UploadEntryResponse,
 } from "../../protocol/api.ts";
-import { bookmarksAfterDelete, bookmarksAfterMove } from "../../protocol/bookmarks.ts";
+import { bookmarksAfterMove } from "../../protocol/bookmarks.ts";
 import {
   createdFileName,
   illegalEntryNameReason,
@@ -37,15 +37,16 @@ import {
 } from "../../protocol/entryName.ts";
 import { parseSortChoice, toSortValue } from "../../protocol/folderSort.ts";
 import { isPrivate, parseFrontmatter, withoutPublishState } from "../../protocol/frontmatter.ts";
-import { presetsAfterDelete, presetsAfterMove } from "../../protocol/presets.ts";
+import { presetsAfterMove } from "../../protocol/presets.ts";
 import { deleteSogmaDocument } from "../../protocol/publisher.ts";
 import { isLibraryPath, sameRoot } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile, rawFileTypeForPath } from "../../protocol/types.ts";
 import { moveChats } from "../chats.ts";
-import { followMove, forgottenContexts, isAtOrUnder, movedContexts } from "../contextMemory.ts";
+import { followMove, isAtOrUnder, movedContexts } from "../contextMemory.ts";
 import { documentIndex } from "../documentIndex.ts";
 import { readFolderProperties, writeFolderProperties } from "../folderProperties.ts";
-import { forgottenFrameFolders, movedFrameFolders } from "../frameFolders.ts";
+import { forgetEntry } from "../forgetEntry.ts";
+import { movedFrameFolders } from "../frameFolders.ts";
 import { moveHistory } from "../history.ts";
 import {
   updateContextViews,
@@ -55,13 +56,7 @@ import {
   updateTableLayouts,
   updateZoomedFolder,
 } from "../layout.ts";
-import {
-  duplicatedLocalSorts,
-  forgottenByPath,
-  forgottenLocalSorts,
-  movedByPath,
-  movedLocalSorts,
-} from "../localSorts.ts";
+import { duplicatedLocalSorts, movedByPath, movedLocalSorts } from "../localSorts.ts";
 import { keepSpacePresets } from "../presets.ts";
 import { requirePublisher } from "../publishers.ts";
 import {
@@ -74,7 +69,6 @@ import {
 } from "../rootedFiles.ts";
 import {
   addPendingEntry,
-  forgetPendingPaths,
   movePendingPaths,
   queuePendingDeletes,
   removePendingEntry,
@@ -515,27 +509,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     // a rename onto another device would fail outright.
     if (body.trash !== false) await moveEntryToTrash(target.rootDir, targetPath);
     else await rm(targetPath, { recursive: true });
-    if (inSpace) removeStructureEntry(path.dirname(targetPath), path.basename(targetPath));
-    await keepLocalSorts((sorts) => forgottenLocalSorts(sorts, formatWithinRoot(target, targetPath)));
-    await keepTableLayouts((layouts) => forgottenByPath(layouts, formatWithinRoot(target, targetPath)));
-    await keepFlowAppModes((modes) => forgottenByPath(modes, formatWithinRoot(target, targetPath)));
-    await keepFrameFolders((folders) => forgottenFrameFolders(folders, formatWithinRoot(target, targetPath)));
-    await keepContextViews((views) => forgottenContexts(views, formatWithinRoot(target, targetPath)));
-    await keepZoomedFolder((folder) =>
-      folder && isAtOrUnder(folder, formatWithinRoot(target, targetPath)) ? "" : undefined,
-    );
-    await keepSpaceBookmarks(spaceRoot, (file) => bookmarksAfterDelete(file, formatWithinRoot(target, targetPath)));
-    await keepSpacePresets(spaceRoot, (file) => presetsAfterDelete(file, formatWithinRoot(target, targetPath)));
-
-    // A page never published is queued by its path, which now names
-    // nothing. Best-effort, like the capture above.
-    if (inSpace) {
-      try {
-        forgetPendingPaths(spaceRoot, formatWithinRoot(target, targetPath));
-      } catch {
-        // best-effort only — the delete above already succeeded
-      }
-    }
+    await forgetEntry(spaceRoot, target);
 
     // Best-effort unpublish of each queued document, after the local
     // delete has already landed: a service failure never blocks a local

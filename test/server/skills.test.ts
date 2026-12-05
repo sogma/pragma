@@ -11,8 +11,10 @@ import {
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  adoptSkill,
   createSkill,
   deleteSkill,
+  importSkill,
   listSkills,
   renameSkill,
   restoreSkill,
@@ -22,7 +24,7 @@ import {
   trashedSkill,
 } from "../../src/server/skills.ts";
 import { createSpaceReader } from "../../src/server/spaceReader.ts";
-import { tempDir } from "../support/isolation.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 let space: string;
 let outside: string;
@@ -306,6 +308,110 @@ describe("deleting and restoring a skill", () => {
       "“notes” in the trash is no skill: it holds no SKILL.md",
     ]);
     await expect(restoreSkill(space, "gone", "gone")).rejects.toThrow('"gone" is not in the trash');
+  });
+});
+
+describe("bringing a folder in from outside the space", () => {
+  const text = (content: string) => Buffer.from(content);
+  const head = { path: "SKILL.md", content: text(skillFile("review", "Reviews.")) };
+
+  it("writes each file by its path, SKILL.md named as asked", async () => {
+    const made = await importSkill(space, "critique", [
+      head,
+      { path: "references/pacing.md", content: text("Pacing.\n") },
+      { path: "assets/mark.bin", content: Buffer.from([0, 255, 7]) },
+    ]);
+    expect(made).toEqual({ address: "agents:skills/critique/SKILL.md" });
+    expect(read(".agents/skills/critique/SKILL.md")).toBe(
+      "---\nname: critique\ndescription: Reviews.\n---\n\nSteps for review.\n",
+    );
+    expect(read(".agents/skills/critique/references/pacing.md")).toBe("Pacing.\n");
+    expect([...readFileSync(path.join(space, ".agents/skills/critique/assets/mark.bin"))]).toEqual([0, 255, 7]);
+  });
+
+  it("takes a SKILL.md whose frontmatter doesn't read as written", async () => {
+    await importSkill(space, "broken", [{ path: "SKILL.md", content: text("---\nname: [\n---\n") }]);
+    expect(read(".agents/skills/broken/SKILL.md")).toBe("---\nname: [\n---\n");
+  });
+
+  it("refuses a folder with no SKILL.md, a path it can't write, one twice, a name taken, too many files", async () => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews."));
+    expect(await refusal(importSkill(space, "notes", [{ path: "notes.md", content: text("") }]))).toEqual([
+      400,
+      "The folder holds no SKILL.md, so it can't be a skill",
+    ]);
+    for (const bad of ["../escape.md", ".env", "notes/.hidden/a.md", "a\\b.md", ""]) {
+      expect(await refusal(importSkill(space, "notes", [head, { path: bad, content: text("") }]))).toEqual([
+        400,
+        `“${bad}” can't name a file in a skill`,
+      ]);
+    }
+    const twice = [head, { path: "Notes.md", content: text("") }, { path: "notes.md", content: text("") }];
+    expect(await refusal(importSkill(space, "notes", twice))).toEqual([400, "“notes.md” comes twice"]);
+    expect(await refusal(importSkill(space, "review", [head]))).toEqual([
+      409,
+      "A skill named “review” is already here",
+    ]);
+    const many = Array.from({ length: 512 }, (_, at) => ({ path: `f${at}.md`, content: text("") }));
+    expect(await refusal(importSkill(space, "notes", [head, ...many]))).toEqual([
+      400,
+      "A skill holds 512 files at most",
+    ]);
+    expect(existsSync(path.join(space, ".agents/skills/notes"))).toBe(false);
+  });
+
+  it("takes the whole folder back out when a write fails", async () => {
+    const clash = [head, { path: "a", content: text("") }, { path: "a/b.md", content: text("") }];
+    await expect(importSkill(space, "notes", clash)).rejects.toThrow();
+    expect(existsSync(path.join(space, ".agents/skills/notes"))).toBe(false);
+  });
+});
+
+describe("moving a space folder in as a skill", () => {
+  beforeEach(() => {
+    isolateConfig();
+  });
+
+  it("moves it whole, SKILL.md named as asked, the space's order forgetting it", async () => {
+    put("drafts/review/SKILL.md", skillFile("old", "Reviews."));
+    put("drafts/review/references/pacing.md", "Pacing.\n");
+    put("drafts/other.md", "Other.\n");
+    put("drafts/_structure.json", JSON.stringify({ order: [{ name: "review" }, { name: "other.md" }] }));
+    expect(await adoptSkill(space, "drafts/review", "review")).toEqual({ address: "agents:skills/review/SKILL.md" });
+    expect(existsSync(path.join(space, "drafts/review"))).toBe(false);
+    expect(read(".agents/skills/review/SKILL.md")).toBe(
+      "---\nname: review\ndescription: Reviews.\n---\n\nSteps for old.\n",
+    );
+    expect(read(".agents/skills/review/references/pacing.md")).toBe("Pacing.\n");
+    expect(JSON.parse(read("drafts/_structure.json")).order).toEqual([{ name: "other.md" }]);
+  });
+
+  it("refuses a file, a folder with no SKILL.md, the space itself, a hidden folder, a site's folder, a name taken", async () => {
+    put("note.md", "A note.\n");
+    put("notes/a.md", "A.\n");
+    put("site/review/SKILL.md", skillFile("review", "Reviews."));
+    put("site/_site.json", JSON.stringify({ id: "s1", slug: "site", name: "Site" }));
+    put("drafts/review/SKILL.md", skillFile("review", "Reviews."));
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews."));
+    expect(await refusal(adoptSkill(space, "note.md", "note"))).toEqual([404, "“note.md” is no folder in the space"]);
+    expect(await refusal(adoptSkill(space, "notes", "notes"))).toEqual([
+      400,
+      "“notes” holds no SKILL.md, so it can't be a skill",
+    ]);
+    expect(await refusal(adoptSkill(space, "", "space"))).toEqual([
+      400,
+      "Only a folder in the space can become a skill",
+    ]);
+    await expect(adoptSkill(space, ".agents/skills/review", "copy")).rejects.toThrow();
+    expect(await refusal(adoptSkill(space, "site/review", "critique"))).toEqual([
+      400,
+      "“review” is in a site, so its pages can't leave the space",
+    ]);
+    expect(await refusal(adoptSkill(space, "drafts/review", "review"))).toEqual([
+      409,
+      "A skill named “review” is already here",
+    ]);
+    expect(existsSync(path.join(space, "drafts/review/SKILL.md"))).toBe(true);
   });
 });
 

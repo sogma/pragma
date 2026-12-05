@@ -212,6 +212,32 @@ export function parentPathOf(node: SpaceTreeNode | null, root: PathRoot = "space
 
 const rootOf = (arg?: TreeTarget): PathRoot => arg?.root ?? "space";
 
+// Names in a removal's text, quoted as its title quotes one: the first
+// ten, then how many more.
+function quotedNames(all: readonly string[]): string {
+  const names = all.slice(0, 10).map((name) => `"${name}"`);
+  const more = all.length - names.length;
+  if (more > 0) return `${names.join(", ")} and ${more.toLocaleString()} more`;
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** The files left linking to the entries at `paths`, for a removal or a move
+ * out of the space to warn which links break. A check that fails warns of
+ * nothing: it never holds up the change. */
+export async function linksWarning(paths: readonly string[]): Promise<string | undefined> {
+  let linked: LinkedFromResponse;
+  try {
+    linked = await fetchLinkedFrom([...paths]);
+  } catch {
+    return undefined;
+  }
+  if (linked.files.length === 0) return undefined;
+  const files = quotedNames(linked.files.map(pathTitle));
+  const breaking = linked.links === 1 ? "That link" : "Those links";
+  return `Linked from ${countText(linked.files.length, "file")}: ${files}. ${breaking} will break.`;
+}
+
 /** The folder a create on `arg` lands in. */
 export function targetFolder(arg: TreeTarget): string {
   return arg.node === null && arg.top !== undefined ? arg.top : parentPathOf(arg.node, rootOf(arg));
@@ -842,32 +868,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       : `${pending} published documents couldn't be unpublished from their sites yet. They remain queued for later.`;
   }
 
-  // Names in a removal's text, quoted as its title quotes one: the first
-  // ten, then how many more.
-  function quotedNames(all: readonly string[]): string {
-    const names = all.slice(0, 10).map((name) => `"${name}"`);
-    const more = all.length - names.length;
-    if (more > 0) return `${names.join(", ")} and ${more.toLocaleString()} more`;
-    if (names.length === 1) return names[0];
-    return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  }
-
-  // The files left linking to what a removal takes, so the writer knows which
-  // links break. A check that fails warns of nothing: it never holds up a
-  // delete.
-  async function linksWarning(nodes: readonly SpaceTreeNode[]): Promise<string | undefined> {
-    let linked: LinkedFromResponse;
-    try {
-      linked = await fetchLinkedFrom(nodes.map((node) => node.path));
-    } catch {
-      return undefined;
-    }
-    if (linked.files.length === 0) return undefined;
-    const files = quotedNames(linked.files.map(pathTitle));
-    const breaking = linked.links === 1 ? "That link" : "Those links";
-    return `Linked from ${countText(linked.files.length, "file")}: ${files}. ${breaking} will break.`;
-  }
-
   /** What a removal warns of besides what it takes: links it breaks, and
    * what its owner adds, such as pages it unpublishes. */
   interface RemovalWarnings {
@@ -880,7 +880,10 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     nodes: readonly SpaceTreeNode[],
     trash: boolean,
   ): Promise<RemovalWarnings> {
-    const [links, owner] = await Promise.all([linksWarning(nodes), host.removalWarning?.(nodes, trash)]);
+    const [links, owner] = await Promise.all([
+      linksWarning(nodes.map((node) => node.path)),
+      host.removalWarning?.(nodes, trash),
+    ]);
     return { links, owner };
   }
 

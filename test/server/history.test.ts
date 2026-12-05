@@ -14,7 +14,7 @@ import {
 import { skillHistoryStore } from "../../src/server/historyStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
-import { renameSkill } from "../../src/server/skills.ts";
+import { adoptSkill, renameSkill } from "../../src/server/skills.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
@@ -251,6 +251,27 @@ describe("a skill's files", () => {
     expect(await keptOfSkill(root, "agents:skills/critique/notes.md")).toEqual(["a"]);
     expect(await keptOfSkill(root, "agents:skills/critique/SKILL.md")).toEqual([before]);
     expect(await keptOfSkill(root, "agents:skills/review/notes.md")).toEqual([]);
+  });
+});
+
+describe("a space folder made a skill", () => {
+  it("takes its files' versions into the skills' store, oldest kept last", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const root = await space({ "drafts/review/SKILL.md": "first", "drafts/review/notes.md": "a" });
+    const write = (relative: string, text: string) =>
+      writeDocument(root, path.join(root, relative), text, { source: "edit" });
+    await write("drafts/review/notes.md", "b");
+    vi.advanceTimersByTime(6 * MINUTE);
+    await write("drafts/review/notes.md", "c");
+    await write("drafts/review/SKILL.md", "second");
+    await adoptSkill(root, "drafts/review", "review");
+    const spaceId = findSpaceId(loadGlobalConfig(), root) ?? "";
+    const store = skillHistoryStore();
+    const texts = async (address: string) =>
+      Promise.all((await store.versions(spaceId, address)).map((version) => store.read(spaceId, address, version.id)));
+    expect(await texts("agents:skills/review/notes.md")).toEqual(["b", "a"]);
+    expect(await texts("agents:skills/review/SKILL.md")).toEqual(["first"]);
+    expect(await historyFiles(root)).toEqual([]);
   });
 });
 

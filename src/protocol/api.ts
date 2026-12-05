@@ -253,6 +253,22 @@ export interface RestoreSkillRequest {
   name: string;
 }
 
+// POST /api/space/skills/adopt: the space folder `from`, holding a SKILL.md,
+// moved in among the skills as `name`, its SKILL.md's `name` set to match.
+// Answers a NewSkillResponse.
+export interface AdoptSkillRequest {
+  from: string;
+  name: string;
+}
+
+// POST /api/space/skills/import: a folder from outside the space made into
+// the skill `name`, each file by its path inside the folder, its bytes in
+// base64. Answers a NewSkillResponse.
+export interface ImportSkillRequest {
+  name: string;
+  files: { path: string; content: string }[];
+}
+
 export const CHANGES_HEADER = "X-Pragma-Changes";
 
 // The entries a request wrote into a space or library, rooted, which the page
