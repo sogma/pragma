@@ -326,9 +326,7 @@ describe("the Skills section", () => {
     answer = { version: "v1", trusted: true, skills: [] };
     const empty = section();
     await vi.waitFor(() => expect(empty.message()?.hidden).toBe(false));
-    expect(empty.message()?.textContent).toBe(
-      "No skills yet. A skill is a folder in .agents/skills/ holding a SKILL.md.",
-    );
+    expect(empty.message()?.textContent).toBe("No skills yet.");
     expect(empty.setCount).toHaveBeenLastCalledWith("");
 
     answer = { version: "v1", trusted: true, linked: ".agents", skills: [] };

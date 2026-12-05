@@ -348,7 +348,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       ? "Couldn't read the skills."
       : listed.linked !== undefined
         ? `${listed.linked} is a link, which Pragma doesn't follow, so its skills aren't listed.`
-        : "No skills yet. A skill is a folder in .agents/skills/ holding a SKILL.md.";
+        : "No skills yet.";
     message.hidden = skills.length > 0;
     list.hidden = skills.length === 0;
     list.replaceChildren(...skills.map(skillRow));
