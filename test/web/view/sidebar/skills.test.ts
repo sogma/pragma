@@ -17,18 +17,28 @@ vi.mock("../../../../web/services/spaceChanges.ts", () => ({
   },
 }));
 
-vi.mock("../../../../web/core/apiClient.ts", () => ({
+vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()).ApiError,
   fetchSkills: vi.fn(async () => {
     if (failing) throw new Error("down");
     return answer;
   }),
   postNewSkill: vi.fn(async (name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
+  postRenameSkill: vi.fn(async () => undefined),
+  postDeleteSkill: vi.fn(async () => undefined),
+  postRestoreSkill: vi.fn(async (_entry: string, name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
 }));
 
-const { fetchSkills, postNewSkill } = await import("../../../../web/core/apiClient.ts");
+const { ApiError, fetchSkills, postNewSkill, postRenameSkill, postDeleteSkill, postRestoreSkill } = await import(
+  "../../../../web/core/apiClient.ts"
+);
 const { notifyWritten } = await import("../../../../web/core/written.ts");
 const { createSkillsSection } = await import("../../../../web/view/sidebar/skills.ts");
 type FormOptions = import("../../../../web/services/dialog.ts").FormOptions;
+type ConfirmOptions = import("../../../../web/services/dialog.ts").ConfirmOptions;
+type PromptOptions = import("../../../../web/services/dialog.ts").PromptOptions;
+type MenuItem = import("../../../../web/services/menus.ts").MenuItem;
+type SaveQueueState = import("../../../../web/services/saveQueue.ts").SaveQueueState;
 
 const review: SkillEntry = {
   folder: "review",
@@ -41,20 +51,48 @@ const review: SkillEntry = {
 
 function section() {
   const trustSpace = vi.fn(async () => {});
-  const openSkill = vi.fn(async () => {});
-  // The form New skill opens, kept so a test can fill and submit it.
+  const tabs = {
+    openSkill: vi.fn(async () => {}),
+    repath: vi.fn(() => true),
+    followMove: vi.fn(async () => {}),
+    dropDeleted: vi.fn(),
+  };
+  const openSkill = tabs.openSkill;
+  // The dialogs opened, kept so a test can fill and submit them.
   let form: FormOptions | undefined;
+  let confirm: ConfirmOptions | undefined;
+  let prompt: PromptOptions | undefined;
   const dialog = {
     form: vi.fn(async (options: FormOptions) => {
       form = options;
       return null;
     }),
+    confirm: vi.fn(async (options: ConfirmOptions) => {
+      confirm = options;
+      return false;
+    }),
+    prompt: vi.fn(async (options: PromptOptions) => {
+      prompt = options;
+      return null;
+    }),
   };
+  // The items a row's right-click opened.
+  let menu: MenuItem[] = [];
+  const contextMenu = {
+    open: vi.fn((options: { items?: MenuItem[] }) => {
+      menu = options.items ?? [];
+    }),
+  };
+  let trash = true;
+  const flushPendingSave = vi.fn(async (): Promise<SaveQueueState | undefined> => undefined);
   const setCount = vi.fn();
   const skills = createSkillsSection({
     spaceTrust: () => ({ askForOpenSpace: trustSpace }),
     dialog: () => dialog,
-    tabs: () => ({ openSkill }),
+    tabs: () => tabs,
+    contextMenu,
+    moveToTrash: { get: () => trash },
+    flushPendingSave,
   });
   skills.showCountIn(setCount);
   const body = skills.body;
@@ -69,11 +107,29 @@ function section() {
     trust,
     trustSpace,
     openSkill,
+    tabs,
+    flushPendingSave,
     setCount,
     form: () => form,
+    confirm: () => confirm,
+    prompt: () => prompt,
     followed: () => followed,
+    setTrash: (on: boolean) => {
+      trash = on;
+    },
+    // The row's right-click menu, as labels, and a way to pick one.
+    menu: (row: HTMLElement) => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return menu;
+    },
   };
 }
+
+const run = (items: MenuItem[], label: string) => {
+  const item = items.find((each) => (typeof each.label === "string" ? each.label : "") === label);
+  return item?.run?.({} as never, undefined);
+};
+const labelsOf = (items: MenuItem[]) => items.map((item) => item.label);
 
 describe("the Skills section", () => {
   beforeEach(() => {
@@ -147,6 +203,95 @@ describe("the Skills section", () => {
     expect(await opened?.submit?.({ name: "review-draft", description: "Again." })).toBe(
       "A skill named “review-draft” is already here",
     );
+  });
+
+  it("renames a skill in its row, after unsaved edits are written, and repoints its tabs", async () => {
+    const { rows, menu, tabs, flushPendingSave } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    const items = menu(rows()[0]);
+    expect(labelsOf(items)).toEqual(["Rename…", "Move to trash"]);
+    run(items, "Rename…");
+    const input = rows()[0].querySelector("input");
+    expect(input?.value).toBe("review");
+    if (!input) return;
+    input.value = " critique ";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(tabs.followMove).toHaveBeenCalledWith("agents:skills/critique"));
+    expect(flushPendingSave).toHaveBeenCalledTimes(1);
+    expect(postRenameSkill).toHaveBeenLastCalledWith("review", "critique");
+    expect(tabs.repath).toHaveBeenLastCalledWith("agents:skills/review", "agents:skills/critique");
+  });
+
+  it("renames nothing on Escape, an unchanged name, a refused name, or edits still unsaved", async () => {
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => undefined);
+    vi.mocked(postRenameSkill).mockClear();
+    const { rows, menu, flushPendingSave } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    const typeName = (value: string, key = "Enter") => {
+      run(menu(rows()[0]), "Rename…");
+      const input = rows()[0].querySelector("input");
+      if (!input) throw new Error("no field");
+      input.value = value;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    };
+    typeName("critique", "Escape");
+    expect(rows()[0].querySelector("input")).toBeNull();
+    typeName("review");
+    typeName("Critique");
+    expect(alert).toHaveBeenLastCalledWith("Its name takes only lowercase letters, digits and single hyphens");
+    flushPendingSave.mockResolvedValueOnce({ failedPaths: [], conflictPaths: ["agents:skills/review/SKILL.md"] });
+    typeName("critique");
+    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
+    expect(alert.mock.calls[1][0]).toContain("has a save conflict");
+    expect(postRenameSkill).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it("moves a skill to the trash, or deletes it, as the setting says when asked, and closes its tabs", async () => {
+    const { rows, menu, confirm, tabs, setTrash } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    run(menu(rows()[0]), "Move to trash");
+    expect(confirm()).toMatchObject({ title: 'Move "review" skill to trash', confirmLabel: "Move to trash" });
+    await confirm()?.action?.();
+    expect(postDeleteSkill).toHaveBeenLastCalledWith("review", true);
+    expect(tabs.dropDeleted).toHaveBeenLastCalledWith("agents:skills/review");
+
+    setTrash(false);
+    const items = menu(rows()[0]);
+    expect(labelsOf(items)).toEqual(["Rename…", "Delete"]);
+    run(items, "Delete");
+    expect(confirm()).toMatchObject({ title: 'Delete "review" skill', confirmLabel: "Delete", danger: true });
+    await confirm()?.action?.();
+    expect(postDeleteSkill).toHaveBeenLastCalledWith("review", false);
+  });
+
+  it("restores a skill under its SKILL.md's name, asking for another when that one is taken", async () => {
+    const { skills, prompt } = section();
+    await skills.restore({ name: "review 2", type: "directory", skill: { name: "outline" } });
+    expect(postRestoreSkill).toHaveBeenLastCalledWith("review 2", "outline");
+    expect(prompt()).toBeUndefined();
+
+    vi.mocked(postRestoreSkill).mockRejectedValueOnce(new ApiError("A skill named “review” is already here", 409));
+    await skills.restore({ name: "review 2", type: "directory", skill: { name: "review" } });
+    expect(prompt()).toMatchObject({
+      title: "Restore skill",
+      message: "A skill named “review” is already here. Restore this one under another name.",
+      value: "review",
+    });
+    expect(prompt()?.validate?.("Review 2")).toBe("Its name takes only lowercase letters, digits and single hyphens");
+    expect(await prompt()?.submit?.(" review-again ")).toBeUndefined();
+    expect(postRestoreSkill).toHaveBeenLastCalledWith("review 2", "review-again");
+  });
+
+  it("asks for a name when the trashed SKILL.md gives none the format takes", async () => {
+    const { skills, prompt } = section();
+    await skills.restore({ name: "notes", type: "directory", skill: {} });
+    expect(prompt()).toMatchObject({
+      value: "",
+      message: "Give it a name: lowercase letters, digits and single hyphens.",
+    });
+    vi.mocked(postRestoreSkill).mockRejectedValueOnce(new Error("A skill named “notes” is already here"));
+    expect(await prompt()?.submit?.("notes")).toBe("A skill named “notes” is already here");
   });
 
   it("reads the skills again when this window writes one", async () => {

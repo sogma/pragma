@@ -520,6 +520,42 @@ describe("a skill's file", () => {
     tabs.dropGone([SKILL]);
     expect(workspace.focusedGroup().tabs).toEqual([{ kind: "empty", history: undefined }]);
   });
+
+  it("follows its skill's rename by address, reading the file again, and its place in Back too", async () => {
+    const { tabs, workspace, log } = await setup();
+    await tabs.openSkill(SKILL);
+    await tabs.openEntry("a.md");
+    await tabs.openNew(GROUP);
+    await tabs.openSkill("agents:skills/review/notes.md");
+    const tab = workspace.activeTab();
+    if (tab.kind === "skill") tab.state = {} as never;
+
+    // A space path never names a skill tab.
+    expect(tabs.repath("agents", "elsewhere")).toBe(false);
+    expect(tabs.repath("agents:skills/review", "agents:skills/critique")).toBe(true);
+    expect(workspace.activeTab()).toEqual({
+      kind: "skill",
+      address: "agents:skills/critique/notes.md",
+      state: undefined,
+    });
+    log.length = 0;
+    await tabs.followMove("agents:skills/critique");
+    expect(log.at(-1)).toBe("mount skill");
+
+    await tabs.switchTo(GROUP, 0);
+    await tabs.go("back");
+    expect(workspace.activeTab()).toMatchObject({ kind: "skill", address: "agents:skills/critique/SKILL.md" });
+  });
+
+  it("empties when its skill is deleted, landing on no folder", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openNew(GROUP);
+    await tabs.openSkill(SKILL);
+    tabs.dropDeleted("agents:skills/review");
+    expect(workspace.focusedGroup().tabs.map((each) => each.kind)).toEqual(["document", "empty"]);
+    expect(workspace.focusedGroup().activeTabIndex).toBe(1);
+  });
 });
 
 describe("recentPaths", () => {

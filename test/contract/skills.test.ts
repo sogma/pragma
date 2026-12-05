@@ -10,6 +10,7 @@ import {
   type SkillFileResponse,
   type SkillsResponse,
   type SpaceChangesResponse,
+  type TrashResponse,
   WRITTEN_HEADER,
 } from "../../src/protocol/api.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
@@ -158,6 +159,56 @@ describe("API contract — skills", () => {
     expect(again.status).toBe(409);
     expect(await again.text()).toBe("A skill named “outline-story” is already here");
     expect((await post("Outline", "Outlines.")).status).toBe(400);
+  });
+
+  it("renames, deletes into the trash and restores a skill, naming each skill folder written", async () => {
+    const post = (route: string, body: object) =>
+      fetch(`${testServer.baseUrl}/api/space/skills/${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await place(".agents/skills/draft-notes/SKILL.md", "---\nname: draft-notes\ndescription: Notes.\n---\n");
+
+    const renamed = await post("rename", { from: "draft-notes", to: "story-notes" });
+    expect(renamed.status).toBe(204);
+    expect(readWrittenPaths(renamed.headers.get(WRITTEN_HEADER))).toEqual([
+      "agents:skills/draft-notes",
+      "agents:skills/story-notes",
+    ]);
+    const skillMd = path.join(testServer.spaceRoot, ".agents/skills/story-notes/SKILL.md");
+    expect(await readFile(skillMd, "utf8")).toBe("---\nname: story-notes\ndescription: Notes.\n---\n");
+
+    // A delete with no `trash` field still goes to the trash.
+    const deleted = await post("delete", { folder: "story-notes" });
+    expect(deleted.status).toBe(204);
+    expect(readWrittenPaths(deleted.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/story-notes"]);
+    const trash = (await (await fetch(`${testServer.baseUrl}/api/space/trash`)).json()) as TrashResponse;
+    expect(trash.entries).toContainEqual({ name: "story-notes", type: "directory", skill: { name: "story-notes" } });
+
+    const restored = await post("restore", { entry: "story-notes", name: "notes-again" });
+    expect(restored.status).toBe(200);
+    expect(((await restored.json()) as NewSkillResponse).address).toBe("agents:skills/notes-again/SKILL.md");
+    expect(readWrittenPaths(restored.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/notes-again"]);
+    expect((await skills()).skills.map((skill) => skill.folder)).toContain("notes-again");
+
+    expect((await post("rename", { from: "notes-again" })).status).toBe(400);
+    expect((await post("rename", { from: "gone", to: "here" })).status).toBe(404);
+    expect((await post("restore", { entry: "gone", name: "here" })).status).toBe(404);
+    expect((await fetch(`${testServer.baseUrl}/api/space/skills/delete`)).status).toBe(405);
+  });
+
+  it("deletes a skill for good only when the request says so", async () => {
+    await place(".agents/skills/scratch/SKILL.md", "---\nname: scratch\ndescription: Scratch.\n---\n");
+    const deleted = await fetch(`${testServer.baseUrl}/api/space/skills/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ folder: "scratch", trash: false }),
+    });
+    expect(deleted.status).toBe(204);
+    const trash = (await (await fetch(`${testServer.baseUrl}/api/space/trash`)).json()) as TrashResponse;
+    expect(trash.entries.map((entry) => entry.name)).not.toContain("scratch");
+    expect((await skills()).skills.map((skill) => skill.folder)).not.toContain("scratch");
   });
 
   it("keeps a skill's tab with the layout, by its address", async () => {

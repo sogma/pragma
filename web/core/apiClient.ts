@@ -46,6 +46,7 @@ import type {
   DeleteEntryRequestBody,
   DeleteEntryResponse,
   DeleteFromTrashRequestBody,
+  DeleteSkillRequest,
   DiscoverModelsResponse,
   DuplicateEntryRequestBody,
   ExistingSogmaSite,
@@ -127,6 +128,8 @@ import type {
   PublishersResponse,
   PutFileRequestBody,
   PutFileResponse,
+  RenameSkillRequest,
+  RestoreSkillRequest,
   RootPathsResponse,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
@@ -448,6 +451,31 @@ export async function fetchSkills(): Promise<SkillsResponse> {
 export async function fetchSkillFile(address: string): Promise<SkillFileResponse> {
   return request<SkillFileResponse>(`/api/space/skills/file?address=${encodeURIComponent(address)}`, {
     fallback: "Couldn't read the skill's file",
+  });
+}
+
+export async function postRenameSkill(from: string, to: string): Promise<void> {
+  await requestVoid("/api/space/skills/rename", {
+    method: "POST",
+    body: { from, to } satisfies RenameSkillRequest,
+    fallback: "Couldn't rename the skill",
+  });
+}
+
+/** `trash` as the dialog showed it: the server reads a missing one as true. */
+export async function postDeleteSkill(folder: string, trash: boolean): Promise<void> {
+  await requestVoid("/api/space/skills/delete", {
+    method: "POST",
+    body: { folder, trash } satisfies DeleteSkillRequest,
+    fallback: "Couldn't delete the skill",
+  });
+}
+
+export async function postRestoreSkill(entry: string, name: string): Promise<NewSkillResponse> {
+  return request<NewSkillResponse>("/api/space/skills/restore", {
+    method: "POST",
+    body: { entry, name } satisfies RestoreSkillRequest,
+    fallback: "Couldn't restore the skill",
   });
 }
 

@@ -1,6 +1,5 @@
 import { dirnameOf, isLibraryPath } from "../src/protocol/rootedPath.ts";
 import {
-  fetchAppletInfo,
   fetchFile,
   fetchLayout,
   fetchLibraries,
@@ -278,7 +277,14 @@ async function main(): Promise<void> {
       createTree,
       createHistorySection,
       tagsSection: createTagsSection({ tags: tagVocabulary, contextMenu, commands, context: commandContext }),
-      skillsSection: createSkillsSection({ spaceTrust: () => spaceTrust, dialog: () => dialog, tabs: () => tabs }),
+      skillsSection: createSkillsSection({
+        spaceTrust: () => spaceTrust,
+        dialog: () => dialog,
+        tabs: () => tabs,
+        contextMenu,
+        moveToTrash: files.moveToTrash,
+        flushPendingSave,
+      }),
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
@@ -793,26 +799,11 @@ async function main(): Promise<void> {
   });
   for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed]) on(chat.follow);
 
-  // The welcome banner is rendered whether or not the Console is shown, and
-  // awaited before tabs are restored: a reopened file writes its problems to
-  // the Console, and a banner landing after them would sit below.
-  async function loadVersion(): Promise<void> {
-    let version = "";
-    try {
-      const info = await fetchAppletInfo();
-      versionRow.show(info);
-      version = info.version;
-    } catch {
-      // Best-effort — the settings row stays blank and the banner omits the version.
-    }
-    modelConsole.welcome(version ? `Welcome to ${APP_NAME} v${version}` : `Welcome to ${APP_NAME}`);
-  }
-
   // Both before space.refresh(): its first render reflects the saved folds,
   // and an open from the tree lands among the restored tabs.
   await Promise.all([collapsed.load(), tabs.restore()]);
   sidebarViews.restore();
-  await Promise.all([space.loadName(), space.refresh(), loadVersion()]);
+  await Promise.all([space.loadName(), space.refresh(), versionRow.load(APP_NAME)]);
   await tabs.showRestored();
   takeLinkRequests(window.pragmaElectron, { tabs, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();

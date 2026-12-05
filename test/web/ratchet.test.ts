@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 
 // Line ceilings, counted the way `wc -l` counts (newline characters).
 const LINE_CEILINGS: Record<string, number> = {
-  "web/main.ts": 826,
+  "web/main.ts": 817,
   "web/flow/xyflowAdapter.ts": 766,
 };
 

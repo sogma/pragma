@@ -249,10 +249,9 @@ export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
     .sort((a, b) => (a.type !== b.type ? (a.type === "directory" ? -1 : 1) : a.name.localeCompare(b.name)));
 }
 
-/** One entry of `.trash/`, by a bare name, never a path: the trash is the one
- * place Pragma writes under a dot segment, and only an entry the listing
- * shows can be named. */
-function trashEntryPath(rootDir: string, name: unknown): string {
+/** One entry of `.trash/`, by a bare name, never a path: only an entry the
+ * listing shows can be named. */
+export function trashEntryPath(rootDir: string, name: unknown): string {
   if (typeof name !== "string" || !name || isHiddenName(name) || name.includes("/") || name.includes("\\")) {
     throw new PathAccessError(400, "name must be one entry of the trash");
   }

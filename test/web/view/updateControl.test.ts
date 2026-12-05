@@ -26,12 +26,14 @@ function setup(bridge?: Partial<PragmaElectronBridge>) {
   const showPage = vi.fn();
   commands.register({ id: "settings.open", label: "Open Settings", run: (_, category) => showPage(category) });
   const logEntry = vi.fn();
-  const row = wireUpdateControl(page, { alert, bindToggle, commands, modelConsole: { logEntry } });
+  const welcome = vi.fn();
+  const row = wireUpdateControl(page, { alert, bindToggle, commands, modelConsole: { logEntry, welcome } });
   return {
     row,
     commands,
     showPage,
     logEntry,
+    welcome,
     button: page.querySelector<HTMLButtonElement>("#setting-check-updates") as HTMLButtonElement,
     status: page.querySelector<HTMLElement>("#setting-update-status") as HTMLElement,
     versionValue: page.querySelector<HTMLElement>("#setting-version-value") as HTMLElement,
@@ -76,6 +78,24 @@ describe("Release notes", () => {
     const { row, releaseNotesLine } = setup(electron("linux", true));
     row.show({ version: "0.4.0" });
     expect(releaseNotesLine.hidden).toBe(true);
+  });
+
+  it("loads the running version into the row and the welcome banner, or welcomes without it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ version: "0.4.0" })),
+    );
+    const { row, versionValue, welcome } = setup();
+    await row.load("Pragma");
+    expect(versionValue.textContent).toBe("version 0.4.0");
+    expect(welcome).toHaveBeenLastCalledWith("Welcome to Pragma v0.4.0");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 500 })),
+    );
+    await row.load("Pragma");
+    expect(welcome).toHaveBeenLastCalledWith("Welcome to Pragma");
   });
 });
 

@@ -5,15 +5,26 @@ import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { loadGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
 import type {
+  DeleteSkillRequest,
   NewSkillRequest,
   NewSkillResponse,
   PutFileRequestBody,
   PutFileResponse,
+  RenameSkillRequest,
+  RestoreSkillRequest,
   SkillFileResponse,
   SkillsResponse,
 } from "../../protocol/api.ts";
 import { noteKnown, writeDocument } from "../history.ts";
-import { createSkill, listSkills, skillFilePath, skillsVersion } from "../skills.ts";
+import {
+  createSkill,
+  deleteSkill,
+  listSkills,
+  renameSkill,
+  restoreSkill,
+  skillFilePath,
+  skillsVersion,
+} from "../skills.ts";
 import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
 import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
@@ -44,6 +55,35 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const listed = await listSkills(spaceRoot);
     const trusted = isTrusted(spaceRoot);
     return c.json<SkillsResponse>({ ...listed, version: shownVersion(listed.version, trusted), trusted });
+  });
+
+  app.all("/api/space/skills/rename", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const body = (await c.req.json().catch(() => ({}))) as Incoming<RenameSkillRequest>;
+    if (typeof body.from !== "string" || typeof body.to !== "string") {
+      return c.text("A rename takes the skill's folder and its new name", 400);
+    }
+    await renameSkill(spaceRoot, body.from, body.to);
+    return c.body(null, 204);
+  });
+
+  // Into the trash unless the request says `false`: a missing field never
+  // means a real removal.
+  app.all("/api/space/skills/delete", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const body = (await c.req.json().catch(() => ({}))) as Incoming<DeleteSkillRequest>;
+    if (typeof body.folder !== "string") return c.text("A delete takes the skill's folder", 400);
+    await deleteSkill(spaceRoot, body.folder, body.trash !== false);
+    return c.body(null, 204);
+  });
+
+  app.all("/api/space/skills/restore", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const body = (await c.req.json().catch(() => ({}))) as Incoming<RestoreSkillRequest>;
+    if (typeof body.entry !== "string" || typeof body.name !== "string") {
+      return c.text("A restore takes the trash entry and the skill's name", 400);
+    }
+    return c.json<NewSkillResponse>(await restoreSkill(spaceRoot, body.entry, body.name));
   });
 
   // A skill file saves through the one write that keeps the text it

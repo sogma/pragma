@@ -69,10 +69,14 @@ export function pruned(history: TabHistory, current: Tab, keep: (place: Place) =
   return { back: tidy(history.back), forward: tidy(history.forward) };
 }
 
-/** `history` with each place `rename` gives a new path re-pointed there. */
+/** `history` with each place `rename` gives a new path re-pointed there, a
+ * skill's place by its address. */
 export function repathed(history: TabHistory, rename: (path: string) => string | undefined): TabHistory {
   const follow = (place: Place): Place => {
-    if (place.kind === "skill") return place;
+    if (place.kind === "skill") {
+      const address = rename(place.address);
+      return address === undefined ? place : { ...place, address, state: undefined };
+    }
     const path = rename(place.path);
     return path === undefined ? place : { ...place, path };
   };

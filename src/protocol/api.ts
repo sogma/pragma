@@ -230,6 +230,29 @@ export interface NewSkillResponse {
   address: string;
 }
 
+// POST /api/space/skills/rename: moves the skill folder `from` to `to` and
+// sets its SKILL.md's `name` to match. `from` is the folder as listed, which
+// may break the name rule; `to` must keep it.
+export interface RenameSkillRequest {
+  from: string;
+  to: string;
+}
+
+// POST /api/space/skills/delete: the skill folder `folder` into the space's
+// `.trash/`, or removed for good only when `trash` is false.
+export interface DeleteSkillRequest {
+  folder: string;
+  trash: boolean;
+}
+
+// POST /api/space/skills/restore: the trash entry `entry` back among the
+// skills as `name`, its SKILL.md's `name` set to match. Answers a
+// NewSkillResponse.
+export interface RestoreSkillRequest {
+  entry: string;
+  name: string;
+}
+
 export const CHANGES_HEADER = "X-Pragma-Changes";
 
 // The entries a request wrote into a space or library, rooted, which the page
@@ -619,6 +642,9 @@ export interface LinkedFromResponse {
 export interface TrashEntry {
   name: string;
   type: "file" | "directory";
+  /** A folder holding a SKILL.md, which can go back among the skills: the
+   * name its frontmatter gives, when it gives one. */
+  skill?: { name?: string };
 }
 
 export interface TrashResponse {

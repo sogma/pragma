@@ -4,12 +4,12 @@
 // below a root is, and nothing else under `.agents/` is listed or read.
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
-import type { SkillEntry, SkillFileEntry } from "../protocol/api.ts";
+import type { SkillEntry, SkillFileEntry, TrashEntry } from "../protocol/api.ts";
 import { entryNameKey, isHiddenName } from "../protocol/entryName.ts";
-import { editFrontmatter } from "../protocol/frontmatter.ts";
+import { editFrontmatter, readFrontmatter } from "../protocol/frontmatter.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import {
@@ -21,6 +21,8 @@ import {
 } from "../protocol/skills.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
 import { hiddenBelow, linkBelow } from "./entryOnDisk.ts";
+import { moveSkillHistory, writeDocument } from "./history.ts";
+import { moveEntryToTrash, trashEntryPath } from "./spaceFiles.ts";
 import { recordWrite } from "./writtenPaths.ts";
 
 /** The most files a skill lists: as many as the MCP skills extension
@@ -154,8 +156,8 @@ async function readSkill(skill: WalkedSkill): Promise<SkillEntry> {
 
 /** A request about a skill the space can't take, worded for the writer. */
 export class SkillRequestError extends Error {
-  readonly status: 400 | 409;
-  constructor(message: string, status: 400 | 409 = 400) {
+  readonly status: 400 | 404 | 409;
+  constructor(message: string, status: 400 | 404 | 409 = 400) {
     super(message);
     this.status = status;
   }
@@ -207,10 +209,7 @@ export async function createSkill(
   if (problem) throw new SkillRequestError(problem);
   const dir = path.join(skillsDir(spaceRoot), name);
   refuseLink(spaceRoot, dir);
-  const taken = (await readdir(skillsDir(spaceRoot)).catch((): string[] => [])).find(
-    (folder) => entryNameKey(folder) === entryNameKey(name),
-  );
-  if (taken !== undefined) throw new SkillRequestError(`A skill named “${taken}” is already here`, 409);
+  await refuseTaken(spaceRoot, name);
   const filePath = path.join(dir, SKILL_FILE);
   const address = formatSkillAddress(name, SKILL_FILE);
   recordWrite(address, filePath);
@@ -220,4 +219,110 @@ export async function createSkill(
     throw error.code === "EEXIST" ? new SkillRequestError(`A skill named “${name}” is already here`, 409) : error;
   });
   return { address, filePath };
+}
+
+// A name a skill folder already has, folded as entry names are; `except` is
+// the folder being renamed, which may take its own name in another case.
+async function refuseTaken(spaceRoot: string, name: string, except?: string): Promise<void> {
+  const taken = (await readdir(skillsDir(spaceRoot)).catch((): string[] => [])).find(
+    (folder) => folder !== except && entryNameKey(folder) === entryNameKey(name),
+  );
+  if (taken !== undefined) throw new SkillRequestError(`A skill named “${taken}” is already here`, 409);
+}
+
+// A listed skill's folder by its name on disk, which may break the name rule:
+// a rename is how such a skill is mended.
+async function skillFolder(spaceRoot: string, folder: unknown): Promise<string> {
+  if (typeof folder !== "string" || segmentRefused(folder))
+    throw new SkillRequestError("A skill is named by its folder");
+  const dir = path.join(skillsDir(spaceRoot), folder);
+  refuseLink(spaceRoot, dir);
+  if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) {
+    throw new SkillRequestError(`No skill “${folder}” is here`, 404);
+  }
+  return dir;
+}
+
+const segmentRefused = (name: string) =>
+  !name || name === "." || name === ".." || isHiddenName(name) || /[/\\]/.test(name);
+
+// SKILL.md's text with `name` set, read before anything moves, so a
+// frontmatter that doesn't read stops a rename whole. Undefined when the
+// skill has no SKILL.md or already says `name`.
+async function renamedHead(spaceRoot: string, dir: string, name: string): Promise<string | undefined> {
+  const file = path.join(dir, SKILL_FILE);
+  refuseLink(spaceRoot, file);
+  const content = await readFile(file, "utf8").catch(() => undefined);
+  if (content === undefined) return undefined;
+  const { data, error } = readFrontmatter(content);
+  if (error !== undefined) {
+    throw new SkillRequestError(`Its ${SKILL_FILE}'s frontmatter doesn't read, so its name can't follow: ${error}`);
+  }
+  const renamed = editFrontmatter(content, { ...data, name });
+  return renamed === content ? undefined : renamed;
+}
+
+/** Renames a skill: its folder moves to `to` and its SKILL.md's `name` is set
+ * to match, the versions of its files following it. */
+export async function renameSkill(spaceRoot: string, from: string, to: string): Promise<void> {
+  const problem = skillNameProblem(to);
+  if (problem) throw new SkillRequestError(problem);
+  const fromDir = await skillFolder(spaceRoot, from);
+  const toDir = path.join(skillsDir(spaceRoot), to);
+  refuseLink(spaceRoot, toDir);
+  await refuseTaken(spaceRoot, to, from);
+  const head = await renamedHead(spaceRoot, fromDir, to);
+  if (from !== to) {
+    recordWrite(formatSkillAddress(from), fromDir);
+    recordWrite(formatSkillAddress(to), toDir);
+    await rename(fromDir, toDir);
+    await moveSkillHistory(spaceRoot, formatSkillAddress(from), formatSkillAddress(to));
+  }
+  if (head !== undefined) await writeDocument(spaceRoot, path.join(toDir, SKILL_FILE), head, { source: "edit" });
+}
+
+/** Moves a skill into the space's `.trash/`, or removes it for good when
+ * `trash` is false. */
+export async function deleteSkill(spaceRoot: string, folder: string, trash: boolean): Promise<void> {
+  const dir = await skillFolder(spaceRoot, folder);
+  recordWrite(formatSkillAddress(folder), dir);
+  if (trash) await moveEntryToTrash(spaceRoot, dir);
+  else await rm(dir, { recursive: true });
+}
+
+/** Whether a trash entry is a skill: a folder, not a link, holding a
+ * SKILL.md file, with the name its frontmatter gives. */
+export async function trashedSkill(spaceRoot: string, entry: TrashEntry): Promise<TrashEntry["skill"]> {
+  if (entry.type !== "directory") return undefined;
+  const dir = trashEntryPath(spaceRoot, entry.name);
+  if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) return undefined;
+  const file = path.join(dir, SKILL_FILE);
+  if (!(await lstat(file).catch(() => undefined))?.isFile()) return undefined;
+  const { data } = readFrontmatter(await readFile(file, "utf8").catch(() => ""));
+  const name = typeof data.name === "string" ? data.name.trim() : "";
+  return name ? { name } : {};
+}
+
+/** Puts a skill from the trash back among the skills as `name`, its
+ * SKILL.md's `name` set to match unless its frontmatter doesn't read, which
+ * the section then marks for repair. */
+export async function restoreSkill(spaceRoot: string, entry: string, name: string): Promise<{ address: string }> {
+  const problem = skillNameProblem(name);
+  if (problem) throw new SkillRequestError(problem);
+  const source = trashEntryPath(spaceRoot, entry);
+  if ((await trashedSkill(spaceRoot, { name: entry, type: "directory" })) === undefined) {
+    throw new SkillRequestError(`“${entry}” in the trash is no skill: it holds no ${SKILL_FILE}`);
+  }
+  const dir = path.join(skillsDir(spaceRoot), name);
+  refuseLink(spaceRoot, dir);
+  await refuseTaken(spaceRoot, name);
+  const head = await renamedHead(spaceRoot, source, name).catch((error: unknown) => {
+    if (error instanceof SkillRequestError) return undefined;
+    throw error;
+  });
+  recordWrite(formatSkillAddress(name), dir);
+  await mkdir(skillsDir(spaceRoot), { recursive: true });
+  await rename(source, dir);
+  if (head !== undefined) await writeDocument(spaceRoot, path.join(dir, SKILL_FILE), head, { source: "edit" });
+  return { address: formatSkillAddress(name, SKILL_FILE) };
 }

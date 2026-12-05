@@ -1,29 +1,48 @@
 // The Skills section under the space tree: the folders in `.agents/skills/`
 // at the space root, which the tree hides. A skill opens to its files, and
 // its Markdown files open in tabs. One that breaks the format is marked with
-// what to fix, and one kept from models with that.
+// what to fix, and one kept from models with that. A skill is renamed in its
+// row and deleted from its menu, and a deleted one comes back from the Trash.
 //
 // An untrusted space's skills are listed all the same, with the way to trust
 // it, since none reaches the copilot until then.
 
 import { formatSkillAddress, isAgentsAddress } from "../../../src/protocol/agentsAddress.ts";
-import type { SkillEntry, SkillsResponse } from "../../../src/protocol/api.ts";
+import type { SkillEntry, SkillsResponse, TrashEntry } from "../../../src/protocol/api.ts";
 import { SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, skillNameProblem } from "../../../src/protocol/skills.ts";
 import { isMarkdownFile } from "../../../src/protocol/types.ts";
-import { fetchSkills, postNewSkill } from "../../core/apiClient.ts";
-import { fileTypeClass, fileTypeLabel } from "../../core/paths.ts";
+import {
+  ApiError,
+  fetchSkills,
+  postDeleteSkill,
+  postNewSkill,
+  postRenameSkill,
+  postRestoreSkill,
+} from "../../core/apiClient.ts";
+import { fileTypeClass, fileTypeLabel, removalLabel } from "../../core/paths.ts";
 import { onWritten } from "../../core/written.ts";
 import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
+import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
 import type { DialogService } from "../../services/dialog.ts";
+import type { ContextMenuService } from "../../services/menus.ts";
+import { describeUnsaved, type SaveQueueState } from "../../services/saveQueue.ts";
+import type { Setting } from "../../services/settings.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
 import type { Tabs } from "../../services/tabs.ts";
 
 export interface SkillsSectionDeps {
   /** Asks whether to trust the open space, as Source Control's Trust does. */
   spaceTrust(): { askForOpenSpace(): Promise<void> };
-  dialog(): Pick<DialogService, "form">;
-  tabs(): Pick<Tabs, "openSkill">;
+  dialog(): Pick<DialogService, "form" | "confirm" | "prompt">;
+  tabs(): Pick<Tabs, "openSkill" | "repath" | "followMove" | "dropDeleted">;
+  contextMenu: Pick<ContextMenuService, "open">;
+  /** Whether Delete offers the trash, read as each menu and confirmation
+   * opens. */
+  moveToTrash: Pick<Setting<boolean>, "get">;
+  /** Writes anything still queued, resolving to the queue's state when
+   * something is still unwritten. */
+  flushPendingSave(): Promise<SaveQueueState | undefined>;
 }
 
 export interface SkillsSection {
@@ -35,6 +54,8 @@ export interface SkillsSection {
   refresh(): void;
   // Where the section's header shows how many skills it lists.
   showCountIn(setCount: (text: string) => void): void;
+  // Puts a skill from the Trash back among the skills.
+  restore(entry: TrashEntry): Promise<void>;
 }
 
 const PRIVATE = "Private: kept from every model";
@@ -61,6 +82,8 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   let setCount: ((text: string) => void) | undefined;
   // Open for the session.
   const open = new Set<string>();
+  // The skill whose name is being typed in its row.
+  let renaming: string | undefined;
 
   // Only the latest read draws: one that lands late would draw an older list.
   let reads = 0;
@@ -121,7 +144,20 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     const label = el("span", "node-label");
     label.setAttribute("aria-expanded", String(isOpen));
     label.dataset.skill = skill.folder;
-    label.append(renderTreeIcon({ glyph: "skill" }, "Skill"), el("span", "node-name", skill.folder));
+    label.append(renderTreeIcon({ glyph: "skill" }, "Skill"));
+    if (renaming === skill.folder) {
+      label.classList.add("editing");
+      const input = el("input");
+      input.type = "text";
+      input.value = skill.folder;
+      input.maxLength = SKILL_NAME_MAX;
+      input.setAttribute("aria-label", "Skill's name");
+      attachEditInputHandlers(input, (value) => void rename(skill.folder, value.trim()), stopRenaming);
+      label.append(input);
+      row.append(label);
+      return row;
+    }
+    label.append(el("span", "node-name", skill.folder));
     if (skill.description) {
       const caption = el("span", "caption skill-description", skill.description);
       caption.dataset.tooltipOverflow = "";
@@ -133,6 +169,10 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     ];
     if (marks.length > 0) label.append(markRow(marks));
     actionable(label, () => toggle(skill.folder));
+    label.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      deps.contextMenu.open({ items: rowActions(skill.folder), at: { x: event.clientX, y: event.clientY } });
+    });
     row.append(label);
     if (isOpen) row.append(fileList(skill));
     return row;
@@ -195,9 +235,114 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   }
   const actions = [createSectionAction("New skill", "plus", newSkill)];
 
+  function rowActions(folder: string) {
+    return [
+      { label: "Rename…", run: () => startRenaming(folder) },
+      { label: removalLabel(deps.moveToTrash.get()), group: "delete", danger: true, run: () => confirmDelete(folder) },
+    ];
+  }
+
+  function startRenaming(folder: string): void {
+    renaming = folder;
+    render();
+    const input = list.querySelector<HTMLInputElement>(".skill-row .editing input");
+    input?.focus();
+    input?.select();
+  }
+
+  function stopRenaming(): void {
+    renaming = undefined;
+    render();
+  }
+
+  // Unsaved edits are written first, or one would land at the old address
+  // once the folder has moved. A refused name says why, as the tree's does.
+  async function rename(from: string, to: string): Promise<void> {
+    stopRenaming();
+    if (!to || to === from) return;
+    const problem = skillNameProblem(to);
+    if (problem) return window.alert(problem);
+    const unsaved = await deps.flushPendingSave();
+    if (unsaved) return window.alert(describeUnsaved(unsaved, "renaming"));
+    try {
+      await postRenameSkill(from, to);
+    } catch (error) {
+      return window.alert(error instanceof Error ? error.message : "Couldn't rename the skill.");
+    }
+    if (open.delete(from)) open.add(to);
+    const [before, after] = [formatSkillAddress(from), formatSkillAddress(to)];
+    deps.tabs().repath(before, after);
+    await refresh();
+    await deps.tabs().followMove(after);
+  }
+
+  // The setting as read when the dialog opened, so the action is the one its
+  // labels name.
+  function confirmDelete(folder: string): void {
+    const trash = deps.moveToTrash.get();
+    void deps.dialog().confirm({
+      title: trash ? `Move "${folder}" skill to trash` : `Delete "${folder}" skill`,
+      message: trash
+        ? "This skill and its files will be moved to the Trash."
+        : "This permanently deletes the skill and its files. This cannot be undone.",
+      confirmLabel: removalLabel(trash),
+      busyLabel: trash ? "Moving…" : "Deleting…",
+      danger: true,
+      failureMessage: trash ? "Failed to move to the Trash." : "Failed to delete.",
+      action: async () => {
+        await postDeleteSkill(folder, trash);
+        deps.tabs().dropDeleted(formatSkillAddress(folder));
+        await refresh();
+      },
+    });
+  }
+
+  // Back under the name its SKILL.md gives, when the format takes it and no
+  // skill has it; otherwise the name is asked, since a stepped name such as
+  // "review 2" is one the format refuses.
+  async function restore(entry: TrashEntry): Promise<void> {
+    const wanted = entry.skill?.name;
+    let why = "Give it a name: lowercase letters, digits and single hyphens.";
+    if (wanted !== undefined && !skillNameProblem(wanted)) {
+      try {
+        await restored(entry.name, wanted);
+        return;
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 409)) {
+          return window.alert(error instanceof Error ? error.message : "Couldn't restore the skill.");
+        }
+        why = `${error.message}. Restore this one under another name.`;
+      }
+    }
+    void deps.dialog().prompt({
+      title: "Restore skill",
+      icon: { glyph: "skill" },
+      message: why,
+      label: "Name",
+      value: wanted ?? "",
+      submitLabel: "Restore",
+      validate: (value) => skillNameProblem(value.trim()),
+      submit: async (value) => {
+        try {
+          await restored(entry.name, value.trim());
+          return undefined;
+        } catch (error) {
+          return error instanceof Error ? error.message : "Couldn't restore the skill.";
+        }
+      },
+    });
+  }
+
+  async function restored(entry: string, name: string): Promise<void> {
+    await postRestoreSkill(entry, name);
+    open.add(name);
+    await refresh();
+  }
+
   function render(): void {
     const skills = listed?.skills ?? [];
     for (const folder of [...open]) if (!skills.some((skill) => skill.folder === folder)) open.delete(folder);
+    if (!skills.some((skill) => skill.folder === renaming)) renaming = undefined;
     trust.hidden = !listed || listed.trusted || skills.length === 0;
     message.textContent = !listed
       ? "Couldn't read the skills."
@@ -227,5 +372,6 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     showCountIn(set) {
       setCount = set;
     },
+    restore,
   };
 }

@@ -7,7 +7,7 @@
 // Activation is published *before* the pane mounts: chrome that must be torn
 // down (the group's title bar) has to go before the next pane can re-mount it.
 
-import { parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
+import { isAgentsAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind, isAppletFile } from "../../src/protocol/types.ts";
@@ -166,7 +166,8 @@ export interface Tabs {
    * a kind only one group may show, or a running Applet. */
   openCopies(): string[];
   /** Re-points every tab at or under `from` to the same place under `to`,
-   * in every group. Resolves whether any tab moved. */
+   * in every group, a skill tab by its address. Resolves whether any tab
+   * moved. */
   repath(from: string, to: string): boolean;
   /** After a move re-pointed tabs to `to`: a pane showing one that holds its
    * own copy of the file (a flow, table or applet) reads it again at
@@ -263,10 +264,11 @@ function under(path: string, from: string): boolean {
   return path === from || path.startsWith(`${from}/`);
 }
 
-/** Whether `tab` shows the entry at `from` or something inside it. */
+/** Whether `tab` shows the entry at `from` or something inside it, a skill
+ * tab by its address. */
 function shownUnder(tab: Tab, from: string): boolean {
-  const path = tabPath(tab);
-  return path !== undefined && under(path, from);
+  const key = tabCopyKey(tab);
+  return key !== undefined && under(key, from);
 }
 
 /** Whether a saved skill tab's address names a file a skill tab can show. */
@@ -1185,7 +1187,14 @@ export function createTabs(deps: TabsDeps): Tabs {
         // file, so re-pointing it is what keeps a gallery, table, applet or
         // image open rather than closing and reopening it.
         group.tabs = group.tabs.map((tab) => {
-          if (tab.kind === "empty" || tab.kind === "skill") return tab;
+          if (tab.kind === "empty") return tab;
+          if (tab.kind === "skill") {
+            const address = rename(tab.address);
+            if (address === undefined) return tab;
+            changed = true;
+            // A rename rewrites SKILL.md, so the editor's copy is read again.
+            return { ...tab, address, state: undefined };
+          }
           const path = rename(tab.path);
           if (path === undefined) return tab;
           changed = true;
@@ -1200,9 +1209,9 @@ export function createTabs(deps: TabsDeps): Tabs {
     async followMove(to) {
       for (const group of workspace.groups()) {
         const tab = activeTabOf(group);
-        const path = tabPath(tab);
-        if (path === undefined || tab.kind === "document" || tab.kind === "applet-source") continue;
-        if (under(path, to)) await renderActive(group);
+        const key = tabCopyKey(tab);
+        if (key === undefined || tab.kind === "document" || tab.kind === "applet-source") continue;
+        if (under(key, to)) await renderActive(group);
       }
     },
 
@@ -1235,7 +1244,9 @@ export function createTabs(deps: TabsDeps): Tabs {
       }
       // Before the landing, so the folder's tab takes a history the deleted entry is already out of.
       rewriteHistories((history, tab) => pruned(history, tab, (place) => !shownUnder(place, path)));
-      for (const group of landing) void openFolderIn(group, dirnameOf(path));
+      // A skill has no folder in any tree to land on.
+      for (const group of landing)
+        void (isAgentsAddress(path) ? renderActive(group) : openFolderIn(group, dirnameOf(path)));
       if (anyAffected) listChanged();
     },
 

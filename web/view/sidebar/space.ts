@@ -409,6 +409,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   onWritten((paths, through) => {
     const inTree = (path: string) => !isLibraryPath(path) && !isAgentsAddress(path);
     if (paths.some(inTree) && !spaceTree.listingCovers(through)) refreshOnce();
+    // A skill deleted or restored changes the Trash, which no tree lists.
+    if (paths.some(isAgentsAddress)) void reloadTrash();
   });
   onPresetsChanged(() => renderPresets());
 
@@ -1077,9 +1079,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       entryLabel.className = "node-label";
       entryLabel.dataset.tooltip = entry.name;
       entryLabel.appendChild(
-        entry.type === "directory"
-          ? renderTreeIcon({ glyph: "folder" }, "Folder")
-          : renderTreeIcon({ glyph: typeClass }, fileTypeLabel(typeClass)),
+        entry.skill
+          ? renderTreeIcon({ glyph: "skill" }, "Skill")
+          : entry.type === "directory"
+            ? renderTreeIcon({ glyph: "folder" }, "Folder")
+            : renderTreeIcon({ glyph: typeClass }, fileTypeLabel(typeClass)),
       );
       const entryName = document.createElement("span");
       entryName.className = "node-name";
@@ -1294,6 +1298,14 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   });
   type TrashTarget = { entry: TrashEntry | null };
   commands.register({
+    id: "trash.restoreSkill",
+    label: "Restore to Skills",
+    when: (_, arg?: TrashTarget) => Boolean(arg?.entry?.skill),
+    run: (_, arg?: TrashTarget) => {
+      if (arg?.entry) void deps.skillsSection.restore(arg.entry);
+    },
+  });
+  commands.register({
     id: "trash.deletePermanently",
     label: "Delete Permanently",
     when: (_, arg?: TrashTarget) => Boolean(arg?.entry),
@@ -1308,6 +1320,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     run: () => void confirmEmptyTrash(),
   });
   menus.register("trash", [
+    { command: "trash.restoreSkill", group: "restore" },
     { command: "trash.deletePermanently", group: "delete", danger: true },
     // Only on the Trash title, so it never sits next to a single item's delete.
     {

@@ -10,7 +10,7 @@
 // "Automatic updates" shows only in the desktop app: it gates the launch
 // check, which a browser tab doesn't make.
 import type { AppletInfoResponse, UpdateStatus } from "../../src/protocol/api.ts";
-import { fetchUpdateCheck } from "../core/apiClient.ts";
+import { fetchAppletInfo, fetchUpdateCheck } from "../core/apiClient.ts";
 import { must } from "../lib/dom.ts";
 import { openExternalLink } from "../lib/externalLinks.ts";
 import type { bindToggle } from "../lib/toggleRow.ts";
@@ -23,8 +23,9 @@ export interface UpdateControlDeps {
   /** The Settings dialog's own, handed in since a view never imports one. */
   bindToggle: typeof bindToggle;
   commands: CommandRegistry;
-  /** Takes a failed check's reason, which the status line leaves out. */
-  modelConsole: Pick<ModelConsole, "logEntry">;
+  /** Takes a failed check's reason, which the status line leaves out, and
+   * the welcome banner naming the version. */
+  modelConsole: Pick<ModelConsole, "logEntry" | "welcome">;
 }
 
 function statusText(status: UpdateStatus, autoDownloads: boolean): string {
@@ -58,6 +59,10 @@ export const INSTALL_STEPS =
 export interface VersionRow {
   /** Names the running version, and links its release notes when it has some. */
   show(info: AppletInfoResponse): void;
+  /** Reads the running version into the row and the Console's welcome
+   * banner. Await it before the restored tabs show: a reopened file writes
+   * its problems to the Console, and a banner landing after them sits below. */
+  load(appName: string): Promise<void>;
 }
 
 /** Wires the controls inside `page`, the Settings body. */
@@ -78,6 +83,17 @@ export function wireUpdateControl(page: HTMLElement, deps: UpdateControlDeps): V
       versionValue.textContent = `version ${info.version}`;
       releaseNotesUrl = info.releaseNotesUrl;
       releaseNotesLine.hidden = !releaseNotesUrl;
+    },
+    async load(appName) {
+      let version = "";
+      try {
+        const info = await fetchAppletInfo();
+        row.show(info);
+        version = info.version;
+      } catch {
+        // Best-effort: the row stays blank and the banner omits the version.
+      }
+      deps.modelConsole.welcome(version ? `Welcome to ${appName} v${version}` : `Welcome to ${appName}`);
     },
   };
 

@@ -1,7 +1,26 @@
-import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createSkill, listSkills, SkillRequestError, skillFilePath, skillsVersion } from "../../src/server/skills.ts";
+import {
+  createSkill,
+  deleteSkill,
+  listSkills,
+  renameSkill,
+  restoreSkill,
+  SkillRequestError,
+  skillFilePath,
+  skillsVersion,
+  trashedSkill,
+} from "../../src/server/skills.ts";
 import { createSpaceReader } from "../../src/server/spaceReader.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -174,6 +193,119 @@ describe("making a skill", () => {
     await expect(createSkill(space, "review", "Reviews.")).rejects.toThrow(
       ".agents is a link, which Pragma doesn't follow",
     );
+  });
+});
+
+// A refusal as [status, message], so one line checks both.
+const refusal = (attempt: Promise<unknown>) =>
+  attempt.then(
+    () => undefined,
+    (error: unknown) => (error instanceof SkillRequestError ? [error.status, error.message] : error),
+  );
+const read = (relative: string) => readFileSync(path.join(space, relative), "utf8");
+
+describe("renaming a skill", () => {
+  it("moves its folder and sets its name, keeping the rest of SKILL.md as written", async () => {
+    put(".agents/skills/review/SKILL.md", "---\n# kept\nname: review\ndescription: Reviews.\n---\n\nBody.\n");
+    put(".agents/skills/review/references/pacing.md", "Pacing.\n");
+    await renameSkill(space, "review", "critique");
+    expect(existsSync(path.join(space, ".agents/skills/review"))).toBe(false);
+    expect(read(".agents/skills/critique/SKILL.md")).toBe(
+      "---\n# kept\nname: critique\ndescription: Reviews.\n---\n\nBody.\n",
+    );
+    expect(read(".agents/skills/critique/references/pacing.md")).toBe("Pacing.\n");
+  });
+
+  it("mends a folder the name rule refuses, and a name that disagrees with its folder", async () => {
+    put(".agents/skills/Bad Name/SKILL.md", "---\nname: bad\ndescription: Bad.\n---\n");
+    await renameSkill(space, "Bad Name", "bad-name");
+    expect(read(".agents/skills/bad-name/SKILL.md")).toBe("---\nname: bad-name\ndescription: Bad.\n---\n");
+    put(".agents/skills/outline/SKILL.md", "---\nname: other\ndescription: Outlines.\n---\n");
+    await renameSkill(space, "outline", "outline");
+    expect(read(".agents/skills/outline/SKILL.md")).toBe("---\nname: outline\ndescription: Outlines.\n---\n");
+    expect((await listSkills(space)).skills.map((skill) => skill.problems)).toEqual([[], []]);
+  });
+
+  it("takes its own name in another case, and a skill with no SKILL.md moves alone", async () => {
+    put(".agents/skills/Review/SKILL.md", "---\nname: Review\ndescription: Reviews.\n---\n");
+    await renameSkill(space, "Review", "review");
+    expect(readdirSync(path.join(space, ".agents/skills"))).toEqual(["review"]);
+    put(".agents/skills/empty/notes.md", "Notes.\n");
+    await renameSkill(space, "empty", "filled");
+    expect(read(".agents/skills/filled/notes.md")).toBe("Notes.\n");
+  });
+
+  it("refuses a name the format won't take or a skill has, a missing skill, and a frontmatter that doesn't read", async () => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews."));
+    put(".agents/skills/Outline/SKILL.md", skillFile("Outline", "Outlines."));
+    put(".agents/skills/broken/SKILL.md", "---\nname: [\n---\n");
+    expect(await refusal(renameSkill(space, "review", "Critique"))).toEqual([
+      400,
+      "Its name takes only lowercase letters, digits and single hyphens",
+    ]);
+    expect(await refusal(renameSkill(space, "review", "outline"))).toEqual([
+      409,
+      "A skill named “Outline” is already here",
+    ]);
+    expect(await refusal(renameSkill(space, "gone", "here"))).toEqual([404, "No skill “gone” is here"]);
+    expect(await refusal(renameSkill(space, "../review", "here"))).toEqual([400, "A skill is named by its folder"]);
+    const [status, message] = (await refusal(renameSkill(space, "broken", "mended"))) as [number, string];
+    expect([status, message.startsWith("Its SKILL.md's frontmatter doesn't read")]).toEqual([400, true]);
+    expect(existsSync(path.join(space, ".agents/skills/broken"))).toBe(true);
+  });
+});
+
+describe("deleting and restoring a skill", () => {
+  it("moves it into the space's .trash/, where it reads as a skill by its frontmatter's name", async () => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews."));
+    put(".trash/review/notes.md", "A folder already trashed under the name.\n");
+    await deleteSkill(space, "review", true);
+    expect(existsSync(path.join(space, ".agents/skills/review"))).toBe(false);
+    expect(readdirSync(path.join(space, ".trash")).sort()).toEqual(["review", "review 2"]);
+    expect(await trashedSkill(space, { name: "review 2", type: "directory" })).toEqual({ name: "review" });
+    expect(await trashedSkill(space, { name: "review", type: "directory" })).toBeUndefined();
+  });
+
+  it("removes it for good only when asked", async () => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews."));
+    await deleteSkill(space, "review", false);
+    expect(existsSync(path.join(space, ".agents/skills/review"))).toBe(false);
+    expect(existsSync(path.join(space, ".trash"))).toBe(false);
+  });
+
+  it("restores it under the name asked, setting SKILL.md's name to match", async () => {
+    put(".trash/review 2/SKILL.md", skillFile("review", "Reviews."));
+    expect(await restoreSkill(space, "review 2", "critique")).toEqual({ address: "agents:skills/critique/SKILL.md" });
+    expect(read(".agents/skills/critique/SKILL.md")).toBe(
+      "---\nname: critique\ndescription: Reviews.\n---\n\nSteps for review.\n",
+    );
+    expect(existsSync(path.join(space, ".trash/review 2"))).toBe(false);
+  });
+
+  it("restores one whose frontmatter doesn't read as written, for the section to mark", async () => {
+    put(".trash/broken/SKILL.md", "---\nname: [\n---\n");
+    expect(await trashedSkill(space, { name: "broken", type: "directory" })).toEqual({});
+    await restoreSkill(space, "broken", "broken");
+    expect(read(".agents/skills/broken/SKILL.md")).toBe("---\nname: [\n---\n");
+  });
+
+  it("refuses a name taken or refused, and an entry that is no skill", async () => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews."));
+    put(".trash/review/SKILL.md", skillFile("review", "Reviews."));
+    put(".trash/notes/notes.md", "Notes.\n");
+    expect(await refusal(restoreSkill(space, "review", "review"))).toEqual([
+      409,
+      "A skill named “review” is already here",
+    ]);
+    expect(await refusal(restoreSkill(space, "review", "Review 2"))).toEqual([
+      400,
+      "Its name takes only lowercase letters, digits and single hyphens",
+    ]);
+    expect(await refusal(restoreSkill(space, "notes", "notes"))).toEqual([
+      400,
+      "“notes” in the trash is no skill: it holds no SKILL.md",
+    ]);
+    await expect(restoreSkill(space, "gone", "gone")).rejects.toThrow('"gone" is not in the trash');
   });
 });
 

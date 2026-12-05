@@ -13,6 +13,7 @@ import type {
   TrashSettings,
 } from "../../protocol/api.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
+import { trashedSkill } from "../skills.ts";
 import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash } from "../spaceFiles.ts";
 import type { RouteContext } from "./shared.ts";
 
@@ -32,7 +33,14 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
   app.all("/api/space/trash", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
-    return c.json<TrashResponse>({ entries: await listTrash(spaceRoot) });
+    const entries = await listTrash(spaceRoot);
+    const marked = await Promise.all(
+      entries.map(async (entry) => {
+        const skill = await trashedSkill(spaceRoot, entry);
+        return skill ? { ...entry, skill } : entry;
+      }),
+    );
+    return c.json<TrashResponse>({ entries: marked });
   });
 
   app.all("/api/space/trash/delete", async (c) => {

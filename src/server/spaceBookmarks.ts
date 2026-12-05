@@ -2,9 +2,9 @@
 // group at a time against the file as it stands, as `_tags.json` is, so a
 // change made from another window, or by hand, survives the next one here.
 //
-// The one place Pragma writes under a dot besides the trash
-// (docs/architecture.md's Space identity and state ownership). No route names a
-// path here: the writer resolves its own fixed file, never a request's.
+// A dot-prefixed write the server selects itself (docs/architecture.md's
+// Space identity and state ownership). No route names a path here: the
+// writer resolves its own fixed file, never a request's.
 import { lstatSync } from "node:fs";
 import type { SpaceBookmark, SpaceBookmarkItem, SpaceBookmarksResponse } from "../protocol/api.ts";
 import {

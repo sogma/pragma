@@ -14,6 +14,7 @@ import {
 import { skillHistoryStore } from "../../src/server/historyStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
+import { renameSkill } from "../../src/server/skills.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
@@ -240,6 +241,16 @@ describe("a skill's files", () => {
     await vi.waitFor(async () =>
       expect(await keptOfSkill(root, "agents:skills/review/SKILL.md")).toEqual(["as served"]),
     );
+  });
+
+  it("follow a rename, which keeps SKILL.md as it was before its name changed", async () => {
+    const before = "---\nname: review\ndescription: Reviews.\n---\n";
+    const root = await space({ ".agents/skills/review/SKILL.md": before, ".agents/skills/review/notes.md": "a" });
+    await writeDocument(root, path.join(root, ".agents/skills/review/notes.md"), "b", { source: "edit" });
+    await renameSkill(root, "review", "critique");
+    expect(await keptOfSkill(root, "agents:skills/critique/notes.md")).toEqual(["a"]);
+    expect(await keptOfSkill(root, "agents:skills/critique/SKILL.md")).toEqual([before]);
+    expect(await keptOfSkill(root, "agents:skills/review/notes.md")).toEqual([]);
   });
 });
 
