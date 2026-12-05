@@ -174,6 +174,38 @@ export interface SpaceChangesResponse {
   files?: Record<string, string | null>;
 }
 
+// GET /api/space/skills: the skills in the space root's `.agents/skills/`,
+// each by its folder's name, addressed `agents:skills/<folder>`.
+export interface SkillsResponse {
+  // Moves whenever a skill's files change, and with the space's trust.
+  version: string;
+  // Whether the space is trusted: no skill reaches a model in one that isn't.
+  trusted: boolean;
+  // `.agents` or `.agents/skills` when that is a link, which is never
+  // followed: nothing is listed then.
+  linked?: string;
+  skills: SkillEntry[];
+}
+
+export interface SkillEntry {
+  folder: string;
+  name?: string;
+  description?: string;
+  // Each rule of the format the skill breaks, worded for whoever fixes it.
+  problems: string[];
+  // Kept from every model: its SKILL.md is marked private, or its
+  // frontmatter doesn't read.
+  private: boolean;
+  // Its files, from its folder, SKILL.md first.
+  files: SkillFileEntry[];
+}
+
+export interface SkillFileEntry {
+  path: string;
+  // Kept from every model, as a private document is.
+  private?: boolean;
+}
+
 export const CHANGES_HEADER = "X-Pragma-Changes";
 
 // The entries a request wrote into a space or library, rooted, which the page
