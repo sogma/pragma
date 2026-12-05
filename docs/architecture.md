@@ -166,7 +166,7 @@ Every server write to a space document preserves replaced text and the write sou
 
 ### Moves and references
 
-A move repaths tabs and scans documents after renaming to rewrite references: reading the documents themselves, never the document index, resolving paths, excluding code and isolating unreadable-file failures. Responses identify changed paths to prevent stale-buffer overwrites; affected publications enter the publish queue. A bookmark follows its entry through a move or delete.
+A move repaths tabs and scans documents after renaming to rewrite references: reading the documents themselves, never the document index, resolving paths, excluding code and isolating unreadable-file failures. Responses identify changed paths to prevent stale-buffer overwrites; affected publications enter the publish queue. A bookmark follows its entry through a move or delete. A move back that passes a move's reported `wasAfter` and `rewrites` restores the folder's order and every rewritten path as written.
 
 Rewrites are host-only, unavailable to Applets and Flows. Grant-bound Flow configuration and Applet manifests stay unchanged. Frontmatter rewrites cover only folder references in `AGENTS.md` `pragma:` blocks.
 
