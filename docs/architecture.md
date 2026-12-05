@@ -114,6 +114,8 @@ For a missing folder, Electron and local servers may choose the most recent surv
 
 **Git runs only in a trusted space:** repository config can execute programs during status or fetch. The host registry records both trust and refusal; no git command runs without trust.
 
+**A space's skills reach a model only in a trusted space:** a skill can steer the copilot as a repository's config can steer git.
+
 ### State follows its owner
 
 | State | Owner and persistence contract |
