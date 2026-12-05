@@ -22,10 +22,13 @@ vi.mock("../../../../web/core/apiClient.ts", () => ({
     if (failing) throw new Error("down");
     return answer;
   }),
+  postNewSkill: vi.fn(async (name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
 }));
 
-const { fetchSkills } = await import("../../../../web/core/apiClient.ts");
+const { fetchSkills, postNewSkill } = await import("../../../../web/core/apiClient.ts");
+const { notifyWritten } = await import("../../../../web/core/written.ts");
 const { createSkillsSection } = await import("../../../../web/view/sidebar/skills.ts");
+type FormOptions = import("../../../../web/services/dialog.ts").FormOptions;
 
 const review: SkillEntry = {
   folder: "review",
@@ -38,14 +41,38 @@ const review: SkillEntry = {
 
 function section() {
   const trustSpace = vi.fn(async () => {});
+  const openSkill = vi.fn(async () => {});
+  // The form New skill opens, kept so a test can fill and submit it.
+  let form: FormOptions | undefined;
+  const dialog = {
+    form: vi.fn(async (options: FormOptions) => {
+      form = options;
+      return null;
+    }),
+  };
   const setCount = vi.fn();
-  const skills = createSkillsSection({ trustSpace });
+  const skills = createSkillsSection({
+    spaceTrust: () => ({ askForOpenSpace: trustSpace }),
+    dialog: () => dialog,
+    tabs: () => ({ openSkill }),
+  });
   skills.showCountIn(setCount);
   const body = skills.body;
   const rows = () => [...body.querySelectorAll<HTMLElement>(".skill-row > .node-label")];
   const message = () => body.querySelector<HTMLElement>(".stack-section-message");
   const trust = () => body.querySelector<HTMLElement>(".skills-trust");
-  return { skills, body, rows, message, trust, trustSpace, setCount, followed: () => followed };
+  return {
+    skills,
+    body,
+    rows,
+    message,
+    trust,
+    trustSpace,
+    openSkill,
+    setCount,
+    form: () => form,
+    followed: () => followed,
+  };
 }
 
 describe("the Skills section", () => {
@@ -83,6 +110,55 @@ describe("the Skills section", () => {
     expect(rows()[0].getAttribute("aria-expanded")).toBe("true");
     rows()[0].click();
     expect(body.querySelectorAll(".skill-file")).toHaveLength(0);
+  });
+
+  it("opens a skill's Markdown files in tabs, and lists any other file only", async () => {
+    answer = { version: "v1", trusted: true, skills: [{ ...review, files: [...review.files, { path: "run.py" }] }] };
+    const { body, rows, openSkill } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    rows()[0].click();
+    const file = (path: string) =>
+      [...body.querySelectorAll<HTMLElement>(".skill-file > .node-label")].find(
+        (label) => label.querySelector(".node-name")?.textContent === path,
+      );
+    file("references/pacing.md")?.click();
+    expect(openSkill).toHaveBeenLastCalledWith("agents:skills/review/references/pacing.md");
+    file("run.py")?.click();
+    expect(openSkill).toHaveBeenCalledTimes(1);
+    expect(file("run.py")?.getAttribute("role")).toBeNull();
+  });
+
+  it("makes a skill from its name and description, and opens its SKILL.md", async () => {
+    const { skills, form, openSkill } = section();
+    skills.actions[0].click();
+    const opened = form();
+    expect(opened?.fields.map((field) => field.id)).toEqual(["name", "description"]);
+    expect(opened?.validate?.({ name: "Review Draft", description: "Reviews." })).toBe(
+      "Its name takes only lowercase letters, digits and single hyphens",
+    );
+    expect(opened?.validate?.({ name: "review-draft", description: " " })).toBe(
+      "Say what the skill does, and when to use it.",
+    );
+    expect(await opened?.submit?.({ name: "review-draft", description: " Reviews a draft. " })).toBeUndefined();
+    expect(postNewSkill).toHaveBeenLastCalledWith("review-draft", "Reviews a draft.");
+    expect(openSkill).toHaveBeenLastCalledWith("agents:skills/review-draft/SKILL.md");
+
+    vi.mocked(postNewSkill).mockRejectedValueOnce(new Error("A skill named “review-draft” is already here"));
+    expect(await opened?.submit?.({ name: "review-draft", description: "Again." })).toBe(
+      "A skill named “review-draft” is already here",
+    );
+  });
+
+  it("reads the skills again when this window writes one", async () => {
+    const { rows } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    const reads = vi.mocked(fetchSkills).mock.calls.length;
+    notifyWritten(["notes/a.md"]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(vi.mocked(fetchSkills).mock.calls.length).toBe(reads);
+    // Every section made in this file hears it, so only a rise is counted.
+    notifyWritten(["agents:skills/outline/SKILL.md"]);
+    await vi.waitFor(() => expect(vi.mocked(fetchSkills).mock.calls.length).toBeGreaterThan(reads));
   });
 
   it("marks a skill that breaks the format with each problem, and one kept from models", async () => {

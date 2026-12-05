@@ -1,23 +1,36 @@
 // The Skills section under the space tree: the folders in `.agents/skills/`
-// at the space root, which the tree hides. A skill opens to its files. One
-// that breaks the format is marked with what to fix, and one kept from
-// models with that. An untrusted space's skills are listed all the same,
-// with the way to trust it, since none reaches the copilot until then.
+// at the space root, which the tree hides. A skill opens to its files, and
+// its Markdown files open in tabs. One that breaks the format is marked with
+// what to fix, and one kept from models with that.
+//
+// An untrusted space's skills are listed all the same, with the way to trust
+// it, since none reaches the copilot until then.
 
+import { formatSkillAddress, isAgentsAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { SkillEntry, SkillsResponse } from "../../../src/protocol/api.ts";
-import { fetchSkills } from "../../core/apiClient.ts";
+import { SKILL_DESCRIPTION_MAX, SKILL_NAME_MAX, skillNameProblem } from "../../../src/protocol/skills.ts";
+import { isMarkdownFile } from "../../../src/protocol/types.ts";
+import { fetchSkills, postNewSkill } from "../../core/apiClient.ts";
 import { fileTypeClass, fileTypeLabel } from "../../core/paths.ts";
+import { onWritten } from "../../core/written.ts";
 import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
+import { createSectionAction } from "../../lib/sectionStack.ts";
+import type { DialogService } from "../../services/dialog.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
+import type { Tabs } from "../../services/tabs.ts";
 
 export interface SkillsSectionDeps {
   /** Asks whether to trust the open space, as Source Control's Trust does. */
-  trustSpace(): Promise<void>;
+  spaceTrust(): { askForOpenSpace(): Promise<void> };
+  dialog(): Pick<DialogService, "form">;
+  tabs(): Pick<Tabs, "openSkill">;
 }
 
 export interface SkillsSection {
   // What the Space panel holds under the section's header.
   readonly body: HTMLElement;
+  // The header's own actions: New skill.
+  readonly actions: HTMLElement[];
   // Reads the skills afresh and draws them.
   refresh(): void;
   // Where the section's header shows how many skills it lists.
@@ -68,13 +81,16 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   trustButton.addEventListener("click", () => {
     trustWords.textContent = UNTRUSTED;
     trustWords.classList.remove("is-error");
-    deps.trustSpace().then(
-      () => refresh(),
-      (error: unknown) => {
-        trustWords.textContent = error instanceof Error ? error.message : "Couldn't trust the space.";
-        trustWords.classList.add("is-error");
-      },
-    );
+    deps
+      .spaceTrust()
+      .askForOpenSpace()
+      .then(
+        () => refresh(),
+        (error: unknown) => {
+          trustWords.textContent = error instanceof Error ? error.message : "Couldn't trust the space.";
+          trustWords.classList.add("is-error");
+        },
+      );
   });
 
   function mark(kind: "private" | "problem", text: string): HTMLElement {
@@ -122,7 +138,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     return row;
   }
 
-  // Listed only: a skill's files open from here once they can be edited.
+  // A Markdown file opens in a tab; any other is listed only.
   function fileList(skill: SkillEntry): HTMLUListElement {
     const rows = el("ul", "skill-files");
     for (const file of skill.files) {
@@ -131,11 +147,53 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       const type = fileTypeClass(file.path);
       label.append(renderTreeIcon({ glyph: type }, fileTypeLabel(type)), el("span", "node-name", file.path));
       if (file.private) label.append(markRow([mark("private", PRIVATE)]));
+      const address = formatSkillAddress(skill.folder, file.path);
+      if (isMarkdownFile(file.path)) actionable(label, () => void deps.tabs().openSkill(address));
+      label.dataset.address = address;
       row.append(label);
       rows.append(row);
     }
     return rows;
   }
+
+  // The format's two fields, then its SKILL.md in a tab to write the rest.
+  function newSkill(): void {
+    void deps.dialog().form({
+      title: "New skill",
+      icon: { glyph: "skill" },
+      fields: [
+        {
+          id: "name",
+          label: "Name",
+          placeholder: "review-draft",
+          maxLength: SKILL_NAME_MAX,
+          description: "Lowercase letters, digits and single hyphens. It names the skill's folder too.",
+        },
+        {
+          id: "description",
+          label: "Description",
+          placeholder: "What it does, and when to use it",
+          multiline: true,
+          rows: 3,
+          maxLength: SKILL_DESCRIPTION_MAX,
+        },
+      ],
+      submitLabel: "Create",
+      validate: ({ name, description }) =>
+        skillNameProblem(name.trim()) ??
+        (description.trim() ? undefined : "Say what the skill does, and when to use it."),
+      submit: async ({ name, description }) => {
+        try {
+          const { address } = await postNewSkill(name.trim(), description.trim());
+          void deps.tabs().openSkill(address);
+          return undefined;
+        } catch (error) {
+          return error instanceof Error ? error.message : "Couldn't make the skill.";
+        }
+      },
+    });
+  }
+  const actions = [createSectionAction("New skill", "plus", newSkill)];
 
   function render(): void {
     const skills = listed?.skills ?? [];
@@ -156,10 +214,15 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     () => readAt,
     () => void refresh(),
   );
+  // A skill this window made shows at once, not at the next ask.
+  onWritten((paths) => {
+    if (paths.some(isAgentsAddress)) void refresh();
+  });
   void refresh();
 
   return {
     body,
+    actions,
     refresh: () => void refresh(),
     showCountIn(set) {
       setCount = set;

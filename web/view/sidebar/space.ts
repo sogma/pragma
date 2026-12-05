@@ -377,6 +377,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       title: "Skills",
       glyph: "skill",
       body: deps.skillsSection.body,
+      actions: deps.skillsSection.actions,
       open: settings.skillsSectionOpen,
       height: settings.skillsSectionHeight,
       onOpen: deps.skillsSection.refresh,
