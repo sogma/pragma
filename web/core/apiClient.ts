@@ -195,6 +195,7 @@ import type {
   TemplateNameResponse,
   ThumbnailUsageResponse,
   TrashEntry,
+  TrashFileResponse,
   TrashResponse,
   TrashSettings,
   UpdateRowResponse,
@@ -369,6 +370,11 @@ export type Tab = (
   // lists, so the tab has no `path`, and a surface that acts on a tab's file
   // passes it by.
   | { kind: "skill"; address: string; state?: EditorState; scrollTop?: number }
+  // A file at the top of the space's trash, by its name there, drawn as a
+  // link's preview draws it. It has no `path` for the same reason a skill's
+  // tab has none, and is never kept with the layout: the file is on its way
+  // out.
+  | { kind: "trash"; name: string }
   | { kind: "empty" }
 ) & {
   // Back and Forward, for the session only. A blank tab may carry one too:
@@ -388,10 +394,10 @@ export function isCarriedTab(tab: Tab): tab is CarriedTab {
   return tab.kind === "find-context" || tab.kind === "version" || tab.kind === "proposal";
 }
 
-/** The rooted path of what a tab shows, or undefined for a blank tab and a
- * skill's, whose file no rooted path names. */
+/** The rooted path of what a tab shows, or undefined for a blank tab, a
+ * skill's and a trashed file's, whose file no rooted path names. */
 export function tabPath(tab: Tab): string | undefined {
-  return tab.kind === "empty" || tab.kind === "skill" ? undefined : tab.path;
+  return tab.kind === "empty" || tab.kind === "skill" || tab.kind === "trash" ? undefined : tab.path;
 }
 
 /** What the save queue and the change ask know a tab's copy by: its path,
@@ -968,6 +974,13 @@ export async function fetchLinkedFrom(paths: readonly string[]): Promise<LinkedF
 export async function fetchTrash(): Promise<TrashEntry[]> {
   const body = await request<TrashResponse>("/api/space/trash", { fallback: "Failed to load the trash" });
   return body.entries;
+}
+
+/** A note, a Table or a screenplay at the top of the trash, for its preview. */
+export async function fetchTrashFile(name: string): Promise<TrashFileResponse> {
+  return request<TrashFileResponse>(`/api/space/trash/file?name=${encodeURIComponent(name)}`, {
+    fallback: "Couldn't read the file in the trash",
+  });
 }
 
 export async function postDeleteFromTrash(name: string): Promise<void> {

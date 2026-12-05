@@ -179,6 +179,14 @@ describe("the status bar's path", () => {
     expect(path.textContent).toBe("~/.agents/skills/review/SKILL.md");
     expect(path.dataset.tooltip).toBe("user:.agents/skills/review/SKILL.md");
   });
+
+  // The tree hides the trash too, so a trashed file's path opens nothing.
+  it("shows a trashed file's path as text", () => {
+    const { statusbar, path } = setup();
+    statusbar.setPath(".trash/gone.md");
+    expect(folders(path)).toEqual([]);
+    expect(path.textContent).toBe(".trash/gone.md");
+  });
 });
 
 describe("the status bar's notices", () => {

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { TrashEntry } from "../protocol/api.ts";
+import { TRASH_FOLDER, type TrashEntry } from "../protocol/api.ts";
 import { entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
 import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/frontmatter.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
@@ -67,8 +67,6 @@ export function findNameCollision(dir: string, name: string, exempt?: string): s
   }
   return undefined;
 }
-
-const TRASH_DIRNAME = ".trash";
 
 /** Writes a file without ever leaving a half-written one behind: a plain
  * writeFile truncates first, so a failure partway destroys the old content.
@@ -230,7 +228,7 @@ export function uniqueEntryName(dir: string, name: string): string {
  * library's deletions stay in that library — a rename across devices would
  * fail, and its own trash is where someone would look for a lost take. */
 export async function moveEntryToTrash(rootDir: string, targetPath: string): Promise<void> {
-  const trashDir = path.join(rootDir, TRASH_DIRNAME);
+  const trashDir = path.join(rootDir, TRASH_FOLDER);
   refuseLink(rootDir, trashDir);
   await mkdir(trashDir, { recursive: true });
   await rename(targetPath, path.join(trashDir, uniqueEntryName(trashDir, path.basename(targetPath))));
@@ -239,7 +237,7 @@ export async function moveEntryToTrash(rootDir: string, targetPath: string): Pro
 /** The top level of a root's `.trash/`, folders first then by name, as the
  * tree orders a folder. A dot-prefixed entry stays hidden, as everywhere. */
 export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
-  const trashDir = path.join(rootDir, TRASH_DIRNAME);
+  const trashDir = path.join(rootDir, TRASH_FOLDER);
   refuseLink(rootDir, trashDir);
   if (!existsSync(trashDir)) return [];
   const entries = await readdir(trashDir, { withFileTypes: true });
@@ -255,7 +253,7 @@ export function trashEntryPath(rootDir: string, name: unknown): string {
   if (typeof name !== "string" || !name || isHiddenName(name) || name.includes("/") || name.includes("\\")) {
     throw new PathAccessError(400, "name must be one entry of the trash");
   }
-  const trashDir = path.join(rootDir, TRASH_DIRNAME);
+  const trashDir = path.join(rootDir, TRASH_FOLDER);
   refuseLink(rootDir, trashDir);
   const target = path.join(trashDir, name);
   // lstat, not exists: a link in the trash is found as itself, never followed.
@@ -277,7 +275,7 @@ export async function deleteFromTrash(rootDir: string, name: unknown): Promise<v
 export async function moveFromTrash(rootDir: string, name: unknown, destinationDir: string): Promise<string> {
   const source = trashEntryPath(rootDir, name);
   // A link would bring whatever it points at into the space.
-  refuseLink(path.join(rootDir, TRASH_DIRNAME), source);
+  refuseLink(path.join(rootDir, TRASH_FOLDER), source);
   if (!statSync(destinationDir, { throwIfNoEntry: false })?.isDirectory()) {
     throw new PathAccessError(404, "No such folder");
   }
@@ -312,7 +310,7 @@ async function dropPublishState(entryPath: string): Promise<void> {
 
 /** Removes everything in `.trash/`, the hidden entries included. */
 export async function emptyTrash(rootDir: string): Promise<void> {
-  const trashDir = path.join(rootDir, TRASH_DIRNAME);
+  const trashDir = path.join(rootDir, TRASH_FOLDER);
   refuseLink(rootDir, trashDir);
   await rm(trashDir, { recursive: true, force: true });
 }

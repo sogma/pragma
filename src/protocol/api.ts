@@ -672,6 +672,14 @@ export interface TrashResponse {
   entries: TrashEntry[];
 }
 
+// The folder at a root's top that Delete moves entries into.
+export const TRASH_FOLDER = ".trash";
+
+// GET /api/space/trash/file?name=: a note, a Table or a screenplay at the top
+// of the space's trash, as /api/file reads it, for its preview. A trashed
+// file is in no Class, so its toolkits, Class links and fields are empty.
+export type TrashFileResponse = TextFileResponse | TableFileResponse;
+
 // GET /api/space/sort-keys: the frontmatter keys that hold a sortable value
 // in at least one of the directory's entries, most widely used first.
 export interface SortKeysResponse {

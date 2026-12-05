@@ -297,12 +297,12 @@ async function main(): Promise<void> {
       announce: (text) => editorArea.announce(text),
       onDeleted: (path) => tabs.dropDeleted(path),
       moveToTrash: files.moveToTrash,
+      trashTabs: () => tabs,
       openFindContextResults: (dirPath, result) => tabs.pushFindContext(dirPath, result),
       commands,
       menus,
       contextMenu,
-      // The New Site gate reads a cached publisher list; refresh it as the
-      // menu opens rather than leaving it to whenever the list last loaded.
+      // The New Site gate reads a cached publisher list, fresh as the menu opens.
       beforeMenu: () => void publishers.refresh(),
       newSite: (parentPath) => siteDialogs.openNewSite(parentPath),
       hasPublishers: () => publishers.get().length > 0,

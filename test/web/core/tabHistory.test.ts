@@ -18,6 +18,14 @@ describe("samePlace", () => {
     expect(samePlace(skill(".agents/skills/a/SKILL.md"), skill(".agents/skills/b/SKILL.md"))).toBe(false);
     expect(samePlace(skill(".agents/skills/a/SKILL.md"), doc(".agents/skills/a/SKILL.md"))).toBe(false);
   });
+
+  it("is a trashed file by its name there, and never the space file of that name", () => {
+    const trashed = (name: string): Place => ({ kind: "trash", name });
+    expect(samePlace(trashed("a.md"), trashed("a.md"))).toBe(true);
+    expect(samePlace(trashed("a.md"), trashed("b.md"))).toBe(false);
+    expect(samePlace(trashed("a.md"), doc("a.md"))).toBe(false);
+    expect(samePlace(doc("a.md"), trashed("a.md"))).toBe(false);
+  });
 });
 
 describe("historyAfter", () => {

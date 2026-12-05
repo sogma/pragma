@@ -23,6 +23,7 @@ import {
   OPEN_IN_NEW_TAB,
   pendingFileType,
   removalLabel,
+  trashedPath,
 } from "./core/paths.ts";
 import * as spaceTree from "./core/spaceTree.ts";
 import { contextOfTab } from "./core/tabContext.ts";
@@ -78,6 +79,7 @@ import { isFlowPane } from "./view/panes/flowPane.ts";
 import { isGalleryPane, treeRowTarget } from "./view/panes/galleryPane.ts";
 import { lutPane } from "./view/panes/lutPane.ts";
 import { proposalPane } from "./view/panes/proposalPane.ts";
+import { trashPane } from "./view/panes/trashPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
 import { type AppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "./view/statusbar.ts";
 import { installTabPreview } from "./view/tabPreview.ts";
@@ -529,6 +531,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   panes.register(versionPane({ restore: restoreVersion }));
   panes.register(proposalPane());
   panes.register(lutPane());
+  panes.register(
+    trashPane({
+      readingResolvers: spaceTree.readingResolvers,
+      formats: deps.formats,
+      dialog: deps.dialog(),
+      contextMenu: deps.contextMenu,
+    }),
+  );
 
   // The focused group's pane first, so a document open on both sides takes
   // a proposal where the writer is working.
@@ -998,7 +1008,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         copyPathItem({ group: "file", arg: { file: tab.address } }),
       ];
     }
-    if (!tab || tab.kind === "empty" || isCarriedTab(tab)) return [];
+    if (!tab || tab.kind === "empty" || tab.kind === "trash" || isCarriedTab(tab)) return [];
     const entry = tab.kind === "gallery" ? { folder: tab.path } : { file: tab.path };
     const row = rowOf(tab);
     return [
@@ -1014,21 +1024,26 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       ...(row?.type === "file" ? [removalOf(tab.path)] : []),
     ];
   };
+  const keepsToItsFile = (target: TabTarget): boolean => {
+    const kind = pillTab(target)?.tab.kind;
+    return kind === "skill" || kind === "trash";
+  };
   // What the tab menu and the ⋮ share, in that order, for the tab `target`
   // names. Read on the side and Find act on the focused group's showing tab,
   // so they come only with it; the rest name the tab itself.
   //
-  // A skill's tab keeps to its own file: Find, then Copy path.
+  // A skill's tab and a trashed file's keep to their own file, never split
+  // or read beside: a skill's offers Find, then Copy path.
   const sharedItems = (target: TabTarget, showing: boolean): MenuItem[] => {
-    const skill = pillTab(target)?.tab.kind === "skill";
+    const own = keepsToItsFile(target);
     return [
-      ...(skill
+      ...(own
         ? []
         : [
             { command: "tab.split", arg: target, group: "split" },
             { command: "tab.moveToOtherGroup", arg: target, group: "split" },
           ]),
-      ...(showing && !skill
+      ...(showing && !own
         ? [
             { command: "editor.readToSide", group: "split" },
             { command: "editor.editToSide", group: "split", when: showsDocument },
@@ -1058,7 +1073,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   function openTabMenu(target: TabTarget, event: MouseEvent): void {
     const group = workspace.groupById(target.groupId);
     const showing = group === workspace.focusedGroup() && group.activeTabIndex === target.index;
-    if (pillTab(target)?.tab.kind === "skill") {
+    if (keepsToItsFile(target)) {
       const items: MenuItem[] = [{ command: "tab.close", arg: target, group: "close" }, ...fileItems(target)];
       deps.contextMenu.open({ items, at: { x: event.clientX, y: event.clientY }, ariaLabel: "Tab actions" });
       return;
@@ -1164,7 +1179,8 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     }
     record.stripShows = shows;
     record.view.strip.classList.toggle("unfocused", workspace.groups().length > 1 && !isFocused(group));
-    const key = tabCopyKey(workspace.activeTabOf(group));
+    const active = workspace.activeTabOf(group);
+    const key = active.kind === "trash" ? trashedPath(active.name) : tabCopyKey(active);
     if (key !== undefined) record.statusbar.setPath(key);
   }
 

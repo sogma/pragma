@@ -3,18 +3,23 @@
 // named bare, never as a rooted path — the rooted resolver refuses every
 // hidden segment for a write, and only the space's own trash is reachable
 // here, never a library's.
+import { lstat, readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { loadGlobalConfig, saveGlobalConfig } from "../../config/loadConfig.ts";
 import type {
   DeleteFromTrashRequestBody,
   MoveFromTrashRequestBody,
   MoveFromTrashResponse,
+  TrashFileResponse,
   TrashResponse,
   TrashSettings,
 } from "../../protocol/api.ts";
+import { parseTableFile } from "../../protocol/tableFile.ts";
+import { documentTypeFor, emptyTable, isFountainFile, isMarkdownFile, isTableFile } from "../../protocol/types.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { trashedSkill } from "../skills.ts";
-import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash } from "../spaceFiles.ts";
+import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash, revisionOf, trashEntryPath } from "../spaceFiles.ts";
+import { lockFor } from "./file.ts";
 import type { RouteContext } from "./shared.ts";
 
 export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
@@ -41,6 +46,51 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       }),
     );
     return c.json<TrashResponse>({ entries: marked });
+  });
+
+  // A preview's read: the kinds a link's preview draws, and only a file the
+  // listing shows, never a link. Nothing here notes the text as known or
+  // keeps a version, since nothing ever saves it back.
+  app.all("/api/space/trash/file", async (c) => {
+    if (c.req.method !== "GET") return c.body(null, 405);
+    const name = c.req.query("name") ?? "";
+    const filePath = trashEntryPath(spaceRoot, name);
+    if (!(await lstat(filePath)).isFile()) return c.text(`"${name}" is not a file`, 400);
+    if (!isMarkdownFile(filePath) && !isFountainFile(filePath) && !isTableFile(filePath)) {
+      return c.text("Only a note, a Table or a screenplay shows from the trash", 400);
+    }
+    const bytes = await readFile(filePath);
+    const text = bytes.toString("utf8");
+    const base = { path: name, revision: revisionOf(bytes) };
+    if (isTableFile(filePath)) {
+      const parsed = parseTableFile(text);
+      const table = parsed ?? emptyTable();
+      const locked = lockFor(parsed);
+      return c.json<TrashFileResponse>({
+        kind: "table",
+        ...base,
+        version: table.version,
+        name: table.name,
+        metadata: table.metadata,
+        columns: table.columns,
+        rows: table.rows,
+        layout: table.layout,
+        ...(table.rowHeight === undefined ? {} : { rowHeight: table.rowHeight }),
+        ...(table.card ? { card: table.card } : {}),
+        ...(table.smallCard ? { smallCard: table.smallCard } : {}),
+        toolkits: [],
+        ...(locked ? { locked } : {}),
+      });
+    }
+    return c.json<TrashFileResponse>({
+      kind: "text",
+      ...base,
+      content: text,
+      documentType: documentTypeFor(filePath),
+      toolkits: [],
+      classLinks: [],
+      fields: [],
+    });
   });
 
   app.all("/api/space/trash/delete", async (c) => {

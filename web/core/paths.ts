@@ -2,7 +2,7 @@
 // icon, whether a tab is foreign or read-only, and what a dragged entry
 // carries.
 import { isUserSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
-import type { FolderEntry } from "../../src/protocol/api.ts";
+import { type FolderEntry, TRASH_FOLDER } from "../../src/protocol/api.ts";
 import type { PragmaFileRole } from "../../src/protocol/pragmaFiles.ts";
 import {
   basenameOf,
@@ -379,14 +379,25 @@ export function isForeignRootTab(tab: { kind: string; path?: string }): boolean 
   return tab.path !== undefined && isLibraryPath(tab.path);
 }
 
+/** Where a file in the trash sits, for a person to read: no operation takes
+ * it as a path, since the trash names its entries bare. */
+export function trashedPath(name: string): string {
+  return `${TRASH_FOLDER}/${name}`;
+}
+
+export function isTrashedPath(path: string): boolean {
+  return path.startsWith(`${TRASH_FOLDER}/`);
+}
+
 /** Whether the file behind a tab can be edited — read from the root's
  * registry entry, not assumed from its identity. Unlike the foreign-root
  * accent, this flips the moment a library's permission does, so it is derived
  * on every render, never captured at open. An unparseable path is the
  * server's to reject, so it reads as editable.
  *
- * A user skill's file is only ever read. */
+ * A user skill's file and a trashed one are only ever read. */
 export function isReadOnlyTab(tab: { kind: string; path?: string; address?: string }): boolean {
+  if (tab.kind === "trash") return true;
   if (tab.kind === "skill") return tab.address !== undefined && isUserSkillAddress(tab.address);
   if (tab.path === undefined) return false;
   try {

@@ -558,6 +558,81 @@ describe("a skill's file", () => {
   });
 });
 
+describe("a file in the trash", () => {
+  it("opens in place in a tab of its own kind, reading nothing, and is never kept with the layout", async () => {
+    const { tabs, workspace, deps, log } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openTrashed("gone.md");
+    expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "trash", name: "gone.md" }]);
+    expect(deps.loadFile).toHaveBeenCalledTimes(1);
+    expect(log.at(-1)).toBe("mount trash");
+    expect(tabs.recentPaths()).toEqual(["a.md"]);
+    expect(tabs.openCopies()).toEqual([]);
+    await vi.waitFor(() =>
+      expect(vi.mocked(deps.saveGroups).mock.calls.at(-1)?.[0][0].tabs).toEqual([{ kind: "empty" }]),
+    );
+
+    await tabs.go("back");
+    expect(workspace.activeTab()).toMatchObject({ kind: "document", path: "a.md" });
+    await tabs.go("forward");
+    expect(workspace.activeTab()).toMatchObject({ kind: "trash", name: "gone.md" });
+    await tabs.openNew(GROUP);
+    await tabs.openTrashed("gone.md");
+    expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["trash", "empty"]);
+    expect(workspace.focusedGroup().activeTabIndex).toBe(0);
+  });
+
+  it("stays behind on a split, and opens in the other group too, having nothing to save", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openTrashed("gone.md");
+    await tabs.split();
+    const [left, right] = workspace.groups();
+    expect(right.tabs).toEqual([{ kind: "empty" }]);
+    await tabs.openTrashed("gone.md");
+    expect(workspace.focusedGroup()).toBe(right);
+    expect(left.tabs).toMatchObject([{ kind: "trash", name: "gone.md" }]);
+    expect(right.tabs).toMatchObject([{ kind: "trash", name: "gone.md" }]);
+  });
+
+  it("goes blank once the trash no longer lists it, and Back passes it by", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openTrashed("gone.md");
+    await tabs.openEntry("b.md");
+    await tabs.openNew(GROUP);
+    await tabs.openTrashed("gone.md");
+
+    tabs.trashListed(new Set(["gone.md", "other.md"]));
+    expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["document", "trash"]);
+    tabs.trashListed(new Set(["other.md"]));
+    expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["document", "empty"]);
+
+    await tabs.switchTo(GROUP, 0);
+    await tabs.go("back");
+    expect(workspace.activeTab()).toMatchObject({ kind: "document", path: "a.md" });
+  });
+
+  it("follows its file out of the trash in place, as a note or a Table, keeping Back", async () => {
+    const { tabs, workspace, log } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openTrashed("gone.md");
+    await tabs.openNew(GROUP);
+    await tabs.openTrashed("shots.table.html");
+
+    tabs.movedOutOfTrash("gone.md", "restored/gone.md");
+    expect(workspace.focusedGroup().tabs[0]).toMatchObject({ kind: "document", path: "restored/gone.md" });
+    log.length = 0;
+    tabs.movedOutOfTrash("shots.table.html", "shots.table.html");
+    expect(workspace.activeTab()).toMatchObject({ kind: "table", path: "shots.table.html" });
+    await vi.waitFor(() => expect(log).toContain("mount table shots.table.html"));
+
+    await tabs.switchTo(GROUP, 0);
+    expect(workspace.activeTab()).toMatchObject({ kind: "document", path: "restored/gone.md" });
+    await tabs.go("back");
+    expect(workspace.activeTab()).toMatchObject({ kind: "document", path: "a.md" });
+  });
+});
+
 describe("recentPaths", () => {
   it("starts from the restored tabs, active first, and moves each activation to the front", async () => {
     const { tabs } = await setup({
@@ -1282,7 +1357,15 @@ describe("openBeside", () => {
     const context = await setup({ loadFile: vi.fn(async (path: string) => servedFile(path)), ...overrides });
     const focused: string[] = [];
     context.tabs.onFocus((tab) =>
-      focused.push(tab.kind === "empty" ? "empty" : tab.kind === "skill" ? tab.address : tab.path),
+      focused.push(
+        tab.kind === "empty"
+          ? "empty"
+          : tab.kind === "skill"
+            ? tab.address
+            : tab.kind === "trash"
+              ? tab.name
+              : tab.path,
+      ),
     );
     return { ...context, focused };
   }
@@ -1389,7 +1472,15 @@ describe("two groups", () => {
     const context = await setup({ loadFile: vi.fn(async (path: string) => servedFile(path)), ...overrides });
     const focused: string[] = [];
     context.tabs.onFocus((tab) =>
-      focused.push(tab.kind === "empty" ? "empty" : tab.kind === "skill" ? tab.address : tab.path),
+      focused.push(
+        tab.kind === "empty"
+          ? "empty"
+          : tab.kind === "skill"
+            ? tab.address
+            : tab.kind === "trash"
+              ? tab.name
+              : tab.path,
+      ),
     );
     return { ...context, focused };
   }
@@ -2012,7 +2103,13 @@ describe("a pair that scrolls as one", () => {
 describe("Back and Forward", () => {
   const paths = (workspace: { activeTab(): Tab }) => {
     const tab = workspace.activeTab();
-    return tab.kind === "empty" ? "empty" : tab.kind === "skill" ? tab.address : tab.path;
+    return tab.kind === "empty"
+      ? "empty"
+      : tab.kind === "skill"
+        ? tab.address
+        : tab.kind === "trash"
+          ? tab.name
+          : tab.path;
   };
 
   it("walks the places an open replaced in place, and a new open drops what lay ahead", async () => {

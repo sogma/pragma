@@ -17,6 +17,7 @@ import {
 } from "../../src/protocol/rootedPath.ts";
 import { formatWordCount } from "../core/documentContent.ts";
 import { ensureLibraryPermissions, libraryName, onLibraryNames } from "../core/libraries.ts";
+import { isTrashedPath } from "../core/paths.ts";
 import type { Direction } from "../core/tabHistory.ts";
 import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -366,12 +367,13 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // extension disambiguates same-named files of different kinds.
   function drawPath(filePath: string): void {
     let rooted: RootedPath | undefined;
-    // A skill's folders are ones the tree hides, so none is a button to
-    // open: its path shows as text, a user skill's from `~`.
+    // A skill's folders and the trash are ones the tree hides, so none is a
+    // button to open: the path shows as text, a user skill's from `~`.
     const skillAddress = isSkillAddress(filePath);
+    const hidden = skillAddress || isTrashedPath(filePath);
     const skill = skillAddress ? skillPathOf(filePath) : undefined;
     try {
-      if (!skillAddress) rooted = parseRootedPath(filePath);
+      if (!hidden) rooted = parseRootedPath(filePath);
     } catch {
       // An unparseable path still names a file to someone; show it verbatim,
       // with no folder to open, rather than blanking the bar over a breadcrumb.

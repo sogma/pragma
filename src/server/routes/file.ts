@@ -138,7 +138,7 @@ async function toolkitsOf(
   );
 }
 
-function lockFor(parsed: { version: string } | undefined): DocumentLock | undefined {
+export function lockFor(parsed: { version: string } | undefined): DocumentLock | undefined {
   if (!parsed) return "unreadable";
   return isNewerFormatVersion(parsed.version) ? "newer-format" : undefined;
 }

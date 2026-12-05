@@ -26,6 +26,7 @@ export function samePlace(a: Place, b: Place): boolean {
   if (a.kind === "skill" || b.kind === "skill") {
     return a.kind === "skill" && b.kind === "skill" && a.address === b.address;
   }
+  if (a.kind === "trash" || b.kind === "trash") return a.kind === "trash" && b.kind === "trash" && a.name === b.name;
   return a.path === b.path && (a.kind === "find-context") === (b.kind === "find-context");
 }
 
@@ -70,13 +71,14 @@ export function pruned(history: TabHistory, current: Tab, keep: (place: Place) =
 }
 
 /** `history` with each place `rename` gives a new path re-pointed there, a
- * skill's place by its address. */
+ * skill's place by its address. A trashed file's has no path to follow. */
 export function repathed(history: TabHistory, rename: (path: string) => string | undefined): TabHistory {
   const follow = (place: Place): Place => {
     if (place.kind === "skill") {
       const address = rename(place.address);
       return address === undefined ? place : { ...place, address, state: undefined };
     }
+    if (place.kind === "trash") return place;
     const path = rename(place.path);
     return path === undefined ? place : { ...place, path };
   };

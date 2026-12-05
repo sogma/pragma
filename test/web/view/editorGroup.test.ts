@@ -437,6 +437,29 @@ describe("createEditorGroupView", () => {
     ]);
   });
 
+  it("names a trashed file by its name, says it is in the trash, and wears its type's glyph", () => {
+    const { stripHost, group } = setup();
+    group.renderTabs(
+      [
+        { kind: "trash", name: "draft.md" },
+        { kind: "trash", name: "shots.table.html" },
+      ],
+      0,
+    );
+    const pills = [...stripHost.querySelectorAll<HTMLElement>(".editor-tab")];
+    expect(pills.map((pill) => pill.querySelector(".editor-tab-label")?.textContent)).toEqual(["draft", "shots"]);
+    expect(pills.map((pill) => pill.dataset.tooltip)).toEqual([
+      "draft.md, in the trash",
+      "shots.table.html, in the trash",
+    ]);
+    expect(pills.map((pill) => pill.querySelector<HTMLElement>(".editor-tab-icon")?.dataset.entryIcon)).toEqual([
+      "markdown",
+      "table",
+    ]);
+    // No path, so no hover preview reads it.
+    expect(pills.every((pill) => pill.dataset.spacePath === undefined)).toBe(true);
+  });
+
   it("gives a pill its entry's tree glyph, and none to a plain file", () => {
     const { stripHost, group } = setup();
     group.renderTabs(

@@ -645,6 +645,33 @@ describe("editor area", () => {
     vi.unstubAllGlobals();
   });
 
+  // A trashed file has no path any operation takes, so nothing but Close.
+  it("offers a trashed file's tab only Close", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          kind: "text",
+          path: "gone.md",
+          revision: "r",
+          content: "Gone.\n",
+          documentType: "note",
+          toolkits: [],
+          classLinks: [],
+          fields: [],
+        }),
+      ),
+    );
+    const harness = await setup();
+    registerFileCommands(harness);
+    await harness.tabs.openEntry("a.md");
+    await harness.tabs.openNew("group-1");
+    await harness.tabs.openTrashed("gone.md");
+    expect(harness.root.querySelector(".editor-trash .note-page")?.textContent).toContain("Gone.");
+    expect(pillMenu(harness, 1).map((item) => item.label)).toEqual(["Close"]);
+    vi.unstubAllGlobals();
+  });
+
   // A gallery's tab names its folder, and never offers the folder's trash.
   it("names a tab's file, or a gallery's folder, to the file group, and trashes only a file", async () => {
     const harness = await setup();

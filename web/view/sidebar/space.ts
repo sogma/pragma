@@ -62,6 +62,7 @@ import {
   fileTypeLabel,
   flattenTreeFilePaths,
   hasScope,
+  pageKind,
   removalDialog,
   TRASH_DRAG_TYPE,
   treeTotalsLabel,
@@ -105,6 +106,7 @@ import type { Setting } from "../../services/settings.ts";
 import * as settings from "../../services/settings.ts";
 import type { SidebarView } from "../../services/sidebarViews.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
+import type { Tabs } from "../../services/tabs.ts";
 import {
   amongPresets,
   createTreeActions,
@@ -163,6 +165,10 @@ export interface SpaceViewDeps
   /** Whether Delete offers the trash, read as each menu and confirmation
    * opens, and followed by the Trash section. */
   moveToTrash: Pick<Setting<boolean>, "get" | "subscribe">;
+  /** The tabs on files in the trash, which the Trash section opens and
+   * tells of what the trash holds and what left it. Read at use, as the
+   * tabs are made after this view. */
+  trashTabs(): Pick<Tabs, "openTrashed" | "trashListed" | "movedOutOfTrash">;
   openFindContextResults(dirPath: string, result: FindContextResponse): Promise<void>;
   // The tree's own commands and right-click menu are registered here, with
   // the two contributions only the app can make.
@@ -1042,8 +1048,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // ---- trash -------------------------------------------------------------
 
   async function loadTrash(): Promise<void> {
-    // A trash that won't list only loses its section; the tree still draws.
-    trashEntries = await fetchTrash().catch(() => []);
+    // A trash that won't list only loses its section; the tree still draws,
+    // and a preview stays, as nothing says its file left.
+    const listed = await fetchTrash().catch(() => undefined);
+    trashEntries = listed ?? [];
+    if (listed) deps.trashTabs().trashListed(new Set(listed.map((entry) => entry.name)));
   }
 
   async function reloadTrash(): Promise<void> {
@@ -1051,11 +1060,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     render();
   }
 
-  // Not a tree move: nothing opens an entry in the trash, so no tab or model
-  // has to follow it out, only the tree.
+  // Not a tree move: only a preview opens an entry in the trash, and it has
+  // no model, so it alone follows the file out, to where it landed.
   async function moveOutOfTrash(entry: TrashEntry, dir: string): Promise<void> {
     try {
-      await postMoveFromTrash(entry.name, dir);
+      deps.trashTabs().movedOutOfTrash(entry.name, await postMoveFromTrash(entry.name, dir));
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Failed to move out of the trash.");
       return;
@@ -1064,10 +1073,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     await refresh();
   }
 
-  // Its rows open nothing and take no drop: a trashed document is never
-  // edited where it sits, under a dot segment. A row drags out to the space
-  // tree only. They are drawn as the tree's rows are, so they share its
-  // columns.
+  // A note's, a Table's or a screenplay's row opens it to look at, locked: a
+  // trashed document is never edited where it sits, under a dot segment. Rows
+  // take no drop, and drag out to the space tree only. They are drawn as the
+  // tree's rows are, so they share its columns.
   function renderTrash(): void {
     const count = trashEntries.length;
     trashSection.setHidden(count === 0 && !deps.moveToTrash.get());
@@ -1102,6 +1111,9 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         trashDrag.start(entry);
       });
       entryLabel.addEventListener("contextmenu", (event) => openTrashMenu(event, entry));
+      if (entry.type === "file" && pageKind(entry.name) !== undefined) {
+        entryLabel.addEventListener("click", () => void deps.trashTabs().openTrashed(entry.name));
+      }
       row.append(entryLabel);
       rows.push(row);
     }

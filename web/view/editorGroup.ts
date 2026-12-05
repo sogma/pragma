@@ -97,6 +97,7 @@ export interface EditorGroupOptions {
 function tabLabel(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
   if (tab.kind === "skill") return skillFileLabel(tab.address);
+  if (tab.kind === "trash") return stripExtension(tab.name);
   if (tab.kind === "find-context") return "Find in context";
   if (tab.kind === "gallery") return folderTitle(tab.path);
   if (tab.kind === "version") return `${stripExtension(basenameOf(tab.path))} (${versionWhen(tab.version.time)})`;
@@ -107,6 +108,7 @@ function tabLabel(tab: Tab): string {
 function tabTitle(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
   if (tab.kind === "skill") return tab.address;
+  if (tab.kind === "trash") return `${tab.name}, in the trash`;
   if (tab.kind === "find-context") return `Find in context: ${tab.path || "(space root)"}`;
   if (tab.kind === "version") return `${tab.path}, kept ${dateTimeLabel(tab.version.time)}`;
   if (tab.kind === "proposal") return `${tab.path}, as the copilot ${tab.change.proposed ? "proposes it" : "wrote it"}`;
@@ -139,6 +141,7 @@ function tabIcon(tab: Tab): EntryIcon {
     const { path } = parseSkillAddress(tab.address);
     return { glyph: path === SKILL_FILE ? "skill" : fileTypeClass(path) };
   }
+  if (tab.kind === "trash") return { glyph: fileTypeClass(tab.name) };
   if (tab.kind !== "gallery") return entryIconAt(tab.path, "file");
   const { root, path } = parseRootedPath(tab.path);
   return isLibraryRoot(root) && path === "" ? { glyph: "library" } : entryIconAt(tab.path, "directory");
@@ -151,7 +154,8 @@ function tabIcon(tab: Tab): EntryIcon {
 export function pillContent(tab: Tab): string {
   if (tab.kind === "empty") return "empty";
   const icon = tabIcon(tab);
-  return `${tab.kind}:${tab.kind === "skill" ? tab.address : tab.path}:${icon.glyph ?? ""}${icon.scope ? ":scope" : ""}:${tabLabel(tab)}`;
+  const key = tab.kind === "skill" ? tab.address : tab.kind === "trash" ? tab.name : tab.path;
+  return `${tab.kind}:${key}:${icon.glyph ?? ""}${icon.scope ? ":scope" : ""}:${tabLabel(tab)}`;
 }
 
 const CLOSE_ICON =

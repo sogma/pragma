@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FolderEntry } from "../../../src/protocol/api.ts";
 import { basenameOf, dirnameOf } from "../../../src/protocol/rootedPath.ts";
-import type { LibraryRow, SpaceTreeNode } from "../../../web/core/apiClient.ts";
+import type { LibraryRow, SpaceTreeNode, Tab } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import {
   CHAT_IMAGE_DRAG_TYPE,
@@ -134,7 +134,7 @@ describe("folderTitle", () => {
 });
 
 describe("isReadOnlyTab", () => {
-  it("locks a user skill's file and a read-only library's, never a space skill's or a space file", () => {
+  it("locks a user skill's file, a read-only library's and a trashed one, never a space skill's or a space file", () => {
     setLibraryPermissions([
       { id: "footage", label: "Footage", access: "read-only", missing: false, copilot: "none" },
       { id: "drafts", label: "Drafts", access: "read-write", missing: false, copilot: "none" },
@@ -145,6 +145,8 @@ describe("isReadOnlyTab", () => {
     expect(isReadOnlyTab({ kind: "document", path: "lib:drafts/a.md" })).toBe(false);
     expect(isReadOnlyTab({ kind: "document", path: "notes/a.md" })).toBe(false);
     expect(isReadOnlyTab({ kind: "empty" })).toBe(false);
+    const trashed: Tab = { kind: "trash", name: "a.md" };
+    expect(isReadOnlyTab(trashed)).toBe(true);
   });
 });
 

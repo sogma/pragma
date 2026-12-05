@@ -1062,6 +1062,59 @@ describe("API contract — trash", () => {
     });
   });
 
+  describe("reading an entry for its preview", () => {
+    const read = (name: string) => fetch(`${testServer.baseUrl}/api/space/trash/file?name=${encodeURIComponent(name)}`);
+
+    it("reads a note, a screenplay and a Table as the file routes do, named bare", async () => {
+      await writeFile(path.join(trashDir, "gone.md"), "# Gone\n\nStill here.\n");
+      await writeFile(path.join(trashDir, "gone.fountain"), "INT. ROOM - DAY\n\nQuiet.\n");
+      await writeFile(
+        path.join(trashDir, "gone.table.html"),
+        serializeTableFile({
+          version: "1.0",
+          columns: [{ id: "take", label: "Take", type: "text" }],
+          rows: [{ id: "r1", values: { take: "one" } }],
+        }),
+      );
+
+      const note = await read("gone.md");
+      expect(note.status).toBe(200);
+      expect(await note.json()).toMatchObject({
+        kind: "text",
+        path: "gone.md",
+        content: "# Gone\n\nStill here.\n",
+        documentType: "note",
+        toolkits: [],
+        classLinks: [],
+        fields: [],
+      });
+      expect(await (await read("gone.fountain")).json()).toMatchObject({ kind: "text", documentType: "screenplay" });
+      expect(await (await read("gone.table.html")).json()).toMatchObject({
+        kind: "table",
+        path: "gone.table.html",
+        columns: [{ id: "take", label: "Take", type: "text" }],
+        rows: [{ id: "r1", values: { take: "one" } }],
+        toolkits: [],
+      });
+      // A read leaves the file as it was, and it stays listed.
+      expect(await readFile(path.join(trashDir, "gone.md"), "utf8")).toBe("# Gone\n\nStill here.\n");
+      expect((await listTrash()).map((entry) => entry.name)).toContain("gone.md");
+    });
+
+    it("refuses a folder, a link, a kind no preview draws, and anything but one listed name", async () => {
+      await mkdir(path.join(trashDir, "a-folder.md"));
+      await writeFile(path.join(trashDir, "clip.png"), "not a picture");
+      await writeFile(path.join(trashDir, "a-flow.flow.html"), "<html></html>");
+      for (const name of ["a-folder.md", "a-link.md", "clip.png", "a-flow.flow.html"]) {
+        expect((await read(name)).status, name).toBe(400);
+      }
+      for (const name of ["../kept.md", "site/inner", ".hidden.md", "..", ""]) {
+        expect((await read(name)).status, name).toBe(400);
+      }
+      expect((await read("missing.md")).status).toBe(404);
+    });
+  });
+
   it("empties the whole trash, hidden entries included", async () => {
     expect((await post("/api/space/trash/empty")).status).toBe(204);
     expect(existsSync(trashDir)).toBe(false);

@@ -10,7 +10,7 @@
 import { isSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
-import { documentTypeFor, hasKnownKind, isAppletFile } from "../../src/protocol/types.ts";
+import { documentTypeFor, hasKnownKind, isAppletFile, isTableFile } from "../../src/protocol/types.ts";
 import {
   type FileResponse,
   type FindContextResponse,
@@ -207,6 +207,14 @@ export interface Tabs {
   /** A skill's file, by its address, in the focused group as a
    * tree click opens a file, or its tab already open focused. */
   openSkill(address: string): Promise<void>;
+  /** A file at the top of the trash, by its name there, in the focused group
+   * as a tree click opens a file, or its tab there focused. */
+  openTrashed(name: string): Promise<void>;
+  /** The names the trash holds now: a tab on a file no longer among them
+   * goes blank, as a deleted file's does, and Back and Forward drop it. */
+  trashListed(names: ReadonlySet<string>): void;
+  /** A file moved out of the trash to `path`: its tabs show it there. */
+  movedOutOfTrash(name: string, path: string): void;
   /** Source mode: the running applet's tab becomes its raw source in
    * CodeMirror, an open in the focused group asking for the `code` view. */
   openAppletCode(path: string): Promise<void>;
@@ -234,7 +242,7 @@ export interface Tabs {
 // The thin, serializable shape the layout stores — dropping the view
 // state none of which survives a reload anyway.
 function toLayoutTab(tab: Tab): LayoutTab {
-  if (tab.kind === "empty") return { kind: "empty" };
+  if (tab.kind === "empty" || tab.kind === "trash") return { kind: "empty" };
   if (isCarriedTab(tab)) return { kind: "empty" };
   if (tab.kind === "skill") return { kind: "skill", path: tab.address };
   if (tab.kind === "document" && tab.place) return { kind: tab.kind, path: tab.path, place: tab.place };
@@ -794,6 +802,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     const { to } = arrival;
     if (to.kind === "gallery") return openFolderIn(group, to.path, false, arrival);
     if (to.kind === "skill") return openSkillIn(group, to.address, arrival);
+    if (to.kind === "trash") return openTrashedIn(group, to.name, arrival);
     if (!isCarriedTab(to)) return openInPlace(group, to.path, arrival);
     const token = nextToken(group);
     await deps.flush();
@@ -819,9 +828,20 @@ export function createTabs(deps: TabsDeps): Tabs {
     await deps.mount(group, activeTabOf(group));
   }
 
+  // A trashed file saves nothing, so it may show in both groups.
+  async function openTrashedIn(group: EditorGroup, name: string, arrival?: Step): Promise<void> {
+    const open = group.tabs.findIndex((tab) => tab.kind === "trash" && tab.name === name);
+    if (open !== -1) return switchToIndex(group, open);
+    const token = nextToken(group);
+    await deps.flush();
+    if (!isCurrent(group, token)) return;
+    activate(group, { kind: "trash", name }, false, arrival);
+    await deps.mount(group, activeTabOf(group));
+  }
+
   // What a split brings along: the same file in `target`, in a new tab
   // unless the group shows only a blank one.
-  async function showIn(target: EditorGroup, tab: Exclude<Tab, { kind: "empty" | "skill" }>): Promise<void> {
+  async function showIn(target: EditorGroup, tab: Exclude<Tab, { kind: "empty" | "skill" | "trash" }>): Promise<void> {
     const beside = activeTabOf(target).kind !== "empty";
     if (tab.kind === "gallery" || isCarriedTab(tab)) {
       const open = tabShowing(target, tab.path);
@@ -840,7 +860,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // code's queued edit is on disk before the running view reads it.
   async function showApplet(group: EditorGroup, kind: "applet" | "applet-source", token: number): Promise<void> {
     const tab = activeTabOf(group);
-    if (tab.kind === "empty" || tab.kind === "skill" || tab.kind === kind) return;
+    if (tab.kind === "empty" || tab.kind === "skill" || tab.kind === "trash" || tab.kind === kind) return;
     await deps.flush();
     const file = await deps.loadFile(tab.path);
     if (!isCurrent(group, token) || file.kind !== "applet") return;
@@ -1063,7 +1083,9 @@ export function createTabs(deps: TabsDeps): Tabs {
       const target = await sideGroupOf(from);
       if (!alive(target)) return;
       focusGroup(target.id);
-      if (tab.kind !== "empty" && tab.kind !== "skill" && !SINGLE_GROUP_KINDS.has(tab.kind)) await showIn(target, tab);
+      if (tab.kind !== "empty" && tab.kind !== "skill" && tab.kind !== "trash" && !SINGLE_GROUP_KINDS.has(tab.kind)) {
+        await showIn(target, tab);
+      }
     },
 
     // The tab itself moves, its document reference with it: a file only one
@@ -1187,7 +1209,7 @@ export function createTabs(deps: TabsDeps): Tabs {
         // file, so re-pointing it is what keeps a gallery, table, applet or
         // image open rather than closing and reopening it.
         group.tabs = group.tabs.map((tab) => {
-          if (tab.kind === "empty") return tab;
+          if (tab.kind === "empty" || tab.kind === "trash") return tab;
           if (tab.kind === "skill") {
             const address = rename(tab.address);
             if (address === undefined) return tab;
@@ -1271,6 +1293,37 @@ export function createTabs(deps: TabsDeps): Tabs {
     openFolderToSide,
 
     openSkill: (address) => openSkillIn(workspace.focusedGroup(), address),
+    openTrashed: (name) => openTrashedIn(workspace.focusedGroup(), name),
+
+    trashListed(names) {
+      const gone = (tab: Tab) => tab.kind === "trash" && !names.has(tab.name);
+      let anyAffected = false;
+      for (const group of workspace.groups()) {
+        const affected = emptyTabs(group, gone);
+        if (affected.activeAffected) void renderActive(group);
+        else anyAffected ||= affected.anyAffected;
+      }
+      rewriteHistories((history, tab) => pruned(history, tab, (place) => !gone(place)));
+      if (anyAffected) listChanged();
+    },
+
+    // In place, keeping its history: the preview was the file all along. A
+    // preview shows only a note, a screenplay or a Table.
+    movedOutOfTrash(name, path) {
+      let changed = false;
+      for (const group of workspace.groups()) {
+        group.tabs.forEach((tab, index) => {
+          if (tab.kind !== "trash" || tab.name !== name) return;
+          const shown: Tab = isTableFile(path)
+            ? { kind: "table", path }
+            : { kind: "document", path, documentType: documentTypeFor(path), deferred: true };
+          group.tabs[index] = { ...shown, history: tab.history };
+          changed = true;
+          if (index === group.activeTabIndex) void renderActive(group);
+        });
+      }
+      if (changed) listChanged();
+    },
 
     openAppletCode: (path) => openEntry(path, { view: "code" }),
     async runApplet(path) {

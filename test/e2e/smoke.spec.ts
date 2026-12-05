@@ -186,6 +186,40 @@ test("unmarks the open file's row while a folder's gallery or a blank tab has fo
   await expect(pills).toHaveCount(before);
 });
 
+// A trashed note opens from its Trash row to be read, and its tab follows it
+// back into the space, where it edits again.
+test("previews a trashed note from its Trash row, then follows it out of the trash", async ({ page, request }) => {
+  const name = `trashed-${Date.now()}`;
+  const folder = `${name}-back`;
+  for (const data of [
+    { parentPath: "", name: folder, type: "directory" },
+    { parentPath: "", name: `${name}.md`, type: "file", content: "# Trashed\n\nStill readable.\n" },
+  ]) {
+    expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+  }
+  expect((await request.post("/api/space/delete", { data: { path: `${name}.md` } })).ok()).toBe(true);
+
+  try {
+    await page.goto("/");
+    const toggle = page.locator(".stack-section-toggle", { hasText: "Trash" });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    const row = page.locator(".trash-list .node-label", { hasText: name });
+    await row.click();
+    const preview = page.locator(".editor-trash .note-page");
+    await expect(preview).toContainText("Still readable.");
+    await expect(preview.locator(".editor-title-input")).toHaveJSProperty("readOnly", true);
+    await expect(page.locator(".editor-tab.active")).toContainText(name);
+
+    await dragRow(row, await treeRow(page, folder));
+    const editor = page.locator(".editor-cm");
+    await expect(editor).toContainText("Still readable.");
+    await expect(page.locator(".editor-trash")).toHaveCount(0);
+    await expect(await treeRow(page, `${folder}/${name}.md`)).toBeVisible();
+  } finally {
+    await request.post("/api/space/delete", { data: { path: folder, trash: false } });
+  }
+});
+
 // Rows Shift selects move together, and go to the Trash on one confirmation.
 // The rows and their target share a folder of their own, so they sit
 // together in the tree whatever earlier tests left at the space's top.
