@@ -62,7 +62,7 @@ import {
   fileTypeLabel,
   flattenTreeFilePaths,
   hasScope,
-  pageKind,
+  opensFromTrash,
   removalDialog,
   TRASH_DRAG_TYPE,
   treeTotalsLabel,
@@ -1093,8 +1093,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     await refresh();
   }
 
-  // A note's, a Table's or a screenplay's row opens it to look at, locked: a
-  // trashed document is never edited where it sits, under a dot segment. Rows
+  // A row whose file shows from the trash opens it to look at, locked: a
+  // trashed file is never edited where it sits, under a dot segment. Rows
   // take no drop, and drag out to the space tree only. They are drawn as the
   // tree's rows are, so they share its columns.
   function renderTrash(): void {
@@ -1131,7 +1131,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         trashDrag.start(entry);
       });
       entryLabel.addEventListener("contextmenu", (event) => openTrashMenu(event, entry));
-      if (entry.type === "file" && pageKind(entry.name) !== undefined) {
+      if (entry.type === "file" && opensFromTrash(entry.name)) {
         entryLabel.addEventListener("click", () => void deps.trashTabs().openTrashed(entry.name));
       }
       row.append(entryLabel);

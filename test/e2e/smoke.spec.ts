@@ -210,7 +210,11 @@ test("previews a trashed note from its Trash row, then follows it out of the tra
     await expect(preview.locator(".editor-title-input")).toHaveJSProperty("readOnly", true);
     await expect(page.locator(".editor-tab.active")).toContainText(name);
 
-    await dragRow(row, await treeRow(page, folder));
+    // The tree draws rows a little past its view, and scrolls apart from
+    // the Trash list, so the folder is brought into view on its own.
+    const target = await treeRow(page, folder);
+    await target.scrollIntoViewIfNeeded();
+    await dragRow(row, target);
     const editor = page.locator(".editor-cm");
     await expect(editor).toContainText("Still readable.");
     await expect(page.locator(".editor-trash")).toHaveCount(0);

@@ -235,6 +235,10 @@ function showsLooks(arg: unknown): boolean {
  * `{ file, bookmark, context, looks?, guides?, frame? }`. */
 export const MEDIA_MENU = "media.more";
 
+/** A trashed picture's or clip's ⋮, given what MEDIA_MENU is: only what acts
+ * on the viewer, since nothing takes the file by its path. */
+export const TRASH_MEDIA_MENU = "media.trash.more";
+
 interface MoreOptions {
   /** The context the viewer's tab is seen in, read as the menu opens. */
   context: () => string;

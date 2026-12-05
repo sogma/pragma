@@ -6,7 +6,7 @@
 // (another kind of tab shown), so it announces itself on every load and the
 // pane replays the runtime, the open document and where the reader was.
 import type { SearchQuery } from "@codemirror/search";
-import { fetchFileRaw } from "../../core/apiClient.ts";
+import { fetchFileRaw, trashMediaReads } from "../../core/apiClient.ts";
 import { createPaneFind, type FindCount, type Finder, seedText, slideIn, slideOut } from "../../findCard.ts";
 import { DisposableStore, toDisposable } from "../../lib/disposable.ts";
 import { appendMetaRow, createInspectorSection, el } from "../../lib/dom.ts";
@@ -14,7 +14,7 @@ import { openExternalLink } from "../../lib/externalLinks.ts";
 import { zoomMenu, zoomMenuItems } from "../../lib/zoomPicker.ts";
 import { dispatchFrameRequests, type FrameRequest } from "../../services/capabilityBroker.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
-import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
+import type { EditorPane, EditorPaneDescriptor, PaneGroup } from "../../services/editorPanes.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "../../services/menus.ts";
 import {
   loadPdfRuntime,
@@ -161,18 +161,29 @@ export function pdfPane(
     context.tab.kind === "pdf" ? [{ command: "pdf.goToPage" }, ZOOM] : [],
   );
   menus.register(COMMAND_PALETTE, [{ command: "pdf.goToPage", label: "PDF: Go to page…" }]);
-  const deps: Omit<PdfPaneDeps, "reportReadout"> = {
-    zoom: pdfZoom,
-    loadRuntime: loadPdfRuntime,
-    binaryAsset: pdfBinaryAsset,
-    fetchFile: fetchFileRaw,
-    openLink: openExternalLink,
-  };
   return {
     kind: "pdf",
     chrome: { toolbar: true, readingView: false, statusbar: true, actions: [] },
-    create: (group) => createPdfPane({ ...deps, reportReadout: (text) => group.reportReadout(text) }),
+    create: (group) => createPdfPane({ ...SERVED, reportReadout: (text) => group.reportReadout(text) }),
   };
+}
+
+const SERVED: Omit<PdfPaneDeps, "reportReadout"> = {
+  zoom: pdfZoom,
+  loadRuntime: loadPdfRuntime,
+  binaryAsset: pdfBinaryAsset,
+  fetchFile: fetchFileRaw,
+  openLink: openExternalLink,
+};
+
+/** The PDF pane reading a file at the top of the trash, handed its name as
+ * its tab's path. */
+export function createTrashedPdfPane(group: Pick<PaneGroup, "reportReadout">): PdfPane {
+  return createPdfPane({
+    ...SERVED,
+    fetchFile: trashMediaReads.fetchFile,
+    reportReadout: (text) => group.reportReadout(text),
+  });
 }
 
 interface PageCard {

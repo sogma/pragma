@@ -1113,6 +1113,40 @@ describe("API contract — trash", () => {
       }
       expect((await read("missing.md")).status).toBe(404);
     });
+
+    it("serves a picture's, a clip's or a PDF's bytes by its name, ranges included, and their headers", async () => {
+      const at = (route: string, name: string, init?: RequestInit) =>
+        fetch(`${testServer.baseUrl}/api/space/trash/${route}?name=${encodeURIComponent(name)}`, init);
+      // A JPEG's header under a .png name, which is read by its signature.
+      const frame = Buffer.alloc(19);
+      frame.set([0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x20, 0x03]);
+      const still = Buffer.concat([Buffer.from([0xff, 0xd8]), frame, Buffer.from([0xff, 0xda, 0x00, 0x02])]);
+      await writeFile(path.join(trashDir, "still.png"), still);
+      await writeFile(path.join(trashDir, "take.mov"), isoVideo({ codec: "apch", dataBefore: 4096 }));
+      await writeFile(path.join(trashDir, "script.pdf"), "%PDF-1.4\n");
+
+      const whole = await at("raw", "still.png");
+      expect(whole.status).toBe(200);
+      expect(whole.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await whole.arrayBuffer())).toEqual(still);
+      const head = await at("raw", "take.mov", { method: "HEAD" });
+      expect([head.status, head.headers.get("accept-ranges")]).toEqual([200, "bytes"]);
+      const part = await at("raw", "still.png", { headers: { range: "bytes=0-1" } });
+      expect(part.status).toBe(206);
+      expect([...Buffer.from(await part.arrayBuffer())]).toEqual([0xff, 0xd8]);
+      expect((await at("raw", "script.pdf")).headers.get("content-type")).toBe("application/pdf");
+
+      expect(await (await at("pixel-format", "still.png")).json()).toMatchObject({ colorModel: "rgb", bitDepth: 8 });
+      expect(await (await at("video-format", "take.mov")).json()).toMatchObject({ codec: "ProRes 422 HQ" });
+      expect((await at("video-format", "still.png")).status).toBe(400);
+
+      // Never a note, a folder, a link or any name but one listed.
+      for (const name of ["gone.md", "a-folder.md", "a-link.md", "../kept.md", ".hidden.md", ""]) {
+        expect((await at("raw", name)).status, name).toBe(400);
+      }
+      expect((await at("raw", "missing.png")).status).toBe(404);
+      expect((await at("pixel-format", "a-link.md")).status).toBe(400);
+    });
   });
 
   it("empties the whole trash, hidden entries included", async () => {

@@ -16,6 +16,7 @@ import {
   headFileRaw,
   type PixelFormatResponse,
   rawFileUrl,
+  trashMediaReads,
 } from "../../core/apiClient.ts";
 import { wireEntryDrag } from "../../core/paths.ts";
 import { contextOfTab } from "../../core/tabContext.ts";
@@ -58,7 +59,7 @@ import { contextView } from "../../services/contextViews.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { videoLoop, videoVolume } from "../../services/settings.ts";
-import { type BadgeMenus, badgeMenus, moreOptionsMenu } from "../../services/videoMenu.ts";
+import { type BadgeMenus, badgeMenus, moreOptionsMenu, TRASH_MEDIA_MENU } from "../../services/videoMenu.ts";
 
 export interface MediaPaneDeps {
   // The raw-file route: a `src` for the bytes, and a HEAD against the same
@@ -66,6 +67,11 @@ export interface MediaPaneDeps {
   // file that is gone from one the player cannot decode.
   rawFileUrl: (path: string) => string;
   headFile: (path: string) => Promise<Response>;
+  /** For a file no operation takes by its path, as one in the trash, whose
+   * name the reads above take in its place: the ⋮ opens `menu`, and nothing
+   * drags the file or keeps its In/Out range. Anything acting on the path
+   * would act on the space's file of that name. */
+  pathless?: { menu: string };
 }
 
 export interface ImagePaneDeps extends MediaPaneDeps {
@@ -125,8 +131,8 @@ async function headOf(deps: MediaPaneDeps, path: string): Promise<Response | und
 // The routes are bound here, not handed in by the bootstrap: they are all
 // either pane needs from the app. The pane factories still take them as
 // deps, for tests.
-export function imagePane(contextMenu: ContextMenuService): EditorPaneDescriptor {
-  const deps = {
+function imageDeps(contextMenu: ContextMenuService): ImagePaneDeps {
+  return {
     rawFileUrl,
     headFile: headFileRaw,
     pixelFormat: getPixelFormat,
@@ -134,16 +140,10 @@ export function imagePane(contextMenu: ContextMenuService): EditorPaneDescriptor
     views: contextView,
     contextMenu,
   };
-  return { kind: "image", chrome: CHROME, create: () => createImagePane(deps) };
 }
 
-/** The image and video panes, whose overlays open their menus in `contextMenu`. */
-export function mediaPanes(contextMenu: ContextMenuService): EditorPaneDescriptor[] {
-  return [imagePane(contextMenu), videoPane(contextMenu)];
-}
-
-export function videoPane(contextMenu: ContextMenuService): EditorPaneDescriptor {
-  const deps = {
+function videoDeps(contextMenu: ContextMenuService): VideoPaneDeps {
+  return {
     rawFileUrl,
     headFile: headFileRaw,
     videoFormat: getVideoFormat,
@@ -152,6 +152,33 @@ export function videoPane(contextMenu: ContextMenuService): EditorPaneDescriptor
     views: contextView,
     contextMenu,
   };
+}
+
+export function imagePane(contextMenu: ContextMenuService): EditorPaneDescriptor {
+  const deps = imageDeps(contextMenu);
+  return { kind: "image", chrome: CHROME, create: () => createImagePane(deps) };
+}
+
+/** The image and video panes reading a file at the top of the trash, handed
+ * its name as their tab's path. */
+export function trashedMediaPanes(contextMenu: ContextMenuService): {
+  image(): EditorPane;
+  video(): EditorPane;
+} {
+  const trashed = { ...trashMediaReads, pathless: { menu: TRASH_MEDIA_MENU } };
+  return {
+    image: () => createImagePane({ ...imageDeps(contextMenu), ...trashed }),
+    video: () => createVideoPane({ ...videoDeps(contextMenu), ...trashed }),
+  };
+}
+
+/** The image and video panes, whose overlays open their menus in `contextMenu`. */
+export function mediaPanes(contextMenu: ContextMenuService): EditorPaneDescriptor[] {
+  return [imagePane(contextMenu), videoPane(contextMenu)];
+}
+
+export function videoPane(contextMenu: ContextMenuService): EditorPaneDescriptor {
+  const deps = videoDeps(contextMenu);
   return { kind: "video", chrome: CHROME, create: () => createVideoPane(deps) };
 }
 
@@ -213,7 +240,11 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
   const view = createViewBinding(deps.views);
   const openMore = (anchor: HTMLElement, at?: { x: number; y: number }) => {
     if (shownPath !== undefined) {
-      moreOptionsMenu(deps.contextMenu, shownPath, { context: view.context })(anchor, undefined, at);
+      moreOptionsMenu(deps.contextMenu, shownPath, { context: view.context, menu: deps.pathless?.menu })(
+        anchor,
+        undefined,
+        at,
+      );
     }
   };
   const more = moreOptionsButton("media-hud-more", openMore);
@@ -341,7 +372,7 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
         place();
       });
       img.addEventListener("click", (event) => toggleActualSize(img, event));
-      wireEntryDrag(img, () => ({ path: tab.path, type: "file" }));
+      if (!deps.pathless) wireEntryDrag(img, () => ({ path: tab.path, type: "file" }));
       // Measured again as the overlay is about to show, so a layout change no
       // observer saw can't leave it showing a stale scale.
       img.addEventListener("pointerenter", place);
@@ -487,8 +518,8 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
         volume: deps.volume,
         guides: view.guides,
         lut: view.look,
-        rangeKey: tab.path,
-        moreOptions: moreOptionsMenu(deps.contextMenu, tab.path, { context: view.context }),
+        rangeKey: deps.pathless ? undefined : tab.path,
+        moreOptions: moreOptionsMenu(deps.contextMenu, tab.path, { context: view.context, menu: deps.pathless?.menu }),
       });
       // The overlay follows the player: `video:hover + .media-hud`. Its bar
       // lies in a band above it, in a mat in the light theme (media-bands.css).

@@ -59,7 +59,7 @@ import { saveFrameMenuItem } from "./services/saveFrame.ts";
 import { formatColumn, type Setting } from "./services/settings.ts";
 import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
-import { guidesMenuItem, lutsMenuItem, MEDIA_MENU } from "./services/videoMenu.ts";
+import { guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
 import type { Inspector } from "./view/assistantPanel.ts";
 import { CHAT_LINK_MENU } from "./view/chat.ts";
 import type { ContextMenu } from "./view/contextMenu.ts";
@@ -78,6 +78,8 @@ import { EMPTY_TAB_MENU } from "./view/panes/emptyPane.ts";
 import { isFlowPane } from "./view/panes/flowPane.ts";
 import { isGalleryPane, treeRowTarget } from "./view/panes/galleryPane.ts";
 import { lutPane } from "./view/panes/lutPane.ts";
+import { trashedMediaPanes } from "./view/panes/mediaPane.ts";
+import { createTrashedPdfPane } from "./view/panes/pdfPane.ts";
 import { proposalPane } from "./view/panes/proposalPane.ts";
 import { trashPane } from "./view/panes/trashPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
@@ -537,6 +539,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       formats: deps.formats,
       dialog: deps.dialog(),
       contextMenu: deps.contextMenu,
+      media: { ...trashedMediaPanes(deps.contextMenu), pdf: createTrashedPdfPane },
     }),
   );
 
@@ -796,6 +799,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "bookmarks.add", group: "bookmark" },
     { command: "bookmarks.edit", group: "bookmark" },
   ]);
+  deps.menus.register(TRASH_MEDIA_MENU, [guidesMenuItem(), lutsMenuItem()]);
   deps.menus.register(PREVIEW_PAGE_MENU, [
     { command: "editor.open", group: "open" },
     { command: "editor.openInNewTab", group: "open" },

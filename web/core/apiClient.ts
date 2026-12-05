@@ -983,6 +983,27 @@ export async function fetchTrashFile(name: string): Promise<TrashFileResponse> {
   });
 }
 
+/** The bytes of a picture, a clip or a PDF at the top of the trash: a `src`,
+ * or a fetch of them. */
+export function trashRawUrl(name: string): string {
+  return `/api/space/trash/raw?name=${encodeURIComponent(name)}`;
+}
+
+/** What the media panes read of a file, for one at the top of the trash. */
+export const trashMediaReads = {
+  rawFileUrl: trashRawUrl,
+  fetchFile: (name: string): Promise<Response> => fetch(trashRawUrl(name)),
+  headFile: (name: string): Promise<Response> => fetch(trashRawUrl(name), { method: "HEAD" }),
+  pixelFormat: (name: string): Promise<PixelFormatResponse> =>
+    request<PixelFormatResponse>(`/api/space/trash/pixel-format?name=${encodeURIComponent(name)}`, {
+      fallback: "Header read failed",
+    }),
+  videoFormat: (name: string): Promise<ClipHeaderResponse> =>
+    request<ClipHeaderResponse>(`/api/space/trash/video-format?name=${encodeURIComponent(name)}`, {
+      fallback: "Header read failed",
+    }),
+};
+
 export async function postDeleteFromTrash(name: string): Promise<void> {
   await requestVoid("/api/space/trash/delete", {
     method: "POST",

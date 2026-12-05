@@ -4,7 +4,7 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { isSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AppletFileResponse,
@@ -164,6 +164,78 @@ const isModelRef = (ref: unknown): ref is string =>
 const VECTOR_IMAGE_PAGE_POLICY =
   "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 
+/** Answers a GET or HEAD for the bytes of the media file at `filePath`, in
+ * the range asked for: the raw-file route's answer, and the trash's. */
+export async function serveRawFile(c: Context, filePath: string): Promise<Response> {
+  const mediaType = rawFileTypeForPath(filePath);
+  if (!mediaType) return c.text("Not a recognized image, video, PDF or LUT file", 404);
+
+  const { size } = await stat(filePath);
+  const range = parseByteRange(c.req.header("range"), size);
+  // Only a range that parsed and cannot be satisfied is refused; one
+  // this server does not understand already came back as "send it all".
+  if (range === null) {
+    return c.body(null, 416, { "content-range": `bytes */${size}`, "accept-ranges": "bytes" });
+  }
+
+  const start = range?.start ?? 0;
+  const end = range?.end ?? size - 1;
+  const headers: Record<string, string> = {
+    "content-type": mediaType,
+    // Set explicitly rather than relying on an automatic Content-Length:
+    // on HEAD the body is dropped before sending, which otherwise
+    // silently breaks a media pane's Size lookup (a HEAD request
+    // against this same route).
+    "content-length": String(size === 0 ? 0 : end - start + 1),
+    // Advertised on every answer, not only a partial one: it is how a
+    // player learns it may seek at all, before it has asked for a byte.
+    "accept-ranges": "bytes",
+    // A space SVG opened as a page (a link to this URL, "open image in
+    // new tab") would otherwise run its scripts on the app's own origin,
+    // with the whole API in reach. An <img> or <video> ignores the
+    // header, so embeds and the media panes are unaffected.
+    "content-security-policy": vectorImageMediaTypeForPath(filePath) ? VECTOR_IMAGE_PAGE_POLICY : "sandbox",
+  };
+  if (range) headers["content-range"] = `bytes ${start}-${end}/${size}`;
+
+  const status = range ? 206 : 200;
+  if (c.req.method === "HEAD" || size === 0) return c.body(null, status, headers);
+  // Streamed, never read whole, images included: a library take runs to
+  // gigabytes, and buffering one per request lets a handful of seeks
+  // take the server down.
+  return c.body(Readable.toWeb(createReadStream(filePath, { start, end })) as ReadableStream, status, headers);
+}
+
+/** A raster still's color mode, bit depth and source, read from its header:
+ * the pixel-format route's answer, and the trash's. */
+export async function answerPixelFormat(c: Context, filePath: string): Promise<Response> {
+  if (!rasterImageMediaTypeForPath(filePath)) return c.text("Not a raster image", 400);
+  try {
+    const format = await withHeaderReader(filePath, async (read, size) => ({
+      ...(await readPixelFormat(read)),
+      sourceType: await readDigitalSourceType(read, size),
+    }));
+    return c.json<PixelFormatResponse>(format);
+  } catch (error) {
+    if (error instanceof UnreadableImageHeader) return c.text(error.message, 422);
+    throw error;
+  }
+}
+
+/** A clip's header: the video-format route's answer, and the trash's. */
+export async function answerVideoFormat(c: Context, filePath: string): Promise<Response> {
+  const mediaType = videoMediaTypeForPath(filePath);
+  if (!mediaType) return c.text("Not a video", 400);
+  try {
+    return c.json<ClipHeaderResponse>(
+      await withHeaderReader(filePath, (read, size) => readClipHeader(mediaType, read, size)),
+    );
+  } catch (error) {
+    if (error instanceof UnreadableVideoFormat) return c.text(error.message, 422);
+    throw error;
+  }
+}
+
 export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteContext): void {
   // Binary counterpart to /api/file, read-only, and never decoded as utf8 —
   // a text decode corrupts an image's, a video's or a PDF's bytes. The media
@@ -177,43 +249,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
     if (!relativePath) return c.text("Missing path query parameter", 400);
 
     const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
-    const mediaType = rawFileTypeForPath(filePath);
-    if (!mediaType) return c.text("Not a recognized image, video, PDF or LUT file", 404);
-
-    const { size } = await stat(filePath);
-    const range = parseByteRange(c.req.header("range"), size);
-    // Only a range that parsed and cannot be satisfied is refused; one
-    // this server does not understand already came back as "send it all".
-    if (range === null) {
-      return c.body(null, 416, { "content-range": `bytes */${size}`, "accept-ranges": "bytes" });
-    }
-
-    const start = range?.start ?? 0;
-    const end = range?.end ?? size - 1;
-    const headers: Record<string, string> = {
-      "content-type": mediaType,
-      // Set explicitly rather than relying on an automatic Content-Length:
-      // on HEAD the body is dropped before sending, which otherwise
-      // silently breaks a media pane's Size lookup (a HEAD request
-      // against this same route).
-      "content-length": String(size === 0 ? 0 : end - start + 1),
-      // Advertised on every answer, not only a partial one: it is how a
-      // player learns it may seek at all, before it has asked for a byte.
-      "accept-ranges": "bytes",
-      // A space SVG opened as a page (a link to this URL, "open image in
-      // new tab") would otherwise run its scripts on the app's own origin,
-      // with the whole API in reach. An <img> or <video> ignores the
-      // header, so embeds and the media panes are unaffected.
-      "content-security-policy": vectorImageMediaTypeForPath(filePath) ? VECTOR_IMAGE_PAGE_POLICY : "sandbox",
-    };
-    if (range) headers["content-range"] = `bytes ${start}-${end}/${size}`;
-
-    const status = range ? 206 : 200;
-    if (c.req.method === "HEAD" || size === 0) return c.body(null, status, headers);
-    // Streamed, never read whole, images included: a library take runs to
-    // gigabytes, and buffering one per request lets a handful of seeks
-    // take the server down.
-    return c.body(Readable.toWeb(createReadStream(filePath, { start, end })) as ReadableStream, status, headers);
+    return serveRawFile(c, filePath);
   });
 
   // A media file's thumbnail, from the host's cache. GET answers the one made
@@ -295,22 +331,9 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
   // an open handle, never the whole file — see imageHeader.ts. A route of its
   // own, like the hash, so /api/file/info stays stat-only.
   app.get("/api/file/pixel-format", async (c) => {
-    try {
-      const relativePath = c.req.query("path");
-      if (!relativePath) return c.text("Missing path query parameter", 400);
-
-      const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
-      if (!rasterImageMediaTypeForPath(filePath)) return c.text("Not a raster image", 400);
-
-      const format = await withHeaderReader(filePath, async (read, size) => ({
-        ...(await readPixelFormat(read)),
-        sourceType: await readDigitalSourceType(read, size),
-      }));
-      return c.json<PixelFormatResponse>(format);
-    } catch (error) {
-      if (error instanceof UnreadableImageHeader) return c.text(error.message, 422);
-      throw error;
-    }
+    const relativePath = c.req.query("path");
+    if (!relativePath) return c.text("Missing path query parameter", 400);
+    return answerPixelFormat(c, resolveRootedPath(spaceRoot, relativePath, "read").filePath);
   });
 
   // Facts in place of a thumbnail, for a clip the browser couldn't decode:
@@ -366,21 +389,9 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
 
   // A clip's details for the video pane's Info, the same way — see videoFormat.ts.
   app.get("/api/file/video-format", async (c) => {
-    try {
-      const relativePath = c.req.query("path");
-      if (!relativePath) return c.text("Missing path query parameter", 400);
-
-      const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
-      const mediaType = videoMediaTypeForPath(filePath);
-      if (!mediaType) return c.text("Not a video", 400);
-
-      return c.json<ClipHeaderResponse>(
-        await withHeaderReader(filePath, (read, size) => readClipHeader(mediaType, read, size)),
-      );
-    } catch (error) {
-      if (error instanceof UnreadableVideoFormat) return c.text(error.message, 422);
-      throw error;
-    }
+    const relativePath = c.req.query("path");
+    if (!relativePath) return c.text("Missing path query parameter", 400);
+    return answerVideoFormat(c, resolveRootedPath(spaceRoot, relativePath, "read").filePath);
   });
 
   // A Links row's description, by the rule a gallery card's is read by. A

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClipHeaderResponse, PixelFormatResponse } from "../../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../../../web/core/paths.ts";
 import type { EditorPane } from "../../../../web/services/editorPanes.ts";
-import { MEDIA_MENU, menuContext } from "../../../../web/services/videoMenu.ts";
+import { MEDIA_MENU, menuContext, TRASH_MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
 import { createImagePane, createVideoPane, imagePane, videoPane } from "../../../../web/view/panes/mediaPane.ts";
 import { fireDrag } from "../../support/drag.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
@@ -604,6 +604,29 @@ describe("imagePane", () => {
     expect(fireDrag(img, "dragstart").size).toBe(0);
   });
 
+  // A trashed picture's name stands in for its path: a drag or the file's
+  // own menu would act on the space's file of that name.
+  it("drags nothing and opens the menu it is given for a file no path names", async () => {
+    const contextMenu = fakeContextMenu();
+    const pane = createImagePane({
+      rawFileUrl: (name) => `/trash/raw?name=${name}`,
+      headFile: sized,
+      pixelFormat: rgba8,
+      fetchFile: unsizedSvg,
+      views: memoryViews().views,
+      contextMenu,
+      pathless: { menu: TRASH_MEDIA_MENU },
+    });
+    document.body.append(pane.element);
+    await pane.setInput({ kind: "image", path: "cover.png" }, current);
+    const img = pane.element.querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("/trash/raw?name=cover.png");
+    describeDecoded(img, [2400, 1600], [700, 466]);
+    expect(fireDrag(img, "dragstart").size).toBe(0);
+    rightClick(img, 120, 80);
+    expect(contextMenu.opened.at(-1)).toMatchObject({ menu: TRASH_MEDIA_MENU });
+  });
+
   it("opens the next image fitted", async () => {
     const { pane } = setup();
     await pane.setInput(tab, current);
@@ -865,6 +888,26 @@ describe("videoPane", () => {
     pane.dispose();
     lut.set({ lut: "orthochromatic", on: true });
     expect(badge.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("opens the menu it is given for a file no path names", async () => {
+    const contextMenu = fakeContextMenu();
+    const pane = createVideoPane({
+      rawFileUrl: (name) => `/trash/raw?name=${name}`,
+      headFile: async () => ({ ok: true, headers: new Headers({ "content-length": "3686" }) }) as Response,
+      videoFormat: h264At25,
+      loop: memorySetting(false),
+      volume: memorySetting({ level: 1, muted: false }),
+      views: memoryViews().views,
+      contextMenu,
+      pathless: { menu: TRASH_MEDIA_MENU },
+    });
+    document.body.append(pane.element);
+    await pane.setInput({ kind: "video", path: "take.mp4" }, current);
+    const video = pane.element.querySelector("video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe("/trash/raw?name=take.mp4");
+    video.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    expect(contextMenu.opened.at(-1)).toMatchObject({ menu: TRASH_MEDIA_MENU });
   });
 
   it("opens the player's ⋮ menu at a right-click on the clip, not on its mat or its controls", async () => {

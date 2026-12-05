@@ -22,6 +22,7 @@ import {
   isReadOnlyTab,
   mediaTabKind,
   nodeFileType,
+  opensFromTrash,
   pageKind,
   pathHint,
   pendingFileType,
@@ -131,6 +132,17 @@ describe("folderTitle", () => {
     setLibraryPermissions([{ id: "footage", label: "Footage" } as LibraryRow]);
     expect(folderTitle("lib:footage")).toBe("Footage");
     expect(folderTitle("")).toBe("Space");
+  });
+});
+
+describe("opensFromTrash", () => {
+  it("opens a page's kinds and media from the trash, never a Flow, an Applet, a Class or a LUT", () => {
+    for (const name of ["a.md", "b.table.html", "c.fountain", "d.png", "e.svg", "f.mp4", "g.pdf"]) {
+      expect(opensFromTrash(name), name).toBe(true);
+    }
+    for (const name of ["a.flow.html", "b.applet.html", "c.class.html", "d.cube", "e.zip"]) {
+      expect(opensFromTrash(name), name).toBe(false);
+    }
   });
 });
 

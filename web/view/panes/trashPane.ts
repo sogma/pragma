@@ -1,16 +1,23 @@
-// A file at the top of the trash, drawn as a link's preview draws it: a note
-// rendered, a Table in its layout, a screenplay in its locked editor. It is
-// there to look at before moving it out, so nothing on it edits, and a link
-// on it opens nothing: the trash keeps no record of the folder its links
-// were written from.
+// A file at the top of the trash, there to be looked at before moving it out,
+// so nothing on it edits. A note, a Table or a screenplay is drawn as a link's
+// preview draws it, and a link on it opens nothing: the trash keeps no record
+// of the folder its links were written from. A picture, a clip or a PDF shows
+// in its own kind's pane, handed in already reading the trash.
 import { fetchTrashFile, type Tab } from "../../core/apiClient.ts";
-import { pageKind, trashedPath } from "../../core/paths.ts";
+import { mediaTabKind, pageKind, trashedPath } from "../../core/paths.ts";
 import { el } from "../../lib/dom.ts";
 import { createInlineError } from "../../lib/inlineError.ts";
 import { createPage, loadPage, type PageSource, releasePage } from "../../notePreview.ts";
 import type { EditorPane, EditorPaneDescriptor, PaneGroup } from "../../services/editorPanes.ts";
 
-export type TrashPaneDeps = Omit<PageSource, "loadFile" | "openPath">;
+type MediaKind = "image" | "video" | "pdf";
+
+export interface TrashPaneDeps extends Omit<PageSource, "loadFile" | "openPath"> {
+  /** Each media kind's pane, reading a file at the top of the trash by the
+   * name it is handed as its tab's path. Never the panes reading by path: a
+   * trashed file's name would read the space's file of that name. */
+  media: Record<MediaKind, (group: PaneGroup) => EditorPane>;
+}
 
 export function trashPane(deps: TrashPaneDeps): EditorPaneDescriptor {
   return {
@@ -23,11 +30,24 @@ export function trashPane(deps: TrashPaneDeps): EditorPaneDescriptor {
 export function createTrashPane(deps: TrashPaneDeps, group: PaneGroup): EditorPane {
   const element = el("div", "editor-trash");
   let page: HTMLElement | undefined;
+  const media = new Map<MediaKind, EditorPane>();
+  let shownMedia: EditorPane | undefined;
 
   function clear(): void {
     if (page) releasePage(page);
     page = undefined;
+    shownMedia?.clearInput();
+    shownMedia = undefined;
     element.replaceChildren();
+  }
+
+  function mediaPane(kind: MediaKind): EditorPane {
+    let pane = media.get(kind);
+    if (!pane) {
+      pane = deps.media[kind](group);
+      media.set(kind, pane);
+    }
+    return pane;
   }
 
   return {
@@ -36,10 +56,19 @@ export function createTrashPane(deps: TrashPaneDeps, group: PaneGroup): EditorPa
     async setInput(tab: Tab, ctx) {
       if (tab.kind !== "trash") throw new Error(`the trash pane can't show a "${tab.kind}" tab`);
       clear();
+      const mediaKind = mediaTabKind(tab.name);
+      if (mediaKind) {
+        const pane = mediaPane(mediaKind);
+        shownMedia = pane;
+        element.append(pane.element);
+        await pane.setInput({ kind: mediaKind, path: tab.name }, ctx);
+        if (ctx.isCurrent()) group.rendered();
+        return;
+      }
       const kind = pageKind(tab.name);
       if (kind === undefined) {
         const line = el("div", "editor-reading-content");
-        line.append(createInlineError({ message: "Only a note, a Table or a screenplay shows from the trash" }));
+        line.append(createInlineError({ message: "This kind of file doesn't show from the trash" }));
         element.append(line);
         return;
       }
@@ -55,6 +84,10 @@ export function createTrashPane(deps: TrashPaneDeps, group: PaneGroup): EditorPa
     },
     clearInput: clear,
     title: () => undefined,
-    dispose: clear,
+    dispose() {
+      clear();
+      for (const pane of media.values()) pane.dispose();
+      media.clear();
+    },
   };
 }

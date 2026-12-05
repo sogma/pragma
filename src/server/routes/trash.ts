@@ -15,11 +15,18 @@ import type {
   TrashSettings,
 } from "../../protocol/api.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
-import { documentTypeFor, emptyTable, isFountainFile, isMarkdownFile, isTableFile } from "../../protocol/types.ts";
+import {
+  documentTypeFor,
+  emptyTable,
+  isFountainFile,
+  isMarkdownFile,
+  isTableFile,
+  mediaTypeForPath,
+} from "../../protocol/types.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { trashedSkill } from "../skills.ts";
 import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash, revisionOf, trashEntryPath } from "../spaceFiles.ts";
-import { lockFor } from "./file.ts";
+import { answerPixelFormat, answerVideoFormat, lockFor, serveRawFile } from "./file.ts";
 import type { RouteContext } from "./shared.ts";
 
 export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
@@ -48,14 +55,21 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     return c.json<TrashResponse>({ entries: marked });
   });
 
-  // A preview's read: the kinds a link's preview draws, and only a file the
-  // listing shows, never a link. Nothing here notes the text as known or
-  // keeps a version, since nothing ever saves it back.
+  // A preview's reads, of a file the listing shows and never a link, are the
+  // file routes' own. Nothing here notes the text as known or keeps a
+  // version, since nothing ever saves it back.
+  async function trashedFile(name: string): Promise<string | undefined> {
+    const filePath = trashEntryPath(spaceRoot, name);
+    return (await lstat(filePath)).isFile() ? filePath : undefined;
+  }
+  const notAFile = (name: string) => `"${name}" is not a file`;
+
+  // The kinds a link's preview draws.
   app.all("/api/space/trash/file", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
     const name = c.req.query("name") ?? "";
-    const filePath = trashEntryPath(spaceRoot, name);
-    if (!(await lstat(filePath)).isFile()) return c.text(`"${name}" is not a file`, 400);
+    const filePath = await trashedFile(name);
+    if (!filePath) return c.text(notAFile(name), 400);
     if (!isMarkdownFile(filePath) && !isFountainFile(filePath) && !isTableFile(filePath)) {
       return c.text("Only a note, a Table or a screenplay shows from the trash", 400);
     }
@@ -91,6 +105,29 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       classLinks: [],
       fields: [],
     });
+  });
+
+  // A picture's, a clip's or a PDF's bytes, as the raw-file route serves
+  // them, ranges included.
+  app.all("/api/space/trash/raw", async (c) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.body(null, 405);
+    const name = c.req.query("name") ?? "";
+    const filePath = await trashedFile(name);
+    if (!filePath) return c.text(notAFile(name), 400);
+    if (!mediaTypeForPath(filePath)) return c.text("Only a picture, a video or a PDF shows from the trash", 400);
+    return serveRawFile(c, filePath);
+  });
+
+  app.get("/api/space/trash/pixel-format", async (c) => {
+    const name = c.req.query("name") ?? "";
+    const filePath = await trashedFile(name);
+    return filePath ? answerPixelFormat(c, filePath) : c.text(notAFile(name), 400);
+  });
+
+  app.get("/api/space/trash/video-format", async (c) => {
+    const name = c.req.query("name") ?? "";
+    const filePath = await trashedFile(name);
+    return filePath ? answerVideoFormat(c, filePath) : c.text(notAFile(name), 400);
   });
 
   app.all("/api/space/trash/delete", async (c) => {

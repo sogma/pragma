@@ -385,6 +385,12 @@ export function trashedPath(name: string): string {
   return `${TRASH_FOLDER}/${name}`;
 }
 
+/** Whether a file at the top of the trash opens to be looked at: a note, a
+ * Table or a screenplay on its page, or a picture, a clip or a PDF. */
+export function opensFromTrash(name: string): boolean {
+  return pageKind(name) !== undefined || mediaTabKind(name) !== undefined;
+}
+
 export function isTrashedPath(path: string): boolean {
   return path.startsWith(`${TRASH_FOLDER}/`);
 }
