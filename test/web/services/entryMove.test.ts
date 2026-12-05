@@ -108,6 +108,33 @@ describe("moveSpaceEntries", () => {
     fetchSpy.mockRestore();
   });
 
+  it("heads even a lone refusal with the caller's lead, naming the entry", async () => {
+    const fetchSpy = serverMoving(["archive/b.md"]);
+    const moveDeps = deps();
+
+    await moveSpaceEntries([{ from: "archive/b.md", to: "notes/b.md" }], moveDeps, "Couldn't undo the move.");
+    expect(moveDeps.notify).toHaveBeenCalledWith("Couldn't undo the move.\n\nb.md: Already exists");
+    fetchSpy.mockRestore();
+  });
+
+  it("sends a move that takes another back its place and paths, and only those it has", async () => {
+    const fetchSpy = serverMoving([]);
+    const restore = { "index.md": [{ was: "notes/b.md", now: "archive/b.md" }] };
+
+    await moveSpaceEntries(
+      [
+        { from: "archive/b.md", to: "notes/b.md", after: null, restore },
+        { from: "archive/c.md", to: "notes/c.md" },
+      ],
+      deps(),
+    );
+    expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { from: "archive/b.md", to: "notes/b.md", after: null, restore },
+      { from: "archive/c.md", to: "notes/c.md" },
+    ]);
+    fetchSpy.mockRestore();
+  });
+
   it("follows every moved tab after the one refresh", async () => {
     const fetchSpy = serverMoving([]);
     const order: string[] = [];

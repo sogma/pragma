@@ -108,6 +108,27 @@ export function removeStructureEntry(dir: string, name: string): void {
   );
 }
 
+/** Where `name` stands in `<dir>/_structure.json`: the name it follows, or
+ * null when it comes first. Undefined when the order doesn't list it. */
+export function structurePlaceOf(dir: string, name: string): string | null | undefined {
+  const order = readStructure(dir);
+  const index = order?.indexOf(name) ?? -1;
+  if (!order || index === -1) return undefined;
+  return index === 0 ? null : order[index - 1];
+}
+
+/** Lists `name` in `<dir>/_structure.json` right after `after`, or first for
+ * null, dropping a stale entry under that name. No-op if the directory isn't
+ * sortable, or `after` names nothing the order lists: the entry then follows
+ * the listed ones, as any unlisted entry does. */
+export function placeStructureEntry(dir: string, name: string, after: string | null): void {
+  const order = readStructure(dir)?.filter((entry) => entry !== name);
+  if (!order) return;
+  const index = after === null ? 0 : order.indexOf(after) + 1;
+  if (index === 0 && after !== null) return;
+  writeStructure(dir, [...order.slice(0, index), name, ...order.slice(index)]);
+}
+
 /** Keeps `<dir>/_structure.json` in sync with a duplicate: the copy is placed
  * directly after the original. Without this the copy lands at the end of a
  * long binder, far from the entry it was made from. No-op if the directory

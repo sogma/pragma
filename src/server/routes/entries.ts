@@ -82,12 +82,14 @@ import {
 } from "../sites.ts";
 import { keepSpaceBookmarks } from "../spaceBookmarks.ts";
 import { findNameCollision, moveEntryToTrash, resolveWithinSpace, uniqueEntryName } from "../spaceFiles.ts";
-import { type ReferenceRewriteResult, rewriteMovedReferences } from "../spaceReferences.ts";
+import { type ReferenceRewriteResult, readRewriteRestore, rewriteMovedReferences } from "../spaceReferences.ts";
 import {
   duplicateStructureEntry,
+  placeStructureEntry,
   readStructure,
   removeStructureEntry,
   renameStructureEntry,
+  structurePlaceOf,
   writeStructure,
 } from "../structure.ts";
 import { isSpaceListedFile, spaceListing } from "../tree.ts";
@@ -335,6 +337,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const toPath = to.filePath;
 
     if (fromPath === toPath) return c.json<MoveEntryResponse>({ path: body.to });
+    if (!existsSync(fromPath)) return c.text("Not found", 404);
 
     // Only the last segment is new: a move's destination directories
     // already exist on disk, so they were named under whatever rule
@@ -401,13 +404,20 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
 
     // A same-directory rename keeps the entry's position in its parent's
-    // _structure.json. A move between directories only leaves the old
-    // order: a position in one directory's order means nothing in
-    // another's, where the entry follows the ones listed until rearranged.
+    // _structure.json. A move between directories leaves the old order: a
+    // position in one directory's order means nothing in another's, where the
+    // entry follows the ones listed until rearranged or placed by `after`.
+    //
+    // Its old place travels back as `wasAfter`, read before the entry leaves
+    // the order, so a move back can pass it as `after`.
+    let wasAfter: string | null | undefined;
     if (path.dirname(fromPath) === path.dirname(toPath)) {
       renameStructureEntry(path.dirname(fromPath), path.basename(fromPath), path.basename(toPath));
     } else {
+      wasAfter = structurePlaceOf(path.dirname(fromPath), path.basename(fromPath));
       removeStructureEntry(path.dirname(fromPath), path.basename(fromPath));
+      const after = typeof body.after === "string" || body.after === null ? body.after : undefined;
+      if (after !== undefined) placeStructureEntry(path.dirname(toPath), path.basename(toPath), after);
     }
 
     // A published page's slug comes from its name and its parent from its
@@ -447,9 +457,9 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     // rewrite that throws costs some stale references rather than an
     // aborted move. The paths it touched travel back so an open pane can
     // reload before its own next save puts the old text back.
-    let references: ReferenceRewriteResult = { rewritten: [], warnings: [] };
+    let references: ReferenceRewriteResult = { rewritten: [], warnings: [], rewrites: {} };
     try {
-      references = await rewriteMovedReferences(spaceRoot, movedFrom, relative);
+      references = await rewriteMovedReferences(spaceRoot, movedFrom, relative, readRewriteRestore(body.restore));
     } catch {
       // best-effort only — the move above already succeeded
     }
@@ -474,7 +484,11 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       }
     }
 
-    return c.json<MoveEntryResponse>({ path: relative, ...references });
+    return c.json<MoveEntryResponse>({
+      path: relative,
+      ...references,
+      ...(wasAfter !== undefined ? { wasAfter } : {}),
+    });
   });
 
   app.all("/api/space/delete", async (c) => {

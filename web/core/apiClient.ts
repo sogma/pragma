@@ -827,10 +827,22 @@ export async function postDuplicateEntry(path: string): Promise<CreateEntryRespo
   });
 }
 
-export async function postMoveEntry(from: string, to: string): Promise<MoveEntryResponse> {
+/** `taking` is what a move that takes an earlier one back passes: that
+ * move's reported place and rewrites (MoveEntryRequestBody). */
+export async function postMoveEntry(
+  from: string,
+  to: string,
+  taking: Pick<MoveEntryRequestBody, "after" | "restore"> = {},
+): Promise<MoveEntryResponse> {
+  const { after, restore } = taking;
   return request<MoveEntryResponse>("/api/space/move", {
     method: "POST",
-    body: { from, to } satisfies MoveEntryRequestBody,
+    body: {
+      from,
+      to,
+      ...(after !== undefined ? { after } : {}),
+      ...(restore ? { restore } : {}),
+    } satisfies MoveEntryRequestBody,
     fallback: "Move failed",
   });
 }

@@ -12,6 +12,7 @@ import type {
   ClipFactsResponse,
   FlowFileResponse,
   FolderListingResponse,
+  MoveEntryResponse,
   SpaceInfoResponse,
   SpaceLibrariesResponse,
   SpaceRef,
@@ -3449,11 +3450,16 @@ describe("API contract — space move", () => {
     expect(res.status).toBe(200);
   }
 
-  async function moveEntry(from: string, to: string): Promise<Response> {
+  async function moveEntry(
+    from: string,
+    to: string,
+    after?: string | null,
+    restore?: MoveEntryResponse["rewrites"],
+  ): Promise<Response> {
     return fetch(`${testServer.baseUrl}/api/space/move`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ from, to }),
+      body: JSON.stringify({ from, to, ...(after === undefined ? {} : { after }), ...(restore ? { restore } : {}) }),
     });
   }
 
@@ -3593,6 +3599,108 @@ describe("API contract — space move", () => {
     expect((await moveEntry("move-rename/b.md", "move-rename/c.md")).status).toBe(200);
 
     expect(await readOrder("move-rename")).toEqual([{ name: "c.md" }, { name: "a.md" }]);
+  });
+
+  it("reports where a moved entry stood in its old folder's order, and places one by `after`", async () => {
+    await createEntry("place-src", "directory");
+    await createEntry("place-dst", "directory");
+    for (const name of ["a.md", "b.md", "c.md"]) await createEntry(name, "file", "place-src");
+    await createEntry("x.md", "file", "place-dst");
+    await createEntry("y.md", "file", "place-dst");
+    await writeOrder("place-src", [{ name: "c.md" }, { name: "a.md" }, { name: "b.md" }]);
+    await writeOrder("place-dst", [{ name: "y.md" }, { name: "x.md" }]);
+
+    const first = await moveEntry("place-src/c.md", "place-dst/c.md", "y.md");
+    expect(await first.json()).toMatchObject({ path: "place-dst/c.md", wasAfter: null });
+    expect(await readOrder("place-dst")).toEqual([{ name: "y.md" }, { name: "c.md" }, { name: "x.md" }]);
+
+    const second = await moveEntry("place-src/b.md", "place-dst/b.md", null);
+    expect(await second.json()).toMatchObject({ wasAfter: "a.md" });
+    expect(await readOrder("place-dst")).toEqual([
+      { name: "b.md" },
+      { name: "y.md" },
+      { name: "c.md" },
+      { name: "x.md" },
+    ]);
+
+    // An `after` the order doesn't list leaves the entry unlisted, following the rest.
+    await createEntry("d.md", "file", "place-src");
+    expect((await moveEntry("place-src/d.md", "place-dst/d.md", "gone.md")).status).toBe(200);
+    expect((await readOrder("place-dst")).map(({ name }) => name)).not.toContain("d.md");
+  });
+
+  it("reports no place for a rename, or for a move out of a folder in name order", async () => {
+    await createEntry("place-plain", "directory");
+    await createEntry("place-to", "directory");
+    await createEntry("a.md", "file", "place-plain");
+
+    const moved = (await (await moveEntry("place-plain/a.md", "place-to/a.md")).json()) as Record<string, unknown>;
+    expect("wasAfter" in moved).toBe(false);
+    const renamed = (await (await moveEntry("place-to/a.md", "place-to/b.md")).json()) as Record<string, unknown>;
+    expect("wasAfter" in renamed).toBe(false);
+  });
+
+  it("a move back passing the reported place and rewrites restores the order and every link, byte for byte", async () => {
+    await createEntry("trip", "directory");
+    await createEntry("trip-away", "directory");
+    for (const name of ["first.md", "sibling.md", "last.md"]) await createEntry(name, "file", "trip");
+    await writeOrder("trip", [
+      { name: "last.md" },
+      { name: "moving.md" },
+      { name: "first.md" },
+      { name: "sibling.md" },
+    ]);
+    const moving = "# Moving\n\nSee [the sibling](sibling.md) and [the start](../trip-refs.md).\n";
+    const refs = "# Refs\n\nA [link](trip/moving.md), [another](./trip/moving.md#moving), [[trip/moving]].\n";
+    await writeFile(path.join(testServer.spaceRoot, "trip", "moving.md"), moving);
+    await writeFile(path.join(testServer.spaceRoot, "trip-refs.md"), refs);
+
+    const out = (await (await moveEntry("trip/moving.md", "trip-away/moving.md")).json()) as MoveEntryResponse;
+    expect(out.wasAfter).toBe("last.md");
+    expect(out.rewrites?.["trip-refs.md"]).toEqual([
+      { was: "trip/moving.md", now: "trip-away/moving.md" },
+      { was: "./trip/moving.md#moving", now: "trip-away/moving.md#moving" },
+      { was: "trip/moving", now: "trip-away/moving" },
+    ]);
+    expect(out.rewrites?.["trip-away/moving.md"]).toEqual([{ was: "sibling.md", now: "../trip/sibling.md" }]);
+
+    const back = await moveEntry("trip-away/moving.md", "trip/moving.md", out.wasAfter, out.rewrites);
+    expect(back.status).toBe(200);
+    expect(await readOrder("trip")).toEqual([
+      { name: "last.md" },
+      { name: "moving.md" },
+      { name: "first.md" },
+      { name: "sibling.md" },
+    ]);
+    expect(await readFile(path.join(testServer.spaceRoot, "trip-refs.md"), "utf8")).toBe(refs);
+    expect(await readFile(path.join(testServer.spaceRoot, "trip", "moving.md"), "utf8")).toBe(moving);
+
+    // The move back reports its own rewrites, so a move forward again is as exact.
+    const again = await moveEntry("trip/moving.md", "trip-away/moving.md", undefined, (await back.json()).rewrites);
+    expect(again.status).toBe(200);
+    expect(await readFile(path.join(testServer.spaceRoot, "trip-refs.md"), "utf8")).toBe(
+      "# Refs\n\nA [link](trip-away/moving.md), [another](trip-away/moving.md#moving), [[trip-away/moving]].\n",
+    );
+  });
+
+  it("a restored path is written back only where it still names the same entry", async () => {
+    await createEntry("guard", "directory");
+    await createEntry("guard-away", "directory");
+    await createEntry("target.md", "file", "guard");
+    await writeFile(path.join(testServer.spaceRoot, "guard-refs.md"), "[t](./guard/target.md)\n");
+
+    const out = (await (await moveEntry("guard/target.md", "guard-away/target.md")).json()) as MoveEntryResponse;
+    // A pair claiming an earlier form that names something else is refused.
+    const forged = { "guard-refs.md": [{ was: "elsewhere.md", now: "guard-away/target.md" }] };
+    expect(out.rewrites?.["guard-refs.md"]).toBeDefined();
+    expect((await moveEntry("guard-away/target.md", "guard/target.md", undefined, forged)).status).toBe(200);
+    expect(await readFile(path.join(testServer.spaceRoot, "guard-refs.md"), "utf8")).toBe("[t](guard/target.md)\n");
+  });
+
+  it("refuses to move an entry that isn't there", async () => {
+    const res = await moveEntry("nowhere/ghost.md", "ghost.md");
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe("Not found");
   });
 });
 

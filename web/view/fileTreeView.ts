@@ -1251,6 +1251,11 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   return {
     element,
     render(nodes, next) {
+      // A name field closed by Enter or Escape still held focus as it went,
+      // which would leave focus on the page: the list takes it back, so the
+      // tree's keys, Undo among them, go on working.
+      const typing = document.activeElement;
+      const typed = typing instanceof HTMLInputElement && element.contains(typing);
       stopTransition();
       ctx = next;
       listed = nodes;
@@ -1262,6 +1267,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       }
       flatten(next, true);
       paint();
+      if (typed && !typing.isConnected) element.focus({ preventScroll: true });
     },
     hasRow: (rootedPath) => rows.has(rootedPath),
     reveal(rootedPath) {

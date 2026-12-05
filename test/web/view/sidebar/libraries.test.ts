@@ -86,6 +86,7 @@ function deps(overrides: Partial<LibrariesViewDeps> = {}): TestDeps {
     openBeside,
     move,
     onDeleted: vi.fn(),
+    announce: vi.fn(),
     templateSources: () => [],
   });
   return {

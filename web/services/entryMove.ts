@@ -3,6 +3,8 @@
 // spaceReferences.ts), so this is no longer a rename plus a tree refresh: a
 // buffer has to be flushed before the rewrite runs and re-read after it, or
 // the two halves overwrite each other.
+
+import type { RewrittenPath } from "../../src/protocol/api.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { type MoveEntryResponse, postMoveEntry } from "../core/apiClient.ts";
 import { countText } from "../lib/dom.ts";
@@ -40,6 +42,10 @@ function repath(path: string, from: string, to: string): string {
 export interface EntryMove {
   from: string;
   to: string;
+  /** For a move that takes an earlier one back: the place and the paths that
+   * move's response reported (MoveEntryRequestBody). */
+  after?: string | null;
+  restore?: Record<string, RewrittenPath[]>;
 }
 
 /** Moves each entry, then settles everything the moves displaced: open tabs
@@ -48,12 +54,13 @@ export interface EntryMove {
  * anything a rewrite could not repair reported.
  *
  * One flush before, one tree refresh after, and one notification naming
- * every entry that stayed where it was. Resolves to each move's response, in
- * order, undefined for one that did not happen: the caller has already been
- * told why through `notify`. */
+ * every entry that stayed where it was, led by `failed` when given. Resolves
+ * to each move's response, in order, undefined for one that did not happen:
+ * the caller has already been told why through `notify`. */
 export async function moveSpaceEntries(
   moves: readonly EntryMove[],
   deps: EntryMoveDeps,
+  failed?: string,
 ): Promise<(MoveEntryResponse | undefined)[]> {
   const results: (MoveEntryResponse | undefined)[] = moves.map(() => undefined);
   if (moves.every(({ from, to }) => from === to)) return results;
@@ -71,11 +78,11 @@ export async function moveSpaceEntries(
   const stayed: { from: string; message: string }[] = [];
   const warnings: string[] = [];
   const followed: string[] = [];
-  for (const [index, { from, to }] of moves.entries()) {
+  for (const [index, { from, to, after, restore }] of moves.entries()) {
     if (from === to) continue;
     let moved: MoveEntryResponse;
     try {
-      moved = await postMoveEntry(from, to);
+      moved = await postMoveEntry(from, to, { after, restore });
     } catch (error) {
       stayed.push({ from, message: error instanceof Error ? error.message : "Failed to move." });
       continue;
@@ -124,10 +131,10 @@ export async function moveSpaceEntries(
   // A lone move's refusal is the server's own message; several moves name
   // each entry that stayed beside its reason.
   const notes: string[] = [];
-  if (moves.length === 1 && stayed.length === 1) notes.push(stayed[0].message);
+  if (moves.length === 1 && stayed.length === 1 && !failed) notes.push(stayed[0].message);
   else if (stayed.length > 0) {
     const lines = stayed.map(({ from, message }) => `${basenameOf(from)}: ${message}`);
-    notes.push(`Couldn't move everything.\n\n${lines.join("\n")}`);
+    notes.push(`${failed ?? "Couldn't move everything."}\n\n${lines.join("\n")}`);
   }
   notes.push(...warnings);
   if (notes.length > 0) deps.notify(notes.join("\n\n"));

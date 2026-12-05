@@ -516,6 +516,12 @@ export interface UploadEntryResponse {
   name: string;
 }
 
+/** A path a move rewrote in one document: as written before it, and after. */
+export interface RewrittenPath {
+  was: string;
+  now: string;
+}
+
 export interface MoveEntryResponse {
   path: string;
   /** Space paths whose references the move rewrote (docs/architecture.md's
@@ -525,6 +531,13 @@ export interface MoveEntryResponse {
   /** What the move broke and the rewrite could not repair — shown to the
    * user, never a reason to fail the move. */
   warnings?: string[];
+  /** Where the entry stood in the manual order of the folder it left: the
+   * name it followed, or null when it came first. Absent for a move within
+   * one folder, which keeps its place, or one its old folder's order didn't list. */
+  wasAfter?: string | null;
+  /** The paths each rewritten document holds that the move changed, in
+   * document order, keyed by the document's path after the move. */
+  rewrites?: Record<string, RewrittenPath[]>;
 }
 
 export interface DeleteEntryResponse {
@@ -1962,6 +1975,13 @@ export interface PragmaTemplatesResponse {
 export interface MoveEntryRequestBody {
   from: string;
   to: string;
+  /** Where the entry goes in the destination folder's manual order, for a
+   * move between folders: after the entry of this name, or first for null.
+   * A response's `wasAfter`, passed back, puts an entry back in its place. */
+  after?: string | null;
+  /** The `rewrites` of the move this one takes back: each path it wrote is
+   * put back as it was written, where that still names the same entry. */
+  restore?: Record<string, RewrittenPath[]>;
 }
 
 // POST /api/space/duplicate — a file only. The copy's name is chosen by the

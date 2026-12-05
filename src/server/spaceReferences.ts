@@ -8,6 +8,7 @@
 // Resolve, then compare — never a substring replace: `projects/a` must not
 // match inside `projects/ab`, and a reference in a code fence is not one.
 import { readFile } from "node:fs/promises";
+import type { RewrittenPath } from "../protocol/api.ts";
 import { folderNamed, folderValueOf, isThisFolder } from "../protocol/class.ts";
 import { withoutBom } from "../protocol/frontmatter.ts";
 import { applyReferenceEdits, findMarkdownReferences, inPlace } from "../protocol/markdownLinks.ts";
@@ -42,6 +43,34 @@ export interface ReferenceRewriteResult {
   rewritten: string[];
   /** What the rewrite could not fix, in the user's words. */
   warnings: string[];
+  /** Each rewritten document's changed paths, in document order. */
+  rewrites: Record<string, RewrittenPath[]>;
+}
+
+/** The earlier move's rewrites of each document, keyed by its path before
+ * this move, which that move's response named. */
+export type RewriteRestore = Readonly<Record<string, readonly RewrittenPath[]>>;
+
+/** A request's `restore`, keeping only well-formed pairs. */
+export function readRewriteRestore(value: unknown): RewriteRestore | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const restore: Record<string, RewrittenPath[]> = {};
+  for (const [docPath, pairs] of Object.entries(value)) {
+    if (!Array.isArray(pairs)) continue;
+    restore[docPath] = pairs.filter(
+      (pair): pair is RewrittenPath => typeof pair?.was === "string" && typeof pair?.now === "string",
+    );
+  }
+  return restore;
+}
+
+// One document's earlier rewrites, taken in the order they were made: a
+// form that two different paths were both rewritten to goes back to each in
+// turn, as they stand in the document.
+function restorer(pairs: readonly RewrittenPath[] | undefined): (now: string) => string | undefined {
+  const queues = new Map<string, string[]>();
+  for (const { was, now } of pairs ?? []) queues.set(now, [...(queues.get(now) ?? []), was]);
+  return (now) => queues.get(now)?.shift();
 }
 
 interface MoveIndexes {
@@ -114,17 +143,44 @@ function rewriteFolderValue(raw: string, before: string, after: string, indexes:
   return folderValueOf(after, nowAt);
 }
 
+/** Whether `candidate`, written after the move, names what `raw` named
+ * before it: the test an earlier form passes to be written back. */
+function namesSamePath(raw: string, candidate: string, form: PathForm, place: Place, indexes: MoveIndexes): boolean {
+  const asWritten = (value: string) => {
+    const { path: written } = splitSuffix(value.trim(), form);
+    return written === "" || (form === "markdown" && NOT_A_PATH.test(written)) ? undefined : written;
+  };
+  const [before, after] = [asWritten(raw), asWritten(candidate)];
+  if (before === undefined || after === undefined) return false;
+  const was = resolveWrittenPath(place.fromDir, before, form, spaceOnly(indexes.before));
+  if (was === undefined) return false;
+  const nowAt = indexes.moved.get(was.path) ?? was.path;
+  return resolveWrittenPath(place.toDir, after, form, spaceOnly(indexes.after))?.path === nowAt;
+}
+
+/** The same test for a Class's Folder value, read from its scope's folder. */
+function namesSameFolder(raw: string, candidate: string, before: string, after: string, indexes: MoveIndexes): boolean {
+  const [value, earlier] = [raw.trim(), candidate.trim()];
+  if (earlier === "" || earlier.includes("*") || isThisFolder(earlier)) return false;
+  const was = findEntry(indexes.before, folderNamed(before, value).folder, "directory")?.path;
+  if (was === undefined) return false;
+  const nowAt = indexes.moved.get(was) ?? was;
+  return findEntry(indexes.after, folderNamed(after, earlier).folder, "directory")?.path === nowAt;
+}
+
 /** Rewrites every path the move at `from` → `to` would otherwise have
  * broken. Call it *after* the rename has landed: it reads the space as it is
  * now and reconstructs what each path meant before the move, so a failure
  * here costs some stale links rather than an aborted move.
  *
  * A library is never rewritten, being no part of the space's own
- * bookkeeping. */
+ * bookkeeping. With `restore`, a path an earlier move wrote goes back to how
+ * it was written, which a path still naming its entry otherwise never would. */
 export async function rewriteMovedReferences(
   spaceRoot: string,
   from: string,
   to: string,
+  restore?: RewriteRestore,
 ): Promise<ReferenceRewriteResult> {
   const after = await listRootPaths(spaceRoot, "space");
 
@@ -142,7 +198,7 @@ export async function rewriteMovedReferences(
     moved.set(old, path);
     movedFrom.set(path, old);
   }
-  if (moved.size === 0) return { rewritten: [], warnings: [] };
+  if (moved.size === 0) return { rewritten: [], warnings: [], rewrites: {} };
 
   const back = (path: string) => movedFrom.get(path) ?? path;
   const indexes: MoveIndexes = {
@@ -155,33 +211,58 @@ export async function rewriteMovedReferences(
 
   // Per document, so one unreadable or unwritable file costs its own stale
   // paths and not the rest of the space's. The rename has already succeeded
-  // either way. Returns the path when it was rewritten.
-  async function rewriteDocument(docPath: string): Promise<string | undefined> {
+  // either way. Returns the path and its rewrites when it was rewritten.
+  async function rewriteDocument(docPath: string): Promise<{ docPath: string; pairs: RewrittenPath[] } | undefined> {
     const absolute = resolveWithinSpace(spaceRoot, docPath);
     try {
       const bytes = await readFile(absolute);
       const content = bytes.toString("utf8");
       const place = { fromDir: dirnameOf(back(docPath)), toDir: dirnameOf(docPath) };
+      const scopes = {
+        before: scopeOf(indexes.scopesBefore, place.fromDir),
+        after: scopeOf(indexes.scopes, place.toDir),
+      };
+
+      // An earlier form is only taken where it names the same entry: the
+      // user may have written the path since, or moved what it named.
+      const earlier = restorer(restore?.[back(docPath)]);
+      const pairs: RewrittenPath[] = [];
+      const replace = (
+        raw: string,
+        rewrite: () => string | undefined,
+        same: (candidate: string) => boolean,
+      ): string | undefined => {
+        const was = earlier(raw);
+        const replacement = was !== undefined && was !== raw && same(was) ? was : rewrite();
+        if (replacement !== undefined && replacement !== raw) pairs.push({ was: raw, now: replacement });
+        return replacement;
+      };
+      const path = (raw: string, form: PathForm) =>
+        replace(
+          raw,
+          () => rewritePath(raw, form, place, indexes),
+          (candidate) => namesSamePath(raw, candidate, form, place, indexes),
+        );
 
       const edits = [];
       for (const reference of isMarkdownFile(docPath) ? findMarkdownReferences(content) : []) {
-        const form: PathForm = reference.kind === "wikilink" ? "wikilink" : "markdown";
-        const replacement = rewritePath(reference.raw, form, place, indexes);
+        const replacement = path(reference.raw, reference.kind === "wikilink" ? "wikilink" : "markdown");
         if (replacement !== undefined && replacement !== reference.raw) {
           edits.push({ from: reference.from, to: reference.to, replacement: inPlace(reference, replacement) });
         }
       }
       const linked = applyReferenceEdits(content, edits);
-      const scopes = {
-        before: scopeOf(indexes.scopesBefore, place.fromDir),
-        after: scopeOf(indexes.scopes, place.toDir),
-      };
       const rewritten =
         rewriteDocumentPaths(
           docPath,
           linked,
-          (written) => rewritePath(written, "markdown", place, indexes),
-          (value) => rewriteFolderValue(value, scopes.before, scopes.after, indexes),
+          (written) => path(written, "markdown"),
+          (value) =>
+            replace(
+              value,
+              () => rewriteFolderValue(value, scopes.before, scopes.after, indexes),
+              (candidate) => namesSameFolder(value, candidate, scopes.before, scopes.after, indexes),
+            ),
         ) ?? linked;
       if (rewritten === content) return undefined;
 
@@ -192,7 +273,7 @@ export async function rewriteMovedReferences(
         if ((await readRevision(absolute)) !== revisionOf(bytes)) return undefined;
         const written = isMarkdownFile(docPath) ? withoutBom(rewritten) : rewritten;
         await writeDocument(spaceRoot, absolute, written, { source: "links" });
-        return docPath;
+        return { docPath, pairs };
       });
     } catch {
       return undefined;
@@ -206,10 +287,15 @@ export async function rewriteMovedReferences(
   // so the reported paths don't shuffle between runs.
   const documents = after.files.filter((path) => isMarkdownFile(path) || holdsPaths(path));
   const rewritten: string[] = [];
+  const rewrites: Record<string, RewrittenPath[]> = {};
   for (let i = 0; i < documents.length; i += READ_CONCURRENCY) {
     const batch = await Promise.all(documents.slice(i, i + READ_CONCURRENCY).map(rewriteDocument));
-    for (const docPath of batch) if (docPath !== undefined) rewritten.push(docPath);
+    for (const done of batch) {
+      if (done === undefined) continue;
+      rewritten.push(done.docPath);
+      rewrites[done.docPath] = done.pairs;
+    }
   }
 
-  return { rewritten, warnings: [] };
+  return { rewritten, warnings: [], rewrites };
 }

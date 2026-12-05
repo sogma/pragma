@@ -136,6 +136,7 @@ function harness(host: Partial<TreeHost> = {}, { confirmed = true, library = {} 
       return moves.map(({ to }) => ({ path: to }));
     }),
     onDeleted: vi.fn(),
+    announce: vi.fn(),
     templateSources: () => [],
   };
   const actions = createTreeActions(deps);
@@ -400,6 +401,87 @@ describe("dropping", () => {
     document.dispatchEvent(new Event("dragend"));
     actions.editing().onDrop(drop(), other, "into");
     expect(deps.move).not.toHaveBeenCalled();
+  });
+});
+
+// The tree's own moves and renames, taken back through the same move path.
+describe("undoing a move", () => {
+  const drop = () => fakeDrag("drop").event;
+  const labelsOf = (menus: ReturnType<typeof harness>["menus"], target: TreeTarget) =>
+    menus
+      .resolve("tree", emptyContext, target)
+      .filter((item) => item.command?.endsWith("Move"))
+      .map((item) => [item.label, item.keys]);
+
+  it("moves a dropped entry back, refreshing its tree, and offers Redo after", async () => {
+    const { actions, deps, tree, commands, menus } = harness();
+    expect(commands.isEnabled("tree.undoMove", emptyContext)).toBe(false);
+
+    actions.editing().onDragStart([note]);
+    actions.editing().onDrop(drop(), other, "into");
+    await vi.waitFor(() => expect(deps.announce).toHaveBeenCalledWith("Moved a.md to other."));
+    expect(labelsOf(menus, { node: other })).toEqual([["Undo Move", ["Ctrl+Z"]]]);
+
+    vi.mocked(tree.refresh).mockClear();
+    await commands.run("tree.undoMove", emptyContext);
+
+    expect(deps.move).toHaveBeenLastCalledWith(
+      [{ from: "other/a.md", to: "notes/a.md" }],
+      expect.any(Function),
+      "Couldn't undo the move.",
+    );
+    expect(tree.refresh).toHaveBeenCalled();
+    expect(deps.announce).toHaveBeenLastCalledWith("Moved a.md back to notes.");
+    expect(labelsOf(menus, { node: other })).toEqual([["Redo Move", ["Ctrl+Shift+Z", "Ctrl+Y"]]]);
+  });
+
+  it("names a rename as one, in the menu and the palette", async () => {
+    const { actions, deps, commands, menus } = harness();
+    actions.editing().onRenameSubmit(note, "b.md");
+    await vi.waitFor(() => expect(deps.announce).toHaveBeenCalledWith("Renamed a.md to b.md."));
+
+    expect(labelsOf(menus, { node: null })).toEqual([["Undo Rename", ["Ctrl+Z"]]]);
+    expect(commands.get("tree.undoMove")?.label).toBe("Undo Move or Rename");
+    await commands.run("tree.undoMove", emptyContext);
+    expect(deps.move).toHaveBeenLastCalledWith(
+      [{ from: "notes/b.md", to: "notes/a.md" }],
+      expect.any(Function),
+      "Couldn't undo the rename.",
+    );
+  });
+
+  it("takes Mod+Z only while a tree's list or a gallery itself has focus", async () => {
+    const { actions, deps } = harness();
+    const { keybindings } = deps;
+    actions.editing().onRenameSubmit(note, "b.md");
+    await vi.waitFor(() => expect(deps.announce).toHaveBeenCalled());
+    const list = document.createElement("ul");
+    list.className = "tree-list";
+    list.tabIndex = 0;
+    const field = document.createElement("input");
+    list.append(field);
+    const gallery = document.createElement("div");
+    gallery.className = "editor-gallery";
+    gallery.tabIndex = 0;
+    const editor = document.createElement("div");
+    editor.tabIndex = 0;
+    document.body.append(list, gallery, editor);
+    const undoKey = () => keybindings.resolve(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }), emptyContext);
+
+    try {
+      list.focus();
+      expect(undoKey()?.command).toBe("tree.undoMove");
+      gallery.focus();
+      expect(undoKey()?.command).toBe("tree.undoMove");
+      field.focus();
+      expect(undoKey()).toBeUndefined();
+      editor.focus();
+      expect(undoKey()).toBeUndefined();
+    } finally {
+      list.remove();
+      gallery.remove();
+      editor.remove();
+    }
   });
 });
 

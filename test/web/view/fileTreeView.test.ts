@@ -314,6 +314,29 @@ describe("createTreeView — inline rename", () => {
     expect(ctx.onRenameSubmit).toHaveBeenCalledWith(FILE, "renamed.md");
   });
 
+  it("takes focus back on the list when the redraw closes a field that held it", () => {
+    const tree = createTreeView("");
+    document.body.append(tree.element);
+    try {
+      tree.render([FILE], baseCtx({ editingPath: "note.md" }));
+      const input = tree.element.querySelector(".node-label input") as HTMLInputElement;
+      input.focus();
+      tree.render([FILE], baseCtx());
+      expect(document.activeElement).toBe(tree.element);
+
+      // A field left for somewhere else leaves focus where it went.
+      const elsewhere = document.createElement("button");
+      document.body.append(elsewhere);
+      tree.render([FILE], baseCtx({ editingPath: "note.md" }));
+      elsewhere.focus();
+      tree.render([FILE], baseCtx());
+      expect(document.activeElement).toBe(elsewhere);
+      elsewhere.remove();
+    } finally {
+      tree.element.remove();
+    }
+  });
+
   it("calls onRenameCancel on Escape", () => {
     const ctx = baseCtx({ editingPath: "note.md" });
     const list = drawTree([FILE], "", ctx);

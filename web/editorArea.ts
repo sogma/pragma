@@ -127,6 +127,9 @@ export interface EditorArea {
    * unless something already holds it or the document is read: typing into
    * an editor hidden under reading view would change text out of sight. */
   focusDocumentIfIdle(): void;
+  /** Says what an action taken outside the editor did, in the focused
+   * group's status bar, where nothing else on screen shows it. */
+  announce(text: string): void;
   /** Lists every gallery on screen again: a library's files changed, which
    * nothing else on screen draws. */
   refreshGalleries(): void;
@@ -1186,6 +1189,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       const pane = focusedDocumentPane();
       const idle = document.activeElement === null || document.activeElement === document.body;
       if (idle && pane && !pane.isReading()) pane.view.focus();
+    },
+    announce(text) {
+      partsFor(workspace.focusedGroup()).statusbar.announce(text);
     },
     refreshGalleries,
     noteSpaceChanged,

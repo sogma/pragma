@@ -3,7 +3,7 @@
 // the desktop, and delete with its confirmation, with the commands and
 // right-click menu that run them, for every root. Each tree's owner draws its
 // rows and answers what it lists; one name field and one drag are held here.
-import type { CreateEntryResponse, LinkedFromResponse } from "../../src/protocol/api.ts";
+import type { CreateEntryResponse, LinkedFromResponse, MoveEntryResponse } from "../../src/protocol/api.ts";
 import { suggestedFields, THIS_FOLDER } from "../../src/protocol/class.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { entryNameForTitle, illegalEntryNameReason } from "../../src/protocol/entryName.ts";
@@ -73,9 +73,10 @@ import { saveChatImageCopy } from "./chatImageCopies.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 import type { DialogService } from "./dialog.ts";
 import type { EntryMove } from "./entryMove.ts";
-import type { KeybindingRegistry } from "./keybindings.ts";
+import { currentPlatform, type KeybindingRegistry } from "./keybindings.ts";
 import { describeImportProblems, importDroppedFiles as importDropped } from "./mediaImport.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./menus.ts";
+import { createMoveUndo, type MoveDirection } from "./moveUndo.ts";
 import { type PresetRow, type PresetSource, presetFolderItems, presetMenuItems, presetSearch } from "./presetMenu.ts";
 import type { Setting } from "./settings.ts";
 import type { PlacedOpenOptions } from "./tabs.ts";
@@ -124,8 +125,15 @@ export interface TreeActionsDeps {
   openBeside(path: string): Promise<void>;
   /** The whole move of each entry, as one action — the server rename, and
    * every tab and model displaced by it. Resolves once `refreshTree` has
-   * run, to where each entry landed, or undefined for one that didn't move. */
-  move(moves: readonly EntryMove[], refreshTree: () => Promise<unknown>): Promise<({ path: string } | undefined)[]>;
+   * run, to each move's response, or undefined for one that didn't move.
+   * `failed` leads the report of the moves that stayed. */
+  move(
+    moves: readonly EntryMove[],
+    refreshTree: () => Promise<unknown>,
+    failed?: string,
+  ): Promise<(MoveEntryResponse | undefined)[]>;
+  /** Says what an action on the tree did, in the focused group's status bar. */
+  announce(text: string): void;
   /** After `path` is gone from disk and the tree: whatever the editor has to
    * do about tabs that pointed at it. */
   onDeleted(path: string): void;
@@ -249,6 +257,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // A command runs only where a tree answers for the root, and writes only
   // where the root's access allows it.
   const writable = (arg?: TreeTarget) => hostOf(rootOf(arg)) !== undefined && isWritableRoot(rootOf(arg));
+  // A step's moves stay inside one root, so its tree is the one refreshed.
+  const undo = createMoveUndo({
+    move: (moves, failed) => deps.move(moves, async () => hostFor(moves[0].from)?.refresh(), failed),
+    announce: (text) => deps.announce(text),
+  });
 
   const drag = createDragHold<SpaceTreeNode[]>();
   // Inline-edit state — at most one of these is active at a time, driving
@@ -403,8 +416,9 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
 
     const host = hostFor(node.path);
     if (!host) return node.path;
-    const to = joinSpacePath(dirnameOf(node.path), newName);
-    const [moved] = await deps.move([{ from: node.path, to }], () => host.refresh());
+    const moves = [{ from: node.path, to: joinSpacePath(dirnameOf(node.path), newName) }];
+    const [moved] = await deps.move(moves, () => host.refresh());
+    undo.record("rename", moves, [moved]);
     return moved?.path ?? node.path;
   }
 
@@ -444,11 +458,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // ---- drag: move, reorder, import ---------------------------------------
 
   // An entry already in the folder stays where it is.
-  function moveEntries(host: TreeHost, nodes: readonly SpaceTreeNode[], destinationParentPath: string) {
+  async function moveEntries(host: TreeHost, nodes: readonly SpaceTreeNode[], destinationParentPath: string) {
     const moves = nodes
       .filter((node) => dirnameOf(node.path) !== destinationParentPath)
       .map((node) => ({ from: node.path, to: joinSpacePath(destinationParentPath, basenameOf(node.path)) }));
-    return deps.move(moves, () => host.refresh());
+    undo.record("move", moves, await deps.move(moves, () => host.refresh()));
   }
 
   // OS-file counterpart to create: a drop from the desktop delivers real
@@ -687,6 +701,18 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       void confirmDelete(arg?.selection ?? (node ? [node] : []));
     },
   });
+  const takesBack = (direction: MoveDirection, word: string) => ({
+    menuLabel: () => `${word} ${undo.next(direction) === "rename" ? "Rename" : "Move"}`,
+    when: () => undo.next(direction) !== undefined,
+    run: () => undo.take(direction),
+  });
+  commands.register({ id: "tree.undoMove", label: "Undo Move or Rename", ...takesBack("undo", "Undo") });
+  commands.register({ id: "tree.redoMove", label: "Redo Move or Rename", ...takesBack("redo", "Redo") });
+  const undoItems: MenuItem[] = (["tree.undoMove", "tree.redoMove"] as const).map((command) => ({
+    command,
+    group: "undo",
+    keys: () => deps.keybindings.chordsFor(command),
+  }));
   const isFolderRow = (context: CommandContext, arg: unknown) => isDirectory(context, arg as TreeTarget);
   const notFolderRow = (context: CommandContext, arg: unknown) => !isFolderRow(context, arg);
   // A gallery tile opens this menu too (`naming`), where Mod+click opens a
@@ -752,6 +778,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "search.inFolder", group: "folder", when: (_, arg) => inSpace(arg as TreeTarget) },
     { command: "tree.findContext", group: "folder" },
     copyPathItem({ group: "copy" }),
+    ...undoItems,
     {
       command: "tree.delete",
       group: "delete",
@@ -761,8 +788,10 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   ]);
   // A right-click on one of several selected rows: only what acts on them all.
   menus.register("tree-selection", [
+    ...undoItems,
     {
       command: "tree.delete",
+      group: "delete",
       label: (_, arg) => {
         const count = (arg as TreeTarget).selection?.length ?? 0;
         const items = countText(count, "Item");
@@ -772,6 +801,14 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     },
   ]);
   deps.keybindings.register({ key: "F2", command: "tree.rename" });
+  // Mod+Z is an editor's or a text field's everywhere else, so it takes a
+  // move back only while a tree's list or a gallery itself has focus, never
+  // the name field a tree draws inside its list.
+  const onEntries = () => document.activeElement?.matches(".tree-list, .editor-gallery") === true;
+  deps.keybindings.register({ key: "Mod+Z", command: "tree.undoMove", when: onEntries });
+  deps.keybindings.register({ key: "Mod+Shift+Z", command: "tree.redoMove", when: onEntries });
+  if (currentPlatform() !== "mac")
+    deps.keybindings.register({ key: "Ctrl+Y", command: "tree.redoMove", when: onEntries });
   // A browser opens a window of its own on Mod+N and never hands it to the
   // page, so only the desktop app binds it.
   if (window.pragmaElectron) deps.keybindings.register({ key: "Mod+N", command: "tree.newNote" });
@@ -782,6 +819,8 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "tree.newFlow" },
     { command: "tree.newClass" },
     { command: "tree.rename", label: "Rename File…" },
+    { command: "tree.undoMove" },
+    { command: "tree.redoMove" },
   ]);
 
   // ---- delete ------------------------------------------------------------

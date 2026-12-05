@@ -7,7 +7,7 @@ import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { emptyClass } from "../../src/protocol/types.ts";
-import { rewriteMovedReferences } from "../../src/server/spaceReferences.ts";
+import { type RewriteRestore, rewriteMovedReferences } from "../../src/server/spaceReferences.ts";
 import { tempDir } from "../support/isolation.ts";
 
 // The move → rewrite path end to end, over a real directory: a file or
@@ -23,10 +23,10 @@ async function space(files: Record<string, string>): Promise<string> {
   return root;
 }
 
-async function move(root: string, from: string, to: string) {
+async function move(root: string, from: string, to: string, restore?: RewriteRestore) {
   await mkdir(path.dirname(path.join(root, to)), { recursive: true });
   await rename(path.join(root, from), path.join(root, to));
-  return rewriteMovedReferences(root, from, to);
+  return rewriteMovedReferences(root, from, to, restore);
 }
 
 function read(root: string, relative: string): Promise<string> {
@@ -91,7 +91,7 @@ describe("paths to a moved file", () => {
     const result = await move(root, "notes/plan.md", "notes/draft.md");
 
     expect(await read(root, "index.md")).toBe("See [[plan]].");
-    expect(result).toEqual({ rewritten: [], warnings: [] });
+    expect(result).toEqual({ rewritten: [], warnings: [], rewrites: {} });
   });
 
   it("retargets relative links and images", async () => {
@@ -526,5 +526,38 @@ describe("documents that hold no references", () => {
 
     expect(await read(root, "scene.fountain")).toBe(source);
     expect(result.rewritten).toEqual([]);
+  });
+});
+
+// A move back that passes the first move's rewrites writes each path as it
+// was, where a plain move back would leave any form that still resolves.
+describe("paths put back by a move back", () => {
+  it("restores a Class's Folder values and a Table's path cells as written", async () => {
+    const classFile = serializeClassFile({
+      ...emptyClass(),
+      filter: [{ property: "file.folder", test: "is", values: ["projects/notes", "./projects/notes/"] }],
+    });
+    const table = serializeTableFile({
+      version: "1.0",
+      columns: [{ id: "image", type: "media", label: "Image", mediaFolder: "./stills/" }],
+      rows: [{ values: { image: "./stills/a.png" } }],
+    });
+    const root = await space({
+      "projects/c.class.html": classFile,
+      "projects/shots.table.html": table,
+      "projects/notes/a.md": "",
+      "projects/stills/a.png": "",
+      "music/AGENTS.md": SCOPE,
+    });
+
+    for (const name of ["c.class.html", "shots.table.html"]) {
+      const before = await read(root, `projects/${name}`);
+      const away = await move(root, `projects/${name}`, `music/${name}`);
+      expect(away.rewritten).toEqual([`music/${name}`]);
+      // Each form the first move wrote still resolves, so without `restore` it stays.
+      const back = await move(root, `music/${name}`, `projects/${name}`, away.rewrites);
+      expect(await read(root, `projects/${name}`)).toBe(before);
+      expect(back.rewritten).toEqual([`projects/${name}`]);
+    }
   });
 });

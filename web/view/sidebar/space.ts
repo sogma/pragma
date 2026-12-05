@@ -133,7 +133,8 @@ export interface SpaceViewElements {
   refresh: HTMLButtonElement;
 }
 
-export interface SpaceViewDeps extends Pick<TreeActionsDeps, "open" | "openBeside" | "move" | "onDeleted"> {
+export interface SpaceViewDeps
+  extends Pick<TreeActionsDeps, "open" | "openBeside" | "move" | "onDeleted" | "announce"> {
   collapsed: CollapsedFolders;
   /** The open file's row highlight, which the tree follows into view. */
   active: Pick<ActiveRowMarker, "subscribe">;
