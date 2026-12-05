@@ -14,9 +14,9 @@ describe("samePlace", () => {
 
   it("is a skill's file by its address, and never a space file", () => {
     const skill = (address: string): Place => ({ kind: "skill", address });
-    expect(samePlace(skill("agents:skills/a/SKILL.md"), skill("agents:skills/a/SKILL.md"))).toBe(true);
-    expect(samePlace(skill("agents:skills/a/SKILL.md"), skill("agents:skills/b/SKILL.md"))).toBe(false);
-    expect(samePlace(skill("agents:skills/a/SKILL.md"), doc("agents:skills/a/SKILL.md"))).toBe(false);
+    expect(samePlace(skill(".agents/skills/a/SKILL.md"), skill(".agents/skills/a/SKILL.md"))).toBe(true);
+    expect(samePlace(skill(".agents/skills/a/SKILL.md"), skill(".agents/skills/b/SKILL.md"))).toBe(false);
+    expect(samePlace(skill(".agents/skills/a/SKILL.md"), doc(".agents/skills/a/SKILL.md"))).toBe(false);
   });
 });
 

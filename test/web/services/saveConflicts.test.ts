@@ -32,8 +32,8 @@ describe("createSaveConflicts", () => {
     const pick = vi.fn(async (_options: { options: readonly { id: string }[] }) => null);
     const deps = { createFile: vi.fn(), reloadPath: vi.fn(), onCopySaved: vi.fn(), notify: vi.fn() };
     createSaveConflicts({ queue, dialog: { pick }, ...deps });
-    queue.noteRevision("agents:skills/review/SKILL.md", "rev-0");
-    queue.schedule("agents:skills/review/SKILL.md", "mine");
+    queue.noteRevision(".agents/skills/review/SKILL.md", "rev-0");
+    queue.schedule(".agents/skills/review/SKILL.md", "mine");
     await vi.advanceTimersByTimeAsync(10);
     await vi.advanceTimersByTimeAsync(0);
     expect(pick.mock.calls[0][0].options.map((option) => option.id)).toEqual(["discard", "overwrite"]);

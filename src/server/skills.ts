@@ -2,9 +2,14 @@
 // holding a SKILL.md (src/protocol/skills.ts). Every check starts at the
 // space root, so a linked `.agents/` or `skills/` is refused as any link
 // below a root is, and nothing else under `.agents/` is listed or read.
+//
+// The user's own skills (src/server/userSkills.ts) are listed beside them and
+// only read. That folder is no root, and people link it or each skill in it
+// to another tool's, so those two levels are followed; a link inside a skill
+// is left out as in the space.
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
 import type { SkillEntry, SkillFileEntry, TrashEntry } from "../protocol/api.ts";
@@ -28,12 +33,15 @@ import { carryHistoryIntoSkill, moveSkillHistory, writeDocument } from "./histor
 import { isSpaceTarget, resolveRootedPath } from "./rootedFiles.ts";
 import { resolveSiteForPath } from "./sites.ts";
 import { moveEntryToTrash, trashEntryPath } from "./spaceFiles.ts";
+import { userSkillsFolder } from "./userSkills.ts";
 import { recordWrite } from "./writtenPaths.ts";
 
 export interface SkillsOnDisk {
   version: string;
   linked?: string;
   skills: SkillEntry[];
+  /** The user's own, while the setting is on. */
+  user?: SkillEntry[];
 }
 
 interface WalkedSkill {
@@ -51,30 +59,53 @@ interface Walked {
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 /** The skills as the Skills section lists them, privacy and problems
- * included, with the version they were read at. */
+ * included, with the version they were read at: the space's, and the
+ * user's own while the setting is on. */
 export async function listSkills(spaceRoot: string): Promise<SkillsOnDisk> {
-  const walked = await walkSkills(spaceRoot);
+  const [walked, user] = await Promise.all([walkSkills(spaceRoot), walkUserSkills()]);
   return {
-    version: versionOf(walked),
+    version: bothVersions(walked, user),
     ...(walked.linked !== undefined && { linked: walked.linked }),
     skills: await Promise.all(walked.skills.map(readSkill)),
+    ...(user && { user: await Promise.all(user.skills.map(readSkill)) }),
   };
 }
 
 /** What every skill's files are now, by name, time and size, without
  * reading any: cheap enough for the page to ask with each look for changes. */
 export async function skillsVersion(spaceRoot: string): Promise<string> {
-  return versionOf(await walkSkills(spaceRoot));
+  const [walked, user] = await Promise.all([walkSkills(spaceRoot), walkUserSkills()]);
+  return bothVersions(walked, user);
+}
+
+// The setting is in it too: turning it on with the folder still empty
+// changes what the section shows.
+function bothVersions(space: Walked, user: Walked | undefined): string {
+  return user ? `${versionOf(space)}.${versionOf(user)}` : versionOf(space);
 }
 
 async function walkSkills(spaceRoot: string): Promise<Walked> {
-  const dir = path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
+  const dir = skillsDir(spaceRoot);
   const linked = linkBelow(spaceRoot, dir);
   if (linked !== undefined) return { linked, skills: [] };
+  return walkFolders(dir, false);
+}
+
+async function walkUserSkills(): Promise<Walked | undefined> {
+  const dir = userSkillsFolder();
+  return dir === undefined ? undefined : walkFolders(dir, true);
+}
+
+// A skill folder that is a link counts only where `followLinks` says so.
+async function walkFolders(dir: string, followLinks: boolean): Promise<Walked> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const folders = entries
-    .filter((entry) => entry.isDirectory() && !isHiddenName(entry.name))
-    .map((entry) => entry.name);
+  const isFolder = async (entry: (typeof entries)[number]) =>
+    entry.isDirectory() ||
+    (followLinks &&
+      entry.isSymbolicLink() &&
+      ((await stat(path.join(dir, entry.name)).catch(() => undefined))?.isDirectory() ?? false));
+  const kept = await Promise.all(entries.map(async (entry) => !isHiddenName(entry.name) && (await isFolder(entry))));
+  const folders = entries.filter((_, index) => kept[index]).map((entry) => entry.name);
   return {
     skills: await Promise.all(
       folders
@@ -157,8 +188,8 @@ async function readSkill(skill: WalkedSkill): Promise<SkillEntry> {
 
 /** A request about a skill the space can't take, worded for the writer. */
 export class SkillRequestError extends Error {
-  readonly status: 400 | 404 | 409;
-  constructor(message: string, status: 400 | 404 | 409 = 400) {
+  readonly status: 400 | 403 | 404 | 409;
+  constructor(message: string, status: 400 | 403 | 404 | 409 = 400) {
     super(message);
     this.status = status;
   }
@@ -171,21 +202,25 @@ function refuseLink(spaceRoot: string, absolute: string): void {
   if (linked !== undefined) throw new SkillRequestError(`${linked} is a link, which Pragma doesn't follow`);
 }
 
-/** Where on disk the skill file `address` names is, for a tab to read and
- * save: a Markdown file, reached through no link and no hidden name. */
-export function skillFilePath(spaceRoot: string, address: string): string {
-  let inside: string;
-  let skill: string;
+/** Where on disk the skill file `address` names is, for a tab to read and,
+ * unless it is a user skill's, to save: a Markdown file, reached through no
+ * link and no hidden name. */
+export function skillFilePath(spaceRoot: string, address: string, access: "read" | "write" = "read"): string {
+  let parsed: ReturnType<typeof parseSkillAddress>;
   try {
-    ({ skill, path: inside } = parseSkillAddress(address));
+    parsed = parseSkillAddress(address);
   } catch (error) {
     throw new SkillRequestError(error instanceof Error ? error.message : String(error));
   }
+  const { skill, path: inside, user } = parsed;
   if (!isMarkdownFile(inside)) throw new SkillRequestError("Only a skill's Markdown files open in a tab");
-  const filePath = path.join(skillsDir(spaceRoot), skill, ...inside.split("/"));
+  if (user && access === "write") throw new SkillRequestError("A user skill is only read in Pragma", 403);
+  const dir = user ? userSkillsFolder() : skillsDir(spaceRoot);
+  if (dir === undefined) throw new SkillRequestError("User skills are off in Settings", 404);
+  const filePath = path.join(dir, skill, ...inside.split("/"));
   // The link first: the hidden check reads names on disk, through a link.
-  refuseLink(spaceRoot, filePath);
-  if (hiddenBelow(skillsDir(spaceRoot), filePath)) throw new SkillRequestError(`"${address}" names a hidden entry`);
+  refuseLink(user ? path.join(dir, skill) : spaceRoot, filePath);
+  if (hiddenBelow(dir, filePath)) throw new SkillRequestError(`"${address}" names a hidden entry`);
   return filePath;
 }
 

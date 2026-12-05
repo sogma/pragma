@@ -87,6 +87,8 @@ export function parseRootedPath(input: string): RootedPath {
     if (!LIBRARY_ID.test(id)) throw new Error(`"${input}" has no valid library id after "lib:"`);
     return { root: { library: id }, path: parseRelative(within, "A library path") };
   }
+  // The user's own files, which only the skills' operations read.
+  if (name === "user") throw new Error(`Only a skill's file takes a "user:" path: "${input}"`);
 
   throw new Error(`"${name}:" is not a path scheme Pragma recognizes: "${input}"`);
 }

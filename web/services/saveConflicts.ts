@@ -5,7 +5,7 @@
 //
 // Each conflict is asked about once; closing the dialog leaves the save held
 // (the status bar and unload guard still see it) until it is reviewed again.
-import { isAgentsAddress } from "../../src/protocol/agentsAddress.ts";
+import { isSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { splitDocumentName } from "../../src/protocol/types.ts";
 import { ApiError } from "../core/apiClient.ts";
@@ -65,7 +65,7 @@ export function createSaveConflicts(deps: SaveConflictsDeps): SaveConflicts {
       // No copy is made in a skill: only the skill routes write there, and
       // none of them makes a file beside another.
       options: [
-        ...(isAgentsAddress(path)
+        ...(isSkillAddress(path)
           ? []
           : [
               {

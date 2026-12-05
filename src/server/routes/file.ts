@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Hono } from "hono";
-import { isAgentsAddress } from "../../protocol/agentsAddress.ts";
+import { isSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AppletFileResponse,
   BacklinksResponse,
@@ -432,7 +432,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
   app.get("/api/file/system-path", (c) => {
     const relativePath = c.req.query("path");
     if (!relativePath) return c.text("Missing path query parameter", 400);
-    const filePath = isAgentsAddress(relativePath)
+    const filePath = isSkillAddress(relativePath)
       ? skillFilePath(spaceRoot, relativePath)
       : resolveRootedPath(spaceRoot, relativePath, "read").filePath;
     return c.json<SystemPathResponse>({ systemPath: filePath });

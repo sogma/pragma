@@ -64,3 +64,25 @@
   font-size: inherit;
   padding: 6px 10px;
 }
+
+/* A user skill the space has one of the same name for: not used here. */
+.skill-mark[data-mark="shadowed"] {
+  mask-image: var(--icon-ban);
+}
+
+/* Space and User, shown only while the user's skills are, with a line
+   between them inset as the Presets section's kinds are. */
+.skills-group-title {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 8px;
+  font-weight: 600;
+}
+
+.skills-group + .skills-group:not([hidden])::before {
+  content: "";
+  display: block;
+  margin: 4px 8px;
+  border-top: 1px dotted var(--border-color);
+}

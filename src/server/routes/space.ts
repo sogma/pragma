@@ -12,7 +12,7 @@ import {
   showsAllFileTypes,
   spaceIdsByRecency,
 } from "../../config/loadConfig.ts";
-import { isAgentsAddress } from "../../protocol/agentsAddress.ts";
+import { isSkillAddress, isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   ClassRowsResponse,
   ContextViewRequestBody,
@@ -98,6 +98,7 @@ import { searchSpaceContent } from "../spaceSearch.ts";
 import { forgetSpaceStorage } from "../spaceStorage.ts";
 import { fileVersion } from "../thumbnailStore.ts";
 import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
+import { userSkillsFolder } from "../userSkills.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 import { skillsShownVersion } from "./skills.ts";
 
@@ -111,16 +112,22 @@ async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promi
   await Promise.all(
     paths.map(async (input) => {
       try {
-        // A skill file open in a tab is followed as any file is.
-        const { filePath, rootDir } = isAgentsAddress(input)
-          ? { filePath: skillFilePath(spaceRoot, input), rootDir: spaceRoot }
+        // A skill file open in a tab is followed as any file is. A user
+        // skill's is gone once the setting is off, and keeps no versions.
+        const user = isUserSkillAddress(input);
+        if (user && userSkillsFolder() === undefined) {
+          revisions[input] = null;
+          return;
+        }
+        const { filePath, rootDir } = isSkillAddress(input)
+          ? { filePath: skillFilePath(spaceRoot, input), rootDir: user ? (userSkillsFolder() ?? "") : spaceRoot }
           : resolveRootedPath(spaceRoot, input, "read");
         const revision = await currentRevision(filePath);
         if (revision !== undefined) revisions[input] = revision;
         else if (existsSync(rootDir)) revisions[input] = null;
         // A followed file past every text this server last knew of it was
         // changed outside Pragma, and the text it replaced is kept.
-        if (input in revisions) noticeRevision(spaceRoot, filePath, revisions[input]);
+        if (input in revisions && !user) noticeRevision(spaceRoot, filePath, revisions[input]);
       } catch {
         // see above
       }

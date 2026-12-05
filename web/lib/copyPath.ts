@@ -9,7 +9,7 @@
 // other path label boxed in running text gets this one. A standalone label
 // is a value, not a chip, and gets none.
 
-import { isAgentsAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
+import { isSkillAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
 import { formatPragmaUrl } from "../../src/protocol/pragmaUrl.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import type { CommandRegistry } from "../services/commands.ts";
@@ -89,11 +89,10 @@ export function installCopyPath(deps: CopyPathDeps): Disposable {
       id: COPY_PATH,
       label: "Copy path",
       when: (_, arg) => copiedPathOf(arg) !== undefined,
-      // A skill's address names no space path, so its file's path from the
-      // space's folder is copied.
+      // A user skill's file is copied as an agent names it, from `~`.
       run: (_, arg) => {
         const path = copiedPathOf(arg);
-        if (path !== undefined) void copy(isAgentsAddress(path) ? skillFolderPath(parseSkillAddress(path)) : path);
+        if (path !== undefined) void copy(isSkillAddress(path) ? skillFolderPath(parseSkillAddress(path)) : path);
       },
     }),
   );
@@ -116,7 +115,10 @@ export function installCopyPath(deps: CopyPathDeps): Disposable {
         id: COPY_PRAGMA_URL,
         label: "Copy as Pragma URL",
         // No Pragma link opens a skill's file.
-        when: (_, arg) => !isAgentsAddress(copiedEntryOf(arg)?.path ?? "agents:"),
+        when: (_, arg) => {
+          const path = copiedEntryOf(arg)?.path;
+          return path !== undefined && !isSkillAddress(path);
+        },
         run: async (_, arg) => {
           const entry = copiedEntryOf(arg);
           const space = entry === undefined ? undefined : await spaceName().catch(() => undefined);

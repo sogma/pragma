@@ -34,8 +34,9 @@ export function historyStore(): HistoryStore {
 
 let installedSkills: HistoryStore | undefined;
 
-/** The versions of skill files, keyed by `agents:` address: a store apart
- * from the space's, since a space path may be spelled like an address. */
+/** The versions of skill files, keyed by address, in a store apart from the
+ * space's: that one keeps nothing under a dot folder, so nothing reading it
+ * meets a skill's file. */
 export function installSkillHistoryStore(store: HistoryStore): void {
   installedSkills = store;
 }

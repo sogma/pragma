@@ -8,6 +8,7 @@
 // group retargets every command before its own click runs.
 import { foldedRanges, unfoldEffect, unfoldAll as unfoldView } from "@codemirror/language";
 import type { StateEffect } from "@codemirror/state";
+import { isUserSkillAddress } from "../src/protocol/agentsAddress.ts";
 import type { ProposedFileEdit } from "../src/protocol/api.ts";
 import { isNamed } from "../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPath.ts";
@@ -988,7 +989,15 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // offers the folder's trash, as no key or palette entry does.
   const fileItems = (target: TabTarget): MenuItem[] => {
     const tab = pillTab(target)?.tab;
-    if (tab?.kind === "skill") return [copyPathItem({ group: "file", arg: { file: tab.address } })];
+    // A user skill is edited outside Pragma, so its folder is a click away.
+    if (tab?.kind === "skill") {
+      return [
+        ...(isUserSkillAddress(tab.address)
+          ? [{ command: "file.showInFolder", arg: { file: tab.address }, group: "file" }]
+          : []),
+        copyPathItem({ group: "file", arg: { file: tab.address } }),
+      ];
+    }
     if (!tab || tab.kind === "empty" || isCarriedTab(tab)) return [];
     const entry = tab.kind === "gallery" ? { folder: tab.path } : { file: tab.path };
     const row = rowOf(tab);

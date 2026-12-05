@@ -13,6 +13,8 @@ import {
   type TrashResponse,
   WRITTEN_HEADER,
 } from "../../src/protocol/api.ts";
+import { installUserFolder } from "../../src/server/userSkills.ts";
+import { tempDir } from "../support/isolation.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
 // /api/space/skills over real HTTP, against its own copy of the template
@@ -80,7 +82,11 @@ describe("API contract — skills", () => {
 
   it("lets no file route read a skill", async () => {
     await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Quokka.\n---\n");
-    for (const written of ["agents:skills/review/SKILL.md", ".agents/skills/review/SKILL.md"]) {
+    for (const written of [
+      ".agents/skills/review/SKILL.md",
+      "space:.agents/skills/review/SKILL.md",
+      "user:.agents/skills/review/SKILL.md",
+    ]) {
       const res = await fetch(`${testServer.baseUrl}/api/file?path=${encodeURIComponent(written)}`);
       expect(res.ok, written).toBe(false);
       expect(await res.text()).not.toContain("Quokka");
@@ -105,7 +111,7 @@ describe("API contract — skills", () => {
 
   it("reads a skill's Markdown file and saves it over the revision it was read at", async () => {
     await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Reviews.\n---\nSteps.\n");
-    const address = "agents:skills/review/SKILL.md";
+    const address = ".agents/skills/review/SKILL.md";
     const read = (await (await fetch(fileUrl(address))).json()) as SkillFileResponse;
     expect(read).toMatchObject({ address, content: "---\nname: review\ndescription: Reviews.\n---\nSteps.\n" });
 
@@ -127,14 +133,14 @@ describe("API contract — skills", () => {
 
   it("refuses a file a tab can't show, and says a missing one isn't there", async () => {
     await place(".agents/skills/review/run.py", "print(1)\n");
-    expect((await fetch(fileUrl("agents:skills/review/run.py"))).status).toBe(400);
+    expect((await fetch(fileUrl(".agents/skills/review/run.py"))).status).toBe(400);
     expect((await fetch(fileUrl("notes/a.md"))).status).toBe(400);
-    expect((await fetch(fileUrl("agents:skills/review/gone.md"))).status).toBe(404);
+    expect((await fetch(fileUrl(".agents/skills/review/gone.md"))).status).toBe(404);
   });
 
   it("follows a skill file's revision in the change ask, as any open file's", async () => {
     await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Reviews.\n---\n");
-    const address = "agents:skills/review/SKILL.md";
+    const address = ".agents/skills/review/SKILL.md";
     const ask = async () => (await changes(`?file=${encodeURIComponent(address)}`)).files?.[address];
     const { revision } = (await (await fetch(fileUrl(address))).json()) as SkillFileResponse;
     expect(await ask()).toBe(revision);
@@ -151,8 +157,8 @@ describe("API contract — skills", () => {
       });
     const made = await post("outline-story", "Outlines a story.");
     expect(made.status).toBe(200);
-    expect(((await made.json()) as NewSkillResponse).address).toBe("agents:skills/outline-story/SKILL.md");
-    expect(readWrittenPaths(made.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/outline-story/SKILL.md"]);
+    expect(((await made.json()) as NewSkillResponse).address).toBe(".agents/skills/outline-story/SKILL.md");
+    expect(readWrittenPaths(made.headers.get(WRITTEN_HEADER))).toEqual([".agents/skills/outline-story/SKILL.md"]);
     expect((await skills()).skills.map((skill) => skill.folder)).toContain("outline-story");
 
     const again = await post("outline-story", "Again.");
@@ -173,8 +179,8 @@ describe("API contract — skills", () => {
     const renamed = await post("rename", { from: "draft-notes", to: "story-notes" });
     expect(renamed.status).toBe(204);
     expect(readWrittenPaths(renamed.headers.get(WRITTEN_HEADER))).toEqual([
-      "agents:skills/draft-notes",
-      "agents:skills/story-notes",
+      ".agents/skills/draft-notes",
+      ".agents/skills/story-notes",
     ]);
     const skillMd = path.join(testServer.spaceRoot, ".agents/skills/story-notes/SKILL.md");
     expect(await readFile(skillMd, "utf8")).toBe("---\nname: story-notes\ndescription: Notes.\n---\n");
@@ -182,14 +188,14 @@ describe("API contract — skills", () => {
     // A delete with no `trash` field still goes to the trash.
     const deleted = await post("delete", { folder: "story-notes" });
     expect(deleted.status).toBe(204);
-    expect(readWrittenPaths(deleted.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/story-notes"]);
+    expect(readWrittenPaths(deleted.headers.get(WRITTEN_HEADER))).toEqual([".agents/skills/story-notes"]);
     const trash = (await (await fetch(`${testServer.baseUrl}/api/space/trash`)).json()) as TrashResponse;
     expect(trash.entries).toContainEqual({ name: "story-notes", type: "directory", skill: { name: "story-notes" } });
 
     const restored = await post("restore", { entry: "story-notes", name: "notes-again" });
     expect(restored.status).toBe(200);
-    expect(((await restored.json()) as NewSkillResponse).address).toBe("agents:skills/notes-again/SKILL.md");
-    expect(readWrittenPaths(restored.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/notes-again"]);
+    expect(((await restored.json()) as NewSkillResponse).address).toBe(".agents/skills/notes-again/SKILL.md");
+    expect(readWrittenPaths(restored.headers.get(WRITTEN_HEADER))).toEqual([".agents/skills/notes-again"]);
     expect((await skills()).skills.map((skill) => skill.folder)).toContain("notes-again");
 
     expect((await post("rename", { from: "notes-again" })).status).toBe(400);
@@ -215,8 +221,8 @@ describe("API contract — skills", () => {
       ],
     });
     expect(brought.status).toBe(200);
-    expect(((await brought.json()) as NewSkillResponse).address).toBe("agents:skills/pacing/SKILL.md");
-    expect(readWrittenPaths(brought.headers.get(WRITTEN_HEADER))).toEqual(["agents:skills/pacing"]);
+    expect(((await brought.json()) as NewSkillResponse).address).toBe(".agents/skills/pacing/SKILL.md");
+    expect(readWrittenPaths(brought.headers.get(WRITTEN_HEADER))).toEqual([".agents/skills/pacing"]);
     const beats = path.join(testServer.spaceRoot, ".agents/skills/pacing/references/beats.md");
     expect(await readFile(beats, "utf8")).toBe("Beats.\n");
     expect((await post("import", { name: "x", files: [{ path: "SKILL.md" }] })).status).toBe(400);
@@ -224,7 +230,7 @@ describe("API contract — skills", () => {
     await place("drafts/voice/SKILL.md", "---\nname: voice\ndescription: Voice.\n---\n");
     const moved = await post("adopt", { from: "drafts/voice", name: "voice" });
     expect(moved.status).toBe(200);
-    expect(readWrittenPaths(moved.headers.get(WRITTEN_HEADER))).toEqual(["drafts/voice", "agents:skills/voice"]);
+    expect(readWrittenPaths(moved.headers.get(WRITTEN_HEADER))).toEqual(["drafts/voice", ".agents/skills/voice"]);
     expect((await skills()).skills.map((skill) => skill.folder)).toEqual(expect.arrayContaining(["pacing", "voice"]));
     expect((await post("adopt", { from: "drafts/voice" })).status).toBe(400);
   });
@@ -243,7 +249,7 @@ describe("API contract — skills", () => {
   });
 
   it("keeps a skill's tab with the layout, by its address", async () => {
-    const groups = [{ tabs: [{ kind: "skill", path: "agents:skills/review/SKILL.md" }], activeTabIndex: 0 }];
+    const groups = [{ tabs: [{ kind: "skill", path: ".agents/skills/review/SKILL.md" }], activeTabIndex: 0 }];
     const posted = await fetch(`${testServer.baseUrl}/api/space/layout`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -252,5 +258,40 @@ describe("API contract — skills", () => {
     expect(posted.ok).toBe(true);
     const layout = (await (await fetch(`${testServer.baseUrl}/api/space/layout`)).json()) as LayoutResponse;
     expect(layout.groups?.[0]?.tabs).toEqual(groups[0].tabs);
+  });
+
+  // The user's own skills: a setting the host keeps, a folder only read.
+  it("lists the user's own skills while the setting is on, reads their files and saves none", async () => {
+    const root = tempDir("pragma-contract-user-skills-");
+    const home = path.join(root, ".agents", "skills");
+    installUserFolder(() => root);
+    await mkdir(path.join(home, "outline"), { recursive: true });
+    await writeFile(
+      path.join(home, "outline", "SKILL.md"),
+      "---\nname: outline\ndescription: Outlines.\n---\nSteps.\n",
+    );
+    const setting = async (body?: unknown) =>
+      fetch(`${testServer.baseUrl}/api/skill-settings`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { "content-type": "application/json" },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+    expect(await (await setting()).json()).toEqual({ userSkills: false });
+    expect((await skills()).user).toBeUndefined();
+    const address = "user:.agents/skills/outline/SKILL.md";
+    expect((await fetch(fileUrl(address))).status).toBe(404);
+
+    expect((await setting({ userSkills: "yes" })).status).toBe(400);
+    expect((await setting({ userSkills: true })).status).toBe(204);
+    expect(await (await setting()).json()).toEqual({ userSkills: true });
+    expect((await skills()).user?.map((skill) => skill.folder)).toEqual(["outline"]);
+    const read = (await (await fetch(fileUrl(address))).json()) as SkillFileResponse;
+    expect(read.content).toContain("Outlines.");
+    expect((await save(address, "changed", read.revision)).status).toBe(403);
+    expect(await readFile(path.join(home, "outline", "SKILL.md"), "utf8")).toContain("Outlines.");
+
+    // An open tab on one empties once the setting is off.
+    expect((await setting({ userSkills: false })).status).toBe(204);
+    expect((await changes(`?file=${encodeURIComponent(address)}`)).files?.[address]).toBeNull();
   });
 });

@@ -1,38 +1,56 @@
-// What the copilot is told of the space's skills, and how it reads one. No
+// What the copilot is told of the skills, and how it reads one. No space
 // skill reaches it in a space nobody trusted, since a skill can steer it,
 // and no private file ever does (docs/architecture.md's Privacy): a skill
 // whose SKILL.md is private is never named, and a private file in one is
 // refused as a private document is.
+//
+// The user's own skills come after the space's, in any space, trusted or
+// not: they are the writer's, not the space's. One the space has a skill of
+// the same name for gives way to it.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+import type { SkillEntry } from "../protocol/api.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
-import { isReadableSkill, SKILL_FILE } from "../protocol/skills.ts";
+import { isReadableSkill, isShadowedUserSkill, SKILL_FILE } from "../protocol/skills.ts";
 import { linkBelow } from "./entryOnDisk.ts";
 import { listSkills } from "./skills.ts";
+import { userSkillsFolder } from "./userSkills.ts";
 
-/** A skill the copilot is told of, by its folder's name. */
+/** A skill the copilot is told of, by its folder's name, and whether it is
+ * one of the user's own. */
 export interface CopilotSkill {
   readonly folder: string;
   readonly description?: string;
+  readonly user: boolean;
 }
 
 /** The longest a description runs in the copilot's list: a model chooses a
  * skill by it, and the whole of it comes with SKILL.md. */
 export const LISTED_DESCRIPTION_MAX = 200;
 
-/** The skills the copilot is told of: none unless the space is trusted. */
+/** The skills the copilot is told of: the space's only once it is trusted,
+ * then the user's own while the setting is on. */
 export async function copilotSkills(spaceRoot: string, trusted: boolean): Promise<CopilotSkill[]> {
-  if (!trusted) return [];
-  return (await listSkills(spaceRoot)).skills
-    .filter(isReadableSkill)
-    .map(({ folder, description }) => ({ folder, ...(description !== undefined && { description }) }));
+  const listed = await listSkills(spaceRoot);
+  const told =
+    (user: boolean) =>
+    ({ folder, description }: SkillEntry) => ({
+      folder,
+      ...(description !== undefined && { description }),
+      user,
+    });
+  const space = trusted ? listed.skills.filter(isReadableSkill) : [];
+  const own = (listed.user ?? []).filter(
+    (skill) => isReadableSkill(skill) && !isShadowedUserSkill(skill, listed.skills),
+  );
+  return [...space.map(told(false)), ...own.map(told(true))];
 }
 
 /** The prompt's section on them. Past `limit`, the list names them only. */
 export function skillsSection(skills: readonly CopilotSkill[], limit: number): string {
   const intro =
-    "The space keeps these skills: instructions for a kind of task, each with files of its own. When the " +
+    "You have these skills: instructions for a kind of task, each with files of its own. When the " +
     "writer asks for something a skill is for, read it with read_skill and follow it. You can read a " +
     "skill but not change it, and its scripts can't run here: use its instructions and reference files.";
   const described = skills.map(({ folder, description }) =>
@@ -63,13 +81,14 @@ function cut(text: string): string {
  * read. `read` says whether the skill was read, for the chat to show. */
 export async function readSkillForCopilot(
   spaceRoot: string,
-  folder: string,
+  { folder, user }: CopilotSkill,
   file: string | undefined,
   limit: number,
 ): Promise<{ text: string; read: boolean }> {
   const refused = (text: string) => ({ text, read: false });
   const privateSkill = `The skill "${folder}" is private, so it can't be read here.`;
-  const skill = (await listSkills(spaceRoot)).skills.find((each) => each.folder === folder);
+  const listed = await listSkills(spaceRoot);
+  const skill = (user ? (listed.user ?? []) : listed.skills).find((each) => each.folder === folder);
   if (!skill || !isReadableSkill(skill))
     return refused(skill?.private ? privateSkill : `There's no skill "${folder}".`);
   const wanted = file ?? SKILL_FILE;
@@ -83,8 +102,14 @@ export async function readSkillForCopilot(
   const kept = `"${wanted}" in the skill "${folder}" is private, so it can't be read here.`;
   if (entry.private) return refused(kept);
 
-  const absolute = path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER, folder, ...wanted.split("/"));
-  if (linkBelow(spaceRoot, absolute) !== undefined) return refused(`The skill "${folder}" has no file "${wanted}".`);
+  // The user's folder and its skill folders may be links (src/server/skills.ts),
+  // so a user skill's check starts at its own folder.
+  const dir = user ? userSkillsFolder() : path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
+  if (dir === undefined) return refused(`There's no skill "${folder}".`);
+  const absolute = path.join(dir, folder, ...wanted.split("/"));
+  if (linkBelow(user ? path.join(dir, folder) : spaceRoot, absolute) !== undefined) {
+    return refused(`The skill "${folder}" has no file "${wanted}".`);
+  }
   let content: string;
   try {
     content = await readFile(absolute, "utf8");

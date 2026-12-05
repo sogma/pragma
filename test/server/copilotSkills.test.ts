@@ -1,25 +1,39 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
+  type CopilotSkill,
   copilotSkills,
   LISTED_DESCRIPTION_MAX,
   readSkillForCopilot,
   skillsSection,
 } from "../../src/server/copilotSkills.ts";
-import { tempDir } from "../support/isolation.ts";
+import { installUserFolder } from "../../src/server/userSkills.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 let space: string;
+let home: string;
 
+// The config is the test's own, so the user skills setting is off unless a
+// test turns it on, and the folder it reads is the test's.
 beforeEach(() => {
+  isolateConfig();
   space = tempDir("pragma-copilot-skills-");
+  const root = tempDir("pragma-user-skills-");
+  home = path.join(root, ".agents", "skills");
+  mkdirSync(home, { recursive: true });
+  installUserFolder(() => root);
 });
 
-function put(relative: string, content: string | Buffer): void {
-  const absolute = path.join(space, relative);
+function put(relative: string, content: string | Buffer, root = space): void {
+  const absolute = path.join(root, relative);
   mkdirSync(path.dirname(absolute), { recursive: true });
   writeFileSync(absolute, content);
 }
+
+const turnOnUserSkills = () => saveGlobalConfig({ ...loadGlobalConfig(), userSkills: true });
+const spaceSkill = (folder: string): CopilotSkill => ({ folder, user: false });
 
 const skillFile = (name: string, description: string, extra = "") =>
   `---\nname: ${name}\ndescription: ${description}\n${extra}---\n\nSteps for ${name}.\n`;
@@ -38,7 +52,59 @@ describe("the skills the copilot is told of", () => {
 
   // A broken frontmatter reads as private, so it is left out with the rest.
   it("leave out a private skill and one with no SKILL.md", async () => {
-    expect(await copilotSkills(space, true)).toEqual([{ folder: "review", description: "Reviews a draft." }]);
+    expect(await copilotSkills(space, true)).toEqual([
+      { folder: "review", description: "Reviews a draft.", user: false },
+    ]);
+  });
+});
+
+describe("the user's own skills", () => {
+  beforeEach(() => {
+    put(".agents/skills/review/SKILL.md", skillFile("review", "The space's review."));
+    put("review/SKILL.md", skillFile("review", "The user's review."), home);
+    put("outline/SKILL.md", skillFile("outline", "Outlines a draft."), home);
+    put("kept/SKILL.md", skillFile("kept", "Private.", "visibility: private\n"), home);
+  });
+
+  it("reach the copilot only while the setting is on", async () => {
+    expect(await copilotSkills(space, true)).toEqual([
+      { folder: "review", description: "The space's review.", user: false },
+    ]);
+    turnOnUserSkills();
+    expect(await copilotSkills(space, true)).toEqual([
+      { folder: "review", description: "The space's review.", user: false },
+      { folder: "outline", description: "Outlines a draft.", user: true },
+    ]);
+  });
+
+  // They are the writer's, not the space's: trust is for what a space brings.
+  it("reach it in a space nobody trusted, a name the space has still the space's", async () => {
+    turnOnUserSkills();
+    expect(await copilotSkills(space, false)).toEqual([
+      { folder: "outline", description: "Outlines a draft.", user: true },
+    ]);
+  });
+
+  it("are read from their own folder", async () => {
+    turnOnUserSkills();
+    const answer = await readSkillForCopilot(space, { folder: "outline", user: true }, undefined, 20_000);
+    expect(answer).toMatchObject({ read: true });
+    expect(answer.text).toContain("Steps for outline.");
+  });
+
+  // People link the folder, or each skill in it, to another tool's.
+  it("follow a linked skill folder, though no link inside a skill", async () => {
+    turnOnUserSkills();
+    const elsewhere = tempDir("pragma-linked-skill-");
+    put("SKILL.md", skillFile("linked", "Lives elsewhere."), elsewhere);
+    put("secret.md", "Not the skill's.\n", elsewhere);
+    symlinkSync(elsewhere, path.join(home, "linked"));
+    symlinkSync(path.join(elsewhere, "secret.md"), path.join(elsewhere, "notes.md"));
+    expect((await copilotSkills(space, false)).map((skill) => skill.folder)).toEqual(["outline", "linked"].sort());
+    const answer = await readSkillForCopilot(space, { folder: "linked", user: true }, undefined, 20_000);
+    expect(answer.text).toContain("Steps for linked.");
+    expect(answer.text).toContain("- secret.md");
+    expect(answer.text).not.toContain("notes.md");
   });
 });
 
@@ -47,9 +113,9 @@ describe("the prompt's section on them", () => {
     const long = "x".repeat(LISTED_DESCRIPTION_MAX + 20);
     const section = skillsSection(
       [
-        { folder: "review", description: "Reviews a draft." },
-        { folder: "bare" },
-        { folder: "long", description: long },
+        { folder: "review", description: "Reviews a draft.", user: false },
+        { folder: "bare", user: false },
+        { folder: "long", description: long, user: true },
       ],
       8000,
     );
@@ -63,6 +129,7 @@ describe("the prompt's section on them", () => {
     const skills = Array.from({ length: 60 }, (_, index) => ({
       folder: `skill-${index}`,
       description: "y".repeat(LISTED_DESCRIPTION_MAX),
+      user: false,
     }));
     const section = skillsSection(skills, 8000);
     expect(section).toContain("- `skill-59`");
@@ -80,7 +147,7 @@ describe("read_skill's answer", () => {
   });
 
   it("is SKILL.md, with every other file it may read", async () => {
-    const answer = await readSkillForCopilot(space, "review", undefined, 20_000);
+    const answer = await readSkillForCopilot(space, spaceSkill("review"), undefined, 20_000);
     expect(answer.read).toBe(true);
     expect(answer.text).toContain("Steps for review.");
     expect(answer.text).toContain("- assets/frame.bin\n- references/pacing.md");
@@ -88,7 +155,7 @@ describe("read_skill's answer", () => {
   });
 
   it("is one of its files, by the path its list gives", async () => {
-    const answer = await readSkillForCopilot(space, "review", "references/pacing.md", 20_000);
+    const answer = await readSkillForCopilot(space, spaceSkill("review"), "references/pacing.md", 20_000);
     expect(answer).toEqual({
       text: "`references/pacing.md` from the skill `review`:\n\nPacing notes.\n",
       read: true,
@@ -97,7 +164,7 @@ describe("read_skill's answer", () => {
 
   it("is cut short at the limit", async () => {
     put(".agents/skills/review/references/long.md", "z".repeat(500));
-    const { text } = await readSkillForCopilot(space, "review", "references/long.md", 100);
+    const { text } = await readSkillForCopilot(space, spaceSkill("review"), "references/long.md", 100);
     expect(text).toContain(`${"z".repeat(100)}\n\n[Cut short at the copilot's size limit.]`);
     expect(text).not.toContain("z".repeat(101));
   });
@@ -114,6 +181,6 @@ describe("read_skill's answer", () => {
     ["review", "../secret/SKILL.md", '"../secret/SKILL.md" isn\'t a path in the skill "review".'],
     ["review", "assets/frame.bin", '"assets/frame.bin" in the skill "review" isn\'t text.'],
   ])("refuses %s %s", async (skill, file, refusal) => {
-    expect(await readSkillForCopilot(space, skill, file, 20_000)).toEqual({ text: refusal, read: false });
+    expect(await readSkillForCopilot(space, spaceSkill(skill), file, 20_000)).toEqual({ text: refusal, read: false });
   });
 });

@@ -111,6 +111,7 @@ import { createSpaceView } from "./view/sidebar/space.ts";
 import { createTagsSection } from "./view/sidebar/tags.ts";
 import { createWebsitesView } from "./view/sidebar/websites.ts";
 import { createSiteDialogs, siteSettingsApi } from "./view/sites.ts";
+import { createSkillSettings } from "./view/skillSettings.ts";
 import { createSpaceSwitcher } from "./view/spaceSwitcher.ts";
 import { createSpaceTrust } from "./view/spaceTrust.ts";
 import { wireSpellcheckPanel } from "./view/spellcheckPanel.ts";
@@ -206,6 +207,7 @@ async function main(): Promise<void> {
 
   const publishers = createPublishers({ fetch: fetchPublishers });
   const files = createFilesSettings({ alert: (message) => window.alert(message), bindToggle, dialog: () => dialog });
+  const skillSettings = createSkillSettings(settingsBody);
 
   // Commands, keybindings, and menus (docs/architecture.md's Module boundaries
   // section): every menu below is a definition the context-menu view
@@ -284,6 +286,7 @@ async function main(): Promise<void> {
         contextMenu,
         moveToTrash: files.moveToTrash,
         flushPendingSave,
+        commands,
       }),
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),
@@ -515,7 +518,7 @@ async function main(): Promise<void> {
       onShowCategory: {
         files: () => Promise.all([files.refresh(), refreshSharingPanel()]).then(() => {}),
         shortcuts: () => refreshShortcutsPanel(),
-        models: () => refreshProvidersPanel(),
+        models: () => Promise.all([refreshProvidersPanel(), skillSettings.refresh()]).then(() => {}),
         publishing: () => refreshPublishersPanel(),
         "mcp-servers": () => refreshMcpServersPanel(),
         api: () => refreshApiPanel(),
@@ -523,9 +526,8 @@ async function main(): Promise<void> {
     },
   );
 
-  // The Source Control panel owns its rendering and actions, each bracketing
-  // the working tree it shares with the editor (view/sidebar/sourceControl.ts);
-  // these are the editor-side hooks it needs.
+  // The Source Control panel (view/sidebar/sourceControl.ts) owns its rendering
+  // and actions, each bracketing the working tree; these are its editor hooks.
   wireSourceControlPanel({
     flushPendingSave,
     reloadPaths: (paths) => documents.reloadPaths(paths),
@@ -632,9 +634,8 @@ async function main(): Promise<void> {
     createSite: postCreateSite,
     publishers: () => publishers.get(),
     onSiteCreated: async (sitePath) => {
-      // The new site folder renders as a child of its parent's list, so a
-      // collapsed parent needs expanding first or the reveal-open below finds
-      // it hidden.
+      // The new site folder renders inside its parent's list, so a collapsed
+      // parent is expanded first, or the reveal below finds it hidden.
       collapsed.expand(dirnameOf(sitePath));
       await space.refresh();
       const indexPath = `${sitePath}/index.md`;
@@ -704,9 +705,8 @@ async function main(): Promise<void> {
   editorPanes.register(galleryPane({ commands, menus, contextMenu, tabs: () => tabs, dialog: () => dialog, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
   editorPanes.register(appletPane({ loadFile: fetchFile, injectRuntime: injectAppletRuntime, saveQueue }));
-  // The tab session (services/tabs.ts): each group's list and active index,
-  // which group has focus, opening a path into a tab, persistence and
-  // restore. It reaches the groups and the tree only through these functions.
+  // The tab session (services/tabs.ts): each group's tabs, focus, opening,
+  // persistence and restore. It reaches the groups and tree only through these.
   const tabs = createTabs({
     documents,
     loadFile: fetchFile,

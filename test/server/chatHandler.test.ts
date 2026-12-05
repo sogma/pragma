@@ -28,6 +28,7 @@ import {
   type ThumbnailKey,
   type ThumbnailStore,
 } from "../../src/server/thumbnailStore.ts";
+import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -2255,7 +2256,7 @@ describe("runChatOn", () => {
         const model = scripted([{ text: "ok" }]);
         await runChatOn(model, spaceRoot, folder(), [], "hi");
         expect(offeredTools(model)).not.toContain("read_skill");
-        expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("This space's skills");
+        expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("## Skills\n\n");
       }
     });
 
@@ -2270,11 +2271,33 @@ describe("runChatOn", () => {
       const result = await runChatOn(model, spaceRoot, folder(), [], "review my draft");
 
       expect(offeredTools(model)).toContain("read_skill");
-      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("## This space's skills\n\n");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("## Skills\n\n");
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("- `review`: Reviews a draft.");
       expect(toolOutput(model, 1)).toContain("Quokka steps.");
       expect(toolOutput(model, 2)).toBe('The skill "review" has no file "none.md".');
       expect(result.usedSkills).toEqual(["review"]);
+    });
+
+    // They are the writer's own, not the space's, so trust doesn't hold them.
+    it("include the user's own in a space nobody trusted, while the setting is on", async () => {
+      const root = tempDir("pragma-chat-user-skills-");
+      const home = path.join(root, ".agents", "skills");
+      await mkdir(path.join(home, "outline"), { recursive: true });
+      await writeFile(
+        path.join(home, "outline", "SKILL.md"),
+        "---\nname: outline\ndescription: Outlines a draft.\n---\n\nPangolin steps.\n",
+      );
+      installUserFolder(() => root);
+      saveGlobalConfig({ ...loadGlobalConfig(), userSkills: true });
+      const model = scripted([{ toolCall: { name: "read_skill", input: { skill: "outline" } } }, { text: "Done." }]);
+
+      const result = await runChatOn(model, spaceRoot, folder(), [], "outline this");
+
+      const instructions = String(model.doStreamCalls[0].prompt[0].content);
+      expect(instructions).toContain("- `outline`: Outlines a draft.");
+      expect(instructions).not.toContain("- `review`");
+      expect(toolOutput(model, 1)).toContain("Pangolin steps.");
+      expect(result.usedSkills).toEqual(["outline"]);
     });
 
     it("name none on an answer that read none", async () => {

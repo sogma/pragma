@@ -172,6 +172,27 @@ describe("the `/` list in a space nobody trusted", () => {
   });
 });
 
+describe("the `/` list with the user's own skills", () => {
+  const own = [skill("voice", "Keeps a character's voice."), skill("review", "My own review.")];
+
+  it("offers them after the space's, a name the space has only once", async () => {
+    const { field } = setup({ user: own });
+    await shown(field, "/");
+    expect(names()).toEqual(["/review", "/outline", "/preview-notes", "/voice"]);
+    expect(rows()[0].querySelector(".context-menu-detail")?.textContent).toBe("Reviews a draft for pacing.");
+  });
+
+  // They are the writer's, so trust holds back only the space's.
+  it("offers them in a space nobody trusted, Trust space after them for the space's", async () => {
+    const { field } = setup({ trusted: false, user: own });
+    await shown(field, "/v");
+    expect(names()).toEqual(["/voice", "Trust space to use its skills"]);
+    expect(highlighted()).toBe(0);
+    type(field, "/voi");
+    await vi.waitFor(() => expect(names()).toEqual(["/voice"]));
+  });
+});
+
 describe("the `/` list with no skill to offer", () => {
   it("says so while nothing follows the `/`, and closes once a word does", async () => {
     const { field } = setup({ skills: [skill("secret", "Kept back.", { private: true })] });

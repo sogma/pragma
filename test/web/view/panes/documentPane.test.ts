@@ -1254,7 +1254,7 @@ describe("documentPane", () => {
   });
 
   describe("the skill variant", () => {
-    const SKILL = "agents:skills/review/SKILL.md";
+    const SKILL = ".agents/skills/review/SKILL.md";
     const text = "---\nname: review\ndescription: Reviews a draft.\n---\n\nRead it twice.\n";
 
     it("edits the whole file as written and saves it by its address", async () => {
@@ -2004,7 +2004,7 @@ describe("documentPane spellcheck", () => {
   it("checks a skill's text, never its frontmatter, following the setting live", async () => {
     const setting = memorySetting(true);
     const { pane } = setup("skill", noteFile(), { spellcheck: setting });
-    await pane.setInput({ kind: "skill", address: "agents:skills/review/SKILL.md" }, current);
+    await pane.setInput({ kind: "skill", address: ".agents/skills/review/SKILL.md" }, current);
     expect(spellcheckAt(pane, "Reviews")).toBe("false");
     expect(spellcheckAt(pane, "twice")).toBe("true");
     setting.set(false);

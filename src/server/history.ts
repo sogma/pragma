@@ -263,7 +263,7 @@ export async function moveHistory(spaceRoot: string, fromPath: string, toPath: s
 }
 
 /** Carries the versions of a skill's files to where a rename put the
- * skill, both named by `agents:` address. Best effort, as a move's is. */
+ * skill, both named by address. Best effort, as a move's is. */
 export async function moveSkillHistory(spaceRoot: string, from: string, to: string): Promise<void> {
   try {
     const spaceId = spaceIdOf(spaceRoot);

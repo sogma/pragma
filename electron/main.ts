@@ -36,7 +36,7 @@ import type { LibraryEntry, LibraryOffer, LinkRequest, Misspelling, SpellcheckLa
 import { hasPragmaScheme } from "../src/protocol/pragmaUrl.ts";
 import { scaffoldSpace } from "../src/protocol/scaffoldSpace.ts";
 import { type AgentEndpoint, createAgentEndpoint } from "../src/server/apiServer.ts";
-import { defaultAppTarget, systemTarget } from "../src/server/defaultApp.ts";
+import { defaultAppTarget, shownTarget } from "../src/server/defaultApp.ts";
 import { resumeJobs } from "../src/server/jobRunner.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../src/server/launchTokenAuth.ts";
 import { listeningPort } from "../src/server/listeningPort.ts";
@@ -526,7 +526,7 @@ ipcMain.handle("pragma:open-in-default-app", async (event, input: string) => {
 ipcMain.handle("pragma:show-in-folder", async (event, input: string) => {
   const spaceRoot = served?.root();
   if (!fromOwnWindow(event) || spaceRoot === undefined) return;
-  const target = await systemTarget(spaceRoot, input);
+  const target = await shownTarget(spaceRoot, input);
   if ("file" in target) shell.showItemInFolder(target.file);
 });
 

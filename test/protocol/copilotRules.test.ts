@@ -12,7 +12,7 @@ describe("isCopilotRulesFile", () => {
   });
 
   it("is anything of a skill's, by its address or its folder's path in any case", () => {
-    expect(isCopilotRulesFile("agents:skills/review/SKILL.md")).toBe(true);
+    expect(isCopilotRulesFile("space:.agents/skills/review/SKILL.md")).toBe(true);
     expect(isCopilotRulesFile(".agents/skills/review/SKILL.md")).toBe(true);
     expect(isCopilotRulesFile(".Agents/Skills/review/notes/tips.md")).toBe(true);
     expect(isCopilotRulesFile(".agents/skills")).toBe(true);

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   adoptSkill,
   createSkill,
@@ -24,14 +25,23 @@ import {
   trashedSkill,
 } from "../../src/server/skills.ts";
 import { createSpaceReader } from "../../src/server/spaceReader.ts";
+import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 let space: string;
 let outside: string;
+let home: string;
 
+// The config is the test's own, so the user skills setting is off unless a
+// test turns it on, and the folder it reads is the test's.
 beforeEach(() => {
+  isolateConfig();
   space = tempDir("pragma-skills-");
   outside = tempDir("pragma-skills-outside-");
+  const root = tempDir("pragma-skills-home-");
+  home = path.join(root, ".agents", "skills");
+  mkdirSync(home, { recursive: true });
+  installUserFolder(() => root);
 });
 
 function put(relative: string, content: string): string {
@@ -131,9 +141,9 @@ describe("the space's skills", () => {
 describe("a skill's file for a tab", () => {
   it("is a Markdown file in a skill, by its address", () => {
     const file = put(".agents/skills/review/references/voice.md", "Warm.\n");
-    expect(skillFilePath(space, "agents:skills/review/references/voice.md")).toBe(file);
+    expect(skillFilePath(space, ".agents/skills/review/references/voice.md")).toBe(file);
     // One not there yet still has its place, for a save to make it.
-    expect(skillFilePath(space, "agents:skills/review/new.md")).toBe(path.join(space, ".agents/skills/review/new.md"));
+    expect(skillFilePath(space, ".agents/skills/review/new.md")).toBe(path.join(space, ".agents/skills/review/new.md"));
   });
 
   it("is refused for another kind, a folder, a hidden entry, a link, or another address", () => {
@@ -148,21 +158,75 @@ describe("a skill's file for a tab", () => {
       }
       return undefined;
     };
-    expect(refusal("agents:skills/review/run.py")).toBe("Only a skill's Markdown files open in a tab");
-    expect(refusal("agents:skills/review")).toBe("Only a skill's Markdown files open in a tab");
-    expect(refusal("agents:skills/review/.notes.md")).toMatch(/can't be read/);
-    expect(refusal("agents:skills/linked/SKILL.md")).toBe(
+    expect(refusal(".agents/skills/review/run.py")).toBe("Only a skill's Markdown files open in a tab");
+    expect(refusal(".agents/skills/review")).toBe("Only a skill's Markdown files open in a tab");
+    expect(refusal(".agents/skills/review/.notes.md")).toMatch(/can't be read/);
+    expect(refusal(".agents/skills/linked/SKILL.md")).toBe(
       ".agents/skills/linked is a link, which Pragma doesn't follow",
     );
-    expect(refusal("agents:skills/review/../other/SKILL.md")).toMatch(/".." segment/);
-    expect(refusal("notes/a.md")).toMatch(/is not an agents: address/);
+    expect(refusal(".agents/skills/review/../other/SKILL.md")).toMatch(/".." segment/);
+    expect(refusal("notes/a.md")).toMatch(/names no skill/);
+  });
+});
+
+describe("the user's own skills", () => {
+  const putOwn = (relative: string, content: string) => {
+    const absolute = path.join(home, relative);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, content);
+    return absolute;
+  };
+  const turnOn = (on: boolean) => saveGlobalConfig({ ...loadGlobalConfig(), userSkills: on || undefined });
+
+  it("are listed beside the space's only while the setting is on", async () => {
+    putOwn("outline/SKILL.md", skillFile("outline", "Outlines a draft."));
+    expect((await listSkills(space)).user).toBeUndefined();
+    turnOn(true);
+    expect((await listSkills(space)).user).toEqual([
+      {
+        folder: "outline",
+        name: "outline",
+        description: "Outlines a draft.",
+        problems: [],
+        private: false,
+        files: [{ path: "SKILL.md" }],
+      },
+    ]);
+  });
+
+  // Turning it on with nothing in the folder still changes what the section
+  // shows: an empty User group.
+  it("move the version with the setting, and with their files", async () => {
+    const off = await skillsVersion(space);
+    turnOn(true);
+    const empty = await skillsVersion(space);
+    expect(empty).not.toBe(off);
+    putOwn("outline/SKILL.md", skillFile("outline", "Outlines a draft."));
+    expect(await skillsVersion(space)).not.toBe(empty);
+    expect((await listSkills(space)).version).toBe(await skillsVersion(space));
+  });
+
+  it("open by their user: address, and are never saved", () => {
+    const file = putOwn("outline/SKILL.md", skillFile("outline", "Outlines a draft."));
+    const refusal = (access: "read" | "write") => {
+      try {
+        skillFilePath(space, "user:.agents/skills/outline/SKILL.md", access);
+      } catch (error) {
+        return error instanceof SkillRequestError ? `${error.status} ${error.message}` : "not a refusal";
+      }
+      return undefined;
+    };
+    expect(refusal("read")).toBe("404 User skills are off in Settings");
+    turnOn(true);
+    expect(skillFilePath(space, "user:.agents/skills/outline/SKILL.md")).toBe(file);
+    expect(refusal("write")).toBe("403 A user skill is only read in Pragma");
   });
 });
 
 describe("making a skill", () => {
   it("writes its folder and a SKILL.md holding the format's two fields", async () => {
     const made = await createSkill(space, "review-draft", "  Reviews a draft: pacing, clarity.  ");
-    expect(made.address).toBe("agents:skills/review-draft/SKILL.md");
+    expect(made.address).toBe(".agents/skills/review-draft/SKILL.md");
     expect(readFileSync(made.filePath, "utf8")).toBe(
       '---\nname: review-draft\ndescription: "Reviews a draft: pacing, clarity."\n---\n\n',
     );
@@ -277,7 +341,7 @@ describe("deleting and restoring a skill", () => {
 
   it("restores it under the name asked, setting SKILL.md's name to match", async () => {
     put(".trash/review 2/SKILL.md", skillFile("review", "Reviews."));
-    expect(await restoreSkill(space, "review 2", "critique")).toEqual({ address: "agents:skills/critique/SKILL.md" });
+    expect(await restoreSkill(space, "review 2", "critique")).toEqual({ address: ".agents/skills/critique/SKILL.md" });
     expect(read(".agents/skills/critique/SKILL.md")).toBe(
       "---\nname: critique\ndescription: Reviews.\n---\n\nSteps for review.\n",
     );
@@ -321,7 +385,7 @@ describe("bringing a folder in from outside the space", () => {
       { path: "references/pacing.md", content: text("Pacing.\n") },
       { path: "assets/mark.bin", content: Buffer.from([0, 255, 7]) },
     ]);
-    expect(made).toEqual({ address: "agents:skills/critique/SKILL.md" });
+    expect(made).toEqual({ address: ".agents/skills/critique/SKILL.md" });
     expect(read(".agents/skills/critique/SKILL.md")).toBe(
       "---\nname: critique\ndescription: Reviews.\n---\n\nSteps for review.\n",
     );
@@ -377,7 +441,7 @@ describe("moving a space folder in as a skill", () => {
     put("drafts/review/references/pacing.md", "Pacing.\n");
     put("drafts/other.md", "Other.\n");
     put("drafts/_structure.json", JSON.stringify({ order: [{ name: "review" }, { name: "other.md" }] }));
-    expect(await adoptSkill(space, "drafts/review", "review")).toEqual({ address: "agents:skills/review/SKILL.md" });
+    expect(await adoptSkill(space, "drafts/review", "review")).toEqual({ address: ".agents/skills/review/SKILL.md" });
     expect(existsSync(path.join(space, "drafts/review"))).toBe(false);
     expect(read(".agents/skills/review/SKILL.md")).toBe(
       "---\nname: review\ndescription: Reviews.\n---\n\nSteps for old.\n",
@@ -416,11 +480,15 @@ describe("moving a space folder in as a skill", () => {
 });
 
 describe("the reader every model surface shares", () => {
-  it("reads no skill, by agents: address or by path", async () => {
+  it("reads no skill, by any spelling of its address", async () => {
     put(".agents/skills/review/SKILL.md", skillFile("review", "Quokka steps."));
     const reader = createSpaceReader({ spaceRoot: space, scope: "", where: "the space", limits: { matches: 50 } });
     const read = reader.tools.find((tool) => tool.name === "read_space_file");
-    for (const written of ["agents:skills/review/SKILL.md", ".agents/skills/review/SKILL.md"]) {
+    for (const written of [
+      ".agents/skills/review/SKILL.md",
+      "space:.agents/skills/review/SKILL.md",
+      "user:.agents/skills/review/SKILL.md",
+    ]) {
       expect(await read?.run({ path: written }), written).not.toContain("Quokka");
     }
     expect(reader.tools.map((tool) => tool.name)).not.toContain("read_skill");

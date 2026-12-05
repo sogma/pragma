@@ -226,7 +226,7 @@ describe("a skill's files", () => {
     await write(".agents/skills/review/rows.table.html");
     await write(".agents/skills/review/.notes.md");
     await write(".agents/rules.md");
-    expect(await keptOfSkill(root, "agents:skills/review/SKILL.md")).toEqual(["first"]);
+    expect(await keptOfSkill(root, ".agents/skills/review/SKILL.md")).toEqual(["first"]);
     expect((await skillHistoryStore().files(findSpaceId(loadGlobalConfig(), root) ?? "")).length).toBe(1);
     // None of them is a space file's version.
     expect(await historyFiles(root)).toEqual([]);
@@ -239,7 +239,7 @@ describe("a skill's files", () => {
     await writeFile(file, "an agent's");
     noticeRevision(root, file, revisionOf("an agent's"));
     await vi.waitFor(async () =>
-      expect(await keptOfSkill(root, "agents:skills/review/SKILL.md")).toEqual(["as served"]),
+      expect(await keptOfSkill(root, ".agents/skills/review/SKILL.md")).toEqual(["as served"]),
     );
   });
 
@@ -248,9 +248,9 @@ describe("a skill's files", () => {
     const root = await space({ ".agents/skills/review/SKILL.md": before, ".agents/skills/review/notes.md": "a" });
     await writeDocument(root, path.join(root, ".agents/skills/review/notes.md"), "b", { source: "edit" });
     await renameSkill(root, "review", "critique");
-    expect(await keptOfSkill(root, "agents:skills/critique/notes.md")).toEqual(["a"]);
-    expect(await keptOfSkill(root, "agents:skills/critique/SKILL.md")).toEqual([before]);
-    expect(await keptOfSkill(root, "agents:skills/review/notes.md")).toEqual([]);
+    expect(await keptOfSkill(root, ".agents/skills/critique/notes.md")).toEqual(["a"]);
+    expect(await keptOfSkill(root, ".agents/skills/critique/SKILL.md")).toEqual([before]);
+    expect(await keptOfSkill(root, ".agents/skills/review/notes.md")).toEqual([]);
   });
 });
 
@@ -269,8 +269,8 @@ describe("a space folder made a skill", () => {
     const store = skillHistoryStore();
     const texts = async (address: string) =>
       Promise.all((await store.versions(spaceId, address)).map((version) => store.read(spaceId, address, version.id)));
-    expect(await texts("agents:skills/review/notes.md")).toEqual(["b", "a"]);
-    expect(await texts("agents:skills/review/SKILL.md")).toEqual(["first"]);
+    expect(await texts(".agents/skills/review/notes.md")).toEqual(["b", "a"]);
+    expect(await texts(".agents/skills/review/SKILL.md")).toEqual(["first"]);
     expect(await historyFiles(root)).toEqual([]);
   });
 });
@@ -334,7 +334,7 @@ describe("the history routes", () => {
 
   it("keeps a version for a save through the skill file route, and clears those too", async () => {
     const root = await space({ ".agents/skills/review/SKILL.md": "before" });
-    const address = "agents:skills/review/SKILL.md";
+    const address = ".agents/skills/review/SKILL.md";
     const saved = await request(root, `/api/space/skills/file?address=${encodeURIComponent(address)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },

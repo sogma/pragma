@@ -1,7 +1,7 @@
 // Space paths as the interface shows them: an entry's name, file type and
 // icon, whether a tab is foreign or read-only, and what a dragged entry
 // carries.
-import { parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
+import { isUserSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type { FolderEntry } from "../../src/protocol/api.ts";
 import type { PragmaFileRole } from "../../src/protocol/pragmaFiles.ts";
 import {
@@ -383,8 +383,11 @@ export function isForeignRootTab(tab: { kind: string; path?: string }): boolean 
  * registry entry, not assumed from its identity. Unlike the foreign-root
  * accent, this flips the moment a library's permission does, so it is derived
  * on every render, never captured at open. An unparseable path is the
- * server's to reject, so it reads as editable. */
-export function isReadOnlyTab(tab: { kind: string; path?: string }): boolean {
+ * server's to reject, so it reads as editable.
+ *
+ * A user skill's file is only ever read. */
+export function isReadOnlyTab(tab: { kind: string; path?: string; address?: string }): boolean {
+  if (tab.kind === "skill") return tab.address !== undefined && isUserSkillAddress(tab.address);
   if (tab.path === undefined) return false;
   try {
     return !isWritableRoot(parseRootedPath(tab.path).root);

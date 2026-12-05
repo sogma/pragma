@@ -759,7 +759,7 @@ async function buildSpaceContext(
   const libraryList = describeLibraries(libraries, linkTo, mode !== "viewing");
   if (libraryList) sections.push(libraryList);
 
-  if (skills.length > 0) sections.push(`## This space's skills\n\n${skillsSection(skills, CONTEXT_SECTION_LIMIT)}`);
+  if (skills.length > 0) sections.push(`## Skills\n\n${skillsSection(skills, CONTEXT_SECTION_LIMIT)}`);
 
   for (const section of (await contextSources?.sections(spaceRoot, startDir)) ?? []) {
     sections.push(`## ${section.title}\n\n${section.body}`);
@@ -1242,16 +1242,18 @@ export async function runChatOn(
   if (skills.length > 0) {
     skillTools.read_skill = tool({
       description:
-        "Read one of the space's skills: its SKILL.md and the list of its other files, or one of those " +
+        "Read one of your skills: its SKILL.md and the list of its other files, or one of those " +
         "files by `file`. Read a skill before doing a task it describes.",
       inputSchema: z.object({
         skill: z
           .enum(skills.map((each) => each.folder) as [string, ...string[]])
-          .describe("The skill's name, as the space's skills list gives it"),
+          .describe("The skill's name, as the skills list gives it"),
         file: z.string().optional().describe("One of the skill's other files, by the path its list gives"),
       }),
       execute: async ({ skill, file }) => {
-        const answer = await readSkillForCopilot(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
+        const listed = skills.find((each) => each.folder === skill);
+        if (!listed) return `There's no skill "${skill}".`;
+        const answer = await readSkillForCopilot(spaceRoot, listed, file, CHAT_ANSWER_LIMIT);
         if (answer.read && !usedSkills.includes(skill)) usedSkills.push(skill);
         return answer.text;
       },
@@ -1265,8 +1267,9 @@ export async function runChatOn(
     skills.map((each) => each.folder),
   );
   for (const folder of named) {
-    const answer = await readSkillForCopilot(spaceRoot, folder, undefined, CHAT_ANSWER_LIMIT);
-    if (!answer.read) continue;
+    const listed = skills.find((each) => each.folder === folder);
+    const answer = listed && (await readSkillForCopilot(spaceRoot, listed, undefined, CHAT_ANSWER_LIMIT));
+    if (!answer?.read) continue;
     usedSkills.push(folder);
     namedReads.push(answer.text);
   }

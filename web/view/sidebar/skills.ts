@@ -5,16 +5,20 @@
 //
 // A skill is renamed in its row and deleted from its menu, and a deleted one
 // comes back from the Trash. A folder holding a SKILL.md, dropped on the
-// section from the computer or the space tree, comes in as a skill.
-//
-// An untrusted space's skills are listed all the same, with the way to trust
+// section from the computer or the space tree, comes in as a skill. An
+// untrusted space's skills are listed all the same, with the way to trust
 // it, since none reaches the copilot until then.
+//
+// While Settings turns on the user's own skills, they follow in a User group,
+// the space's under Space. Pragma only reads them: their rows rename and
+// delete nothing, and their menu sends them to their folder to be edited.
 
-import { formatSkillAddress, isAgentsAddress } from "../../../src/protocol/agentsAddress.ts";
+import { formatSkillAddress, isSpaceSkillAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { SkillEntry, SkillsResponse, TrashEntry } from "../../../src/protocol/api.ts";
 import { readFrontmatter } from "../../../src/protocol/frontmatter.ts";
 import { isLibraryRoot } from "../../../src/protocol/rootedPath.ts";
 import {
+  isShadowedUserSkill,
   SKILL_DESCRIPTION_MAX,
   SKILL_FILE,
   SKILL_FILES_MAX,
@@ -52,6 +56,7 @@ import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
 import { type DroppedFolder, droppedFolders } from "../../lib/droppedFolders.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
+import type { CommandRegistry } from "../../services/commands.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { describeUnsaved, type SaveQueueState } from "../../services/saveQueue.ts";
@@ -72,6 +77,8 @@ export interface SkillsSectionDeps {
   /** Writes anything still queued, resolving to the queue's state when
    * something is still unwritten. */
   flushPendingSave(): Promise<SaveQueueState | undefined>;
+  /** Asked whether the desktop app's show-in-folder command is there. */
+  commands: Pick<CommandRegistry, "get">;
 }
 
 export interface SkillsSection {
@@ -129,6 +136,7 @@ function wantedName(head: string, folder: string): string {
 
 const PRIVATE = "Private: kept from every model";
 const UNTRUSTED = "The copilot uses these skills only once you trust this space.";
+const SHOW_IN_FOLDER = "file.showInFolder";
 
 export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   const body = el("div", "skills-section");
@@ -142,14 +150,24 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   message.hidden = true;
   const list = el("ul", "skills-list");
   list.dataset.tooltipWait = "";
-  body.append(trust, message, list);
+  // The headings show only beside the User group.
+  const spaceTitle = el("div", "skills-group-title", "Space");
+  const spaceGroup = el("div", "skills-group");
+  spaceGroup.append(spaceTitle, trust, message, list);
+  const userMessage = el("p", "stack-section-message", "No user skills yet.");
+  const userList = el("ul", "skills-list");
+  userList.dataset.tooltipWait = "";
+  const userGroup = el("div", "skills-group is-user");
+  userGroup.append(el("div", "skills-group-title", "User"), userMessage, userList);
+  body.append(spaceGroup, userGroup);
 
   let listed: SkillsResponse | undefined;
   // The version of the last list that came back, kept through a failed read
   // so the change ask still has something to compare.
   let readAt: string | undefined;
   let setCount: ((text: string) => void) | undefined;
-  // Open for the session.
+  // Open for the session, by the skill's address: a space skill and a user
+  // skill may share a folder's name.
   const open = new Set<string>();
   // The skill whose name is being typed in its row.
   let renaming: string | undefined;
@@ -185,7 +203,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       );
   });
 
-  function mark(kind: "private" | "problem", text: string): HTMLElement {
+  function mark(kind: "private" | "problem" | "shadowed", text: string): HTMLElement {
     const element = el("span", "skill-mark");
     element.dataset.mark = kind;
     element.dataset.tooltip = text;
@@ -201,20 +219,24 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     return row;
   }
 
-  function toggle(folder: string): void {
-    if (!open.delete(folder)) open.add(folder);
+  function toggle(address: string): void {
+    if (!open.delete(address)) open.add(address);
     render();
   }
 
-  function skillRow(skill: SkillEntry): HTMLLIElement {
-    const isOpen = open.has(skill.folder);
+  // A user skill's row is only read: no rename, and its menu shows its
+  // folder, in the desktop app.
+  function skillRow(skill: SkillEntry, user = false, shadowed = false): HTMLLIElement {
+    const address = formatSkillAddress(skill.folder, "", user);
+    const isOpen = open.has(address);
     const row = el("li", "tree-row skill-row");
     row.classList.toggle("collapsed", !isOpen);
     const label = el("span", "node-label");
     label.setAttribute("aria-expanded", String(isOpen));
     label.dataset.skill = skill.folder;
-    label.append(renderTreeIcon({ glyph: "skill" }, "Skill"));
-    if (renaming === skill.folder) {
+    label.dataset.address = address;
+    label.append(renderTreeIcon({ glyph: "skill" }, user ? "User skill" : "Skill"));
+    if (!user && renaming === skill.folder) {
       label.classList.add("editing");
       const input = el("input");
       input.type = "text";
@@ -233,22 +255,27 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       label.append(caption);
     }
     const marks = [
+      ...(shadowed
+        ? [mark("shadowed", `This space has its own “${skill.folder}” skill, so this one isn't used here.`)]
+        : []),
       ...(skill.problems.length > 0 ? [mark("problem", skill.problems.join("\n"))] : []),
       ...(skill.private ? [mark("private", PRIVATE)] : []),
     ];
     if (marks.length > 0) label.append(markRow(marks));
-    actionable(label, () => toggle(skill.folder));
+    actionable(label, () => toggle(address));
     label.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      deps.contextMenu.open({ items: rowActions(skill.folder), at: { x: event.clientX, y: event.clientY } });
+      const items = user ? userRowActions(address) : rowActions(skill.folder);
+      if (items.length > 0) deps.contextMenu.open({ items, at: { x: event.clientX, y: event.clientY } });
     });
     row.append(label);
-    if (isOpen) row.append(fileList(skill));
+    if (isOpen) row.append(fileList(skill, user));
     return row;
   }
 
-  // A Markdown file opens in a tab; any other is listed only.
-  function fileList(skill: SkillEntry): HTMLUListElement {
+  // A Markdown file opens in a tab, locked for a user skill's; any other is
+  // listed only.
+  function fileList(skill: SkillEntry, user: boolean): HTMLUListElement {
     const rows = el("ul", "skill-files");
     for (const file of skill.files) {
       const row = el("li", "tree-row skill-file");
@@ -256,7 +283,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       const type = fileTypeClass(file.path);
       label.append(renderTreeIcon({ glyph: type }, fileTypeLabel(type)), el("span", "node-name", file.path));
       if (file.private) label.append(markRow([mark("private", PRIVATE)]));
-      const address = formatSkillAddress(skill.folder, file.path);
+      const address = formatSkillAddress(skill.folder, file.path, user);
       if (isMarkdownFile(file.path)) actionable(label, () => void deps.tabs().openSkill(address));
       label.dataset.address = address;
       row.append(label);
@@ -311,6 +338,12 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     ];
   }
 
+  // The browser has no way to a folder, so there a user skill's row has no
+  // menu at all.
+  function userRowActions(address: string) {
+    return deps.commands.get(SHOW_IN_FOLDER) ? [{ command: SHOW_IN_FOLDER, arg: { folder: address } }] : [];
+  }
+
   function startRenaming(folder: string): void {
     renaming = folder;
     render();
@@ -338,8 +371,8 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     } catch (error) {
       return window.alert(error instanceof Error ? error.message : "Couldn't rename the skill.");
     }
-    if (open.delete(from)) open.add(to);
     const [before, after] = [formatSkillAddress(from), formatSkillAddress(to)];
+    if (open.delete(before)) open.add(after);
     deps.tabs().repath(before, after);
     await refresh();
     await deps.tabs().followMove(after);
@@ -368,7 +401,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   async function placeSkill(wanted: string, words: PlaceWords, put: (name: string) => Promise<unknown>): Promise<void> {
     const land = async (name: string) => {
       await put(name);
-      open.add(name);
+      open.add(formatSkillAddress(name));
       await refresh();
     };
     let why = "Give it a name: lowercase letters, digits and single hyphens.";
@@ -489,7 +522,12 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
 
   function render(): void {
     const skills = listed?.skills ?? [];
-    for (const folder of [...open]) if (!skills.some((skill) => skill.folder === folder)) open.delete(folder);
+    const user = listed?.user;
+    const listedAt = new Set([
+      ...skills.map((skill) => formatSkillAddress(skill.folder)),
+      ...(user ?? []).map((skill) => formatSkillAddress(skill.folder, "", true)),
+    ]);
+    for (const address of [...open]) if (!listedAt.has(address)) open.delete(address);
     if (!skills.some((skill) => skill.folder === renaming)) renaming = undefined;
     trust.hidden = !listed || listed.trusted || skills.length === 0;
     message.textContent = !listed
@@ -499,8 +537,13 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
         : "No skills yet.";
     message.hidden = skills.length > 0;
     list.hidden = skills.length === 0;
-    list.replaceChildren(...skills.map(skillRow));
-    setCount?.(skills.length > 0 ? skills.length.toLocaleString() : "");
+    list.replaceChildren(...skills.map((skill) => skillRow(skill)));
+    spaceTitle.hidden = userGroup.hidden = user === undefined;
+    userMessage.hidden = (user?.length ?? 0) > 0;
+    userList.hidden = !user?.length;
+    userList.replaceChildren(...(user ?? []).map((skill) => skillRow(skill, true, isShadowedUserSkill(skill, skills))));
+    const count = skills.length + (user?.length ?? 0);
+    setCount?.(count > 0 ? count.toLocaleString() : "");
   }
 
   spaceChanges.followSkills(
@@ -509,7 +552,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   );
   // A skill this window made shows at once, not at the next ask.
   onWritten((paths) => {
-    if (paths.some(isAgentsAddress)) void refresh();
+    if (paths.some(isSpaceSkillAddress)) void refresh();
   });
   void refresh();
 

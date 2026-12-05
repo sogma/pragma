@@ -5,6 +5,7 @@
 //
 // In the browser the menu says why the file stays closed, except beside a
 // row or tile whose tooltip already says so.
+import { isUserSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { isCarriedTab, type PragmaElectronBridge, type Tab, tabPath } from "../core/apiClient.ts";
 import { CANT_OPEN } from "../core/paths.ts";
@@ -109,7 +110,10 @@ export function registerShowInFolder(
   deps.menus.register(COMMAND_PALETTE, [{ command: "file.showInFolder" }]);
 }
 
+// A user skill's tab, which has no path, by its address: Pragma only reads
+// the file, so its folder is where it is edited.
 function openPath(tab: Tab): string | undefined {
+  if (tab.kind === "skill") return isUserSkillAddress(tab.address) ? tab.address : undefined;
   return isCarriedTab(tab) ? undefined : tabPath(tab);
 }
 

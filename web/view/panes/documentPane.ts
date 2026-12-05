@@ -100,6 +100,7 @@ import {
   carriesChatImage,
   DRAGGED_ENTRY_TYPE,
   desktopFiles,
+  isReadOnlyTab,
   linkedEntry,
   readDraggedPath,
   skillFileLabel,
@@ -1274,10 +1275,11 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     if (!current) return;
     const model = current.model;
     const format = shownFormat(model);
-    const readingActive = !!model && deps.isReadingView();
+    // A user skill's file is shown as written, locked: Pragma only reads it.
+    const readingActive = (!!model && deps.isReadingView()) || isReadOnlyTab(current.tab);
     // A format with a page of its own renders it; any other is read in
     // CodeMirror, locked.
-    const showRendered = readingActive && format?.renderReading !== undefined;
+    const showRendered = !!model && readingActive && format?.renderReading !== undefined;
     // A tab being shown gets its own saved scroll back afterwards.
     const keepTop =
       !options.restoringTab &&

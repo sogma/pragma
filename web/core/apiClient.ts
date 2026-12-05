@@ -6,7 +6,7 @@
 // module — so nothing in web/ can end up depending on it circularly.
 
 import type { EditorState } from "@codemirror/state";
-import { isAgentsAddress } from "../../src/protocol/agentsAddress.ts";
+import { isSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   Access,
   ActivityResponse,
@@ -164,6 +164,7 @@ import type {
   SiteSettingsErrorBody,
   SiteSettingsResponse,
   SkillFileResponse,
+  SkillSettings,
   SkillsResponse,
   SortKeysResponse,
   SpaceBookmarkChangeRequestBody,
@@ -364,8 +365,9 @@ export type Tab = (
   // chat's card behind it. Carried on the tab and never persisted, as the
   // card's buttons live only in this session.
   | { kind: "proposal"; path: string; change: ChangeView }
-  // A skill's Markdown file, by its `agents:` address: no space path names
-  // it, so it has none, and a surface that acts on a tab's file passes it by.
+  // A skill's Markdown file, by its address. That names an entry no tree
+  // lists, so the tab has no `path`, and a surface that acts on a tab's file
+  // passes it by.
   | { kind: "skill"; address: string; state?: EditorState; scrollTop?: number }
   | { kind: "empty" }
 ) & {
@@ -448,6 +450,18 @@ export async function fetchSpaceChanges(
 /** The space's skills, with its trust. */
 export async function fetchSkills(): Promise<SkillsResponse> {
   return request<SkillsResponse>("/api/space/skills", { fallback: "Couldn't read the skills" });
+}
+
+export async function fetchSkillSettings(): Promise<SkillSettings> {
+  return request<SkillSettings>("/api/skill-settings", { fallback: "Couldn't read the skills setting" });
+}
+
+export async function postSkillSettings(userSkills: boolean): Promise<void> {
+  await requestVoid("/api/skill-settings", {
+    method: "POST",
+    body: { userSkills } satisfies SkillSettings,
+    fallback: "Couldn't save the skills setting",
+  });
 }
 
 export async function fetchSkillFile(address: string): Promise<SkillFileResponse> {
@@ -1244,9 +1258,9 @@ export async function putFile(
   // — or, for a SaveConflictError, holds the content until the writer
   // decides.
   //
-  // A skill's file saves through the skills' route, as /api/file takes no
-  // agents: address, so this one queue writes both.
-  const url = isAgentsAddress(filePath)
+  // A skill's file saves through the skills' route, as /api/file refuses a
+  // hidden entry, so this one queue writes both.
+  const url = isSkillAddress(filePath)
     ? `/api/space/skills/file?address=${encodeURIComponent(filePath)}`
     : `/api/file?path=${encodeURIComponent(filePath)}`;
   return request<PutFileResponse>(url, {

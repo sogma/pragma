@@ -7,7 +7,7 @@
 // Activation is published *before* the pane mounts: chrome that must be torn
 // down (the group's title bar) has to go before the next pane can re-mount it.
 
-import { isAgentsAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
+import { isSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind, isAppletFile } from "../../src/protocol/types.ts";
@@ -204,7 +204,7 @@ export interface Tabs {
    * a file. A folder may show in both groups, so nothing elsewhere is
    * focused instead. */
   openFolderToSide(dirPath: string): Promise<void>;
-  /** A skill's file, by its `agents:` address, in the focused group as a
+  /** A skill's file, by its address, in the focused group as a
    * tree click opens a file, or its tab already open focused. */
   openSkill(address: string): Promise<void>;
   /** Source mode: the running applet's tab becomes its raw source in
@@ -491,7 +491,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // already holding it is where its unsaved edits live. A blank tab gets no
   // exception. A second view of one file is a split, never a second tab.
   //
-  // `path` may be a skill's address: no rooted path starts `agents:`.
+  // `path` may be a skill's address: no other tab holds a path the tree hides.
   function tabShowing(group: EditorGroup, path: string): number {
     return group.tabs.findIndex((tab) => !isCarriedTab(tab) && tabCopyKey(tab) === path);
   }
@@ -1246,7 +1246,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       rewriteHistories((history, tab) => pruned(history, tab, (place) => !shownUnder(place, path)));
       // A skill has no folder in any tree to land on.
       for (const group of landing)
-        void (isAgentsAddress(path) ? renderActive(group) : openFolderIn(group, dirnameOf(path)));
+        void (isSkillAddress(path) ? renderActive(group) : openFolderIn(group, dirnameOf(path)));
       if (anyAffected) listChanged();
     },
 

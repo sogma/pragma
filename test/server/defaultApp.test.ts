@@ -1,13 +1,16 @@
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   type DefaultAppHost,
   defaultAppTarget,
   riskyTypeRefusal,
+  shownTarget,
   systemExtension,
   systemTarget,
 } from "../../src/server/defaultApp.ts";
+import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 let space: string;
@@ -183,5 +186,27 @@ describe("systemTarget", () => {
     const target = file("setup.exe", 0o755);
     expect(await systemTarget(space, "drafts")).toMatchObject({ file: path.join(space, "drafts") });
     expect(await systemTarget(space, "setup.exe")).toMatchObject({ file: target });
+  });
+});
+
+// A user skill is edited in its folder, which Show in folder reaches; nothing
+// hands one to the default app.
+describe("shownTarget", () => {
+  it("finds a user skill's folder or file while the setting is on, and a space path as systemTarget does", async () => {
+    const root = tempDir("pragma-shown-user-skills-");
+    const home = path.join(root, ".agents", "skills");
+    mkdirSync(path.join(home, "outline"), { recursive: true });
+    writeFileSync(path.join(home, "outline", "SKILL.md"), "Steps.\n");
+    installUserFolder(() => root);
+    expect("refusal" in (await shownTarget(space, "user:.agents/skills/outline"))).toBe(true);
+    saveGlobalConfig({ ...loadGlobalConfig(), userSkills: true });
+    expect(await shownTarget(space, "user:.agents/skills/outline")).toMatchObject({ file: path.join(home, "outline") });
+    expect(await shownTarget(space, "user:.agents/skills/outline/SKILL.md")).toMatchObject({
+      file: path.join(home, "outline", "SKILL.md"),
+    });
+    expect("refusal" in (await shownTarget(space, "user:.agents/skills/../outline"))).toBe(true);
+    expect("refusal" in (await defaultAppTarget(space, "user:.agents/skills/outline/SKILL.md", trusted))).toBe(true);
+    mkdirSync(path.join(space, "drafts"));
+    expect(await shownTarget(space, "drafts")).toMatchObject({ file: path.join(space, "drafts") });
   });
 });

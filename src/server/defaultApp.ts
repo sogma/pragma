@@ -11,10 +11,12 @@
 import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import path from "node:path";
+import { isUserSkillAddress, parseSkillAddress } from "../protocol/agentsAddress.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { isLibraryRoot } from "../protocol/rootedPath.ts";
 import { noFileAt } from "../protocol/types.ts";
 import { PathAccessError, resolveRootedPath } from "./rootedFiles.ts";
+import { userSkillsFolder } from "./userSkills.ts";
 
 // Every type Chromium's download protection treats as dangerous on Windows,
 // macOS or Linux (download_file_types.asciipb, version 69), and Outlook's
@@ -85,6 +87,23 @@ export async function systemTarget(spaceRoot: string, input: string): Promise<Sy
     return stats ? { file: resolved.filePath, stats } : { refusal: noFileAt(input) };
   } catch (error) {
     return { refusal: error instanceof PathAccessError ? error.message : noFileAt(input) };
+  }
+}
+
+/** What Show in folder shows: a space path's file or folder, or a user
+ * skill's, which Pragma only reads and so sends there to be edited. Never
+ * handed to the default app. */
+export async function shownTarget(spaceRoot: string, input: string): Promise<SystemTarget> {
+  if (!isUserSkillAddress(input)) return systemTarget(spaceRoot, input);
+  const dir = userSkillsFolder();
+  try {
+    if (dir === undefined) return { refusal: noFileAt(input) };
+    const { skill, path: inside } = parseSkillAddress(input);
+    const file = path.join(dir, skill, ...(inside ? inside.split("/") : []));
+    const stats = await lstat(file).catch(() => undefined);
+    return stats ? { file, stats } : { refusal: noFileAt(input) };
+  } catch {
+    return { refusal: noFileAt(input) };
   }
 }
 

@@ -3,14 +3,16 @@
 // server reads each skill a message names that way into its turn, so a name
 // typed by hand works the same: the list only spells it.
 //
-// It offers only what a turn would use. In a space nobody trusted no skill
-// reaches the copilot, so a Trust space row stands in for the matches.
+// It offers only what a turn would use. In a space nobody trusted none of
+// its skills reaches the copilot, so a Trust space row stands in for their
+// matches; the user's own skills are offered in any space, after the
+// space's, unless the space has one of the same name.
 //
 // A skill row is highlighted as it appears, so Enter picks it. A notice row
 // never is, so Enter on one still sends: a message may end in a `/`.
 
-import type { SkillsResponse } from "../../src/protocol/api.ts";
-import { isReadableSkill, skillNameProblem } from "../../src/protocol/skills.ts";
+import type { SkillEntry, SkillsResponse } from "../../src/protocol/api.ts";
+import { isReadableSkill, isShadowedUserSkill, skillNameProblem } from "../../src/protocol/skills.ts";
 import { createSuggestionList, type SuggestionAnchor, type SuggestionRow } from "./suggestionList.ts";
 
 export interface SkillSource {
@@ -45,10 +47,14 @@ function matching(skills: readonly Offer[], typed: string): Offer[] {
 }
 
 // Only a skill whose folder is a legal name can be named with `/`.
-function usable(listed: SkillsResponse): Offer[] {
-  return listed.skills
+function usable(skills: readonly SkillEntry[]): Offer[] {
+  return skills
     .filter((skill) => isReadableSkill(skill) && skillNameProblem(skill.folder) === undefined)
     .map(({ folder, description }) => ({ name: folder, description }));
+}
+
+function usableOwn(listed: SkillsResponse): Offer[] {
+  return usable((listed.user ?? []).filter((skill) => !isShadowedUserSkill(skill, listed.skills)));
 }
 
 export function attachSkillSuggestions(
@@ -95,12 +101,16 @@ export function attachSkillSuggestions(
       list.close();
       return;
     }
-    const skills = known ? usable(known) : [];
-    const matches = matching(skills, open.typed);
-    if (known && skills.length === 0 && open.typed === "") show([notice(NONE, close, "skill-suggestion-empty")], -1);
-    else if (matches.length === 0) show([], -1);
-    else if (!known?.trusted) show([notice("Trust space to use its skills", trust)], -1);
-    else show(matches.map(skillRow), 0);
+    const space = known ? usable(known.skills) : [];
+    const own = known ? usableOwn(known) : [];
+    if (known && space.length + own.length === 0 && open.typed === "") {
+      show([notice(NONE, close, "skill-suggestion-empty")], -1);
+      return;
+    }
+    const trusted = known?.trusted === true;
+    const rows = matching(trusted ? [...space, ...own] : own, open.typed).map(skillRow);
+    const waiting = !trusted && matching(space, open.typed).length > 0;
+    show(waiting ? [...rows, notice("Trust space to use its skills", trust)] : rows, rows.length > 0 ? 0 : -1);
   }
 
   function show(rows: SuggestionRow[], active: number): void {

@@ -138,10 +138,10 @@ describe("putFile", () => {
   });
 
   it("saves a skill's file through the skills' route, a space file through the file route", async () => {
-    await putFile("agents:skills/review/SKILL.md", "text", "rev-1");
+    await putFile(".agents/skills/review/SKILL.md", "text", "rev-1");
     await putFile("notes/a.md", "text");
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      "/api/space/skills/file?address=agents%3Askills%2Freview%2FSKILL.md",
+      "/api/space/skills/file?address=.agents%2Fskills%2Freview%2FSKILL.md",
       "/api/file?path=notes%2Fa.md",
     ]);
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -150,7 +150,7 @@ describe("putFile", () => {
 
   it("throws a conflict for a skill's stale save as for any file's", async () => {
     fetchMock.mockResolvedValueOnce(new Response("changed", { status: 409 }));
-    await expect(putFile("agents:skills/review/SKILL.md", "text", "rev-0")).rejects.toBeInstanceOf(SaveConflictError);
+    await expect(putFile(".agents/skills/review/SKILL.md", "text", "rev-0")).rejects.toBeInstanceOf(SaveConflictError);
   });
 });
 

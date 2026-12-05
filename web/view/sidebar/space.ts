@@ -8,7 +8,7 @@
 // moving an entry (which re-points every tab on it), and what happens to
 // tabs after a delete all arrive as dependencies, so this view stays
 // correct whatever the editor does with the paths it hands over.
-import { isAgentsAddress } from "../../../src/protocol/agentsAddress.ts";
+import { isSpaceSkillAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { FindContextResponse, SpaceInfoResponse } from "../../../src/protocol/api.ts";
 import { entryNameKey, isNamed } from "../../../src/protocol/entryName.ts";
 import { toSortValue } from "../../../src/protocol/folderSort.ts";
@@ -413,10 +413,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   const refreshOnce = oneAtATime(refresh);
   spaceChanges.followSpace(refreshOnce);
   onWritten((paths, through) => {
-    const inTree = (path: string) => !isLibraryPath(path) && !isAgentsAddress(path);
+    const inTree = (path: string) => !isLibraryPath(path) && !isSpaceSkillAddress(path);
     if (paths.some(inTree) && !spaceTree.listingCovers(through)) refreshOnce();
     // A skill deleted or restored changes the Trash, which no tree lists.
-    if (paths.some(isAgentsAddress)) void reloadTrash();
+    if (paths.some(isSpaceSkillAddress)) void reloadTrash();
   });
   onPresetsChanged(() => renderPresets());
 

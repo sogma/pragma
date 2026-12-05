@@ -1,9 +1,10 @@
 // The space's skills (src/server/skills.ts), for the Skills section and the
 // tabs their files open in. The space's trust comes with the list, since no
-// skill reaches a model in a space nobody trusted.
+// space skill reaches a model in a space nobody trusted.
 import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
-import { loadGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
+import { loadGlobalConfig, saveGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
+import { isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AdoptSkillRequest,
   DeleteSkillRequest,
@@ -15,6 +16,7 @@ import type {
   RenameSkillRequest,
   RestoreSkillRequest,
   SkillFileResponse,
+  SkillSettings,
   SkillsResponse,
 } from "../../protocol/api.ts";
 import { noteKnown, writeDocument } from "../history.ts";
@@ -59,6 +61,17 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const listed = await listSkills(spaceRoot);
     const trusted = isTrusted(spaceRoot);
     return c.json<SkillsResponse>({ ...listed, version: shownVersion(listed.version, trusted), trusted });
+  });
+
+  // Install-global, as the folder is: every browser on the host, and every
+  // space, gets the same answer.
+  app.all("/api/skill-settings", async (c) => {
+    if (c.req.method === "GET") return c.json<SkillSettings>({ userSkills: loadGlobalConfig().userSkills === true });
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const { userSkills } = (await c.req.json().catch(() => ({}))) as Partial<SkillSettings>;
+    if (typeof userSkills !== "boolean") return c.text("userSkills must be true or false", 400);
+    saveGlobalConfig({ ...loadGlobalConfig(), userSkills: userSkills || undefined });
+    return c.body(null, 204);
   });
 
   app.all("/api/space/skills/rename", async (c) => {
@@ -116,21 +129,23 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   });
 
   // A skill file saves through the one write that keeps the text it
-  // replaces, its versions going to the skills' own store.
+  // replaces, its versions going to the skills' own store. A user skill's
+  // is only read, and keeps no versions.
   app.all("/api/space/skills/file", async (c) => {
     const address = c.req.query("address") ?? "";
-    const filePath = skillFilePath(spaceRoot, address);
     if (c.req.method === "GET") {
+      const filePath = skillFilePath(spaceRoot, address);
       const bytes = await readFile(filePath).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
       if (bytes === undefined) return c.text("Not found", 404);
       const content = bytes.toString("utf8");
-      noteKnown(spaceRoot, filePath, content);
+      if (!isUserSkillAddress(address)) noteKnown(spaceRoot, filePath, content);
       return c.json<SkillFileResponse>({ address, content, revision: revisionOf(bytes) });
     }
     if (c.req.method !== "PUT") return c.body(null, 405);
+    const filePath = skillFilePath(spaceRoot, address, "write");
     const body = (await c.req.json().catch(() => ({}))) as Incoming<PutFileRequestBody>;
     const { content, baseRevision } = body;
     if (typeof content !== "string" || (baseRevision !== undefined && typeof baseRevision !== "string")) {

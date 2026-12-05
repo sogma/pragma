@@ -630,13 +630,13 @@ describe("editor area", () => {
     const content = "---\nname: review\ndescription: Reviews.\n---\n";
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => Response.json({ address: "agents:skills/review/SKILL.md", content, revision: "r" })),
+      vi.fn(async () => Response.json({ address: ".agents/skills/review/SKILL.md", content, revision: "r" })),
     );
     const harness = await setup();
     registerFileCommands(harness);
     await harness.tabs.openEntry("a.md");
     await harness.tabs.openNew("group-1");
-    await harness.tabs.openSkill("agents:skills/review/SKILL.md");
+    await harness.tabs.openSkill(".agents/skills/review/SKILL.md");
 
     expect(pillMenu(harness, 1).map((item) => item.label)).toEqual(["Close", "Copy path"]);
     const context = { tab: harness.workspace.activeTab(), pane: harness.area.focusedPane() };

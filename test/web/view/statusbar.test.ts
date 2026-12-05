@@ -167,6 +167,18 @@ describe("the status bar's path", () => {
     expect(folders(path)).toEqual([]);
     expect(path.textContent).toBe("foo:bar/baz.md");
   });
+
+  // The tree hides a skill's folders, so none of them opens from here.
+  it("shows a skill's path as text, a user skill's from the home folder", () => {
+    const { statusbar, path } = setup();
+    statusbar.setPath(".agents/skills/review/SKILL.md");
+    expect(folders(path)).toEqual([]);
+    expect(path.textContent).toBe(".agents/skills/review/SKILL.md");
+    statusbar.setPath("user:.agents/skills/review/SKILL.md");
+    expect(folders(path)).toEqual([]);
+    expect(path.textContent).toBe("~/.agents/skills/review/SKILL.md");
+    expect(path.dataset.tooltip).toBe("user:.agents/skills/review/SKILL.md");
+  });
 });
 
 describe("the status bar's notices", () => {

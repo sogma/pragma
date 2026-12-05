@@ -4,6 +4,7 @@ import type { SkillEntry, SkillsResponse } from "../../../../src/protocol/api.ts
 
 let answer: SkillsResponse;
 let failing = false;
+let desktop = true;
 
 // What the section follows, as the change ask would tell it.
 let followed: { readAt: () => string | undefined; onChanged: () => void } | undefined;
@@ -23,12 +24,12 @@ vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
     if (failing) throw new Error("down");
     return answer;
   }),
-  postNewSkill: vi.fn(async (name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
+  postNewSkill: vi.fn(async (name: string) => ({ address: `.agents/skills/${name}/SKILL.md` })),
   postRenameSkill: vi.fn(async () => undefined),
   postDeleteSkill: vi.fn(async () => undefined),
-  postRestoreSkill: vi.fn(async (_entry: string, name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
-  postAdoptSkill: vi.fn(async (_from: string, name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
-  postImportSkill: vi.fn(async (name: string) => ({ address: `agents:skills/${name}/SKILL.md` })),
+  postRestoreSkill: vi.fn(async (_entry: string, name: string) => ({ address: `.agents/skills/${name}/SKILL.md` })),
+  postAdoptSkill: vi.fn(async (_from: string, name: string) => ({ address: `.agents/skills/${name}/SKILL.md` })),
+  postImportSkill: vi.fn(async (name: string) => ({ address: `.agents/skills/${name}/SKILL.md` })),
   fetchFile: vi.fn(),
   fetchLinkedFrom: vi.fn(async () => ({ files: [], links: 0 })),
 }));
@@ -100,6 +101,10 @@ function section() {
   let trash = true;
   const flushPendingSave = vi.fn(async (): Promise<SaveQueueState | undefined> => undefined);
   const setCount = vi.fn();
+  // The desktop app registers show-in-folder; the browser doesn't.
+  const commands = {
+    get: (id: string) => (desktop && id === "file.showInFolder" ? ({ id } as never) : undefined),
+  };
   const skills = createSkillsSection({
     spaceTrust: () => ({ askForOpenSpace: trustSpace }),
     dialog: () => dialog,
@@ -107,6 +112,7 @@ function section() {
     contextMenu,
     moveToTrash: { get: () => trash },
     flushPendingSave,
+    commands,
   });
   skills.showCountIn(setCount);
   const body = skills.body;
@@ -131,6 +137,7 @@ function section() {
     setTrash: (on: boolean) => {
       trash = on;
     },
+    contextMenu,
     // The row's right-click menu, as labels, and a way to pick one.
     menu: (row: HTMLElement) => {
       row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
@@ -144,6 +151,91 @@ const run = (items: MenuItem[], label: string) => {
   return item?.run?.({} as never, undefined);
 };
 const labelsOf = (items: MenuItem[]) => items.map((item) => item.label);
+
+const outline: SkillEntry = {
+  folder: "outline",
+  name: "outline",
+  description: "Outlines a draft.",
+  problems: [],
+  private: false,
+  files: [{ path: "SKILL.md" }],
+};
+
+describe("the user's own skills in the section", () => {
+  beforeEach(() => {
+    failing = false;
+    desktop = true;
+    answer = { version: "v1", trusted: true, skills: [review], user: [outline, { ...review, description: "Mine." }] };
+  });
+
+  const groups = (body: HTMLElement) =>
+    [...body.querySelectorAll<HTMLElement>(".skills-group")].map((group) => ({
+      title: group.querySelector<HTMLElement>(".skills-group-title")?.hidden
+        ? undefined
+        : group.querySelector(".skills-group-title")?.textContent,
+      shown: !group.hidden,
+      skills: [...group.querySelectorAll(".skill-row > .node-label .node-name")].map((name) => name.textContent),
+    }));
+
+  it("follow the space's in a User group, counted with them", async () => {
+    const { body, rows, setCount } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    expect(groups(body)).toEqual([
+      { title: "Space", shown: true, skills: ["review"] },
+      { title: "User", shown: true, skills: ["outline", "review"] },
+    ]);
+    expect(setCount).toHaveBeenLastCalledWith("3");
+  });
+
+  it("show no group headings while the setting is off", async () => {
+    answer = { version: "v1", trusted: true, skills: [review] };
+    const { body, rows } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(groups(body)).toEqual([
+      { title: undefined, shown: true, skills: ["review"] },
+      { title: "User", shown: false, skills: [] },
+    ]);
+  });
+
+  it("say so when the folder holds none", async () => {
+    answer = { version: "v1", trusted: true, skills: [review], user: [] };
+    const { body, rows } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    const message = body.querySelector<HTMLElement>(".skills-group.is-user .stack-section-message");
+    expect(message?.hidden).toBe(false);
+    expect(message?.textContent).toBe("No user skills yet.");
+  });
+
+  it("mark one the space has a skill of the same name for", async () => {
+    const { rows } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    const marks = rows().map((row) => row.querySelector<HTMLElement>(".skill-mark")?.dataset.mark);
+    expect(marks).toEqual([undefined, undefined, "shadowed"]);
+    expect(rows()[2].querySelector<HTMLElement>(".skill-mark")?.dataset.tooltip).toBe(
+      "This space has its own “review” skill, so this one isn't used here.",
+    );
+  });
+
+  it("open apart from the space's skill of the same name, its files by their user: address", async () => {
+    const { body, rows, openSkill } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    rows()[2].click();
+    expect(rows().map((row) => row.getAttribute("aria-expanded"))).toEqual(["false", "false", "true"]);
+    body.querySelector<HTMLElement>(".skill-file > .node-label")?.click();
+    expect(openSkill).toHaveBeenLastCalledWith("user:.agents/skills/review/SKILL.md");
+  });
+
+  // Pragma only reads them: the folder is where one is edited.
+  it("rename and delete nothing, their menu showing the folder in the desktop app only", async () => {
+    const { rows, menu, contextMenu } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    expect(menu(rows()[1])).toEqual([{ command: "file.showInFolder", arg: { folder: "user:.agents/skills/outline" } }]);
+    desktop = false;
+    contextMenu.open.mockClear();
+    rows()[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(contextMenu.open).not.toHaveBeenCalled();
+  });
+});
 
 describe("the Skills section", () => {
   beforeEach(() => {
@@ -192,7 +284,7 @@ describe("the Skills section", () => {
         (label) => label.querySelector(".node-name")?.textContent === path,
       );
     file("references/pacing.md")?.click();
-    expect(openSkill).toHaveBeenLastCalledWith("agents:skills/review/references/pacing.md");
+    expect(openSkill).toHaveBeenLastCalledWith(".agents/skills/review/references/pacing.md");
     file("run.py")?.click();
     expect(openSkill).toHaveBeenCalledTimes(1);
     expect(file("run.py")?.getAttribute("role")).toBeNull();
@@ -211,7 +303,7 @@ describe("the Skills section", () => {
     );
     expect(await opened?.submit?.({ name: "review-draft", description: " Reviews a draft. " })).toBeUndefined();
     expect(postNewSkill).toHaveBeenLastCalledWith("review-draft", "Reviews a draft.");
-    expect(openSkill).toHaveBeenLastCalledWith("agents:skills/review-draft/SKILL.md");
+    expect(openSkill).toHaveBeenLastCalledWith(".agents/skills/review-draft/SKILL.md");
 
     vi.mocked(postNewSkill).mockRejectedValueOnce(new Error("A skill named “review-draft” is already here"));
     expect(await opened?.submit?.({ name: "review-draft", description: "Again." })).toBe(
@@ -230,10 +322,10 @@ describe("the Skills section", () => {
     if (!input) return;
     input.value = " critique ";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    await vi.waitFor(() => expect(tabs.followMove).toHaveBeenCalledWith("agents:skills/critique"));
+    await vi.waitFor(() => expect(tabs.followMove).toHaveBeenCalledWith(".agents/skills/critique"));
     expect(flushPendingSave).toHaveBeenCalledTimes(1);
     expect(postRenameSkill).toHaveBeenLastCalledWith("review", "critique");
-    expect(tabs.repath).toHaveBeenLastCalledWith("agents:skills/review", "agents:skills/critique");
+    expect(tabs.repath).toHaveBeenLastCalledWith(".agents/skills/review", ".agents/skills/critique");
   });
 
   it("renames nothing on Escape, an unchanged name, a refused name, or edits still unsaved", async () => {
@@ -253,7 +345,7 @@ describe("the Skills section", () => {
     typeName("review");
     typeName("Critique");
     expect(alert).toHaveBeenLastCalledWith("Its name takes only lowercase letters, digits and single hyphens");
-    flushPendingSave.mockResolvedValueOnce({ failedPaths: [], conflictPaths: ["agents:skills/review/SKILL.md"] });
+    flushPendingSave.mockResolvedValueOnce({ failedPaths: [], conflictPaths: [".agents/skills/review/SKILL.md"] });
     typeName("critique");
     await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
     expect(alert.mock.calls[1][0]).toContain("has a save conflict");
@@ -268,7 +360,7 @@ describe("the Skills section", () => {
     expect(confirm()).toMatchObject({ title: 'Move "review" skill to trash', confirmLabel: "Move to trash" });
     await confirm()?.action?.();
     expect(postDeleteSkill).toHaveBeenLastCalledWith("review", true);
-    expect(tabs.dropDeleted).toHaveBeenLastCalledWith("agents:skills/review");
+    expect(tabs.dropDeleted).toHaveBeenLastCalledWith(".agents/skills/review");
 
     setTrash(false);
     const items = menu(rows()[0]);
@@ -316,7 +408,7 @@ describe("the Skills section", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(vi.mocked(fetchSkills).mock.calls.length).toBe(reads);
     // Every section made in this file hears it, so only a rise is counted.
-    notifyWritten(["agents:skills/outline/SKILL.md"]);
+    notifyWritten([".agents/skills/outline/SKILL.md"]);
     await vi.waitFor(() => expect(vi.mocked(fetchSkills).mock.calls.length).toBeGreaterThan(reads));
   });
 

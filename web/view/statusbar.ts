@@ -6,6 +6,7 @@
 //
 // One bar at a time also holds the app's own indicators, which belong to no
 // file: a write that hasn't reached disk, and a model request in flight.
+import { isSkillAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -365,8 +366,12 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // extension disambiguates same-named files of different kinds.
   function drawPath(filePath: string): void {
     let rooted: RootedPath | undefined;
+    // A skill's folders are ones the tree hides, so none is a button to
+    // open: its path shows as text, a user skill's from `~`.
+    const skillAddress = isSkillAddress(filePath);
+    const skill = skillAddress ? skillPathOf(filePath) : undefined;
     try {
-      rooted = parseRootedPath(filePath);
+      if (!skillAddress) rooted = parseRootedPath(filePath);
     } catch {
       // An unparseable path still names a file to someone; show it verbatim,
       // with no folder to open, rather than blanking the bar over a breadcrumb.
@@ -374,7 +379,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     const folders: (Node | string)[] = [];
     if (rooted && isLibraryRoot(rooted.root)) folders.push(libraryRoot(rooted.root.library));
 
-    const within = rooted?.path ?? filePath;
+    const within = skill ?? rooted?.path ?? filePath;
     const dir = dirnameOf(within);
     const names = dir ? dir.split("/") : [];
     names.forEach((name, index) => {
@@ -413,6 +418,14 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     elements.path.dataset.tooltip = filePath;
     drawNotices();
     fitPath();
+  }
+
+  function skillPathOf(address: string): string | undefined {
+    try {
+      return skillFolderPath(parseSkillAddress(address));
+    } catch {
+      return undefined;
+    }
   }
 
   // Each "." its own piece, so the stylesheet can space it without a space

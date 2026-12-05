@@ -177,7 +177,7 @@ export interface SpaceChangesResponse {
 }
 
 // GET /api/space/skills: the skills in the space root's `.agents/skills/`,
-// each by its folder's name, addressed `agents:skills/<folder>`.
+// each by its folder's name, addressed `.agents/skills/<folder>`.
 export interface SkillsResponse {
   // Moves whenever a skill's files change, and with the space's trust.
   version: string;
@@ -187,6 +187,10 @@ export interface SkillsResponse {
   // followed: nothing is listed then.
   linked?: string;
   skills: SkillEntry[];
+  // The user's own skills, from `~/.agents/skills/` and addressed
+  // `user:.agents/skills/<folder>`, while Settings turns them on; absent
+  // while it doesn't. Pragma only reads them.
+  user?: SkillEntry[];
 }
 
 export interface SkillEntry {
@@ -208,10 +212,11 @@ export interface SkillFileEntry {
   private?: boolean;
 }
 
-// GET /api/space/skills/file?address=agents:skills/<skill>/<path>: one of a
-// skill's Markdown files as written. A PUT there takes a PutFileRequestBody
-// and answers a PutFileResponse, refusing a stale `baseRevision` with a 409
-// as /api/file does.
+// GET /api/space/skills/file?address=.agents/skills/<skill>/<path>: one of
+// a skill's Markdown files as written, or a user skill's by its `user:`
+// address. A PUT there takes a PutFileRequestBody and answers a
+// PutFileResponse, refusing a stale `baseRevision` with a 409 as /api/file
+// does, and refusing a user skill's file outright.
 export interface SkillFileResponse {
   address: string;
   content: string;
@@ -503,7 +508,7 @@ export interface LayoutTab {
     | "applet-source"
     | "skill"
     | "empty";
-  /** A skill's tab holds its file's `agents:` address here. */
+  /** A skill's tab holds its file's address here. */
   path?: string;
   /** A document's, once it has shown. */
   place?: TabPlace;
@@ -2109,6 +2114,12 @@ export interface LinkedFromRequestBody {
 // permanent delete.
 export interface TrashSettings {
   moveToTrash: boolean;
+}
+
+// GET and POST /api/skill-settings: whether the copilot uses the user's own
+// skills, from `~/.agents/skills/`, one answer for every browser on the host.
+export interface SkillSettings {
+  userSkills: boolean;
 }
 
 // GET and POST /api/file-type-settings: whether the space lists every file,

@@ -227,16 +227,16 @@ A path stored in a document is either an **address**, naming its root explicitly
 |---|---|
 | `space:<path>` | From the space root, independent of the referring document's location |
 | `lib:<id>/<path>` | From the declared library's root |
-| `agents:<path>` | From the space root's `.agents/` folder |
+| `user:<path>` | From the user's home folder |
 | `/path` | From the root containing the document: the space or its library |
 | `a.md`, `./a.md`, `art/a.md`, `../a.md` | From the document's folder; a `..` beyond its root names nothing |
 
-Addresses are recognized first. Other paths are references, read and percent-decoded by the [link rules](#links). A library document may name only entries in its own library; even `space:` cannot reach outside it. A library therefore has the same meaning in every space that browses it. An `agents:` address is taken only where an operation says so; no link names one.
+Addresses are recognized first. Other paths are references, read and percent-decoded by the [link rules](#links). A library document may name only entries in its own library; even `space:` cannot reach outside it. A library therefore has the same meaning in every space that browses it. Only the skills' operations take a dot entry's path, `.agents/skills/` at the space root, or a `user:` one, which they only read.
 
 #### Address grammar
 
 - A library id contains only lowercase letters, digits, and `-`; it contains neither `/` nor `:`. A path's scheme splits at its first colon.
-- The only schemes are lowercase `space`, `lib` and `agents`. Any other scheme is an error, never a fallback to a space-relative reference.
+- The only schemes are lowercase `space`, `lib` and `user`. Any other scheme is an error, never a fallback to a space-relative reference.
 - `space:` carries no space id. A connection reaches one space, and its addresses cannot select a different one.
 - An address contains no `.`, `..`, or empty segment. A trailing `/` is permitted only as a folder marker. Paths use `/` as the separator; a backslash is an error.
 - A caller with no referring document, such as an external API client, must name the root explicitly. A bare path is refused.

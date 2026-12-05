@@ -19,6 +19,7 @@ import {
   flattenTreeFilePaths,
   folderContentsLabel,
   folderTitle,
+  isReadOnlyTab,
   mediaTabKind,
   nodeFileType,
   pageKind,
@@ -129,6 +130,21 @@ describe("folderTitle", () => {
     setLibraryPermissions([{ id: "footage", label: "Footage" } as LibraryRow]);
     expect(folderTitle("lib:footage")).toBe("Footage");
     expect(folderTitle("")).toBe("Space");
+  });
+});
+
+describe("isReadOnlyTab", () => {
+  it("locks a user skill's file and a read-only library's, never a space skill's or a space file", () => {
+    setLibraryPermissions([
+      { id: "footage", label: "Footage", access: "read-only", missing: false, copilot: "none" },
+      { id: "drafts", label: "Drafts", access: "read-write", missing: false, copilot: "none" },
+    ]);
+    expect(isReadOnlyTab({ kind: "skill", address: "user:.agents/skills/outline/SKILL.md" })).toBe(true);
+    expect(isReadOnlyTab({ kind: "skill", address: ".agents/skills/outline/SKILL.md" })).toBe(false);
+    expect(isReadOnlyTab({ kind: "document", path: "lib:footage/a.md" })).toBe(true);
+    expect(isReadOnlyTab({ kind: "document", path: "lib:drafts/a.md" })).toBe(false);
+    expect(isReadOnlyTab({ kind: "document", path: "notes/a.md" })).toBe(false);
+    expect(isReadOnlyTab({ kind: "empty" })).toBe(false);
   });
 });
 

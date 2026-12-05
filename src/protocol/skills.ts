@@ -3,6 +3,7 @@
 // to use it. These are the rules a skill can break that agents would refuse
 // or misread it for, worded for the person who will fix them.
 import type { SkillEntry } from "./api.ts";
+import { entryNameKey } from "./entryName.ts";
 import { readFrontmatter } from "./frontmatter.ts";
 
 export const SKILL_FILE = "SKILL.md";
@@ -58,6 +59,14 @@ export function readSkillHead(folder: string, content: string): SkillHead {
  * not private. Trust is the caller's to check. */
 export function isReadableSkill(skill: SkillEntry): boolean {
   return !skill.private && skill.files[0]?.path === SKILL_FILE;
+}
+
+/** Whether a user skill gives way in this space: the space has a skill in a
+ * folder of its name, folded as entry names are. The space's wins whether
+ * or not a model may read it, so what a name means here is the space's. */
+export function isShadowedUserSkill(user: SkillEntry, space: readonly SkillEntry[]): boolean {
+  const key = entryNameKey(user.folder);
+  return space.some((skill) => entryNameKey(skill.folder) === key);
 }
 
 // `/name` starting a word, the name ending there: `/review-draft` never
