@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
-import { openFolder, treeRow } from "./tree.ts";
+import { dragRow, openFolder, treeRow } from "./tree.ts";
 
 test("loads a space, opens a markdown document, and edits it", async ({ page }) => {
   await page.goto("/");
@@ -187,38 +187,45 @@ test("unmarks the open file's row while a folder's gallery or a blank tab has fo
 });
 
 // Rows Shift selects move together, and go to the Trash on one confirmation.
+// The rows and their target share a folder of their own, so they sit
+// together in the tree whatever earlier tests left at the space's top.
 test("drags a Shift-selected run of rows into a folder, then trashes them from their menu", async ({
   page,
   request,
 }) => {
-  const folder = `selection-${Date.now()}`;
-  const names = ["a", "b", "c"].map((letter) => `${folder} ${letter}.md`);
-  const made = await request.post("/api/space/create", { data: { parentPath: "", name: folder, type: "directory" } });
-  expect(made.ok()).toBe(true);
-  for (const name of names) {
-    const created = await request.post("/api/space/create", {
-      data: { parentPath: "", name, type: "file", content: "# Note\n" },
-    });
-    expect(created.ok()).toBe(true);
+  const top = `selection-${Date.now()}`;
+  const folder = `${top}/into`;
+  const names = ["a.md", "b.md", "c.md"];
+  for (const data of [
+    { parentPath: "", name: top, type: "directory" },
+    { parentPath: top, name: "into", type: "directory" },
+    ...names.map((name) => ({ parentPath: top, name, type: "file", content: "# Note\n" })),
+  ]) {
+    expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
   }
 
-  await page.goto("/");
-  await (await treeRow(page, names[0])).click();
-  await (await treeRow(page, names[2])).click({ modifiers: ["Shift"] });
-  await expect(page.locator("#tree-nodes .node-label.selected")).toHaveCount(3);
+  try {
+    await page.goto("/");
+    await openFolder(page, top);
+    await (await treeRow(page, `${top}/${names[0]}`)).click();
+    await (await treeRow(page, `${top}/${names[2]}`)).click({ modifiers: ["Shift"] });
+    await expect(page.locator("#tree-nodes .node-label.selected")).toHaveCount(3);
 
-  const into = await treeRow(page, folder);
-  await (await treeRow(page, names[1])).dragTo(into);
-  const moved: Locator[] = [];
-  for (const name of names) moved.push(await treeRow(page, `${folder}/${name}`));
-  for (const entry of moved) await expect(entry).toBeVisible();
+    await dragRow(await treeRow(page, `${top}/${names[1]}`), await treeRow(page, folder));
+    const moved: Locator[] = [];
+    for (const name of names) moved.push(await treeRow(page, `${folder}/${name}`));
+    for (const entry of moved) await expect(entry).toBeVisible();
+    for (const name of names) await expect(page.locator(`.node-label[data-path="${top}/${name}"]`)).toHaveCount(0);
 
-  await moved[0].click();
-  await moved[2].click({ modifiers: ["Shift"] });
-  await moved[1].click({ button: "right" });
-  await page.locator(".context-menu button", { hasText: "Move 3 Items to trash" }).click();
-  const dialog = page.locator(".dialog-panel");
-  await expect(dialog.locator(".dialog-title")).toHaveText("Move 3 Items to trash");
-  await dialog.locator("button.dialog-primary").click();
-  for (const entry of moved) await expect(entry).toHaveCount(0);
+    await moved[0].click();
+    await moved[2].click({ modifiers: ["Shift"] });
+    await moved[1].click({ button: "right" });
+    await page.locator(".context-menu button", { hasText: "Move 3 Items to trash" }).click();
+    const dialog = page.locator(".dialog-panel");
+    await expect(dialog.locator(".dialog-title")).toHaveText("Move 3 Items to trash");
+    await dialog.locator("button.dialog-primary").click();
+    for (const entry of moved) await expect(entry).toHaveCount(0);
+  } finally {
+    await request.post("/api/space/delete", { data: { path: top, trash: false } });
+  }
 });

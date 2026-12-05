@@ -1,11 +1,9 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
-import { openFolder, treeRow } from "./tree.ts";
+import { dragRow, openFolder, treeRow } from "./tree.ts";
 
-// Everything a test here drags lives in one folder of its own, a few rows
-// apart: a drag whose rows don't share the tree's view scrolls between the
-// press and the drag's start, and the browser then drags whatever row lies
-// under the press. The folder goes when the test ends.
+// Everything a test here drags lives in one folder of its own, so a drag's
+// rows sit together in the tree. The folder goes when the test ends.
 async function arranged(request: APIRequestContext): Promise<string> {
   const top = `undo-${Date.now()}`;
   const make = async (parentPath: string, name: string, type: "file" | "directory", content?: string) => {
@@ -41,7 +39,7 @@ test("takes a drag into a folder back with Ctrl+Z, and forward again with Ctrl+S
     await openFolder(page, `${top}/dst`);
     const announced = page.locator(".editor-group .editor-statusbar-wordcount").first();
 
-    await (await treeRow(page, `${top}/src/a.md`)).dragTo(await treeRow(page, `${top}/dst`));
+    await dragRow(await treeRow(page, `${top}/src/a.md`), await treeRow(page, `${top}/dst`));
     await expect(await treeRow(page, `${top}/dst/a.md`)).toBeVisible();
     await expect(announced).toHaveText("Moved a.md to dst.");
     expect(await contentOf(request, `${top}/refs.md`)).toBe("# Refs\n\nSee [a](dst/a.md).\n");
