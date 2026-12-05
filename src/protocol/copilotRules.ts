@@ -1,22 +1,22 @@
 // The files the copilot reads as its instructions, and which of a turn's
 // changes therefore wait for the writer. The copilot's tools and its change
 // card both ask here, so what the model is told matches what the card does.
+import { AGENTS_FOLDER, isAgentsAddress, SKILLS_FOLDER } from "./agentsAddress.ts";
 import type { TurnChange } from "./api.ts";
 import { isNamed } from "./entryName.ts";
-import { basenameOf, dirnameOf } from "./rootedPath.ts";
 import { isAgentsFile } from "./scopes.ts";
 
-/** The space-root operating-rules filenames, in the order they win. The
- * scaffold writes `AGENTS.md`; `CLAUDE.md` is still read so a space holding
- * only that keeps loading its rules instead of silently losing them, and a
- * space carrying both resolves to the tool-neutral name. */
-export const SPACE_RULES_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
-
 /** Whether `path`, from the space root, is a file the copilot reads as its
- * instructions: a folder's `AGENTS.md`, or a space rules file at the root. */
+ * instructions: any folder's `AGENTS.md`, or anything of a skill's, by its
+ * `agents:` address or its folder's path. */
 export function isCopilotRulesFile(path: string): boolean {
-  if (isAgentsFile(path)) return true;
-  return dirnameOf(path) === "" && SPACE_RULES_FILES.some((name) => isNamed(basenameOf(path), name));
+  return isAgentsFile(path) || isSkillPath(path);
+}
+
+function isSkillPath(path: string): boolean {
+  if (isAgentsAddress(path)) return true;
+  const [agents, skills] = path.split("/");
+  return skills !== undefined && isNamed(agents, AGENTS_FOLDER) && isNamed(skills, SKILLS_FOLDER);
 }
 
 /** Which of a turn's changes wait for the writer to decide: every one in

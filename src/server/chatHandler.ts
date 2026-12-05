@@ -264,8 +264,8 @@ function refusesChat(context: EditorContext, mode: ChatMode): boolean {
 
 // Editing's one exception, in its prompt's, its tools' and their results' words.
 const RULES_WAIT =
-  "A change to your instructions, an `AGENTS.md` or the space's root `CLAUDE.md`, waits for the writer " +
-  "to accept it in Editing too, and so does a change that needs one: nothing is written until they do.";
+  "A change to your instructions, an `AGENTS.md` or a skill, waits for the writer to accept it in " +
+  "Editing too, and so does a change that needs one: nothing is written until they do.";
 
 function openFlowEdit(mode: ChatMode): string {
   const lands =
@@ -638,8 +638,7 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
 }
 
 /** Assembles the copilot's orientation: what's open in the editor, the
- * space's own operating rules (an AGENTS.md or CLAUDE.md — the "loads every
- * session" convention those filenames carry), the nearest project README and
+ * space's own operating rules (its root AGENTS.md), the nearest project README and
  * the space's libraries. This lets the copilot answer "what project is this"
  * without first guessing it should go looking.
  *
@@ -750,9 +749,7 @@ async function buildSpaceContext(
   if (besideDescription) sections.push(besideDescription);
 
   const rules = await readSpaceRulesFile(spaceRoot);
-  if (rules) {
-    sections.push(`## This space's operating rules (${rules.name})\n\n${rules.content}`);
-  }
+  if (rules) sections.push(`## This space's operating rules (AGENTS.md)\n\n${rules}`);
 
   const readme = await findNearestReadme(spaceRoot, startDir);
   if (readme) {

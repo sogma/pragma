@@ -6,7 +6,6 @@ import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TrashEntry } from "../protocol/api.ts";
-import { SPACE_RULES_FILES } from "../protocol/copilotRules.ts";
 import { entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
 import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/frontmatter.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
@@ -431,23 +430,13 @@ export async function readNamedForPrompt(
   return content === null ? null : { path: relativePath, content };
 }
 
-export interface SpaceRules {
-  /** Which of SPACE_RULES_FILES was found, spelled as on disk — the copilot's
-   * prompt names it, so the writer can tell which file the rules came from. */
-  name: string;
-  content: string;
-}
-
-/** Best-effort read of the space-root operating-rules file: loaded once per
- * chat and folded into the system prompt, silently absent if the space has
- * none. A private one is withheld, never passed over for the next name, as a
- * private README ends the walk below. */
-export async function readSpaceRulesFile(spaceRoot: string): Promise<SpaceRules | null> {
-  const found = SPACE_RULES_FILES.map((each) => namedEntryPath(spaceRoot, each)).find(isFileAt);
-  if (found === undefined) return null;
-  const name = path.basename(found);
-  const content = await readForPrompt(spaceRoot, name);
-  return content === null ? null : { name, content };
+/** Best-effort read of the space root's `AGENTS.md`, its name in any case:
+ * loaded once per chat and folded into the system prompt, silently absent if
+ * the space has none, and withheld if private. No other filename is read as
+ * the space's rules. */
+export async function readSpaceRulesFile(spaceRoot: string): Promise<string | null> {
+  const found = namedEntryPath(spaceRoot, "AGENTS.md");
+  return isFileAt(found) ? readForPrompt(spaceRoot, path.basename(found)) : null;
 }
 
 export interface NearestReadme {

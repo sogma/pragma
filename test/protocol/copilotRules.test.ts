@@ -3,14 +3,21 @@ import type { TurnChange } from "../../src/protocol/api.ts";
 import { isCopilotRulesFile, waitingChanges } from "../../src/protocol/copilotRules.ts";
 
 describe("isCopilotRulesFile", () => {
-  it("is any AGENTS.md, in any case, and a rules file at the space root only", () => {
+  it("is any AGENTS.md, in any case, and no other filename", () => {
     expect(isCopilotRulesFile("AGENTS.md")).toBe(true);
     expect(isCopilotRulesFile("notes/deep/agents.md")).toBe(true);
     expect(isCopilotRulesFile("lib:refs/AGENTS.md")).toBe(true);
-    expect(isCopilotRulesFile("Claude.md")).toBe(true);
-    expect(isCopilotRulesFile("notes/CLAUDE.md")).toBe(false);
-    expect(isCopilotRulesFile("lib:refs/CLAUDE.md")).toBe(false);
+    expect(isCopilotRulesFile("CLAUDE.md")).toBe(false);
     expect(isCopilotRulesFile("notes/agents.md.bak")).toBe(false);
+  });
+
+  it("is anything of a skill's, by its address or its folder's path in any case", () => {
+    expect(isCopilotRulesFile("agents:skills/review/SKILL.md")).toBe(true);
+    expect(isCopilotRulesFile(".agents/skills/review/SKILL.md")).toBe(true);
+    expect(isCopilotRulesFile(".Agents/Skills/review/notes/tips.md")).toBe(true);
+    expect(isCopilotRulesFile(".agents/skills")).toBe(true);
+    expect(isCopilotRulesFile(".agents/other.md")).toBe(false);
+    expect(isCopilotRulesFile("notes/.agents/skills/x.md")).toBe(false);
   });
 });
 
@@ -38,6 +45,5 @@ describe("waitingChanges", () => {
   it("holds a rules file in Editing, and what needs it, however far down", () => {
     const turn = [create("", "notes"), create("notes", "AGENTS.md", [0]), edit("a.md", [1]), edit("b.md", [2])];
     expect(waitingChanges(turn, "editing")).toEqual([false, true, true, true]);
-    expect(waitingChanges([edit("a.md"), create("", "CLAUDE.md")], "editing")).toEqual([false, true]);
   });
 });

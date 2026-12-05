@@ -500,12 +500,32 @@ describe("runChatOn", () => {
 
     const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "tidy up", { mode: "editing" });
 
-    const waits = "A change to your instructions, an `AGENTS.md` or the space's root `CLAUDE.md`, waits";
+    const waits = "A change to your instructions, an `AGENTS.md` or a skill, waits";
     expect(toolOutput(model, 2)).toContain(`Proposed the edit to \`notes/agents.md\`. ${waits}`);
     expect(toolOutput(model, 4)).toContain("Written to `other.md`");
-    expect(toolOutput(model, 5)).toContain(`Proposed \`claude.md\`. ${waits}`);
+    expect(toolOutput(model, 5)).toContain("Created `claude.md`");
     expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(waits);
     expect(result.changes?.map((change) => change.kind)).toEqual(["edit", "edit", "create"]);
+  });
+
+  it("reaches no skill with its file tools: a skill is read with read_skill alone", async () => {
+    const skill = path.join(spaceRoot, ".agents", "skills", "review");
+    await mkdir(skill, { recursive: true });
+    await writeFile(path.join(skill, "SKILL.md"), "---\nname: review\n---\nCheck it.\n", "utf8");
+    const at = { parentPath: ".agents/skills/review", name: "tips.md", type: "file", content: "x" };
+    const model = scripted([
+      { toolCall: { name: "read_space_file", input: { path: ".agents/skills/review/SKILL.md" } } },
+      { toolCall: { name: "propose_edit_file", input: { path: ".agents/skills/review/SKILL.md", newContent: "y" } } },
+      { toolCall: { name: "propose_create_document", input: at } },
+      { text: "Done." },
+    ]);
+
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "improve the skill", { mode: "editing" });
+
+    expect(toolOutput(model, 1)).toContain("There's no file at .agents/skills/review/SKILL.md");
+    expect(toolOutput(model, 2)).toContain("Nothing was changed: read");
+    expect(toolOutput(model, 3)).toContain("Nothing was created: there's no folder at .agents/skills/review");
+    expect(result.changes).toBeUndefined();
   });
 
   it("reads Pragma's spec a section at a time, and is told to before writing a format", async () => {

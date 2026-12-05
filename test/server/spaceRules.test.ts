@@ -13,43 +13,20 @@ beforeEach(() => {
 });
 
 describe("the space's operating-rules file", () => {
-  it("reads AGENTS.md, the name a space is scaffolded with", async () => {
-    writeFileSync(path.join(dir, "AGENTS.md"), "neutral rules");
+  it("reads the root AGENTS.md, its name in any case", async () => {
+    writeFileSync(path.join(dir, "agents.md"), "lowercase rules");
 
-    expect(await readSpaceRulesFile(dir)).toEqual({ name: "AGENTS.md", content: "neutral rules" });
+    expect(await readSpaceRulesFile(dir)).toBe("lowercase rules");
   });
 
-  it("still reads CLAUDE.md, so a space written before the rename keeps its rules", async () => {
-    // The whole point of the fallback: a rename that only looked for the new
-    // name would leave every existing space silently unruled — no error, just
-    // a copilot quietly ignoring the space's conventions.
-    writeFileSync(path.join(dir, "CLAUDE.md"), "legacy rules");
+  it("reads no CLAUDE.md: only AGENTS.md holds a space's rules", async () => {
+    writeFileSync(path.join(dir, "CLAUDE.md"), "other rules");
 
-    expect(await readSpaceRulesFile(dir)).toEqual({ name: "CLAUDE.md", content: "legacy rules" });
-  });
-
-  it("prefers AGENTS.md when a space carries both", async () => {
-    writeFileSync(path.join(dir, "AGENTS.md"), "neutral rules");
-    writeFileSync(path.join(dir, "CLAUDE.md"), "legacy rules");
-
-    // One file wins rather than both being concatenated: a space mid-rename
-    // would otherwise feed the copilot two copies of overlapping rules.
-    expect(await readSpaceRulesFile(dir)).toEqual({ name: "AGENTS.md", content: "neutral rules" });
-  });
-
-  it("is silently absent when the space has neither", async () => {
     expect(await readSpaceRulesFile(dir)).toBeNull();
   });
 
-  it("reads a rules file whatever its case, and names it as spelled", async () => {
-    writeFileSync(path.join(dir, "agents.md"), "lowercase rules");
-
-    expect(await readSpaceRulesFile(dir)).toEqual({ name: "agents.md", content: "lowercase rules" });
-  });
-
-  it("withholds a private AGENTS.md rather than reading CLAUDE.md in its place", async () => {
+  it("withholds a private AGENTS.md", async () => {
     writeFileSync(path.join(dir, "AGENTS.md"), `${PRIVATE}secret rules`);
-    writeFileSync(path.join(dir, "CLAUDE.md"), "legacy rules");
 
     expect(await readSpaceRulesFile(dir)).toBeNull();
   });
