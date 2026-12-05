@@ -397,13 +397,21 @@ export function isTrashedPath(path: string): boolean {
  *
  * A user skill's file and a trashed one are only ever read. */
 export function isReadOnlyTab(tab: { kind: string; path?: string; address?: string }): boolean {
-  if (tab.kind === "trash") return true;
-  if (tab.kind === "skill") return tab.address !== undefined && isUserSkillAddress(tab.address);
-  if (tab.path === undefined) return false;
+  return readOnlyReason(tab) !== undefined;
+}
+
+/** Why the file behind a tab can't be edited, in the words its tab's lock
+ * gives, or undefined when it can. */
+export function readOnlyReason(tab: { kind: string; path?: string; address?: string }): string | undefined {
+  if (tab.kind === "trash") return "Read only: in the trash";
+  if (tab.kind === "skill") {
+    return tab.address !== undefined && isUserSkillAddress(tab.address) ? "Read only: a user skill" : undefined;
+  }
+  if (tab.path === undefined) return undefined;
   try {
-    return !isWritableRoot(parseRootedPath(tab.path).root);
+    return isWritableRoot(parseRootedPath(tab.path).root) ? undefined : "Read only: in a read-only library";
   } catch {
-    return false;
+    return undefined;
   }
 }
 

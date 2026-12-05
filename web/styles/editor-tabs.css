@@ -229,6 +229,16 @@
   color: var(--text-primary);
 }
 
+/* A tab whose file can't be edited, shown whether or not the tab is active.
+   It takes the pointer, for its tooltip giving the reason. */
+.editor-tab-lock {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background-color: var(--text-muted);
+  mask: var(--icon-lock) center / contain no-repeat;
+}
+
 /* The two tabs of a file edited on one side and read on the other, which
    scroll as one. Alike on both sides, unlike the stripe: the pair is one
    thing whichever group has focus. */

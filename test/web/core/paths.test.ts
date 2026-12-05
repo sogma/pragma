@@ -27,6 +27,7 @@ import {
   pendingFileType,
   pragmaFileLabel,
   rawTabKind,
+  readOnlyReason,
   stripExtension,
   tableContentsLabel,
   treeDropEffect,
@@ -147,6 +148,12 @@ describe("isReadOnlyTab", () => {
     expect(isReadOnlyTab({ kind: "empty" })).toBe(false);
     const trashed: Tab = { kind: "trash", name: "a.md" };
     expect(isReadOnlyTab(trashed)).toBe(true);
+    expect(readOnlyReason(trashed)).toBe("Read only: in the trash");
+    expect(readOnlyReason({ kind: "skill", address: "user:.agents/skills/outline/SKILL.md" })).toBe(
+      "Read only: a user skill",
+    );
+    expect(readOnlyReason({ kind: "document", path: "lib:footage/a.md" })).toBe("Read only: in a read-only library");
+    expect(readOnlyReason({ kind: "document", path: "notes/a.md" })).toBeUndefined();
   });
 });
 

@@ -460,6 +460,40 @@ describe("createEditorGroupView", () => {
     expect(pills.every((pill) => pill.dataset.spacePath === undefined)).toBe(true);
   });
 
+  it("locks a tab whose file can't be edited, saying why, and follows a library's permission", () => {
+    const { stripHost, group } = setup();
+    const tabs: Tab[] = [
+      { kind: "document", path: "notes/a.md", documentType: "note" },
+      { kind: "trash", name: "gone.md" },
+      { kind: "skill", address: "user:.agents/skills/review/SKILL.md" },
+      { kind: "skill", address: ".agents/skills/review/SKILL.md" },
+      { kind: "document", path: "lib:footage/a.md", documentType: "note" },
+    ];
+    const locks = () =>
+      [...stripHost.querySelectorAll<HTMLElement>(".editor-tab")].map(
+        (pill) => pill.querySelector<HTMLElement>(":scope > .editor-tab-lock")?.dataset.tooltip,
+      );
+    setLibraryPermissions([{ id: "footage", label: "Footage", access: "read-only", missing: false, copilot: "none" }]);
+    group.renderTabs(tabs, 0);
+    expect(locks()).toEqual([
+      undefined,
+      "Read only: in the trash",
+      "Read only: a user skill",
+      undefined,
+      "Read only: in a read-only library",
+    ]);
+    const pills = [...stripHost.querySelectorAll<HTMLElement>(".editor-tab")];
+    expect(pills[1].getAttribute("aria-description")).toBe("Read only: in the trash");
+    expect(pills[0].hasAttribute("aria-description")).toBe(false);
+    // Between the name and the close button.
+    expect(pills[1].querySelector(".editor-tab-label + .editor-tab-lock + .editor-tab-close")).not.toBeNull();
+
+    setLibraryPermissions([{ id: "footage", label: "Footage", access: "read-write", missing: false, copilot: "none" }]);
+    group.renderTabs(tabs, 0);
+    expect(locks()[4]).toBeUndefined();
+    expect(pills[4].hasAttribute("aria-description")).toBe(false);
+  });
+
   it("gives a pill its entry's tree glyph, and none to a plain file", () => {
     const { stripHost, group } = setup();
     group.renderTabs(

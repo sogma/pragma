@@ -20,6 +20,7 @@ import {
   folderTitle,
   isForeignRootTab,
   pageKind,
+  readOnlyReason,
   skillFileLabel,
   stripExtension,
 } from "../core/paths.ts";
@@ -347,6 +348,25 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
   const label = must<HTMLElement>(":scope > .editor-tab-label", pill);
   const text = tabLabel(tab);
   if (label.textContent !== text) label.textContent = text;
+
+  // Derived on every draw, so a library's permission flipping shows at once.
+  // Before the sync mark, which is put in later, against the close button.
+  const reason = readOnlyReason(tab);
+  let lock = pill.querySelector<HTMLElement>(":scope > .editor-tab-lock");
+  if (reason === undefined) {
+    lock?.remove();
+  } else {
+    if (!lock) {
+      lock = document.createElement("span");
+      lock.className = "editor-tab-lock";
+      lock.setAttribute("aria-hidden", "true");
+      label.after(lock);
+    }
+    setData(lock, "tooltip", reason);
+  }
+  // The mark is for the eye; a screen reader hears the reason on the tab.
+  if (reason === undefined) pill.removeAttribute("aria-description");
+  else if (pill.getAttribute("aria-description") !== reason) pill.setAttribute("aria-description", reason);
 }
 
 export function createEditorGroupView(options: EditorGroupOptions): EditorGroupView {
