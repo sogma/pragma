@@ -64,6 +64,7 @@ import type { Setting } from "../../services/settings.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { linksWarning } from "../../services/treeActions.ts";
+import type { ActiveRowMarker } from "../treeRows.ts";
 
 export interface SkillsSectionDeps {
   /** Asks whether to trust the open space, as Source Control's Trust does. */
@@ -90,6 +91,8 @@ export interface SkillsSection {
   refresh(): void;
   // Where the section's header shows how many skills it lists.
   showCountIn(setCount: (text: string) => void): void;
+  // The open tab's highlight, which a skill file's row wears while it shows.
+  showActiveFrom(active: Pick<ActiveRowMarker, "has">): void;
   // Whether the space's skills hold the file at `address`, as last listed:
   // true before a list has come, which can't say a file is gone.
   holds(address: string): boolean;
@@ -169,6 +172,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   // so the change ask still has something to compare.
   let readAt: string | undefined;
   let setCount: ((text: string) => void) | undefined;
+  let active: Pick<ActiveRowMarker, "has"> | undefined;
   // Open for the session, by the skill's address: a space skill and a user
   // skill may share a folder's name.
   const open = new Set<string>();
@@ -289,6 +293,9 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       const address = formatSkillAddress(skill.folder, file.path, user);
       if (isMarkdownFile(file.path)) actionable(label, () => void deps.tabs().openSkill(address));
       label.dataset.address = address;
+      // The key the open tab's highlight marks rows by, a skill tab's address.
+      label.dataset.path = address;
+      label.classList.toggle("active", active?.has(address) ?? false);
       row.append(label);
       rows.append(row);
     }
@@ -565,6 +572,9 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     refresh: () => void refresh(),
     showCountIn(set) {
       setCount = set;
+    },
+    showActiveFrom(marker) {
+      active = marker;
     },
     holds: (address) =>
       listed === undefined ||

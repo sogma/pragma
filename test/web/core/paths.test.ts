@@ -139,14 +139,19 @@ describe("folderTitle", () => {
 });
 
 describe("tabLockReason", () => {
-  it("adds a Table a read found locked to what can't be edited, saying which lock", () => {
+  it("adds a Table, Class or Flow a read found locked to what can't be edited, saying which lock", () => {
     noteDocumentLock("old.table.html", "newer-format");
     noteDocumentLock("broken.table.html", "unreadable");
     noteDocumentLock("old.flow.html", "newer-format");
+    noteDocumentLock("broken.class.html", "unreadable");
+    noteDocumentLock("old.md", "newer-format");
     expect(tabLockReason({ kind: "table", path: "old.table.html" })).toBe("Read only: saved in a newer format");
     expect(tabLockReason({ kind: "table", path: "broken.table.html" })).toBe("Read only: its markup couldn't be read");
     expect(tabLockReason({ kind: "table", path: "fine.table.html" })).toBeUndefined();
-    expect(tabLockReason({ kind: "flow", path: "old.flow.html" })).toBeUndefined();
+    expect(tabLockReason({ kind: "flow", path: "old.flow.html" })).toBe("Read only: saved in a newer format");
+    expect(tabLockReason({ kind: "class", path: "broken.class.html" })).toBe("Read only: its markup couldn't be read");
+    // Only those kinds' reads say a lock; anything else's notes none.
+    expect(tabLockReason({ kind: "document", path: "old.md", documentType: "note" })).toBeUndefined();
     expect(tabLockReason({ kind: "trash", name: "a.md" })).toBe("Read only: in the trash");
     noteDocumentLock("old.table.html", undefined);
     expect(tabLockReason({ kind: "table", path: "old.table.html" })).toBeUndefined();
@@ -154,9 +159,12 @@ describe("tabLockReason", () => {
 });
 
 describe("activeRowPath", () => {
-  it("names a file's row, a trashed file's Trash row, and none for a folder's views", () => {
+  it("names a file's row, a trashed file's Trash row, a skill file's Skills row, and none for a folder's views", () => {
     expect(activeRowPath({ kind: "document", path: "notes/a.md", documentType: "note" })).toBe("notes/a.md");
     expect(activeRowPath({ kind: "trash", name: "a.md" })).toBe(".trash/a.md");
+    expect(activeRowPath({ kind: "skill", address: ".agents/skills/review/SKILL.md" })).toBe(
+      ".agents/skills/review/SKILL.md",
+    );
     expect(activeRowPath({ kind: "gallery", path: "notes" })).toBeUndefined();
     expect(activeRowPath({ kind: "empty" })).toBeUndefined();
   });

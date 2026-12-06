@@ -416,21 +416,24 @@ export function isReadOnlyTab(tab: { kind: string; path?: string; address?: stri
   return readOnlyReason(tab) !== undefined;
 }
 
-/** What a tab's lock says: why its file can't be edited, or for a Table the
- * last read found locked against saving, why it can't be saved. */
+/** What a tab's lock says: why its file can't be edited, or for a Table,
+ * Class or Flow the last read found locked against saving, why it can't be
+ * saved. */
 export function tabLockReason(tab: Tab): string | undefined {
   const reason = readOnlyReason(tab);
-  if (reason !== undefined || tab.kind !== "table") return reason;
+  if (reason !== undefined || (tab.kind !== "table" && tab.kind !== "class" && tab.kind !== "flow")) return reason;
   const lock = documentLockOf(tab.path);
   if (lock === "unreadable") return "Read only: its markup couldn't be read";
   return lock === "newer-format" ? "Read only: saved in a newer format" : undefined;
 }
 
 /** The path of the sidebar row a tab's file has, for its highlight: a
- * trashed file's Trash row too, and none for a folder's gallery or a Find in
- * context answer, which show a folder. */
+ * trashed file's Trash row too, a skill's file its Skills row by its
+ * address, and none for a folder's gallery or a Find in context answer,
+ * which show a folder. */
 export function activeRowPath(tab: Tab): string | undefined {
   if (tab.kind === "trash") return trashedPath(tab.name);
+  if (tab.kind === "skill") return tab.address;
   return tab.kind === "gallery" || tab.kind === "find-context" ? undefined : tabPath(tab);
 }
 

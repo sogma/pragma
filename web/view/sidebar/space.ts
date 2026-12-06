@@ -413,6 +413,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   const [trashSection, tagsSection, presetsSection, skillsSection, historySection] = stack.sections;
   deps.tagsSection.showCountIn(tagsSection.setCount);
   deps.skillsSection.showCountIn(skillsSection.setCount);
+  deps.skillsSection.showActiveFrom(deps.active);
   // Its header takes a drop too, opening it to show the skill come in.
   takeDrops(skillsSection.element, deps.skillsSection.dragOver, (event) => {
     if (!skillsSection.isOpen()) skillsSection.setOpen(true);

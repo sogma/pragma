@@ -49,6 +49,7 @@ const {
 const { DRAGGED_ENTRY_TYPE, noteDragInFlight, SELECTION_DRAG_TYPE } = await import("../../../../web/core/paths.ts");
 const { notifyWritten } = await import("../../../../web/core/written.ts");
 const { createSkillsSection } = await import("../../../../web/view/sidebar/skills.ts");
+const { createActiveRowMarker } = await import("../../../../web/view/treeRows.ts");
 type FormOptions = import("../../../../web/services/dialog.ts").FormOptions;
 type ConfirmOptions = import("../../../../web/services/dialog.ts").ConfirmOptions;
 type PromptOptions = import("../../../../web/services/dialog.ts").PromptOptions;
@@ -301,6 +302,25 @@ describe("the Skills section", () => {
     file("run.py")?.click();
     expect(openSkill).toHaveBeenCalledTimes(1);
     expect(file("run.py")?.getAttribute("role")).toBeNull();
+  });
+
+  it("marks a skill file's row while its tab shows, as the open tab's highlight says", async () => {
+    answer = { version: "v1", trusted: true, skills: [review] };
+    const { skills, body, rows } = section();
+    const marker = createActiveRowMarker(body);
+    skills.showActiveFrom(marker);
+    marker.set(".agents/skills/review/references/pacing.md");
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    rows()[0].click();
+    const active = () =>
+      [...body.querySelectorAll(".skill-file > .node-label.active")].map(
+        (el) => el.querySelector(".node-name")?.textContent,
+      );
+    expect(active()).toEqual(["references/pacing.md"]);
+    marker.set(".agents/skills/review/SKILL.md");
+    expect(active()).toEqual(["SKILL.md"]);
+    marker.set("notes/a.md");
+    expect(active()).toEqual([]);
   });
 
   it("makes a skill from its name and description, and opens its SKILL.md", async () => {
