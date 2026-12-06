@@ -6,7 +6,7 @@
 import { spendEntry } from "../../../src/protocol/flowExecutors.ts";
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import { type FileResponse, postFlowAppMode, type Tab } from "../../core/apiClient.ts";
-import { contextOfTab } from "../../core/tabContext.ts";
+import { scopeOfTab } from "../../core/tabContext.ts";
 import {
   createFilePreview,
   createSelectedSection,
@@ -332,7 +332,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       if (tab.kind !== "flow") throw new Error(`the flow pane can't show a "${tab.kind}" tab`);
       const file = prefetched ?? (await loadFile(tab.path));
       if (!ctx.isCurrent()) return;
-      context = contextOfTab(tab);
+      context = scopeOfTab(tab) ?? "";
       if (file.kind !== "flow") throw new Error(`${tab.path} is not a flow`);
       deps.noteRevision(file.path, file.revision);
       // Before the cards are built, not after: one may save while it's built,

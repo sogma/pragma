@@ -1,13 +1,18 @@
-// The context a tab is seen in: the scope its file or folder sits in, by the
-// protocol's rule, as that scope's folder's rooted path, in the tab's own
-// root. The space's own is "", a library's own its top. Everything
-// shown in the tab takes it, wherever the media it shows lives: the guides
-// and look over that media, and the folder a frame saved from it is offered.
-import { rootedScopeOf } from "../../src/protocol/scopes.ts";
+// The scope a tab is seen in: the one its file or folder sits in. Everything
+// shown in the tab takes it as its context, wherever the media it shows
+// lives: the guides and look over that media, the folder a frame saved from
+// it is offered, and the chat that shows beside it.
 import { type Tab, tabPath } from "./apiClient.ts";
-import { scopesOf } from "./spaceTree.ts";
+import { scopeOfEntry } from "./spaceTree.ts";
 
-export function contextOfTab(tab: Tab): string {
+/** None for a tab with no file of the space or a library: a blank tab, a
+ * skill's, and a Find in context answer, which only asks about one. */
+export function scopeOfTab(tab: Tab): string | undefined {
   const path = tabPath(tab);
-  return path === undefined ? "" : rootedScopeOf(scopesOf(path), path);
+  if (path === undefined || tab.kind === "find-context") return undefined;
+  try {
+    return scopeOfEntry(path);
+  } catch {
+    return undefined;
+  }
 }

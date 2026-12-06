@@ -19,7 +19,7 @@ import {
   trashMediaReads,
 } from "../../core/apiClient.ts";
 import { wireEntryDrag } from "../../core/paths.ts";
-import { contextOfTab } from "../../core/tabContext.ts";
+import { scopeOfTab } from "../../core/tabContext.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
 import {
   appendMetaRow,
@@ -332,7 +332,7 @@ export function createImagePane(deps: ImagePaneDeps): EditorPane {
       element.replaceChildren();
       layers?.dispose();
       setActualSize(false);
-      view.bind(contextOfTab(tab));
+      view.bind(scopeOfTab(tab) ?? "");
 
       // A vector image has no pixel format, so it gets no rows for one, and
       // no look.
@@ -499,7 +499,7 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
       if (tab.kind !== "video") throw new Error(`the video pane can't show a "${tab.kind}" tab`);
       stop();
       element.replaceChildren();
-      view.bind(contextOfTab(tab));
+      view.bind(scopeOfTab(tab) ?? "");
 
       const values = fillDetails(details.body, ["Dimensions", "Duration", "Frame rate", "Codec"]);
       details.section.hidden = false;

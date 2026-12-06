@@ -1,7 +1,6 @@
 import type { SelectedRange } from "../../src/protocol/api.ts";
-import { rootedScopeOf } from "../../src/protocol/scopes.ts";
-import { type ChatViewContext, type SelectedFile, type Tab, tabPath } from "./apiClient.ts";
-import { scopesOf } from "./spaceTree.ts";
+import type { ChatViewContext, SelectedFile, Tab } from "./apiClient.ts";
+import { scopeOfTab } from "./tabContext.ts";
 import { activeTabOf, type EditorGroup } from "./workspace.ts";
 
 // What the copilot is told the writer is looking at. `activePath` is only
@@ -69,18 +68,6 @@ export interface ChatScreen {
   focused: ChatViewContext;
   beside?: ChatViewContext;
   scopes: ScopesOnScreen;
-}
-
-// A tab with no file of the space or a library sits in no scope: a blank
-// tab, a Find in context answer, a skill's.
-function scopeOfTab(tab: Tab): string | undefined {
-  const path = tabPath(tab);
-  if (path === undefined || tab.kind === "find-context") return undefined;
-  try {
-    return rootedScopeOf(scopesOf(path), path);
-  } catch {
-    return undefined;
-  }
 }
 
 export function chatScreen(

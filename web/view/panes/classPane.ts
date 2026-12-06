@@ -45,7 +45,6 @@ import {
   parseRootedPath,
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
-import { rootedScopeOf } from "../../../src/protocol/scopes.ts";
 import {
   type ClassFile,
   type ClassView,
@@ -73,10 +72,10 @@ import {
   entryIconAt,
   manualArrangement,
   readingResolvers,
-  scopesOf,
+  scopeOfEntry,
   writePathFrom,
 } from "../../core/spaceTree.ts";
-import { contextOfTab } from "../../core/tabContext.ts";
+import { scopeOfTab } from "../../core/tabContext.ts";
 import { tagVocabulary } from "../../core/tagVocabulary.ts";
 import { onWritten, writesNotified } from "../../core/written.ts";
 import {
@@ -436,7 +435,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   // what its Folder values are written from.
   function scopeFolder(): string {
     const dir = classDir();
-    return rootedScopeOf(scopesOf(dir), dir);
+    return scopeOfEntry(dir);
   }
 
   function place(): ClassPlace {
@@ -1629,7 +1628,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       const rows = file.locked === "unreadable" ? [] : await deps.loadRows(file.path);
       if (!ctx.isCurrent()) return;
       deps.noteRevision(file.path, file.revision);
-      context = contextOfTab(tab);
+      context = scopeOfTab(tab) ?? "";
       // Asked now, so a card opened soon after finds the mode in hand.
       deps.cardModes(context);
       // The view picked stays while the same Class is shown again.

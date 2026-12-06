@@ -27,7 +27,7 @@ import {
   trashedPath,
 } from "./core/paths.ts";
 import * as spaceTree from "./core/spaceTree.ts";
-import { contextOfTab } from "./core/tabContext.ts";
+import { scopeOfTab } from "./core/tabContext.ts";
 import type { Direction } from "./core/tabHistory.ts";
 import type { EditorGroup } from "./core/workspace.ts";
 import * as workspace from "./core/workspace.ts";
@@ -287,7 +287,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
 
   // One for every side panel, so a second shown closes the first.
   const stagePreview = createStagePreview({
-    stage: () => ({ host: partsFor(workspace.focusedGroup()).host, context: contextOfTab(workspace.activeTab()) }),
+    stage: () => ({ host: partsFor(workspace.focusedGroup()).host, context: scopeOfTab(workspace.activeTab()) ?? "" }),
     loadFile: deps.loadFile,
     formats: deps.formats,
     contextMenu: deps.contextMenu,

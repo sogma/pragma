@@ -29,7 +29,7 @@ import {
 } from "../../core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { entryIconAt, offeredFiles, pathNames, writePathFrom } from "../../core/spaceTree.ts";
-import { contextOfTab } from "../../core/tabContext.ts";
+import { scopeOfTab } from "../../core/tabContext.ts";
 import {
   createMediaPreview,
   createSelectedSection,
@@ -1224,7 +1224,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       if (file.kind !== "table") throw new Error(`${tab.path} is not a table`);
       deps.noteRevision(file.path, file.revision);
       if (shown?.path !== file.path) media.close(false);
-      context = contextOfTab(tab);
+      context = scopeOfTab(tab) ?? "";
       // Asked now, so a card opened soon after finds the mode in hand.
       deps.cardModes(context);
       view.render(file);

@@ -22,7 +22,7 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "../../src/protocol/rootedPath.ts";
-import { isAgentsFile, type ScopeFolders } from "../../src/protocol/scopes.ts";
+import { isAgentsFile, rootedScopeOf, type ScopeFolders } from "../../src/protocol/scopes.ts";
 import { type DocumentType, documentTypeFor, imageMediaTypeForPath, isMarkdownFile } from "../../src/protocol/types.ts";
 import { createWorldIndex, resolveWorldName, worldFolder } from "../../src/protocol/worldNames.ts";
 import type { PathNames } from "../lib/pathLabel.ts";
@@ -401,6 +401,12 @@ export function resolvePathFrom(docPath: string, written: string, form: PathForm
 export function scopesOf(path: string): ReadonlySet<string> {
   const listing = listingOf(path);
   return listing ? indexesOf(listing).scopes : new Set();
+}
+
+/** The scope the entry at the rooted path `path` sits in, as that scope's
+ * folder's rooted path: "" for the space's own, a library's top for its. */
+export function scopeOfEntry(path: string): string {
+  return rootedScopeOf(scopesOf(path), path);
 }
 
 // The listing of the root `path` sits in, a library's asked for when it

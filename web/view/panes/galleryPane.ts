@@ -56,7 +56,7 @@ import {
   wireEntryDrag,
 } from "../../core/paths.ts";
 import { entryIconAt, findEntry, folderTotalsAt, readingResolvers } from "../../core/spaceTree.ts";
-import { contextOfTab } from "../../core/tabContext.ts";
+import { scopeOfTab } from "../../core/tabContext.ts";
 import { createFilePreview, createSelectedSection, type PreviewKind, previewKind } from "../../filePreview.ts";
 import type { ContextView } from "../../lib/contextView.ts";
 import { setEntryIcon } from "../../lib/dom.ts";
@@ -1043,7 +1043,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       if (tab.kind !== "gallery") throw new Error(`the gallery pane can't show a "${tab.kind}" tab`);
       clearInput();
       folderPath = tab.path;
-      context = contextOfTab(tab);
+      context = scopeOfTab(tab) ?? "";
       canvas.style.height = "0";
       deps.onRendered();
       await load(false);
