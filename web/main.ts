@@ -16,9 +16,9 @@ import {
   putFile,
   sandboxGrant,
   sandboxRevoke,
-  tabPath,
 } from "./core/apiClient.ts";
 import { chatScreen } from "./core/chatContext.ts";
+import { activeRowPath } from "./core/paths.ts";
 import * as spaceTree from "./core/spaceTree.ts";
 import { tagVocabulary } from "./core/tagVocabulary.ts";
 import * as workspace from "./core/workspace.ts";
@@ -782,7 +782,7 @@ async function main(): Promise<void> {
 
     // The tree's highlighted row follows the active tab however the switch
     // happened; a tab showing none of the tree's files clears it.
-    activeRow.set(tab.kind !== "gallery" && tab.kind !== "find-context" ? tabPath(tab) : undefined);
+    activeRow.set(activeRowPath(tab));
   });
 
   const chat = wireChat({

@@ -65,6 +65,7 @@ import {
   opensFromTrash,
   removalDialog,
   TRASH_DRAG_TYPE,
+  trashedPath,
   treeTotalsLabel,
 } from "../../core/paths.ts";
 import { changePresets, onPresetsChanged, presetFoldersOf, presets } from "../../core/presets.ts";
@@ -142,8 +143,9 @@ export interface SpaceViewElements {
 export interface SpaceViewDeps
   extends Pick<TreeActionsDeps, "open" | "openBeside" | "move" | "onDeleted" | "announce"> {
   collapsed: CollapsedFolders;
-  /** The open file's row highlight, which the tree follows into view. */
-  active: Pick<ActiveRowMarker, "subscribe">;
+  /** The open file's row highlight, which the tree follows into view and a
+   * Trash row wears for its preview. */
+  active: Pick<ActiveRowMarker, "subscribe" | "has">;
   /** Read at use, not construction: the dialog service is built later. */
   dialog(): DialogService;
   modelConsole: Pick<ModelConsole, "logLlmCall">;
@@ -1132,6 +1134,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       });
       entryLabel.addEventListener("contextmenu", (event) => openTrashMenu(event, entry));
       if (entry.type === "file" && opensFromTrash(entry.name)) {
+        // The key the highlight marks rows by. Nothing else here reads it:
+        // the trash names its entries bare, and the tree hides `.trash/`.
+        const rowPath = trashedPath(entry.name);
+        entryLabel.dataset.path = rowPath;
+        entryLabel.classList.toggle("active", deps.active.has(rowPath));
         entryLabel.addEventListener("click", () => void deps.trashTabs().openTrashed(entry.name));
       }
       row.append(entryLabel);

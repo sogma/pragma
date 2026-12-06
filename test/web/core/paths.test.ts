@@ -4,6 +4,7 @@ import { basenameOf, dirnameOf } from "../../../src/protocol/rootedPath.ts";
 import type { LibraryRow, SpaceTreeNode, Tab } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import {
+  activeRowPath,
   CHAT_IMAGE_DRAG_TYPE,
   carriesChatImage,
   carriesDesktopFiles,
@@ -132,6 +133,15 @@ describe("folderTitle", () => {
     setLibraryPermissions([{ id: "footage", label: "Footage" } as LibraryRow]);
     expect(folderTitle("lib:footage")).toBe("Footage");
     expect(folderTitle("")).toBe("Space");
+  });
+});
+
+describe("activeRowPath", () => {
+  it("names a file's row, a trashed file's Trash row, and none for a folder's views", () => {
+    expect(activeRowPath({ kind: "document", path: "notes/a.md", documentType: "note" })).toBe("notes/a.md");
+    expect(activeRowPath({ kind: "trash", name: "a.md" })).toBe(".trash/a.md");
+    expect(activeRowPath({ kind: "gallery", path: "notes" })).toBeUndefined();
+    expect(activeRowPath({ kind: "empty" })).toBeUndefined();
   });
 });
 

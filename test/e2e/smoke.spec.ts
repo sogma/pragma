@@ -186,8 +186,8 @@ test("unmarks the open file's row while a folder's gallery or a blank tab has fo
   await expect(pills).toHaveCount(before);
 });
 
-// A trashed note opens from its Trash row to be read, and its tab follows it
-// back into the space, where it edits again.
+// A trashed note opens from its Trash row to be read, the row marked while it
+// shows, and its tab follows it back into the space, where it edits again.
 test("previews a trashed note from its Trash row, then follows it out of the trash", async ({ page, request }) => {
   const name = `trashed-${Date.now()}`;
   const folder = `${name}-back`;
@@ -209,6 +209,7 @@ test("previews a trashed note from its Trash row, then follows it out of the tra
     await expect(preview).toContainText("Still readable.");
     await expect(preview.locator(".editor-title-input")).toHaveJSProperty("readOnly", true);
     await expect(page.locator(".editor-tab.active")).toContainText(name);
+    await expect(row).toHaveClass(/\bactive\b/);
 
     // The tree draws rows a little past its view, and scrolls apart from
     // the Trash list, so the folder is brought into view on its own.

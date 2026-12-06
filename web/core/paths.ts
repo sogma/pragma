@@ -32,7 +32,7 @@ import {
 } from "../../src/protocol/types.ts";
 import { countText } from "../lib/dom.ts";
 import type { PendingCreate } from "../lib/inlineEdit.ts";
-import type { SpaceTreeNode } from "./apiClient.ts";
+import { type SpaceTreeNode, type Tab, tabPath } from "./apiClient.ts";
 import { isWritableRoot, libraryName } from "./libraries.ts";
 
 // The whole extension comes off, compound ones included — the tree's icon
@@ -404,6 +404,14 @@ export function isTrashedPath(path: string): boolean {
  * A user skill's file and a trashed one are only ever read. */
 export function isReadOnlyTab(tab: { kind: string; path?: string; address?: string }): boolean {
   return readOnlyReason(tab) !== undefined;
+}
+
+/** The path of the sidebar row a tab's file has, for its highlight: a
+ * trashed file's Trash row too, and none for a folder's gallery or a Find in
+ * context answer, which show a folder. */
+export function activeRowPath(tab: Tab): string | undefined {
+  if (tab.kind === "trash") return trashedPath(tab.name);
+  return tab.kind === "gallery" || tab.kind === "find-context" ? undefined : tabPath(tab);
 }
 
 /** Why the file behind a tab can't be edited, in the words its tab's lock
