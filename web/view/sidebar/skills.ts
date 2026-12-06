@@ -90,6 +90,9 @@ export interface SkillsSection {
   refresh(): void;
   // Where the section's header shows how many skills it lists.
   showCountIn(setCount: (text: string) => void): void;
+  // Whether the space's skills hold the file at `address`, as last listed:
+  // true before a list has come, which can't say a file is gone.
+  holds(address: string): boolean;
   // Puts a skill from the Trash back among the skills.
   restore(entry: TrashEntry): Promise<void>;
   // A drag over the section, taken by preventing its default: a folder from
@@ -563,6 +566,11 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     showCountIn(set) {
       setCount = set;
     },
+    holds: (address) =>
+      listed === undefined ||
+      listed.skills.some((skill) =>
+        skill.files.some((file) => formatSkillAddress(skill.folder, file.path) === address),
+      ),
     restore,
     dragOver,
     drop,

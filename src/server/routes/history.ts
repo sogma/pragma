@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { keepsHistory, loadGlobalConfig, saveGlobalConfig } from "../../config/loadConfig.ts";
+import { isSpaceSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   HistoryFilesResponse,
   HistorySettings,
@@ -10,11 +11,13 @@ import type {
 import { isLibraryRoot } from "../../protocol/rootedPath.ts";
 import { clearHistory, historyFiles, historyVersion, historyVersions } from "../history.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
+import { skillFilePath } from "../skills.ts";
 import type { RouteContext } from "./shared.ts";
 
-// Earlier versions of the space's files. The app's own routes, never the
-// agent endpoint's, and read by no tool: a version may hold what a note's
-// `visibility: private` now keeps from agents and the copilot.
+// Earlier versions of the space's files, a space skill's by the path its tab
+// names it by. The app's own routes, never the agent endpoint's, and read by
+// no tool: a version may hold what a note's `visibility: private` now keeps
+// from agents and the copilot.
 export function mountHistoryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   app.all("/api/history/settings", async (c) => {
     if (c.req.method === "GET") return c.json<HistorySettings>({ keepHistory: keepsHistory(loadGlobalConfig()) });
@@ -44,8 +47,7 @@ export function mountHistoryRoutes(app: Hono, { spaceRoot }: RouteContext): void
     if (!spacePath || !id) return c.text("Missing path or id query parameter", 400);
     const version = await historyVersion(spaceRoot, spacePath, id);
     if (version === undefined) return c.text("No such version", 404);
-    const { filePath, rooted } = resolveRootedPath(spaceRoot, spacePath, "read");
-    const current = isLibraryRoot(rooted.root) ? undefined : await readFile(filePath, "utf8").catch(() => undefined);
+    const current = await currentText(spaceRoot, spacePath);
     return c.json<HistoryVersionResponse>(current === undefined ? version : { ...version, current });
   });
 
@@ -54,4 +56,18 @@ export function mountHistoryRoutes(app: Hono, { spaceRoot }: RouteContext): void
     await clearHistory(spaceRoot);
     return c.body(null, 204);
   });
+}
+
+// The file's text now, or undefined when it is gone. A skill's file is found
+// through the skills' own resolver, since the rooted one refuses a dot path.
+async function currentText(spaceRoot: string, spacePath: string): Promise<string | undefined> {
+  if (isSpaceSkillAddress(spacePath)) {
+    try {
+      return await readFile(skillFilePath(spaceRoot, spacePath), "utf8");
+    } catch {
+      return undefined;
+    }
+  }
+  const { filePath, rooted } = resolveRootedPath(spaceRoot, spacePath, "read");
+  return isLibraryRoot(rooted.root) ? undefined : await readFile(filePath, "utf8").catch(() => undefined);
 }

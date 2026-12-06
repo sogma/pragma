@@ -10,9 +10,8 @@
 // Nothing here may be a singleton — a group is instantiable any number of
 // times, and a second group brings its own strip up into the app header's
 // tab area.
-import { parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
+import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import { SKILL_FILE } from "../../src/protocol/skills.ts";
 import type { FileResponse, Tab } from "../core/apiClient.ts";
 import {
   type EntryIcon,
@@ -20,6 +19,7 @@ import {
   folderTitle,
   isForeignRootTab,
   pageKind,
+  skillFileIcon,
   skillFileLabel,
   stripExtension,
   tabLockReason,
@@ -101,7 +101,10 @@ function tabLabel(tab: Tab): string {
   if (tab.kind === "trash") return stripExtension(tab.name);
   if (tab.kind === "find-context") return "Find in context";
   if (tab.kind === "gallery") return folderTitle(tab.path);
-  if (tab.kind === "version") return `${stripExtension(basenameOf(tab.path))} (${versionWhen(tab.version.time)})`;
+  if (tab.kind === "version") {
+    const name = isSpaceSkillAddress(tab.path) ? skillFileLabel(tab.path) : stripExtension(basenameOf(tab.path));
+    return `${name} (${versionWhen(tab.version.time)})`;
+  }
   if (tab.kind === "proposal") return `${stripExtension(basenameOf(tab.path))} (copilot)`;
   return stripExtension(basenameOf(tab.path));
 }
@@ -138,10 +141,8 @@ function setData(element: HTMLElement, key: string, value: string | undefined): 
 // the library's icon, as a path label marks a library.
 function tabIcon(tab: Tab): EntryIcon {
   if (tab.kind === "empty" || tab.kind === "find-context") return {};
-  if (tab.kind === "skill") {
-    const { path } = parseSkillAddress(tab.address);
-    return { glyph: path === SKILL_FILE ? "skill" : fileTypeClass(path) };
-  }
+  if (tab.kind === "skill") return { glyph: skillFileIcon(tab.address).glyph };
+  if (tab.kind === "version" && isSpaceSkillAddress(tab.path)) return { glyph: skillFileIcon(tab.path).glyph };
   if (tab.kind === "trash") return { glyph: fileTypeClass(tab.name) };
   if (tab.kind !== "gallery") return entryIconAt(tab.path, "file");
   const { root, path } = parseRootedPath(tab.path);

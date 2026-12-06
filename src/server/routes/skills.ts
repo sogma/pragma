@@ -19,7 +19,7 @@ import type {
   SkillSettings,
   SkillsResponse,
 } from "../../protocol/api.ts";
-import { noteKnown, writeDocument } from "../history.ts";
+import { noteKnown, savedBy, writeDocument } from "../history.ts";
 import {
   adoptSkill,
   createSkill,
@@ -129,8 +129,8 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   });
 
   // A skill file saves through the one write that keeps the text it
-  // replaces, its versions going to the skills' own store. A user skill's
-  // is only read, and keeps no versions.
+  // replaces, naming its writer as a file's save does. A user skill's is
+  // only read, and keeps no versions.
   app.all("/api/space/skills/file", async (c) => {
     const address = c.req.query("address") ?? "";
     if (c.req.method === "GET") {
@@ -156,7 +156,7 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
         return c.text("The file changed since this copy of it was read", 409);
       }
       recordWrite(address, filePath);
-      await writeDocument(spaceRoot, filePath, content, { source: "edit" });
+      await writeDocument(spaceRoot, filePath, content, savedBy(body));
       return c.json<PutFileResponse>({ revision: revisionOf(content) });
     });
   });

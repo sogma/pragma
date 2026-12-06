@@ -130,6 +130,33 @@ describe("the History section", () => {
     expect(rows()[0].closest(".history-file")?.classList.contains("gone")).toBe(true);
     expect(rows()[0].dataset.tooltip).toBe("gone.md, deleted");
   });
+
+  // As a skill's tab names its file: SKILL.md by its skill, any other file
+  // by its own name under the skill's.
+  it("names a skill's files as their tabs do, and one it can't find as deleted", async () => {
+    files.push(
+      { path: ".agents/skills/review/SKILL.md", latest: NOW },
+      { path: ".agents/skills/review/refs/style.md", latest: NOW - HOUR },
+    );
+    const { history, rows } = section((path) => !path.endsWith("style.md"));
+    history.refresh();
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const shown = rows().map((row) => ({
+      name: row.querySelector(".node-name")?.textContent,
+      folder: row.querySelector(".history-folder")?.textContent,
+      icon: row.querySelector<HTMLElement>("[data-entry-icon]")?.dataset.entryIcon,
+    }));
+    expect(shown).toEqual([
+      { name: "review", folder: undefined, icon: "skill" },
+      { name: "style", folder: "review", icon: "markdown" },
+    ]);
+    expect(rows()[1].dataset.tooltip).toBe(".agents/skills/review/refs/style.md, deleted");
+
+    await history.reveal(".agents/skills/critique/SKILL.md");
+    expect(history.body.querySelector(".stack-section-message")?.textContent).toBe(
+      "No earlier versions of critique yet.",
+    );
+  });
 });
 
 describe("how History names a writer", () => {

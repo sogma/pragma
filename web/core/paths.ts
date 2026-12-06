@@ -50,6 +50,15 @@ export function skillFileLabel(address: string): string {
   return path === SKILL_FILE ? skill : stripExtension(basenameOf(path));
 }
 
+/** The icon a skill's file wears, and what it says: its skill's for
+ * SKILL.md, its own kind's for any other. */
+export function skillFileIcon(address: string): { glyph?: EntryGlyph; label?: string } {
+  const { path } = parseSkillAddress(address);
+  if (path === SKILL_FILE) return { glyph: "skill", label: "Skill" };
+  const type = fileTypeClass(path);
+  return { glyph: type, label: fileTypeLabel(type) };
+}
+
 /** What a row, tile or menu says of a file Pragma can't open. */
 export const CANT_OPEN = "Pragma can't open this file";
 

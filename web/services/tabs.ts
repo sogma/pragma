@@ -205,8 +205,9 @@ export interface Tabs {
    * focused instead. */
   openFolderToSide(dirPath: string): Promise<void>;
   /** A skill's file, by its address, in the focused group as a
-   * tree click opens a file, or its tab already open focused. */
-  openSkill(address: string): Promise<void>;
+   * tree click opens a file, or its tab already open focused. `place`
+   * "tab" opens it in a new tab after the current one. */
+  openSkill(address: string, place?: "tab"): Promise<void>;
   /** A file at the top of the trash, by its name there, in the focused group
    * as a tree click opens a file, or its tab there focused. */
   openTrashed(name: string): Promise<void>;
@@ -813,7 +814,7 @@ export function createTabs(deps: TabsDeps): Tabs {
 
   // As a tree click opens a file: in place of the group's tab, or the tab
   // already showing it focused, in either group, as it is in one only.
-  async function openSkillIn(group: EditorGroup, address: string, arrival?: Step): Promise<void> {
+  async function openSkillIn(group: EditorGroup, address: string, arrival?: Step, beside = false): Promise<void> {
     const held = heldElsewhere(address, group);
     if (held) {
       focusGroup(held.group.id);
@@ -824,7 +825,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     const token = nextToken(group);
     await deps.flush();
     if (!isCurrent(group, token)) return;
-    activate(group, { kind: "skill", address }, false, arrival);
+    activate(group, { kind: "skill", address }, beside, arrival);
     await deps.mount(group, activeTabOf(group));
   }
 
@@ -1292,7 +1293,10 @@ export function createTabs(deps: TabsDeps): Tabs {
     openFolder,
     openFolderToSide,
 
-    openSkill: (address) => openSkillIn(workspace.focusedGroup(), address),
+    openSkill: (address, place) => {
+      const group = workspace.focusedGroup();
+      return openSkillIn(group, address, undefined, place === "tab" && activeTabOf(group).kind !== "empty");
+    },
     openTrashed: (name) => openTrashedIn(workspace.focusedGroup(), name),
 
     trashListed(names) {

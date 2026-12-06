@@ -626,7 +626,7 @@ describe("editor area", () => {
     ]);
   });
 
-  it("offers a skill's tab only Close and Copy path, and its ⋮ only Find and Copy path", async () => {
+  it("offers a space skill's tab Close, Open history and Copy path, and its ⋮ Find beside those two", async () => {
     const content = "---\nname: review\ndescription: Reviews.\n---\n";
     vi.stubGlobal(
       "fetch",
@@ -638,10 +638,10 @@ describe("editor area", () => {
     await harness.tabs.openNew("group-1");
     await harness.tabs.openSkill(".agents/skills/review/SKILL.md");
 
-    expect(pillMenu(harness, 1).map((item) => item.label)).toEqual(["Close", "Copy path"]);
+    expect(pillMenu(harness, 1).map((item) => item.label)).toEqual(["Close", "Open history", "Copy path"]);
     const context = { tab: harness.workspace.activeTab(), pane: harness.area.focusedPane() };
     const toolbar = harness.menus.resolve("editor.toolbar", context).filter((item) => item.group !== undefined);
-    expect(toolbar.map((item) => item.label)).toEqual(["Find…", "Replace…", "Copy path"]);
+    expect(toolbar.map((item) => item.label)).toEqual(["Find…", "Replace…", "Open history", "Copy path"]);
     vi.unstubAllGlobals();
   });
 

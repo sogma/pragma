@@ -8,7 +8,7 @@
 // group retargets every command before its own click runs.
 import { foldedRanges, unfoldEffect, unfoldAll as unfoldView } from "@codemirror/language";
 import type { StateEffect } from "@codemirror/state";
-import { isUserSkillAddress } from "../src/protocol/agentsAddress.ts";
+import { isSpaceSkillAddress, isUserSkillAddress } from "../src/protocol/agentsAddress.ts";
 import type { ProposedFileEdit } from "../src/protocol/api.ts";
 import { isNamed } from "../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPath.ts";
@@ -525,7 +525,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // editor, is written whole and read again.
   async function restoreVersion(path: string, text: string, gone: boolean): Promise<void> {
     if (gone) await putFile(path, text, undefined, { source: "restored" });
-    await tabs.openEntryBeside(path);
+    await (isSpaceSkillAddress(path) ? tabs.openSkill(path, "tab") : tabs.openEntryBeside(path));
     const pane = focusedDocumentPane();
     if (gone || (pane?.path() === path && pane.restore(text))) return;
     await putFile(path, text, undefined, { source: "restored" });
@@ -1004,12 +1004,13 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // offers the folder's trash, as no key or palette entry does.
   const fileItems = (target: TabTarget): MenuItem[] => {
     const tab = pillTab(target)?.tab;
-    // A user skill is edited outside Pragma, so its folder is a click away.
+    // A user skill is edited outside Pragma, so its folder is a click away;
+    // a space skill's file keeps History, as a space file does.
     if (tab?.kind === "skill") {
       return [
-        ...(isUserSkillAddress(tab.address)
-          ? [{ command: "file.showInFolder", arg: { file: tab.address }, group: "file" }]
-          : []),
+        isUserSkillAddress(tab.address)
+          ? { command: "file.showInFolder", arg: { file: tab.address }, group: "file" }
+          : { command: "history.reveal", arg: { file: tab.address }, group: "file" },
         copyPathItem({ group: "file", arg: { file: tab.address } }),
       ];
     }

@@ -59,7 +59,7 @@ import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
 import { grantedCapabilities, grantPath, unattendedStanding } from "../grants.ts";
 import { withHeaderReader } from "../headerReader.ts";
-import { type HistoryChange, noteKnown } from "../history.ts";
+import { noteKnown, savedBy } from "../history.ts";
 import { readPixelFormat, UnreadableImageHeader } from "../imageHeader.ts";
 import { readFlowAppModes, readTableLayouts } from "../layout.ts";
 import { presetPaths } from "../presets.ts";
@@ -142,20 +142,6 @@ export function lockFor(parsed: { version: string } | undefined): DocumentLock |
   if (!parsed) return "unreadable";
   return isNewerFormatVersion(parsed.version) ? "newer-format" : undefined;
 }
-
-// Who a save says made its change, for History's label. A Flow is named only
-// by a Flow file's path, since History shows that file's name. A model ref is
-// checked for its shape, never resolved: a model removed from the config
-// since still names the turn that ran on it.
-function savedBy({ source, sourceRef }: PutFileRequestBody): HistoryChange {
-  if (source === "restored") return { source };
-  if (source === "copilot") return isModelRef(sourceRef) ? { source, sourceRef } : { source };
-  if (source !== "flow") return { source: "edit" };
-  return typeof sourceRef === "string" && isFlowFile(sourceRef) ? { source, sourceRef } : { source };
-}
-
-const isModelRef = (ref: unknown): ref is string =>
-  typeof ref === "string" && ref.length <= 200 && ref.indexOf("/") > 0;
 
 // A vector image opened as a page also loads nothing from elsewhere: a file
 // it names would tell that file's owner it was opened, and from where. It

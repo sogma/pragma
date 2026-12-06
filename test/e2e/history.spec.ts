@@ -99,3 +99,48 @@ test("brings back a deleted file from its version", async ({ page, request }) =>
   expect(restored.content).toBe("# Plan\n\nfirst draft\n");
   await closeOthers(page);
 });
+
+// A skill's file keeps its versions as a space file does, opened from its
+// tab and put back through the skills' own route.
+test("opens a skill file's history from its tab, and restores a version of it", async ({ page, request }) => {
+  const name = `history-skill-${Date.now()}`;
+  const made = await request.post("/api/space/skills", { data: { name, description: "Checks History." } });
+  expect(made.ok()).toBe(true);
+  const fileUrl = `/api/space/skills/file?address=${encodeURIComponent(`.agents/skills/${name}/SKILL.md`)}`;
+  const first: string = (await (await request.get(fileUrl)).json()).content;
+  expect((await request.put(fileUrl, { data: { content: `${first}second draft\n` } })).ok()).toBe(true);
+  const versionsUrl = `/api/history/file?path=${encodeURIComponent(`.agents/skills/${name}/SKILL.md`)}`;
+
+  try {
+    await page.goto("/");
+    const toggle = page.locator(".stack-section-header", { hasText: "Skills" }).locator(".stack-section-toggle");
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await page.locator(".skill-row > .node-label", { hasText: name }).click();
+    await page.locator(".skill-file > .node-label", { hasText: "SKILL.md" }).click();
+    const editor = page.locator(".editor-cm");
+    await expect(editor).toContainText("second draft");
+
+    await page.locator(".editor-tab.active").click({ button: "right" });
+    await page.locator(".context-menu button", { hasText: "Open history" }).click();
+    const file = page.locator(".history-file").filter({ has: page.locator(".node-name", { hasText: name }) });
+    await expect(file.locator(":scope > .node-label")).toHaveClass(/\bflash\b/);
+    await file.locator(".history-version > .node-label").first().click();
+
+    await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText(new RegExp(`^${name} \\(.+\\)$`));
+    await expect(page.locator(".editor-version .diff-line-add .diff-text")).toHaveText(["second draft"]);
+    await page.locator(".version-restore-button").click();
+    await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText(name);
+    await expect(editor).not.toContainText("second draft");
+    await expect(async () => {
+      const { versions } = await (await request.get(versionsUrl)).json();
+      expect(versions.map((each: { source: string }) => each.source)).toEqual(["restored", "edit"]);
+    }).toPass();
+    // A skill's tab menu has no Close others, so the version's tab closes itself.
+    const versionTab = page.locator(".editor-tab").filter({ hasText: `${name} (` });
+    await versionTab.hover();
+    await versionTab.getByRole("button", { name: "Close" }).click();
+    await expect(page.locator(".editor-tab")).toHaveCount(1);
+  } finally {
+    await request.post("/api/space/skills/delete", { data: { folder: name, trash: false } });
+  }
+});

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   historyFiles,
   historyVersion,
@@ -11,7 +11,6 @@ import {
   noticeRevision,
   writeDocument,
 } from "../../src/server/history.ts";
-import { skillHistoryStore } from "../../src/server/historyStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { adoptSkill, renameSkill } from "../../src/server/skills.ts";
@@ -206,15 +205,9 @@ describe("moveHistory", () => {
 });
 
 describe("a skill's files", () => {
-  // The texts kept of a skill's file, newest first, from the skills' store.
-  async function keptOfSkill(root: string, address: string): Promise<(string | undefined)[]> {
-    const spaceId = findSpaceId(loadGlobalConfig(), root) ?? "";
-    const store = skillHistoryStore();
-    const versions = await store.versions(spaceId, address);
-    return Promise.all(versions.map((version) => store.read(spaceId, address, version.id)));
-  }
+  const keptOfSkill = async (root: string, address: string) => (await kept(root, address)).map(({ text }) => text);
 
-  it("keep what a save replaces in the skills' own store, keyed by address", async () => {
+  it("keep what a save replaces of a skill's Markdown alone, listed among the space's files", async () => {
     const root = await space({
       ".agents/skills/review/SKILL.md": "first",
       ".agents/skills/review/rows.table.html": "<table></table>",
@@ -227,9 +220,7 @@ describe("a skill's files", () => {
     await write(".agents/skills/review/.notes.md");
     await write(".agents/rules.md");
     expect(await keptOfSkill(root, ".agents/skills/review/SKILL.md")).toEqual(["first"]);
-    expect((await skillHistoryStore().files(findSpaceId(loadGlobalConfig(), root) ?? "")).length).toBe(1);
-    // None of them is a space file's version.
-    expect(await historyFiles(root)).toEqual([]);
+    expect((await historyFiles(root)).map((file) => file.path)).toEqual([".agents/skills/review/SKILL.md"]);
   });
 
   it("keep what a change outside Pragma replaced", async () => {
@@ -255,23 +246,28 @@ describe("a skill's files", () => {
 });
 
 describe("a space folder made a skill", () => {
-  it("takes its files' versions into the skills' store, oldest kept last", async () => {
+  it("carries its Markdown files' versions to the skill, and drops the rest", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const root = await space({ "drafts/review/SKILL.md": "first", "drafts/review/notes.md": "a" });
+    const root = await space({
+      "drafts/review/SKILL.md": "first",
+      "drafts/review/notes.md": "a",
+      "drafts/review/rows.table.html": "<table></table>",
+    });
     const write = (relative: string, text: string) =>
       writeDocument(root, path.join(root, relative), text, { source: "edit" });
     await write("drafts/review/notes.md", "b");
     vi.advanceTimersByTime(6 * MINUTE);
     await write("drafts/review/notes.md", "c");
     await write("drafts/review/SKILL.md", "second");
+    await write("drafts/review/rows.table.html", "<table><tr></tr></table>");
     await adoptSkill(root, "drafts/review", "review");
-    const spaceId = findSpaceId(loadGlobalConfig(), root) ?? "";
-    const store = skillHistoryStore();
-    const texts = async (address: string) =>
-      Promise.all((await store.versions(spaceId, address)).map((version) => store.read(spaceId, address, version.id)));
+    const texts = async (spacePath: string) => (await kept(root, spacePath)).map(({ text }) => text);
     expect(await texts(".agents/skills/review/notes.md")).toEqual(["b", "a"]);
     expect(await texts(".agents/skills/review/SKILL.md")).toEqual(["first"]);
-    expect(await historyFiles(root)).toEqual([]);
+    expect((await historyFiles(root)).map((file) => file.path).sort()).toEqual([
+      ".agents/skills/review/SKILL.md",
+      ".agents/skills/review/notes.md",
+    ]);
   });
 });
 
@@ -332,20 +328,32 @@ describe("the history routes", () => {
     expect(await historyFiles(root)).toEqual([]);
   });
 
-  it("keeps a version for a save through the skill file route, and clears those too", async () => {
+  it("keeps a skill file's save by who made it, answers its versions by its path, and clears them", async () => {
     const root = await space({ ".agents/skills/review/SKILL.md": "before" });
     const address = ".agents/skills/review/SKILL.md";
-    const saved = await request(root, `/api/space/skills/file?address=${encodeURIComponent(address)}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: "after" }),
-    });
-    expect(saved.status).toBe(200);
-    const spaceId = findSpaceId(loadGlobalConfig(), root) ?? "";
-    expect(await skillHistoryStore().versions(spaceId, address)).toHaveLength(1);
+    const put = (body: object) =>
+      request(root, `/api/space/skills/file?address=${encodeURIComponent(address)}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await put({ content: "after" })).status).toBe(200);
+    expect((await put({ content: "put back", source: "restored" })).status).toBe(200);
+    expect(await kept(root, address)).toEqual([
+      { text: "after", source: "restored" },
+      { text: "before", source: "edit" },
+    ]);
+
+    const query = `path=${encodeURIComponent(address)}`;
+    const { versions } = await (await request(root, `/api/history/file?${query}`)).json();
+    const version = await request(root, `/api/history/version?${query}&id=${versions[1].id}`);
+    expect(await version.json()).toEqual({ content: "before", next: "after", current: "put back" });
+    await rm(path.join(root, ".agents/skills/review"), { recursive: true });
+    const gone = await request(root, `/api/history/version?${query}&id=${versions[0].id}`);
+    expect(await gone.json()).toEqual({ content: "after" });
 
     expect((await request(root, "/api/history/clear", { method: "POST" })).status).toBe(204);
-    expect(await skillHistoryStore().versions(spaceId, address)).toEqual([]);
+    expect(await historyFiles(root)).toEqual([]);
   });
 
   it("labels a save by what made it, and brings back a deleted file's folder for a restore", async () => {

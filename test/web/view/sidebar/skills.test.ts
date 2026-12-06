@@ -254,6 +254,19 @@ describe("the Skills section", () => {
     expect(trust()?.hidden).toBe(true);
   });
 
+  // History marks a skill's file it can't find as deleted, so a list not
+  // yet read must not say a file is gone.
+  it("says whether its skills hold a file by its address, and that they do before a list has come", async () => {
+    failing = true;
+    const { skills } = section();
+    expect(skills.holds(".agents/skills/gone/SKILL.md")).toBe(true);
+    failing = false;
+    skills.refresh();
+    await vi.waitFor(() => expect(skills.holds(".agents/skills/gone/SKILL.md")).toBe(false));
+    expect(skills.holds(".agents/skills/review/references/pacing.md")).toBe(true);
+    expect(skills.holds(".agents/skills/review/references/other.md")).toBe(false);
+  });
+
   it("opens a skill to its files, a private one marked", async () => {
     const { body, rows } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));

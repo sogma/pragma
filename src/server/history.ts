@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { findSpaceId, keepsHistory, loadGlobalConfig } from "../config/loadConfig.ts";
-import { AGENTS_FOLDER, formatSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+import { AGENTS_FOLDER, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
 import type { HistoryFile, HistorySource, HistoryVersion } from "../protocol/api.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
@@ -17,7 +17,7 @@ import {
   isMarkdownFile,
   isTableFile,
 } from "../protocol/types.ts";
-import { type HistoryStore, historyStore, skillHistoryStore } from "./historyStore.ts";
+import { historyStore } from "./historyStore.ts";
 import { revisionOf, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 
 // A week, and fifty a file: enough to outlast a weekend away, short enough
@@ -34,6 +34,20 @@ export interface HistoryChange {
   source: HistorySource;
   sourceRef?: string;
 }
+
+// Who a save says made its change, for History's label. A Flow is named only
+// by a Flow file's path, since History shows that file's name. A model ref is
+// checked for its shape, never resolved: a model removed from the config
+// since still names the turn that ran on it.
+export function savedBy({ source, sourceRef }: { source?: unknown; sourceRef?: unknown }): HistoryChange {
+  if (source === "restored") return { source };
+  if (source === "copilot") return isModelRef(sourceRef) ? { source, sourceRef } : { source };
+  if (source !== "flow") return { source: "edit" };
+  return typeof sourceRef === "string" && isFlowFile(sourceRef) ? { source, sourceRef } : { source };
+}
+
+const isModelRef = (ref: unknown): ref is string =>
+  typeof ref === "string" && ref.length <= 200 && ref.indexOf("/") > 0;
 
 /** Writes `content` over a space document, keeping the text it replaces
  * first. A writer that goes around this leaves nothing to take back. */
@@ -63,31 +77,30 @@ async function keepVersion(spaceRoot: string, filePath: string, next: string, ch
   }
 }
 
-// `spacePath` is the file's key in `store`: a skill file's is its address.
 interface Target {
-  store: HistoryStore;
   spaceId: string;
   spacePath: string;
 }
 
 const SKILLS_PREFIX = `${AGENTS_FOLDER}/${SKILLS_FOLDER}/`;
 
-// Nothing is kept with history off, for a space with no id, or for a file
-// outside the space, under a dot folder, or of a kind Pragma doesn't write.
-// A skill's Markdown files are the one exception, kept in their own store.
+// Nothing is kept for a file under a dot folder, or of a kind Pragma doesn't
+// write. A space skill's Markdown files are the one exception: a skill tab
+// names its file by this same path, so History reads it as any other file.
+function keepsVersionsAt(spacePath: string): boolean {
+  if (!keepsVersionsOf(spacePath)) return false;
+  if (!spacePath.startsWith(SKILLS_PREFIX)) return !isHiddenPath(spacePath);
+  const inSkill = spacePath.slice(SKILLS_PREFIX.length);
+  return isMarkdownFile(inSkill) && !isHiddenPath(inSkill);
+}
+
+// Nor with history off, for a space with no id, or for a file outside it.
 function historyTarget(spaceRoot: string, filePath: string): Target | undefined {
   const spacePath = spacePathOf(spaceRoot, filePath);
-  if (spacePath === undefined || !keepsVersionsOf(spacePath)) return undefined;
-  const inSkill = spacePath.startsWith(SKILLS_PREFIX) ? spacePath.slice(SKILLS_PREFIX.length) : undefined;
-  if (inSkill === undefined ? isHiddenPath(spacePath) : !isMarkdownFile(inSkill) || isHiddenPath(inSkill)) {
-    return undefined;
-  }
+  if (spacePath === undefined || !keepsVersionsAt(spacePath)) return undefined;
   const config = loadGlobalConfig();
   const spaceId = keepsHistory(config) ? findSpaceId(config, spaceRoot) : undefined;
-  if (spaceId === undefined) return undefined;
-  if (inSkill === undefined) return { store: historyStore(), spaceId, spacePath };
-  const [skill, ...rest] = inSkill.split("/");
-  return { store: skillHistoryStore(), spaceId, spacePath: formatSkillAddress(skill, rest.join("/")) };
+  return spaceId === undefined ? undefined : { spaceId, spacePath };
 }
 
 function spacePathOf(spaceRoot: string, filePath: string): string | undefined {
@@ -106,8 +119,8 @@ function keepsVersionsOf(spacePath: string): boolean {
 
 // A key no file has, so a writer already holding the file's own lock can
 // keep a version without waiting on itself.
-function historyLock(spaceId: string, spacePath: string, store: HistoryStore = historyStore()): string {
-  return `${store === historyStore() ? "history" : "skills"}\0${spaceId}\0${spacePath}`;
+function historyLock(spaceId: string, spacePath: string): string {
+  return `history\0${spaceId}\0${spacePath}`;
 }
 
 // Your own saves keep one version per five minutes of them, unless another
@@ -116,9 +129,10 @@ function historyLock(spaceId: string, spacePath: string, store: HistoryStore = h
 // A version starts its writer's change, which runs to the next version. A
 // text the same as the newest version's is never kept twice by one writer;
 // from another, it takes the newest's place, whose change came to nothing.
-async function keepText({ store, spaceId, spacePath }: Target, content: string, change: HistoryChange): Promise<void> {
+async function keepText({ spaceId, spacePath }: Target, content: string, change: HistoryChange): Promise<void> {
   if (Buffer.byteLength(content) > MAX_BYTES) return;
-  await withFileLock(historyLock(spaceId, spacePath, store), async () => {
+  const store = historyStore();
+  await withFileLock(historyLock(spaceId, spacePath), async () => {
     const versions = await store.versions(spaceId, spacePath);
     const latest = versions[0];
     const now = Date.now();
@@ -262,41 +276,26 @@ export async function moveHistory(spaceRoot: string, fromPath: string, toPath: s
   }
 }
 
-/** Carries the versions of a skill's files to where a rename put the
- * skill, both named by address. Best effort, as a move's is. */
-export async function moveSkillHistory(spaceRoot: string, from: string, to: string): Promise<void> {
-  try {
-    const spaceId = spaceIdOf(spaceRoot);
-    if (spaceId !== undefined) await skillHistoryStore().move(spaceId, from, to);
-  } catch {
-    // see moveHistory
-  }
-}
-
-/** Carries the versions of everything in the space folder `fromPath` into
- * the skills' store, under the skill `address` it became, the space's copies
- * dropped. Best effort, as a move's is. */
-export async function carryHistoryIntoSkill(spaceRoot: string, fromPath: string, address: string): Promise<void> {
+/** Carries the versions of the space folder `fromPath` to the skill folder
+ * `toPath` it became, dropping those of files a skill keeps none for. Best
+ * effort, as a move's is. */
+export async function carryHistoryIntoSkill(spaceRoot: string, fromPath: string, toPath: string): Promise<void> {
   const from = spacePathOf(spaceRoot, fromPath);
+  const to = spacePathOf(spaceRoot, toPath);
   try {
     const spaceId = spaceIdOf(spaceRoot);
-    if (spaceId === undefined || from === undefined) return;
-    const [space, skills] = [historyStore(), skillHistoryStore()];
-    for (const file of await space.files(spaceId)) {
+    if (spaceId === undefined || from === undefined || to === undefined) return;
+    const store = historyStore();
+    for (const file of await store.files(spaceId)) {
       if (file.path !== from && !file.path.startsWith(`${from}/`)) continue;
-      const to = address + file.path.slice(from.length);
-      const versions = await space.versions(spaceId, file.path);
-      // Oldest first: each one added goes before those already kept.
-      for (const version of [...versions].reverse()) {
-        const content = await space.read(spaceId, file.path, version.id);
-        if (content !== undefined) await skills.add(spaceId, to, version, content);
-      }
-      await space.remove(
+      if (keepsVersionsAt(to + file.path.slice(from.length))) continue;
+      await store.remove(
         spaceId,
         file.path,
-        versions.map(({ id }) => id),
+        (await store.versions(spaceId, file.path)).map(({ id }) => id),
       );
     }
+    await store.move(spaceId, from, to);
   } catch {
     // see moveHistory
   }
@@ -304,5 +303,5 @@ export async function carryHistoryIntoSkill(spaceRoot: string, fromPath: string,
 
 export async function clearHistory(spaceRoot: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
-  if (spaceId !== undefined) await Promise.all([historyStore().clear(spaceId), skillHistoryStore().clear(spaceId)]);
+  if (spaceId !== undefined) await historyStore().clear(spaceId);
 }

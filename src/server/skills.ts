@@ -29,7 +29,7 @@ import {
 import { isMarkdownFile } from "../protocol/types.ts";
 import { hiddenBelow, linkBelow } from "./entryOnDisk.ts";
 import { forgetEntry } from "./forgetEntry.ts";
-import { carryHistoryIntoSkill, moveSkillHistory, writeDocument } from "./history.ts";
+import { carryHistoryIntoSkill, moveHistory, writeDocument } from "./history.ts";
 import { isSpaceTarget, resolveRootedPath } from "./rootedFiles.ts";
 import { resolveSiteForPath } from "./sites.ts";
 import { moveEntryToTrash, trashEntryPath } from "./spaceFiles.ts";
@@ -322,7 +322,7 @@ export async function renameSkill(spaceRoot: string, from: string, to: string): 
     recordWrite(formatSkillAddress(from), fromDir);
     recordWrite(formatSkillAddress(to), toDir);
     await rename(fromDir, toDir);
-    await moveSkillHistory(spaceRoot, formatSkillAddress(from), formatSkillAddress(to));
+    await moveHistory(spaceRoot, fromDir, toDir);
   }
   if (head !== undefined) await writeDocument(spaceRoot, path.join(toDir, SKILL_FILE), head, { source: "edit" });
 }
@@ -384,7 +384,7 @@ export async function adoptSkill(spaceRoot: string, from: string, name: string):
   }
   return moveInAsSkill(spaceRoot, filePath, name, async () => {
     await forgetEntry(spaceRoot, source);
-    await carryHistoryIntoSkill(spaceRoot, filePath, formatSkillAddress(name));
+    await carryHistoryIntoSkill(spaceRoot, filePath, path.join(skillsDir(spaceRoot), name));
   });
 }
 

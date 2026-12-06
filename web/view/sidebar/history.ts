@@ -3,22 +3,26 @@
 // when it was made and who made it; a change opens beside its file to show
 // what it did and restore the text before it. A deleted file stays listed
 // while its versions last.
+//
+// A space skill's file is listed by its path, named as its tab names it.
 
+import { isSpaceSkillAddress, parseSkillAddress } from "../../../src/protocol/agentsAddress.ts";
 import { basenameOf, dirnameOf } from "../../../src/protocol/rootedPath.ts";
+import { SKILL_FILE } from "../../../src/protocol/skills.ts";
 import {
   fetchHistoryFiles,
   fetchHistoryVersions,
   type HistoryFile,
   type HistoryVersion,
 } from "../../core/apiClient.ts";
-import { displayName, fileTypeClass, fileTypeLabel } from "../../core/paths.ts";
+import { displayName, fileTypeClass, fileTypeLabel, skillFileIcon, skillFileLabel } from "../../core/paths.ts";
 import { replacedBy } from "../../core/versionText.ts";
 import { dateTimeLabel, shortWhen, versionWhen } from "../../lib/dateText.ts";
 import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
 import { flash } from "../../lib/flash.ts";
 
 export interface HistorySectionDeps {
-  /** Whether the space still holds the file. */
+  /** Whether the space still holds the file, a skill's by its path. */
   exists(path: string): boolean;
   showExtensions(): boolean;
   /** Opens a version beside its file. */
@@ -87,10 +91,7 @@ export function createHistorySection(deps: HistorySectionDeps): HistorySection {
       flash(label);
       return;
     }
-    if (!unread) {
-      const name = displayName({ name: basenameOf(path), type: "file" }, deps.showExtensions());
-      message.textContent = `No earlier versions of ${name} yet.`;
-    }
+    if (!unread) message.textContent = `No earlier versions of ${named(path).name} yet.`;
     message.hidden = false;
     flash(message);
   }
@@ -119,19 +120,25 @@ export function createHistorySection(deps: HistorySectionDeps): HistorySection {
     label.setAttribute("aria-expanded", String(open.has(file.path)));
     label.dataset.path = file.path;
     label.dataset.tooltip = gone ? `${file.path}, deleted` : file.path;
-    const name = basenameOf(file.path);
-    const type = fileTypeClass(file.path);
-    label.append(
-      renderTreeIcon({ glyph: type }, fileTypeLabel(type)),
-      el("span", "node-name", displayName({ name, type: "file" }, deps.showExtensions())),
-    );
-    const folder = dirnameOf(file.path);
-    if (folder !== "") label.append(el("span", "caption history-folder", basenameOf(folder)));
+    const { glyph, label: kind, name, folder } = named(file.path);
+    label.append(renderTreeIcon({ glyph }, kind), el("span", "node-name", name));
+    if (folder) label.append(el("span", "caption history-folder", folder));
     label.append(el("span", "caption history-time", shortWhen(file.latest)));
     actionable(label, () => void toggle(file.path));
     row.append(label);
     if (open.has(file.path)) row.append(versionList(file.path));
     return row;
+  }
+
+  // A skill's file under its skill, but SKILL.md, which its skill names.
+  function named(path: string) {
+    if (isSpaceSkillAddress(path)) {
+      const { skill, path: inSkill } = parseSkillAddress(path);
+      return { ...skillFileIcon(path), name: skillFileLabel(path), folder: inSkill === SKILL_FILE ? "" : skill };
+    }
+    const type = fileTypeClass(path);
+    const name = displayName({ name: basenameOf(path), type: "file" }, deps.showExtensions());
+    return { glyph: type, label: fileTypeLabel(type), name, folder: basenameOf(dirnameOf(path)) };
   }
 
   function versionList(path: string): HTMLUListElement {

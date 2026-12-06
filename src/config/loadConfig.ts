@@ -808,9 +808,9 @@ const MINTED_SPACE_ID = /^spc_[0-9a-f]{8}$/;
 /** A space's host folder: everything this install keeps for that one space,
  * so removing the space removes all of it.
  *
- * `layouts/`, `history/` and `grants.json` at the top of the config directory
- * belong to older releases, which may still run against it: no store takes
- * those names. */
+ * `layouts/`, `history/` and `grants.json` at the top of the config directory,
+ * and `skillHistory/` in a space's folder, belong to older releases, which
+ * may still run against it: no store takes those names. */
 export function globalSpaceStorageDir(spaceId: string): string {
   const name = MINTED_SPACE_ID.test(spaceId)
     ? spaceId
@@ -847,12 +847,6 @@ export function globalLayoutPath(spaceId: string): string {
  * layout, never inside the space, so no copy or sync of the space holds them. */
 export function globalHistoryDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "history");
-}
-
-/** Where earlier versions of a space's skill files are kept, apart from its
- * files' versions so no space path can share a skill's key. */
-export function globalSkillHistoryDir(spaceId: string): string {
-  return path.join(globalSpaceStorageDir(spaceId), "skillHistory");
 }
 
 /** Where a space's Copilot chats are kept, one file each: the writer's own

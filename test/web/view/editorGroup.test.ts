@@ -438,6 +438,27 @@ describe("createEditorGroupView", () => {
     ]);
   });
 
+  it("names a version of a skill's file as the file's own tab does", () => {
+    const { stripHost, group } = setup();
+    const kept = { id: "v1", time: Date.UTC(2026, 10, 2, 9, 30), source: "edit" } as const;
+    group.renderTabs(
+      [
+        { kind: "version", path: ".agents/skills/review/SKILL.md", version: kept },
+        { kind: "version", path: ".agents/skills/review/references/voice.md", version: kept },
+      ],
+      0,
+    );
+    const pills = [...stripHost.querySelectorAll<HTMLElement>(".editor-tab")];
+    expect(pills.map((pill) => pill.querySelector(".editor-tab-label")?.textContent)).toEqual([
+      expect.stringMatching(/^review \(/),
+      expect.stringMatching(/^voice \(/),
+    ]);
+    expect(pills.map((pill) => pill.querySelector<HTMLElement>(".editor-tab-icon")?.dataset.entryIcon)).toEqual([
+      "skill",
+      "markdown",
+    ]);
+  });
+
   it("names a trashed file by its name, says it is in the trash, and wears its type's glyph", () => {
     const { stripHost, group } = setup();
     group.renderTabs(

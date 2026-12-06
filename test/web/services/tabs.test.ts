@@ -494,6 +494,19 @@ describe("a skill's file", () => {
     expect(workspace.focusedGroup().activeTabIndex).toBe(0);
   });
 
+  // A version's Restore opens the file beside the version, which stays.
+  it("opens in a new tab after the current one when asked, and in a blank tab's place", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openSkill(SKILL, "tab");
+    expect(workspace.focusedGroup().tabs).toMatchObject([{ kind: "document", path: "a.md" }, { kind: "skill" }]);
+    expect(workspace.focusedGroup().activeTabIndex).toBe(1);
+
+    await tabs.openNew(GROUP);
+    await tabs.openSkill(".agents/skills/review/notes.md", "tab");
+    expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["document", "skill", "skill"]);
+  });
+
   it("shows in one group at a time: a split leaves it, and an open from the other group focuses it", async () => {
     const { tabs, workspace } = await setup();
     await tabs.openSkill(SKILL);

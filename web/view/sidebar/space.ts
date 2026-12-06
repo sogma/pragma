@@ -352,7 +352,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   );
   // Earlier versions of the space's files, a deleted one's too while they last.
   const history = deps.createHistorySection({
-    exists: (path) => spaceTree.findEntry(path) !== undefined,
+    exists: (path) =>
+      isSpaceSkillAddress(path) ? deps.skillsSection.holds(path) : spaceTree.findEntry(path) !== undefined,
     showExtensions: () => settings.showExtensions.get(),
     openVersion: (path, version) => void deps.open(path, { version }),
   });
