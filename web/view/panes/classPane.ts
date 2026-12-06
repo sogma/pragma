@@ -118,7 +118,7 @@ import type { TagSource } from "../../lib/tagSuggestions.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
-import { contextCardMode } from "../../services/contextViews.ts";
+import { contextCardMode } from "../../services/contextPicks.ts";
 import type { DialogHandle, DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";

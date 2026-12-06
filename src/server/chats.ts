@@ -19,6 +19,7 @@ import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { referenceMentions } from "../protocol/referenceMentions.ts";
 import { hasPathScheme } from "../protocol/rootedPath.ts";
+import { type ScopeFolders, scopeOf } from "../protocol/scopes.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
 import {
   type ChatEvent,
@@ -34,6 +35,7 @@ import { type ChatImageData, chatStore } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
+import { scopesOnDisk } from "./tree.ts";
 
 const spaceIdOf = (spaceRoot: string) => findSpaceId(loadGlobalConfig(), spaceRoot);
 
@@ -60,14 +62,38 @@ const answering = new Set<string>();
 
 export async function listChats(spaceRoot: string): Promise<ChatSummary[]> {
   const id = spaceIdOf(spaceRoot);
-  return id === undefined ? [] : chatStore().list(id);
+  if (id === undefined) return [];
+  const scopes = scopesNow(spaceRoot);
+  return (await chatStore().list(id)).map((chat) => placed(chat, scopes));
 }
 
 export async function openChat(spaceRoot: string, chatId: string): Promise<ChatLogResponse | undefined> {
   const id = spaceIdOf(spaceRoot);
   const events = id === undefined ? undefined : await chatStore().read(id, chatId);
   const chat = events && summarizeChat(chatId, events);
-  return chat && { chat, entries: chatEntries(events) };
+  return chat && { chat: placed(chat, scopesNow(spaceRoot)), entries: chatEntries(events) };
+}
+
+// A chat whose folder no longer opens a scope, deleted or its AGENTS.md
+// changed, belongs to the scope holding that folder now: the space's own
+// when none does. Worked out at each read and never written, so a folder
+// back from the Trash gets its chats back.
+function placed(chat: ChatSummary, scopes: ScopeFolders): ChatSummary {
+  const scope = scopeOf(scopes, chat.scope);
+  return scope === chat.scope ? chat : { ...chat, scope, formerScope: chat.scope };
+}
+
+// The scope folders as the disk has them, each folder read once a call.
+function scopesNow(spaceRoot: string): ScopeFolders {
+  const onDisk = scopesOnDisk(spaceRoot);
+  const known = new Map<string, boolean>();
+  return {
+    has(folder) {
+      const opens = known.get(folder) ?? onDisk.has(folder);
+      known.set(folder, opens);
+      return opens;
+    },
+  };
 }
 
 /** A name for a chat from its first message and the reply to it, or
@@ -82,7 +108,8 @@ export interface ChatImages {
 
 /** What a turn is handed: the conversation as the model reads it, the
  * chat's images, and the folder whose chat it is, as its log records it
- * rather than as the turn names it. */
+ * rather than as the turn names it, so a client can't widen what a chat may
+ * change. */
 export interface ChatTurnLog {
   history: ChatMessage[];
   images: ChatImages;
@@ -108,6 +135,12 @@ export async function runChatTurn(
     const store = chatStore();
     const events = (await store.read(spaceId, chat)) ?? [];
     const started: ChatEvent[] = events.length === 0 ? [{ type: "created", at: Date.now(), scope }] : [];
+    // A turn in a chat whose folder no longer opens a scope moves it to the
+    // scope it shows in, for good: its copilot may change only what its
+    // scope holds, and a gone folder holds nothing.
+    const kept = chatScope(events);
+    const home = events.length === 0 ? kept : scopeOf(scopesOnDisk(spaceRoot), kept);
+    if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
     await store.append(spaceId, chat, [...started, { type: "asked", at: Date.now(), text: message }]);
     const images: ChatImages = {
       names: chatImageNames(events),

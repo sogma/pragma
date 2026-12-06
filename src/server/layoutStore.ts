@@ -11,7 +11,7 @@ import {
   writeHostStateFile,
 } from "../config/hostStateFile.ts";
 import { globalLayoutPath } from "../config/loadConfig.ts";
-import { type CardMode, isCardMode, type LayoutGroup } from "../protocol/api.ts";
+import { type CardMode, type EffortLevel, isCardMode, isEffortLevel, type LayoutGroup } from "../protocol/api.ts";
 import { type LocalSort, parseLocalSort } from "../protocol/localSort.ts";
 import { isTableLayout, type TableLayout } from "../protocol/types.ts";
 
@@ -29,12 +29,15 @@ export interface SavedGroups {
 
 type MapChange<T> = (current: Record<string, T>) => Record<string, T> | undefined;
 
-/** A context's guides and look, as the client sent them: it reads what it
- * doesn't know as none. Its card mode is read here, as one of the modes. */
-export interface ContextViewRecord {
+/** What a context keeps. Its guides and look are as the client sent them:
+ * it reads what it doesn't know as none. Its card mode and its chats' model
+ * and effort are read here, a blank model or effort being the default's. */
+export interface ContextPicks {
   guides?: unknown;
   look?: unknown;
   cardMode?: CardMode;
+  chatModel?: string;
+  chatEffort?: EffortLevel | "";
 }
 
 /** Where layouts are kept, by space id. A list or map is replaced whole, as
@@ -65,8 +68,8 @@ export interface LayoutStore {
   frameFolders(spaceId: string): Promise<Record<string, string>>;
   updateFrameFolders(spaceId: string, change: MapChange<string>): Promise<void>;
   // Keyed by the context's folder, as frame folders are.
-  contextViews(spaceId: string): Promise<Record<string, ContextViewRecord>>;
-  updateContextViews(spaceId: string, change: MapChange<ContextViewRecord>): Promise<void>;
+  contextPicks(spaceId: string): Promise<Record<string, ContextPicks>>;
+  updateContextPicks(spaceId: string, change: MapChange<ContextPicks>): Promise<void>;
   /** Forgets everything kept for a space. */
   clear(spaceId: string): Promise<void>;
 }
@@ -89,7 +92,7 @@ interface LayoutFile extends SavedFolders, SavedGroups {
   tableLayouts?: Record<string, unknown>;
   flowAppModes?: Record<string, unknown>;
   frameFolders?: Record<string, unknown>;
-  contextViews?: Record<string, unknown>;
+  contextPicks?: Record<string, unknown>;
 }
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
@@ -138,19 +141,21 @@ function frameFoldersOf(file: LayoutFile): Record<string, string> {
   return folders;
 }
 
-function contextViewsOf(file: LayoutFile): Record<string, ContextViewRecord> {
-  const views: Record<string, ContextViewRecord> = {};
-  if (!isMap(file.contextViews)) return views;
-  for (const [context, view] of Object.entries(file.contextViews)) {
-    if (!isMap(view)) continue;
-    const { guides, look, cardMode } = view;
-    views[context] = {
+function contextPicksOf(file: LayoutFile): Record<string, ContextPicks> {
+  const picks: Record<string, ContextPicks> = {};
+  if (!isMap(file.contextPicks)) return picks;
+  for (const [context, kept] of Object.entries(file.contextPicks)) {
+    if (!isMap(kept)) continue;
+    const { guides, look, cardMode, chatModel, chatEffort } = kept;
+    picks[context] = {
       ...(guides === undefined ? {} : { guides }),
       ...(look === undefined ? {} : { look }),
       ...(isCardMode(cardMode) ? { cardMode } : {}),
+      ...(typeof chatModel === "string" ? { chatModel } : {}),
+      ...(chatEffort === "" || isEffortLevel(chatEffort) ? { chatEffort } : {}),
     };
   }
-  return views;
+  return picks;
 }
 
 /** One file per space: layouts are written on every tab change, and
@@ -176,7 +181,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         tableLayouts,
         flowAppModes,
         frameFolders,
-        contextViews,
+        contextPicks,
       } = parsed;
       return {
         collapsedFolders,
@@ -189,7 +194,7 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         tableLayouts,
         flowAppModes,
         frameFolders,
-        contextViews,
+        contextPicks,
       };
     } catch (error) {
       if (error instanceof HostStateParseError) return {};
@@ -253,11 +258,11 @@ export function createFileLayoutStore(fileOf: (spaceId: string) => string = glob
         const next = edit(frameFoldersOf(file));
         return next && { ...file, frameFolders: next };
       }),
-    contextViews: async (spaceId) => contextViewsOf(read(spaceId)),
-    updateContextViews: (spaceId, edit) =>
+    contextPicks: async (spaceId) => contextPicksOf(read(spaceId)),
+    updateContextPicks: (spaceId, edit) =>
       change(spaceId, (file) => {
-        const next = edit(contextViewsOf(file));
-        return next && { ...file, contextViews: next };
+        const next = edit(contextPicksOf(file));
+        return next && { ...file, contextPicks: next };
       }),
     clear: (spaceId) => withHostStateLock(fileOf(spaceId), () => rm(fileOf(spaceId), { force: true })),
   };

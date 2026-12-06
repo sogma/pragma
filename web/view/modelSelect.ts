@@ -3,6 +3,8 @@
 // Chat's model menu leads with a row that follows the default; a default's own
 // menu leads with None instead. Chat's also pins the effort slider under its
 // list, for a model that takes levels.
+//
+// Chat's model and effort are the showing scope's; its mode is the install's.
 
 import { type ChatMode, effortFor } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
@@ -17,6 +19,7 @@ import {
   toggleModelMenu,
 } from "../lib/modelPicker.ts";
 import type { ImageModelPick } from "../services/chatImageCards.ts";
+import { createScopeChatModels } from "../services/chatModels.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { Setting } from "../services/settings.ts";
@@ -24,8 +27,6 @@ import type { Setting } from "../services/settings.ts";
 // The settings these pickers read and write; main.ts hands in the settings
 // module itself.
 export interface ComposerSettings {
-  chatModel: Setting<string>;
-  chatEffort: Setting<string>;
   chatMode: Setting<ChatMode>;
   chatImageModel: Setting<string>;
 }
@@ -46,6 +47,8 @@ export interface ModelPickerDeps {
  * effort that model runs at, and what the copilot may change. */
 export interface ChatPick {
   request(): Pick<ChatRequestBody, "model" | "effort" | "mode">;
+  /** Names the model and effort `scope`'s chat runs on from now on. */
+  follow(scope: string): void;
   /** A new picker for an image card's model. Every card's names the one
    * pick, the last made on any card, blank to follow the default. */
   imageModel(): ImageModelPick;
@@ -94,6 +97,7 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
  */
 export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const { settings, modelLists } = deps;
+  const scoped = createScopeChatModels();
   const chatModelButton = must<HTMLButtonElement>("#chat-model-button", deps.chatComposer);
   const chatModeButton = must<HTMLButtonElement>("#chat-mode-button", deps.chatComposer);
   const chatInput = must<HTMLElement>("#chat-input", deps.chatComposer);
@@ -106,10 +110,10 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const listOf = (kind: ModelKind): ModelList => modelLists.get(kind) ?? { models: [], providers: [] };
   // The levels of the model chat sends, which its slider offers.
   const chatLevels = () => {
-    const ref = settings.chatModel.get() || modelLists.defaultOf("text");
+    const ref = scoped.model.get() || modelLists.defaultOf("text");
     return modelLists.get("text")?.models.find((model) => model.id === ref)?.effortLevels;
   };
-  const chatEffortLevel = () => effortFor(settings.chatEffort.get(), chatLevels());
+  const chatEffortLevel = () => effortFor(scoped.effort.get(), chatLevels());
 
   // Every image card's picker names the one pick, so each is redrawn as it
   // changes; one gone with its chat is let go.
@@ -158,7 +162,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   // Chat sends its own pick, else the default, so that is the model its chip
   // names, with the effort it runs at.
   function renderPickers(): void {
-    const stored = settings.chatModel.get();
+    const stored = scoped.model.get();
     renderModelPicker(chatModelButton, stored || modelLists.defaultOf("text"), modelLists.get("text"), {
       role: "Chat model",
       none: "No model",
@@ -185,16 +189,14 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   chatModelButton.addEventListener("click", () => {
     const levels = chatLevels();
     const menu = {
-      stored: settings.chatModel.get(),
+      stored: scoped.model.get(),
       pick: (ref: string) => {
-        settings.chatModel.set(ref);
+        scoped.model.set(ref);
         chatInput.focus();
       },
       defaultRow: { fallback: modelLists.defaultOf("text") },
       settingsRow: true,
-      slider: levels?.length
-        ? effortSlider(levels, settings.chatEffort.get(), (pick) => settings.chatEffort.set(pick))
-        : undefined,
+      slider: levels?.length ? effortSlider(levels, scoped.effort.get(), (pick) => scoped.effort.set(pick)) : undefined,
     };
     toggleModelMenu(deps.contextMenu, chatModelButton, listOf("text"), menu, { ariaLabel: "Chat model" });
   });
@@ -228,8 +230,8 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     });
   }
 
-  settings.chatModel.subscribe(renderPickers);
-  settings.chatEffort.subscribe(renderPickers);
+  scoped.model.subscribe(renderPickers);
+  scoped.effort.subscribe(renderPickers);
   settings.chatImageModel.subscribe(renderPickers);
   modelLists.subscribe(renderPickers);
   modelLists.load("text");
@@ -266,10 +268,11 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   return {
     request: () => ({
-      model: settings.chatModel.get(),
+      model: scoped.model.get(),
       effort: chatEffortLevel(),
       mode: settings.chatMode.get(),
     }),
+    follow: (scope) => scoped.show(scope),
     imageModel,
   };
 }

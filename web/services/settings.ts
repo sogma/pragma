@@ -318,36 +318,6 @@ function createPdfZoomSetting(key: string): Setting<PdfZoom> {
 
 export const pdfZoom = createPdfZoomSetting("pragma:pdf-zoom");
 
-// The copilot's own model pick — a "<providerId>/<model>" ref, or "" to
-// follow the default text model, which is config.json's, not this browser's.
-// Kept separate so one Settings change moves both until the writer
-// deliberately gives chat its own model (a local model for toolkits, a hosted
-// one for conversation, say).
-const CHAT_MODEL_KEY = "pragma:chat-model";
-const chatModelEmitter = new Emitter<string>(localStorage.getItem(CHAT_MODEL_KEY) ?? "");
-export const chatModel: Setting<string> = {
-  get: () => chatModelEmitter.get(),
-  set(value: string): void {
-    localStorage.setItem(CHAT_MODEL_KEY, value);
-    chatModelEmitter.set(value);
-  },
-  subscribe: (listener) => chatModelEmitter.subscribe(listener),
-};
-
-// The copilot's effort pick: a level, or "" to send none and leave the model
-// at its own default. One pick across models, so a model without that level
-// runs at its nearest one and switching back restores the pick.
-const CHAT_EFFORT_KEY = "pragma:chat-effort";
-const chatEffortEmitter = new Emitter<string>(localStorage.getItem(CHAT_EFFORT_KEY) ?? "");
-export const chatEffort: Setting<string> = {
-  get: () => chatEffortEmitter.get(),
-  set(value: string): void {
-    localStorage.setItem(CHAT_EFFORT_KEY, value);
-    chatEffortEmitter.set(value);
-  },
-  subscribe: (listener) => chatEffortEmitter.subscribe(listener),
-};
-
 // The image model a chat's image card last generated on, which the next card
 // starts on: a "<providerId>/<model>" ref, or "" to follow the default image
 // model.

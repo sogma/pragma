@@ -9,7 +9,7 @@ import { presetsAfterDelete } from "../protocol/presets.ts";
 import { forgottenContexts, isAtOrUnder } from "./contextMemory.ts";
 import { forgottenFrameFolders } from "./frameFolders.ts";
 import {
-  updateContextViews,
+  updateContextPicks,
   updateFlowAppModes,
   updateFrameFolders,
   updateLocalSorts,
@@ -40,7 +40,7 @@ export async function forgetEntry(spaceRoot: string, target: ResolvedRootedPath)
   await bestEffort(() => updateTableLayouts(spaceRoot, (layouts) => forgottenByPath(layouts, gone)));
   await bestEffort(() => updateFlowAppModes(spaceRoot, (modes) => forgottenByPath(modes, gone)));
   await bestEffort(() => updateFrameFolders(spaceRoot, (folders) => forgottenFrameFolders(folders, gone)));
-  await bestEffort(() => updateContextViews(spaceRoot, (views) => forgottenContexts(views, gone)));
+  await bestEffort(() => updateContextPicks(spaceRoot, (picks) => forgottenContexts(picks, gone)));
   await bestEffort(() =>
     updateZoomedFolder(spaceRoot, (folder) => (folder && isAtOrUnder(folder, gone) ? "" : undefined)),
   );

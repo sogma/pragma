@@ -71,7 +71,7 @@ import { type ThumbnailHud, thumbnailHud } from "../../lib/mediaHud.ts";
 import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
-import { contextView } from "../../services/contextViews.ts";
+import { contextView } from "../../services/contextPicks.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { type SortByTarget, setFolderLayout, setLocalSort, sortByItems } from "../../services/folderSorts.ts";

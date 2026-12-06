@@ -13,6 +13,7 @@ import {
 import { Emitter } from "../../../web/lib/emitter.ts";
 import type { ModelList } from "../../../web/lib/modelPicker.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
+import type { ContextChatModel } from "../../../web/services/contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuOpenOptions } from "../../../web/services/menus.ts";
 import { createModelLists } from "../../../web/services/modelLists.ts";
 import { wireModelPickers } from "../../../web/view/modelSelect.ts";
@@ -26,6 +27,17 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postDefaultImageModel: vi.fn(),
   postDefaultVideoModel: vi.fn(),
 }));
+
+const kept = vi.hoisted(() => new Map<string, ContextChatModel>());
+vi.mock("../../../web/services/contextPicks.ts", () => ({
+  contextChatModel: (context: string) => kept.get(context) ?? keep(context),
+}));
+
+function keep(context: string, model = "", effort = ""): ContextChatModel {
+  const pick = { model: new Emitter(model), effort: new Emitter(effort) };
+  kept.set(context, pick);
+  return pick;
+}
 
 const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
 
@@ -101,8 +113,11 @@ const pickRow = (items: MenuItem[] | undefined, label: string) =>
   items?.find((item) => item.label === label)?.run?.(context, undefined);
 
 describe("wireModelPickers", () => {
-  // What the server holds: each kind's default, as the last save left it.
+  // What the server holds: each kind's default, as the last save left it,
+  // and each scope's chat model.
   let saved: { text: string | null; image: string | null };
+  // Each context's chat model, as the shared context service keeps it.
+  const chat = (context: string) => kept.get(context) ?? keep(context);
 
   beforeEach(() => {
     const picker = (id: string, effort = "") =>
@@ -138,11 +153,19 @@ describe("wireModelPickers", () => {
       });
     vi.mocked(fetchVideoModels).mockReset().mockResolvedValue(videoList);
     vi.mocked(postDefaultVideoModel).mockReset().mockResolvedValue(undefined);
+    kept.clear();
   });
 
-  // `defaultModel` is the text default the server holds when the pickers load.
-  function wire(chatModel: string, defaultModel: string, chatEffort = "", chatMode: ChatMode = "suggesting") {
+  // `defaultModel` is the text default the server holds when the pickers
+  // load, and `chatModel` and `chatEffort` the space's own chat's.
+  function wire(
+    chatModel: string,
+    defaultModel: string,
+    chatEffort: EffortLevel | "" = "",
+    chatMode: ChatMode = "suggesting",
+  ) {
     saved.text = defaultModel || null;
+    keep("", chatModel, chatEffort);
     const opened: MenuOpenOptions[] = [];
     const contextMenu: ContextMenuService = {
       open: (options) => void opened.push(options),
@@ -150,8 +173,6 @@ describe("wireModelPickers", () => {
       isOpen: () => false,
     };
     const settings = {
-      chatModel: new Emitter(chatModel),
-      chatEffort: new Emitter(chatEffort),
       chatMode: new Emitter<ChatMode>(chatMode),
       chatImageModel: new Emitter(""),
     };
@@ -183,11 +204,16 @@ describe("wireModelPickers", () => {
       settings,
       opened,
       chatPick,
+      // Picks `label` in chat's model menu, as a click on the chip opens it.
+      pickChat(label: string) {
+        chip.click();
+        pickRow(opened.at(-1)?.items, label);
+      },
     };
   }
 
   it("names the model chat will use, its own pick or else the default, with its provider's mark", async () => {
-    const { chip, name, modelLists, settings } = wire("", "anthropic/claude-sonnet-5");
+    const { chip, name, modelLists, chatPick } = wire("", "anthropic/claude-sonnet-5");
     // The default comes with the list, so until then the chip names nothing.
     expect([name(chip), chip.getAttribute("aria-label")]).toEqual(["", "Chat model"]);
     await modelLists.refresh();
@@ -196,12 +222,16 @@ describe("wireModelPickers", () => {
     expect(chip.dataset.tooltip).toBe("Default model: claude-sonnet-5 (Anthropic)");
     expect(chip.getAttribute("aria-label")).toBe("Chat model: claude-sonnet-5");
 
-    settings.chatModel.set("lmstudio/qwen/q");
-    expect(name(chip)).toBe("qwen/q");
+    // Each scope's chat runs on its own pick, read from the host.
+    keep("projects/film", "lmstudio/qwen/q");
+    chatPick.follow("projects/film");
+    await vi.waitFor(() => expect(name(chip)).toBe("qwen/q"));
     expect(chip.dataset.vendor).toBe("");
     expect(chip.dataset.tooltip).toBe("qwen/q (LM Studio)");
+    expect(chatPick.request().model).toBe("lmstudio/qwen/q");
 
-    settings.chatModel.set("");
+    chatPick.follow("");
+    expect(name(chip)).toBe("claude-sonnet-5");
     await modelLists.setDefault("text", "");
     expect(name(chip)).toBe("No model");
     expect(chip.hasAttribute("data-vendor")).toBe(false);
@@ -212,7 +242,8 @@ describe("wireModelPickers", () => {
     let answer: (value: Awaited<ReturnType<typeof fetchModels>>) => void = () => {};
     vi.mocked(fetchModels).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     const { chip, defaultButton, name } = wire("gone/old-model", "");
-    expect(name(chip)).toBe("old-model");
+    // The space's chat model, read from the host as the pickers start.
+    await vi.waitFor(() => expect(name(chip)).toBe("old-model"));
     expect(chip.classList.contains("unconfigured")).toBe(false);
     expect(chip.hasAttribute("data-vendor")).toBe(false);
 
@@ -224,7 +255,7 @@ describe("wireModelPickers", () => {
   });
 
   it("opens the chat menu under the chip, and a pick hands typing back to the composer", async () => {
-    const { chip, modelLists, settings, opened } = wire("", "anthropic/claude-sonnet-5");
+    const { chip, name, modelLists, opened } = wire("", "anthropic/claude-sonnet-5");
     await modelLists.refresh();
     chip.click();
     expect(opened).toHaveLength(1);
@@ -235,7 +266,8 @@ describe("wireModelPickers", () => {
     expect(opened[0].items?.at(-1)).toMatchObject({ command: "settings.open", arg: "models" });
 
     pickRow(opened[0].items, "claude-opus-5");
-    expect(settings.chatModel.get()).toBe("anthropic/claude-opus-5");
+    expect(name(chip)).toBe("claude-opus-5");
+    expect(chat("").model.get()).toBe("anthropic/claude-opus-5");
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
@@ -365,7 +397,7 @@ describe("wireModelPickers", () => {
   });
 
   it("names the effort after the model, only once it isn't the default, at the level a turn would send", async () => {
-    const { chip, effort, modelLists, settings, chatPick } = wire("", "anthropic/claude-sonnet-5", "xhigh");
+    const { chip, effort, modelLists, opened, chatPick, pickChat } = wire("", "anthropic/claude-sonnet-5", "xhigh");
     // No list yet, so no levels to name and none to send.
     expect(effort(chip)?.hidden).toBe(true);
     expect(chatPick.request().effort).toBeUndefined();
@@ -378,26 +410,27 @@ describe("wireModelPickers", () => {
 
     // Gemini stops at high: the pick runs there as its nearest level, and
     // comes back once the model takes it again.
-    settings.chatModel.set("gemini/gemini-pro-latest");
+    pickChat("gemini-pro-latest");
     expect(effort(chip)?.textContent).toBe("· High");
     expect(chatPick.request().effort).toBe("high");
 
-    settings.chatModel.set("lmstudio/qwen/q");
+    pickChat("qwen/q");
     expect(effort(chip)?.hidden).toBe(true);
     expect(chip.getAttribute("aria-label")).toBe("Chat model: qwen/q");
     expect(chatPick.request().effort).toBeUndefined();
 
-    settings.chatModel.set("");
+    pickChat("Default");
     expect(effort(chip)?.textContent).toBe("· Extra high");
-    expect(settings.chatEffort.get()).toBe("xhigh");
+    expect([chat("").model.get(), chat("").effort.get()]).toEqual(["", "xhigh"]);
 
-    settings.chatEffort.set("");
+    chip.click();
+    opened.at(-1)?.slider?.change("");
     expect(effort(chip)?.hidden).toBe(true);
     expect(chatPick.request().effort).toBeUndefined();
   });
 
   it("pins an effort slider under chat's menu for a model that takes levels, and nowhere else", async () => {
-    const { chip, defaultButton, effort, modelLists, settings, opened } = wire("gemini/gemini-pro-latest", "");
+    const { chip, defaultButton, effort, modelLists, opened, pickChat } = wire("gemini/gemini-pro-latest", "");
     await modelLists.refresh();
     chip.click();
     const slider = opened[0].slider;
@@ -406,14 +439,14 @@ describe("wireModelPickers", () => {
     expect(slider?.value).toBe("");
 
     slider?.change("medium");
-    expect(settings.chatEffort.get()).toBe("medium");
+    expect(chat("").effort.get()).toBe("medium");
     expect(effort(chip)?.textContent).toBe("· Medium");
 
-    settings.chatModel.set("lmstudio/qwen/q");
+    pickChat("qwen/q");
     chip.click();
-    expect(opened[1].slider).toBeUndefined();
+    expect(opened.at(-1)?.slider).toBeUndefined();
     defaultButton.click();
-    expect(opened[2].slider).toBeUndefined();
+    expect(opened.at(-1)?.slider).toBeUndefined();
   });
 
   it("names an image card's model, its pick or else the image default, and every card's follows one pick", async () => {
@@ -475,7 +508,7 @@ describe("wireModelPickers", () => {
     );
   });
 
-  it("names the copilot's mode on its chip, offers each with what it does, and sends the pick", () => {
+  it("names the copilot's mode on its chip, offers each with what it does, and sends the pick", async () => {
     const { settings, opened, chatPick } = wire("", "anthropic/claude-sonnet-5", "", "viewing");
     const modeChip = document.querySelector<HTMLButtonElement>("#chat-mode-button") as HTMLButtonElement;
     expect([modeChip.dataset.chatMode, modeChip.textContent]).toEqual(["viewing", "Viewing"]);

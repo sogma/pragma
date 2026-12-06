@@ -61,7 +61,7 @@ import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
-import { contextCardMode } from "../../services/contextViews.ts";
+import { contextCardMode } from "../../services/contextPicks.ts";
 import type { DialogHandle, DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";

@@ -32,8 +32,8 @@ import type {
   ClassRowsResponse,
   ClipFactsResponse,
   ClipHeaderResponse,
-  ContextViewRequestBody,
-  ContextViewResponse,
+  ContextPicksRequestBody,
+  ContextPicksResponse,
   CopilotAccess,
   CreateApiTokenRequestBody,
   CreateApiTokenResponse,
@@ -1166,18 +1166,18 @@ export async function postFrameFolder(context: string, folder: string): Promise<
   });
 }
 
-/** The guides and look this install keeps for `context`'s media. */
-export async function fetchContextView(context: string): Promise<ContextViewResponse> {
-  return request<ContextViewResponse>(`/api/space/context-view?context=${encodeURIComponent(context)}`, {
-    fallback: "Reading the guides and look failed",
+/** What this install keeps for `context`. */
+export async function fetchContextPicks(context: string): Promise<ContextPicksResponse> {
+  return request<ContextPicksResponse>(`/api/space/context-picks?context=${encodeURIComponent(context)}`, {
+    fallback: "Reading the picks failed",
   });
 }
 
-export async function postContextView(change: ContextViewRequestBody): Promise<void> {
-  await requestVoid("/api/space/context-view", {
+export async function postContextPicks(change: ContextPicksRequestBody): Promise<void> {
+  await requestVoid("/api/space/context-picks", {
     method: "POST",
     body: change,
-    fallback: "Keeping the guides and look failed",
+    fallback: "Keeping the picks failed",
   });
 }
 

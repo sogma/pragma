@@ -1,10 +1,10 @@
-// Each context's guides, look and row card mode on this install: read from
-// the server the first time something seen in that context shows, and kept
-// there on every change. Every surface seen in one context shares them, so a
-// pick in one shows in all of them while another context's stay as they
-// were. A context never picked for shows none.
-import { type CardMode, isCardMode } from "../../src/protocol/api.ts";
-import { fetchContextView, postContextView } from "../core/apiClient.ts";
+// Each context's guides, look, row card mode and chat model on this install:
+// read from the server the first time something seen in that context shows,
+// and kept there on every change. Every surface seen in one context shares
+// them, so a pick in one shows in all of them while another context's stay
+// as they were. A context never picked for shows none.
+import { type CardMode, isCardMode, isEffortLevel } from "../../src/protocol/api.ts";
+import { fetchContextPicks, postContextPicks } from "../core/apiClient.ts";
 import type { ContextView } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { type Guides, NO_GUIDES, readGuides } from "../lib/videoGuides.ts";
@@ -15,6 +15,14 @@ import type { Setting } from "./settings.ts";
 interface Kept {
   view: ContextView;
   cardMode: Setting<CardMode | undefined>;
+  chat: ContextChatModel;
+}
+
+/** The model `context`'s chats run on, a "<providerId>/<model>" ref, and the
+ * effort it runs at, a level; each blank for the default's. */
+export interface ContextChatModel {
+  model: Setting<string>;
+  effort: Setting<string>;
 }
 
 const contexts = new Map<string, Kept>();
@@ -30,6 +38,10 @@ export function contextCardMode(context: string): Setting<CardMode | undefined> 
   return keptFor(context).cardMode;
 }
 
+export function contextChatModel(context: string): ContextChatModel {
+  return keptFor(context).chat;
+}
+
 function keptFor(context: string): Kept {
   let kept = contexts.get(context);
   if (kept === undefined) {
@@ -40,20 +52,30 @@ function keptFor(context: string): Kept {
 }
 
 function read(context: string): Kept {
-  const guides = keptOnServer<Guides>(NO_GUIDES, (value) => postContextView({ context, guides: value }));
-  const look = keptOnServer<Look>(NO_LOOK, (value) => postContextView({ context, look: value }));
+  const guides = keptOnServer<Guides>(NO_GUIDES, (value) => postContextPicks({ context, guides: value }));
+  const look = keptOnServer<Look>(NO_LOOK, (value) => postContextPicks({ context, look: value }));
   const cardMode = keptOnServer<CardMode | undefined>(undefined, (value) =>
-    postContextView({ context, cardMode: value }),
+    postContextPicks({ context, cardMode: value }),
   );
-  void fetchContextView(context).then(
+  const chatModel = keptOnServer("", (value) => postContextPicks({ context, chatModel: value }));
+  const chatEffort = keptOnServer("", (value) =>
+    postContextPicks({ context, chatEffort: isEffortLevel(value) ? value : "" }),
+  );
+  void fetchContextPicks(context).then(
     (answer) => {
       guides.arrived(readGuides(answer.guides));
       look.arrived(readLook(answer.look));
       cardMode.arrived(isCardMode(answer.cardMode) ? answer.cardMode : undefined);
+      chatModel.arrived(answer.chatModel ?? "");
+      chatEffort.arrived(answer.chatEffort ?? "");
     },
     () => undefined,
   );
-  return { view: { guides: guides.setting, look: createLookChoice(look.setting) }, cardMode: cardMode.setting };
+  return {
+    view: { guides: guides.setting, look: createLookChoice(look.setting) },
+    cardMode: cardMode.setting,
+    chat: { model: chatModel.setting, effort: chatEffort.setting },
+  };
 }
 
 // A setting the server keeps: a change shows at once and goes there in

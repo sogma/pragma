@@ -1740,13 +1740,16 @@ export function isChatId(value: unknown): value is string {
 
 /** A chat as the Chats list shows it. `scope` is the folder whose chat it is,
  * "" for the space's own; `title` is the one given, else the first message's
- * first line. Times are milliseconds since the epoch. */
+ * first line. Times are milliseconds since the epoch. `formerScope` is set
+ * for a chat whose folder no longer opens a scope: that folder, `scope` then
+ * being the scope that holds it now. */
 export interface ChatSummary {
   id: string;
   scope: string;
   title: string;
   created: number;
   updated: number;
+  formerScope?: string;
 }
 
 /** A card's words as kept: text, and paths drawn as path labels, each with
@@ -2268,23 +2271,27 @@ export function isCardMode(value: unknown): value is CardMode {
   return CARD_MODES.includes(value as CardMode);
 }
 
-// GET /api/space/context-view?context=: the guides and look this install
-// keeps for a context's media, and its row cards' mode, each null where none
-// was kept. The guides and look are the client's own shapes, which it reads
-// as none where it doesn't know them.
-export interface ContextViewResponse {
+// GET /api/space/context-picks?context=: the guides and look this install
+// keeps for a context's media, its row cards' mode, and the model and effort
+// its chats run on, each null where none was kept. The guides and look are
+// the client's own shapes, which it reads as none where it doesn't know them.
+export interface ContextPicksResponse {
   guides: unknown;
   look: unknown;
   cardMode: CardMode | null;
+  chatModel: string | null;
+  chatEffort: EffortLevel | "" | null;
 }
 
-// POST /api/space/context-view: keeps any of a context's guides, look and
-// card mode.
-export interface ContextViewRequestBody {
+// POST /api/space/context-picks: keeps any of those for a context. A blank
+// chat model or effort is the default's.
+export interface ContextPicksRequestBody {
   context: string;
   guides?: unknown;
   look?: unknown;
   cardMode?: CardMode;
+  chatModel?: string;
+  chatEffort?: EffortLevel | "";
 }
 
 // POST /api/space/order

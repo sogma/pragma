@@ -3,7 +3,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { forgottenContexts, movedContexts, readContext } from "../../src/server/contextMemory.ts";
-import { readContextViews } from "../../src/server/layout.ts";
+import { readContextPicks } from "../../src/server/layout.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
@@ -77,10 +77,10 @@ describe("what a context keeps, after a move or a delete", () => {
   });
 });
 
-describe("the context view route", () => {
+describe("the context picks route", () => {
   const routes = (root: string) => spaceRoutes(createServedSpace(root), { ownMachine: true })();
   const read = async (root: string, context: string) =>
-    (await routes(root).request(`/api/space/context-view?context=${encodeURIComponent(context)}`)).json();
+    (await routes(root).request(`/api/space/context-picks?context=${encodeURIComponent(context)}`)).json();
   const post = (root: string, route: string, body: unknown) =>
     routes(root).request(route, {
       method: "POST",
@@ -89,62 +89,90 @@ describe("the context view route", () => {
     });
   const guides = { shown: true, frames: ["2.39"], protection: 0.07 };
   const look = { lut: "panchromatic", on: true };
+  const none = { guides: null, look: null, cardMode: null, chatModel: null, chatEffort: null };
 
   it("answers none for a context never picked for, and keeps each pick apart", async () => {
     const root = space();
-    expect(await read(root, "a")).toEqual({ guides: null, look: null, cardMode: null });
-    expect((await post(root, "/api/space/context-view", { context: "a", guides })).status).toBe(204);
-    expect((await post(root, "/api/space/context-view", { context: "a", look })).status).toBe(204);
-    expect(await read(root, "a")).toEqual({ guides, look, cardMode: null });
+    expect(await read(root, "a")).toEqual(none);
+    expect((await post(root, "/api/space/context-picks", { context: "a", guides })).status).toBe(204);
+    expect((await post(root, "/api/space/context-picks", { context: "a", look })).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ ...none, guides, look });
     // Another context, the space's own among them, keeps none.
-    expect(await read(root, "b")).toEqual({ guides: null, look: null, cardMode: null });
-    expect(await read(root, "")).toEqual({ guides: null, look: null, cardMode: null });
-    expect(await readContextViews(root)).toEqual({ a: { guides, look } });
+    expect(await read(root, "b")).toEqual(none);
+    expect(await read(root, "")).toEqual(none);
+    expect(await readContextPicks(root)).toEqual({ a: { guides, look } });
   });
 
   it("keeps a located library's picks apart from the space's", async () => {
     const root = space();
     locate(root, "footage");
-    expect((await post(root, "/api/space/context-view", { context: "lib:footage", look })).status).toBe(204);
-    expect(await read(root, "lib:footage")).toEqual({ guides: null, look, cardMode: null });
-    expect(await read(root, "")).toEqual({ guides: null, look: null, cardMode: null });
+    expect((await post(root, "/api/space/context-picks", { context: "lib:footage", look })).status).toBe(204);
+    expect(await read(root, "lib:footage")).toEqual({ ...none, look });
+    expect(await read(root, "")).toEqual(none);
   });
 
   it("refuses a context that is no folder of the space, and guides or a look that are no small object", async () => {
     const root = space();
     for (const context of ["gone", "a/list.table.html", "lib:footage", undefined]) {
-      expect((await post(root, "/api/space/context-view", { context, guides })).status, String(context)).toBe(400);
+      expect((await post(root, "/api/space/context-picks", { context, guides })).status, String(context)).toBe(400);
     }
     for (const value of ["2.39", [1], null, { note: "x".repeat(5000) }]) {
-      expect((await post(root, "/api/space/context-view", { context: "a", guides: value })).status).toBe(400);
-      expect((await post(root, "/api/space/context-view", { context: "a", look: value })).status).toBe(400);
+      expect((await post(root, "/api/space/context-picks", { context: "a", guides: value })).status).toBe(400);
+      expect((await post(root, "/api/space/context-picks", { context: "a", look: value })).status).toBe(400);
     }
-    expect((await routes(root).request("/api/space/context-view")).status).toBe(400);
+    expect((await routes(root).request("/api/space/context-picks")).status).toBe(400);
     // A context deleted since reads as none.
-    expect(await read(root, "gone")).toEqual({ guides: null, look: null, cardMode: null });
-    expect(await readContextViews(root)).toEqual({});
+    expect(await read(root, "gone")).toEqual(none);
+    expect(await readContextPicks(root)).toEqual({});
   });
 
   it("keeps a context's card mode beside its guides and look, and refuses one that is no mode", async () => {
     const root = space();
-    expect((await post(root, "/api/space/context-view", { context: "a", cardMode: "edit" })).status).toBe(204);
-    expect((await post(root, "/api/space/context-view", { context: "a", guides })).status).toBe(204);
-    expect(await read(root, "a")).toEqual({ guides, look: null, cardMode: "edit" });
-    expect(await read(root, "b")).toEqual({ guides: null, look: null, cardMode: null });
+    expect((await post(root, "/api/space/context-picks", { context: "a", cardMode: "edit" })).status).toBe(204);
+    expect((await post(root, "/api/space/context-picks", { context: "a", guides })).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ ...none, guides, cardMode: "edit" });
+    expect(await read(root, "b")).toEqual(none);
     for (const value of ["design", true, null, { mode: "read" }]) {
-      expect((await post(root, "/api/space/context-view", { context: "a", cardMode: value })).status).toBe(400);
+      expect((await post(root, "/api/space/context-picks", { context: "a", cardMode: value })).status).toBe(400);
     }
-    expect(await readContextViews(root)).toEqual({ a: { guides, cardMode: "edit" } });
+    expect(await readContextPicks(root)).toEqual({ a: { guides, cardMode: "edit" } });
     expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
-    expect(await read(root, "film")).toEqual({ guides, look: null, cardMode: "edit" });
+    expect(await read(root, "film")).toEqual({ ...none, guides, cardMode: "edit" });
   });
 
   it("keeps a context's picks through a rename of its folder, and forgets them with a delete", async () => {
     const root = space();
-    await post(root, "/api/space/context-view", { context: "a", guides });
+    await post(root, "/api/space/context-picks", { context: "a", guides });
     expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
-    expect(await read(root, "film")).toEqual({ guides, look: null, cardMode: null });
+    expect(await read(root, "film")).toEqual({ ...none, guides });
     expect((await post(root, "/api/space/delete", { path: "film" })).status).toBe(200);
-    expect(await readContextViews(root)).toEqual({});
+    expect(await readContextPicks(root)).toEqual({});
+  });
+
+  it("keeps a context's chat model and effort apart from its other picks, through a move, until a delete", async () => {
+    const root = space();
+    const pick = (body: object) => post(root, "/api/space/context-picks", { context: "a", ...body });
+    expect((await pick({ chatModel: "lmstudio/qwen/q" })).status).toBe(204);
+    expect((await pick({ chatEffort: "high" })).status).toBe(204);
+    expect((await pick({ guides })).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ ...none, guides, chatModel: "lmstudio/qwen/q", chatEffort: "high" });
+    expect(await read(root, "b")).toEqual(none);
+    // A blank pick is the default's.
+    expect((await pick({ chatEffort: "" })).status).toBe(204);
+    expect((await read(root, "a")).chatEffort).toBe("");
+
+    for (const body of [
+      { chatModel: 7 },
+      { chatModel: "x".repeat(301) },
+      { chatEffort: "max" },
+      { chatEffort: null },
+    ]) {
+      expect((await pick(body)).status, JSON.stringify(body).slice(0, 40)).toBe(400);
+    }
+
+    expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
+    expect(await read(root, "film")).toEqual({ ...none, guides, chatModel: "lmstudio/qwen/q", chatEffort: "" });
+    expect((await post(root, "/api/space/delete", { path: "film" })).status).toBe(200);
+    expect(await readContextPicks(root)).toEqual({});
   });
 });

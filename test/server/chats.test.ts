@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, globalChatSessionsDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -34,6 +34,14 @@ beforeEach(() => {
 
 const space = () => tempSpace("pragma-chats-test-");
 
+// Makes each folder a scope, as a `pragma` key in its AGENTS.md does.
+async function scoped(root: string, ...folders: string[]): Promise<void> {
+  for (const folder of folders) {
+    await mkdir(path.join(root, folder), { recursive: true });
+    await writeFile(path.join(root, folder, "AGENTS.md"), "---\npragma:\n---\n");
+  }
+}
+
 function idOf(root: string): string {
   const id = findSpaceId(loadGlobalConfig(), root);
   if (id === undefined) throw new Error(`${root} is not registered`);
@@ -55,6 +63,7 @@ function answering(reply: string | ChatResponse, seen: ChatMessage[][] = []) {
 describe("a chat's turns", () => {
   it("starts a chat with its first turn, kept in a file of its own in the space's host folder", async () => {
     const root = space();
+    await scoped(root, "projects/a");
     const response = await runChatTurn(
       root,
       { chat: A, scope: "projects/a", message: "Hi\nthere" },
@@ -124,6 +133,7 @@ describe("a chat's turns", () => {
 
   it("hands each turn the folder its log records, not the one the turn names", async () => {
     const root = space();
+    await scoped(root, "projects/a", "archive/a");
     const scopes: string[] = [];
     const run = async ({ scope }: ChatTurnLog): Promise<ChatResponse> => {
       scopes.push(scope);
@@ -264,6 +274,7 @@ describe("the Chats list", () => {
 
   it("follows a folder's move, every chat in it included, and forgets a deleted chat", async () => {
     const root = space();
+    await scoped(root, "projects/a", "projects/ab", "archive/a");
     await runChatTurn(root, { chat: A, scope: "projects/a", message: "a" }, answering("A."), { title: untitled });
     await runChatTurn(root, { chat: B, scope: "projects/ab", message: "ab" }, answering("B."), { title: untitled });
     await moveChats(root, "projects/a", "archive/a");
@@ -296,6 +307,51 @@ describe("the Chats list", () => {
     await forgetSpaceStorage(idOf(root));
     expect(await listChats(root)).toEqual([]);
     await expect(readdir(globalChatSessionsDir(idOf(root)))).rejects.toThrow();
+  });
+});
+
+describe("a chat whose folder no longer opens a scope", () => {
+  it("shows in the scope holding that folder now, the space's own when none does, until the folder is back", async () => {
+    const root = space();
+    await scoped(root, "projects", "projects/a", "notes");
+    await runChatTurn(root, { chat: A, scope: "projects/a", message: "a" }, answering("A."), { title: untitled });
+    await runChatTurn(root, { chat: B, scope: "notes", message: "notes" }, answering("B."), { title: untitled });
+    await rm(path.join(root, "projects/a"), { recursive: true });
+    await rm(path.join(root, "notes/AGENTS.md"));
+
+    const placed = async () =>
+      Object.fromEntries(
+        (await listChats(root)).map(({ title, scope, formerScope }) => [title, { scope, formerScope }]),
+      );
+    expect(await placed()).toEqual({
+      a: { scope: "projects", formerScope: "projects/a" },
+      notes: { scope: "", formerScope: "notes" },
+    });
+    expect((await openChat(root, A))?.chat).toMatchObject({ scope: "projects", formerScope: "projects/a" });
+
+    await scoped(root, "projects/a");
+    expect(await placed()).toEqual({
+      a: { scope: "projects/a", formerScope: undefined },
+      notes: { scope: "", formerScope: "notes" },
+    });
+  });
+
+  it("moves for good with its next turn, which runs in the scope it shows in", async () => {
+    const root = space();
+    await scoped(root, "projects/a");
+    const scopes: string[] = [];
+    const run = async ({ scope }: ChatTurnLog): Promise<ChatResponse> => {
+      scopes.push(scope);
+      return { reply: "ok" };
+    };
+    await runChatTurn(root, { chat: A, scope: "projects/a", message: "one" }, run, { title: untitled });
+    await rm(path.join(root, "projects/a"), { recursive: true });
+    await runChatTurn(root, { chat: A, scope: "projects/a", message: "two" }, run, { title: untitled });
+    expect(scopes).toEqual(["projects/a", ""]);
+
+    await scoped(root, "projects/a");
+    expect(await listChats(root)).toEqual([expect.objectContaining({ id: A, scope: "" })]);
+    expect((await listChats(root))[0].formerScope).toBeUndefined();
   });
 });
 

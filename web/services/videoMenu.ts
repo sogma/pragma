@@ -27,7 +27,7 @@ import {
 } from "../lib/videoGuides.ts";
 import { LOOKS, lookLabel, NO_LOOK } from "../lib/videoLut.ts";
 import type { FrameGrab } from "../lib/videoPlayer.ts";
-import { contextView } from "./contextViews.ts";
+import { contextView } from "./contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
 import { managePresetsItem, type PresetRow, presetMenuItems, presetSearch, presetSources } from "./presetMenu.ts";
 

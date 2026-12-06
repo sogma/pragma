@@ -1,32 +1,33 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { ContextViewRequestBody, ContextViewResponse } from "../../../src/protocol/api.ts";
+import type { ContextPicksRequestBody, ContextPicksResponse } from "../../../src/protocol/api.ts";
 import { NO_GUIDES } from "../../../web/lib/videoGuides.ts";
 import { NO_LOOK } from "../../../web/lib/videoLut.ts";
-import { contextCardMode, contextView } from "../../../web/services/contextViews.ts";
+import { contextCardMode, contextChatModel, contextView } from "../../../web/services/contextPicks.ts";
 
 // The server's side, answered by hand: each context's read, and each change
 // sent, which lands when released.
 const api = vi.hoisted(() => ({
   reads: [] as string[],
-  answer: new Map<string, (kept: ContextViewResponse) => void>(),
-  sent: [] as ContextViewRequestBody[],
+  answer: new Map<string, (kept: ContextPicksResponse) => void>(),
+  sent: [] as ContextPicksRequestBody[],
   release: [] as (() => void)[],
 }));
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../web/core/apiClient.ts")>()),
-  fetchContextView: (context: string) => {
+  fetchContextPicks: (context: string) => {
     api.reads.push(context);
-    return new Promise<ContextViewResponse>((resolve) => api.answer.set(context, resolve));
+    return new Promise<ContextPicksResponse>((resolve) => api.answer.set(context, resolve));
   },
-  postContextView: (change: ContextViewRequestBody) => {
+  postContextPicks: (change: ContextPicksRequestBody) => {
     api.sent.push(change);
     return new Promise<void>((resolve) => api.release.push(resolve));
   },
 }));
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const NO_CHAT = { chatModel: null, chatEffort: null };
 
 // Each test asks for contexts of its own: the pairs live for the session.
 describe("each context's guides and look", () => {
@@ -40,6 +41,7 @@ describe("each context's guides and look", () => {
       guides: { frames: ["2.39"], protection: 0.07 },
       look: { lut: "panchromatic", on: true },
       cardMode: null,
+      ...NO_CHAT,
     });
     await settle();
     expect(view.guides.get()).toEqual({ ...NO_GUIDES, frames: ["2.39"], protection: 0.07 });
@@ -48,7 +50,7 @@ describe("each context's guides and look", () => {
 
   it("read as none where the server keeps none or what it keeps is unknown", async () => {
     const view = contextView("unknown");
-    api.answer.get("unknown")?.({ guides: null, look: { lut: "sepia", on: true }, cardMode: null });
+    api.answer.get("unknown")?.({ guides: null, look: { lut: "sepia", on: true }, cardMode: null, ...NO_CHAT });
     await settle();
     expect([view.guides.get(), view.look.get()]).toEqual([NO_GUIDES, NO_LOOK]);
   });
@@ -60,6 +62,7 @@ describe("each context's guides and look", () => {
       guides: { frames: ["9:16"] },
       look: { lut: "panchromatic", on: true },
       cardMode: null,
+      ...NO_CHAT,
     });
     await settle();
     expect(view.guides.get()).toEqual({ ...NO_GUIDES, title: true });
@@ -123,7 +126,7 @@ describe("each context's card mode", () => {
     expect(api.reads.filter((context) => context === "cards")).toHaveLength(1);
     expect(mode.get()).toBeUndefined();
 
-    api.answer.get("cards")?.({ guides: null, look: null, cardMode: "edit" });
+    api.answer.get("cards")?.({ guides: null, look: null, cardMode: "edit", ...NO_CHAT });
     await settle();
     expect(mode.get()).toBe("edit");
     mode.set("read");
@@ -133,8 +136,38 @@ describe("each context's card mode", () => {
 
   it("reads as none where what the server keeps is no mode", async () => {
     const mode = contextCardMode("odd cards");
-    api.answer.get("odd cards")?.({ guides: null, look: null, cardMode: "design" as "read" });
+    api.answer.get("odd cards")?.({ guides: null, look: null, cardMode: "design" as "read", ...NO_CHAT });
     await settle();
     expect(mode.get()).toBeUndefined();
+  });
+});
+
+describe("each context's chat model", () => {
+  it("comes with the context's read, blank where none was kept, and sends only the field picked", async () => {
+    const chat = contextChatModel("chat");
+    expect(api.reads.filter((context) => context === "chat")).toHaveLength(1);
+    expect([chat.model.get(), chat.effort.get()]).toEqual(["", ""]);
+    // An effort picked while the read loads stands; the model it brings shows.
+    chat.effort.set("low");
+    api.answer.get("chat")?.({
+      guides: null,
+      look: null,
+      cardMode: null,
+      chatModel: "lmstudio/qwen/q",
+      chatEffort: "high",
+    });
+    await settle();
+    expect([chat.model.get(), chat.effort.get()]).toEqual(["lmstudio/qwen/q", "low"]);
+    expect(api.sent.at(-1)).toEqual({ context: "chat", chatEffort: "low" });
+
+    chat.model.set("");
+    expect(api.sent.at(-1)).toEqual({ context: "chat", chatModel: "" });
+    expect(contextChatModel("other chat").model.get()).toBe("");
+  });
+
+  it("sends an effort that is no level as the model's own", () => {
+    const chat = contextChatModel("odd chat");
+    chat.effort.set("max");
+    expect(api.sent.at(-1)).toEqual({ context: "odd chat", chatEffort: "" });
   });
 });

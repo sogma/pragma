@@ -15,8 +15,8 @@ import {
 import { isSkillAddress, isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   ClassRowsResponse,
-  ContextViewRequestBody,
-  ContextViewResponse,
+  ContextPicksRequestBody,
+  ContextPicksResponse,
   FileTypeSettings,
   FlowAppModeRequestBody,
   FolderEntry,
@@ -49,7 +49,7 @@ import type {
   TableColumnIdResponse,
   TableLayoutRequestBody,
 } from "../../protocol/api.ts";
-import { CHANGES_HEADER, isCardMode, readTabPlace, readTabViewport } from "../../protocol/api.ts";
+import { CHANGES_HEADER, isCardMode, isEffortLevel, readTabPlace, readTabViewport } from "../../protocol/api.ts";
 import { columnIdOf } from "../../protocol/columnId.ts";
 import { parseFlowFile } from "../../protocol/flowFile.ts";
 import { parseSortChoice } from "../../protocol/folderSort.ts";
@@ -59,7 +59,7 @@ import { parseTableFile } from "../../protocol/tableFile.ts";
 import { isFlowFile, isTableFile, isTableLayout, thumbnailKindForPath } from "../../protocol/types.ts";
 import { classRows, folderRows, scopeFolderOf } from "../classRows.ts";
 import { changeColumnIdInFlows } from "../columnIds.ts";
-import { contextViewFor, readContext, rememberContextView } from "../contextMemory.ts";
+import { contextPicksFor, readContext, rememberContextPicks } from "../contextMemory.ts";
 import { entryDescription, entryExcerpt } from "../descriptions.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import { frameFolderFor, rememberFrameFolder } from "../frameFolders.ts";
@@ -816,32 +816,41 @@ export function mountSpaceRoutes(
     return c.body(null, 204);
   });
 
-  // The guides and look a context's media show on this install, and its row
-  // cards' mode, and a change to any of them. The guides and look are kept
-  // as the client sent them, which reads what it doesn't know as none; the
-  // cap keeps a stray body out of the layout.
-  app.all("/api/space/context-view", async (c) => {
+  // The guides and look a context's media show on this install, its row
+  // cards' mode, the model and effort its chats run on, and a change to any
+  // of them. The guides and look are kept as the client sent them, which
+  // reads what it doesn't know as none; the cap keeps a stray body out of the
+  // layout.
+  app.all("/api/space/context-picks", async (c) => {
     if (c.req.method === "GET") {
       const asked = c.req.query("context");
       if (asked === undefined) return c.text(CONTEXT_REFUSAL, 400);
       const context = await readContext(spaceRoot, asked);
-      const view =
-        context === undefined ? { guides: null, look: null, cardMode: null } : await contextViewFor(spaceRoot, context);
-      return c.json<ContextViewResponse>(view);
+      const view: ContextPicksResponse =
+        context === undefined
+          ? { guides: null, look: null, cardMode: null, chatModel: null, chatEffort: null }
+          : await contextPicksFor(spaceRoot, context);
+      return c.json<ContextPicksResponse>(view);
     }
 
     if (c.req.method !== "POST") return c.body(null, 405);
 
-    const body = (await c.req.json()) as Incoming<ContextViewRequestBody>;
+    const body = (await c.req.json()) as Incoming<ContextPicksRequestBody>;
     const context = await readContext(spaceRoot, body.context);
     if (context === undefined) return c.text(CONTEXT_REFUSAL, 400);
-    const { guides, look, cardMode } = body;
+    const { guides, look, cardMode, chatModel, chatEffort } = body;
     if (!isViewValue(guides) || !isViewValue(look)) return c.text("guides and look must be small objects", 400);
     if (cardMode !== undefined && !isCardMode(cardMode)) return c.text('cardMode must be "read" or "edit"', 400);
-    await rememberContextView(spaceRoot, context, {
+    if (chatModel !== undefined && !(typeof chatModel === "string" && chatModel.length <= MODEL_REF_LIMIT))
+      return c.text("chatModel must be a model ref or blank", 400);
+    if (chatEffort !== undefined && chatEffort !== "" && !isEffortLevel(chatEffort))
+      return c.text("chatEffort must be an effort level or blank", 400);
+    await rememberContextPicks(spaceRoot, context, {
       ...(guides === undefined ? {} : { guides }),
       ...(look === undefined ? {} : { look }),
       ...(cardMode === undefined ? {} : { cardMode }),
+      ...(chatModel === undefined ? {} : { chatModel }),
+      ...(chatEffort === undefined ? {} : { chatEffort }),
     });
     return c.body(null, 204);
   });
@@ -850,6 +859,7 @@ export function mountSpaceRoutes(
 const CONTEXT_REFUSAL = 'context must be "" or a folder of the space';
 
 const VIEW_VALUE_LIMIT = 4096;
+const MODEL_REF_LIMIT = 300;
 
 function isViewValue(value: unknown): boolean {
   if (value === undefined) return true;

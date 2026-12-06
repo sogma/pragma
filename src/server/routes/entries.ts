@@ -49,7 +49,7 @@ import { forgetEntry } from "../forgetEntry.ts";
 import { movedFrameFolders } from "../frameFolders.ts";
 import { moveHistory } from "../history.ts";
 import {
-  updateContextViews,
+  updateContextPicks,
   updateFlowAppModes,
   updateFrameFolders,
   updateLocalSorts,
@@ -153,10 +153,11 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     }
   };
 
-  // And the guides and look a context's media show.
-  const keepContextViews = async (change: Parameters<typeof updateContextViews>[1]): Promise<void> => {
+  // And what each context keeps: its media's guides and look, its row cards'
+  // mode, its chats' model.
+  const keepContextPicks = async (change: Parameters<typeof updateContextPicks>[1]): Promise<void> => {
     try {
-      await updateContextViews(spaceRoot, change);
+      await updateContextPicks(spaceRoot, change);
     } catch {
       // best-effort only — the entry already changed
     }
@@ -366,8 +367,8 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     await keepFrameFolders((folders) =>
       movedFrameFolders(folders, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
-    await keepContextViews((views) =>
-      movedContexts(views, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
+    await keepContextPicks((picks) =>
+      movedContexts(picks, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
     await keepZoomedFolder((folder) => {
       const [moved, landed] = [formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)];

@@ -4,10 +4,10 @@
 // host state in the space's layout (layout.ts): it follows its context's
 // folder when that moves, and goes when that is deleted.
 import { stat } from "node:fs/promises";
-import type { ContextViewResponse } from "../protocol/api.ts";
+import type { ContextPicksResponse } from "../protocol/api.ts";
 import { isLibraryRoot } from "../protocol/rootedPath.ts";
-import { readContextViews, updateContextViews } from "./layout.ts";
-import type { ContextViewRecord } from "./layoutStore.ts";
+import { readContextPicks, updateContextPicks } from "./layout.ts";
+import type { ContextPicks } from "./layoutStore.ts";
 import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
 
 /** `value` as a context: "" for the space's own, a folder of the space that
@@ -65,19 +65,22 @@ export function forgottenContexts<T>(
   return kept.length === Object.keys(records).length ? undefined : Object.fromEntries(kept);
 }
 
-/** The guides, look and card mode kept for `context`, each null where none
- * was. */
-export async function contextViewFor(spaceRoot: string, context: string): Promise<ContextViewResponse> {
-  const record = (await readContextViews(spaceRoot))[context];
-  return { guides: record?.guides ?? null, look: record?.look ?? null, cardMode: record?.cardMode ?? null };
+/** What is kept for `context`, each null where nothing was. */
+export async function contextPicksFor(spaceRoot: string, context: string): Promise<ContextPicksResponse> {
+  const record = (await readContextPicks(spaceRoot))[context];
+  return {
+    guides: record?.guides ?? null,
+    look: record?.look ?? null,
+    cardMode: record?.cardMode ?? null,
+    chatModel: record?.chatModel ?? null,
+    chatEffort: record?.chatEffort ?? null,
+  };
 }
 
-/** Keeps whichever of the guides, look and card mode `change` gives for
- * `context`. */
-export async function rememberContextView(
-  spaceRoot: string,
-  context: string,
-  change: ContextViewRecord,
-): Promise<void> {
-  await updateContextViews(spaceRoot, (views) => ({ ...views, [context]: { ...views[context], ...change } }));
+/** Keeps whichever fields `change` gives for `context`. */
+export async function rememberContextPicks(spaceRoot: string, context: string, change: ContextPicks): Promise<void> {
+  await updateContextPicks(spaceRoot, (picks) => ({
+    ...picks,
+    [context]: { ...picks[context], ...change },
+  }));
 }

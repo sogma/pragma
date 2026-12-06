@@ -64,7 +64,7 @@ import { toggleGuides } from "./lib/videoGuides.ts";
 import { toggleLook } from "./lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "./lib/videoPlayer.ts";
 import { createPage, fitPage, loadPage, PAGE_PREVIEW_SCALE, releasePage } from "./notePreview.ts";
-import { contextView } from "./services/contextViews.ts";
+import { contextView } from "./services/contextPicks.ts";
 import type { DialogService } from "./services/dialog.ts";
 import type { FormatRegistry } from "./services/formats.ts";
 import { focusMediaField, mediaFieldPath, mediaStrip } from "./services/mediaField.ts";

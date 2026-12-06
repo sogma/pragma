@@ -3219,6 +3219,9 @@ describe("API contract — libraries", () => {
         body: JSON.stringify(body),
       });
     const get = (route: string) => fetch(`${testServer.baseUrl}${route}`);
+    // A chat is listed in its folder's scope only while the folder opens one.
+    await mkdir(path.join(testServer.spaceRoot, "notes"), { recursive: true });
+    await writeFile(path.join(testServer.spaceRoot, "notes", "AGENTS.md"), "---\npragma:\n---\n");
     const chat = newChat();
     expect((await post("/api/chat?folderPath=", { chat, scope: "notes", message: "Plan act two\nmore" })).status).toBe(
       400,

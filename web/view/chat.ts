@@ -98,8 +98,8 @@ const GLIDE: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0
 
 export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
-   * and the picker of an image card's model. */
-  chatPick: Pick<ChatPick, "request" | "imageModel">;
+   * the scope whose model they name, and the picker of an image card's model. */
+  chatPick: Pick<ChatPick, "request" | "follow" | "imageModel">;
   /** What the writer sees: what the next turn is about, and which scope's
    * chat shows. */
   screen(): ChatScreen;
@@ -144,7 +144,8 @@ export interface Chat {
 // its cards and the notes on what the writer decided, in a card or in the
 // editor, land there, whichever chat shows by then.
 interface Thread {
-  readonly scope: string;
+  // Where the host places the chat, which a turn or a gone folder can change.
+  scope: string;
   readonly chat: string;
   // Kept whole while another chat shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
@@ -158,6 +159,9 @@ interface Thread {
   // Its turns' change cards, whose open tabs learn when the chat is deleted.
   readonly changeSets: ChangeSet[];
 }
+
+// What a chat placed here from a folder gone since says of where it began.
+const cameFrom = (folder: string) => `from ${folderTitle(folder)}`;
 
 function newThread(scope: string, reopens = false): Thread {
   const transcript = document.createElement("div");
@@ -257,11 +261,15 @@ export function wireChat(deps: ChatDeps): Chat {
     if (glide) messages.scrollTop = glide.to;
     stopGlide();
     showing.scrollTop = messages.scrollTop;
+    // Another scope's list is read again: a folder deleted or moved since
+    // has taken its chats elsewhere.
+    if (thread.scope !== showing.scope) void readChats();
     showing = thread;
     threads.set(thread.scope, thread);
     opened.set(thread.chat, thread);
     messages.replaceChildren(thread.transcript, recent);
     messages.scrollTop = thread.scrollTop;
+    deps.chatPick.follow(thread.scope);
     renderHeader();
     renderRecent();
     syncTyping();
@@ -282,10 +290,13 @@ export function wireChat(deps: ChatDeps): Chat {
   const scopeChats = (scope: string) => (chats ?? []).filter((chat) => chat.scope === scope);
 
   // The scope's latest kept chat takes the place of its first one, once read,
-  // unless the writer has started that one or moved on by then.
+  // unless the writer has started that one or moved on by then. A chat placed
+  // here from a folder gone since is listed, never reopened.
   async function reopenLatest(thread: Thread): Promise<void> {
     thread.reopens = false;
-    const latest = (chats ?? (await (listing ?? readChats()))).find((chat) => chat.scope === thread.scope);
+    const latest = (chats ?? (await (listing ?? readChats()))).find(
+      (chat) => chat.scope === thread.scope && chat.formerScope === undefined,
+    );
     const log = latest && (await fetchChat(latest.id).catch(() => undefined));
     if (!log || thread.transcript.childElementCount > 0 || threads.get(thread.scope) !== thread) return;
     const reopened = restored(log);
@@ -327,7 +338,11 @@ export function wireChat(deps: ChatDeps): Chat {
 
   async function openKept(chat: ChatSummary): Promise<void> {
     const open = opened.get(chat.id);
-    if (open) return show(open);
+    if (open) {
+      if (threads.get(open.scope) === open) threads.delete(open.scope);
+      open.scope = chat.scope;
+      return show(open);
+    }
     try {
       show(restored(await fetchChat(chat.id)));
     } catch (error) {
@@ -356,7 +371,10 @@ export function wireChat(deps: ChatDeps): Chat {
       const when = document.createElement("span");
       when.className = "caption chat-recent-when";
       when.textContent = shortWhen(chat.updated);
-      row.append(title, when);
+      row.append(title);
+      if (chat.formerScope !== undefined)
+        row.append(el("span", "caption chat-recent-from", cameFrom(chat.formerScope)));
+      row.append(when);
       row.addEventListener("click", () => void openKept(chat));
       row.addEventListener("contextmenu", (event) => {
         event.preventDefault();
@@ -394,7 +412,9 @@ export function wireChat(deps: ChatDeps): Chat {
       rows.push({
         label: chat.title,
         group,
-        detail: shortWhen(chat.updated),
+        detail: [chat.formerScope === undefined ? "" : cameFrom(chat.formerScope), shortWhen(chat.updated)]
+          .filter(Boolean)
+          .join(" · "),
         checked: () => showing.chat === chat.id,
         run: () => openKept(chat),
         rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },

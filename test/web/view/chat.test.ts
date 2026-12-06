@@ -99,7 +99,11 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     <div id="pane-host"></div>`;
   screen = { focused: { view: "none" }, scopes: { focused: undefined, shown: [] } };
   const deps: ChatDeps = {
-    chatPick: { request: () => ({ model: "", effort: "high", mode }), imageModel: () => imagePicker() },
+    chatPick: {
+      request: () => ({ model: "", effort: "high", mode }),
+      follow: () => {},
+      imageModel: () => imagePicker(),
+    },
     screen: () => screen,
     flushPendingSave: async () => {},
     proposals: { propose: () => undefined, decideProposal: () => false, showProposalLine: () => false },
@@ -513,6 +517,17 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
+  it("has the chips name the model of the scope whose chat shows", () => {
+    const follow = vi.fn();
+    setup("suggesting", {
+      chatPick: { request: () => ({ model: "", effort: "high", mode: "suggesting" }), follow, imageModel: imagePicker },
+    });
+    look("projects/a", "projects/a");
+    look("projects/b", "projects/a", "projects/b");
+    look("projects/b", "projects/b");
+    expect(follow.mock.calls).toEqual([["projects/a"], ["projects/b"]]);
+  });
+
   it("keeps the chat showing while the focused tab is in no scope", () => {
     look("projects/a", "projects/a");
     look(undefined);
@@ -779,6 +794,48 @@ describe("a kept chat", () => {
     expect(items[1]?.rightClickMenu).toEqual({ menu: CHAT_ROW_MENU, arg: today });
   });
 
+  it("lists a chat from a folder gone since with the scope's own, saying where it began, and never reopens it", async () => {
+    const orphan = { ...kept("o", "Old a"), formerScope: "projects/a" };
+    const own = kept("b", "Root chat", "", 1);
+    vi.mocked(fetchChats).mockResolvedValue([orphan, own]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: own, entries: [{ kind: "asked", text: "hi" }] });
+    const deps = setup();
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    expect(fetchChat).toHaveBeenCalledTimes(1);
+    expect(fetchChat).toHaveBeenCalledWith(own.id);
+
+    newChatButton().click();
+    expect(recentRows()).toEqual(["Old a", "Root chat"]);
+    const from = [...document.querySelectorAll(".chat-recent-row")].map((row) =>
+      row.querySelector(".chat-recent-from"),
+    );
+    expect(from.map((el) => el?.textContent)).toEqual(["from a", undefined]);
+
+    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+    expect(items.find((item) => item.label === "Old a")?.detail).toMatch(/^from a · /);
+    expect(items.find((item) => item.label === "Root chat")?.detail).not.toContain("from");
+  });
+
+  it("shows a chat opened before its folder went in the scope it is listed in now", async () => {
+    setup();
+    look("projects/a", "projects/a");
+    await say("about a");
+    const id = chatSent(0) ?? "";
+    vi.mocked(fetchChats).mockResolvedValue([{ ...kept("a", "about a"), id, formerScope: "projects/a" }]);
+
+    // The folder's tab closed with it; the space's chat reads the list again.
+    look("", "");
+    expect(scopeName()).toBe("Space");
+    await vi.waitFor(() => expect(recentRows()).toEqual(["about a"]));
+    document.querySelector<HTMLElement>(".chat-recent-row")?.click();
+    await vi.waitFor(() => expect(transcript()).toEqual(["about a", "Noted."]));
+    expect(scopeName()).toBe("Space");
+    look("", "");
+    expect(transcript()).toEqual(["about a", "Noted."]);
+  });
+
   it("renames a chat, and deletes the one showing, a new chat in its place", async () => {
     const today = kept("a", "Act two");
     vi.mocked(fetchChats).mockResolvedValue([today]);
@@ -831,6 +888,7 @@ describe("an image card", () => {
     setup("suggesting", {
       chatPick: {
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
+        follow: () => {},
         imageModel: () => imagePicker("gemini/nano"),
       },
     });
@@ -883,6 +941,7 @@ describe("an image card", () => {
     setup("suggesting", {
       chatPick: {
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
+        follow: () => {},
         imageModel: () => imagePicker("", true),
       },
     });
@@ -1060,7 +1119,11 @@ describe("an image card", () => {
   it("says when the model picked takes fewer references than the card has", async () => {
     const picker = imagePicker("gemini/nano", false, { model: "Nano Banana", images: 1 });
     setup("suggesting", {
-      chatPick: { request: () => ({ model: "", effort: "high", mode: "suggesting" }), imageModel: () => picker },
+      chatPick: {
+        request: () => ({ model: "", effort: "high", mode: "suggesting" }),
+        follow: () => {},
+        imageModel: () => picker,
+      },
     });
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();

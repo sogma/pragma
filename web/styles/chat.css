@@ -281,6 +281,15 @@
   flex: none;
 }
 
+/* A long folder name gives way before the title does. */
+.chat-recent-from {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chat-recent-all {
   align-self: flex-start;
   padding: 4px 10px;

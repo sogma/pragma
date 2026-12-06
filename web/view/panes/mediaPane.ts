@@ -55,7 +55,7 @@ import { describeLoaded, readSvgStandInSize } from "../../lib/svgSize.ts";
 import { type GuidesChoice, toggleGuides } from "../../lib/videoGuides.ts";
 import { type LutChoice, toggleLook } from "../../lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "../../lib/videoPlayer.ts";
-import { contextView } from "../../services/contextViews.ts";
+import { contextView } from "../../services/contextPicks.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { videoLoop, videoVolume } from "../../services/settings.ts";
