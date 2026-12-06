@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryRow, Tab } from "../../../web/core/apiClient.ts";
+import { noteDocumentLock } from "../../../web/core/documentLocks.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import { createEditorPanes, type EditorPane, type PaneTabKind } from "../../../web/services/editorPanes.ts";
@@ -492,6 +493,20 @@ describe("createEditorGroupView", () => {
     group.renderTabs(tabs, 0);
     expect(locks()[4]).toBeUndefined();
     expect(pills[4].hasAttribute("aria-description")).toBe(false);
+  });
+
+  it("locks a Table's tab once a read finds it locked, and unlocks it once one doesn't", () => {
+    const { stripHost, group } = setup();
+    const tabs: Tab[] = [{ kind: "table", path: "old.table.html" }];
+    const lock = () => stripHost.querySelector<HTMLElement>(".editor-tab-lock")?.dataset.tooltip;
+    group.renderTabs(tabs, 0);
+    expect(lock()).toBeUndefined();
+    noteDocumentLock("old.table.html", "newer-format");
+    group.renderTabs(tabs, 0);
+    expect(lock()).toBe("Read only: saved in a newer format");
+    noteDocumentLock("old.table.html", undefined);
+    group.renderTabs(tabs, 0);
+    expect(lock()).toBeUndefined();
   });
 
   it("gives a pill its entry's tree glyph, and none to a plain file", () => {

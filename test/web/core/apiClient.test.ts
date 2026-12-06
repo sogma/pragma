@@ -3,6 +3,7 @@ import { formatWrittenPaths, WRITTEN_HEADER } from "../../../src/protocol/api.ts
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import {
   ApiError,
+  fetchFile,
   fetchLibraryFolder,
   fetchSiteSettings,
   fetchTree,
@@ -18,6 +19,7 @@ import {
   SaveConflictError,
   sandboxGenerate,
 } from "../../../web/core/apiClient.ts";
+import { documentLockOf, onDocumentLocks } from "../../../web/core/documentLocks.ts";
 import { onWritten } from "../../../web/core/written.ts";
 
 // This module is meant to stay a leaf (fetch, types and the notice of what a
@@ -32,6 +34,31 @@ function jsonResponse(body: unknown, init?: { status?: number; ok?: boolean }): 
     headers: { "content-type": "application/json" },
   });
 }
+
+describe("fetchFile", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Each read says whether the file may be saved; the tabs' locks follow the
+  // latest one, by the path the tab asked for.
+  it("notes a read's lock against saving for the path asked, and a later read's lifting of it", async () => {
+    const table = { kind: "table", path: "shots.table.html", revision: "r", version: "9.0", columns: [], rows: [] };
+    const fetchMock = vi.fn(async () => jsonResponse({ ...table, locked: "newer-format" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const told = vi.fn();
+    const stop = onDocumentLocks(told);
+
+    await fetchFile("shots.table.html");
+    expect(documentLockOf("shots.table.html")).toBe("newer-format");
+    await fetchFile("shots.table.html");
+    expect(told).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockImplementation(async () => jsonResponse(table));
+    await fetchFile("shots.table.html");
+    expect(documentLockOf("shots.table.html")).toBeUndefined();
+    expect(told).toHaveBeenCalledTimes(2);
+    stop();
+  });
+});
 
 describe("fetchTree", () => {
   let fetchMock: ReturnType<typeof vi.fn>;

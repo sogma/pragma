@@ -20,9 +20,9 @@ import {
   folderTitle,
   isForeignRootTab,
   pageKind,
-  readOnlyReason,
   skillFileLabel,
   stripExtension,
+  tabLockReason,
 } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
 import { dateTimeLabel, versionWhen } from "../lib/dateText.ts";
@@ -351,7 +351,7 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
 
   // Derived on every draw, so a library's permission flipping shows at once.
   // Before the sync mark, which is put in later, against the close button.
-  const reason = readOnlyReason(tab);
+  const reason = tabLockReason(tab);
   let lock = pill.querySelector<HTMLElement>(":scope > .editor-tab-lock");
   if (reason === undefined) {
     lock?.remove();

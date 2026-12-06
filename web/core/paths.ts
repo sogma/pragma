@@ -33,6 +33,7 @@ import {
 import { countText } from "../lib/dom.ts";
 import type { PendingCreate } from "../lib/inlineEdit.ts";
 import { type SpaceTreeNode, type Tab, tabPath } from "./apiClient.ts";
+import { documentLockOf } from "./documentLocks.ts";
 import { isWritableRoot, libraryName } from "./libraries.ts";
 
 // The whole extension comes off, compound ones included — the tree's icon
@@ -404,6 +405,16 @@ export function isTrashedPath(path: string): boolean {
  * A user skill's file and a trashed one are only ever read. */
 export function isReadOnlyTab(tab: { kind: string; path?: string; address?: string }): boolean {
   return readOnlyReason(tab) !== undefined;
+}
+
+/** What a tab's lock says: why its file can't be edited, or for a Table the
+ * last read found locked against saving, why it can't be saved. */
+export function tabLockReason(tab: Tab): string | undefined {
+  const reason = readOnlyReason(tab);
+  if (reason !== undefined || tab.kind !== "table") return reason;
+  const lock = documentLockOf(tab.path);
+  if (lock === "unreadable") return "Read only: its markup couldn't be read";
+  return lock === "newer-format" ? "Read only: saved in a newer format" : undefined;
 }
 
 /** The path of the sidebar row a tab's file has, for its highlight: a

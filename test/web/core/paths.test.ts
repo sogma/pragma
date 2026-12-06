@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FolderEntry } from "../../../src/protocol/api.ts";
 import { basenameOf, dirnameOf } from "../../../src/protocol/rootedPath.ts";
 import type { LibraryRow, SpaceTreeNode, Tab } from "../../../web/core/apiClient.ts";
+import { noteDocumentLock } from "../../../web/core/documentLocks.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import {
   activeRowPath,
@@ -31,6 +32,7 @@ import {
   rawTabKind,
   readOnlyReason,
   stripExtension,
+  tabLockReason,
   tableContentsLabel,
   treeDropEffect,
   treeTakesDrag,
@@ -133,6 +135,21 @@ describe("folderTitle", () => {
     setLibraryPermissions([{ id: "footage", label: "Footage" } as LibraryRow]);
     expect(folderTitle("lib:footage")).toBe("Footage");
     expect(folderTitle("")).toBe("Space");
+  });
+});
+
+describe("tabLockReason", () => {
+  it("adds a Table a read found locked to what can't be edited, saying which lock", () => {
+    noteDocumentLock("old.table.html", "newer-format");
+    noteDocumentLock("broken.table.html", "unreadable");
+    noteDocumentLock("old.flow.html", "newer-format");
+    expect(tabLockReason({ kind: "table", path: "old.table.html" })).toBe("Read only: saved in a newer format");
+    expect(tabLockReason({ kind: "table", path: "broken.table.html" })).toBe("Read only: its markup couldn't be read");
+    expect(tabLockReason({ kind: "table", path: "fine.table.html" })).toBeUndefined();
+    expect(tabLockReason({ kind: "flow", path: "old.flow.html" })).toBeUndefined();
+    expect(tabLockReason({ kind: "trash", name: "a.md" })).toBe("Read only: in the trash");
+    noteDocumentLock("old.table.html", undefined);
+    expect(tabLockReason({ kind: "table", path: "old.table.html" })).toBeUndefined();
   });
 });
 

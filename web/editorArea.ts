@@ -15,6 +15,7 @@ import { basenameOf, dirnameOf, parseRootedPath } from "../src/protocol/rootedPa
 import { isAppletFile, isMarkdownFile } from "../src/protocol/types.ts";
 import { type FileResponse, isCarriedTab, putFile, type Tab, tabCopyKey, tabPath } from "./core/apiClient.ts";
 import type { PaneSelection } from "./core/chatContext.ts";
+import { onDocumentLocks } from "./core/documentLocks.ts";
 import { onLibraryNames } from "./core/libraries.ts";
 import {
   displayName,
@@ -1213,6 +1214,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   spaceTree.onLibraryTreeLoaded(noteSpaceChanged);
   // A renamed library keeps its paths, so its tab and its top folder's title
   // are told rather than finding out from a tab change.
+  // A Table found locked, or no longer, as it is read.
+  onDocumentLocks(() => {
+    for (const group of workspace.groups()) renderStrip(group);
+  });
   onLibraryNames(() => {
     for (const group of workspace.groups()) {
       renderStrip(group);

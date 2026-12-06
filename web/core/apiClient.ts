@@ -213,6 +213,7 @@ import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import type { DocumentType, TableShape } from "../../src/protocol/types.ts";
 import type { ChangeView } from "./changeView.ts";
+import { noteDocumentLock } from "./documentLocks.ts";
 import { notifyWritten } from "./written.ts";
 
 // The wire contract's shapes, re-exported so a caller imports a request or
@@ -1265,8 +1266,14 @@ export async function postSetGroups(groups: LayoutGroup[], focusedGroup: number)
   });
 }
 
+// Every read says whether its file is locked against saving, so each one is
+// noted for the tabs that show it.
 export async function fetchFile(filePath: string): Promise<FileResponse> {
-  return request<FileResponse>(`/api/file?path=${encodeURIComponent(filePath)}`, { fallback: "Failed to load file" });
+  const file = await request<FileResponse>(`/api/file?path=${encodeURIComponent(filePath)}`, {
+    fallback: "Failed to load file",
+  });
+  noteDocumentLock(filePath, "locked" in file ? file.locked : undefined);
+  return file;
 }
 
 // Thrown when the file no longer has the revision the save named:
