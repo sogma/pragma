@@ -16,7 +16,6 @@ import {
 import {
   dirnameOf,
   formatRootedPath,
-  isLibraryPath,
   isLibraryRoot,
   isWithin,
   type PathRoot,
@@ -157,7 +156,10 @@ function libraryCache<T>(fetch: (id: string) => Promise<T>) {
 const libraryTrees = libraryCache(fetchLibraryTree);
 const libraryPaths = libraryCache(fetchLibraryPaths);
 
+/** A library's tree, its listing asked for beside it: a tab opened from the
+ * tree reads its scope from the listing. */
 export async function loadLibraryTree(id: string): Promise<SpaceTreeNode[]> {
+  void libraryPaths.load(id);
   return (await libraryTrees.load(id)) ?? [];
 }
 
@@ -393,10 +395,24 @@ export function resolvePathFrom(docPath: string, written: string, form: PathForm
   return resolveWrittenPath(dirnameOf(docPath), written, form, pathIndexOf);
 }
 
-/** The folders a scope opens over in the root `path` sits in, for writing a
- * path from there. A library is one scope. */
+/** The folders a scope opens over in the root the rooted path `path` sits
+ * in, for writing a path from there. None while a library's listing is
+ * still to land: that one is asked for. */
 export function scopesOf(path: string): ReadonlySet<string> {
-  return isLibraryPath(path) || !currentPaths ? new Set() : indexesOf(currentPaths).scopes;
+  const listing = listingOf(path);
+  return listing ? indexesOf(listing).scopes : new Set();
+}
+
+// The listing of the root `path` sits in, a library's asked for when it
+// hasn't landed.
+function listingOf(path: string): RootPathsResponse | undefined {
+  let root: PathRoot;
+  try {
+    root = parseRootedPath(path).root;
+  } catch {
+    return undefined;
+  }
+  return isLibraryRoot(root) ? libraryPaths.get(root.library) : currentPaths;
 }
 
 /** How a document in the folder `docDir` writes a path to `target`, by the
@@ -520,6 +536,17 @@ interface TreeNames {
 // resolves every capitalised run on screen on each redraw.
 const treeNames = new WeakMap<SpaceTreeNode[], TreeNames>();
 
+// A library's names come from its listing, which its tree may not have read.
+const listingTreeNames = new WeakMap<RootPathsResponse, TreeNames>();
+function listingNames(listing: RootPathsResponse): TreeNames {
+  let names = listingTreeNames.get(listing);
+  if (!names) {
+    names = { files: listing.files, worlds: new Map() };
+    listingTreeNames.set(listing, names);
+  }
+  return names;
+}
+
 function namesOf(tree: SpaceTreeNode[]): TreeNames {
   let names = treeNames.get(tree);
   if (!names) {
@@ -532,7 +559,7 @@ function namesOf(tree: SpaceTreeNode[]): TreeNames {
 
 /** What a name in the screenplay at `docPath` links to, by its world: the
  * folder its scope's World setting names. Undefined for a screenplay no scope
- * gives one, a library's among them, since a library opens no scope. */
+ * gives one. */
 export function worldNameResolver(docPath: string): ((name: string) => string | undefined) | undefined {
   let rooted: RootedPath;
   try {
@@ -541,10 +568,11 @@ export function worldNameResolver(docPath: string): ((name: string) => string | 
     return undefined;
   }
   const { root, path } = rooted;
-  if (isLibraryRoot(root)) return undefined;
-  const names = namesOf(currentTree);
-  const folder = worldFolder(scopeBlock, path);
+  const library = isLibraryRoot(root) ? libraryPaths.get(root.library) : undefined;
+  if (isLibraryRoot(root) && !library) return undefined;
+  const folder = worldFolder(scopeBlockIn(path), path);
   if (folder === undefined) return undefined;
+  const names = library ? listingNames(library) : namesOf(currentTree);
   let world = names.worlds.get(folder);
   if (!world) {
     world = createWorldIndex(names.files, folder);
@@ -562,6 +590,13 @@ export function worldNameResolver(docPath: string): ((name: string) => string | 
  * whose block holds no settings. "" is the space's own. */
 export function scopeBlock(folder: string): unknown {
   return currentPaths?.settings?.[folder];
+}
+
+/** `scopeBlock` for the root the rooted path `path` sits in, a library's
+ * included, its folders named within that root. */
+export function scopeBlockIn(path: string): (folder: string) => unknown {
+  const listing = listingOf(path);
+  return (folder) => listing?.settings?.[folder];
 }
 
 /** Whether the space folder at `folder` holds a document of `type` anywhere

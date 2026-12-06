@@ -313,7 +313,7 @@ export function mountSpaceRoutes(
   app.all("/api/space/paths", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
     c.header(CHANGES_HEADER, changes.version(spaceRoot));
-    return c.json<RootPathsResponse>(await listRootPaths(spaceRoot, "space"));
+    return c.json<RootPathsResponse>(await listRootPaths(spaceRoot));
   });
 
   app.all("/api/space/search", async (c) => {
@@ -386,7 +386,7 @@ export function mountSpaceRoutes(
     const library = readLibraries(spaceRoot).find((entry) => entry.id === c.req.param("id"));
     if (!library) return c.text("Unknown library", 404);
     c.header(CHANGES_HEADER, changes.version(library.path));
-    return c.json<RootPathsResponse>(await listRootPaths(library.path, "library"));
+    return c.json<RootPathsResponse>(await listRootPaths(library.path));
   });
 
   // Each tree's version (changeFeeds.ts): the space's always, a library's

@@ -278,8 +278,9 @@ describe("formatWrittenPath", () => {
     expect(write("projects", "projects/a/x.md", ["projects/a"])).toBe("/projects/a/x.md");
   });
 
-  it("writes a library as one scope", () => {
-    expect(write("lib:footage/notes", "lib:footage/stills/a b.png", ["notes"])).toBe("../stills/a%20b.png");
+  it("writes within a library by the library's own scopes", () => {
+    expect(write("lib:footage/notes", "lib:footage/stills/a b.png", [])).toBe("../stills/a%20b.png");
+    expect(write("lib:footage/notes", "lib:footage/stills/a b.png", ["notes"])).toBe("/stills/a%20b.png");
   });
 
   it("ends a folder in `/`, the document's own root included", () => {

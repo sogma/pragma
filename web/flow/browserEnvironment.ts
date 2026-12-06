@@ -222,7 +222,7 @@ export function createFlowContext(
         }
       : browserSandbox,
     decodeImageDimensions,
-    scopes: async () => scopesOf(flow.flowPath),
+    scopes: async (dir) => scopesOf(dir),
     clock: readClock(new Date()),
   };
 }

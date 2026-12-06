@@ -2068,6 +2068,41 @@ describe("runChatOn", () => {
       await writeFile(path.join(library, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
     });
 
+    it("in a chat of its own, proposes only inside that chat's folder, never in the space", async () => {
+      give("read-write");
+      await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
+      const model = scripted([
+        {
+          toolCall: {
+            name: "propose_create_document",
+            input: { parentPath: "lib:footage/day 1", name: "b.md", type: "file" },
+          },
+        },
+        {
+          toolCall: {
+            name: "propose_create_document",
+            input: { parentPath: "lib:footage", name: "c.md", type: "file" },
+          },
+        },
+        { toolCall: { name: "read_space_file", input: { path: "outline.md" } } },
+        { toolCall: { name: "propose_edit_file", input: { path: "outline.md", newContent: "# Outline\n\nMore.\n" } } },
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { scope: "lib:footage/day 1" });
+
+      expect(result.changes?.map((change) => (change.kind === "create" ? change.name : change.path))).toEqual(["b.md"]);
+      expect(toolOutput(model, 2)).toContain("`lib:footage/c.md` is outside this chat's folder `lib:footage/day 1`");
+      expect(toolOutput(model, 4)).toContain("`outline.md` is outside this chat's folder `lib:footage/day 1`");
+    });
+
+    it("refuses a turn in a chat of its own while its copilot can't see it", async () => {
+      give("none");
+      await expect(
+        runChatOn(scripted([{ text: "ok" }]), spaceRoot, { view: "none" }, [], "hi", { scope: "lib:footage" }),
+      ).rejects.toThrow("The copilot can't see this library");
+    });
+
     it("lists each library the space declares, and what the copilot may do there", async () => {
       const closed = tempDir("pragma-chat-library-closed-");
       giveSpaceLibraries(configDir, spaceRoot, [

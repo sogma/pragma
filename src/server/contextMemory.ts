@@ -5,21 +5,18 @@
 // folder when that moves, and goes when that is deleted.
 import { stat } from "node:fs/promises";
 import type { ContextPicksResponse } from "../protocol/api.ts";
-import { isLibraryRoot } from "../protocol/rootedPath.ts";
 import { readContextPicks, updateContextPicks } from "./layout.ts";
 import type { ContextPicks } from "./layoutStore.ts";
 import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
 
-/** `value` as a context: "" for the space's own, a folder of the space that
- * is there, or the top of a library located here, spelled as on disk.
- * Undefined for anything else, a library's own folders included, a library
- * being one scope. */
+/** `value` as a context: "" for the space's own, or a folder of the space
+ * or of a library located here that is there, spelled as on disk. Undefined
+ * for anything else. */
 export async function readContext(spaceRoot: string, value: unknown): Promise<string | undefined> {
   if (typeof value !== "string") return undefined;
   if (value === "") return "";
   try {
     const resolved = resolveRootedPath(spaceRoot, value, "read");
-    if (isLibraryRoot(resolved.rooted.root) && resolved.rooted.path !== "") return undefined;
     if (!(await stat(resolved.filePath)).isDirectory()) return undefined;
     return formatWithinRoot(resolved, resolved.filePath);
   } catch {

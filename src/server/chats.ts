@@ -18,8 +18,8 @@ import type {
 import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { referenceMentions } from "../protocol/referenceMentions.ts";
-import { hasPathScheme } from "../protocol/rootedPath.ts";
-import { type ScopeFolders, scopeOf } from "../protocol/scopes.ts";
+import { isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
+import { rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
 import {
   type ChatEvent,
@@ -33,6 +33,7 @@ import {
 } from "./chatLog.ts";
 import { type ChatImageData, chatStore } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
+import { readLibraries } from "./libraries.ts";
 import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
@@ -75,24 +76,50 @@ export async function openChat(spaceRoot: string, chatId: string): Promise<ChatL
 }
 
 // A chat whose folder no longer opens a scope, deleted or its AGENTS.md
-// changed, belongs to the scope holding that folder now: the space's own
-// when none does. Worked out at each read and never written, so a folder
-// back from the Trash gets its chats back.
-function placed(chat: ChatSummary, scopes: ScopeFolders): ChatSummary {
-  const scope = scopeOf(scopes, chat.scope);
+// changed, belongs to the scope holding that folder now, in its own root.
+// A library not located here shows its chats in the space's own. Worked out
+// at each read and never written, so a folder back from the Trash, or a
+// library located again, gets its chats back.
+function placed(chat: ChatSummary, scopesFor: ScopesByRoot): ChatSummary {
+  const scope = homeOf(chat.scope, scopesFor);
   return scope === chat.scope ? chat : { ...chat, scope, formerScope: chat.scope };
 }
 
+function homeOf(scope: string, scopesFor: ScopesByRoot): string {
+  const scopes = scopesFor(scope);
+  return scopes ? rootedScopeOf(scopes, scope) : "";
+}
+
+/** The scope folders of the root holding a rooted path, undefined for a
+ * library not located here. */
+type ScopesByRoot = (rooted: string) => ScopeFolders | undefined;
+
 // The scope folders as the disk has them, each folder read once a call.
-function scopesNow(spaceRoot: string): ScopeFolders {
-  const onDisk = scopesOnDisk(spaceRoot);
-  const known = new Map<string, boolean>();
-  return {
-    has(folder) {
-      const opens = known.get(folder) ?? onDisk.has(folder);
-      known.set(folder, opens);
-      return opens;
-    },
+function scopesNow(spaceRoot: string): ScopesByRoot {
+  const located = new Map(readLibraries(spaceRoot).map((library) => [library.id, library.path]));
+  const roots = new Map<string, ScopeFolders>();
+  return (rooted) => {
+    let root: RootedPath["root"];
+    try {
+      root = parseRootedPath(rooted).root;
+    } catch {
+      return undefined;
+    }
+    const dir = isLibraryRoot(root) ? located.get(root.library) : spaceRoot;
+    if (dir === undefined) return undefined;
+    const kept = roots.get(dir);
+    if (kept) return kept;
+    const onDisk = scopesOnDisk(dir);
+    const known = new Map<string, boolean>();
+    const scopes: ScopeFolders = {
+      has(folder) {
+        const opens = known.get(folder) ?? onDisk.has(folder);
+        known.set(folder, opens);
+        return opens;
+      },
+    };
+    roots.set(dir, scopes);
+    return scopes;
   };
 }
 
@@ -139,7 +166,7 @@ export async function runChatTurn(
     // scope it shows in, for good: its copilot may change only what its
     // scope holds, and a gone folder holds nothing.
     const kept = chatScope(events);
-    const home = events.length === 0 ? kept : scopeOf(scopesOnDisk(spaceRoot), kept);
+    const home = events.length === 0 ? kept : homeOf(kept, scopesNow(spaceRoot));
     if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
     await store.append(spaceId, chat, [...started, { type: "asked", at: Date.now(), text: message }]);
     const images: ChatImages = {
@@ -315,10 +342,9 @@ export async function deleteChat(spaceRoot: string, chat: string): Promise<void>
 }
 
 /** Carries a folder's chats, and those of every folder in it, to where a
- * move put it, by space path. Best effort, as the move's other bookkeeping
+ * move put it, by rooted path. Best effort, as the move's other bookkeeping
  * is. */
 export async function moveChats(spaceRoot: string, from: string, to: string): Promise<void> {
-  if (hasPathScheme(from) || hasPathScheme(to)) return;
   try {
     const spaceId = spaceIdOf(spaceRoot);
     if (spaceId === undefined) return;

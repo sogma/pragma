@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { contextOfTab } from "../../../web/core/tabContext.ts";
 import { listSpace, unlistSpace } from "../support/spaceListing.ts";
 
@@ -22,11 +22,25 @@ describe("the context a tab is seen in", () => {
     expect(contextOfTab({ kind: "empty" })).toBe("");
   });
 
-  // A library is one scope, its own, as the space is at its top.
-  it("is, for a library's tab, the library's top, whatever folder of it the tab shows", () => {
+  it("is, for a library's tab, the library's top while no scope of it is known", () => {
     expect(contextOfTab({ kind: "image", path: "lib:footage/day1/a.png" })).toBe("lib:footage");
     expect(contextOfTab({ kind: "gallery", path: "lib:footage/day1" })).toBe("lib:footage");
     expect(contextOfTab({ kind: "gallery", path: "lib:footage" })).toBe("lib:footage");
     expect(contextOfTab({ kind: "image", path: "lib:renders/a.png" })).toBe("lib:renders");
+  });
+
+  it("is, for a library's tab, the scope it sits in by the library's own scopes", async () => {
+    const listing = { files: ["day1/a.png", "b.png"], folders: ["day1"], scopes: ["day1"] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(String(url).includes("/libraries/stills/paths") ? listing : [])),
+    );
+    contextOfTab({ kind: "image", path: "lib:stills/b.png" });
+    await vi.waitFor(() =>
+      expect(contextOfTab({ kind: "image", path: "lib:stills/day1/a.png" })).toBe("lib:stills/day1"),
+    );
+    expect(contextOfTab({ kind: "gallery", path: "lib:stills/day1" })).toBe("lib:stills/day1");
+    expect(contextOfTab({ kind: "image", path: "lib:stills/b.png" })).toBe("lib:stills");
+    vi.unstubAllGlobals();
   });
 });

@@ -300,15 +300,14 @@ export function readWrittenPaths(header: string | null): string[] {
 // GET /api/space/paths and /api/space/libraries/:id/paths: every file and
 // folder the root holds, shown in its tree or not, with dot-entries and links
 // left out, and the folders a scope opens over. What a written path is read
-// against, so a link's target never depends on which files the tree shows. A
-// library is one scope, so it lists none. Sends its version as a tree read does.
+// against, so a link's target never depends on which files the tree shows.
+// Sends its version as a tree read does.
 export interface RootPathsResponse {
   files: string[];
   folders: string[];
   scopes: string[];
   // Each scope's settings (docs/protocol.md, Scopes): its `pragma` value
-  // where that is a map, by the folder it opens over, "" for the space's own.
-  // Absent from a library's listing, whose AGENTS.md opens no scope.
+  // where that is a map, by the folder it opens over, "" for the root's own.
   settings?: Record<string, Record<string, unknown>>;
 }
 
@@ -337,12 +336,11 @@ export interface SpaceTreeNode {
   // name-as-tooltip. `assetsFolder` is where an image pasted into a
   // document under this site lands, site-relative.
   site?: { name: string; assetsFolder?: string };
-  // Only ever set, and only true, on a space's `AGENTS.md` that is its scope's
-  // own: the root's always, the space being the root scope, and any other
-  // whose frontmatter opens a scope over its folder. Its icon is then Pragma's
-  // mark.
+  // Only ever set, and only true, on an `AGENTS.md` that is its scope's own:
+  // the root's always, a root being a scope, and any other whose frontmatter
+  // opens a scope over its folder. Its icon is then Pragma's mark.
   opensScope?: boolean;
-  // Only ever set, and only true, on a space folder a scope's World setting
+  // Only ever set, and only true, on a folder a scope's World setting
   // names (docs/protocol.md, World names). Its icon is then the world's.
   world?: boolean;
   // Only ever set on a space's file that Pragma itself reads where it sits:
@@ -789,7 +787,7 @@ export type GraphEdgeKind =
   | "contains";
 
 // A scope nodes sit in: "" for the space's own, a folder an AGENTS.md opens
-// one over, or `lib:<id>` for a library, which is one scope.
+// one over, or `lib:<id>` for a library, whose entries the graph groups as one.
 export interface GraphScope {
   id: string;
   name: string;

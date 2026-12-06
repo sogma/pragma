@@ -27,7 +27,7 @@ import { type ClassFile, formatTimestamp, splitDocumentName } from "../protocol/
 import { documentIndex } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
 import { formatWithinRoot, isSpaceTarget, namedEntryPath, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
-import { buildTree, scopesOnDisk, spaceListing } from "./tree.ts";
+import { buildTree, rootScopesOnDisk, spaceListing } from "./tree.ts";
 
 function isFile(absolutePath: string): boolean {
   return lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile() ?? false;
@@ -35,7 +35,7 @@ function isFile(absolutePath: string): boolean {
 
 /** The scope `folder` sits in, as a rooted folder, by the scopes on disk. */
 export function scopeFolderOf(spaceRoot: string, folder: string): string {
-  return rootedScopeOf(scopesOnDisk(spaceRoot), folder);
+  return rootedScopeOf(rootScopesOnDisk(spaceRoot, folder), folder);
 }
 
 function classPlaceOf(spaceRoot: string, classPath: string): ClassPlace {

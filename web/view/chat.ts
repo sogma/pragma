@@ -16,10 +16,12 @@ import type {
   ChatSentence,
   ChatSummary,
   CreateEntryResponse,
+  LibraryRow,
   ProposedImage,
   TurnChange,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
+import { isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   type ChatMessage,
@@ -33,6 +35,7 @@ import {
   postRenameChat,
 } from "../core/apiClient.ts";
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
+import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { folderTitle, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
@@ -51,6 +54,7 @@ import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
+import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
@@ -132,6 +136,9 @@ export interface ChatDeps {
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
+  /** Runs a library's Properties, from a chat its copilot may not see. */
+  commands: Pick<CommandRegistry, "run">;
+  commandContext(): CommandContext;
 }
 
 /** The chat, kept on the scope the screen calls for. */
@@ -175,6 +182,36 @@ export function wireChat(deps: ChatDeps): Chat {
   const input = must<HTMLTextAreaElement>("#chat-input");
   const sendButton = must<HTMLButtonElement>("#chat-send");
   const typing = must<HTMLElement>("#chat-typing");
+
+  // A library's chat whose copilot may not see that library: the composer
+  // gives way to a line saying so, beside the way to change it. The server
+  // refuses such a turn anyway.
+  const unseen = el("div", "chat-unseen");
+  const propertiesButton = el("button", "btn", "Properties…");
+  propertiesButton.type = "button";
+  unseen.append(el("span", "", "The copilot can't see this library."), propertiesButton);
+  form.before(unseen);
+  function unseenLibrary(): LibraryRow | undefined {
+    let root: PathRoot;
+    try {
+      root = parseRootedPath(showing.scope).root;
+    } catch {
+      return undefined;
+    }
+    const row = isLibraryRoot(root) ? libraryRowOf(root.library) : undefined;
+    return row?.copilot === "none" ? row : undefined;
+  }
+  function syncUnseen(): void {
+    const row = unseenLibrary();
+    unseen.hidden = row === undefined;
+    form.hidden = row !== undefined;
+  }
+  propertiesButton.addEventListener("click", () => {
+    const row = unseenLibrary();
+    if (row) void deps.commands.run("library.properties", deps.commandContext(), { kind: "library", ...row });
+  });
+  onLibraryRows(syncUnseen);
+  void ensureLibraryPermissions();
 
   const header = createFrostHeader(messages, "chat-header");
   const scopeLabel = document.createElement("span");
@@ -495,6 +532,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function renderHeader(): void {
+    syncUnseen();
     setEntryIcon(scopeIcon, entryIconAt(showing.scope, "directory"));
     scopeName.textContent = folderTitle(showing.scope);
     if (showing.scope) scopeLabel.dataset.tooltip = showing.scope;

@@ -188,7 +188,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   let index: Promise<{ listing: RootPathsResponse; paths: PathIndex }> | undefined;
   const indexed = () => {
     index ??= (async () => {
-      const listing = options.listing ?? (await listRootPaths(spaceRoot, "space"));
+      const listing = options.listing ?? (await listRootPaths(spaceRoot));
       return { listing, paths: createPathIndex(listing) };
     })();
     return index;
@@ -238,7 +238,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   const libraryIndexed = (library: ReaderLibrary) => {
     let found = libraryIndexes.get(library.id);
     if (!found) {
-      found = listRootPaths(library.dir, "library").then((listing) => ({ listing, paths: createPathIndex(listing) }));
+      found = listRootPaths(library.dir).then((listing) => ({ listing, paths: createPathIndex(listing) }));
       libraryIndexes.set(library.id, found);
     }
     return found;

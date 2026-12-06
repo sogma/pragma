@@ -11,7 +11,7 @@ import { compareEntryNames, parseFolderSort } from "../protocol/folderSort.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
 import { pragmaFileRole, SITE_FILENAME } from "../protocol/pragmaFiles.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
-import { dirnameOf } from "../protocol/rootedPath.ts";
+import { dirnameOf, isLibraryRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import { isSettingsBlock, settingFolder, settingValue, WORLD_SETTING } from "../protocol/scopeSettings.ts";
 import { isAgentsFile, isScopeAgentsFile, opensScope, type ScopeFolders } from "../protocol/scopes.ts";
 import { type FileKind, fileKindForPath, hasKnownKind, isMarkdownFile } from "../protocol/types.ts";
@@ -19,6 +19,7 @@ import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { orderByFolder } from "./folderOrder.ts";
 import { readFolderProperties } from "./folderProperties.ts";
+import { readLibraries } from "./libraries.ts";
 import { namedEntryPath } from "./rootedFiles.ts";
 import { readSiteManifest } from "./sites.ts";
 import { walkSpace } from "./spaceWalk.ts";
@@ -108,7 +109,7 @@ export async function buildTree(
       atRoot: path.relative(root, dir) === "",
       inSite: entries.some((entry) => entry.isFile() && isNamed(entry.name, SITE_FILENAME)),
     };
-    const agents = treeRoot === "space" && entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
+    const agents = entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
     if (agents) {
       const scope = path.relative(root, dir).split(path.sep).join("/");
       const world = settingValue(documentIndex().frontmatter(path.join(dir, agents.name)).pragma, WORLD_SETTING);
@@ -137,7 +138,7 @@ export async function buildTree(
             // folder that came back empty holds only kinds this phase doesn't
             // list, and saying so by omission beats a row that opens onto nothing.
             return keepEmpty || children.length > 0
-              ? { name: entry.name, path: relative, type: "directory", children }
+              ? { name: entry.name, path: relative, type: "directory", children, ...world }
               : undefined;
           }
 
@@ -163,7 +164,7 @@ export async function buildTree(
 
         if (!isVisible(entry.name)) return undefined;
         const opens = () => opensScope(entry.name, () => documentIndex().frontmatter(absolute));
-        const scope = treeRoot === "space" && isScopeAgentsFile(relative, opens);
+        const scope = isScopeAgentsFile(relative, opens);
         const role = treeRoot === "space" ? pragmaFileRole(entry.name, place) : undefined;
         return {
           name: entry.name,
@@ -196,22 +197,21 @@ export async function buildTree(
 /** Every file and folder under `rootDir`, by the walk the tree takes but
  * with nothing left out for its kind: what a written path is read against.
  * A space's scopes come with it, read from each AGENTS.md's frontmatter. */
-export async function listRootPaths(rootDir: string, treeRoot: TreeRoot): Promise<RootPathsResponse> {
+export async function listRootPaths(rootDir: string): Promise<RootPathsResponse> {
   const { files, folders } = await walkSpace(rootDir, "fail");
   const scopes: string[] = [];
   const settings: Record<string, Record<string, unknown>> = {};
-  for (const file of treeRoot === "space" ? files : []) {
+  for (const file of files) {
     if (!isAgentsFile(file)) continue;
     const frontmatter = documentIndex().frontmatter(path.join(rootDir, ...file.split("/")));
     if (!Object.hasOwn(frontmatter, "pragma")) continue;
-    // The space is a scope whatever its own AGENTS.md says, so only its
+    // A root is a scope whatever its own AGENTS.md says, so only its
     // settings are listed, never its folder.
     const folder = dirnameOf(file);
     if (folder !== "") scopes.push(folder);
     if (isSettingsBlock(frontmatter.pragma)) settings[folder] = frontmatter.pragma;
   }
-  const listed = { files: files.sort(), folders: folders.sort(), scopes: scopes.sort() };
-  return treeRoot === "space" ? { ...listed, settings } : listed;
+  return { files: files.sort(), folders: folders.sort(), scopes: scopes.sort(), settings };
 }
 
 /** The folders a scope opens over in the space, asked one folder at a time:
@@ -234,6 +234,16 @@ export function scopesOnDisk(spaceRoot: string): ScopeFolders {
       );
     },
   };
+}
+
+/** The folders a scope opens over in the root holding the rooted path
+ * `rooted`: the space's, or a located library's. A library not located here
+ * has none, so its top is its one scope. */
+export function rootScopesOnDisk(spaceRoot: string, rooted: string): ScopeFolders {
+  const { root } = parseRootedPath(rooted);
+  if (!isLibraryRoot(root)) return scopesOnDisk(spaceRoot);
+  const library = readLibraries(spaceRoot).find((each) => each.id === root.library);
+  return library ? scopesOnDisk(library.path) : new Set<string>();
 }
 
 export interface FolderListingEntry {

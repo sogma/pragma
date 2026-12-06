@@ -3,15 +3,7 @@
 // here: a host hands one the folders its scopes open over, and never
 // restates it.
 import { isNamed } from "./entryName.ts";
-import {
-  basenameOf,
-  dirnameOf,
-  formatRootedPath,
-  isLibraryRoot,
-  parseRootedPath,
-  type RootedPath,
-  sameRoot,
-} from "./rootedPath.ts";
+import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath, type RootedPath, sameRoot } from "./rootedPath.ts";
 
 /** Whether the document at `path` opens a scope: an `AGENTS.md`, its name in
  * any case, whose frontmatter holds a `pragma` key. The key's presence is
@@ -58,18 +50,17 @@ export function scopeOf(scopes: ScopeFolders, path: string): string {
 }
 
 /** The scope the entry at the rooted path `rooted` sits in, as that scope's
- * folder's rooted path: in the space, the deepest one at or above it, "" for
- * the space's own; anywhere in a library, the library's top, a library being
- * one scope. `scopes` are the folders scopes open over in the space. */
+ * folder's rooted path: the deepest one at or above it, or its root's top.
+ * `scopes` are the folders scopes open over in that path's own root, never
+ * another's: the space's would scope a library's folders by the space's. */
 export function rootedScopeOf(scopes: ScopeFolders, rooted: string): string {
   const { root, path } = parseRootedPath(rooted);
-  return formatRootedPath({ root, path: isLibraryRoot(root) ? "" : scopeOf(scopes, path) });
+  return formatRootedPath({ root, path: scopeOf(scopes, path) });
 }
 
 /** Whether two entries sit in one scope, so a path between them is written
- * relative: the same root, and always within a library, a library being one
- * scope. `scopes` are the folders scopes open over in the space. */
+ * relative: the same root, and the same scope in it. `scopes` are the
+ * folders scopes open over in that root. */
 export function sameScope(scopes: ScopeFolders, a: RootedPath, b: RootedPath): boolean {
-  if (!sameRoot(a.root, b.root)) return false;
-  return isLibraryRoot(a.root) || scopeOf(scopes, a.path) === scopeOf(scopes, b.path);
+  return sameRoot(a.root, b.root) && scopeOf(scopes, a.path) === scopeOf(scopes, b.path);
 }

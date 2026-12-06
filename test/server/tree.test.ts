@@ -103,9 +103,11 @@ describe("buildTree — scopes", () => {
     expect(flagged(await buildTree(library, library, "space"))).toEqual(["scripts/AGENTS.md", "AGENTS.md"]);
   });
 
-  it("flags none in a library", async () => {
+  it("flags a library's the same way, its root being a scope too", async () => {
+    writeFileSync(path.join(library, "AGENTS.md"), "# Library\n");
     writeFileSync(path.join(library, "scripts/AGENTS.md"), "---\npragma:\n---\n");
-    expect(flagged(await buildTree(library, library, "library"))).toEqual([]);
+    writeFileSync(path.join(library, "shots/AGENTS.md"), "# Stills\n");
+    expect(flagged(await buildTree(library, library, "library"))).toEqual(["scripts/AGENTS.md", "AGENTS.md"]);
   });
 });
 
@@ -120,11 +122,14 @@ describe("buildTree — world folders", () => {
     expect(worlds(await buildTree(library, library, "space"))).toEqual(["shots/day1"]);
   });
 
-  it("marks nothing a setting names outside its scope, or in a library", async () => {
+  it("marks one in a library too", async () => {
+    writeFileSync(path.join(library, "shots/AGENTS.md"), "---\npragma:\n  screenplay:\n    world: day1/\n---\n");
+    expect(worlds(await buildTree(library, library, "library"))).toEqual(["shots/day1"]);
+  });
+
+  it("marks nothing a setting names outside its scope", async () => {
     writeFileSync(path.join(library, "shots/AGENTS.md"), "---\npragma:\n  screenplay:\n    world: ../scripts/\n---\n");
     expect(worlds(await buildTree(library, library, "space"))).toEqual([]);
-    writeFileSync(path.join(library, "shots/AGENTS.md"), "---\npragma:\n  screenplay:\n    world: day1/\n---\n");
-    expect(worlds(await buildTree(library, library, "library"))).toEqual([]);
   });
 });
 
@@ -206,7 +211,7 @@ describe("listRootPaths", () => {
   // would pass a path it never saw.
   it.skipIf(!canLockFolders)("fails on a folder it can't list rather than leave it out", async () => {
     await lockedFolder(path.join(library, "scripts"), async () => {
-      await expect(listRootPaths(library, "space")).rejects.toThrow(/EACCES/);
+      await expect(listRootPaths(library)).rejects.toThrow(/EACCES/);
     });
   });
 
@@ -221,7 +226,7 @@ describe("listRootPaths", () => {
 
   // What a written path is read against: every file, whatever the tree shows.
   it("lists every file and folder but dot-entries, whatever their kind", async () => {
-    const { files, folders } = await listRootPaths(library, "space");
+    const { files, folders } = await listRootPaths(library);
     expect(files).toEqual([
       "scripts/_tags.json",
       "scripts/agents.md",
@@ -234,18 +239,16 @@ describe("listRootPaths", () => {
     expect(folders).toEqual(["empty", "scripts", "shots", "shots/day1"]);
   });
 
-  it("names a space's scopes by their AGENTS.md, in any case, and none in a library", async () => {
-    expect((await listRootPaths(library, "space")).scopes).toEqual(["scripts"]);
-    expect((await listRootPaths(library, "library")).scopes).toEqual([]);
+  it("names a root's scopes by their AGENTS.md, in any case", async () => {
+    expect((await listRootPaths(library)).scopes).toEqual(["scripts"]);
   });
 
   it("carries each scope's settings where its pragma is a map, the space's own included", async () => {
     writeFileSync(path.join(library, "AGENTS.md"), "---\npragma:\n  screenplay:\n    world: shots/\n---\n");
     writeFileSync(path.join(library, "shots/AGENTS.md"), "---\npragma:\n  outline: { beats: 8 }\n---\n");
-    const { scopes, settings } = await listRootPaths(library, "space");
+    const { scopes, settings } = await listRootPaths(library);
     expect(scopes).toEqual(["scripts", "shots"]);
     expect(settings).toEqual({ "": { screenplay: { world: "shots/" } }, shots: { outline: { beats: 8 } } });
-    expect((await listRootPaths(library, "library")).settings).toBeUndefined();
   });
 
   // A path the server writes asks only the folders above it, never the walk.

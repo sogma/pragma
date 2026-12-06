@@ -36,7 +36,7 @@ export async function readFolderState(spaceRoot: string): Promise<FolderState> {
 }
 
 async function foldersBelowTopLevel(spaceRoot: string): Promise<string[]> {
-  const { folders } = await listRootPaths(spaceRoot, "space");
+  const { folders } = await listRootPaths(spaceRoot);
   return folders.filter((folder) => folder.includes("/"));
 }
 

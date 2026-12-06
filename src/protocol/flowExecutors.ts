@@ -278,9 +278,10 @@ export interface NodeExecutionContext {
    * beside the one the run came from, without moving focus; rejects, naming
    * why, when there is nothing there to open. Absent where no one is looking. */
   openToSide?: (path: string) => Promise<void>;
-  /** The folders a scope opens over in the space, which decide how a path is
-   * written as a link. Asked for only by a node that writes one. */
-  scopes: () => Promise<ScopeFolders>;
+  /** The folders a scope opens over in the root holding the rooted folder
+   * `dir`, which decide how a path is written as a link from it. Asked for
+   * only by a node that writes one. */
+  scopes: (dir: string) => Promise<ScopeFolders>;
   /** The run's one clock reading, taken as it starts, which every date
    * placeholder it fills reads: a run across midnight names one day. */
   clock: ClockReading;
@@ -1162,7 +1163,7 @@ async function wiredContext(
   if (!text) throw new Error(`${node.type} node has a context wired that carries no path`);
   const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root)) throw new Error(`"${text}" is in a library, which has no context to send`);
-  const scope = { root: "space" as const, path: scopeOf(await context.scopes(), rooted.path) };
+  const scope = { root: "space" as const, path: scopeOf(await context.scopes(""), rooted.path) };
   const granted = await context.ensureCapability({ type: "sendContext", path: formatDeclaredPath(scope) });
   if (!granted) throw new Error(`Permission denied to send files from "${formatRootPath(scope, true)}"`);
   return formatDeclaredPath(rooted);
@@ -1710,7 +1711,7 @@ const resolvePath: NodeExecutor = async (node, inputs, context) => {
   if (!resolveBooleanInput(inputs, node, "as_link")) {
     return { path: { type: "text", value: formatRootPath(target, folder) } };
   }
-  const link = formatWrittenPath(baseDir, target, { form: "markdown", scopes: await context.scopes(), folder });
+  const link = formatWrittenPath(baseDir, target, { form: "markdown", scopes: await context.scopes(baseDir), folder });
   if (link === undefined) throw new Error(`A document in a library can only link inside it, not to "${reference}"`);
   return { path: { type: "text", value: link } };
 };

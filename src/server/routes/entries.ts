@@ -384,6 +384,9 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       presetsAfterMove(file, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
 
+    // A folder's chats follow it, in any root.
+    await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
+
     // Everything below is the space's own bookkeeping, and a library has
     // none of it: no binder manifest to keep in order, no site to
     // republish to, and no markdown whose links this could have broken —
@@ -393,10 +396,8 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       return c.json<MoveEntryResponse>({ path: formatWithinRoot(to, toPath), rewritten: [], warnings: [] });
     }
 
-    // A file's earlier versions follow it, everything in a folder with it,
-    // and so do a folder's chats.
+    // A file's earlier versions follow it, everything in a folder with it.
     await moveHistory(spaceRoot, fromPath, toPath);
-    await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
 
     // A same-directory rename keeps the entry's position in its parent's
     // _structure.json. A move between directories leaves the old order: a

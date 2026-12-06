@@ -649,7 +649,7 @@ async function main(): Promise<void> {
   // the empty tab included; each pane declares the chrome it needs and its
   // group's chrome applies it.
   const editorPanes = createEditorPanes();
-  const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats };
+  const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats, commands, commandContext };
   const documentPaneDeps = {
     ...paneDeps,
     documents,
@@ -797,7 +797,7 @@ async function main(): Promise<void> {
     stagePreview: editorArea.stagePreview,
     spaceTrust,
   });
-  for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed]) on(chat.follow);
+  for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed, spaceTree.onLibraryTreeLoaded]) on(chat.follow);
 
   // Both before space.refresh(): its first render reflects the saved folds,
   // and an open from the tree lands among the restored tabs.

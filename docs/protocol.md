@@ -251,7 +251,7 @@ Address syntax does not itself grant access. [Capabilities and grants](#capabili
 
 ### Scopes
 
-A folder whose `AGENTS.md`, its name in any case, has a `pragma` key in its frontmatter opens a **scope** over its tree, the folder itself included, whatever the key holds: a bare `pragma:` opens one with no settings. Scopes nest at any depth. The space is the root scope, and a library is one scope, its root, where an `AGENTS.md` opens none. An entry's **closest parent scope** is the innermost scope it sits in.
+A folder whose `AGENTS.md`, its name in any case, has a `pragma` key in its frontmatter opens a **scope** over its tree, the folder itself included, whatever the key holds: a bare `pragma:` opens one with no settings. Scopes nest at any depth. The space is the root scope, and each library's root is one too. An entry's **closest parent scope** is the innermost scope it sits in.
 
 Folders organize; pragmas mean: no folder's name or place means anything to the protocol, and a scope goes wherever its folder goes, since its `AGENTS.md` travels with it. A scope decides how a path is written inside it (see [Links](#links)), never what a written path names.
 

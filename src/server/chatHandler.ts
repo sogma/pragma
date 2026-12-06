@@ -910,9 +910,15 @@ export async function runChatOn(
     return access === "space" || access === "read-write";
   };
   // A chat changes only what its scope's folder holds, a scope inside it
-  // included; a library answers to its own Copilot setting instead.
+  // included. A library also answers to its own Copilot setting, which is
+  // all a space chat's change there answers to.
+  const libraryChat = isLibraryPath(scope);
+  if (libraryChat && copilotAccessOf(libraries, scope) === "none") {
+    throw new Error("The copilot can't see this library: its Copilot setting, in its Properties, is None.");
+  }
   const inScope = (address: string) =>
-    copilotAccessOf(libraries, address) !== "space" || isWithin(addressKey(scope), addressKey(address));
+    (!libraryChat && copilotAccessOf(libraries, address) !== "space") ||
+    isWithin(addressKey(scope), addressKey(address));
   // What the panes on screen hold: a Flow on its canvas in Editing takes a
   // change there, and every other one refuses it.
   const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
@@ -1298,13 +1304,13 @@ export async function runChatOn(
     `Nothing was ${done}: \`${address}\` is outside this chat's folder \`${scope}\`. ` +
     "Tell the writer they can ask for it in the space's own chat.";
   const insideScope = scope === "" ? "" : `, inside \`${scope}\``;
-  // Where a space path leads, as the create route resolves it: what the scope
+  // Where a path leads, as the create route resolves it: what the scope
   // check measures, so no spelling of `..` or a separator passes for a path
   // inside the chat's folder.
   const resolvedAddress = (written: string) => {
     try {
-      const { filePath } = resolveRootedPath(spaceRoot, written, "read");
-      return path.relative(spaceRoot, filePath).split(path.sep).join("/");
+      const resolved = resolveRootedPath(spaceRoot, written, "read");
+      return formatWithinRoot(resolved, resolved.filePath);
     } catch {
       return undefined;
     }
@@ -1391,8 +1397,8 @@ export async function runChatOn(
         .describe(
           (scope === ""
             ? 'Space-relative directory the new entry goes in ("" for the space root)'
-            : `Space-relative directory the new entry goes in${insideScope}`) +
-            (writesLibraries ? ", or `lib:<id>/…` for one in a library you may change" : ""),
+            : `${libraryChat ? "`lib:<id>/…`" : "Space-relative"} directory the new entry goes in${insideScope}`) +
+            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : ""),
         ),
       name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
       type: z.enum(["file", "directory"]),
@@ -1414,7 +1420,10 @@ export async function runChatOn(
       }
       const parentPath = input.parentPath === "." ? "" : input.parentPath;
       const target = path.posix.join(parentPath, name);
-      if (access === "space" && !inScope(path.posix.join(resolvedAddress(parentPath) ?? parentPath, name))) {
+      if (
+        (access === "space" || libraryChat) &&
+        !inScope(path.posix.join(resolvedAddress(parentPath) ?? parentPath, name))
+      ) {
         return outsideScope(target, editing ? "created" : "proposed");
       }
       const where = await createProblem(parentPath, name, input.type);
@@ -1505,8 +1514,8 @@ export async function runChatOn(
       path: z
         .string()
         .describe(
-          `Space-relative path of the existing file to edit${insideScope}` +
-            (writesLibraries ? ", or `lib:<id>/…` for one in a library you may change" : ""),
+          `${libraryChat ? "`lib:<id>/…`" : "Space-relative"} path of the existing file to edit${insideScope}` +
+            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : ""),
         ),
       newContent: z.string().describe("The complete new text of the file"),
     }),
@@ -1723,10 +1732,12 @@ export async function runChatOn(
       "generate it there." +
       (scope === ""
         ? ""
-        : ` This chat belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} You can create and ` +
-          `change files only inside it${writesLibraries ? " and in a library you may change" : ""}, though ` +
-          "you may read the whole space. For a change anywhere else, tell the writer they can ask for it " +
-          "in the space's own chat.");
+        : ` This chat belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
+          (libraryChat && !mayChange(scope)
+            ? "Its library lets you read its files but not change them"
+            : `You can create and change files only inside it${writesLibraries && !libraryChat ? " and in a library you may change" : ""}`) +
+          ", though you may read the whole space. For a change anywhere else, tell the writer they can ask " +
+          "for it in the space's own chat.");
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =

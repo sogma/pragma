@@ -1,7 +1,6 @@
 import type { SelectedRange } from "../../src/protocol/api.ts";
-import { scopeOf } from "../../src/protocol/scopes.ts";
+import { rootedScopeOf } from "../../src/protocol/scopes.ts";
 import { type ChatViewContext, type SelectedFile, type Tab, tabPath } from "./apiClient.ts";
-import { isForeignRootTab } from "./paths.ts";
 import { scopesOf } from "./spaceTree.ts";
 import { activeTabOf, type EditorGroup } from "./workspace.ts";
 
@@ -56,7 +55,7 @@ export interface ScreenGroups {
   focusedGroup(): EditorGroup;
 }
 
-/** The scope the focused tab sits in, none for a tab with no space file,
+/** The scope the focused tab sits in, none for a tab with no file of a root,
  * and the scope of every group's tab. */
 export interface ScopesOnScreen {
   focused: string | undefined;
@@ -72,12 +71,16 @@ export interface ChatScreen {
   scopes: ScopesOnScreen;
 }
 
-// A tab with no space file sits in no scope: a blank tab, a Find in context
-// answer, a library's file, a skill's.
+// A tab with no file of the space or a library sits in no scope: a blank
+// tab, a Find in context answer, a skill's.
 function scopeOfTab(tab: Tab): string | undefined {
   const path = tabPath(tab);
-  if (path === undefined || tab.kind === "find-context" || isForeignRootTab(tab)) return undefined;
-  return scopeOf(scopesOf(path), path);
+  if (path === undefined || tab.kind === "find-context") return undefined;
+  try {
+    return rootedScopeOf(scopesOf(path), path);
+  } catch {
+    return undefined;
+  }
 }
 
 export function chatScreen(

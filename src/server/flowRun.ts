@@ -38,7 +38,7 @@ import {
   readSandboxDocument,
 } from "./sandbox.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
-import { scopesOnDisk } from "./tree.ts";
+import { rootScopesOnDisk } from "./tree.ts";
 
 export interface FlowRunOutcome {
   /** Every node that produced a value, in graph order. */
@@ -169,7 +169,7 @@ export async function runFlowHeadless(
     endLlmActivity: () => undefined,
     spent: (_nodeId, spend) => spends.push(spend),
     signal: stop.signal,
-    scopes: async () => scopesOnDisk(spaceRoot),
+    scopes: async (dir) => rootScopesOnDisk(spaceRoot, dir),
     // The host's own clock: an outside caller's run has no writer's to send.
     clock: readClock(new Date()),
   };

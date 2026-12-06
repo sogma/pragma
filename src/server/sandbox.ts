@@ -119,7 +119,7 @@ import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
 import { readSpaceFile, resolveWithinSpace, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
-import { listRootPaths, scopesOnDisk } from "./tree.ts";
+import { listRootPaths, rootScopesOnDisk } from "./tree.ts";
 import { readClipHeader, UnreadableVideoFormat } from "./videoFormat.ts";
 
 // One declared capability, kind-agnostic: its grant key, plus the type and
@@ -585,7 +585,7 @@ async function changeGrantedTable(
     const unknown = columns.find((id) => !table.columns.some((column) => column.id === id));
     if (unknown !== undefined) throw new SandboxRequestError(400, `"${targetPath}" has no column "${unknown}"`);
 
-    const scopes = scopesOnDisk(spaceRoot);
+    const scopes = rootScopesOnDisk(spaceRoot, formatRootedPath(rooted));
     const entry = (dir: string, value: string) => {
       const read = readWrittenPath(dir, value.trim(), "markdown");
       return read ? formatRootPath(read.target, read.folder) : value.trim();
@@ -725,7 +725,7 @@ export async function performSandboxWriteTable(
   }
   const flowDir = dirnameOf(doc.path);
   const tableDir = dirnameOf(formatRootedPath(rooted));
-  const scopes = scopesOnDisk(spaceRoot);
+  const scopes = rootScopesOnDisk(spaceRoot, tableDir);
 
   return withFileLock(filePath, async () => {
     const before = await readFile(filePath, "utf8").catch(() => undefined);
@@ -809,7 +809,7 @@ async function requestContext(
   if (isLibraryRoot(target.root)) {
     throw new SandboxRequestError(400, `"${address}" is in a library, which has no context to send`);
   }
-  const listing = await listRootPaths(spaceRoot, "space");
+  const listing = await listRootPaths(spaceRoot);
   const place = placeContext(listing, target.path);
   if (!place) throw new SandboxRequestError(404, noFileAt(formatRootPath(target)));
   const capability = wiredCapability(doc.wired, "context", formatDeclaredPath({ root: "space", path: place.scope }));

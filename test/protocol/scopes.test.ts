@@ -76,8 +76,9 @@ describe("sameScope", () => {
     expect(sameScope(scopes, space("projects/film/a.md"), space("projects/notes.md"))).toBe(false);
   });
 
-  it("takes a library as one scope, and two roots as none", () => {
-    expect(sameScope(scopes, lib("projects/film/a.png"), lib("b.png"))).toBe(true);
-    expect(sameScope(scopes, space("a.md"), lib("a.png"))).toBe(false);
+  it("takes a library's scopes as its own, and two roots as none", () => {
+    expect(sameScope(new Set(), lib("projects/film/a.png"), lib("b.png"))).toBe(true);
+    expect(sameScope(scopes, lib("projects/film/a.png"), lib("b.png"))).toBe(false);
+    expect(sameScope(new Set(), space("a.md"), lib("a.png"))).toBe(false);
   });
 });

@@ -9,7 +9,9 @@ import { fetchLibraries, type LibraryRow } from "./apiClient.ts";
 const writable = new Set<string>();
 const located = new Set<string>();
 let names = new Map<string, string>();
+let rowsById = new Map<string, LibraryRow>();
 const renameListeners = new Set<() => void>();
+const rowListeners = new Set<() => void>();
 let loading: Promise<void> | undefined;
 
 /** Records what a fresh listing says. Called with every one the app fetches,
@@ -24,7 +26,21 @@ export function setLibraryPermissions(rows: readonly LibraryRow[]): void {
   const next = new Map(rows.map((row) => [row.id, row.label]));
   const renamed = next.size !== names.size || [...next].some(([id, name]) => names.get(id) !== name);
   names = next;
+  rowsById = new Map(rows.map((row) => [row.id, row]));
   if (renamed) for (const listener of renameListeners) listener();
+  for (const listener of rowListeners) listener();
+}
+
+/** A library's entry as the last listing had it. */
+export function libraryRowOf(id: string): LibraryRow | undefined {
+  return rowsById.get(id);
+}
+
+/** Calls `listener` after every listing, so what shows a library's access
+ * or Copilot level can draw it again. */
+export function onLibraryRows(listener: () => void): () => void {
+  rowListeners.add(listener);
+  return () => rowListeners.delete(listener);
 }
 
 /** Every library's id the space declares, once they have been read. */

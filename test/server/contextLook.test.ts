@@ -33,7 +33,7 @@ const said = (look: ContextLook, level: "info" | "warn") =>
   look.trace.messages.filter((message) => message.level === level).map((message) => message.text);
 
 async function lookFrom(relative: string, effort?: EffortLevel): Promise<ContextLook> {
-  const listing = await listRootPaths(space, "space");
+  const listing = await listRootPaths(space);
   const place = placeContext(listing, relative);
   if (!place) throw new Error(`nothing at ${relative}`);
   const { files } = await readContext(space, listing, place);

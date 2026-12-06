@@ -26,7 +26,7 @@ const said = (messages: readonly ContextMessage[], level: ContextMessage["level"
   messages.filter((message) => message.level === level).map((message) => message.text);
 
 async function contextOf(relative: string) {
-  const listing = await listRootPaths(space, "space");
+  const listing = await listRootPaths(space);
   const place = placeContext(listing, relative);
   if (!place) throw new Error(`nothing at ${relative}`);
   const read = await readContext(space, listing, place);
@@ -133,7 +133,7 @@ describe("the context of a folder, and of the space's own scope", () => {
   });
 
   it("finds nothing at a path that names nothing", async () => {
-    expect(placeContext(await listRootPaths(space, "space"), "projects/nowhere.md")).toBeUndefined();
+    expect(placeContext(await listRootPaths(space), "projects/nowhere.md")).toBeUndefined();
   });
 });
 
@@ -190,7 +190,7 @@ describe("the pictures a context's files show", () => {
     read.files.flatMap((file) => (file.pictures ?? []).map(({ pin, path, note }) => ({ pin, path, note })));
 
   async function contextWith(relative: string, firstPin: number) {
-    const listing = await listRootPaths(space, "space");
+    const listing = await listRootPaths(space);
     const place = placeContext(listing, relative);
     if (!place) throw new Error(`nothing at ${relative}`);
     const read = await readContext(space, listing, place, createPictureBudget(firstPin));

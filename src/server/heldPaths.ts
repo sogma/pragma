@@ -145,9 +145,7 @@ export async function linksInto(spaceRoot: string, targets: readonly string[]): 
   for (const { rooted, rootDir } of asked) {
     if (!roots.some((root) => sameRoot(root.root, rooted.root))) roots.push({ dir: rootDir, root: rooted.root });
   }
-  const listings = await Promise.all(
-    roots.map((root) => listRootPaths(root.dir, root.root === "space" ? "space" : "library")),
-  );
+  const listings = await Promise.all(roots.map((root) => listRootPaths(root.dir)));
   const indexes = listings.map((listing) => createPathIndex(listing));
   const indexOf = (root: PathRoot): PathIndex | undefined => {
     const at = roots.findIndex((each) => sameRoot(each.root, root));

@@ -19,6 +19,7 @@ import {
   putFile,
 } from "../../../web/core/apiClient.ts";
 import type { ChatScreen } from "../../../web/core/chatContext.ts";
+import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import type { ProposalOutcome } from "../../../web/editProposal.ts";
@@ -43,6 +44,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchChats: vi.fn(async () => []),
   fetchChat: vi.fn(),
   fetchSkills: vi.fn(async () => ({ version: "1", trusted: true, skills: [] })),
+  fetchLibraries: vi.fn(async () => ({ libraries: [] })),
   postChatRecord: vi.fn(async () => {}),
   postRenameChat: vi.fn(async () => {}),
   postDeleteChat: vi.fn(async () => {}),
@@ -146,6 +148,8 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       openPath: vi.fn(),
     }),
     spaceTrust: { askForOpenSpace: vi.fn(async () => {}) },
+    commands: { run: vi.fn(async () => true) },
+    commandContext: () => ({ tab: { kind: "empty" }, pane: undefined }),
     ...overrides,
   };
   chat = wireChat(deps);
@@ -233,6 +237,31 @@ describe("the chat composer", () => {
     const failure = [...document.querySelectorAll("#chat-messages .inline-error")].at(-1);
     expect(failure?.querySelector(".inline-error-message")?.textContent).toBe("No model selected.");
     expect(failure?.querySelector(".setting-link")?.textContent).toBe("Go to AI Models settings");
+  });
+});
+
+describe("a library's chat", () => {
+  const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
+
+  it("gives way to a line and the library's Properties while its copilot can't see the library", async () => {
+    const run = vi.fn(async () => true);
+    setup("suggesting", { commands: { run } });
+    setLibraryPermissions([{ ...footage, copilot: "none" }]);
+    screen = { focused: { view: "none" }, scopes: { focused: "lib:footage/day1", shown: ["lib:footage/day1"] } };
+    chat.follow();
+    const unseen = document.querySelector<HTMLElement>(".chat-unseen");
+    expect(unseen?.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>("#chat-form")?.hidden).toBe(true);
+    unseen?.querySelector("button")?.click();
+    expect(run).toHaveBeenCalledWith(
+      "library.properties",
+      expect.anything(),
+      expect.objectContaining({ kind: "library", id: "footage" }),
+    );
+
+    setLibraryPermissions([{ ...footage, copilot: "read-only" }]);
+    expect(unseen?.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>("#chat-form")?.hidden).toBe(false);
   });
 });
 

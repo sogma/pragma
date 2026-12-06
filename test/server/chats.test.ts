@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { findSpaceId, globalChatSessionsDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
+import { findSpaceId, globalChatSessionsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMessage, ChatResponse } from "../../src/protocol/api.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
 import { isChatImageReferences, parseChatLog } from "../../src/server/chatLog.ts";
@@ -24,7 +24,7 @@ import {
   saveChatImage,
 } from "../../src/server/chats.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
-import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 // Chats live in the install-global config directory, so each test gets a
 // throwaway one rather than the developer's own.
@@ -278,7 +278,6 @@ describe("the Chats list", () => {
     await runChatTurn(root, { chat: A, scope: "projects/a", message: "a" }, answering("A."), { title: untitled });
     await runChatTurn(root, { chat: B, scope: "projects/ab", message: "ab" }, answering("B."), { title: untitled });
     await moveChats(root, "projects/a", "archive/a");
-    await moveChats(root, "projects/ab", "lib:x/ab");
     const scopes = Object.fromEntries((await listChats(root)).map((chat) => [chat.title, chat.scope]));
     expect(scopes).toEqual({ a: "archive/a", ab: "projects/ab" });
 
@@ -334,6 +333,32 @@ describe("a chat whose folder no longer opens a scope", () => {
       a: { scope: "projects/a", formerScope: undefined },
       notes: { scope: "", formerScope: "notes" },
     });
+  });
+
+  it("in a library, shows in the library's scope holding it, or the space's own while the library isn't located here", async () => {
+    const root = space();
+    await runChatTurn(root, { chat: A, scope: "lib:footage/day1", message: "a" }, answering("A."), { title: untitled });
+    const placed = async () => (await listChats(root)).map(({ scope, formerScope }) => ({ scope, formerScope }));
+    expect(await placed()).toEqual([{ scope: "", formerScope: "lib:footage/day1" }]);
+
+    const folder = tempDir("pragma-chats-footage-");
+    await writeFile(
+      path.join(root, "_libraries.json"),
+      JSON.stringify({ libraries: [{ id: "footage", label: "Footage" }] }),
+    );
+    const config = loadGlobalConfig();
+    const id = idOf(root);
+    const entry = config.spaces?.[id];
+    if (!entry) throw new Error("not registered");
+    const libraries = { footage: { path: folder, access: "read-write" as const } };
+    saveGlobalConfig({ ...config, spaces: { ...config.spaces, [id]: { ...entry, libraries } } });
+    expect(await placed()).toEqual([{ scope: "lib:footage", formerScope: "lib:footage/day1" }]);
+
+    await scoped(folder, "day1");
+    expect(await placed()).toEqual([{ scope: "lib:footage/day1", formerScope: undefined }]);
+    await scoped(folder, "day2");
+    await moveChats(root, "lib:footage/day1", "lib:footage/day2");
+    expect(await placed()).toEqual([{ scope: "lib:footage/day2", formerScope: undefined }]);
   });
 
   it("moves for good with its next turn, which runs in the scope it shows in", async () => {

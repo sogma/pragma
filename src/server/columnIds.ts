@@ -164,7 +164,7 @@ export async function changeColumnIdInFlows(
     }
   }
 
-  const flows = (await listRootPaths(spaceRoot, "space")).files.filter(isFlowFile);
+  const flows = (await listRootPaths(spaceRoot)).files.filter(isFlowFile);
   const found: string[] = [];
   for (let i = 0; i < flows.length; i += READ_CONCURRENCY) {
     const batch = flows.slice(i, i + READ_CONCURRENCY);

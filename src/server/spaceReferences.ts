@@ -182,7 +182,7 @@ export async function rewriteMovedReferences(
   to: string,
   restore?: RewriteRestore,
 ): Promise<ReferenceRewriteResult> {
-  const after = await listRootPaths(spaceRoot, "space");
+  const after = await listRootPaths(spaceRoot);
 
   // One move relocates one entry — but a folder carries every descendant
   // with it, so what a path has to be matched against is a set of pairs,

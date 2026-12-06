@@ -47,13 +47,13 @@ describe("a context", () => {
     }
   });
 
-  // A library is one scope, as the space is at its top.
-  it("is a located library's top, never a folder of it, nor a library not located here", async () => {
+  it("is a located library's top or a folder of it, never a library not located here", async () => {
     const root = space();
     expect(await readContext(root, "lib:footage")).toBeUndefined();
     locate(root, "footage");
     expect(await readContext(root, "lib:footage")).toBe("lib:footage");
-    expect(await readContext(root, "lib:footage/day1")).toBeUndefined();
+    expect(await readContext(root, "lib:footage/day1")).toBe("lib:footage/day1");
+    expect(await readContext(root, "lib:footage/gone")).toBeUndefined();
     expect(await readContext(root, "lib:elsewhere")).toBeUndefined();
   });
 });

@@ -45,7 +45,7 @@ import {
   parseRootedPath,
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
-import { scopeOf } from "../../../src/protocol/scopes.ts";
+import { rootedScopeOf } from "../../../src/protocol/scopes.ts";
 import {
   type ClassFile,
   type ClassView,
@@ -436,8 +436,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   // what its Folder values are written from.
   function scopeFolder(): string {
     const dir = classDir();
-    const { root, path } = parseRootedPath(dir);
-    return formatRootedPath({ root, path: isLibraryRoot(root) ? "" : scopeOf(scopesOf(dir), path) });
+    return rootedScopeOf(scopesOf(dir), dir);
   }
 
   function place(): ClassPlace {

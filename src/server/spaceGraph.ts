@@ -25,8 +25,9 @@ import {
   type PathRoot,
   parseRootedPath,
   type RootedPath,
+  sameRoot,
 } from "../protocol/rootedPath.ts";
-import { isScopeAgentsFile, sameScope, scopeOf } from "../protocol/scopes.ts";
+import { isScopeAgentsFile, scopeOf } from "../protocol/scopes.ts";
 import { type TagDefinition, tagDefinition, tagKey } from "../protocol/tags.ts";
 import { fileKindForPath, splitDocumentName } from "../protocol/types.ts";
 import { classRows } from "./classRows.ts";
@@ -50,7 +51,7 @@ function fileKind(file: string): GraphNodeKind {
 
 export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResponse> {
   const index = documentIndex();
-  const space = await listRootPaths(spaceRoot, "space");
+  const space = await listRootPaths(spaceRoot);
   const scopeFolders = new Set(space.scopes);
   const scopes = { has: (folder: string) => scopeFolders.has(folder) };
   const spaceRootIndex = { dir: spaceRoot, root: "space" as const };
@@ -194,7 +195,7 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
     const entry = registered.find((library) => library.id === id);
     if (!entry) continue;
     try {
-      const listing = await listRootPaths(entry.path, "library");
+      const listing = await listRootPaths(entry.path);
       libraryListings.set(id, { entry, listing, paths: createPathIndex(listing) });
     } catch {
       // A library that can't be listed resolves nothing, so its paths read as missing.
@@ -246,7 +247,8 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
     const out: GraphEdge = { from, to, kind: edge.kind };
     const a = rootedOf.get(edge.from);
     const b = rootedOf.get(edge.to);
-    if (edge.kind !== "tag" && a && b && !sameScope(scopes, a, b)) out.crosses = true;
+    const crosses = a && b && (!sameRoot(a.root, b.root) || scopeKey(a) !== scopeKey(b));
+    if (edge.kind !== "tag" && crosses) out.crosses = true;
     if (edge.weight > 1) out.weight = edge.weight;
     edgeList.push(out);
   }
