@@ -84,6 +84,7 @@ describe("readGuides", () => {
       cross: true,
       level: true,
       thirds: true,
+      root3: true,
       protection: 0.07,
     };
     expect(readGuides(stored)).toEqual(stored);
@@ -529,6 +530,27 @@ describe("createGuidesOverlay", () => {
     expect(thirds.getAttribute("d")).toBe(lines);
     choice.set({ ...NO_GUIDES, title: true });
     expect(thirds.getAttribute("display")).toBe("none");
+  });
+
+  // Laid along the long side: a wide picture's reciprocals reach the top and bottom, a tall one's the sides.
+  // The lines across at the thirds are left to 3x3.
+  it("draws root 3 dynamic symmetry over the whole picture, along its long side, with the white lines", () => {
+    const { choice, overlay, svg, markers } = draw({ ...NO_GUIDES, root3: true });
+    overlay.setSize(1920, 1080);
+    const root3 = svg.querySelector(".video-guides-line.is-root3") as SVGPathElement;
+    expect(markers.querySelector(".is-root3")).toBeNull();
+    const drawn = () => [root3.getAttribute("display"), root3.getAttribute("d")];
+    const wide = ["inline", "M0 0L1920 1080M1920 0L0 1080M0 0L640 1080M0 1080L640 0M1920 0L1280 1080M1920 1080L1280 0"];
+    expect(drawn()).toEqual(wide);
+    choice.set({ ...NO_GUIDES, frames: ["9:16"], root3: true });
+    expect(drawn()).toEqual(wide);
+    overlay.setSize(1080, 1920);
+    expect(drawn()).toEqual([
+      "inline",
+      "M0 0L1080 1920M0 1920L1080 0M0 0L1080 640M1080 0L0 640M0 1920L1080 1280M1080 1920L0 1280",
+    ]);
+    choice.set({ ...NO_GUIDES, title: true });
+    expect(root3.getAttribute("display")).toBe("none");
   });
 
   // Ids are page-wide: a shared one would hand every player's bars the first player's mask.

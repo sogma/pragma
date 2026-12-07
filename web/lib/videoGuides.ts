@@ -29,6 +29,7 @@ export interface Guides {
   cross: boolean;
   level: boolean;
   thirds: boolean;
+  root3: boolean;
   /** The share of each frame kept around its framing, in whole percents up
    * to a quarter. */
   protection: number;
@@ -52,6 +53,7 @@ export const NO_GUIDES: Guides = {
   cross: false,
   level: false,
   thirds: false,
+  root3: false,
   protection: 0,
 };
 
@@ -157,6 +159,7 @@ export function anyGuide(guides: Guides): boolean {
     guides.cross ||
     guides.level ||
     guides.thirds ||
+    guides.root3 ||
     guides.protection > 0
   );
 }
@@ -250,6 +253,7 @@ export function readGuides(value: unknown): Guides {
     cross: flag("cross", false),
     level: flag("level", false),
     thirds: flag("thirds", false),
+    root3: flag("root3", false),
     protection: storedProtection(record.protection),
   };
 }
@@ -294,6 +298,29 @@ function thirdsPath(width: number, height: number): string {
   const [left, right] = [round(width / 3), round((width * 2) / 3)];
   const [top, bottom] = [round(height / 3), round((height * 2) / 3)];
   return `M${left} 0V${h}M${right} 0V${h}M0 ${top}H${w}M0 ${bottom}H${w}`;
+}
+
+/** Root 3 dynamic symmetry over a picture `width` by `height`, laid along
+ * its long side: the diagonals, and from each corner a reciprocal to a third
+ * of the way along the far long side; the lines across at the thirds are
+ * 3x3's. Stretched to any other shape, the grid keeps to its thirds, and its
+ * reciprocals meet the diagonals square only on a root 3 picture. */
+function root3Path(width: number, height: number): string {
+  const wide = width >= height;
+  const [long, short] = wide ? [width, height] : [height, width];
+  // A point as [along the long side, across it], placed on the picture.
+  const at = ([along, across]: number[]) =>
+    wide ? `${round(along)} ${round(across)}` : `${round(across)} ${round(along)}`;
+  const line = (from: number[], to: number[]) => `M${at(from)}L${at(to)}`;
+  const [first, second] = [long / 3, (long * 2) / 3];
+  return [
+    line([0, 0], [long, short]),
+    line([long, 0], [0, short]),
+    line([0, 0], [first, short]),
+    line([0, short], [first, 0]),
+    line([long, 0], [second, short]),
+    line([long, short], [second, 0]),
+  ].join("");
 }
 
 // Ids are page-wide, so each overlay names its own mask: a second player's
@@ -381,6 +408,8 @@ export function createGuidesOverlay(guides: GuidesChoice): GuidesOverlay {
   const crossCut = shape("path", "video-guides-cross-cut", crossMask);
   crossBars.setAttribute("mask", `url(#${crossMask.id})`);
   const thirdsLines = shape("path", "video-guides-line is-thirds", markers);
+  // In the guides' white, with their halo, though it marks the whole picture.
+  const root3 = shape("path", "video-guides-line is-root3");
   // The level in two layers, placed alike: its white marks with the lines,
   // its green ones with the cross.
   const levels = [shape("g", "video-guides-level"), shape("g", "video-guides-level", markers)];
@@ -501,6 +530,8 @@ export function createGuidesOverlay(guides: GuidesChoice): GuidesOverlay {
     levelHorizon.setAttribute("d", `M${-end} 0H${-LEVEL_ENDS.outer}M${LEVEL_ENDS.outer} 0H${end}`);
     thirdsLines.setAttribute("d", thirdsPath(width, height));
     show(thirdsLines, current.thirds);
+    root3.setAttribute("d", root3Path(width, height));
+    show(root3, current.root3);
   }
 
   const unsubscribe = guides.subscribe(draw);

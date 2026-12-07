@@ -45,7 +45,7 @@ const FRAME_GLYPHS: Record<GuideFrame, string> = {
 };
 
 interface GuideTile {
-  key: "extents" | "action" | "title" | "center" | "social" | "cross" | "level" | "thirds";
+  key: "extents" | "action" | "title" | "center" | "social" | "cross" | "level" | "thirds" | "root3";
   label: string;
   glyph: string;
   tooltip: string;
@@ -83,6 +83,12 @@ const FRAME_MARKERS: GuideTile[] = [
     label: "3x3",
     glyph: "var(--icon-marker-thirds)",
     tooltip: "Rule of thirds: lines a third of the way across the whole picture, each way",
+  },
+  {
+    key: "root3",
+    label: "Root 3",
+    glyph: "var(--icon-marker-root3)",
+    tooltip: "Root 3 dynamic symmetry: diagonals and reciprocals across the whole picture",
   },
 ];
 

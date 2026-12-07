@@ -252,12 +252,13 @@ describe("guidesMenuItem", () => {
       ["1:1", "4:5", "9:16", "1.91:1", "16:9"],
       ["None", "1.33", "1.77", "1.85", "2.39"],
       ["Extents", "Social", "Action", "Title", "Center"],
-      ["Cross", "Angles", "3x3"],
+      ["Cross", "Angles", "3x3", "Root 3"],
     ]);
     expect(markers.tiles.map((tile) => tile.glyph)).toEqual([
       "var(--icon-marker-cross)",
       "var(--icon-marker-level)",
       "var(--icon-marker-thirds)",
+      "var(--icon-marker-root3)",
     ]);
     // 1.77 is 16:9 by another name, drawn the same.
     expect(film.tiles[2].glyph).toBe(social.tiles[4].glyph);
@@ -268,7 +269,7 @@ describe("guidesMenuItem", () => {
       [false, false, false, false, false],
       [true, false, false, false, false],
       [false, false, false, false, false],
-      [false, false, false],
+      [false, false, false, false],
     ]);
   });
 
@@ -324,7 +325,7 @@ describe("guidesMenuItem", () => {
     const guides = memorySetting({ ...NO_GUIDES, shown: false });
     const [, , safe, markers] = sections(guides);
     const [, social, , title, center] = safe.tiles;
-    const [cross, level, thirds] = markers.tiles;
+    const [cross, level, thirds, root3] = markers.tiles;
 
     title.pick();
     expect(guides.get()).toEqual({ ...NO_GUIDES, title: true });
@@ -344,6 +345,17 @@ describe("guidesMenuItem", () => {
     thirds.pick();
     expect(guides.get()).toEqual({ ...NO_GUIDES, center: true, social: true, cross: true, level: true, thirds: true });
     expect(thirds.checked()).toBe(true);
+    root3.pick();
+    expect(guides.get()).toEqual({
+      ...NO_GUIDES,
+      center: true,
+      social: true,
+      cross: true,
+      level: true,
+      thirds: true,
+      root3: true,
+    });
+    expect(root3.checked()).toBe(true);
   });
 });
 
