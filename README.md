@@ -147,6 +147,8 @@ An interface should evolve with the task and the person, revealing useful contro
 
 Pragma begins with a folder, called a *space*. Its documents and tools are material you can inspect, edit, share, and carry into another environment. An open [protocol](docs/protocol.md) defines their formats, how they compose, and what authority their actions require. It gives independent implementations a common foundation. A system that cannot safely interpret a document should protect it from destructive rewriting. The ambition is work that can survive changes in its tools.
 
+That is what we mean by *AI-native*: models work inside the space, on documents you can read, through tools you can inspect, with permissions you grant.
+
 Context gives intelligence something worth working on. Patterns turn discoveries into practices. First principles let us reshape the instruments themselves. Together, they point toward a future in which people author their working environments as readily as they author their work.
 
 Bring the unfinished novel, the impossible question, the project that refuses to fit the form. Build the instruments it deserves.

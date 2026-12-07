@@ -184,6 +184,8 @@ A list that belongs with the space's files, such as its trash, tags or presets, 
 
 One or two editor groups each own their tabs, pane instances, chrome and viewing modes. Focus determines command targets, inspector content, toolkits and copilot context. A command reaches the palette only by contribution and runs there with no argument, acting on the focused group's active tab. An inspector tab hears each change of the focused tab and is told when it shows and hides, so one that draws continuously stops while hidden.
 
+A tab's context is the scope its file sits in: its instructions and settings, its chat and that chat's model, its look, and anything new kept per place belong to that scope, never to a folder or a tab.
+
 ### Files and views
 
 - Opens replace the focused group's current tab in place, with no preview tab; only an open of a surface a person returns to, such as "+", a new file, a version from History or Open in new tab, makes a new tab. A middle click or Mod+click on anything that opens a file makes a new tab, and Mod+Alt+click opens it in the other group, as Mod+Enter and Mod+Alt+Enter do from a list; where Mod+click selects, it still selects.
