@@ -5,7 +5,39 @@ import { type NodeExecutionContext, rootPathOf } from "../../src/protocol/flowEx
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
-import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import type { FlowGraph, FlowNodeInstance, TableFile, TableRow } from "../../src/protocol/types.ts";
+
+const translationProject = new URL("../../templates/space/projects/translation/", import.meta.url);
+
+async function templateTable(name: string): Promise<TableFile> {
+  const table = parseTableFile(await readFile(new URL(name, translationProject), "utf8"));
+  assert.isDefined(table);
+  return table;
+}
+
+async function templateFlow(name: string) {
+  const flow = parseFlowFile(await readFile(new URL(`tools/${name}`, translationProject), "utf8"));
+  assert.isDefined(flow);
+  return flow;
+}
+
+// The sandbox's reads, answered by the path each asks for, so a read of
+// anything else fails the run.
+function answerReads(run: NodeExecutionContext, files: Record<string, string | TableFile>) {
+  vi.mocked(run.sandbox.read).mockImplementation(async (_kind, _flowPath, target) => {
+    const file = files[target];
+    if (file === undefined) throw new Error(`Read ${target}`);
+    return typeof file === "string"
+      ? { kind: "text", content: file }
+      : { kind: "table", columns: file.columns, rows: file.rows };
+  });
+}
+
+// Lines the template's Flows write for its glossary's first row and its
+// memory's last.
+const GUEST_LINE = "guest | huésped | invitado | An invitado is someone invited to a party.\n";
+const SLOGAN_ENTRY =
+  "\nEnglish: Take your time. Winter does.\nTranslation: Tómese su tiempo. El invierno no tiene prisa.\n";
 
 function node(id: string, type: string, x: number, y: number, label?: string): FlowNodeInstance {
   return { id, type, position: { x, y }, config: {}, ...(label ? { label } : {}) };
@@ -257,8 +289,85 @@ describe("runAction", () => {
     },
   );
 
-  it("writes a draft into each ticked template passage, with the guide beside their Table", async () => {
-    const tableFile = new URL("../../templates/space/projects/translation/passages.table.html", import.meta.url);
+  // Run in the example's folder and in a client's copy of it, as the README
+  // copies it: the guide, glossary and memory are always the ones beside the
+  // document.
+  it.each(["projects/translation", "clients/Another client"])(
+    "translates with the template's guide, glossary and memory beside the document in %s",
+    async (folder) => {
+      const flow = await templateFlow("translate.flow.html");
+      const button = flowActions(flow.graph).find((action) => action.label === "Translate");
+      assert.isDefined(button);
+      const run = context(true);
+      run.flowPath = "projects/translation/tools/translate.flow.html";
+      const brochure = `${folder}/brochure.md`;
+      run.document = { ...run.document, path: brochure } as NodeExecutionContext["document"];
+      const guide = "Use usted.";
+      answerReads(run, {
+        [`space:${folder}/style-guide.md`]: guide,
+        [`space:${folder}/glossary.table.html`]: await templateTable("glossary.table.html"),
+        [`space:${folder}/memory.table.html`]: await templateTable("memory.table.html"),
+      });
+      vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
+
+      const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+
+      expect([...result.errors]).toEqual([]);
+      const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+      for (const text of [guide, GUEST_LINE, SLOGAN_ENTRY, "Passage:\nSpring"])
+        expect(request.instruction).toContain(text);
+      expect(run.document?.replaceSelection).toHaveBeenCalledWith(["Primavera"]);
+    },
+  );
+
+  // A Table with no rows gives its For Each nothing to join, and what its End
+  // feeds is skipped: the README asks for a row in each.
+  it("stops the template's Translate before the model when the memory is empty", async () => {
+    const flow = await templateFlow("translate.flow.html");
+    const button = flowActions(flow.graph).find((action) => action.label === "Translate");
+    assert.isDefined(button);
+    const run = context(true);
+    run.flowPath = "projects/translation/tools/translate.flow.html";
+    run.document = { ...run.document, path: "clients/New/brochure.md" } as NodeExecutionContext["document"];
+    answerReads(run, {
+      "space:clients/New/style-guide.md": "Use usted.",
+      "space:clients/New/glossary.table.html": await templateTable("glossary.table.html"),
+      "space:clients/New/memory.table.html": { ...(await templateTable("memory.table.html")), rows: [] },
+    });
+
+    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+
+    expect([...result.errors]).toEqual([]);
+    expect(run.sandbox.generate).not.toHaveBeenCalled();
+    expect(run.document?.replaceSelection).not.toHaveBeenCalled();
+  });
+
+  it("checks terms against the template's glossary beside the document", async () => {
+    const flow = await templateFlow("review.flow.html");
+    const button = flowActions(flow.graph).find((action) => action.label === "Check terms");
+    assert.isDefined(button);
+    const run = context(true);
+    run.flowPath = "projects/translation/tools/review.flow.html";
+    run.document = { ...run.document, path: "clients/Lodge/brochure.md" } as NodeExecutionContext["document"];
+    answerReads(run, {
+      "space:clients/Lodge/style-guide.md": "Use usted.",
+      "space:clients/Lodge/glossary.table.html": await templateTable("glossary.table.html"),
+    });
+    vi.mocked(run.sandbox.generate).mockResolvedValueOnce({
+      reply: "Follows the glossary and style guide.",
+      model: "m",
+    });
+
+    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+
+    expect([...result.errors]).toEqual([]);
+    const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+    expect(request.instruction).toContain(GUEST_LINE);
+    expect(request.instruction).not.toContain("Translation memory");
+  });
+
+  it("writes a draft into each ticked template passage, with the guide, glossary and memory beside their Table", async () => {
+    const tableFile = new URL("passages.table.html", translationProject);
     const content = await readFile(tableFile, "utf8");
     const table = parseTableFile(content);
     assert.isDefined(table);
@@ -282,7 +391,11 @@ describe("runAction", () => {
       showResult: vi.fn(),
     };
     const guide = "Use usted and translate rates as tarifas.";
-    vi.mocked(run.sandbox.read).mockResolvedValue({ kind: "text", content: guide });
+    answerReads(run, {
+      "../style-guide.md": guide,
+      "../glossary.table.html": await templateTable("glossary.table.html"),
+      "../memory.table.html": await templateTable("memory.table.html"),
+    });
     const drafts = ["La primavera llega temprano.", "Las tarifas empiezan en US$120."];
     const generate = vi.mocked(run.sandbox.generate);
     for (const reply of drafts) generate.mockResolvedValueOnce({ reply, model: "test-model" });
@@ -292,12 +405,18 @@ describe("runAction", () => {
     const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
-    expect(run.sandbox.read).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, "../style-guide.md");
-    expect(rootPathOf(run.flowPath, "../style-guide.md")).toBe("/clients/Lodge/style-guide.md");
+    // Each read once for the whole batch, beside the Table.
+    expect(
+      vi
+        .mocked(run.sandbox.read)
+        .mock.calls.map(([, , target]) => target)
+        .sort(),
+    ).toEqual(["../glossary.table.html", "../memory.table.html", "../style-guide.md"]);
+    expect(rootPathOf(run.flowPath, "../memory.table.html")).toBe("/clients/Lodge/memory.table.html");
     const prompts = generate.mock.calls.map(([, , request]) => request.instruction);
     expect(prompts).toHaveLength(picked.length);
     for (const [index, prompt] of prompts.entries()) {
-      expect(prompt).toContain(guide);
+      for (const text of [guide, GUEST_LINE, SLOGAN_ENTRY]) expect(prompt).toContain(text);
       expect(table.rows.filter((row) => prompt.includes(row.values.source))).toEqual([picked[index]]);
     }
     // Each found at its place in the Table the click was in, as it was read.
@@ -313,6 +432,53 @@ describe("runAction", () => {
       ]),
     );
     expect(run.document.showResult).not.toHaveBeenCalled();
+  });
+
+  it("adds each ticked template passage and its translation to the memory beside their Table", async () => {
+    const table = await templateTable("passages.table.html");
+    const toolkit = table.links?.find((link) => link.endsWith("add-to-memory.flow.html"));
+    assert.isDefined(toolkit);
+    const flow = parseFlowFile(await readFile(new URL(toolkit, translationProject), "utf8"));
+    assert.isDefined(flow);
+    const button = flowActions(flow.graph).find((action) => action.label === "Add to memory");
+    assert.isDefined(button);
+
+    const approved = [table.rows[1], table.rows[3]].map(
+      (row, index): TableRow => ({
+        ...row,
+        values: {
+          ...row.values,
+          translation: ["Cada una de nuestras habitaciones…", "Tómese su tiempo."][index],
+          status: "Approved",
+        },
+      }),
+    );
+    const run = context(false);
+    run.flowPath = `clients/Lodge/${toolkit}`;
+    run.document = {
+      path: "clients/Lodge/passages.table.html",
+      hasSelection: false,
+      read: () => ({ content: "", selection: "" }),
+      rows: { columns: table.columns, rows: approved, places: [1, 3] },
+      replaceSelection: vi.fn(),
+      showResult: vi.fn(),
+    };
+    vi.mocked(run.sandbox.addRow).mockResolvedValue({ path: "clients/Lodge/memory.table.html" });
+
+    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+
+    expect([...result.errors]).toEqual([]);
+    expect(rootPathOf(run.flowPath, "../memory.table.html")).toBe("/clients/Lodge/memory.table.html");
+    expect(
+      vi.mocked(run.sandbox.addRow).mock.calls.map(([, flowPath, target, cells]) => [flowPath, target, cells]),
+    ).toEqual(
+      approved.map((row) => [
+        run.flowPath,
+        "../memory.table.html",
+        { source: row.values.source, translation: row.values.translation },
+      ]),
+    );
+    expect(run.sandbox.generate).not.toHaveBeenCalled();
   });
 });
 
@@ -342,10 +508,10 @@ describe("the template query sheet's glossary button", () => {
   });
 
   // Run from the example's own query sheet and from a client's copy, its
-  // Flow copied beside it as the README says: the guide and the row are
-  // always the ones beside the click.
+  // Flow copied beside it as the README says: the guide, the glossary and
+  // the row are always the ones beside the click.
   it.each(["projects/translation", "clients/Lodge"])(
-    "adds an answered query's term to the guide beside the sheet in %s, and marks the query",
+    "adds an answered query's term to the glossary beside the sheet in %s, and marks the query",
     async (folder) => {
       const tableFile = new URL("../../templates/space/projects/translation/queries.table.html", import.meta.url);
       const content = await readFile(tableFile, "utf8");
@@ -370,35 +536,39 @@ describe("the template query sheet's glossary button", () => {
         replaceSelection: vi.fn(),
         showResult: vi.fn(),
       };
-      const guide = "## Glossary\n\n- **guest**: huésped.";
-      vi.mocked(run.sandbox.read).mockResolvedValue({ kind: "text", content: guide });
-      const line = "- **terrace**: terraza. *Patio* is only the pool area on the client's Spanish site.";
-      vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: line, model: "test-model" });
+      const guide = "From US English into Latin American Spanish (es-419).";
+      answerReads(run, { "../style-guide.md": guide });
+      const generate = vi.mocked(run.sandbox.generate);
+      generate.mockResolvedValueOnce({ reply: "terrace", model: "test-model" });
+      generate.mockResolvedValueOnce({ reply: "terraza", model: "test-model" });
+      vi.mocked(run.sandbox.addRow).mockResolvedValue({ path: `${folder}/glossary.table.html` });
       const updateRow = vi.mocked(run.sandbox.updateRow);
       updateRow.mockResolvedValue({ path: `${folder}/queries.table.html` });
 
       const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
 
       expect([...result.errors]).toEqual([]);
-      const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
-      for (const text of ["huésped", answered[0].values.question, answered[0].values.answer]) {
-        expect(request.instruction).toContain(text);
-      }
-      expect(run.sandbox.addToNote).toHaveBeenCalledExactlyOnceWith(
-        "flow",
-        run.flowPath,
-        "../style-guide.md",
-        line,
-        "append",
-      );
-      expect(rootPathOf(run.flowPath, "../style-guide.md")).toBe(`/${folder}/style-guide.md`);
-      // Found at its place as it was read, and handed the guide's path,
+      // The term first, from the query alone; then its translation, from
+      // the guide and the term.
+      const [termAsk, translationAsk] = generate.mock.calls.map(([, , request]) => request.instruction);
+      const { question, answer } = answered[0].values;
+      for (const text of [question, answer]) expect(termAsk).toContain(text);
+      expect(termAsk).not.toContain(guide);
+      for (const text of [guide, "Term:\nterrace", question, answer]) expect(translationAsk).toContain(text);
+      expect(run.sandbox.addRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, "../glossary.table.html", {
+        source: "terrace",
+        translation: "terraza",
+        note: answer,
+      });
+      expect(rootPathOf(run.flowPath, "../glossary.table.html")).toBe(`/${folder}/glossary.table.html`);
+      expect(run.sandbox.addToNote).not.toHaveBeenCalled();
+      // Found at its place as it was read, and handed the glossary's path,
       // which also makes it wait for the glossary write.
       expect(updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${folder}/queries.table.html`, {
         match: { ...answered[0].values, document: `/${folder}/brochure.md` },
         place: 1,
         id: answered[0].id,
-        values: { status: "In glossary", added_to: `/${folder}/style-guide.md` },
+        values: { status: "In glossary", added_to: `/${folder}/glossary.table.html` },
       });
     },
   );

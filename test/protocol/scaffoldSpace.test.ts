@@ -48,7 +48,9 @@ describe("scaffoldSpace", () => {
       "README.md",
       "_structure.json",
       "brochure.md",
+      "glossary.table.html",
       "jobs.class.html",
+      "memory.table.html",
       "passages.table.html",
       "queries.table.html",
       "style-guide.md",
@@ -56,6 +58,7 @@ describe("scaffoldSpace", () => {
     ]);
     expect((await readdir(path.join(target, "projects/translation/tools"))).sort()).toEqual([
       "add-to-glossary.flow.html",
+      "add-to-memory.flow.html",
       "review.flow.html",
       "translate-passages.flow.html",
       "translate.flow.html",

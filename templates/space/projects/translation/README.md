@@ -1,39 +1,45 @@
 ---
-description: "A translator's job: a hotel's spring brochure from English into Latin American Spanish, with the client's style guide, AI toolkits and a query sheet."
+description: "A translator's job: a hotel's spring brochure from English into Latin American Spanish, with the client's style guide, glossary and translation memory, AI toolkits and a query sheet."
 ---
 
 # Translation
 
-Translate a hotel's spring brochure from English into Latin American Spanish. Use the client's style guide to draft several passages together, then review the wording in the brochure paragraph by paragraph.
+Translate a hotel's spring brochure from English into Latin American Spanish. Draft several passages together with the client's style guide, glossary and translation memory, then review the wording in the brochure paragraph by paragraph.
 
 - [[brochure]]: the job. Each paragraph of the client's English is quoted, with a copy below it to translate over. It's tagged `#translate`, which gives it both toolkits in its Tools tab.
-- [[passages.table.html]] holds the brochure's four English passages. Its **Translate selected passages** button writes a Spanish draft into the Translation column of each row you tick, and marks the row Drafted.
-- [[style-guide]]: the client's languages, voice, typographic conventions and glossary. The translation and review buttons read the guide beside the brochure or passage Table on each run. **Query client** works from the selected passage alone.
-- [[queries.table.html]]: the query sheet, a Table with a row per question: the passage, the question, the client's answer, its status, the document, when it was asked and where its answer was added. Its **Add answers to the glossary** button adds what each answered query you tick settles to the style guide's glossary.
+- [[passages.table.html]] holds the brochure's four English passages. Its **Translate selected passages** button writes a Spanish draft into the Translation column of each row you tick, and marks the row Drafted. **Add to memory** adds the rows you tick to the translation memory.
+- [[style-guide]]: the client's languages, voice and typographic conventions.
+- [[glossary.table.html]]: the client's terms, a row each, with the translation to use, any to avoid and a note.
+- [[memory.table.html]]: the translation memory, the client's approved translations, a passage per row, starting with last winter's brochure. The translation buttons read the style guide, glossary and memory beside the brochure or passage Table on each run, and reuse the memory's wording where a passage matches. The review buttons read the guide and glossary. **Query client** works from the selected passage alone.
+- [[queries.table.html]]: the query sheet, a Table with a row per question: the passage, the question, the client's answer, its status, the document, when it was asked and where its answer was added. Its **Add answers to the glossary** button adds a glossary row for each answered query you tick.
 - [[jobs.class.html]]: the job list, a Class holding every document tagged `#translate`, with its client, languages, status and due date. It links both toolkits, which is what puts their buttons on each document it holds.
-- [[tools/]] holds the toolkits.
-  - [[tools/translate-passages.flow.html]] reads the style guide once. Its **For Each** loop translates each selected passage, and **Update Row** writes the draft into that passage's row.
-  - [[tools/add-to-glossary.flow.html]] drafts a glossary line from each selected query's answer and adds it to the style guide. **Update Row** then marks that query In glossary.
+- [[tools/]] holds the toolkits. Each one gives the AI the glossary and memory as text: a **For Each** loop over **Load Table**'s rows writes a line per row.
+  - [[tools/translate-passages.flow.html]] reads the style guide, glossary and memory once. Its **For Each** loop translates each selected passage, and **Update Row** writes the draft into that passage's row.
+  - [[tools/add-to-memory.flow.html]] adds each selected passage and its translation to the memory with **Add Row**.
+  - [[tools/add-to-glossary.flow.html]] asks the AI for the term each selected query settles, then for its translation, and adds both to the glossary with the client's answer as the note. **Update Row** then marks that query In glossary.
   - [[tools/translate.flow.html]]: **Translate** proposes a translation of the selection, and **Alternatives** five versions to step through, keeping the one you pick.
-  - [[tools/review.flow.html]]: **Back-translate** shows what your Spanish says, word for word, and **Check terms** where it departs from the style guide; both answer under the button and change nothing. **Query client** drafts a question to the client about the selected passage and adds it to the query sheet.
+  - [[tools/review.flow.html]]: **Back-translate** shows what your Spanish says, word for word, and **Check terms** where it departs from the glossary and style guide; both answer under the button and change nothing. **Query client** drafts a question to the client about the selected passage and adds it to the query sheet.
 
 ## Try it
 
-1. Open [[passages.table.html]], tick the first two rows, and click **Translate selected passages** in the Tools tab. Allow the Flow to read the Table and style guide, write to the Table and use AI when asked. The first draft fills in its row; click **Continue with 1 more** for the second.
-2. Right-click a row and choose **Open card** to read its whole draft under the English, and edit it there if you like. Check how the second draft handles “the Garden Room” against the glossary, then set its Status to Approved. Copy the Spanish you want to keep over the matching unquoted text in [[brochure]].
-3. To work on a single passage in the brochure, select its unquoted text and click **Translate**. For the slogan, try **Alternatives** and step through the five versions to keep one.
-4. Select a paragraph you've translated and click **Back-translate** or **Check terms**.
-5. Select the copy of the rates line and click **Query client**: is $120 per room or per person? The question goes into `queries.table.html` beside the document, after the first click asks to write there. Note the client's answer in its row when it comes, and set its status to Answered.
-6. Open [[queries.table.html]], tick the answered query about the terrace, and click **Add answers to the glossary**. Tick only answered queries: the button can't tell an open one from an answered one, and would add a line from an empty answer. Allow it to read and write the style guide, write to the query sheet and use AI when asked. A line for *terraza* joins the end of the glossary in [[style-guide]], and the query moves to In glossary, as the one about the restaurant's name did.
-7. Open [[jobs.class.html]] to see the job, and change its status there.
+1. Open [[passages.table.html]], tick the first two rows, and click **Translate selected passages** in the Tools tab. Allow the Flow to read the Table, style guide, glossary and memory, write to the Table and use AI when asked. The first draft fills in its row; click **Continue with 1 more** for the second.
+2. Right-click a row and choose **Open card** to read its whole draft under the English, and edit it there if you like. Check how the second draft handles “the Garden Room” against [[glossary.table.html]], and compare its words about bags with last winter's in [[memory.table.html]]. Then set its Status to Approved. Copy the Spanish you want to keep over the matching unquoted text in [[brochure]].
+3. Tick only the approved row and click **Add to memory**, allowing it to write to the memory. The passage joins the end of [[memory.table.html]], for later jobs to reuse. The button can't tell an approved row from a draft, so it adds whatever you tick.
+4. To work on a single passage in the brochure, select its unquoted text and click **Translate**. For the slogan, try **Alternatives** and step through the five versions to keep one: the memory holds last winter's slogan for them to follow.
+5. Select a paragraph you've translated and click **Back-translate** or **Check terms**.
+6. Select the copy of the rates line and click **Query client**: is $120 per room or per person? The question goes into `queries.table.html` beside the document, after the first click asks to write there. Note the client's answer in its row when it comes, and set its status to Answered.
+7. Open [[queries.table.html]], tick the answered query about the terrace, and click **Add answers to the glossary**. Tick only answered queries: the button can't tell an open one from an answered one, and would add a row from an empty answer. Allow it to read the style guide, write to the glossary and query sheet, and use AI when asked. A row for *terrace* joins the end of [[glossary.table.html]], with the client's answer as its note, and the query moves to In glossary, as the one about the restaurant's name did.
+8. Open [[jobs.class.html]] to see the job, and change its status there.
 
-To change what the AI is told, open a toolkit in [[tools/]]: each button's prompt is written in a Text node.
+To change what the AI is told, open a toolkit in [[tools/]]: each button's prompt is written in a Text node, and so is the line each glossary or memory row becomes.
 
 ## Use it for another client
 
-Give the client's documents their own folder. Copy [[style-guide]] and [[queries.table.html]] into it, keeping those filenames and the Table's columns. Edit the guide for that client and language pair, and remove the sample query rows. Tag the documents `#translate`: the same buttons use the guide and query sheet beside each document, asking for access to those files on first use. Keep this example's Class and toolkits while other documents use them.
+Give the client's documents their own folder. Copy [[style-guide]], [[glossary.table.html]], [[memory.table.html]] and [[queries.table.html]] into it, keeping those filenames and the Tables' columns. Edit the guide for that client and language pair, put the client's own terms and approved translations in the glossary and memory, and remove the sample query rows. Tag the documents `#translate`: the same buttons use the guide, glossary, memory and query sheet beside each document, asking for access to those files on first use. Keep this example's Class and toolkits while other documents use them.
 
-To keep the query sheet's **Add answers to the glossary** button, also copy [[tools/add-to-glossary.flow.html]] into a `tools/` folder beside it. To translate a batch of English passages, copy [[passages.table.html]] and [[tools/translate-passages.flow.html]] the same way. Replace the sample passages with the new client's English, leaving their drafts empty.
+The translation buttons need a row in the glossary and in the memory: with either one empty, they stop without translating. Every request sends the whole memory, so keep one per client, holding the passages worth reusing.
+
+To keep the query sheet's **Add answers to the glossary** button, also copy [[tools/add-to-glossary.flow.html]] into a `tools/` folder beside it. To translate a batch of English passages, copy [[passages.table.html]], [[tools/translate-passages.flow.html]] and [[tools/add-to-memory.flow.html]] the same way. Replace the sample passages with the new client's English, leaving their drafts empty.
 
 Client text is often confidential: a local model such as Ollama or LM Studio, added in Settings → AI Models, keeps it on your computer.
 
@@ -42,6 +48,6 @@ Client text is often confidential: a local model such as Ollama or LM Studio, ad
 The chat copilot reads this file while a document in this folder is open, so it works by these rules too:
 
 - Never change the client's quoted English. Translate only the copies below it.
-- Follow the style guide wherever it covers a term or a convention, and raise a query rather than guess.
+- Follow the glossary and style guide wherever they cover a term or a convention, reuse the translation memory's approved wording where a passage matches, and raise a query rather than guess.
 
 Delete this folder once you don't need the example or its toolkits anymore.
