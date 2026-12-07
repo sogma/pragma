@@ -97,24 +97,6 @@ export interface GenerateResult {
   pictures?: ContextPicture[];
 }
 
-/** A single ranked result from Find in context.
- * `path` is always one of the markdown files actually scanned in the target
- * directory; the dispatch side drops any candidate whose path doesn't match,
- * since a hallucinated path here has nothing to open. */
-export interface FindContextCandidate {
-  path: string;
-  score: number;
-  reasoning: string[];
-}
-
-/** What Find in context's dispatch returns, with the prompt it sent and the
- * model that ran, for the console panel. */
-export interface FindContextResult {
-  candidates: FindContextCandidate[];
-  prompt: string;
-  model: string;
-}
-
 /** One key of a `<dl data-role="metadata">` block with its values, one per
  * `<dd>` (docs/protocol.md's Metadata section). A Table, Flow or
  * Class holds its block as a list of these, in file order. */

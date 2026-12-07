@@ -24,7 +24,6 @@ import type {
   CardTile,
   ClassFile,
   DocumentType,
-  FindContextResult,
   FlowCapabilityDeclaration,
   FlowGraph,
   GenerateResult,
@@ -36,8 +35,6 @@ import type {
   TableRow,
   TableShape,
 } from "./types.ts";
-
-export type { FindContextCandidate } from "./types.ts";
 
 // ---- /api/space: identity, switching, tree, sites, libraries, layout
 
@@ -1627,9 +1624,7 @@ export interface PublishWriteBack {
   date?: string;
 }
 
-// ---- /api/find-context, /api/chat
-
-export type FindContextResponse = FindContextResult;
+// ---- /api/chat
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -2708,7 +2703,7 @@ export interface PublishDocumentRequestBody {
   path: string;
 }
 
-// /api/find-context, /api/chat (the chat's view context, the other editor
+// /api/chat (the chat's view context, the other editor
 // group's under a `beside` prefix, and what the writer has selected, a
 // document's range or a Flow's node, travel as query parameters, not in the
 // body)
@@ -2717,10 +2712,6 @@ export interface PublishDocumentRequestBody {
  * own, prefixed, so `flowPath` becomes `besideFlowPath`. */
 export function besideParam(name: string): string {
   return `beside${name[0].toUpperCase()}${name.slice(1)}`;
-}
-
-export interface FindContextRequestBody {
-  query: string;
 }
 
 export interface ChatRequestBody {

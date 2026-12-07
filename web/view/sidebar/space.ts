@@ -9,7 +9,7 @@
 // tabs after a delete all arrive as dependencies, so this view stays
 // correct whatever the editor does with the paths it hands over.
 import { isSpaceSkillAddress } from "../../../src/protocol/agentsAddress.ts";
-import type { FindContextResponse, SpaceInfoResponse } from "../../../src/protocol/api.ts";
+import type { SpaceInfoResponse } from "../../../src/protocol/api.ts";
 import { entryNameKey, isNamed } from "../../../src/protocol/entryName.ts";
 import { toSortValue } from "../../../src/protocol/folderSort.ts";
 import { editFrontmatter, isPrivate, readFrontmatter } from "../../../src/protocol/frontmatter.ts";
@@ -31,7 +31,6 @@ import {
   writeSetting,
 } from "../../../src/protocol/scopeSettings.ts";
 import { isAgentsFile, isScopeAgentsFile, opensScope } from "../../../src/protocol/scopes.ts";
-import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../../src/protocol/templates.ts";
 import { isLutFile, isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
@@ -44,7 +43,6 @@ import {
   postCreateEntry,
   postDeleteFromTrash,
   postEmptyTrash,
-  postFindContext,
   postMoveFromTrash,
   postZoomedFolder,
   type SpaceTreeNode,
@@ -91,7 +89,6 @@ import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSor
 import type { ScopeSettingWords } from "../../services/formats.ts";
 import { chordOf, type KeybindingRegistry } from "../../services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "../../services/menus.ts";
-import type { ModelConsole } from "../../services/modelConsole.ts";
 import { createPathField } from "../../services/pathField.ts";
 import {
   countPresets,
@@ -148,7 +145,6 @@ export interface SpaceViewDeps
   active: Pick<ActiveRowMarker, "subscribe" | "has">;
   /** Read at use, not construction: the dialog service is built later. */
   dialog(): DialogService;
-  modelConsole: Pick<ModelConsole, "logLlmCall">;
   // The tree and the History section are views themselves, so they are
   // handed in rather than imported (a view never imports a view).
   createTree: (listPath: string | (() => string)) => TreeView;
@@ -171,7 +167,6 @@ export interface SpaceViewDeps
    * tells of what the trash holds and what left it. Read at use, as the
    * tabs are made after this view. */
   trashTabs(): Pick<Tabs, "openTrashed" | "trashListed" | "movedOutOfTrash">;
-  openFindContextResults(dirPath: string, result: FindContextResponse): Promise<void>;
   // The tree's own commands and right-click menu are registered here, with
   // the two contributions only the app can make.
   commands: CommandRegistry;
@@ -216,7 +211,6 @@ export interface SpaceView
   /** A write just landed: redraws the tree if it moved the document within a
    * folder ordered by property, or changed an AGENTS.md's icon. */
   noteSaved(path: string, content: string): void;
-  openFindContext(dirPath: string): void;
   openFolderContext(node: SpaceTreeNode, focus?: string): void;
   /** The Context dialog of the space folder at `folder`, focused on the
    * setting with this id and flashing it, as a reveal does. */
@@ -483,7 +477,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   function zoomTarget({ tab }: CommandContext): string | undefined {
     const path = tabPath(tab);
     if (path === undefined) return undefined;
-    const folder = tab.kind === "gallery" || tab.kind === "find-context" ? path : dirnameOf(path);
+    const folder = tab.kind === "gallery" ? path : dirnameOf(path);
     if (folder === "" || folder === zoomed || isLibraryPath(folder)) return undefined;
     return spaceTree.findDirectoryNode(folder) ? folder : undefined;
   }
@@ -1205,12 +1199,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
       notFile(context, arg) && inSpace(arg) && deps.hasPublishers() && !amongPresets(arg),
     run: (_, arg: TreeTarget) => deps.newSite(targetFolder(arg)),
   });
-  commands.register({
-    id: "tree.findContext",
-    label: "Find in context…",
-    when: (context, arg: TreeTarget) => isDirectory(context, arg) && inSpace(arg),
-    run: onRow((node) => openFindContext(node.path)),
-  });
   // Any tree's or gallery's folder zooms this one, which comes up to show it,
   // as does a bookmark's, handed as `{ folder }`. A key or the palette hands
   // no row, so the entry open in the focused group stands in, as for every
@@ -1431,54 +1419,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     if (!warned.some(Boolean)) return undefined;
     const removing = trash ? "moving them to the Trash" : "deleting them";
     return `Some of these are published, so ${removing} will also attempt to unpublish them from their sites.`;
-  }
-
-  // Find in context: a paragraph of prose
-  // against one directory's markdown files; the ranked answer opens as its
-  // own tab.
-  function openFindContext(dirPath: string): void {
-    const label = `Find in context: ${dirPath || "(space root)"}`;
-    let found: FindContextResponse | undefined;
-    void deps
-      .dialog()
-      .prompt({
-        title: "Find in context",
-        message: dirPath || "(space root)",
-        multiline: true,
-        rows: 5,
-        placeholder: "Paste or describe what you're looking for…",
-        submitLabel: "Search",
-        busyLabel: "Searching…",
-        className: "dialog-wide",
-        validate: (value) => (value.trim() ? undefined : "Describe what you're looking for."),
-        submit: async (value) => {
-          try {
-            const result = await postFindContext(dirPath, value.trim());
-            if (result.model) {
-              deps.modelConsole.logLlmCall(label, {
-                failed: false,
-                model: result.model,
-                prompt: result.prompt,
-                options: result.candidates.map(
-                  (candidate) =>
-                    `${candidate.path} (${Math.round(candidate.score * 100)}%): ${candidate.reasoning.join("; ")}`,
-                ),
-              });
-            } else {
-              deps.modelConsole.logLlmCall(label, { failed: true, message: "No markdown files in this directory." });
-            }
-            found = result;
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "Find in context failed.";
-            const need = setupNeedOf(error);
-            deps.modelConsole.logLlmCall(label, { failed: true, message, need });
-            return { message, need };
-          }
-        },
-      })
-      .then((answer) => {
-        if (answer !== null && found) void deps.openFindContextResults(dirPath, found);
-      });
   }
 
   // The Context switch is the `pragma` key in the folder's AGENTS.md, the key
@@ -1762,7 +1702,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     noteSaved,
     confirmDelete: actions.confirmDelete,
     trash: actions.trash,
-    openFindContext,
     openFolderContext,
     openContext,
   };

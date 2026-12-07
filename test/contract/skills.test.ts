@@ -45,10 +45,15 @@ describe("API contract — skills", () => {
   }
 
   it("lists the skills in .agents/skills/ with the space's trust", async () => {
-    expect(await skills()).toMatchObject({ trusted: false, skills: [] });
+    // The template space ships one, which reads as a whole skill.
+    const shipped = await skills();
+    expect(shipped).toMatchObject({ trusted: false });
+    expect(shipped.skills.map(({ folder, problems }) => ({ folder, problems }))).toEqual([
+      { folder: "find-in-context", problems: [] },
+    ]);
     await place(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Reviews a draft.\n---\nSteps.\n");
     const listed = await skills();
-    expect(listed.skills).toEqual([
+    expect(listed.skills.filter((skill) => skill.folder === "review")).toEqual([
       {
         folder: "review",
         name: "review",

@@ -815,13 +815,6 @@ describe("one tab per file", () => {
     expect(log).toEqual([]);
     expect(deps.loadFile).not.toHaveBeenCalled();
   });
-
-  it("does not treat a Find Context results tab as its folder", async () => {
-    const { tabs, workspace } = await setup();
-    await tabs.pushFindContext("notes", { results: [] } as never);
-    await tabs.openFolder("notes");
-    expect(workspace.activeTab()).toMatchObject({ kind: "gallery", path: "notes" });
-  });
 });
 
 // A version History kept of a file: read against the file, so beside it.
@@ -1235,11 +1228,11 @@ describe("dropDeleted", () => {
 });
 
 describe("listChanged", () => {
-  it("persists the thin shape: a Source mode tab as Source mode, a Find Context tab as empty", async () => {
+  it("persists the thin shape: a Source mode tab as Source mode, a version's tab as empty", async () => {
     const { tabs, workspace, deps } = await setup();
     workspace.focusedGroup().tabs = [
       { kind: "applet-source", path: "tool.applet.html", state: {} as never },
-      { kind: "find-context", path: "dir", result: { candidates: [], prompt: "", model: undefined } as never },
+      { kind: "version", path: "a.md", version: { id: "v", time: 1, source: "edit" } },
       { kind: "document", path: "a.md", documentType: "note" },
     ];
     workspace.focusedGroup().activeTabIndex = 2;
@@ -2184,16 +2177,6 @@ describe("Back and Forward", () => {
       scrollTop: 420,
       readingScrollTop: 900,
     });
-  });
-
-  it("brings a Find Context answer back from the history, with nothing to fetch", async () => {
-    const { tabs, workspace, deps } = await setup();
-    const result = { candidates: [] } as never;
-    await tabs.pushFindContext("notes", result);
-    await tabs.openEntry("notes/a.md");
-    await tabs.go("back");
-    expect(workspace.activeTab()).toMatchObject({ kind: "find-context", path: "notes", result });
-    expect(deps.loadFile).toHaveBeenCalledTimes(1);
   });
 
   it("focuses another tab already showing the place, leaving this one as it was", async () => {

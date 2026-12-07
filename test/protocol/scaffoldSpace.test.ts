@@ -18,6 +18,7 @@ describe("scaffoldSpace", () => {
     await scaffoldSpace(target);
 
     expect((await readdir(target)).sort()).toEqual([
+      ".agents",
       "AGENTS.md",
       "README.md",
       "_presets.json",
@@ -25,6 +26,7 @@ describe("scaffoldSpace", () => {
       "presets",
       "projects",
     ]);
+    expect(await readdir(path.join(target, ".agents/skills"))).toEqual(["find-in-context"]);
     expect((await readdir(path.join(target, "presets/templates"))).sort()).toEqual([
       "Daily Note.md",
       "Project",
@@ -64,6 +66,7 @@ describe("scaffoldSpace", () => {
     await scaffoldSpace(target, { examples: false });
 
     expect((await readdir(target)).sort()).toEqual([
+      ".agents",
       "AGENTS.md",
       "README.md",
       "_presets.json",

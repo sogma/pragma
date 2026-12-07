@@ -14,8 +14,6 @@ import {
   type ChatRequestBody,
   type ChatResponse,
   type ErrorBody,
-  type FindContextRequestBody,
-  type FindContextResponse,
   isChatCardRows,
   isChatId,
   isChatSentence,
@@ -43,7 +41,6 @@ import {
   saveChatImage,
   titleWith,
 } from "../chats.ts";
-import { runFindContext } from "../findContextHandler.ts";
 import { readLibraries } from "../libraries.ts";
 import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
 import { resolveWithinSpace } from "../spaceFiles.ts";
@@ -154,17 +151,6 @@ function setupRefusal(c: Context, error: unknown): Response | undefined {
 }
 
 export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thumbnails }: RouteContext): void {
-  app.all("/api/find-context", async (c) => {
-    if (c.req.method !== "POST") return c.body(null, 405);
-
-    const relativePath = c.req.query("path");
-    if (!relativePath) return c.text("Missing path query parameter", 400);
-
-    const body = (await c.req.json()) as FindContextRequestBody;
-    const result = await runFindContext(spaceRoot, relativePath, body.query);
-    return c.json<FindContextResponse>(result);
-  });
-
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 

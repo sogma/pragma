@@ -13,7 +13,6 @@ import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind, isAppletFile, isTableFile } from "../../src/protocol/types.ts";
 import {
   type FileResponse,
-  type FindContextResponse,
   type fetchFile,
   type fetchLayout,
   type HistoryVersion,
@@ -149,9 +148,6 @@ export interface Tabs {
    * behind `groupId`'s tab, moves across. Rejects, naming why, when the file
    * can't be opened. */
   openBeside(path: string, groupId: string): Promise<void>;
-  /** Find in context's ranked answer, in a new tab beside the current one. The
-   * results ride on the tab — one search's answer, never persisted. */
-  pushFindContext(dirPath: string, result: FindContextResponse): Promise<void>;
   /** Tabs on paths that no longer exist become empty; an active one is
    * re-rendered rather than moved, since a sync isn't a place the writer
    * navigated. */
@@ -1168,14 +1164,6 @@ export function createTabs(deps: TabsDeps): Tabs {
         throw error;
       }
       if (alive(target)) for (const listener of besideListeners) listener(target);
-    },
-
-    async pushFindContext(dirPath, result) {
-      const group = workspace.focusedGroup();
-      await deps.flush();
-      group.tabs.push({ kind: "find-context", path: dirPath, result });
-      group.activeTabIndex = group.tabs.length - 1;
-      await renderActive(group);
     },
 
     async reloadPath(path) {

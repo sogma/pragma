@@ -153,10 +153,7 @@ describe("what a menu's bookmark items act on", () => {
 
   it("is the tab a tab's menu names, or the focused one for the palette", () => {
     const group = workspace.focusedGroup();
-    group.tabs = [
-      { kind: "gallery", path: "stills" },
-      { kind: "find-context", path: "notes", result: { results: [] } as never },
-    ];
+    group.tabs = [{ kind: "gallery", path: "stills" }, { kind: "empty" }];
     expect(bookmarkTargetOf({ groupId: group.id, index: 0 }, none)).toBe("stills");
     expect(bookmarkTargetOf({ groupId: group.id, index: 1 }, none)).toBeUndefined();
     expect(bookmarkTargetOf(undefined, context({ kind: "pdf", path: "lib:refs/brief.pdf" }))).toBe(

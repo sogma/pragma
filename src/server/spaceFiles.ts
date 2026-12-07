@@ -328,8 +328,8 @@ const PRIVATE_REFUSAL = "This document is marked `visibility: private` and can't
  * The one required doorway for a read whose content is about to reach a
  * model: it refuses a private file (docs/architecture.md's Privacy section),
  * and reads a hidden one as absent, since `.git/config` can hold a remote's
- * credentials. Find in context's scan and search_space_files check privacy
- * inline instead, since they must skip a private file and keep going. */
+ * credentials. search_space_files checks privacy inline instead, since it
+ * must skip a private file and keep going. */
 export async function readSpaceFile(spaceRoot: string, relativePath: string): Promise<string> {
   return readContentFile(spaceRoot, relativePath, "Path escapes the space");
 }

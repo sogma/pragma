@@ -429,12 +429,11 @@ export function tabLockReason(tab: Tab): string | undefined {
 
 /** The path of the sidebar row a tab's file has, for its highlight: a
  * trashed file's Trash row too, a skill's file its Skills row by its
- * address, and none for a folder's gallery or a Find in context answer,
- * which show a folder. */
+ * address, and none for a folder's gallery, which shows a folder. */
 export function activeRowPath(tab: Tab): string | undefined {
   if (tab.kind === "trash") return trashedPath(tab.name);
   if (tab.kind === "skill") return tab.address;
-  return tab.kind === "gallery" || tab.kind === "find-context" ? undefined : tabPath(tab);
+  return tab.kind === "gallery" ? undefined : tabPath(tab);
 }
 
 /** Why the file behind a tab can't be edited, in the words its tab's lock

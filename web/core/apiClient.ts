@@ -56,8 +56,6 @@ import type {
   FileResponse,
   FileSha256Response,
   FileTypeSettings,
-  FindContextRequestBody,
-  FindContextResponse,
   FlowAppModeRequestBody,
   FolderLayoutRequestBody,
   FolderListingResponse,
@@ -356,9 +354,6 @@ export type Tab = (
   // CodeMirror state like a "document" tab; persists to the layout as
   // "applet" so a reload comes back running (applets default to run).
   | { kind: "applet-source"; path: string; state?: EditorState; scrollTop?: number }
-  // One Find in context search's ranked answer for the directory at `path`,
-  // carried on the tab: never persisted, so a reload drops it.
-  | { kind: "find-context"; path: string; result: FindContextResponse }
   // A version History kept of the file at `path`, compared with its text now.
   // Carried on the tab and never persisted: a reload drops it, as a version
   // runs out in a week anyway.
@@ -386,13 +381,13 @@ export type Tab = (
 /** A tab that shows something, which Back and Forward can return to. */
 export type Place = Exclude<Tab, { kind: "empty" }>;
 
-/** A tab whose content rides on the tab rather than being its file's: one
- * search's answer, a version, a copilot's change. None is its file's tab, so
- * none is where the file opens, and none is kept with the layout. */
-export type CarriedTab = Extract<Tab, { kind: "find-context" | "version" | "proposal" }>;
+/** A tab whose content rides on the tab rather than being its file's: a
+ * version, a copilot's change. Neither is its file's tab, so neither is where
+ * the file opens, and neither is kept with the layout. */
+export type CarriedTab = Extract<Tab, { kind: "version" | "proposal" }>;
 
 export function isCarriedTab(tab: Tab): tab is CarriedTab {
-  return tab.kind === "find-context" || tab.kind === "version" || tab.kind === "proposal";
+  return tab.kind === "version" || tab.kind === "proposal";
 }
 
 /** The rooted path of what a tab shows, or undefined for a blank tab, a
@@ -1607,14 +1602,6 @@ export async function sandboxGenerateVideo(
     body: { kind, path, ...body } satisfies SandboxGenerateVideoRequestBody,
     fallback: "Video generation failed",
     signal,
-  });
-}
-
-export async function postFindContext(directoryPath: string, query: string): Promise<FindContextResponse> {
-  return request<FindContextResponse>(`/api/find-context?path=${encodeURIComponent(directoryPath)}`, {
-    method: "POST",
-    body: { query } satisfies FindContextRequestBody,
-    fallback: "Find in context failed",
   });
 }
 

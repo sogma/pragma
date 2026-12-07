@@ -16,8 +16,7 @@ export type ConsoleEntryLevel = "info" | "warn" | "error";
 
 // `context` is what a generation sent as context, as lines, and `warn` that
 // some of it fell short, which marks the entry as a warning; `prompt` the
-// prompt a caller that keeps one logs, as Find in context does; `effort` the
-// level the model ran at.
+// prompt a caller that keeps one logs; `effort` the level the model ran at.
 export type LlmCallOutcome =
   | {
       failed: false;
@@ -57,7 +56,7 @@ export interface ConsoleEntryText {
 export interface ModelConsole {
   // Writes one complete entry — level, kind, label, content, in that
   // display order — the moment the outcome is known: every Flow's text
-  // generation, and Find in context's call.
+  // generation.
   logLlmCall(label: string, outcome: LlmCallOutcome): void;
   // Low-level escape hatch for a kind with no dedicated outcome formatter:
   // the caller's fully formed entry is written through unchanged. The

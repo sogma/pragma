@@ -124,8 +124,8 @@ export interface EditorChrome {
   setAddPropertyAvailable(available: boolean): void;
   /** Places and fills the title bar for the group's tab: a table's or a
    * folder's name or an applet's manifest name, inside whichever pane's
-   * scroll region is showing. An image, empty tab or Find in context has no
-   * title; the document pane draws its own editable heading. */
+   * scroll region is showing. An image or empty tab has no title; the
+   * document pane draws its own editable heading. */
   refreshTitle(): void;
   /** Run becomes an item inside the form while App mode is active, so the
    * toolbar's own copy hides rather than offering two ways to run, and the

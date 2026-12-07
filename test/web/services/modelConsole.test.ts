@@ -21,7 +21,7 @@ function setup(): { modelConsole: ModelConsole; consoleEntries: HTMLElement; act
 describe("logLlmCall", () => {
   it("writes a complete entry tagged as an LLM call, level info, on success", () => {
     const { modelConsole, consoleEntries } = setup();
-    modelConsole.logLlmCall("Find Context", {
+    modelConsole.logLlmCall("Generate Text", {
       failed: false,
       model: "anthropic/claude-sonnet-5",
       prompt: "the sent prompt",
@@ -31,7 +31,7 @@ describe("logLlmCall", () => {
     expect(entry.classList.contains("console-entry-level-info")).toBe(true);
     expect(entry.querySelector(".console-entry-kind")?.textContent).toBe("LLM");
     expect(entry.querySelector(".console-entry-label-text")?.textContent).toBe(
-      "Find Context (anthropic/claude-sonnet-5)",
+      "Generate Text (anthropic/claude-sonnet-5)",
     );
     expect(entry.querySelector(".console-entry-content")?.textContent).toBe("the sent prompt\n\na\n---\nb");
   });

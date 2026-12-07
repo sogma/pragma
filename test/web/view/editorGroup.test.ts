@@ -566,7 +566,7 @@ describe("createEditorGroupView", () => {
     expect(pills[0].firstElementChild?.className).toBe("editor-tab-icon");
   });
 
-  it("gives a gallery its folder's tree icon, a library's top folder the library's, Find in context none", async () => {
+  it("gives a gallery its folder's tree icon, a library's top folder the library's", async () => {
     await listing([
       { name: "blog", path: "blog", type: "directory", children: [], site: { name: "Blog" } },
       {
@@ -585,7 +585,6 @@ describe("createEditorGroupView", () => {
           { kind: "gallery", path: "" },
           { kind: "gallery", path: "lib:footage" },
           { kind: "gallery", path: "lib:footage/day 1" },
-          { kind: "find-context", path: "world", result: {} } as Tab,
         ],
         0,
       );
@@ -599,7 +598,6 @@ describe("createEditorGroupView", () => {
         ["folder", false],
         ["library", false],
         ["folder", false],
-        [undefined, undefined],
       ]);
     } finally {
       await listing([]);

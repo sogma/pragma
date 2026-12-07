@@ -99,7 +99,6 @@ function tabLabel(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
   if (tab.kind === "skill") return skillFileLabel(tab.address);
   if (tab.kind === "trash") return stripExtension(tab.name);
-  if (tab.kind === "find-context") return "Find in context";
   if (tab.kind === "gallery") return folderTitle(tab.path);
   if (tab.kind === "version") {
     const name = isSpaceSkillAddress(tab.path) ? skillFileLabel(tab.path) : stripExtension(basenameOf(tab.path));
@@ -113,7 +112,6 @@ function tabTitle(tab: Tab): string {
   if (tab.kind === "empty") return "New tab";
   if (tab.kind === "skill") return tab.address;
   if (tab.kind === "trash") return `${tab.name}, in the trash`;
-  if (tab.kind === "find-context") return `Find in context: ${tab.path || "(space root)"}`;
   if (tab.kind === "version") return `${tab.path}, kept ${dateTimeLabel(tab.version.time)}`;
   if (tab.kind === "proposal") return `${tab.path}, as the copilot ${tab.change.proposed ? "proposes it" : "wrote it"}`;
   return tab.path;
@@ -136,11 +134,10 @@ function setData(element: HTMLElement, key: string, value: string | undefined): 
 }
 
 // A tab shows the icon its entry's tree row does: a plain file none, a gallery
-// its folder's. Find in context names a folder too but shows search results,
-// so it has none. A library's top folder has no tree row; its gallery wears
-// the library's icon, as a path label marks a library.
+// its folder's. A library's top folder has no tree row; its gallery wears the
+// library's icon, as a path label marks a library.
 function tabIcon(tab: Tab): EntryIcon {
-  if (tab.kind === "empty" || tab.kind === "find-context") return {};
+  if (tab.kind === "empty") return {};
   if (tab.kind === "skill") return { glyph: skillFileIcon(tab.address).glyph };
   if (tab.kind === "version" && isSpaceSkillAddress(tab.path)) return { glyph: skillFileIcon(tab.path).glyph };
   if (tab.kind === "trash") return { glyph: fileTypeClass(tab.name) };

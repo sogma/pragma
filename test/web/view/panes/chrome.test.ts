@@ -10,7 +10,6 @@ import { appletPane } from "../../../../web/view/panes/appletPane.ts";
 import { classPane } from "../../../../web/view/panes/classPane.ts";
 import { appletSourcePane, documentPane } from "../../../../web/view/panes/documentPane.ts";
 import { createEmptyPane, EMPTY_TAB_MENU, emptyPane } from "../../../../web/view/panes/emptyPane.ts";
-import { findContextPane } from "../../../../web/view/panes/findContextPane.ts";
 import { flowPane } from "../../../../web/view/panes/flowPane.ts";
 import { imagePane, videoPane } from "../../../../web/view/panes/mediaPane.ts";
 import { pdfPane } from "../../../../web/view/panes/pdfPane.ts";
@@ -41,7 +40,6 @@ describe("pane chrome declarations", () => {
     ["video", videoPane(deps), { ...none, statusbar: true }],
     ["pdf", pdfPane(deps, deps), { ...full, readingView: false }],
     ["applet", appletPane(deps), { ...full, readingView: false, actions: [] }],
-    ["find-context", findContextPane(deps), { ...none, statusbar: true }],
     ["empty", emptyPane(deps), none],
   ] as const)("%s", (kind, descriptor, chrome) => {
     expect(descriptor.kind).toBe(kind);

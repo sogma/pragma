@@ -5,11 +5,10 @@ import { historyAfter, pruned, samePlace, step } from "../../../web/core/tabHist
 const doc = (path: string): Place => ({ kind: "document", path, documentType: "note" });
 
 describe("samePlace", () => {
-  it("is one entry whatever view shows it, but never a Find Context answer and its folder", () => {
+  it("is one entry whatever view shows it", () => {
     expect(samePlace({ kind: "applet", path: "a.applet.html" }, { kind: "applet-source", path: "a.applet.html" })).toBe(
       true,
     );
-    expect(samePlace({ kind: "gallery", path: "notes" }, { kind: "find-context", path: "notes" } as Place)).toBe(false);
   });
 
   it("is a skill's file by its address, and never a space file", () => {

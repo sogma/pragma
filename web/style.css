@@ -149,7 +149,6 @@
 @import "./styles/settings-forms.css" layer(components);
 @import "./styles/settings-pages.css" layer(components);
 @import "./styles/shortcuts.css" layer(components);
-@import "./styles/find-context.css" layer(components);
 @import "./styles/folder-context.css" layer(components);
 @import "./styles/library-properties.css" layer(components);
 @import "./styles/context-settings.css" layer(components);

@@ -2,7 +2,7 @@
 // the red lines are the version's, the green ones what its change put in,
 // up to the next version or, for the newest, the file's text now. Since
 // then compares an older version with the file's text now instead.
-// The version rides on its tab, never persisted, as a Find in context answer does.
+// The version rides on its tab, never persisted.
 import {
   fetchHistoryVersion,
   type HistoryVersion,

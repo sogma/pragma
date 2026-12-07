@@ -32,7 +32,7 @@ import type { ProviderVideoModel } from "./videoGeneration.ts";
 
 /**
  * The provider seam for pragma's "provider call" — the prompt → provider →
- * reply step every applet, Flow, and Find in context generation routes through;
+ * reply step every applet and Flow generation routes through;
  * the copilot takes the resolved language model and runs its own tool loop.
  *
  * The packages: `@ai-sdk/anthropic`; `@ai-sdk/openai` for text on OpenAI's

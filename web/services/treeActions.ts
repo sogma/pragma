@@ -186,8 +186,8 @@ export interface TreeActions {
 
 // The argument is the row under the pointer — null for empty tree space. A
 // document can't contain children, so the create actions give way to
-// Duplicate and Rename; only a directory sorts, has properties, or scopes
-// Find in context; only an actual row renames or deletes. The disruptive actions sit last:
+// Duplicate and Rename; only a directory sorts or has properties; only an
+// actual row renames or deletes. The disruptive actions sit last:
 // a rename can break links into a note, and the other two destroy.
 //
 // `naming` is set when another surface opened this menu on its own drawing
@@ -807,7 +807,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     ),
     { command: "tree.context", group: "folder" },
     { command: "search.inFolder", group: "folder", when: (_, arg) => inSpace(arg as TreeTarget) },
-    { command: "tree.findContext", group: "folder" },
     copyPathItem({ group: "copy" }),
     ...undoItems,
     {

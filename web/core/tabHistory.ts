@@ -27,7 +27,7 @@ export function samePlace(a: Place, b: Place): boolean {
     return a.kind === "skill" && b.kind === "skill" && a.address === b.address;
   }
   if (a.kind === "trash" || b.kind === "trash") return a.kind === "trash" && b.kind === "trash" && a.name === b.name;
-  return a.path === b.path && (a.kind === "find-context") === (b.kind === "find-context");
+  return a.path === b.path;
 }
 
 /** The history `incoming` takes on replacing `outgoing` in place, or

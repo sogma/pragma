@@ -87,7 +87,6 @@ import { appletPane } from "./view/panes/appletPane.ts";
 import { classPane } from "./view/panes/classPane.ts";
 import { appletSourcePane, DOCUMENT_KEYMAP, documentPane, skillPane } from "./view/panes/documentPane.ts";
 import { emptyPane } from "./view/panes/emptyPane.ts";
-import { findContextPane } from "./view/panes/findContextPane.ts";
 import { flowPane } from "./view/panes/flowPane.ts";
 import { galleryPane } from "./view/panes/galleryPane.ts";
 import { mediaPanes } from "./view/panes/mediaPane.ts";
@@ -275,7 +274,6 @@ async function main(): Promise<void> {
       collapsed,
       active: activeRow,
       dialog: () => dialog,
-      modelConsole,
       createTree,
       createHistorySection,
       tagsSection: createTagsSection({ tags: tagVocabulary, contextMenu, commands, context: commandContext }),
@@ -298,7 +296,6 @@ async function main(): Promise<void> {
       onDeleted: (path) => tabs.dropDeleted(path),
       moveToTrash: files.moveToTrash,
       trashTabs: () => tabs,
-      openFindContextResults: (dirPath, result) => tabs.pushFindContext(dirPath, result),
       commands,
       menus,
       contextMenu,
@@ -701,7 +698,6 @@ async function main(): Promise<void> {
     }),
   );
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
-  editorPanes.register(findContextPane({ openPath: (path, place) => void tabs.openSpacePath(path, { place }) }));
   editorPanes.register(galleryPane({ commands, menus, contextMenu, tabs: () => tabs, dialog: () => dialog, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
   editorPanes.register(appletPane({ loadFile: fetchFile, injectRuntime: injectAppletRuntime, saveQueue }));

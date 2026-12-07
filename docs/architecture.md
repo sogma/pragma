@@ -243,7 +243,7 @@ OAuth uses the person's browser and a temporary loopback listener, on desktop an
 
 ## Model providers and configuration
 
-Flow generation, Find in context and the copilot share `ModelProvider`. Flow generation has one chokepoint; the others share its resolver, with the copilot owning its loop. Adapters translate provider-neutral text and image blocks.
+Flow generation and the copilot share `ModelProvider`. Flow generation has one chokepoint; the copilot shares its resolver and owns its loop. Adapters translate provider-neutral text and image blocks.
 
 Providers use AI SDK text, image and video interfaces; video separates submission from status. Models must be resolved provider instances: an SDK bare string could select its hosted gateway, which Pragma reaches only as a provider the person adds. A provider that takes media only as links gets each one through Sharing, as a link that expires; without Sharing set up, such a request fails before anything is sent.
 
