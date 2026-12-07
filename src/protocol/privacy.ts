@@ -5,7 +5,7 @@
 import { parse } from "node-html-parser";
 import { isPrivateDocument } from "./frontmatter.ts";
 import { hasMetadataBlock, isPrivateMetadata } from "./metadata.ts";
-import { readMetadataBlock } from "./tableFile.ts";
+import { readMetadataBlock } from "./tableReader.ts";
 import { isMarkdownFile } from "./types.ts";
 
 /** Any other kind of file is never private. */

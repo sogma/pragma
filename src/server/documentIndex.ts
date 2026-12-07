@@ -33,7 +33,8 @@ import {
   type RootedPath,
   sameRoot,
 } from "../protocol/rootedPath.ts";
-import { parseTableFile, readMetadataBlock } from "../protocol/tableFile.ts";
+import { parseTableFile } from "../protocol/tableFile.ts";
+import { readMetadataBlock } from "../protocol/tableReader.ts";
 import { tagsOf } from "../protocol/tags.ts";
 import { type ClassFile, isClassFile, isMarkdownFile, type MetadataEntry } from "../protocol/types.ts";
 import { walkSpace } from "./spaceWalk.ts";

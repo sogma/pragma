@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import { parseClassFile } from "../../src/protocol/classFile.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
-import { parseTableFile, readMetadataBlock, readTableFile } from "../../src/protocol/tableFile.ts";
+import { parseTableFile, readTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { readMetadataBlock } from "../../src/protocol/tableReader.ts";
 import { newTableRow, rowLines, rowWithId, type TableFile } from "../../src/protocol/types.ts";
 import { tempDir } from "../support/isolation.ts";
 

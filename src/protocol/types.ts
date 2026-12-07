@@ -492,10 +492,10 @@ export function newTableRow(
   return { id: newRowId(table.rows), values };
 }
 
-// `r_` and eight hex digits, drawn at random, never from the row's cells,
-// which change. From getRandomValues, which a page served over plain http
-// has, unlike randomUUID.
-function newRowId(rows: readonly TableRow[]): string {
+/** An id none of `rows` has: `r_` and eight hex digits, drawn at random,
+ * never from the row's cells, which change. From getRandomValues, which a
+ * page served over plain http has, unlike randomUUID. */
+export function newRowId(rows: readonly TableRow[]): string {
   const taken = new Set(rows.map((row) => row.id));
   for (;;) {
     const bytes = globalThis.crypto.getRandomValues(new Uint8Array(4));

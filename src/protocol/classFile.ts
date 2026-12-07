@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { HTMLElement, parse } from "node-html-parser";
-import { readCardBlock, readFieldColumns, readMetadataBlock, readSmallCardBlock } from "./tableFile.ts";
+import { readCardBlock, readFieldColumns, readMetadataBlock, readSmallCardBlock } from "./tableReader.ts";
 import type { ClassFile, ClassRule, ClassView } from "./types.ts";
 import { emptyClass, parseTableLayout } from "./types.ts";
 

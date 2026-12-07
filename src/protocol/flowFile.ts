@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { parse } from "node-html-parser";
 import { canonicalize } from "./canonical.ts";
 import { emptyGraph, readGraph } from "./flowGraph.ts";
-import { readMetadataBlock } from "./tableFile.ts";
+import { readMetadataBlock } from "./tableReader.ts";
 import type { FlowFile, FlowGraph } from "./types.ts";
 
 export function emptyFlowFile(html: string): FlowFile {
