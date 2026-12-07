@@ -1,8 +1,8 @@
 // A turn's changes on one card, a row per file or folder in the order they
 // are written. A change may need others written first (the folder it goes
-// in, the Table a Flow names), so Apply takes its needs along, and Don't
-// apply and Undo what needs it; a button under the pointer marks every row
-// it would decide.
+// in, the Table a Flow names), so Accept takes its needs along, and Reject
+// and Undo what needs it; a button under the pointer marks every row it
+// would decide.
 import type {
   ChatCardLine,
   ChatCardRow,
@@ -19,7 +19,7 @@ import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts
 import { joinSpacePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import type { ProposalLine, ProposalLines, ProposalOutcome } from "../editProposal.ts";
-import { buildProposalAction, countText, el } from "../lib/dom.ts";
+import { buildProposalAction, countText, el, type ProposalActionLook } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { diffLines } from "../lineDiff.ts";
 import { copilotSave } from "./saveQueue.ts";
@@ -115,7 +115,6 @@ const applied = (row: Row) => row.step.at === "applied";
 const written = (row: Row) => applied(row) && !row.held;
 // A Flow's change decided whole, which Undo puts back to decide again.
 const decidedWhole = (row: Row) => (row.step.at === "applied" || row.step.at === "declined") && row.step.whole === true;
-const drawnFlow = (row: Row) => row.step.at === "drawn" && isFlowFile(row.path);
 const fileEdit = (row: Row): ProposedFileEdit => ({
   path: row.path,
   before: row.before,
@@ -215,8 +214,10 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   // The words of a row's buttons and its tab's, naming what else each takes.
   function hints(row: Row) {
     const inEditor = row.step.at === "drawn";
-    const applyWord = inEditor ? "Accept its changes" : row.creates ? "Create" : "Apply";
-    const declineWord = inEditor ? "Reject its changes" : row.creates ? "Don't create" : "Don't apply";
+    const applyWord = inEditor ? "Accept its changes" : row.creates ? "Create" : "Accept";
+    const declineWord = inEditor ? "Reject its changes" : row.creates ? "Don't create" : "Reject";
+    // "Don't create" reads on with "nor"; "Reject" would say "Reject, nor".
+    const declineJoin = !inEditor && row.creates ? "nor" : "with";
     const undoWord = row.creates ? "Move to the Trash" : "Undo";
     const needs = closure(row, needsOf, decides).reverse();
     const pending = closure(row, dependents, decides);
@@ -226,7 +227,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       applyWord,
       declineWord,
       apply: needs.length ? `${applyWord}, after ${paths(needs)}` : applyWord,
-      decline: pending.length ? `${declineWord}, nor ${paths(pending)}` : declineWord,
+      decline: pending.length ? `${declineWord}, ${declineJoin} ${paths(pending)}` : declineWord,
       undo: written.length ? `${undoWord}, with ${paths(written)}` : undoWord,
     };
   }
@@ -280,12 +281,12 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     const action = (
       label: string,
       icon: ChangeAction["icon"],
-      primary: boolean,
+      look: ProposalActionLook,
       hint: string,
       run: () => void,
       pointed: (on: boolean) => void = quiet,
-    ): ChangeAction => ({ label, icon, primary, hint, run, point: pointed });
-    const showFile = action("Show in the editor", "show", true, "Show in the editor", () => {
+    ): ChangeAction => ({ label, icon, look, hint, run, point: pointed });
+    const showFile = action("Show in the editor", "show", "primary", "Show in the editor", () => {
       void deps.tabs.openEntryBeside(row.path);
     });
 
@@ -306,14 +307,14 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       case "pending":
         if (busy) break;
         actions.push(
-          action(h.declineWord, "decline", false, h.decline, () => void act(() => decline(row)), point("decline")),
-          action(h.applyWord, "apply", true, h.apply, () => void act(() => apply(row, false)), point("apply")),
+          action(h.declineWord, "decline", "reject", h.decline, () => void act(() => decline(row)), point("decline")),
+          action(h.applyWord, "apply", "accept", h.apply, () => void act(() => apply(row, false)), point("apply")),
         );
         break;
       case "applied":
         if (row.held) outcome = { text: said(row).text, state: "applied" };
         else if (!busy) {
-          actions.push(action("Undo", "undo", false, h.undo, () => void act(() => undo(row)), point("undo")));
+          actions.push(action("Undo", "undo", "plain", h.undo, () => void act(() => undo(row)), point("undo")));
         }
         break;
       case "declined":
@@ -331,7 +332,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
             action(
               "Review in the editor",
               "show",
-              true,
+              "primary",
               "Draw this edit over the file, to decide each change",
               () => void act(() => review(row)),
             ),
@@ -726,7 +727,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       const open = rows.filter(decides).length;
       if (open > 0) {
         if (open < total) return `${total - open} of ${changes(total)} decided.`;
-        return one ? "Apply this change?" : `Apply these ${total} changes?`;
+        return one ? "Accept this change?" : `Accept these ${total} changes?`;
       }
       const done = rows.filter(applied).length;
       if (done === total) return one ? "Applied the change." : `Applied all ${total} changes.`;
@@ -928,26 +929,15 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     list.replaceChildren(...rows.map(rowElement));
     const buttons: HTMLButtonElement[] = [];
     const open = rows.filter(decides);
-    if (proposing && open.length > 0 && open.every(drawnFlow)) {
-      // The canvas toolbar's two, as it draws them.
+    if (proposing && open.length > 0) {
+      // The pair every proposal is decided with. One left is one decision,
+      // as the canvas's Accept is, not an "all".
+      const which = open.length === 1 ? "" : open.length < rows.length ? " the rest" : " all";
+      const accept = buildProposalAction(`Accept${which}`, "apply", "accept");
+      const reject = buildProposalAction(`Reject${which}`, "decline", "reject");
       buttons.push(
-        footerButton("Accept", applyAll, { action: "applyAll" }, buildProposalAction("Accept", "apply", "accept")),
-        footerButton(
-          "Reject",
-          declineAll,
-          { action: "declineAll" },
-          buildProposalAction("Reject", "decline", "reject"),
-        ),
-      );
-    } else if (proposing && open.length > 0) {
-      buttons.push(
-        footerButton(open.length < rows.length ? "Apply the rest" : "Apply all", applyAll, { action: "applyAll" }),
-        footerButton(
-          open.length < rows.length ? "Don't apply the rest" : "Don't apply",
-          declineAll,
-          { action: "declineAll" },
-          el("button", "btn danger", open.length < rows.length ? "Don't apply the rest" : "Don't apply"),
-        ),
+        footerButton(`Accept${which}`, applyAll, { action: "applyAll" }, accept),
+        footerButton(`Reject${which}`, declineAll, { action: "declineAll" }, reject),
       );
     } else if (!proposing && rows.some(written)) {
       buttons.push(footerButton(touched ? "Undo the rest" : "Undo all", undoAll, { action: "undoAll" }));

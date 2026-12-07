@@ -240,7 +240,7 @@ export function setRunCount(button: HTMLButtonElement, count: number): void {
 }
 
 /** How a proposal's decision looks: a toolbar action's blue fill, plain,
- * or a note's green Accept all and red Reject all. */
+ * or the green Accept and red Reject every proposal is decided with. */
 export type ProposalActionLook = "primary" | "plain" | "accept" | "reject";
 
 const PROPOSAL_ACTION_CLASSES: Record<ProposalActionLook, string> = {
@@ -250,10 +250,10 @@ const PROPOSAL_ACTION_CLASSES: Record<ProposalActionLook, string> = {
   reject: "proposal-action-reject",
 };
 
-/** A decision on a proposal in a pane's toolbar, its glyph then its word:
- * the change tab's Apply and Don't apply, a note's Accept all and Reject
- * all. `icon` names its glyph, as chat-changes.css draws them. The word is
- * the button's last child. */
+/** A decision on a proposal, its glyph then its word: Accept and Reject in
+ * a pane's toolbar or under a change card, a change tab's Undo. `icon`
+ * names its glyph, as chat-changes.css draws them. The word is the
+ * button's last child. */
 export function buildProposalAction(label: string, icon: string, look: ProposalActionLook): HTMLButtonElement {
   const button = el("button", `toolbar-action ${PROPOSAL_ACTION_CLASSES[look]}`);
   button.type = "button";

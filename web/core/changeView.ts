@@ -1,3 +1,5 @@
+import type { ProposalActionLook } from "../lib/dom.ts";
+
 /** One change of a turn's change card as its tab shows it: read-only, the
  * card's own state behind it, so a decision in either place shows in both. */
 export interface ChangeView {
@@ -33,7 +35,7 @@ export interface ChangeLook {
 export interface ChangeAction {
   label: string;
   icon: "apply" | "decline" | "undo" | "show";
-  primary: boolean;
+  look: ProposalActionLook;
   hint: string;
   run(): void;
   point(on: boolean): void;

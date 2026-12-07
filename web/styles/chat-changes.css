@@ -281,8 +281,8 @@ button.chat-change-line:hover {
 /* A change's tab (view/panes/proposalPane.ts) is a version's page; these
    are its own parts. */
 
-/* The quieter action beside a filled one, plain until the pointer is on it:
-   Don't apply beside Apply (lib/dom.ts). */
+/* A quiet action, plain until the pointer is on it: a change tab's Undo
+   (lib/dom.ts). */
 .proposal-action-plain {
   background: none;
   color: var(--text-secondary);
@@ -293,9 +293,9 @@ button.chat-change-line:hover {
   color: var(--text-primary);
 }
 
-/* A note's Accept all and Reject all, a Flow's Accept and Reject: green and
-   red, the colors of the text each keeps, where every other toolbar action
-   fills blue. Reject is a destructive action's, as Move to trash on a menu:
+/* Accept and Reject, wherever a proposal is decided: green and red, the
+   colors of the text each keeps, where every other toolbar action fills
+   blue. Reject is a destructive action's, as Move to trash on a menu:
    a faint red until the pointer fills it, so two strong colors never sit
    side by side. */
 .proposal-action-accept {
@@ -309,7 +309,7 @@ button.chat-change-line:hover {
 
 .proposal-action-reject {
   background: var(--color-danger-bg);
-  color: var(--color-reject);
+  color: var(--color-danger);
 }
 
 .proposal-action-reject:hover:not(:disabled) {

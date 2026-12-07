@@ -31,10 +31,10 @@ function fakeChange(look: ChangeLook, change: Partial<ChangeView> = {}) {
   return { view, set, listeners };
 }
 
-const action = (label: string, primary: boolean): ChangeAction => ({
+const action = (label: string, accepts: boolean): ChangeAction => ({
   label,
-  icon: primary ? "apply" : "decline",
-  primary,
+  icon: accepts ? "apply" : "decline",
+  look: accepts ? "accept" : "reject",
   hint: `${label}, after cast`,
   run: vi.fn(),
   point: vi.fn(),
@@ -43,7 +43,7 @@ const action = (label: string, primary: boolean): ChangeAction => ({
 const LOOK: ChangeLook = {
   who: "Proposed by the copilot",
   when: "Set up the cast list",
-  actions: [action("Don't apply", false), action("Apply", true)],
+  actions: [action("Reject", false), action("Accept", true)],
 };
 
 async function show(view: ChangeView) {
@@ -67,9 +67,9 @@ describe("a change's tab", () => {
     );
     expect(lines("remove")).toEqual(["two"]);
     expect(lines("add")).toEqual(["three"]);
-    expect(actions()).toEqual(["Don't apply", "Apply"]);
-    const apply = pane.toolbar?.querySelector<HTMLButtonElement>(".primary-fill");
-    expect(apply?.dataset.tooltip).toBe("Apply, after cast");
+    expect(actions()).toEqual(["Reject", "Accept"]);
+    const apply = pane.toolbar?.querySelector<HTMLButtonElement>(".proposal-action-accept");
+    expect(apply?.dataset.tooltip).toBe("Accept, after cast");
 
     apply?.dispatchEvent(new Event("pointerenter"));
     expect(LOOK.actions[1].point).toHaveBeenLastCalledWith(true);

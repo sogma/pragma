@@ -42,7 +42,7 @@ export function createProposalPane(): EditorPane {
   });
 
   function actionButton(action: ChangeAction): HTMLButtonElement {
-    const button = buildProposalAction(action.label, action.icon, action.primary ? "primary" : "plain");
+    const button = buildProposalAction(action.label, action.icon, action.look);
     button.dataset.tooltip = action.hint;
     button.addEventListener("click", () => {
       action.point(false);

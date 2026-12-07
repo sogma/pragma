@@ -101,7 +101,7 @@ describe("a turn's changes in Suggesting", () => {
   it("lists each on one card in the order given, writing nothing", async () => {
     const { set, deps } = setup(CAST, "suggesting");
     await set.start();
-    expect(head(set)).toBe("Apply these 5 changes?");
+    expect(head(set)).toBe("Accept these 5 changes?");
     expect(rows(set)).toEqual([
       ["cast", "New", "pending"],
       ["cast/Mara.md", "New", "pending"],
@@ -162,6 +162,26 @@ describe("a turn's changes in Suggesting", () => {
       "+2−0",
     ]);
     expect(postCreateEntry).not.toHaveBeenCalled();
+    // One change left is one decision, not an "all".
+    expect(footer(set, "Accept")).toBeDefined();
+    expect(footer(set, "Reject")).toBeDefined();
+  });
+
+  it("names what rejecting an edit takes with it", async () => {
+    const table: TurnChange = {
+      kind: "edit",
+      path: "cast.table.html",
+      before: "<table>\n",
+      newContent: "<table>\n<tr>\n",
+      revision: "r1",
+    };
+    const flow: TurnChange = { ...CAST[3], needs: [0] };
+    const { set } = setup([table, flow], "suggesting");
+    await set.start();
+    expect(button(set, "cast.table.html", "decline")?.getAttribute("aria-label")).toBe(
+      "Reject, with Add cast.flow.html",
+    );
+    expect(button(set, "cast.table.html", "apply")?.getAttribute("aria-label")).toBe("Accept");
   });
 
   it("marks every row a button under the pointer would decide", async () => {
@@ -174,7 +194,7 @@ describe("a turn's changes in Suggesting", () => {
 
     button(set, "cast/cast.table.html", "decline")?.dispatchEvent(new Event("pointerenter"));
     expect(reached(set)).toEqual(["cast/cast.table.html:decline", "Add cast.flow.html:decline"]);
-    footer(set, "Apply all")?.dispatchEvent(new Event("pointerenter"));
+    footer(set, "Accept all")?.dispatchEvent(new Event("pointerenter"));
     expect(reached(set)).toHaveLength(5);
   });
 
@@ -182,10 +202,11 @@ describe("a turn's changes in Suggesting", () => {
     const { set, deps } = setup(CAST, "suggesting");
     await set.start();
     button(set, "cast/Mara.md", "decline")?.click();
-    await vi.waitFor(() => expect(footer(set, "Apply the rest")).toBeDefined());
-    // Declining is a destructive action's, as Move to trash on a menu.
-    expect(footer(set, "Don't apply the rest")?.classList.contains("danger")).toBe(true);
-    footer(set, "Apply the rest")?.click();
+    await vi.waitFor(() => expect(footer(set, "Accept the rest")).toBeDefined());
+    // The pair every proposal is decided with, as the canvas and a note draw it.
+    expect(footer(set, "Accept the rest")?.classList.contains("proposal-action-accept")).toBe(true);
+    expect(footer(set, "Reject the rest")?.classList.contains("proposal-action-reject")).toBe(true);
+    footer(set, "Accept the rest")?.click();
     await vi.waitFor(() => expect(head(set)).toBe("Applied 4 of the 5 changes."));
     expect(putFile).toHaveBeenCalledWith("outline.md", OUTLINE.kind === "edit" && OUTLINE.newContent, "r1", {
       source: "copilot",
@@ -218,6 +239,7 @@ describe("a turn's changes in Suggesting", () => {
       "Don't create: Don't create, nor Add cast.flow.html",
       "Create: Create, after cast",
     ]);
+    expect(look.actions.map((action) => action.look)).toEqual(["reject", "accept"]);
 
     const seen = vi.fn();
     view.watch(seen);
@@ -566,8 +588,8 @@ describe("a turn's changes in Editing", () => {
     const { set } = setup([{ kind: "create", parentPath: "", name: "AGENTS.md", type: "file" }, note], "editing");
     await set.start();
     expect(postCreateEntry).not.toHaveBeenCalled();
-    expect(head(set)).toBe("Apply these 2 changes?");
-    expect(footer(set, "Apply all")).toBeDefined();
+    expect(head(set)).toBe("Accept these 2 changes?");
+    expect(footer(set, "Accept all")).toBeDefined();
   });
 
   it("names the model the turn ran on in a written edit's save", async () => {

@@ -330,7 +330,7 @@ describe("a turn's changes", () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here they are.", changes });
     await sendTurn();
     expect(document.querySelectorAll("#chat-messages .chat-changes")).toHaveLength(1);
-    expect(cardLabel()).toBe("Apply these 2 changes?");
+    expect(cardLabel()).toBe("Accept these 2 changes?");
     expect(cardRows()).toEqual(["cast/mara.md New", "outline.md +2−0"]);
     expect(postCreateEntry).not.toHaveBeenCalled();
     expect(putFile).not.toHaveBeenCalled();
@@ -709,7 +709,7 @@ describe("a kept chat", () => {
     });
     await sendTurn();
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
-    cardButton("Apply")?.click();
+    cardButton("Accept")?.click();
     await vi.waitFor(() => expect(postChatRecord).toHaveBeenCalledTimes(2));
 
     const [asked, applied] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
