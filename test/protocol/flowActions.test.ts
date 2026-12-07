@@ -320,9 +320,8 @@ describe("runAction", () => {
     },
   );
 
-  // A Table with no rows gives its For Each nothing to join, and what its End
-  // feeds is skipped: the README asks for a row in each.
-  it("stops the template's Translate before the model when the memory is empty", async () => {
+  // A new client's memory starts with no rows.
+  it("translates with the template's memory empty", async () => {
     const flow = await templateFlow("translate.flow.html");
     const button = flowActions(flow.graph).find((action) => action.label === "Translate");
     assert.isDefined(button);
@@ -334,12 +333,15 @@ describe("runAction", () => {
       "space:clients/New/glossary.table.html": await templateTable("glossary.table.html"),
       "space:clients/New/memory.table.html": { ...(await templateTable("memory.table.html")), rows: [] },
     });
+    vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
 
     const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
-    expect(run.sandbox.generate).not.toHaveBeenCalled();
-    expect(run.document?.replaceSelection).not.toHaveBeenCalled();
+    const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+    expect(request.instruction).toContain(GUEST_LINE);
+    expect(request.instruction).toContain("Translation memory:\n\nPassage:\nSpring");
+    expect(run.document?.replaceSelection).toHaveBeenCalledWith(["Primavera"]);
   });
 
   it("checks terms against the template's glossary beside the document", async () => {

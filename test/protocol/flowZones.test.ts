@@ -150,14 +150,30 @@ describe("a For Each zone", () => {
     expect(report).toHaveBeenCalledWith("end", ["2 of 3 rows; row 2 failed"]);
   });
 
-  it("gives nothing for an empty list, and skips what its End feeds", async () => {
+  it("gives an empty list for an empty list, and runs what its End feeds", async () => {
     const report = vi.fn();
     const result = await runFlow(zone("title"), context(reads([]), { report }));
 
-    expect(result.outputs.has("end")).toBe(false);
-    expect(result.errors.has("end")).toBe(false);
-    expect(result.skipped.get("join")).toBe("end");
+    expect(result.errors.size).toBe(0);
+    expect(result.skipped.size).toBe(0);
+    expect(result.outputs.get("end")?.list_1).toEqual({ type: "object", value: [] });
+    expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "" });
     expect(report).toHaveBeenCalledWith("end", ["No rows"]);
+  });
+
+  it("gives nothing when every item failed, and skips what its End feeds", async () => {
+    const report = vi.fn();
+    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<SandboxReadResult> => {
+      if (target.endsWith("shots.table.html")) return shots(["A", "B"]);
+      throw new Error("no such note");
+    }) as Read;
+    const result = await runFlow(zone("note", loadNote), context(read, { report }));
+
+    expect(result.errors.get("load")).toMatch(/^Row \d: no such note$/);
+    expect(result.errors.has("end")).toBe(false);
+    expect(result.outputs.has("end")).toBe(false);
+    expect(result.skipped.get("join")).toBe("end");
+    expect(report).toHaveBeenCalledWith("end", ["0 of 2 rows; rows 1 and 2 failed"]);
   });
 
   it("runs at most four items side by side", async () => {
@@ -227,6 +243,18 @@ describe("For Each End's ways", () => {
     expect(result.errors.size).toBe(0);
     expect(result.outputs.get("end")?.list_1).toEqual({ type: "number", value: 4.5 });
     expect(result.outputs.get("number")?.text).toEqual({ type: "text", value: "4.5" });
+  });
+
+  it("gives an empty text where it joins and 0 where it sums, for an empty list", async () => {
+    const joined = await runFlow(collected("join", node("show", "showText"), "text"), context(reads([])));
+    expect(joined.errors.size).toBe(0);
+    expect(joined.outputs.get("end")?.list_1).toEqual({ type: "text", value: "" });
+
+    const summed = await runFlow(collected("sum", node("number", "numberToText"), "number"), context(reads([])));
+    expect(summed.errors.size).toBe(0);
+    expect(summed.outputs.get("end")?.list_1).toEqual({ type: "number", value: 0 });
+    expect(summed.outputs.get("number")?.text).toEqual({ type: "text", value: "0" });
+    expect(summed.outputs.get("join")?.text).toEqual({ type: "text", value: "" });
   });
 
   it("fails a sum alone when an item failed: what it feeds fails, and the End's other slots go on", async () => {

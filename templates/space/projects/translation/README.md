@@ -37,7 +37,7 @@ To change what the AI is told, open a toolkit in [[tools/]]: each button's promp
 
 Give the client's documents their own folder. Copy [[style-guide]], [[glossary.table.html]], [[memory.table.html]] and [[queries.table.html]] into it, keeping those filenames and the Tables' columns. Edit the guide for that client and language pair, put the client's own terms and approved translations in the glossary and memory, and remove the sample query rows. Tag the documents `#translate`: the same buttons use the guide, glossary, memory and query sheet beside each document, asking for access to those files on first use. Keep this example's Class and toolkits while other documents use them.
 
-The translation buttons need a row in the glossary and in the memory: with either one empty, they stop without translating. Every request sends the whole memory, so keep one per client, holding the passages worth reusing.
+Every request sends the whole memory, so keep one per client, holding the passages worth reusing.
 
 To keep the query sheet's **Add answers to the glossary** button, also copy [[tools/add-to-glossary.flow.html]] into a `tools/` folder beside it. To translate a batch of English passages, copy [[passages.table.html]], [[tools/translate-passages.flow.html]] and [[tools/add-to-memory.flow.html]] the same way. Replace the sample passages with the new client's English, leaving their drafts empty.
 

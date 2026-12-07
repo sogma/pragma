@@ -533,8 +533,10 @@ export async function runFlow(
   }
 
   // The End collects each finished item's values into lists, in item order.
-  // A failed item gives nothing to any list, so the lists stay aligned; with
-  // nothing finished it gives nothing, and what it feeds is skipped.
+  // A failed item gives nothing to any list, so the lists stay aligned. An
+  // empty list gives each slot its value for no items and runs on, as an
+  // empty Table's rows do without a zone; only a list whose every item
+  // failed gives nothing, and what the End feeds is skipped.
   function settleEnd(zone: FlowZone, run: ZoneRun, total: number, word: string): void {
     const end = zone.end;
     if (end === undefined || done.has(end)) return;
@@ -596,7 +598,7 @@ export async function runFlow(
       }
     }
     context.report?.(end, [itemsLine(word.toLowerCase(), total, failed)]);
-    if (finished.length === 0) {
+    if (finished.length === 0 && total > 0) {
       skipDownstream(end, end);
       finishEnd();
       return;
