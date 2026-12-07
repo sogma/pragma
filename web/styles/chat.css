@@ -54,7 +54,7 @@
 /* Your bubble wears the message box's fill, with a card's edge.
 
    The gutter this leaves on the left keeps the latest bubble clear of the
-   typing dots below it, whose highest throws reach the top of the room
+   typing dots below it, whose high throws rise past the top of the room
    where the bubble ends. */
 .chat-message.user {
   max-width: calc(100% - 48px);

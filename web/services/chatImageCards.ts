@@ -34,7 +34,7 @@ import { labeledPaths } from "../lib/labeledPaths.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import { sweep } from "../lib/sweep.ts";
-import { buildUpJuggle } from "../lib/typingJuggle.ts";
+import { startJuggle } from "../lib/typingJuggle.ts";
 import { onChatImageCopied } from "./chatImageCopies.ts";
 import type { ContextMenuService } from "./menus.ts";
 
@@ -214,7 +214,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     const dots = part("typing-juggle");
     dots.append(...[0, 1, 2].map(() => document.createElement("span")));
     el.append(dots);
-    return { el, stop: buildUpJuggle(dots) };
+    return { el, stop: startJuggle(dots) };
   }
 
   // A card's references, each a thumbnail named by the mention its prompt

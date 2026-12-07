@@ -1,8 +1,9 @@
 /* The juggling dots, while a reply is on its way (chat.css) and on an
-   image card waiting for its image (chat-image.css): one box and one path,
-   a third of a loop apart. The translate each sets is the row the juggle
-   catches them on, where they rest when the reduced-motion reset ends their
-   animations at once. */
+   image card waiting for its image (chat-image.css): one box, the cascade
+   moved by typingJuggle.ts, whose hands and catch row match this box. The
+   translate each sets is that row, where they rest under reduced motion.
+
+   Nothing around the box may clip it: the high throws rise past its top. */
 .typing-juggle {
   display: grid;
   grid-template: 31px / 27px;
@@ -15,92 +16,12 @@
   border-radius: 50%;
   background: var(--text-muted);
   translate: 0px 18.2px;
-  animation:
-    typing-juggle-x 1.4s linear infinite,
-    typing-juggle-y 1.4s linear infinite;
 }
 
 .typing-juggle span:nth-child(2) {
   translate: 10px 18.2px;
-  animation-delay: -0.467s;
 }
 
 .typing-juggle span:nth-child(3) {
   translate: 20px 18.2px;
-  animation-delay: -0.933s;
-}
-
-/* Across and up are separate animations so each eases on its own: in
-   flight the dot crosses at a steady speed while it rises and falls on a
-   parabola. In the hand it follows a cubic matched to its speed at the
-   catch and the throw, so it never jolts.
-
-   The up offsets scale with --juggle-arc, which typingJuggle.ts raises by
-   half as the wait goes on; the room above is sized for that height. The
-   right hand throws at 0%, the left catches at 30% and throws at 50%, and
-   the right catches at 80%. */
-@keyframes typing-juggle-x {
-  0% {
-    translate: 13.5px 18.2px;
-  }
-  30% {
-    translate: 0.5px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0.687, 0.667, 1);
-  }
-  32.02% {
-    translate: 0.27px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.802);
-  }
-  50% {
-    translate: 7.5px 18.2px;
-  }
-  80% {
-    translate: 20.5px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0.687, 0.667, 1);
-  }
-  82.02% {
-    translate: 20.73px 18.2px;
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.802);
-  }
-  100% {
-    translate: 13.5px 18.2px;
-  }
-}
-
-@keyframes typing-juggle-y {
-  0% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  15% {
-    transform: translateY(calc(var(--juggle-arc, 1) * -12px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  30% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  40% {
-    transform: translateY(calc(var(--juggle-arc, 1) * 4.4px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  50% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  65% {
-    transform: translateY(calc(var(--juggle-arc, 1) * -12px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  80% {
-    transform: translateY(0);
-    animation-timing-function: cubic-bezier(0.333, 0.667, 0.667, 1);
-  }
-  90% {
-    transform: translateY(calc(var(--juggle-arc, 1) * 4.4px));
-    animation-timing-function: cubic-bezier(0.333, 0, 0.667, 0.333);
-  }
-  100% {
-    transform: translateY(0);
-  }
 }

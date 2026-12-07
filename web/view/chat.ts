@@ -49,7 +49,7 @@ import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
 import { randomId } from "../lib/randomId.ts";
 import { attachSkillSuggestions } from "../lib/skillSuggestions.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
-import { buildUpJuggle } from "../lib/typingJuggle.ts";
+import { startJuggle } from "../lib/typingJuggle.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
@@ -278,7 +278,7 @@ export function wireChat(deps: ChatDeps): Chat {
   let elsewhere: string | undefined;
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
-  // The chat whose reply is on its way, and its dots' build-up. The dots lie
+  // The chat whose reply is on its way, and its dots' juggle. The dots lie
   // outside every transcript, so they show only while that chat does.
   let waiting: { thread: Thread; stop: () => void } | undefined;
   messages.replaceChildren(showing.transcript, recent);
@@ -790,7 +790,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // where its text will start, so waiting reads as "the assistant is about
   // to answer" rather than a stalled UI.
   function startWaiting(thread: Thread): void {
-    waiting = { thread, stop: buildUpJuggle(typing) };
+    waiting = { thread, stop: startJuggle(typing) };
     syncTyping();
   }
 
