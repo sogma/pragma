@@ -144,7 +144,7 @@
 }
 
 .stack-section-glyph[data-glyph="skill"] {
-  --glyph: var(--icon-list-sparkle);
+  --glyph: var(--icon-graduation-cap);
 }
 
 .stack-section-glyph[data-glyph="file-plus"] {
