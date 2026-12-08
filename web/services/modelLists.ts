@@ -1,16 +1,24 @@
 // The model lists every picker reads: the text list behind chat's chip,
 // Settings' text default and a Flow's text fields; the image and video lists
 // behind Settings' defaults of those kinds and a Flow's fields. Each carries
-// its kind's default, config.json's. One copy of each, so no picker keeps a
-// list the others have outgrown.
+// its kind's default, config.json's, and the text list that default's effort.
+// One copy of each, so no picker keeps a list the others have outgrown.
 //
 // A list is fetched when a picker first asks for it, and again on every
 // `refresh`, which a provider or MCP server change must call.
-import type { ImageModelsResponse, ModelsResponse, VideoModelsResponse } from "../../src/protocol/api.ts";
+import {
+  type EffortLevel,
+  effortFor,
+  type ImageModelsResponse,
+  isEffortLevel,
+  type ModelsResponse,
+  type VideoModelsResponse,
+} from "../../src/protocol/api.ts";
 import {
   fetchImageModels,
   fetchModels,
   fetchVideoModels,
+  postDefaultEffort,
   postDefaultImageModel,
   postDefaultModel,
   postDefaultVideoModel,
@@ -57,6 +65,17 @@ export interface ModelLists {
   defaultOf(kind: ModelKind): string;
   /** Saves the kind's default, "" for none, rejecting with the server's reason. */
   setDefault(kind: ModelKind, ref: string): Promise<void>;
+  /** The text default's effort: "" for the model's own, and until the text list arrives. */
+  defaultEffort(): string;
+  /** Saves the text default's effort, "" for the model's own, rejecting with the server's reason. */
+  setDefaultEffort(pick: string): Promise<void>;
+  /**
+   * The level a text call on `ref`, "" following the default model, runs at
+   * for `pick`, "" for none: the pick at the model's nearest level, or, for
+   * a call following the default that picks none, the default's effort, as
+   * the host fills it in. Undefined is the model's own.
+   */
+  effortOf(ref: string, pick: string): EffortLevel | undefined;
   /** Fires now, then whenever a fetch settles or a default is saved. */
   subscribe(listener: () => void): () => void;
 }
@@ -67,6 +86,9 @@ export function createModelLists(deps: ModelListsDeps): ModelLists {
   // out, and the older one landing last would undo the change it follows.
   const newest: Partial<Record<ModelKind, number>> = {};
   let fetches = 0;
+  // A slider sends a save per step: each waits for the last, so the host
+  // keeps the step that came last.
+  let effortSaves: Promise<unknown> = Promise.resolve();
 
   async function fetchList<K extends ModelKind>(kind: K): Promise<void> {
     const ticket = ++fetches;
@@ -105,6 +127,22 @@ export function createModelLists(deps: ModelListsDeps): ModelLists {
       if (list) Object.assign(next, { [kind]: { ...list, defaultModel: ref || null } });
       lists.set(next);
       void fetchList(kind);
+    },
+    defaultEffort: () => lists.get().text?.defaultEffort ?? "",
+    async setDefaultEffort(pick) {
+      const level = isEffortLevel(pick) ? pick : "";
+      const save = effortSaves.then(() => postDefaultEffort(level));
+      effortSaves = save.catch(() => undefined);
+      await save;
+      const text = lists.get().text;
+      if (text) lists.set({ ...lists.get(), text: { ...text, defaultEffort: level || null } });
+      void fetchList("text");
+    },
+    effortOf(ref, pick) {
+      const text = lists.get().text;
+      const model = ref || text?.defaultModel;
+      const levels = text?.models.find((entry) => entry.id === model)?.effortLevels;
+      return effortFor(pick || (ref ? "" : (text?.defaultEffort ?? "")), levels);
     },
     subscribe: (listener) => lists.subscribe(() => listener()),
   };

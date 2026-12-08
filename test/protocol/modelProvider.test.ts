@@ -4,7 +4,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { setCredentialHost } from "../../src/config/credentials.ts";
-import type { ResolvedProvider } from "../../src/config/loadConfig.ts";
+import { loadGlobalConfig, type ResolvedProvider, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { ChatGptPlanError, chatGptSignInAgain } from "../../src/protocol/chatgptAuth.ts";
 import { callImageModel } from "../../src/protocol/imageGeneration.ts";
 import {
@@ -17,10 +17,12 @@ import {
   isAuthRejection,
   languageModelFor,
   MissingProviderKeyError,
+  textCallOf,
   verifyProviderKey,
   videoModelFor,
 } from "../../src/protocol/modelProvider.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import { isolateConfig } from "../support/isolation.ts";
 
 // The seam's contract (docs/architecture.md's Model providers and configuration section),
 // exercised against the AI SDK's mock model — no network, no config file; a
@@ -516,6 +518,39 @@ describe("effortLevels", () => {
 
 // The vendors' image models, run through the one image call against a
 // stubbed fetch: what reaches each endpoint, and what comes back said.
+describe("textCallOf", () => {
+  // The default and its effort are config.json's, so each case writes its own.
+  beforeEach(() => {
+    isolateConfig();
+  });
+  const saveDefault = (defaults: { defaultTextModel?: string; defaultTextEffort?: "low" | "xhigh" }) =>
+    saveGlobalConfig({
+      ...loadGlobalConfig(),
+      modelProviders: [{ id: "gemini", kind: "google", label: "Gemini", textModels: ["gemini-pro-latest"] }],
+      ...defaults,
+    });
+  const gemini = "gemini/gemini-pro-latest";
+
+  it("runs a call naming no model on the default, at the default's effort moved to the model's nearest level", () => {
+    saveDefault({ defaultTextModel: gemini, defaultTextEffort: "xhigh" });
+    expect(textCallOf(undefined, undefined)).toEqual({ model: gemini, effort: "high" });
+  });
+
+  // A level the call picked is checked by the caller, which may refuse it.
+  it("keeps a call's own pick, and runs a call naming its own model at that model's own effort", () => {
+    saveDefault({ defaultTextModel: gemini, defaultTextEffort: "low" });
+    expect(textCallOf(undefined, "xhigh")).toEqual({ model: gemini, effort: "xhigh" });
+    expect(textCallOf(gemini, undefined)).toEqual({ model: gemini, effort: undefined });
+  });
+
+  it("leaves the default at its own effort with none set, and names no model with no default", () => {
+    saveDefault({ defaultTextModel: gemini });
+    expect(textCallOf(undefined, undefined)).toEqual({ model: gemini, effort: undefined });
+    saveDefault({ defaultTextModel: undefined, defaultTextEffort: "low" });
+    expect(textCallOf(undefined, undefined)).toEqual({ model: undefined, effort: undefined });
+  });
+});
+
 describe("imageModelFor", () => {
   // The 8-byte PNG signature, base64.
   const PNG_BASE64 = "iVBORw0KGgo=";

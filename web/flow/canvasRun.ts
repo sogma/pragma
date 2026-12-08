@@ -127,7 +127,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
   // Each Flow's runs, for Regenerate and Reuse result on repeat. Not reset
   // when the graph clears: every tab switch renders the Flow afresh, and
   // Regenerate after a glance at another tab still needs them.
-  const runMemory = createRunMemory(() => deps.modelLists.defaultOf("text"));
+  const runMemory = createRunMemory(() => `${deps.modelLists.defaultOf("text")} ${deps.modelLists.defaultEffort()}`);
   const active = new Set<RunState>();
   let nextId = 1;
   const counted = new Map<string, number>();

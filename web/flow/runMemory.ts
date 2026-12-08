@@ -12,10 +12,10 @@ interface Remembered {
   // A For Each zone's node gives one result per item, each kept by its
   // fingerprint, so a repeat of any item recalls its own.
   items?: Map<string, Outputs>;
-  // A blank model falls back to the default text model, so a run under
-  // another default may have received something else: nothing recalls
-  // across one.
-  defaultModel: string;
+  // A blank model falls back to the default text model and its effort, so a
+  // run under another default may have received something else: nothing
+  // recalls across one.
+  textDefault: string;
 }
 
 /** One run's view of its Flow's memory, taken as the run starts. A node the
@@ -30,18 +30,18 @@ export interface FlowRunMemory {
 
 // Keyed by Flow path, then node id: one view shows every Flow its group
 // opens, and node ids repeat across Flows.
-export function createRunMemory(defaultModel: () => string): (flowPath: string, fresh?: string) => FlowRunMemory {
+export function createRunMemory(textDefault: () => string): (flowPath: string, fresh?: string) => FlowRunMemory {
   const byFlow = new Map<string, Map<string, Remembered>>();
   return (flowPath, fresh) => {
     const nodes = byFlow.get(flowPath) ?? new Map<string, Remembered>();
     byFlow.set(flowPath, nodes);
-    const model = defaultModel();
+    const fallback = textDefault();
     return {
       known: () =>
         new Map([...nodes].filter(([id]) => id !== fresh).map(([id, entry]): [string, Outputs] => [id, entry.outputs])),
       recall: (nodeId, fingerprint) => {
         const entry = nodeId === fresh ? undefined : nodes.get(nodeId);
-        if (entry?.defaultModel !== model) return undefined;
+        if (entry?.textDefault !== fallback) return undefined;
         return entry.fingerprint === fingerprint ? entry.outputs : entry.items?.get(fingerprint);
       },
       record(ran, given) {
@@ -63,7 +63,7 @@ export function createRunMemory(defaultModel: () => string): (flowPath: string, 
           nodes.set(id, {
             outputs,
             fingerprint: ran.fingerprints.get(id),
-            defaultModel: model,
+            textDefault: fallback,
             ...(held ? { items: held } : {}),
           });
         }

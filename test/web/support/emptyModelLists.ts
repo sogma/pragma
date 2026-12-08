@@ -9,6 +9,9 @@ export function emptyModelLists(): ModelLists {
     refresh: async () => {},
     defaultOf: () => "",
     setDefault: async () => {},
+    defaultEffort: () => "",
+    setDefaultEffort: async () => {},
+    effortOf: () => undefined,
     subscribe: () => () => {},
   };
 }

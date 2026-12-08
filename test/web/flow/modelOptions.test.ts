@@ -31,6 +31,7 @@ const textList = {
     { id: "lmstudio", label: "LM Studio" },
   ],
   defaultModel: "anthropic/claude-sonnet-5",
+  defaultEffort: null,
 };
 
 const imageList = {
@@ -175,6 +176,38 @@ describe("createModelFields", () => {
     expect(nameOf(follows)).toBe("Soul 1.0");
     expect(follows.dataset.tooltip).toBe("Default image model: Soul 1.0 (Higgsfield)");
     expect(nameOf(pinned)).toBe("Soul 2.0");
+  });
+
+  it("names the default's effort on a node that follows the default model and picks none", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({
+      ...textList,
+      models: [{ ...textList.models[0], effortLevels: ["low", "medium", "high", "xhigh"] }, textList.models[1]],
+      defaultEffort: "high",
+    });
+    const { fields, opened } = setup();
+    const field = (ref: string) => {
+      const config = { effort: "" };
+      const effort = {
+        value: () => config.effort,
+        pick(pick: string) {
+          config.effort = pick;
+        },
+      };
+      const button = fields.create("text", () => ref, vi.fn(), { effort });
+      document.body.append(button);
+      return button;
+    };
+    const effortName = (button: HTMLButtonElement) => button.querySelector(".model-picker-effort");
+    const following = field("");
+    const own = field("anthropic/claude-sonnet-5");
+    await vi.waitFor(() => expect(effortName(following)?.textContent).toBe("· High"));
+    expect(effortName(own)?.hasAttribute("hidden")).toBe(true);
+
+    following.click();
+    opened[0].slider?.change("low");
+    expect(effortName(following)?.textContent).toBe("· Low");
+    opened[0].slider?.change("");
+    expect(effortName(following)?.textContent).toBe("· High");
   });
 
   it("redraws every field when a provider change refreshes the lists", async () => {

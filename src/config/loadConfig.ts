@@ -3,7 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Access, LibraryEntry, ProviderKind, PublisherKind } from "../protocol/api.ts";
+import type { Access, EffortLevel, LibraryEntry, ProviderKind, PublisherKind } from "../protocol/api.ts";
 import { withFileLock } from "./fileLock.ts";
 import { readHostStateFile, writeHostStateFile } from "./hostStateFile.ts";
 
@@ -65,6 +65,9 @@ export interface PragmaGlobalConfig {
   defaultTextModel?: string;
   defaultImageModel?: string;
   defaultVideoModel?: string;
+  // The effort the text default runs at for a call that names no model and
+  // picks none, moved to the model's nearest level. Absent is the model's own.
+  defaultTextEffort?: EffortLevel;
   // Whether Delete offers to move to the trash (Settings → Files). Absent
   // is on: only an explicit false offers a permanent delete.
   moveToTrash?: boolean;

@@ -1,5 +1,6 @@
 import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   dispatchGenerate,
   dispatchGenerateObjects,
@@ -21,7 +22,6 @@ vi.mock("../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   }),
   // Opening reads a key; the stand-in model needs none.
   openModel: async (model: unknown) => model,
-  defaultTextModel: () => undefined,
 }));
 
 const sentPrompt = () => (complete.mock.calls.at(-1) as unknown as [{ content: string }])[0].content;
@@ -38,6 +38,10 @@ beforeEach(() => complete.mockClear());
 
 describe("a generation's effort", () => {
   const sentEffort = () => (complete.mock.calls.at(-1) as unknown as [{ effort?: string }])[0].effort;
+  // A call naming no model reads the default and its effort from config.json.
+  beforeEach(() => {
+    isolateConfig();
+  });
 
   it("runs at the model's own level nearest the one picked, and says which", async () => {
     complete.mockResolvedValueOnce({ text: "Reply." });
@@ -75,6 +79,29 @@ describe("a generation's effort", () => {
     expect(generationEffort("test/model", "xhigh")).toBe("high");
     expect(generationEffort("test/model", undefined)).toBeUndefined();
     expect(generationEffort(undefined, "low")).toBeUndefined();
+  });
+
+  // Settings' default effort is kept as Extra high, which this model runs as High.
+  it("runs a call naming no model at the default's effort, unless it picks its own", async () => {
+    saveGlobalConfig({
+      ...loadGlobalConfig(),
+      modelProviders: [{ id: "test", kind: "anthropic", label: "Test", textModels: ["model"] }],
+      defaultTextModel: "test/model",
+      defaultTextEffort: "xhigh",
+    });
+    const ask = { instruction: "Two.", values: {}, images: {}, numOptions: 2 };
+    expect(await dispatchGenerateOptions(ask, undefined)).toEqual({
+      options: ["a", "b"],
+      model: "test/model",
+      effort: "high",
+    });
+    expect(sentEffort()).toBe("high");
+    expect(generationEffort(undefined, undefined)).toBe("high");
+
+    await dispatchGenerateOptions(ask, undefined, undefined, undefined, "low");
+    expect(sentEffort()).toBe("low");
+    await dispatchGenerateOptions(ask, "test/model");
+    expect(sentEffort()).toBeUndefined();
   });
 });
 

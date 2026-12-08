@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -5502,6 +5503,49 @@ describe("API contract — model providers", () => {
     const onNone = await turn();
     expect(onNone.status).toBe(400);
     expect(await onNone.json()).toMatchObject({ need: { kind: "defaultModel", output: "text" } });
+  });
+
+  // Kept apart from the default's model, so a new default keeps it. A turn
+  // following the default that picks none runs at it, moved to the model's
+  // nearest level: a model that takes none is never refused over it.
+  it("saves Settings' default effort, which a turn on the default that picks none runs at, and clears it", async () => {
+    // Refuses every call at once, so a turn that gets this far ends without a retry.
+    let reached = 0;
+    const endpoint = createServer((_request, response) => {
+      reached += 1;
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "Refused by the test." } }));
+    });
+    await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+    const baseURL = `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}/v1`;
+    const local = { id: "efflocal", kind: "openai", label: "Eff", baseURL, textModels: ["qwen"] };
+    expect((await post("/api/providers", local)).status).toBe(204);
+    const defaultEffort = async () => (await (await fetch(`${testServer.baseUrl}/api/models`)).json()).defaultEffort;
+    try {
+      expect(await defaultEffort()).toBeNull();
+      expect((await post("/api/models/default-effort", { effort: "high" })).status).toBe(204);
+      expect(await defaultEffort()).toBe("high");
+      const unknown = await post("/api/models/default-effort", { effort: "max" });
+      expect(unknown.status).toBe(400);
+      expect((await unknown.json()).message).toBe(
+        'Name an effort level, one of low, medium, high, xhigh, or "" for the model\'s own.',
+      );
+      expect((await post("/api/models/default-effort", {})).status).toBe(400);
+      expect((await fetch(`${testServer.baseUrl}/api/models/default-effort`)).status).toBe(405);
+      expect(await defaultEffort()).toBe("high");
+
+      expect((await post("/api/models/default", { model: "efflocal/qwen" })).status).toBe(204);
+      const turn = await post("/api/chat?folderPath=", { chat: newChat(), scope: "", message: "hi" });
+      expect(await turn.text()).not.toContain("effort level");
+      expect(reached).toBeGreaterThan(0);
+
+      expect((await post("/api/models/default-effort", { effort: "" })).status).toBe(204);
+      expect(await defaultEffort()).toBeNull();
+    } finally {
+      await post("/api/models/default", { model: "" });
+      await post("/api/providers/delete", { id: "efflocal" });
+      endpoint.close();
+    }
   });
 
   it("keeps a provider and an MCP server off each other's ids", async () => {

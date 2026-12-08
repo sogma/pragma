@@ -1313,11 +1313,14 @@ export interface ModelProviderSummary {
 }
 
 // `defaultModel` is config.json's `defaultTextModel`, the model a call that
-// names none runs on; null is none, and such a call fails.
+// names none runs on; null is none, and such a call fails. `defaultEffort`
+// is the level such a call runs it at when it picks none, moved to the
+// model's nearest; null is the model's own.
 export interface ModelsResponse {
   models: GroupedModelOption[];
   providers: ModelProviderSummary[];
   defaultModel: string | null;
+  defaultEffort: EffortLevel | null;
 }
 
 // Every image model the providers list and the Flows-enabled MCP servers
@@ -1338,6 +1341,13 @@ export type VideoModelsResponse = ImageModelsResponse;
 // or "" for none.
 export interface DefaultModelRequestBody {
   model: string;
+}
+
+// POST /api/models/default-effort: the text default's effort, a level or ""
+// for the model's own. Kept whatever the default model is: a model that
+// takes no levels runs at its own.
+export interface DefaultEffortRequestBody {
+  effort: EffortLevel | "";
 }
 
 // What a provider's endpoint serves, split by how Pragma calls a model:

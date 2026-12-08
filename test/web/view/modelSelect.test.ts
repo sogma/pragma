@@ -6,6 +6,7 @@ import {
   fetchImageModels,
   fetchModels,
   fetchVideoModels,
+  postDefaultEffort,
   postDefaultImageModel,
   postDefaultModel,
   postDefaultVideoModel,
@@ -24,6 +25,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchImageModels: vi.fn(),
   fetchVideoModels: vi.fn(),
   postDefaultModel: vi.fn(),
+  postDefaultEffort: vi.fn(),
   postDefaultImageModel: vi.fn(),
   postDefaultVideoModel: vi.fn(),
 }));
@@ -113,9 +115,9 @@ const pickRow = (items: MenuItem[] | undefined, label: string) =>
   items?.find((item) => item.label === label)?.run?.(context, undefined);
 
 describe("wireModelPickers", () => {
-  // What the server holds: each kind's default, as the last save left it,
-  // and each scope's chat model.
-  let saved: { text: string | null; image: string | null };
+  // What the server holds: each kind's default and the text default's
+  // effort, as the last save left them, and each scope's chat model.
+  let saved: { text: string | null; image: string | null; effort: EffortLevel | null };
   // Each context's chat model, as the shared context service keeps it.
   const chat = (context: string) => kept.get(context) ?? keep(context);
 
@@ -124,7 +126,7 @@ describe("wireModelPickers", () => {
       `<button id="${id}"><span class="provider-mark"></span><span class="picker-name"></span>${effort}</button>`;
     document.body.innerHTML = `
       <section class="settings-category" data-settings-category="models">
-        ${picker("setting-default-model")}
+        ${picker("setting-default-model", '<span class="model-picker-effort" hidden></span>')}
         ${picker("setting-default-image-model")}
         ${picker("setting-default-video-model")}
         <p id="setting-default-models-error" hidden></p>
@@ -134,10 +136,10 @@ describe("wireModelPickers", () => {
         ${picker("chat-model-button", '<span class="model-picker-effort" hidden></span>')}
         <button id="chat-mode-button"><span class="chat-mode-name"></span></button>
       </form>`;
-    saved = { text: null, image: imageList.defaultModel };
+    saved = { text: null, image: imageList.defaultModel, effort: null };
     vi.mocked(fetchModels)
       .mockReset()
-      .mockImplementation(async () => ({ ...list, defaultModel: saved.text }));
+      .mockImplementation(async () => ({ ...list, defaultModel: saved.text, defaultEffort: saved.effort }));
     vi.mocked(fetchImageModels)
       .mockReset()
       .mockImplementation(async () => ({ ...imageList, defaultModel: saved.image }));
@@ -145,6 +147,11 @@ describe("wireModelPickers", () => {
       .mockReset()
       .mockImplementation(async (ref) => {
         saved.text = ref || null;
+      });
+    vi.mocked(postDefaultEffort)
+      .mockReset()
+      .mockImplementation(async (effort) => {
+        saved.effort = effort || null;
       });
     vi.mocked(postDefaultImageModel)
       .mockReset()
@@ -247,7 +254,7 @@ describe("wireModelPickers", () => {
     expect(chip.classList.contains("unconfigured")).toBe(false);
     expect(chip.hasAttribute("data-vendor")).toBe(false);
 
-    answer({ ...list, defaultModel: "gone/old-default" });
+    answer({ ...list, defaultModel: "gone/old-default", defaultEffort: null });
     await vi.waitFor(() => expect(chip.classList.contains("unconfigured")).toBe(true));
     expect(chip.dataset.tooltip).toBe("gone/old-model (not configured)");
     expect(defaultButton.classList.contains("unconfigured")).toBe(true);
@@ -302,7 +309,7 @@ describe("wireModelPickers", () => {
   });
 
   it("says there are no models yet when there is nothing to pick", async () => {
-    vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null });
+    vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, defaultEffort: null });
     const { defaultButton, modelLists, opened } = wire("", "");
     await modelLists.refresh();
     defaultButton.click();
@@ -429,7 +436,7 @@ describe("wireModelPickers", () => {
     expect(chatPick.request().effort).toBeUndefined();
   });
 
-  it("pins an effort slider under chat's menu for a model that takes levels, and nowhere else", async () => {
+  it("pins an effort slider under chat's menu for a model that takes levels, and none without one", async () => {
     const { chip, defaultButton, effort, modelLists, opened, pickChat } = wire("gemini/gemini-pro-latest", "");
     await modelLists.refresh();
     chip.click();
@@ -447,6 +454,56 @@ describe("wireModelPickers", () => {
     expect(opened.at(-1)?.slider).toBeUndefined();
     defaultButton.click();
     expect(opened.at(-1)?.slider).toBeUndefined();
+  });
+
+  // The effort is the install's, kept with the text default: a chat that
+  // follows the default model and picks none runs at it, which the host fills in.
+  it("pins an effort slider under the text default's menu, and names its level wherever the default is followed", async () => {
+    const { chip, defaultButton, defaultsError, effort, modelLists, opened, chatPick, pickChat } = wire(
+      "",
+      "anthropic/claude-sonnet-5",
+    );
+    await modelLists.refresh();
+    expect(effort(defaultButton)?.hidden).toBe(true);
+    defaultButton.click();
+    const slider = opened[0].slider;
+    expect(slider?.stops.map((stop) => stop.label)).toEqual(["Default", "Low", "Medium", "High", "Extra high"]);
+    expect(slider?.value).toBe("");
+
+    slider?.change("xhigh");
+    await vi.waitFor(() => expect(effort(defaultButton)?.textContent).toBe("· Extra high"));
+    expect(postDefaultEffort).toHaveBeenLastCalledWith("xhigh");
+    expect(defaultButton.getAttribute("aria-label")).toBe("Default text model: claude-sonnet-5, Effort Extra high");
+    expect(effort(chip)?.textContent).toBe("· Extra high");
+    expect(chatPick.request().effort).toBeUndefined();
+
+    // The chat's own pick wins; on a model of its own, the chat runs it at its own.
+    chip.click();
+    opened.at(-1)?.slider?.change("low");
+    expect(effort(chip)?.textContent).toBe("· Low");
+    chip.click();
+    opened.at(-1)?.slider?.change("");
+    pickChat("claude-opus-5");
+    expect(effort(chip)?.hidden).toBe(true);
+
+    // A new default keeps the effort, at its nearest level.
+    pickChat("Default");
+    await modelLists.setDefault("text", "gemini/gemini-pro-latest");
+    expect(effort(defaultButton)?.textContent).toBe("· High");
+    expect(effort(chip)?.textContent).toBe("· High");
+    await modelLists.setDefault("text", "lmstudio/qwen/q");
+    expect(effort(defaultButton)?.hidden).toBe(true);
+    expect(effort(chip)?.hidden).toBe(true);
+    defaultButton.click();
+    expect(opened.at(-1)?.slider).toBeUndefined();
+
+    await modelLists.setDefault("text", "anthropic/claude-sonnet-5");
+    vi.mocked(postDefaultEffort).mockRejectedValueOnce(new Error("Couldn't save the default effort"));
+    defaultButton.click();
+    opened.at(-1)?.slider?.change("low");
+    await vi.waitFor(() => expect(defaultsError.hidden).toBe(false));
+    expect(defaultsError.textContent).toBe("Couldn't save the default effort");
+    expect(effort(defaultButton)?.textContent).toBe("· Extra high");
   });
 
   it("names an image card's model, its pick or else the image default, and every card's follows one pick", async () => {

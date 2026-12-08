@@ -20,22 +20,25 @@ import {
   validateProviderInput,
   withConfigMutationLock,
 } from "../../config/loadConfig.ts";
-import type {
-  DefaultModelRequestBody,
-  DiscoverModelsResponse,
-  ImageModelsResponse,
-  ModelProviderSummary,
-  ModelsResponse,
-  ProviderIdRequestBody,
-  ProviderKind,
-  ProviderRow,
-  ProviderSignInRequestBody,
-  ProviderSignInStartResponse,
-  ProviderSignInStatus,
-  ProviderSignOutResponse,
-  ProvidersResponse,
-  SaveProviderRequestBody,
-  VideoModelsResponse,
+import {
+  type DefaultEffortRequestBody,
+  type DefaultModelRequestBody,
+  type DiscoverModelsResponse,
+  EFFORT_LEVELS,
+  type ImageModelsResponse,
+  isEffortLevel,
+  type ModelProviderSummary,
+  type ModelsResponse,
+  type ProviderIdRequestBody,
+  type ProviderKind,
+  type ProviderRow,
+  type ProviderSignInRequestBody,
+  type ProviderSignInStartResponse,
+  type ProviderSignInStatus,
+  type ProviderSignOutResponse,
+  type ProvidersResponse,
+  type SaveProviderRequestBody,
+  type VideoModelsResponse,
 } from "../../protocol/api.ts";
 import {
   discoverModels,
@@ -262,7 +265,12 @@ export function mountProviderRoutes(app: Hono, { ownMachine }: RouteContext): vo
         ...vendorField(provider),
       }),
     );
-    return c.json<ModelsResponse>({ models, providers, defaultModel: config.defaultTextModel ?? null });
+    return c.json<ModelsResponse>({
+      models,
+      providers,
+      defaultModel: config.defaultTextModel ?? null,
+      defaultEffort: isEffortLevel(config.defaultTextEffort) ? config.defaultTextEffort : null,
+    });
   });
 
   // The image models a Generate Image node can pick from: the ones each
@@ -294,6 +302,19 @@ export function mountProviderRoutes(app: Hono, { ownMachine }: RouteContext): vo
   mountDefaultRoute(app, "/api/models/default", "defaultTextModel", (ref) => resolveModel(ref));
   mountDefaultRoute(app, "/api/image-models/default", "defaultImageModel", resolveImageModel);
   mountDefaultRoute(app, "/api/video-models/default", "defaultVideoModel", resolveVideoModel);
+
+  app.all("/api/models/default-effort", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const { effort } = (await c.req.json()) as Partial<DefaultEffortRequestBody>;
+    if (effort !== "" && !isEffortLevel(effort)) {
+      return c.json(
+        { message: `Name an effort level, one of ${EFFORT_LEVELS.join(", ")}, or "" for the model's own.` },
+        400,
+      );
+    }
+    saveGlobalConfig({ ...loadGlobalConfig(), defaultTextEffort: effort || undefined });
+    return c.body(null, 204);
+  });
 
   // Asks a configured provider's endpoint which models it serves, for the
   // provider form's "pick which models to enable" step.

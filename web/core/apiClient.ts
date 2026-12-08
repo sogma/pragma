@@ -44,6 +44,7 @@ import type {
   CreateSiteErrorBody,
   CreateSiteRequestBody,
   CreateSiteResponse,
+  DefaultEffortRequestBody,
   DefaultModelRequestBody,
   DeleteEntryRequestBody,
   DeleteEntryResponse,
@@ -1789,6 +1790,14 @@ export async function postDefaultModel(model: string): Promise<void> {
     method: "POST",
     body: { model } satisfies DefaultModelRequestBody,
     fallback: "Couldn't save the default text model",
+  });
+}
+
+export async function postDefaultEffort(effort: DefaultEffortRequestBody["effort"]): Promise<void> {
+  await requestVoid("/api/models/default-effort", {
+    method: "POST",
+    body: { effort } satisfies DefaultEffortRequestBody,
+    fallback: "Couldn't save the default effort",
   });
 }
 

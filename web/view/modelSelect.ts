@@ -1,8 +1,8 @@
 // The chat composer's model and mode pickers, an image card's model, and
 // Settings' default models, over the lists every model picker shares.
 // Chat's model menu leads with a row that follows the default; a default's own
-// menu leads with None instead. Chat's also pins the effort slider under its
-// list, for a model that takes levels.
+// menu leads with None instead. Chat's and the text default's also pin the
+// effort slider under the list, for a model that takes levels.
 //
 // Chat's model and effort are the showing scope's; its mode is the install's.
 
@@ -93,7 +93,7 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
  * Wires the pickers to the shared lists, loading them if nothing has yet.
  * Until a list arrives, and after a fetch fails, each menu lists nothing
  * beyond its first row and a stored pick, no picker flags a stored model or
- * names a default, and chat's has no effort slider.
+ * names a default, and no menu has an effort slider.
  */
 export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const { settings, modelLists } = deps;
@@ -108,11 +108,9 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   };
   const defaultsError = must<HTMLElement>("#setting-default-models-error", deps.settingsModels);
   const listOf = (kind: ModelKind): ModelList => modelLists.get(kind) ?? { models: [], providers: [] };
+  const levelsOf = (ref: string) => modelLists.get("text")?.models.find((model) => model.id === ref)?.effortLevels;
   // The levels of the model chat sends, which its slider offers.
-  const chatLevels = () => {
-    const ref = scoped.model.get() || modelLists.defaultOf("text");
-    return modelLists.get("text")?.models.find((model) => model.id === ref)?.effortLevels;
-  };
+  const chatLevels = () => levelsOf(scoped.model.get() || modelLists.defaultOf("text"));
   const chatEffortLevel = () => effortFor(scoped.effort.get(), chatLevels());
 
   // Every image card's picker names the one pick, so each is redrawn as it
@@ -160,19 +158,20 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   }
 
   // Chat sends its own pick, else the default, so that is the model its chip
-  // names, with the effort it runs at.
+  // names, with the effort it runs at, the default's own where it picks none.
   function renderPickers(): void {
     const stored = scoped.model.get();
     renderModelPicker(chatModelButton, stored || modelLists.defaultOf("text"), modelLists.get("text"), {
       role: "Chat model",
       none: "No model",
       follows: stored ? undefined : "text",
-      effort: chatEffortLevel(),
+      effort: modelLists.effortOf(stored, scoped.effort.get()),
     });
     for (const kind of KINDS) {
       renderModelPicker(defaultButtons[kind], modelLists.defaultOf(kind), modelLists.get(kind), {
         role: DEFAULTS[kind].role,
         none: NONE_LABEL,
+        effort: kind === "text" ? modelLists.effortOf("", "") : undefined,
       });
     }
     for (const held of imageButtons) {
@@ -204,10 +203,10 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   // The defaults are config.json's, not this browser's: a run with no one
   // present uses them too. A failed save keeps the default it had and says
   // why under the rows.
-  async function saveDefault(kind: ModelKind, ref: string): Promise<void> {
+  async function saveDefault(save: () => Promise<void>): Promise<void> {
     defaultsError.hidden = true;
     try {
-      await modelLists.setDefault(kind, ref);
+      await save();
     } catch (error) {
       defaultsError.textContent = error instanceof Error ? error.message : String(error);
       defaultsError.hidden = false;
@@ -218,10 +217,16 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     // At the end of its row, so the menu's right edge meets the button's.
     button.addEventListener("click", () => {
       const list = listOf(kind);
+      const levels = kind === "text" ? levelsOf(modelLists.defaultOf("text")) : undefined;
       const menu = {
         stored: modelLists.defaultOf(kind),
-        pick: (ref: string) => void saveDefault(kind, ref),
+        pick: (ref: string) => void saveDefault(() => modelLists.setDefault(kind, ref)),
         noneRow: true,
+        slider: levels?.length
+          ? effortSlider(levels, modelLists.defaultEffort(), (pick) => {
+              void saveDefault(() => modelLists.setDefaultEffort(pick));
+            })
+          : undefined,
         // Only with no models: under a query that matches nothing, the menu's
         // own "No matches" is the truer line.
         ...(list.models.length === 0 && { empty: DEFAULTS[kind].empty }),

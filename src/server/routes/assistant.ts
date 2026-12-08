@@ -25,7 +25,7 @@ import {
 import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
 import { CHAT_FILE_KINDS, chatFileMaxBytes } from "../../protocol/chatFiles.ts";
 import { uploadedFileName } from "../../protocol/entryName.ts";
-import { defaultTextModel, UnresolvedModelError } from "../../protocol/modelProvider.ts";
+import { textCallOf, UnresolvedModelError } from "../../protocol/modelProvider.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
@@ -210,8 +210,9 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
         return c.text("A turn names its scope and its message.", 400);
       }
       // Same precedence as every generation call: the chat panel's own pick,
-      // else the default. With neither, the turn is refused, never guessed.
-      const model = body.model || defaultTextModel();
+      // else the default and its effort. With neither, the turn is refused,
+      // never guessed.
+      const { model, effort } = textCallOf(body.model || undefined, body.effort);
       if (body.mode !== undefined && !CHAT_MODES.includes(body.mode)) {
         return c.text(`Unknown copilot mode "${body.mode}".`, 400);
       }
@@ -233,7 +234,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
         { ...body, attached },
         ({ history, images, fileText, scope }) =>
           runChat(spaceRoot, context, history, body.message, model, {
-            effort: body.effort,
+            effort,
             mode: body.mode,
             scope,
             beside: beside.view === "none" ? undefined : beside,

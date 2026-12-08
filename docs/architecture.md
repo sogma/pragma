@@ -256,7 +256,7 @@ Host configuration applies to browser and headless callers alike. The [README](.
 - Providers declare ids, kinds, endpoints and separate text, image and video model lists. Kinds include Anthropic, OpenAI, Google, Vercel AI Gateway and ChatGPT sign-in. OpenAI-compatible endpoints use a base URL. None is built in.
 - `<providerId>/<model>` is explicit; a bare text-model id must match one provider. Image/video references always name a provider or Flow-enabled MCP server, sharing one id namespace.
 - Saved keys precede vendor environment variables, which apply only without a custom base URL. Missing required keys fail before requests; local OpenAI-compatible endpoints may be keyless.
-- Default models resolve server-side. Calls naming no model fail without a default.
+- Default models, and the text default's effort, resolve server-side. Calls naming no model fail without a default.
 - MCP configuration independently enables copilot tools and Flow adapters. Secrets remain server-side; Settings returns no keys or tokens. A rejected key changes no configuration.
 
 A setting the host acts on is host configuration, such as whether Delete trashes and which files the space lists; any other preference is browser-local under `pragma:`, owned by the settings service or a format module.

@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImageModelsResponse, ModelsResponse } from "../../../src/protocol/api.ts";
-import { fetchImageModels, fetchModels, postDefaultImageModel, postDefaultModel } from "../../../web/core/apiClient.ts";
+import {
+  fetchImageModels,
+  fetchModels,
+  postDefaultEffort,
+  postDefaultImageModel,
+  postDefaultModel,
+} from "../../../web/core/apiClient.ts";
 import { createModelLists } from "../../../web/services/modelLists.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -8,6 +14,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchModels: vi.fn(),
   fetchImageModels: vi.fn(),
   postDefaultModel: vi.fn(),
+  postDefaultEffort: vi.fn(),
   postDefaultImageModel: vi.fn(),
 }));
 
@@ -15,6 +22,7 @@ const text = (...ids: string[]): ModelsResponse => ({
   models: ids.map((id) => ({ id, label: id, provider: "p", model: id })),
   providers: [{ id: "p", label: "P" }],
   defaultModel: null,
+  defaultEffort: null,
 });
 
 const image: ImageModelsResponse = {
@@ -28,6 +36,7 @@ beforeEach(() => {
   vi.mocked(fetchModels).mockReset().mockResolvedValue(text("p/a"));
   vi.mocked(fetchImageModels).mockReset().mockResolvedValue(image);
   vi.mocked(postDefaultModel).mockReset().mockResolvedValue();
+  vi.mocked(postDefaultEffort).mockReset().mockResolvedValue();
   vi.mocked(postDefaultImageModel).mockReset().mockResolvedValue();
 });
 
@@ -129,6 +138,57 @@ describe("createModelLists", () => {
     expect(lists.defaultOf("image")).toBe("h/soul");
     expect(heard).not.toHaveBeenCalled();
     expect(fetchImageModels).toHaveBeenCalledTimes(1);
+  });
+
+  // A slider sends a save per step.
+  it("saves the text default's effort one step after another, so the host keeps the last", async () => {
+    let held: ModelsResponse["defaultEffort"] = null;
+    vi.mocked(fetchModels).mockImplementation(async () => ({ ...text("p/a"), defaultEffort: held }));
+    let finishFirst: () => void = () => {};
+    vi.mocked(postDefaultEffort)
+      .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = () => resolve())))
+      .mockImplementation(async (effort) => {
+        held = effort || null;
+      });
+    const { lists } = setup();
+    expect(lists.defaultEffort()).toBe("");
+    lists.load("text");
+    await vi.waitFor(() => expect(lists.get("text")).toBeDefined());
+
+    const first = lists.setDefaultEffort("low");
+    const second = lists.setDefaultEffort("high");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(vi.mocked(postDefaultEffort).mock.calls).toEqual([["low"]]);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(vi.mocked(postDefaultEffort).mock.calls).toEqual([["low"], ["high"]]);
+    expect(lists.defaultEffort()).toBe("high");
+
+    await lists.setDefaultEffort("");
+    expect(postDefaultEffort).toHaveBeenLastCalledWith("");
+    expect(lists.defaultEffort()).toBe("");
+  });
+
+  it("names the level a text call runs at: its own pick, else on the default model the default's effort", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({
+      ...text("p/b"),
+      models: [
+        { id: "p/a", label: "a", provider: "p", model: "a", effortLevels: ["low", "medium", "high"] },
+        { id: "p/b", label: "b", provider: "p", model: "b" },
+      ],
+      defaultModel: "p/a",
+      defaultEffort: "xhigh",
+    });
+    const { lists } = setup();
+    expect(lists.effortOf("", "")).toBeUndefined();
+    lists.load("text");
+    await vi.waitFor(() => expect(lists.get("text")).toBeDefined());
+
+    expect(lists.effortOf("", "")).toBe("high");
+    expect(lists.effortOf("", "low")).toBe("low");
+    expect(lists.effortOf("p/a", "")).toBeUndefined();
+    expect(lists.effortOf("p/a", "medium")).toBe("medium");
+    expect(lists.effortOf("p/b", "high")).toBeUndefined();
   });
 
   it("never lets a fetch that read the old default land over a saved one", async () => {

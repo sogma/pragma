@@ -1,6 +1,6 @@
 // A Flow's model fields: a picker per Generate node's model input, over the
 // model lists every picker shares (services/modelLists.ts).
-import { effortFor, type ModelSetting } from "../../src/protocol/api.ts";
+import type { ModelSetting } from "../../src/protocol/api.ts";
 import {
   EFFORT_KEY,
   FLOW_NODE_REGISTRY,
@@ -27,7 +27,8 @@ export interface EffortField {
 
 export interface ModelFields {
   // A model input's control, naming the model a run will use: the node's
-  // own, or on "" the default it falls back to, with the effort it runs at.
+  // own, or on "" the default it falls back to, with the effort it runs at,
+  // the default's on the default model when the node picks none.
   // `onRedraw` runs whenever it redraws, as a list or a default arrives, so
   // what depends on the model can follow it.
   create(
@@ -114,7 +115,7 @@ export function createModelFields({ contextMenu, modelLists }: ModelFieldsDeps):
           role: ROLES[kind],
           none: "No model",
           follows: ref ? undefined : kind,
-          effort: effort && effortFor(effort.value(), levels()),
+          effort: effort && modelLists.effortOf(ref, effort.value()),
         });
         onRedraw?.();
       };

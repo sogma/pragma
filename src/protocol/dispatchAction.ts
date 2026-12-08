@@ -2,12 +2,12 @@ import { type EffortLevel, effortFor } from "./api.ts";
 import {
   type CompletionTools,
   credentialRefusal,
-  defaultTextModel,
   noTextModelError,
   openModel,
   type PromptContent,
   type PromptContentBlock,
   resolveModel,
+  textCallOf,
 } from "./modelProvider.ts";
 import { mentionedPins } from "./referenceMentions.ts";
 import type {
@@ -72,7 +72,7 @@ function parseObjects(responseText: string, expectedCount: number | undefined): 
 // Everything both dispatch paths share before they diverge on the model's
 // raw text (candidates vs. a single reply): provider resolution, the "no
 // text block" failure, and the one fallback from a blank `model` (the
-// button/field's own) to the default.
+// button/field's own) to the default and its effort.
 interface ModelCall {
   text: string;
   model: string;
@@ -85,8 +85,8 @@ interface ModelCall {
 /** The level a generation asked for `pick` runs at: the model's own level
  * nearest it, or none for its default. */
 export function generationEffort(model: string | undefined, pick: EffortLevel | undefined): EffortLevel | undefined {
-  const effectiveModel = model || defaultTextModel();
-  return pick && effectiveModel ? effortFor(pick, resolveModel(effectiveModel).effortLevels) : undefined;
+  const call = textCallOf(model, pick);
+  return call.effort && call.model ? effortFor(call.effort, resolveModel(call.model).effortLevels) : undefined;
 }
 
 async function callModel(
@@ -97,11 +97,12 @@ async function callModel(
   tools?: CompletionTools,
   pick?: EffortLevel,
 ): Promise<ModelCall> {
-  const effectiveModel = model || defaultTextModel();
+  const call = textCallOf(model, pick);
+  const effectiveModel = call.model;
   if (!effectiveModel) throw noTextModelError();
 
   const { provider, providerId, wireModel, effortLevels } = await openModel(resolveModel(effectiveModel));
-  const effort = effortFor(pick, effortLevels);
+  const effort = effortFor(call.effort, effortLevels);
   try {
     // The output a button or node wants is short (a rewritten line, a list
     // of N options), but the budget also has to cover a reasoning model's

@@ -44,7 +44,7 @@ export interface ModelMenu {
   settingsRow?: boolean;
   // What the menu says with no rows at all.
   empty?: string;
-  // Pinned under the list: chat's effort, for a model that takes levels.
+  // Pinned under the list: the effort, for a model that takes levels.
   slider?: MenuSlider;
 }
 

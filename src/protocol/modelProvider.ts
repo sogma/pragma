@@ -22,7 +22,7 @@ import {
   signsIn,
   VENDOR_BASE_URLS,
 } from "../config/loadConfig.ts";
-import { type DiscoverModelsResponse, EFFORT_LEVELS, type EffortLevel } from "./api.ts";
+import { type DiscoverModelsResponse, EFFORT_LEVELS, type EffortLevel, effortFor, isEffortLevel } from "./api.ts";
 import { CHATGPT_RESOURCE, needsSignIn } from "./chatgptAuth.ts";
 import { chatGptPlanFetch, listChatGptModels } from "./chatgptPlan.ts";
 import { type ProviderImageModel, withListedAspectRatios, withOptions } from "./imageGeneration.ts";
@@ -509,6 +509,31 @@ export function noTextModelError(message = NO_MODEL_MESSAGE): SetupError {
  * caller refuses rather than guessing. */
 export function defaultTextModel(): string | undefined {
   return loadGlobalConfig().defaultTextModel?.trim() || undefined;
+}
+
+/** The effort Settings → AI Models sets beside the default text model, a
+ * level that model may not take; undefined is the model's own. */
+export function defaultTextEffort(): EffortLevel | undefined {
+  const level = loadGlobalConfig().defaultTextEffort;
+  return isEffortLevel(level) ? level : undefined;
+}
+
+/**
+ * The model a text call runs on and the effort it asks for: its own, or,
+ * naming no model, the default text model, at the default's effort when it
+ * picks none. The default's effort moves to the model's nearest level, so it
+ * never fails a call; a level the call picked itself is the caller's to
+ * check. With no default the model is undefined, which the caller refuses.
+ */
+export function textCallOf(
+  model: string | undefined,
+  effort: EffortLevel | undefined,
+): { model?: string; effort?: EffortLevel } {
+  if (model) return { model, effort };
+  const fallback = defaultTextModel();
+  const pick = fallback && effort === undefined ? defaultTextEffort() : undefined;
+  if (!fallback || !pick) return { model: fallback, effort };
+  return { model: fallback, effort: effortFor(pick, resolveModel(fallback).effortLevels) };
 }
 
 /** No configured provider serves a model ref, or more than one lists a bare
