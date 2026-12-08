@@ -131,6 +131,17 @@ describe("a chat's turns", () => {
     ]);
   });
 
+  it("keeps a turn the context window cut short, by its reason", async () => {
+    const root = space();
+    const full = { reply: "", unanswered: { reason: "contextLimit" as const } };
+    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering(full), { title: untitled });
+
+    expect((await openChat(root, A))?.entries).toEqual([
+      { kind: "asked", text: "one" },
+      { kind: "answered", reply: "", unanswered: { reason: "contextLimit" } },
+    ]);
+  });
+
   it("hands each turn the folder its log records, not the one the turn names", async () => {
     const root = space();
     await scoped(root, "projects/a", "archive/a");

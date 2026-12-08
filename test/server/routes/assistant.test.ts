@@ -10,10 +10,19 @@ import { giveSpaceLibraries } from "../../support/libraries.ts";
 
 // Every model resolves to the one a test sets, so a turn runs with no
 // provider configured.
-const resolvedTo = vi.hoisted(() => ({ model: undefined as unknown, effortLevels: [] as string[] }));
+const resolvedTo = vi.hoisted(() => ({
+  model: undefined as unknown,
+  effortLevels: [] as string[],
+  maxTokens: undefined as number | undefined,
+}));
 vi.mock("../../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  resolveModel: () => ({ languageModel: resolvedTo.model, effortLevels: resolvedTo.effortLevels, wireModel: "mock" }),
+  resolveModel: () => ({
+    languageModel: resolvedTo.model,
+    effortLevels: resolvedTo.effortLevels,
+    wireModel: "mock",
+    connection: { maxTokens: resolvedTo.maxTokens },
+  }),
   // Opening reads a key; the stand-in model needs none.
   openModel: async (model: unknown) => model,
 }));
@@ -25,6 +34,7 @@ beforeEach(() => {
   configDir = isolateConfig();
   spaceRoot = tempSpace("pragma-assistant-");
   resolvedTo.effortLevels = [];
+  resolvedTo.maxTokens = undefined;
 });
 
 // A turn names its chat; each starts one of its own.
@@ -69,6 +79,10 @@ describe("the chat route", () => {
 
     expect(await send(["low", "high"])).toBe(64000);
     expect(await send([])).toBe(16384);
+
+    // A provider's own `maxTokens` raises the smaller cap.
+    resolvedTo.maxTokens = 40000;
+    expect(await send([])).toBe(40000);
   });
 
   it("hands each turn the context sources of the modules Pragma ships", async () => {

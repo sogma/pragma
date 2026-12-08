@@ -1715,11 +1715,13 @@ export interface ProposedImage {
 export type ChatImageReference = { pin: number; path: string } | { pin: number; image: string };
 
 /** Why a turn ended without a reply: a model call spent its whole output
- * limit, which the model's thinking counts toward when `thinking`; the turn's
- * last step, which can call no tool, wrote nothing either; or the model wrote
+ * limit, which the model's thinking counts toward when `thinking`; the
+ * conversation filled the model's context window first; the turn's last
+ * step, which can call no tool, wrote nothing either; or the model wrote
  * nothing. */
 export type ChatUnanswered =
   | { reason: "outputLimit"; outputTokens: number; thinking: boolean }
+  | { reason: "contextLimit" }
   | { reason: "stepLimit"; steps: number }
   | { reason: "empty" };
 

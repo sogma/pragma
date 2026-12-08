@@ -38,12 +38,15 @@ import { giveSpaceLibraries } from "../support/libraries.ts";
 // create is recorded as a proposal rather than written.
 
 // `before` runs as the step is generated: the world changing between the
-// model's tool calls. `finish` is why the step's call ended, when the output
-// limit cut it short.
+// model's tool calls. `finish` is why the step's call ended, when a limit cut
+// it short; `written` is how many tokens the call says it wrote, and `raw` the
+// reason in the vendor's own words.
 type Step = {
   text?: string;
   toolCall?: { name: string; input: object };
   finish?: "length";
+  written?: number;
+  raw?: string;
   before?: () => Promise<void>;
 };
 type StreamPart =
@@ -66,10 +69,10 @@ function scripted(steps: Step[]): MockLanguageModelV4 {
       }
       parts.push({
         type: "finish",
-        finishReason: { unified: step.finish ?? (step.toolCall ? "tool-calls" : "stop"), raw: undefined },
+        finishReason: { unified: step.finish ?? (step.toolCall ? "tool-calls" : "stop"), raw: step.raw },
         usage: {
           inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-          outputTokens: { total: 1, text: 1, reasoning: undefined },
+          outputTokens: { total: step.written ?? 1, text: step.written ?? 1, reasoning: undefined },
         },
       });
       return { stream: convertArrayToReadableStream(parts) };
@@ -241,20 +244,64 @@ describe("runChatOn", () => {
     expect(plain.doStreamCalls[0].maxOutputTokens).toBe(16384);
   });
 
+  it("raises a call's cap to the provider's own floor, never lowers it", async () => {
+    const raised = scripted([{ text: "ok" }]);
+    await runChatOn(raised, spaceRoot, { view: "none" }, [], "hi", { maxTokensFloor: 40000 });
+    expect(raised.doStreamCalls[0].maxOutputTokens).toBe(40000);
+
+    const kept = scripted([{ text: "ok" }]);
+    await runChatOn(kept, spaceRoot, { view: "none" }, [], "hi", { reasons: true, maxTokensFloor: 40000 });
+    expect(kept.doStreamCalls[0].maxOutputTokens).toBe(64000);
+  });
+
   describe("a turn that ends without a reply", () => {
     // Nineteen steps that each call a tool, leaving the turn one last step.
     const looping = (): Step[] =>
       Array.from({ length: 19 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
 
     it("says a call spent its whole output limit, and how large it was", async () => {
-      const reasoned = await runChatOn(scripted([{ finish: "length" }]), spaceRoot, { view: "none" }, [], "hi", {
-        reasons: true,
-      });
+      const reasoned = await runChatOn(
+        scripted([{ finish: "length", written: 64000 }]),
+        spaceRoot,
+        { view: "none" },
+        [],
+        "hi",
+        { reasons: true },
+      );
       expect(reasoned.reply).toBe("");
       expect(reasoned.unanswered).toEqual({ reason: "outputLimit", outputTokens: 64000, thinking: true });
 
-      const plain = await runChatOn(scripted([{ finish: "length" }]), spaceRoot, { view: "none" }, [], "hi");
+      const plain = await runChatOn(
+        scripted([{ finish: "length", written: 16384 }]),
+        spaceRoot,
+        { view: "none" },
+        [],
+        "hi",
+      );
       expect(plain.unanswered).toEqual({ reason: "outputLimit", outputTokens: 16384, thinking: false });
+    });
+
+    it("says the context window filled when a call stopped short of its cap", async () => {
+      const result = await runChatOn(
+        scripted([{ finish: "length", written: 125, raw: "length" }]),
+        spaceRoot,
+        { view: "none" },
+        [],
+        "hi",
+      );
+      expect(result.unanswered).toEqual({ reason: "contextLimit" });
+    });
+
+    // An SDK may hold the cap to its model's own, below the one asked for.
+    it("takes a vendor's own word that its output cap ended the call", async () => {
+      const result = await runChatOn(
+        scripted([{ finish: "length", written: 8192, raw: "max_tokens" }]),
+        spaceRoot,
+        { view: "none" },
+        [],
+        "hi",
+      );
+      expect(result.unanswered).toEqual({ reason: "outputLimit", outputTokens: 16384, thinking: false });
     });
 
     it("still hands back what the turn changed before the limit cut it short", async () => {
@@ -265,7 +312,7 @@ describe("runChatOn", () => {
             input: { parentPath: "", name: "card.md", type: "file", content: "# Card\n" },
           },
         },
-        { finish: "length" },
+        { finish: "length", written: 16384 },
       ]);
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make a card", { mode: "editing" });
       expect(result.changes).toMatchObject([{ kind: "create", name: "card.md", content: "# Card\n" }]);

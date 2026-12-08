@@ -194,7 +194,10 @@ function gatewayFor(provider: ResolvedProvider, apiKey: string | undefined) {
 function openAICompatible(provider: ResolvedProvider, apiKey: string | undefined) {
   // `apiKey` undefined sends no Authorization header at all — what a
   // keyless LM Studio / Ollama expects.
-  return createOpenAICompatible({ name: provider.id, baseURL: baseURLOf(provider), apiKey });
+  // A streamed reply carries its token counts only when asked for them, and
+  // without them a call cut short by a full context window reads as one that
+  // spent its whole output limit.
+  return createOpenAICompatible({ name: provider.id, baseURL: baseURLOf(provider), apiKey, includeUsage: true });
 }
 
 // OpenAI's own endpoint takes text on its Responses API: on Chat Completions

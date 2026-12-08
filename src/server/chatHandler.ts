@@ -890,6 +890,7 @@ export async function runChat(
     external: { servers },
     imagesInToolResults: model.imagesInToolResults,
     reasons: model.effortLevels.length > 0,
+    maxTokensFloor: model.connection.maxTokens,
   }).catch((error: unknown) => {
     throw credentialRefusal(error, model.providerId, modelRef) ?? error;
   });
@@ -900,6 +901,22 @@ export async function runChat(
 // An edit names the model that made it, which its save hands to History.
 function madeOn(change: TurnChange, modelRef: string): TurnChange {
   return change.kind === "edit" ? { ...change, model: modelRef } : change;
+}
+
+// "length" ends a call that wrote up to its cap and one whose conversation
+// filled the model's context window alike: writing less than the cap tells
+// them apart. A vendor's SDK may hold the cap below the one asked for, to its
+// model's own, so a raw reason that names the output cap counts as the cap.
+const OUTPUT_CAP_REASON = /^max_(output_)?tokens$/i;
+
+function cutShort(
+  step: { usage: { outputTokens: number | undefined }; rawFinishReason: string | undefined },
+  outputTokens: number,
+  thinking: boolean,
+): ChatUnanswered {
+  const written = step.usage.outputTokens;
+  const toCap = written === undefined || written >= outputTokens || OUTPUT_CAP_REASON.test(step.rawFinishReason ?? "");
+  return toCap ? { reason: "outputLimit", outputTokens, thinking } : { reason: "contextLimit" };
 }
 
 /** The loop itself, on an already-resolved model — split from the entry
@@ -923,6 +940,7 @@ export async function runChatOn(
     thumbnails,
     imagesInToolResults = false,
     reasons = false,
+    maxTokensFloor = 0,
   }: ChatTurn & {
     external?: ExternalTools;
     contextSources?: ContextSourceRegistry;
@@ -931,6 +949,8 @@ export async function runChatOn(
     imagesInToolResults?: boolean;
     // Whether the model takes an effort level, which is to say it thinks.
     reasons?: boolean;
+    // The provider's own floor on a call's budget, its config `maxTokens`.
+    maxTokensFloor?: number;
   } = {},
 ): Promise<ChatResponse> {
   // Viewing hands the model no tool that changes a file; Editing words the
@@ -1809,7 +1829,7 @@ export async function runChatOn(
 
   const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
   const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemExternal}\n\n${spaceContext}${systemNamed}`;
-  const outputTokens = reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS;
+  const outputTokens = Math.max(reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS, maxTokensFloor);
   const systemLastStep =
     " This is the turn's last step, so no tool can run now. Answer the writer: say what you did " +
     "this turn and what's left to do.";
@@ -1904,10 +1924,11 @@ export async function runChatOn(
   // A turn that ends without a reply says why, rather than landing as an
   // empty message.
   const reply = result.text.trim() === "" ? "" : result.text;
+  const finalStep = result.steps.at(-1);
   const unanswered: ChatUnanswered | undefined = reply
     ? undefined
-    : result.steps.at(-1)?.finishReason === "length"
-      ? { reason: "outputLimit", outputTokens, thinking: reasons }
+    : finalStep?.finishReason === "length"
+      ? cutShort(finalStep, outputTokens, reasons)
       : result.steps.length >= MAX_CHAT_STEPS
         ? { reason: "stepLimit", steps: MAX_CHAT_STEPS }
         : { reason: "empty" };

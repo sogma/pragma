@@ -1,5 +1,5 @@
 import { GatewayAuthenticationError } from "@ai-sdk/gateway";
-import { APICallError, generateText, tool } from "ai";
+import { APICallError, generateText, streamText, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -430,6 +430,27 @@ describe("the OpenAI text endpoints", () => {
     const { url, body } = sent();
     expect(url).toBe("http://localhost:1234/v1/chat/completions");
     expect(body).toMatchObject({ model: "qwen/q", max_tokens: 300 });
+  });
+
+  // Without the counts, a reply the context window cut short reads as one
+  // that spent its whole output limit.
+  it("asks a Chat Completions endpoint for its token counts as it streams", async () => {
+    const chunk = (fields: object) =>
+      `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "qwen/q", ...fields })}\n\n`;
+    fetchMock.mockResolvedValue(
+      new Response(
+        chunk({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "length" }] }) +
+          chunk({ choices: [], usage: { prompt_tokens: 8066, completion_tokens: 125, total_tokens: 8191 } }) +
+          "data: [DONE]\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    const local = provider({ kind: "openai", baseURL: "http://localhost:1234/v1" });
+
+    const result = streamText({ model: languageModelFor(local, "qwen/q", undefined), prompt: "hi" });
+
+    expect((await result.usage).outputTokens).toBe(125);
+    expect(sent().body).toMatchObject({ stream: true, stream_options: { include_usage: true } });
   });
 });
 

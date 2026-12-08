@@ -417,6 +417,11 @@ describe("a turn that ends without a reply", () => {
         { reason: "outputLimit", outputTokens: 16384, thinking: false },
         "The model used its whole 16,384-token limit before it answered. Try asking for less at once.",
       ],
+      [
+        { reason: "contextLimit" },
+        "The chat filled the model's context window before it answered. " +
+          "Start a new chat, or give a model you run yourself a longer context length.",
+      ],
       [{ reason: "stepLimit", steps: 20 }, "The copilot stopped after 20 steps without answering."],
       [{ reason: "empty" }, "The model ended its turn without a reply."],
     ];

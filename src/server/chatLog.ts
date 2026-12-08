@@ -53,6 +53,7 @@ function isUnanswered(value: unknown): value is ChatUnanswered {
       return typeof value.outputTokens === "number" && typeof value.thinking === "boolean";
     case "stepLimit":
       return typeof value.steps === "number";
+    case "contextLimit":
     case "empty":
       return true;
     default:
