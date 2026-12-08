@@ -154,7 +154,7 @@ For Fountain, only an empty line is blank; spaces are content. A title page ends
 
 ### Tags
 
-A **tag** is a name attached to a document; a [Class](#classes) can hold every file that carries one. The tags a space declares, in `_tags.json` at its root, are the ones a host suggests, each with its color.
+A **tag** is a name attached to a document; a [Class](#classes) can hold every file that carries one. A space's tags are the ones its documents carry, plus those `_tags.json` at its root declares.
 
 A tag's **name** is one or more characters that are neither whitespace nor punctuation, and not only the digits 0–9. Punctuation is ASCII's but `_`, `-` and `/`, and Unicode's General and Supplemental Punctuation blocks (U+2000–206F, U+2E00–2E7F). Every source is read by this rule, so any tag can be written in text as `#name`. A value is read trimmed, one leading `#` dropped, since `#` marks a tag and is never part of its name: `#draft` in frontmatter is `draft`. A value that then names no tag is none; a host keeps it in its file, and refuses one a person types, saying why.
 
@@ -186,7 +186,7 @@ A declared tag is suggested, never required: any tag name can be written.
 | `name` | The tag's name. |
 | `color` | The tag's display color, `#rrggbb`. |
 
-- **Declared, never collected.** An entry exists because someone declared its tag: applying a tag to a document or folder writes nothing here. An entry with no `color` still declares its tag, and one whose `name` names no tag declares nothing.
+- **Declared, never collected.** An entry exists because someone declared its tag: applying a tag to a document writes nothing here. An entry with no `color` still declares its tag, and one whose `name` names no tag declares nothing.
 - **The first entry naming a tag, in any case, is the tag's.**
 - **A writer changes one entry at a time**, against the file as it stands, and keeps what it doesn't read: other keys, in the file and in each entry, and the entries' order.
 - **A file that doesn't parse, or whose `tags` isn't a list, declares nothing**, and is written again only once it is fixed, so a hand edit gone wrong is never replaced. A space with no `_tags.json` declares nothing either.

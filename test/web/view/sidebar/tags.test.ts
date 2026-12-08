@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpaceTagChangeRequestBody, SpaceTagsResponse } from "../../../../src/protocol/api.ts";
-import type { TagDefinition } from "../../../../src/protocol/tags.ts";
+import { type TagDefinition, tagKey } from "../../../../src/protocol/tags.ts";
 import type { TagVocabulary } from "../../../../web/core/tagVocabulary.ts";
 import type { CommandContext } from "../../../../web/services/commands.ts";
 import type { ContextMenuService, MenuItem, MenuOpenOptions } from "../../../../web/services/menus.ts";
@@ -21,15 +21,17 @@ function vocabulary(initial: SpaceTagsResponse) {
     const others = answer.tags.filter((entry) => entry.name !== request.name);
     const current = answer.tags.find((entry) => entry.name === request.name) ?? tag(request.name);
     settle({
+      ...answer,
       tags: request.remove ? others : [...others, { ...current, color: request.color ?? current.color }],
     });
   });
   const tags: TagVocabulary = {
     known: () => answer.tags,
+    used: () => answer.used ?? [],
+    uses: (name) => answer.counts?.[tagKey(name)] ?? 0,
     problem: () => answer.problem,
     read: vi.fn(async () => answer.tags),
     change,
-    declare: (name) => change({ name }),
     subscribe: (listener) => {
       listeners.add(listener);
       listener(answer);
@@ -140,7 +142,7 @@ describe("createTagsSection", () => {
     expect(counts.at(-1)).toBe("");
   });
 
-  it("says so when the space declares no tags", async () => {
+  it("says so when the space carries and declares no tags", async () => {
     const { empty, rows } = await shown({ tags: [] });
     expect(empty.hidden).toBe(false);
     expect(empty.textContent).toBe("No tags in this space yet.");
@@ -228,6 +230,54 @@ describe("createTagsSection", () => {
     expect(section.body.querySelector(".tags-section-new")).toBeNull();
     expect(empty.hidden).toBe(false);
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it("lists the tags documents carry beside the declared ones, each with how many carry it", async () => {
+    const { rows, rowOf, section } = await shown({
+      tags: [tag("art", "#11d1e0"), tag("poetry")],
+      used: ["Philosophy", "music"],
+      counts: { art: 3, philosophy: 1, music: 12 },
+    });
+    expect(rows().map((row) => row.dataset.tagName)).toEqual(["art", "music", "Philosophy", "poetry"]);
+    const count = (name: string) => rowOf(name).querySelector<HTMLElement>(".tags-section-count");
+    expect(count("music")?.textContent).toBe("12");
+    expect(count("Philosophy")?.dataset.tooltip).toBe("1 document");
+    expect(count("poetry")?.textContent).toBe("0");
+    // A declared tag no document carries is only suggested.
+    expect(rows().filter((row) => row.classList.contains("is-unused"))).toEqual([rowOf("poetry")]);
+
+    const counts: string[] = [];
+    section.showCountIn((text) => counts.push(text));
+    expect(counts.at(-1)).toBe("4");
+  });
+
+  it("resets a carried tag's color rather than removing it, and removes only a tag none carries", async () => {
+    const { rowOf, last, item, change } = await shown({
+      tags: [tag("art", "#11d1e0"), tag("music"), tag("poetry", "#e03e3e")],
+      used: ["philosophy"],
+      counts: { art: 3, music: 2, philosophy: 1 },
+    });
+    const labels = (name: string) => {
+      rightClick(rowOf(name));
+      return last().items?.map((entry) => entry.label);
+    };
+    expect(labels("music")).toEqual(["Color…"]);
+    expect(labels("philosophy")).toEqual(["Color…"]);
+    expect(labels("poetry")).toEqual(["Color…", "Remove from Tags"]);
+    expect(labels("art")).toEqual(["Color…", "Reset color"]);
+    await run(item("Reset color"));
+    expect(change).toHaveBeenLastCalledWith({ name: "art", color: "" });
+  });
+
+  it("shows a tag documents carry rather than declaring it", async () => {
+    const { add, section, change, rowOf } = await shown({ tags: [], used: ["philosophy"], counts: { philosophy: 1 } });
+    add.click();
+    const input = section.body.querySelector<HTMLInputElement>(".tags-section-new input") as HTMLInputElement;
+    input.value = "Philosophy";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await Promise.resolve();
+    expect(change).not.toHaveBeenCalled();
+    expect(rowOf("philosophy").classList.contains("flash")).toBe(true);
   });
 
   it("follows a tag declared elsewhere, and reports a refused change", async () => {

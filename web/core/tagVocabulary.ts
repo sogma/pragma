@@ -1,10 +1,12 @@
-// The tags the space declares (docs/protocol.md's Tags), as the tag inputs,
-// the pills and the Tags section read them, and the one way they change. A
-// change names one tag and the server applies it to `_tags.json` as the file
-// stands, answering with every tag, so this copy is the file's after each.
-// Each answer also holds the tags in use that none declares.
+// The space's tags (docs/protocol.md's Tags), as the tag inputs, the pills
+// and the Tags section read them, and the one way they change. A change names
+// one tag and the server applies it to `_tags.json` as the file stands,
+// answering with every tag, so this copy is the file's after each.
+//
+// Each answer also holds the tags in use that none declares, and how many
+// documents carry each tag.
 import type { SpaceTagChangeRequestBody, SpaceTagsResponse } from "../../src/protocol/api.ts";
-import type { TagDefinition } from "../../src/protocol/tags.ts";
+import { type TagDefinition, tagKey } from "../../src/protocol/tags.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { TagSource } from "../lib/tagSuggestions.ts";
 import { fetchSpaceTags, postSpaceTagChange } from "./apiClient.ts";
@@ -12,6 +14,9 @@ import { fetchSpaceTags, postSpaceTagChange } from "./apiClient.ts";
 export interface TagVocabulary extends TagSource {
   // Why the tags couldn't be read, as of the last answer.
   problem(): string | undefined;
+  // How many documents carry the tag, or one nested under it, as of the
+  // last answer.
+  uses(name: string): number;
   // Rejects with the server's message, for the caller to report.
   change(change: SpaceTagChangeRequestBody): Promise<void>;
   // Fires at once, then after every answer, a read's or a change's.
@@ -38,6 +43,7 @@ export function createTagVocabulary(api: TagsApi = SPACE_TAGS): TagVocabulary {
   return {
     known: () => answer.get().tags,
     used: () => answer.get().used ?? [],
+    uses: (name) => answer.get().counts?.[tagKey(name)] ?? 0,
     problem: () => answer.get().problem,
     // A read that fails declares nothing, as a space with no `_tags.json`
     // does, and says why.
@@ -49,7 +55,6 @@ export function createTagVocabulary(api: TagsApi = SPACE_TAGS): TagVocabulary {
       }
     },
     change,
-    declare: (name) => change({ name }),
     subscribe: (listener) => answer.subscribe(listener),
   };
 }

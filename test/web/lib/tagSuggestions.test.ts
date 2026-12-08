@@ -160,99 +160,14 @@ describe("tag suggestions — picking", () => {
   });
 });
 
-describe("tag suggestions — adding to Tags", () => {
-  function declaring(declare = vi.fn(async (_name: string) => {})) {
-    const input = document.createElement("input");
-    document.body.appendChild(input);
-    const source: TagSource = { known: () => VOCABULARY, read: async () => VOCABULARY, declare };
-    const onPick = vi.fn();
-    const suggestions = attachTagSuggestions(input, { source, applied: () => [], onPick });
-    return { input, onPick, declare, suggestions };
-  }
-  const addRow = () => document.querySelector<HTMLElement>(".tag-suggestions .tag-suggestion-add");
-
-  it("offers to add typed text no tag matches, as the last row", () => {
-    const { input } = declaring();
-    input.focus();
-    expect(addRow()).toBeNull();
-    type(input, "th");
-    expect(names().filter(Boolean)).toEqual(["thinking", "threads"]);
-    expect(addRow()?.textContent).toBe("Add “th” to Tags");
-    expect(rows().at(-1)).toBe(addRow());
-    expect(addRow()?.classList.contains("menu-item-separated")).toBe(true);
-
-    type(input, "brand-new");
-    expect(rows()).toEqual([addRow()]);
-    expect(addRow()?.classList.contains("menu-item-separated")).toBe(false);
-  });
-
-  it("reads a typed # as no part of the name, and offers to add nothing that names no tag", () => {
-    const { input } = declaring();
+describe("tag suggestions — a new tag", () => {
+  // Applying a tag lists it in Tags, so no row offers to add it there.
+  it("offers no row for a tag nothing carries or declares, and reads a typed # as no part of the name", () => {
+    const { input } = setup();
     input.focus();
     type(input, "#scr");
     expect(names().filter(Boolean)).toEqual(["screenplay"]);
     type(input, "#brand-new");
-    expect(addRow()?.textContent).toBe("Add “brand-new” to Tags");
-    type(input, "brand new");
     expect(document.querySelector(".tag-suggestions")).toBeNull();
-    type(input, "2024");
-    expect(addRow()).toBeNull();
-  });
-
-  it("never offers a tag the vocabulary holds in another case", () => {
-    const { input } = declaring();
-    input.focus();
-    type(input, "Screenplay");
-    expect(addRow()).toBeNull();
-  });
-
-  it("offers nothing to add without a way to add it", () => {
-    const { input } = setup();
-    input.focus();
-    type(input, "brand new");
-    expect(document.querySelector(".tag-suggestions")).toBeNull();
-  });
-
-  it("applies the tag and adds it to Tags when clicked", () => {
-    const { input, onPick, declare } = declaring();
-    input.focus();
-    type(input, "brand-new");
-    addRow()?.click();
-    expect(onPick).toHaveBeenCalledWith("brand-new");
-    expect(declare).toHaveBeenCalledWith("brand-new");
-    expect(document.querySelector(".tag-suggestions")).toBeNull();
-  });
-
-  // The input's own Enter handler, attached after the list's, would add the
-  // typed text a second time and never add it to Tags.
-  it("takes Enter on the row itself, ahead of the input's own handler", () => {
-    const { input, onPick, declare, suggestions } = declaring();
-    const later = vi.fn();
-    input.addEventListener("keydown", later);
-    input.focus();
-    type(input, "th");
-    // Up from the first match is the typed text, and up again wraps to the
-    // last row.
-    press(input, "ArrowUp");
-    press(input, "ArrowUp");
-    expect(addRow()?.classList.contains("highlighted")).toBe(true);
-    expect(suggestions.highlighted()).toBeUndefined();
-
-    later.mockClear();
-    expect(press(input, "Enter").defaultPrevented).toBe(true);
-    expect(later).not.toHaveBeenCalled();
-    expect(onPick).toHaveBeenCalledWith("th");
-    expect(declare).toHaveBeenCalledWith("th");
-  });
-
-  it("keeps the tag applied when adding it to Tags is refused, and says why", async () => {
-    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
-    const { input, onPick } = declaring(vi.fn(async () => Promise.reject(new Error("_tags.json doesn't parse"))));
-    input.focus();
-    type(input, "brand-new");
-    addRow()?.click();
-    expect(onPick).toHaveBeenCalledWith("brand-new");
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledWith("_tags.json doesn't parse"));
-    alert.mockRestore();
   });
 });

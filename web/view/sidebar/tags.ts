@@ -1,7 +1,8 @@
-// The Tags section under the space tree: the tags the space declares in
-// `_tags.json` (docs/protocol.md's Tags), each drawn as its pill. A tag is
-// declared here or from a tag input's "Add to Tags" row; applying one to a
-// document never declares it.
+// The Tags section under the space tree: every tag the space's documents
+// carry and every one `_tags.json` declares (docs/protocol.md's Tags), each
+// drawn as its pill beside how many documents carry it. Applying a tag never
+// declares it; the file only adds a color, or a name to suggest before any
+// document carries it.
 //
 // A click on the pill searches the space for the tag, as a click on a tag
 // in a note does. Its color changes through the row's context menu.
@@ -37,11 +38,20 @@ export interface TagsSection {
   showCountIn(setCount: (text: string) => void): void;
 }
 
-// Each tag once, as the first entry naming it has it, alphabetically.
-function listed(tags: readonly TagDefinition[]): TagDefinition[] {
+interface ListedTag extends TagDefinition {
+  declared: boolean;
+  uses: number;
+}
+
+// Each tag once, alphabetically: a declared one as the first entry naming it
+// has it, then those only in use.
+function listed(tags: TagVocabulary): ListedTag[] {
   const seen = new Set<string>();
-  return tags
+  const declared = tags.known().map((tag) => ({ ...tag, declared: true }));
+  const used = (tags.used?.() ?? []).map((name) => ({ name, color: "", declared: false }));
+  return [...declared, ...used]
     .filter((tag) => !seen.has(tagKey(tag.name)) && seen.add(tagKey(tag.name)))
+    .map((tag) => ({ ...tag, uses: tags.uses(tag.name) }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
 }
 
@@ -59,6 +69,7 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
   let loaded = false;
   // The new tag's name field while it's open, kept across redraws.
   let naming: HTMLElement | undefined;
+  let tags: ListedTag[] = [];
   let setCount: ((text: string) => void) | undefined;
 
   async function apply(change: SpaceTagChangeRequestBody): Promise<void> {
@@ -75,7 +86,7 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
     // the section says why instead of offering any.
     const problem = deps.tags.problem();
     if (problem !== undefined) naming = undefined;
-    const tags = listed(deps.tags.known());
+    tags = listed(deps.tags);
     setCount?.(problem === undefined && tags.length > 0 ? tags.length.toLocaleString() : "");
     add.hidden = problem !== undefined;
     const text = problem ?? (tags.length === 0 && !naming ? "No tags in this space yet." : undefined);
@@ -85,15 +96,20 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
     list.replaceChildren(...(naming ? [naming] : []), ...tags.map(row));
   }
 
-  function row(tag: TagDefinition): HTMLElement {
+  // A declared tag no document carries is muted: it is only suggested.
+  function row(tag: ListedTag): HTMLElement {
     const item = el("div", "tags-section-row");
     item.dataset.tagName = tag.name;
+    item.classList.toggle("is-unused", tag.uses === 0);
     const pill = createTagPill(tag.name, deps.tags.known());
     pill.classList.add("tags-section-pill");
     pill.dataset.tooltipOverflow = "";
     const name = pill.dataset.tag;
     if (name) actionable(pill, () => void deps.commands.run("search.forTag", deps.context(), { tag: name }));
-    item.append(pill);
+    const count = el("span", "tags-section-count");
+    count.textContent = tag.uses.toLocaleString();
+    count.dataset.tooltip = tag.uses === 1 ? "1 document" : `${tag.uses.toLocaleString()} documents`;
+    item.append(pill, count);
     item.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       deps.contextMenu.open({ items: actions(tag, pill), at: { x: event.clientX, y: event.clientY } });
@@ -101,15 +117,21 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
     return item;
   }
 
-  function actions(tag: TagDefinition, pill: HTMLElement): MenuItem[] {
-    return [
+  // Removing an entry for a tag documents still carry would leave its row
+  // where it is, so such a tag only has its color reset.
+  function actions(tag: ListedTag, pill: HTMLElement): MenuItem[] {
+    const items: MenuItem[] = [
       {
         label: "Color…",
         run: () =>
           openColorPicker({ anchor: pill, value: tag.color, onPick: (color) => void apply({ name: tag.name, color }) }),
       },
-      { label: "Remove from Tags", group: "remove", run: () => apply({ name: tag.name, remove: true }) },
     ];
+    if (tag.declared && tag.uses > 0 && tag.color)
+      items.push({ label: "Reset color", run: () => apply({ name: tag.name, color: "" }) });
+    if (tag.declared && tag.uses === 0)
+      items.push({ label: "Remove from Tags", group: "remove", run: () => apply({ name: tag.name, remove: true }) });
+    return items;
   }
 
   function startNaming(): void {
@@ -144,7 +166,7 @@ export function createTagsSection(deps: TagsSectionDeps): TagsSection {
       window.alert(illegalTagNameReason(value));
       return;
     }
-    const known = deps.tags.known().find((tag) => sameTag(tag.name, name));
+    const known = tags.find((tag) => sameTag(tag.name, name));
     if (!known) {
       await apply({ name });
       return;

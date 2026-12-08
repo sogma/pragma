@@ -734,16 +734,20 @@ export interface SpacePresetsResponse {
   problem?: string;
 }
 
-// ---- /api/space/tags: the declared tags
+// ---- /api/space/tags: the space's tags
 
 // The tags `_tags.json` declares, in its order. `problem` says why a file
 // that exists can't be read: it then declares none, and a change is refused
-// until the file is fixed. `used` holds the tags the space's documents carry
-// that no entry declares, each once, spelled as most of them write it,
-// in name order.
+// until the file is fixed.
+//
+// `used` holds the tags documents carry that no entry declares, each once,
+// spelled as most of them write it, in name order. `counts` holds how many
+// documents carry each declared or used tag, nested ones included, keyed by
+// `tagKey`; a tag none carries is left out.
 export interface SpaceTagsResponse {
   tags: TagDefinition[];
   used?: string[];
+  counts?: Record<string, number>;
   problem?: string;
 }
 

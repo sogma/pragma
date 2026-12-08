@@ -5273,10 +5273,11 @@ describe("API contract — tags", () => {
         { name: "translate", color: "#0db14c" },
       ],
       used: [],
+      counts: { rewrite: 1, draft: 1, translate: 1 },
     });
   });
 
-  it("answers the tags documents carry that none declares, each once, templates left out", async () => {
+  it("answers the tags documents carry that none declares, each once, and how many carry each, templates left out", async () => {
     const dir = path.join(testServer.spaceRoot, "used-tags");
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "a.md"), "---\ntags: [Night, DRAFT]\n---\n\n#rain and #Night\n");
@@ -5285,9 +5286,14 @@ describe("API contract — tags", () => {
     await mkdir(path.join(testServer.spaceRoot, "presets", "templates"), { recursive: true });
     await writeFile(path.join(testServer.spaceRoot, "presets", "templates", "t.md"), "#template-only\n");
     try {
-      const answer = (await (await fetch(`${testServer.baseUrl}/api/space/tags`)).json()) as { used: string[] };
+      const answer = (await (await fetch(`${testServer.baseUrl}/api/space/tags`)).json()) as {
+        used: string[];
+        counts: Record<string, number>;
+      };
       // DRAFT is the declared draft; Night is written as most documents write it.
       expect(answer.used.sort()).toEqual(["Rain/heavy", "night", "rain"]);
+      // A document counts once per tag, and under the tag its own nests under.
+      expect(answer.counts).toEqual({ draft: 2, rewrite: 1, translate: 1, night: 3, rain: 2, "rain/heavy": 1 });
     } finally {
       await rm(dir, { recursive: true });
       await rm(path.join(testServer.spaceRoot, "presets", "templates", "t.md"));
@@ -5329,7 +5335,11 @@ describe("API contract — tags", () => {
   it("leaves no file once the last tag is removed and nothing else is in it", async () => {
     await writeFile(tagsFile(), JSON.stringify({ tags: [{ name: "draft" }] }));
     // The template space's notes carry all three tags, which no file now declares.
-    const undeclared = { tags: [], used: ["draft", "rewrite", "translate"] };
+    const undeclared = {
+      tags: [],
+      used: ["draft", "rewrite", "translate"],
+      counts: { draft: 1, rewrite: 1, translate: 1 },
+    };
     expect(await (await change({ name: "draft", remove: true })).json()).toEqual(undeclared);
     expect(existsSync(tagsFile())).toBe(false);
     expect(await (await fetch(`${testServer.baseUrl}/api/space/tags`)).json()).toEqual(undeclared);

@@ -37,6 +37,15 @@ describe("tag vocabulary", () => {
     expect(vocabulary.problem()).toBe("Failed to load the tags (500)");
   });
 
+  it("counts the documents carrying a tag in any case, and none for a tag it wasn't told of", async () => {
+    const vocabulary = createTagVocabulary(api({ tags: [LYRICS], used: ["Night"], counts: { lyrics: 4, night: 2 } }));
+    await vocabulary.read();
+    expect(vocabulary.used?.()).toEqual(["Night"]);
+    expect(vocabulary.uses("Lyrics")).toBe(4);
+    expect(vocabulary.uses("night")).toBe(2);
+    expect(vocabulary.uses("art")).toBe(0);
+  });
+
   it("passes on a file that doesn't read", async () => {
     const vocabulary = createTagVocabulary(api({ tags: [], problem: "_tags.json doesn't parse" }));
     await vocabulary.read();
@@ -56,12 +65,9 @@ describe("tag vocabulary", () => {
     expect(heard).toHaveBeenCalledTimes(2);
   });
 
-  it("declares a tag as a change naming only it, and passes a refusal on", async () => {
+  it("passes a refused change on", async () => {
     const fake = api();
     const vocabulary = createTagVocabulary(fake);
-    await vocabulary.declare?.("art");
-    expect(fake.change).toHaveBeenCalledWith({ name: "art" });
-
     fake.change.mockRejectedValueOnce(new Error("_tags.json doesn't parse. Fix the file, then try again."));
     await expect(vocabulary.change({ name: "x" })).rejects.toThrow("Fix the file");
   });

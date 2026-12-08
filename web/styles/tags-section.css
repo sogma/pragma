@@ -1,5 +1,5 @@
-/* The Tags section: a row per declared tag, its pill. The row itself isn't
-   an action, so it takes no hover fill. */
+/* The Tags section: a row per tag, its pill and how many documents carry
+   it. The row itself isn't an action, so it takes no hover fill. */
 .tags-section-row {
   display: flex;
   align-items: center;
@@ -17,6 +17,21 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Pinned to the row's end, so the counts line up down the list and under
+   the header's. */
+.tags-section-count {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A declared tag no document carries. */
+.tags-section-row.is-unused > .tags-section-pill {
+  opacity: 0.5;
 }
 
 .tags-section-new {

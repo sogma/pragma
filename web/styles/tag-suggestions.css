@@ -19,21 +19,3 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* The last row, adding the typed tag to the space's Tags. Its plus sits in
-   the color dot's slot, overhanging it, so the label lines up with the
-   names above. */
-.tag-suggestion-add-icon {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  margin-inline: -2px;
-  background-color: currentColor;
-  mask: var(--icon-plus) center / contain no-repeat;
-}
-
-.tag-suggestion-add-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}

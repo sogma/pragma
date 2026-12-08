@@ -1,11 +1,11 @@
-// The space's declared tags (docs/protocol.md's Tags). A change names one
+// The space's tags (docs/protocol.md's Tags). A change names one
 // tag and the server applies it to `_tags.json` as it stands, so two windows
 // changing different tags never write over each other.
 import type { Hono } from "hono";
 import type { SpaceTagChangeRequestBody, SpaceTagsResponse } from "../../protocol/api.ts";
 import { illegalTagNameReason, type TagChange, tagNameOf } from "../../protocol/tags.ts";
 import { normalizeHexColor } from "../../protocol/types.ts";
-import { changeSpaceTag, readSpaceTags, undeclaredTags } from "../spaceTags.ts";
+import { changeSpaceTag, readSpaceTags, tagsInUse } from "../spaceTags.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 // The body as a change, or why it isn't one.
@@ -27,11 +27,11 @@ function readChange(body: Incoming<SpaceTagChangeRequestBody>): TagChange | stri
 }
 
 export function mountTagRoutes(app: Hono, { spaceRoot }: RouteContext): void {
-  // Each answer carries the tags in use beside the declared ones, so a
-  // change leaves the browser's suggestions whole.
+  // Each answer carries the tags in use beside the declared ones, and how
+  // many documents carry each, so a change leaves the browser's copy whole.
   const withUsed = async (answer: SpaceTagsResponse): Promise<SpaceTagsResponse> => ({
     ...answer,
-    used: await undeclaredTags(spaceRoot, answer.tags),
+    ...(await tagsInUse(spaceRoot, answer.tags)),
   });
 
   app.all("/api/space/tags", async (c) => {

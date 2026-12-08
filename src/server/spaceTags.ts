@@ -38,28 +38,48 @@ export async function changeSpaceTag(spaceRoot: string, change: TagChange): Prom
   return { tags: tagDefinitions(next) };
 }
 
-/** The tags the space's documents carry that no entry in `declared` names,
- * each once, spelled as most documents carrying it write it, in name order:
- * the walk finds documents in no fixed order. A preset's are left out, as
- * the space's content never holds one. */
-export async function undeclaredTags(spaceRoot: string, declared: readonly TagDefinition[]): Promise<string[]> {
+/** What the space's documents carry, beside the tags `declared` names. */
+export interface TagsInUse {
+  /** The tags no entry names, each once, spelled as most documents carrying
+   * it write it, in name order: the walk finds documents in no fixed order. */
+  used: string[];
+  /** How many documents carry each declared or used tag, or one nested under
+   * it, as a `tag:` search finds them, keyed by `tagKey`. A tag no document
+   * carries is left out. */
+  counts: Record<string, number>;
+}
+
+/** A preset's documents are left out, as the space's content never holds
+ * one. */
+export async function tagsInUse(spaceRoot: string, declared: readonly TagDefinition[]): Promise<TagsInUse> {
   const named = new Set(declared.map((tag) => tagKey(tag.name)));
   const isPreset = presetPaths(spaceRoot);
   const spellings = new Map<string, Map<string, number>>();
+  const carried = new Map<string, number>();
   for (const document of await documentIndex().tagged({ dir: spaceRoot, root: "space" })) {
     if (isPreset(document.path)) continue;
+    const keys = new Set<string>();
     for (const name of new Set(document.tags.map((tag) => tag.name))) {
       const key = tagKey(name);
+      for (let at = key.indexOf("/", 1); at !== -1; at = key.indexOf("/", at + 1)) keys.add(key.slice(0, at));
+      keys.add(key);
       if (named.has(key)) continue;
       const counts = spellings.get(key) ?? new Map<string, number>();
       counts.set(name, (counts.get(name) ?? 0) + 1);
       spellings.set(key, counts);
     }
+    for (const key of keys) carried.set(key, (carried.get(key) ?? 0) + 1);
   }
-  return [...spellings.entries()]
+  const used = [...spellings.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(
       ([, counts]) =>
         [...counts].sort(([a, countA], [b, countB]) => countB - countA || (a < b ? -1 : a > b ? 1 : 0))[0][0],
     );
+  const counts: Record<string, number> = {};
+  for (const key of [...named, ...spellings.keys()]) {
+    const count = carried.get(key);
+    if (count !== undefined) counts[key] = count;
+  }
+  return { used, counts };
 }
