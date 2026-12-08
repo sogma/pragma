@@ -26,3 +26,10 @@
   text-decoration: line-through;
   opacity: 0.55;
 }
+
+/* The entry or column the card's picked line is about is ringed. The ring
+   sits inside the row, so the table's scroll box never clips it. */
+.data-table-form .data-table :is(tr:has(> .row-gutter > .table-review-current), th:has(> .table-review-current)) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}

@@ -204,9 +204,9 @@ describe("flowReview", () => {
     review.draw(base, theirs, shown);
     expect(shown).toHaveBeenLastCalledWith({
       lines: [
-        { node: "joinText-1", name: "Join Text · separator", kind: "changed", said: 'a space → " / "' },
-        { node: "joinText-3", name: "Join Text", kind: "added", said: "added" },
-        { node: "showText-2", name: "Show Text", kind: "removed", said: "removed" },
+        { target: "joinText-1", name: "Join Text · separator", kind: "changed", said: 'a space → " / "' },
+        { target: "joinText-3", name: "Join Text", kind: "added", said: "added" },
+        { target: "showText-2", name: "Show Text", kind: "removed", said: "removed" },
       ],
       current: 0,
     });
@@ -252,7 +252,7 @@ describe("flowReview", () => {
     expect(tags("joinText-1")).toEqual([]);
     expect(hovers("joinText-1")).toEqual([["Yours kept", "warning", "start"]]);
     expect(linesOf(drawn?.merge as FlowMerge, live)[0]).toEqual({
-      node: "joinText-1",
+      target: "joinText-1",
       name: "Join Text · separator",
       kind: "kept",
       said: "yours kept",

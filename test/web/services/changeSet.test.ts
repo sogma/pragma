@@ -305,7 +305,7 @@ describe("a turn's changes in Suggesting", () => {
     );
   });
 
-  it("leaves a Table changed since unopened and unwritten, for the copilot to redo", async () => {
+  it("draws a Table changed since over its entries, rather than writing over it", async () => {
     const table: TurnChange = {
       kind: "edit",
       path: "cast.table.html",
@@ -313,15 +313,23 @@ describe("a turn's changes in Suggesting", () => {
       newContent: "b\n",
       revision: "r1",
     };
-    const { set, deps } = setup([table], "suggesting");
+    let open = false;
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, _onSettled, apply) => (open && !apply ? 4 : undefined));
+    const decideProposal = vi.fn(() => true);
+    const { set, deps } = setup([table], "suggesting", { propose, decideProposal });
+    vi.mocked(deps.tabs.openEntryBeside).mockImplementation(async () => {
+      open = true;
+    });
     await set.start();
     vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
     button(set, "cast.table.html", "apply")?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["cast.table.html", "Not applied", "changed"]]));
-    expect(deps.tabs.openEntryBeside).not.toHaveBeenCalled();
-    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      `(Your edit to "cast.table.html" wasn't applied: it changed after you read it.)`,
+    await vi.waitFor(() => expect(rows(set)).toEqual([["cast.table.html", "4 in the Table", "changed"]]));
+    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("cast.table.html");
+    expect(item(set, "cast.table.html").querySelector(".chat-change-note")?.textContent).toBe(
+      "Changed since the copilot read it: its change is drawn in the Table.",
     );
+    button(set, "cast.table.html", "apply")?.click();
+    await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith("cast.table.html", true));
   });
 
   const FLOW: TurnChange = { kind: "edit", path: "story.flow.html", before: "a\n", newContent: "b\n", revision: "r1" };
@@ -394,9 +402,9 @@ describe("a turn's changes in Suggesting", () => {
 describe("a Flow's change on the card", () => {
   const FLOW: TurnChange = { kind: "edit", path: "story.flow.html", before: "a\n", newContent: "b\n", revision: "r1" };
   const LINES: ProposalLine[] = [
-    { node: "prompt-1", name: "Prompt · text", kind: "kept", said: "yours kept" },
-    { node: "join-2", name: "Join Text · separator", kind: "changed", said: '" " → " / "' },
-    { node: "prompt-3", name: "Prompt", kind: "added", said: "added" },
+    { target: "prompt-1", name: "Prompt · text", kind: "kept", said: "yours kept" },
+    { target: "join-2", name: "Join Text · separator", kind: "changed", said: '" " → " / "' },
+    { target: "prompt-3", name: "Prompt", kind: "added", said: "added" },
   ];
   const lines = (set: ChangeSet) =>
     [...set.element.querySelectorAll<HTMLElement>(".chat-change-line")].map((line) => [
@@ -692,6 +700,36 @@ describe("a turn's changes in Editing", () => {
     settle(allApplied(2));
     expect(rows(set)).toEqual([["outline.md", "Applied in the editor", "applied"]]);
     expect(head(set)).toBe("Made 1 change.");
+  });
+
+  it("leaves a Table changed since unwritten, for the writer to review in the Table", async () => {
+    const table: TurnChange = {
+      kind: "edit",
+      path: "cast.table.html",
+      before: "a\n",
+      newContent: "b\n",
+      revision: "r1",
+    };
+    let open = false;
+    const propose = vi.fn<ProposalSurface["propose"]>((_edit, _onSettled, apply) => (open && !apply ? 2 : undefined));
+    const { set, deps } = setup([table], "editing", { propose });
+    vi.mocked(deps.tabs.openEntryBeside).mockImplementation(async () => {
+      open = true;
+    });
+    vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
+    await set.start();
+    expect(rows(set)).toEqual([["cast.table.html", "Not written", "changed"]]);
+
+    item(set, "cast.table.html").querySelector<HTMLButtonElement>(".chat-change-open")?.click();
+    const view = vi.mocked(deps.tabs.openProposal).mock.lastCall?.[0] as ChangeView;
+    const [review] = view.look().actions;
+    expect([review.label, review.hint]).toEqual([
+      "Review in the Table",
+      "Draw this change in the Table, to accept or reject it",
+    ]);
+    review.run();
+    await vi.waitFor(() => expect(rows(set)).toEqual([["cast.table.html", "2 in the Table", "changed"]]));
+    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("cast.table.html");
   });
 
   it("applies an edit to the document on screen there, and Undo applies its reverse", async () => {

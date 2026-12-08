@@ -415,6 +415,18 @@ export function cardParts(columns: readonly TableColumn[], ownTitle = false): Ca
   return { picture, title, badge, lines };
 }
 
+const ROW_NAME_LENGTH = 40;
+
+/** A row's name, as a confirm or a list of changes names it: the text its
+ * card shows as its title, on one line and cut short. A title that isn't
+ * text names nothing. */
+export function rowName(columns: readonly TableColumn[], row: TableRow): string {
+  const { title } = cardParts(columns);
+  if (title?.type !== "text") return "";
+  const text = (row.values[title.id] ?? "").replace(/\s+/g, " ").trim();
+  return text.length > ROW_NAME_LENGTH ? `${text.slice(0, ROW_NAME_LENGTH).trimEnd()}…` : text;
+}
+
 export interface CardContent {
   picture?: HTMLElement;
   title?: HTMLElement;

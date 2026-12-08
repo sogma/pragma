@@ -47,6 +47,7 @@ import {
   createTableForm,
   focusRowAt,
   type RowMenu,
+  rowName,
   startLabelRename,
   valueCells,
   wireRowSelection,
@@ -152,18 +153,6 @@ function flowList(flows: readonly string[]): HTMLElement {
     list.append(createPathLabel(flow, pathNames, { type: "file" }));
   }
   return list;
-}
-
-// A row is named in its confirm by the text its card shows as its title,
-// on one line and cut short so a long one can't fill the dialog. A title
-// that isn't text names nothing.
-const ROW_NAME_LENGTH = 40;
-
-function rowName(columns: TableColumn[], row: TableRow): string {
-  const { title } = cardParts(columns);
-  if (title?.type !== "text") return "";
-  const text = (row.values[title.id] ?? "").replace(/\s+/g, " ").trim();
-  return text.length > ROW_NAME_LENGTH ? `${text.slice(0, ROW_NAME_LENGTH).trimEnd()}…` : text;
 }
 
 // Whether a fresh read of the Table keeps its ticks, each on the row in its
@@ -938,6 +927,11 @@ export function createTableView(deps: TableViewDeps): TableView {
     showToolbar();
   }
 
+  // A row's values flash, its margins left clear.
+  function flashRow(tr: HTMLTableRowElement): void {
+    for (const cell of tr.cells) if (!cell.matches(".row-gutter, .row-select")) flash(cell);
+  }
+
   // A change drawn as a list that takes no edit and opens no card: what is
   // drawn is what Accept lands.
   function renderReview(file: TableFileResponse, shown: TableDrawing): void {
@@ -1140,11 +1134,18 @@ export function createTableView(deps: TableViewDeps): TableView {
       deps.onRendered();
       const shown = drawn?.querySelectorAll<HTMLTableRowElement>("tbody > tr") ?? [];
       activeTable.rows.forEach((row, index) => {
-        if (!touched.has(row)) return;
-        for (const cell of shown[index]?.cells ?? []) {
-          if (!cell.matches(".row-gutter, .row-select")) flash(cell);
-        }
+        if (touched.has(row) && shown[index]) flashRow(shown[index]);
       });
+    },
+    reveal(id) {
+      const index = activeTable?.rows.findIndex((row) => row.id === id) ?? -1;
+      const items = drawn?.querySelectorAll<HTMLElement>(layout === "cards" ? ".data-cards-card" : "tbody > tr");
+      const item = index < 0 ? undefined : items?.[index];
+      if (!item) return false;
+      item.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (item instanceof HTMLTableRowElement) flashRow(item);
+      else flash(item);
+      return true;
     },
     isCardOpen: () => rowCard?.isOpen() ?? false,
     closeCard: () => rowCard?.close(),
@@ -1192,6 +1193,7 @@ export interface TablePaneDeps
  * toolkits its last read gave, and the Table as a click there takes it. */
 export interface TablePane extends EditorPane, Pick<TableProposals, "propose" | "decideProposal"> {
   readonly kind: "table";
+  showProposalLine: TableProposals["showLine"];
   shownTable(): { path: string; toolkits: readonly TextToolkitInfo[] } | undefined;
   atClick(): (TableAtClick & { path: string }) | undefined;
 }
@@ -1380,6 +1382,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     openFind: () => find.open(),
     propose: proposals.propose,
     decideProposal: proposals.decideProposal,
+    showProposalLine: proposals.showLine,
     design: {
       isActive: () => view.isDesigning(),
       toggle: () => view.setDesigning(!view.isDesigning()),

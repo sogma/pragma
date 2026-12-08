@@ -40,9 +40,9 @@ export interface ProposalSurface {
   /** Accepts or rejects what is left of the proposal drawn over `path`;
    * false when no group shows one there. */
   decideProposal(path: string, accept: boolean): boolean;
-  /** Shows line `index` of a Flow's change, else its node: false when no
-   * group shows the Flow. */
-  showProposalLine(path: string, index: number, node?: string): boolean;
+  /** Shows line `index` of a Flow's or Table's change, else what the line
+   * is about: false when no group shows the file. */
+  showProposalLine(path: string, index: number, target?: string): boolean;
 }
 
 export interface ChangeSetDeps {
@@ -73,8 +73,8 @@ type Mode = "suggesting" | "editing";
 // Where one change stands. `drawn` is over the file in the editor, decided
 // there change by change; `refused` is a write or an undo that didn't happen,
 // `unwritten` among them when the file changed since the copilot read it.
-// `whole`: a Flow's change, decided all at once, which its Undo puts back to
-// decide again.
+// `whole`: a Flow's or Table's change, decided all at once, which its Undo
+// puts back to decide again.
 type Step =
   | { at: "pending" }
   | { at: "drawn"; shown: number; conflict: boolean }
@@ -98,8 +98,8 @@ interface Row {
   step: Step;
   // Written at some point in Editing, whatever an undo did since.
   made: boolean;
-  // A Flow's change, a line per node it touches, and the line the canvas
-  // shows, -1 for none.
+  // A Flow's or Table's change, a line per node, entry or column it
+  // touches, and the line the pane shows, -1 for none.
   lines?: readonly ProposalLine[];
   current: number;
   readonly view: ChangeView;
@@ -113,7 +113,8 @@ const decides = (row: Row) => row.step.at === "pending" || row.step.at === "draw
 const applied = (row: Row) => row.step.at === "applied";
 // Applied as Editing writes, which Undo takes back: not one the writer decided.
 const written = (row: Row) => applied(row) && !row.held;
-// A Flow's change decided whole, which Undo puts back to decide again.
+// A Flow's or Table's change decided whole, which Undo puts back to decide
+// again.
 const decidedWhole = (row: Row) => (row.step.at === "applied" || row.step.at === "declined") && row.step.whole === true;
 const fileEdit = (row: Row): ProposedFileEdit => ({
   path: row.path,
@@ -244,8 +245,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         return { text: "", state: "pending", counts: [added, removed] };
       }
       case "drawn": {
-        const where = isFlowFile(row.path) ? "on the canvas" : "in the editor";
-        return { text: `${step.shown} ${where}`, state: step.conflict ? "changed" : "pending" };
+        return { text: `${step.shown} ${drawnWhere(row.path)}`, state: step.conflict ? "changed" : "pending" };
       }
       case "applied": {
         const text =
@@ -270,7 +270,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   // A drawn change is decided in the editor, so its row shows the file.
   const showsFile = (row: Row) => row.step.at === "drawn" || (row.step.at === "applied" && row.step.how === "inline");
-  const canReview = (row: Row) => row.step.at === "refused" && row.step.unwritten === true && !isTableFile(row.path);
+  const canReview = (row: Row) => row.step.at === "refused" && row.step.unwritten === true;
 
   function look(row: Row): ChangeLook {
     const { step } = row;
@@ -296,12 +296,17 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       case "drawn":
         outcome = step.conflict
           ? {
-              text: "Changed since the copilot read it, so its changes are drawn over the file: decide them there.",
+              text:
+                isFlowFile(row.path) || isTableFile(row.path)
+                  ? `Changed since the copilot read it, so its change is drawn ${drawnWhere(row.path)}: accept or reject it there.`
+                  : "Changed since the copilot read it, so its changes are drawn over the file: decide them there.",
               state: "changed",
             }
           : isFlowFile(row.path)
             ? { text: "The Flow is open, so its change is drawn on the canvas: accept or reject it there." }
-            : { text: "The file is open, so its changes are drawn over it: decide them there." };
+            : isTableFile(row.path)
+              ? { text: "The Table is open, so its change is drawn over its entries: accept or reject it there." }
+              : { text: "The file is open, so its changes are drawn over it: decide them there." };
         actions.push(showFile);
         break;
       case "pending":
@@ -330,10 +335,12 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         if (canReview(row) && !busy) {
           actions.push(
             action(
-              "Review in the editor",
+              `Review ${drawnWhere(row.path)}`,
               "show",
               "primary",
-              "Draw this edit over the file, to decide each change",
+              isFlowFile(row.path) || isTableFile(row.path)
+                ? `Draw this change ${drawnWhere(row.path)}, to accept or reject it`
+                : "Draw this edit over the file, to decide each change",
               () => void act(() => review(row)),
             ),
           );
@@ -407,8 +414,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "declined", said: "Replaced", why: "A newer proposal for this file took its place." };
       commit([]);
     } else if (row.lines) {
-      // A Flow's change is taken or left whole, what stayed the writer's
-      // named in its note.
+      // A Flow's or Table's change is taken or left whole, what stayed the
+      // writer's named in its note.
       const took = rejected === 0;
       row.step = took
         ? { at: "applied", how: "inline", said: "Accepted", whole: true }
@@ -432,7 +439,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     }
   }
 
-  // What a Flow tells of its change: the row's lines, and the one shown.
+  // What a Flow or Table tells of its change: the row's lines, and the one
+  // shown.
   const heard = (row: Row) => (shown: ProposalLines) => {
     row.lines = shown.lines;
     row.current = shown.current;
@@ -440,10 +448,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   };
 
   // Draws the edit over the file in the editor, where it moves with the
-  // writer's own edits. A Table isn't opened: its pane would hold the
-  // copilot off the file.
+  // writer's own edits.
   async function draw(row: Row, conflict: boolean): Promise<number | undefined> {
-    if (isTableFile(row.path)) return undefined;
     await deps.tabs.openEntryBeside(row.path);
     return drawIfShown(row, conflict);
   }
@@ -588,8 +594,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     noted(`(The writer undid your changes to "${row.path}".)`);
   }
 
-  // A Flow's change back on the canvas to decide again: an accepted one is
-  // taken back first, as the canvas's own Undo would.
+  // A Flow's or Table's change drawn again to decide again: an accepted one
+  // is taken back first, as the canvas's own Undo would.
   async function redecide(row: Row): Promise<void> {
     if (!decidedWhole(row)) return;
     const accepted = applied(row);
@@ -612,16 +618,17 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       return;
     }
     noted(
-      `(The writer took back ${accepted ? "accepting" : "rejecting"} your change to "${row.path}": it's drawn on the canvas again, undecided.)`,
+      `(The writer took back ${accepted ? "accepting" : "rejecting"} your change to "${row.path}": it's drawn ${drawnWhere(row.path)} again, undecided.)`,
     );
   }
 
-  // A line of a Flow's change, shown on its canvas, which opens to show it.
+  // A line of a Flow's or Table's change, shown in its pane, which opens to
+  // show it.
   async function showLine(row: Row, index: number): Promise<void> {
-    const node = row.lines?.[index]?.node;
-    if (deps.proposals.showProposalLine(row.path, index, node)) return;
+    const target = row.lines?.[index]?.target;
+    if (deps.proposals.showProposalLine(row.path, index, target)) return;
     await deps.tabs.openEntryBeside(row.path);
-    deps.proposals.showProposalLine(row.path, index, node);
+    deps.proposals.showProposalLine(row.path, index, target);
   }
 
   // ---- Editing's writes, as the reply arrives -----------------------------
@@ -648,7 +655,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "drawn", shown, conflict: false };
     } else {
       const { accepted, dropped } = outcome;
-      // A Flow's lines say what stayed the writer's.
+      // A Flow's or Table's lines say what stayed the writer's.
       const said = row.lines ? "Applied" : dropped ? `Applied ${accepted} of ${accepted + dropped}` : undefined;
       row.step = { at: "applied", how: "inline", ...(said ? { said } : {}) };
       const note =
@@ -849,8 +856,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     return item;
   }
 
-  // Under a Flow's row: a line per node its change touches, each showing
-  // that change on the canvas while there is one to show.
+  // Under a Flow's or Table's row: a line per node, entry or column its
+  // change touches, each showing that change in the pane while there is one
+  // to show.
   function linesElement(row: Row): HTMLElement {
     const shows = row.step.at === "drawn" || row.step.at === "applied";
     const list = el("ul", "chat-change-lines");
@@ -879,7 +887,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       return note;
     };
     if (step.at === "drawn" && step.conflict) {
-      return warning("Changed since the copilot read it: its changes are drawn over the file in the editor.");
+      return warning(
+        isFlowFile(row.path) || isTableFile(row.path)
+          ? `Changed since the copilot read it: its change is drawn ${drawnWhere(row.path)}.`
+          : "Changed since the copilot read it: its changes are drawn over the file in the editor.",
+      );
     }
     if (step.at === "refused") return warning(step.why);
     if (step.at === "undone" && step.why) {
@@ -1010,7 +1022,12 @@ export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
   return list;
 }
 
-// A line's glyph, the node it names and what the change does there.
+// A line's glyph, what it names and what the change does there.
+// Where a change drawn over its document shows.
+function drawnWhere(path: string): string {
+  return isFlowFile(path) ? "on the canvas" : isTableFile(path) ? "in the Table" : "in the editor";
+}
+
 function lineParts({ name, said, kind }: ChatCardLine): HTMLElement[] {
   const glyph = el("span", `chat-change-glyph chat-change-line-glyph ${kind}`);
   glyph.setAttribute("aria-hidden", "true");

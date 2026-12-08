@@ -160,9 +160,9 @@ export interface EditorArea {
   /** Accepts or rejects what is left of the proposal drawn over `path` in
    * either group; false when neither shows one there. */
   decideProposal(path: string, accept: boolean): boolean;
-  /** Shows a line of the change to the Flow at `path` in the group showing
-   * it; false when neither does. */
-  showProposalLine(path: string, index: number, node?: string): boolean;
+  /** Shows a line of the change to the Flow or Table at `path` in the
+   * group showing it; false when neither does. */
+  showProposalLine(path: string, index: number, target?: string): boolean;
   /** Unfolds every open tab of one kind, notes and screenplays or Edit
    * code: the views on screen directly, every other tab through its cached
    * state. */
@@ -1255,11 +1255,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     stagePreview,
     propose(edit, onSettled, apply, onLines) {
       for (const pane of visiblePanes()) {
-        const shown = isFlowPane(pane)
-          ? pane.propose(edit, onSettled, apply, onLines)
-          : isDocumentPane(pane) || isTablePane(pane)
-            ? pane.propose(edit, onSettled, apply)
-            : undefined;
+        const shown =
+          isFlowPane(pane) || isTablePane(pane)
+            ? pane.propose(edit, onSettled, apply, onLines)
+            : isDocumentPane(pane)
+              ? pane.propose(edit, onSettled, apply)
+              : undefined;
         if (shown !== undefined) return shown;
       }
       return undefined;
@@ -1271,8 +1272,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
           ((isFlowPane(pane) || isTablePane(pane)) && pane.decideProposal(path, accept)),
       );
     },
-    showProposalLine(path, index, node) {
-      return visiblePanes().some((pane) => isFlowPane(pane) && pane.showProposalLine(path, index, node));
+    showProposalLine(path, index, target) {
+      return visiblePanes().some(
+        (pane) => (isFlowPane(pane) || isTablePane(pane)) && pane.showProposalLine(path, index, target),
+      );
     },
     unfoldAll(kind) {
       for (const group of workspace.groups()) {

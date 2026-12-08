@@ -177,7 +177,7 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
     const before = liveById.get(node.id) ?? node;
     return [
       {
-        node: node.id,
+        target: node.id,
         name: named.length === 1 ? `${name} · ${valueName(node, named[0])}` : name,
         ...lineOf(before, marked),
       },
@@ -258,7 +258,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     for (const child of card.children) if (child instanceof HTMLElement) child.inert = true;
     const id = card.dataset.nodeId ?? "";
     const marks = showing === "changes" ? drawing?.nodes.get(id) : undefined;
-    if (drawing?.entries[current]?.node === id && showing === "changes") card.classList.add("flow-review-current");
+    if (drawing?.entries[current]?.target === id && showing === "changes") card.classList.add("flow-review-current");
     if (!marks) return;
     const field = (key: string) => card.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(key)}"]`);
     for (const [key, old] of marks.was) {
@@ -322,7 +322,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     markAll();
     controls.select(showing);
     const entry = shown.entries[current];
-    if (entry?.node && showing === "changes") deps.view.reveal(entry.node);
+    if (entry?.target && showing === "changes") deps.view.reveal(entry.target);
     told?.({ lines: shown.entries, current: showing === "changes" ? current : -1 });
   }
 

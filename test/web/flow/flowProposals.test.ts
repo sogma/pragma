@@ -271,8 +271,8 @@ describe("flowProposals in Suggesting", () => {
     const heard = vi.fn<(lines: ProposalLines) => void>();
     proposals.propose(edit(base, theirs), () => undefined, false, heard);
     const lines = [
-      { node: "a", name: "Join Text · text_1", kind: "changed", said: "blank → hi" },
-      { node: "c", name: "Join Text", kind: "added", said: "added" },
+      { target: "a", name: "Join Text · text_1", kind: "changed", said: "blank → hi" },
+      { target: "c", name: "Join Text", kind: "added", said: "added" },
     ];
     expect(heard).toHaveBeenLastCalledWith({ lines, current: 0 });
 
@@ -290,8 +290,8 @@ describe("flowProposals in Suggesting", () => {
     proposals.propose(edit(base, theirs), () => undefined, true, heard);
     expect(heard.mock.lastCall?.[0]).toEqual({
       lines: [
-        { node: "a", name: "Join Text · text_1", kind: "changed", said: "blank → hi" },
-        { node: "c", name: "Join Text", kind: "added", said: "added" },
+        { target: "a", name: "Join Text · text_1", kind: "changed", said: "blank → hi" },
+        { target: "c", name: "Join Text", kind: "added", said: "added" },
       ],
       current: -1,
     });

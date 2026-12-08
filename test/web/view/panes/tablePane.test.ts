@@ -1060,6 +1060,92 @@ describe("a copilot's change to the Table", () => {
     expect(settled).toHaveBeenCalledWith({ accepted: 0, rejected: 3, dropped: 0, replaced: false });
   });
 
+  // jsdom has no scrollIntoView; this records what a shown line brings into view.
+  function scrolls() {
+    const scrolled = vi.fn<(this: Element) => void>(function (this: Element) {});
+    Object.defineProperty(Element.prototype, "scrollIntoView", { value: scrolled, configurable: true });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+    return () => scrolled.mock.contexts.at(-1);
+  }
+  const shotOf = (el: Element | undefined) => el?.closest("tr")?.querySelector(".data-table-value")?.textContent;
+
+  it("lists each entry the change touches for the card, the line shown marked and brought into view", async () => {
+    const scrolled = scrolls();
+    const { pane } = await open();
+    const onLines = vi.fn();
+    pane.propose(edit(), vi.fn(), false, onLines);
+
+    expect(onLines).toHaveBeenLastCalledWith({
+      lines: [
+        { target: "r_1a", name: "1A · Status", kind: "changed", said: "Draft → Scheduled" },
+        { target: "r_2a", name: "2A", kind: "removed", said: "removed" },
+        { target: "r_4b", name: "4B", kind: "added", said: "added" },
+      ],
+      current: 0,
+    });
+    const marked = () =>
+      [...pane.element.querySelectorAll("tbody tr")].filter((tr) => tr.querySelector(".table-review-current"));
+    expect(marked().map(shotOf)).toEqual(["1A"]);
+    expect(shotOf(scrolled())).toBe("1A");
+
+    expect(pane.showProposalLine(SHOTS.path, 2)).toBe(true);
+    expect(onLines.mock.lastCall?.[0].current).toBe(2);
+    expect(marked().map(shotOf)).toEqual(["4B"]);
+    expect(shotOf(scrolled())).toBe("4B");
+    expect(pane.showProposalLine(SHOTS.path, 3)).toBe(false);
+    expect(pane.showProposalLine("other.table.html", 0)).toBe(false);
+  });
+
+  it("marks no line in Result, and shows Changes again for a line picked there", async () => {
+    const { pane, controls } = await open();
+    const onLines = vi.fn();
+    pane.propose(edit(), vi.fn(), false, onLines);
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-result")?.click();
+    expect(onLines.mock.lastCall?.[0].current).toBe(-1);
+    expect(pane.element.querySelector(".table-review-current")).toBeNull();
+
+    pane.showProposalLine(SHOTS.path, 1);
+    expect(rowsShown(pane).map(([mark]) => mark)).toEqual(["changed", "", "removed", "added"]);
+    expect(onLines.mock.lastCall?.[0].current).toBe(1);
+  });
+
+  it("names a cell the writer kept, and a column the change adds with its values", async () => {
+    const mine = { id: "r_1a", values: { shot: "1A", status: "Shot", lens: "35mm" } };
+    const { pane } = await open({ ...SHOTS, rows: [mine, ...SHOTS.rows.slice(1)] });
+    const onLines = vi.fn();
+    const columns = [...SHOTS.columns, { id: "take", label: "Take", type: "text" as const }];
+    const rows = THEIRS.rows.map((row) => ({ ...row, values: { ...row.values, take: "1" } }));
+    pane.propose(edit(tableOf(rows, columns)), vi.fn(), false, onLines);
+
+    const lines = onLines.mock.lastCall?.[0].lines.map(({ name, said }: { name: string; said: string }) => [
+      name,
+      said,
+    ]);
+    expect(lines).toEqual([
+      ["Take", "column added"],
+      ["1A · Status", "yours kept"],
+      ["2A", "removed"],
+      ["4B", "added"],
+    ]);
+  });
+
+  it("brings a decided change's entry into view, flashed, for a line picked on the card", async () => {
+    const scrolled = scrolls();
+    const { pane } = await open();
+    pane.propose(edit(), vi.fn(), true);
+
+    expect(pane.showProposalLine(SHOTS.path, 0, "r_4b")).toBe(true);
+    expect(shotOf(scrolled())).toBe("4B");
+    const row = [...pane.element.querySelectorAll("tbody tr")].find(
+      (tr) => shotOf(tr.firstElementChild ?? undefined) === "4B",
+    );
+    expect(row?.querySelector(".data-table-value")?.closest("td")?.classList.contains("flash")).toBe(true);
+    expect(row?.querySelector(".row-gutter")?.classList.contains("flash")).toBe(false);
+    expect(pane.showProposalLine(SHOTS.path, 0, "r_gone")).toBe(false);
+  });
+
   it("puts back a column the change removes, struck through with the values the Table has", async () => {
     const { pane, controls } = await open();
     const rows = SHOTS.rows.map((row) => ({ ...row, values: { shot: row.values.shot, status: row.values.status } }));

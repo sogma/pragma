@@ -35,15 +35,17 @@ export interface ProposalOutcome {
   note?: string;
 }
 
-/** A change a document draws in parts the card lists, a Flow's nodes: a
- * line for each, with the node it is about, and the line shown, -1 for none. */
+/** A change a document draws in parts the card lists, a Flow's nodes or a
+ * Table's entries: a line for each, with what it is about there, and the
+ * line shown, -1 for none. */
 export interface ProposalLines {
   lines: readonly ProposalLine[];
   current: number;
 }
 
 export interface ProposalLine extends ChatCardLine {
-  node?: string;
+  // A Flow's node id, or a Table's row id.
+  target?: string;
 }
 
 // A change outside the text — a lifted title, a property — decided by the

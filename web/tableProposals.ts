@@ -7,7 +7,7 @@ import type { ProposedFileEdit } from "../src/protocol/api.ts";
 import { type KeptTableEdit, mergeTableChange, type TableChange, type TableMerge } from "../src/protocol/tableMerge.ts";
 import { readTablePage } from "../src/protocol/tableReader.ts";
 import { emptyTable, type TableFile, type TableRow } from "../src/protocol/types.ts";
-import { type ProposalOutcome, type ProposalShowing, wholeChangeControls } from "./editProposal.ts";
+import { type ProposalLines, type ProposalOutcome, type ProposalShowing, wholeChangeControls } from "./editProposal.ts";
 import { countText } from "./lib/dom.ts";
 import { copilotSave, type SaveSource } from "./services/saveQueue.ts";
 import { type TableDrawing, tableDrawing } from "./tableReview.ts";
@@ -22,6 +22,9 @@ export interface TableReviewView {
   review(drawingOf: ((live: TableFile) => TableDrawing | undefined) | undefined): TableDrawing | undefined;
   /** Takes `table` as the Table and saves it as `source`, `touched` flashed. */
   land(table: TableFile, source: SaveSource, touched: ReadonlySet<TableRow>): void;
+  /** Brings the entry with id `row` into view and flashes it: false when
+   * the Table has none. */
+  reveal(row: string): boolean;
 }
 
 export interface TableProposalsDeps {
@@ -39,8 +42,14 @@ export interface TableProposals {
   readonly controls: HTMLElement;
   /** As a document pane's: undefined when the edit isn't for the Table
    * shown. Suggesting's change is drawn until it is decided, and a newer one
-   * for the same Table takes its place. */
-  propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+   * for the same Table takes its place. `onLines` hears a line per column
+   * and entry the change touches, and which one the Table shows. */
+  propose(
+    edit: ProposedFileEdit,
+    onSettled: (outcome: ProposalOutcome) => void,
+    apply?: boolean,
+    onLines?: (lines: ProposalLines) => void,
+  ): number | undefined;
   /** Accepts or rejects the change drawn on the Table at `path`: false when
    * none is drawn there. */
   decideProposal(path: string, accept: boolean): boolean;
@@ -48,6 +57,10 @@ export interface TableProposals {
   shownChanged(): void;
   /** Whether a change is drawn, which takes no edit until it is decided. */
   reviewing(): boolean;
+  /** Shows a line of a change to the Table at `path`: the drawn change's
+   * line `index`, else the entry with id `target`. False when that Table
+   * isn't shown, or the line has nothing there to show. */
+  showLine(path: string, index: number, target?: string): boolean;
 }
 
 interface Tables {
@@ -60,7 +73,9 @@ interface Tables {
 interface Waiting extends Tables {
   edit: ProposedFileEdit;
   onSettled: (outcome: ProposalOutcome) => void;
-  count: number;
+  onLines?: (lines: ProposalLines) => void;
+  // The lines last drawn, which the card keeps once the change is decided.
+  lines: ProposalLines["lines"];
 }
 
 // One for both groups' panes: a Table's tab moves to the other group with
@@ -137,6 +152,8 @@ function told({ changes, kept }: TableMerge, undoing: boolean, count: number): s
 export function createTableProposals(deps: TableProposalsDeps): TableProposals {
   const applies: Applied[] = [];
   let showing: ProposalShowing = "changes";
+  // The line Changes marks and brings into view.
+  let current = 0;
   let drawn = false;
   const controls = wholeChangeControls({
     sizedBy: deps.sizedBy,
@@ -167,10 +184,11 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
 
   // Lands the change: what it did, or none on a Table that can't be saved,
   // which takes no change either.
-  function land(edit: ProposedFileEdit, tables: Tables) {
+  function land(edit: ProposedFileEdit, tables: Tables, onLines?: (lines: ProposalLines) => void) {
     const live = deps.view.current();
     if (!live) return undefined;
     const merge = mergeTableChange(tables.base, tables.theirs, live);
+    if (!tables.undo) onLines?.({ lines: tableDrawing(merge, live, "changes").lines, current: -1 });
     const touched = touchedEntries(merge.changes);
     if (merge.changes.length > 0) {
       const at = tables.undo ? applies.indexOf(tables.undo) : -1;
@@ -192,14 +210,19 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
     return { merge, touched: touched.length, outcome: note ? { ...outcome, note } : outcome };
   }
 
-  // Draws a waiting change: how many changes and kept edits of the writer's
-  // it holds, 0 with none, or undefined on a Table that can't be saved.
+  // Draws a waiting change, its lines kept as the Table shows them, the
+  // line shown brought into view: how many lines, 0 when the change does
+  // nothing, or undefined on a Table that can't be saved.
   function draw(was: Waiting): number | undefined {
     const merged: { merge?: TableMerge } = {};
     const drawing = deps.view.review((live) => {
       const merge = mergeTableChange(was.base, was.theirs, live);
       merged.merge = merge;
-      return merge.changes.length + merge.kept.length > 0 ? tableDrawing(merge, live, showing) : undefined;
+      if (merge.changes.length + merge.kept.length === 0) return undefined;
+      const made = tableDrawing(merge, live, showing, current);
+      was.lines = made.lines;
+      was.onLines?.({ lines: made.lines, current: showing === "changes" ? current : -1 });
+      return made;
     });
     if (!merged.merge) return undefined;
     drawn = drawing !== undefined;
@@ -209,13 +232,15 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
     }
     controls.open();
     controls.select(showing);
-    return merged.merge.changes.length + merged.merge.kept.length;
+    const shownLine = deps.sizedBy.querySelector(".table-review-current");
+    shownLine?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return drawing.lines.length;
   }
 
   function end(): void {
     if (!drawn) return;
     drawn = false;
-    showing = "changes";
+    [showing, current] = ["changes", 0];
     controls.close();
     deps.view.review(undefined);
   }
@@ -234,9 +259,10 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
     if (!was || path !== deps.shown()) return false;
     waiting.delete(path);
     end();
+    was.onLines?.({ lines: was.lines, current: -1 });
     if (!accept) {
       deps.announce("Rejected Copilot's change.");
-      was.onSettled({ accepted: 0, rejected: was.count, dropped: 0, replaced: false });
+      was.onSettled({ accepted: 0, rejected: was.lines.length, dropped: 0, replaced: false });
       return true;
     }
     const landed = land(was.edit, was);
@@ -247,18 +273,18 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
 
   return {
     controls: controls.element,
-    propose(edit, onSettled, apply) {
+    propose(edit, onSettled, apply, onLines) {
       if (edit.path !== deps.shown()) return undefined;
       const tables = tablesFor(edit);
       if (!tables) return undefined;
       replace(edit.path);
       if (!apply) {
-        const was: Waiting = { ...tables, edit, onSettled, count: 0 };
+        const was: Waiting = { ...tables, edit, onSettled, onLines, lines: [] };
         const count = draw(was);
-        if (count) waiting.set(edit.path, Object.assign(was, { count }));
+        if (count) waiting.set(edit.path, was);
         return count;
       }
-      const landed = land(edit, tables);
+      const landed = land(edit, tables, onLines);
       if (!landed) return undefined;
       const { merge, touched, outcome } = landed;
       const shown = outcome.accepted + outcome.dropped;
@@ -274,5 +300,16 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
       if (was) draw(was);
     },
     reviewing: () => drawn,
+    showLine(path, index, target) {
+      if (path !== deps.shown()) return false;
+      const was = waiting.get(path);
+      if (was) {
+        if (!was.lines[index]) return false;
+        [showing, current] = ["changes", index];
+        draw(was);
+        return true;
+      }
+      return target !== undefined && deps.view.reveal(target);
+    },
   };
 }
