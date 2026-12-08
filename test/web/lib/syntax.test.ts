@@ -50,7 +50,7 @@ describe("syntax classes", () => {
       ["button", "syntax-selector"],
       ["primary", "syntax-selector"],
       ["hover", "syntax-selector"],
-      ["main", "syntax-selector"],
+      ["#main", "syntax-selector"],
       ["*", "syntax-selector"],
     ]);
   });
