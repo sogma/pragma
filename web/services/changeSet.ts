@@ -475,8 +475,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       if (opens && created.type === "file") await deps.revealCreatedEntry(created);
       return;
     }
-    // A Flow opened since the turn holds its file: its pane takes the change.
-    if (isFlowFile(row.path) && editOnScreen(row)) return;
+    // A Flow or Table opened since the turn holds its file: its pane takes
+    // the change.
+    if ((isFlowFile(row.path) || isTableFile(row.path)) && editOnScreen(row)) return;
     try {
       await putFile(row.path, row.after, fileEdit(row).revision, copilotSave(fileEdit(row).model));
     } catch (error) {

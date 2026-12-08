@@ -1,0 +1,278 @@
+// A change the copilot made to the Table on screen, reaching its pane:
+// merged with what the writer changed since the copilot read the file
+// (src/protocol/tableMerge.ts). Suggesting draws it until the writer takes or
+// leaves it whole (tableReview.ts); an applied one lands and is saved, its
+// entries flashed and the status bar told.
+import type { ProposedFileEdit } from "../src/protocol/api.ts";
+import { type KeptTableEdit, mergeTableChange, type TableChange, type TableMerge } from "../src/protocol/tableMerge.ts";
+import { readTablePage } from "../src/protocol/tableReader.ts";
+import { emptyTable, type TableFile, type TableRow } from "../src/protocol/types.ts";
+import { type ProposalOutcome, type ProposalShowing, wholeChangeControls } from "./editProposal.ts";
+import { countText } from "./lib/dom.ts";
+import { copilotSave, type SaveSource } from "./services/saveQueue.ts";
+import { type TableDrawing, tableDrawing } from "./tableReview.ts";
+
+/** What the proposals ask of the Table view. */
+export interface TableReviewView {
+  /** The Table as it is now, its row's card closed first: undefined with
+   * none shown, or one that can't be saved. */
+  current(): TableFile | undefined;
+  /** Draws what `drawingOf` makes of the Table as it is, on this draw and
+   * every one after, until called with none. Gives this draw's drawing. */
+  review(drawingOf: ((live: TableFile) => TableDrawing | undefined) | undefined): TableDrawing | undefined;
+  /** Takes `table` as the Table and saves it as `source`, `touched` flashed. */
+  land(table: TableFile, source: SaveSource, touched: ReadonlySet<TableRow>): void;
+}
+
+export interface TableProposalsDeps {
+  view: TableReviewView;
+  // The Table shown, by space path.
+  shown(): string | undefined;
+  // The pane's box, which the controls fit.
+  sizedBy: HTMLElement;
+  announce(text: string): void;
+}
+
+export interface TableProposals {
+  /** A drawn change's Changes and Result, Accept and Reject, for the
+   * group's toolbar. */
+  readonly controls: HTMLElement;
+  /** As a document pane's: undefined when the edit isn't for the Table
+   * shown. Suggesting's change is drawn until it is decided, and a newer one
+   * for the same Table takes its place. */
+  propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
+  /** Accepts or rejects the change drawn on the Table at `path`: false when
+   * none is drawn there. */
+  decideProposal(path: string, accept: boolean): boolean;
+  /** The Table shown changed: a change still waiting for it is drawn again. */
+  shownChanged(): void;
+  /** Whether a change is drawn, which takes no edit until it is decided. */
+  reviewing(): boolean;
+}
+
+interface Tables {
+  base: TableFile;
+  theirs: TableFile;
+  undo?: Applied;
+}
+
+// A drawn change, kept by its Table's path while the writer looks elsewhere.
+interface Waiting extends Tables {
+  edit: ProposedFileEdit;
+  onSettled: (outcome: ProposalOutcome) => void;
+  count: number;
+}
+
+// One for both groups' panes: a Table's tab moves to the other group with
+// its change still waiting, and a pane that kept its own would draw it again
+// after it was decided there.
+const waiting = new Map<string, Waiting>();
+
+// What one apply did. The chat's Undo sends the edit back reversed, and its
+// text can't say which rows the merge gave fresh ids or kept, so the Undo
+// reverses these Tables instead. Copies: an edit writes a row in place.
+interface Applied {
+  path: string;
+  before: string;
+  after: string;
+  prior: TableFile;
+  left: TableFile;
+}
+
+const KEPT_APPLIES = 20;
+
+// A Table file read as the server reads one: blank text is an empty Table,
+// and a page that isn't a Table is none.
+function tableOf(html: string): TableFile | undefined {
+  if (!html.trim()) return emptyTable();
+  return readTablePage(new DOMParser().parseFromString(html, "text/html"));
+}
+
+const entriesText = (count: number): string => (count === 1 ? "1 entry" : `${count.toLocaleString()} entries`);
+
+// The entries a change added, removed or changed.
+const touchedEntries = (changes: readonly TableChange[]): TableRow[] =>
+  changes.flatMap((change) =>
+    change.kind === "added" || change.kind === "removed" || change.kind === "changed" ? [change.row] : [],
+  );
+
+const rowText = (row: TableRow): string =>
+  row.id ? `row \`${row.id}\`` : `the row ${JSON.stringify(Object.values(row.values)[0] ?? "")}`;
+
+function keptText(kept: KeptTableEdit): string {
+  if (kept.kind === "cell") return `\`${kept.column}\` in ${rowText(kept.row)}`;
+  if (kept.kind === "row") return `${rowText(kept.row)}, which they changed, so it wasn't removed`;
+  if (kept.kind === "gone") return `${rowText(kept.row)}, which they removed`;
+  if (kept.kind === "column" && !kept.theirs)
+    return `the \`${kept.column}\` column, which they changed, so it wasn't removed`;
+  if (kept.kind === "column" && !kept.yours) return `the \`${kept.column}\` column, which they removed`;
+  if (kept.kind === "column") return `the \`${kept.column}\` column's settings`;
+  if (kept.kind === "order") return "the rows' order";
+  return `the Table's \`${kept.field}\``;
+}
+
+// What the model is told: which values stayed the writer's, and the fresh
+// ids its new rows took, since its next edit names them.
+function noteFor(path: string, { changes, kept }: TableMerge): string | undefined {
+  const renamed = changes.flatMap((change) =>
+    change.kind === "added" && change.proposedId ? [`\`${change.proposedId}\` is \`${change.row.id}\``] : [],
+  );
+  const sentences = [
+    kept.length > 0 &&
+      `The writer had changed these in "${path}" since you read it, so theirs stayed: ${kept.map(keptText).join("; ")}.`,
+    renamed.length > 0 && `Your new rows whose ids the writer had used took fresh ones: ${renamed.join(", ")}.`,
+  ].filter((sentence) => sentence !== false);
+  return sentences.length > 0 ? `(${sentences.join(" ")})` : undefined;
+}
+
+function told({ changes, kept }: TableMerge, undoing: boolean, count: number): string {
+  const entries = count > 0 ? entriesText(count) : "the Table";
+  if (undoing) return `Undid Copilot's change to ${entries}.`;
+  const yours = kept.length > 0 ? ` and kept ${countText(kept.length, "edit")} of yours` : "";
+  return changes.length > 0
+    ? `Copilot changed ${entries}${yours}.`
+    : `Copilot kept ${countText(kept.length, "edit")} of yours.`;
+}
+
+export function createTableProposals(deps: TableProposalsDeps): TableProposals {
+  const applies: Applied[] = [];
+  let showing: ProposalShowing = "changes";
+  let drawn = false;
+  const controls = wholeChangeControls({
+    sizedBy: deps.sizedBy,
+    show(picked) {
+      showing = picked;
+      const was = shownWaiting();
+      if (was) draw(was);
+    },
+    decide(accept) {
+      const path = deps.shown();
+      if (path !== undefined) decide(path, accept);
+    },
+  });
+
+  const shownWaiting = (): Waiting | undefined => {
+    const path = deps.shown();
+    return path === undefined ? undefined : waiting.get(path);
+  };
+
+  function tablesFor(edit: ProposedFileEdit): Tables | undefined {
+    const undo = applies.find(
+      (each) => each.path === edit.path && each.after === edit.before && each.before === edit.newContent,
+    );
+    if (undo) return { base: undo.left, theirs: undo.prior, undo };
+    const [base, theirs] = [tableOf(edit.before), tableOf(edit.newContent)];
+    return base && theirs ? { base, theirs } : undefined;
+  }
+
+  // Lands the change: what it did, or none on a Table that can't be saved,
+  // which takes no change either.
+  function land(edit: ProposedFileEdit, tables: Tables) {
+    const live = deps.view.current();
+    if (!live) return undefined;
+    const merge = mergeTableChange(tables.base, tables.theirs, live);
+    const touched = touchedEntries(merge.changes);
+    if (merge.changes.length > 0) {
+      const at = tables.undo ? applies.indexOf(tables.undo) : -1;
+      if (at >= 0) applies.splice(at, 1);
+      else {
+        const [prior, left] = [structuredClone(live), structuredClone(merge.table)];
+        applies.push({ path: edit.path, before: edit.before, after: edit.newContent, prior, left });
+      }
+      if (applies.length > KEPT_APPLIES) applies.shift();
+      deps.view.land(merge.table, copilotSave(edit.model), new Set(touched));
+    }
+    const note = tables.undo ? undefined : noteFor(edit.path, merge);
+    const outcome: ProposalOutcome = {
+      accepted: merge.changes.length,
+      rejected: 0,
+      dropped: merge.kept.length,
+      replaced: false,
+    };
+    return { merge, touched: touched.length, outcome: note ? { ...outcome, note } : outcome };
+  }
+
+  // Draws a waiting change: how many changes and kept edits of the writer's
+  // it holds, 0 with none, or undefined on a Table that can't be saved.
+  function draw(was: Waiting): number | undefined {
+    const merged: { merge?: TableMerge } = {};
+    const drawing = deps.view.review((live) => {
+      const merge = mergeTableChange(was.base, was.theirs, live);
+      merged.merge = merge;
+      return merge.changes.length + merge.kept.length > 0 ? tableDrawing(merge, live, showing) : undefined;
+    });
+    if (!merged.merge) return undefined;
+    drawn = drawing !== undefined;
+    if (!drawing) {
+      controls.close();
+      return 0;
+    }
+    controls.open();
+    controls.select(showing);
+    return merged.merge.changes.length + merged.merge.kept.length;
+  }
+
+  function end(): void {
+    if (!drawn) return;
+    drawn = false;
+    showing = "changes";
+    controls.close();
+    deps.view.review(undefined);
+  }
+
+  // A change still drawn gives way to a newer one for its Table.
+  function replace(path: string): void {
+    const was = waiting.get(path);
+    if (!was) return;
+    waiting.delete(path);
+    end();
+    was.onSettled({ accepted: 0, rejected: 0, dropped: 0, replaced: true });
+  }
+
+  function decide(path: string, accept: boolean): boolean {
+    const was = waiting.get(path);
+    if (!was || path !== deps.shown()) return false;
+    waiting.delete(path);
+    end();
+    if (!accept) {
+      deps.announce("Rejected Copilot's change.");
+      was.onSettled({ accepted: 0, rejected: was.count, dropped: 0, replaced: false });
+      return true;
+    }
+    const landed = land(was.edit, was);
+    deps.announce("Accepted Copilot's change.");
+    was.onSettled(landed?.outcome ?? { accepted: 0, rejected: 0, dropped: 0, replaced: false });
+    return true;
+  }
+
+  return {
+    controls: controls.element,
+    propose(edit, onSettled, apply) {
+      if (edit.path !== deps.shown()) return undefined;
+      const tables = tablesFor(edit);
+      if (!tables) return undefined;
+      replace(edit.path);
+      if (!apply) {
+        const was: Waiting = { ...tables, edit, onSettled, count: 0 };
+        const count = draw(was);
+        if (count) waiting.set(edit.path, Object.assign(was, { count }));
+        return count;
+      }
+      const landed = land(edit, tables);
+      if (!landed) return undefined;
+      const { merge, touched, outcome } = landed;
+      const shown = outcome.accepted + outcome.dropped;
+      if (shown === 0) return 0;
+      deps.announce(told(merge, tables.undo !== undefined, touched));
+      onSettled(outcome);
+      return shown;
+    },
+    decideProposal: decide,
+    shownChanged() {
+      end();
+      const was = shownWaiting();
+      if (was) draw(was);
+    },
+    reviewing: () => drawn,
+  };
+}

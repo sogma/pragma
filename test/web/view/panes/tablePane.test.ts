@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ProposedFileEdit } from "../../../../src/protocol/api.ts";
 import { metadataText } from "../../../../src/protocol/metadata.ts";
 import { parseTableFile } from "../../../../src/protocol/tableFile.ts";
-import type { TableLayout, TableRow } from "../../../../src/protocol/types.ts";
+import { serializeTableFile } from "../../../../src/protocol/tableHtml.ts";
+import type { TableFile, TableLayout, TableRow } from "../../../../src/protocol/types.ts";
 import type { FileResponse, TableFileResponse } from "../../../../web/core/apiClient.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import type { EditorPane } from "../../../../web/services/editorPanes.ts";
@@ -44,7 +46,9 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
   const loadFile = vi.fn(async (_path: string): Promise<FileResponse> => loaded);
   const toolkitsRead = vi.fn();
   const onRendered = vi.fn();
-  const scheduleSave = vi.fn<(path: string, content: string, onWritten?: () => void) => void>();
+  const scheduleSave =
+    vi.fn<(path: string, content: string, onWritten?: () => void, source?: { source: string }) => void>();
+  const announce = vi.fn<(text: string) => void>();
   const saveLayout = vi.fn<(path: string, layout: TableLayout) => Promise<void>>(async () => {});
   const openPath = vi.fn<(path: string) => void>();
   // Its right-click listener goes with the test, so none left by an earlier
@@ -71,6 +75,7 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     metadataProperties: testMetadataProperties(),
     saveLayout,
     toolkitsRead,
+    announce,
   });
   document.body.append(pane.element);
   const setReadingView = (on: boolean) => {
@@ -79,6 +84,7 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
   };
   return {
     pane,
+    announce,
     loadFile,
     onRendered,
     scheduleSave,
@@ -851,5 +857,221 @@ describe("a Table's toolkits", () => {
     expect(at?.rows).toEqual([{ values: { value: "two" } }]);
     expect(at?.places).toEqual([1]);
     expect(at?.private).toBe(false);
+  });
+});
+
+describe("a copilot's change to the Table", () => {
+  const SHOTS = file({
+    path: "shots.table.html",
+    name: "Shots",
+    columns: [
+      { id: "shot", label: "Shot", type: "text" },
+      { id: "status", label: "Status", type: "select", options: ["Draft", "Scheduled", "Shot"] },
+      { id: "lens", label: "Lens", type: "text" },
+    ],
+    rows: [
+      { id: "r_1a", values: { shot: "1A", status: "Draft", lens: "35mm" } },
+      { id: "r_1b", values: { shot: "1B", status: "Draft", lens: "50mm" } },
+      { id: "r_2a", values: { shot: "2A", status: "Scheduled", lens: "24mm" } },
+    ],
+  });
+  const tableOf = (rows = SHOTS.rows, columns = SHOTS.columns): TableFile => ({
+    version: SHOTS.version,
+    name: SHOTS.name,
+    columns,
+    rows,
+  });
+  // "Schedule 1A, drop 2A and add 4B."
+  const THEIRS = tableOf([
+    { id: "r_1a", values: { shot: "1A", status: "Scheduled", lens: "35mm" } },
+    SHOTS.rows[1],
+    { id: "r_4b", values: { shot: "4B", status: "Draft", lens: "85mm" } },
+  ]);
+  const edit = (theirs = THEIRS): ProposedFileEdit => ({
+    path: SHOTS.path,
+    before: serializeTableFile(tableOf()),
+    newContent: serializeTableFile(theirs),
+    revision: "rev-1",
+    model: "anthropic/claude-test",
+  });
+
+  async function open(loaded: TableFileResponse = SHOTS) {
+    const parts = setup(loaded);
+    await parts.pane.setInput({ kind: "table", path: SHOTS.path }, current);
+    // A change left waiting would be drawn on the next test's Table.
+    onTestFinished(() => void parts.pane.decideProposal(SHOTS.path, false));
+    const button = (name: string) =>
+      [...(parts.pane.toolbar?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+        (each) => each.textContent === name,
+      );
+    const controls = () => parts.pane.toolbar?.querySelector<HTMLElement>(".edit-proposal-controls");
+    const saved = () => parseTableFile(parts.scheduleSave.mock.calls.at(-1)?.[1] ?? "");
+    return { ...parts, button, controls, saved };
+  }
+
+  // Each row as drawn: its gutter's mark, then its values.
+  const rowsShown = (pane: EditorPane) =>
+    [...pane.element.querySelectorAll<HTMLTableRowElement>("tbody tr")].map((tr) => {
+      const mark = tr.querySelector(".table-review-mark");
+      const kind = ["added", "removed", "changed", "kept"].find((each) => mark?.classList.contains(each));
+      const values = [...tr.querySelectorAll("td:not(.row-gutter, .row-select)")].map((td) => td.textContent);
+      return [kind ?? "", ...values];
+    });
+
+  it("draws a Suggesting change over the live rows as a list that takes no edit, saving nothing", async () => {
+    const { pane, scheduleSave, controls, button } = await open();
+    const settled = vi.fn();
+    expect(pane.propose(edit(), settled)).toBe(3);
+
+    expect(rowsShown(pane)).toEqual([
+      ["changed", "1A", "Scheduled", "35mm"],
+      ["", "1B", "Draft", "50mm"],
+      ["removed", "2A", "Scheduled", "24mm"],
+      ["added", "4B", "Draft", "85mm"],
+    ]);
+    const changed = pane.element.querySelector<HTMLElement>(".table-review-cell.changed");
+    expect([changed?.textContent, changed?.dataset.tooltip, changed?.dataset.tooltipLook]).toEqual([
+      "Scheduled",
+      "Draft",
+      "removed",
+    ]);
+    expect(pane.element.querySelector("input, select, textarea, .row-open, .data-table-add-row")).toBeNull();
+    expect(controls()?.hidden).toBe(false);
+    expect(button("Accept")).toBeDefined();
+    expect(pane.toolbar?.querySelector<HTMLElement>(".table-toolbar")?.hidden).toBe(true);
+    expect(pane.design?.available?.()).toBe(false);
+    expect(pane.layout?.available().map(({ id }) => id)).toEqual(["list"]);
+    expect(scheduleSave).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it("shows the Table Accept leaves in Result, what the change adds in green", async () => {
+    const { pane, controls } = await open();
+    pane.propose(edit(), vi.fn());
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-result")?.click();
+
+    expect(rowsShown(pane)).toEqual([
+      ["", "1A", "Scheduled", "35mm"],
+      ["", "1B", "Draft", "50mm"],
+      ["added", "4B", "Draft", "85mm"],
+    ]);
+    const changed = pane.element.querySelector<HTMLElement>(".table-review-cell.changed");
+    expect(changed?.textContent).toBe("Scheduled");
+    expect(changed?.dataset.tooltip).toBeUndefined();
+  });
+
+  it("lands an accepted change as the copilot's save, its entries flashed", async () => {
+    const { pane, announce, button, controls, saved, scheduleSave } = await open();
+    const settled = vi.fn();
+    pane.propose(edit(), settled);
+    button("Accept")?.click();
+
+    expect(scheduleSave.mock.calls.at(-1)?.[3]).toEqual({ source: "copilot", sourceRef: "anthropic/claude-test" });
+    expect(saved()?.rows.map((row) => [row.id, row.values.status])).toEqual([
+      ["r_1a", "Scheduled"],
+      ["r_1b", "Draft"],
+      ["r_4b", "Draft"],
+    ]);
+    expect(announce).toHaveBeenCalledWith("Accepted Copilot's change.");
+    expect(settled).toHaveBeenCalledWith({ accepted: 3, rejected: 0, dropped: 0, replaced: false });
+    expect(controls()?.hidden).toBe(true);
+    expect(rowsShown(pane).map(([mark]) => mark)).toEqual(["", "", ""]);
+    const flashed = [...pane.element.querySelectorAll("tbody tr")].filter((tr) => tr.querySelector("td.flash"));
+    expect(flashed.map((tr) => tr.querySelector(".data-table-value")?.textContent)).toEqual(["1A", "4B"]);
+  });
+
+  it("leaves the Table as it was on Reject", async () => {
+    const { pane, announce, button, scheduleSave } = await open();
+    const settled = vi.fn();
+    pane.propose(edit(), settled);
+    button("Reject")?.click();
+
+    expect(scheduleSave).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenCalledWith("Rejected Copilot's change.");
+    expect(settled).toHaveBeenCalledWith({ accepted: 0, rejected: 3, dropped: 0, replaced: false });
+    expect(rowsShown(pane).map(([, shot]) => shot)).toEqual(["1A", "1B", "2A"]);
+  });
+
+  it("applies an Editing change at once, keeping a cell the writer changed since the read", async () => {
+    const mine = { id: "r_1a", values: { shot: "1A", status: "Shot", lens: "35mm" } };
+    const { pane, announce, saved } = await open({ ...SHOTS, rows: [mine, ...SHOTS.rows.slice(1)] });
+    const settled = vi.fn();
+    expect(pane.propose(edit(), settled, true)).toBe(3);
+
+    expect(saved()?.rows.map((row) => [row.values.shot, row.values.status])).toEqual([
+      ["1A", "Shot"],
+      ["1B", "Draft"],
+      ["4B", "Draft"],
+    ]);
+    expect(announce).toHaveBeenCalledWith("Copilot changed 2 entries and kept 1 edit of yours.");
+    expect(settled).toHaveBeenCalledWith({
+      accepted: 2,
+      rejected: 0,
+      dropped: 1,
+      replaced: false,
+      note: '(The writer had changed these in "shots.table.html" since you read it, so theirs stayed: `status` in row `r_1a`.)',
+    });
+  });
+
+  it("shows a Table's list while a change waits or once one lands, keeping the layout picked for it", async () => {
+    const { pane, button, saveLayout } = await open({ ...SHOTS, localLayout: "cards" });
+    pane.propose(edit(), vi.fn());
+    expect(pane.element.querySelector(".data-cards-card")).toBeNull();
+    expect(pane.layout?.current()).toBe("list");
+    button("Reject")?.click();
+    expect(pane.layout?.current()).toBe("cards");
+    expect(pane.element.querySelector(".data-cards-card")).not.toBeNull();
+
+    pane.propose(edit(), vi.fn(), true);
+    expect(pane.layout?.current()).toBe("list");
+    expect(pane.element.querySelector(".data-cards-card")).toBeNull();
+    expect(saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("takes an applied change back on Undo, a row given a fresh id included", async () => {
+    const mine = { id: "r_4b", values: { shot: "9A", status: "Draft", lens: "" } };
+    const { pane, announce, saved } = await open({ ...SHOTS, rows: [...SHOTS.rows, mine] });
+    const settled = vi.fn();
+    pane.propose(edit(), settled, true);
+    const landed = saved()?.rows ?? [];
+    const fresh = landed.find((row) => row.values.shot === "4B")?.id;
+    expect(fresh).not.toBe("r_4b");
+    expect(landed.map((row) => row.values.shot)).toEqual(["1A", "1B", "4B", "9A"]);
+    expect(settled.mock.calls[0][0].note).toBe(
+      `(Your new rows whose ids the writer had used took fresh ones: \`r_4b\` is \`${fresh}\`.)`,
+    );
+
+    const { before, newContent } = edit();
+    pane.propose({ ...edit(), before: newContent, newContent: before }, vi.fn(), true);
+    expect(saved()?.rows).toEqual([...SHOTS.rows, mine]);
+    expect(announce).toHaveBeenLastCalledWith("Undid Copilot's change to 3 entries.");
+  });
+
+  it("draws a waiting change again when its Table is shown again, and decides it only there", async () => {
+    const { pane } = await open();
+    const settled = vi.fn();
+    pane.propose(edit(), settled);
+    pane.clearInput();
+    expect(pane.decideProposal(SHOTS.path, false)).toBe(false);
+
+    await pane.setInput({ kind: "table", path: SHOTS.path }, current);
+    expect(rowsShown(pane).map(([mark]) => mark)).toEqual(["changed", "", "removed", "added"]);
+    expect(pane.decideProposal(SHOTS.path, false)).toBe(true);
+    expect(settled).toHaveBeenCalledWith({ accepted: 0, rejected: 3, dropped: 0, replaced: false });
+  });
+
+  it("puts back a column the change removes, struck through with the values the Table has", async () => {
+    const { pane, controls } = await open();
+    const rows = SHOTS.rows.map((row) => ({ ...row, values: { shot: row.values.shot, status: row.values.status } }));
+    expect(pane.propose(edit(tableOf(rows, SHOTS.columns.slice(0, 2))), vi.fn())).toBe(1);
+
+    const headers = () => [...pane.element.querySelectorAll("thead th:not(.row-gutter)")].map((th) => th.textContent);
+    expect(headers()).toEqual(["Shot", "Status", "Lens"]);
+    expect(pane.element.querySelector(".table-review-column.removed")?.textContent).toBe("Lens");
+    const struck = [...pane.element.querySelectorAll(".table-review-cell.removed")].map((cell) => cell.textContent);
+    expect(struck).toEqual(["35mm", "50mm", "24mm"]);
+
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-result")?.click();
+    expect(headers()).toEqual(["Shot", "Status"]);
   });
 });

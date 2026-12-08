@@ -7,13 +7,18 @@ import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { type FlowMerge, mergeFlowChange, type NodeValue } from "../../src/protocol/flowMerge.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
-import { NARROW_WIDTH, type ProposalLine, type ProposalLines } from "../editProposal.ts";
-import { buildProposalAction, countText, el } from "../lib/dom.ts";
-import { createSegmented } from "../lib/segmented.ts";
+import {
+  inWords,
+  type ProposalLine,
+  type ProposalLines,
+  type ProposalShowing,
+  shortValue,
+  wholeChangeControls,
+} from "../editProposal.ts";
+import { countText, el } from "../lib/dom.ts";
 import type { FlowElements } from "./flowElements.ts";
 import type { FlowView } from "./xyflowAdapter.ts";
 
-type Showing = "changes" | "result";
 type Tag = "added" | "removed" | "changed" | "kept";
 
 const TAG_TEXT: Record<Tag, string> = { added: "Added", removed: "Removed", changed: "Changed", kept: "Yours kept" };
@@ -87,25 +92,6 @@ function valueChange(before: FlowNodeInstance, after: FlowNodeInstance | undefin
       ? node?.config[value.config]
       : (node as unknown as Record<string, unknown> | undefined)?.[value.field];
   return `${shortValue(read(before))} → ${shortValue(read(after))}`;
-}
-
-// A value nothing would show, said in words: blank, or its spaces counted.
-function inWords(value: unknown): string | undefined {
-  const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
-  if (!text) return "blank";
-  if (/^ +$/.test(text)) return text.length === 1 ? "a space" : countText(text.length, "space");
-  return undefined;
-}
-
-// A value as a line or a tooltip quotes it: short, in words where nothing would show,
-// and in quotes when it starts or ends with a space, or a separator of " / "
-// would lose the spaces that make it.
-function shortValue(value: unknown): string {
-  const words = inWords(value);
-  if (words) return words;
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  const short = text.length > 40 ? `${text.slice(0, 39)}…` : text;
-  return text === text.trim() ? short : JSON.stringify(short);
 }
 
 function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
@@ -248,40 +234,20 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   const { elements } = deps;
   let drawing: Drawing | undefined;
   let told: ((lines: ProposalLines) => void) | undefined;
-  let showing: Showing = "changes";
+  let showing: ProposalShowing = "changes";
   let current = 0;
   // Bumped on every redraw: a card or wire that carries the last one is
   // marked already.
   let stamp = 0;
 
-  const controls = el("div", "flow-review-controls");
-  controls.hidden = true;
-  const line = () => {
-    const between = el("span", "floating-toolbar-line");
-    between.setAttribute("aria-hidden", "true");
-    return between;
-  };
-  const show = createSegmented<Showing>(
-    "Show",
-    [
-      { value: "changes", label: "Changes", className: "edit-proposal-show-changes" },
-      { value: "result", label: "Result", className: "edit-proposal-show-result" },
-    ],
-    (picked) => {
+  const controls = wholeChangeControls({
+    sizedBy: elements.root,
+    show(picked) {
       showing = picked;
       redraw();
     },
-  );
-  const accept = buildProposalAction("Accept", "apply", "accept");
-  const reject = buildProposalAction("Reject", "decline", "reject");
-  accept.addEventListener("click", () => deps.decide(true));
-  reject.addEventListener("click", () => deps.decide(false));
-  controls.append(show.element, line(), accept, reject, line());
-  // As a note's: below this width the switch shows glyphs alone.
-  const fits = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fitWidth);
-  function fitWidth(): void {
-    show.setCompact(elements.root.clientWidth < NARROW_WIDTH);
-  }
+    decide: deps.decide,
+  });
 
   function markCard(card: HTMLElement): void {
     if (card.dataset.reviewStamp === String(stamp)) return;
@@ -341,8 +307,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     redrawn.disconnect();
     drawing = undefined;
     told = undefined;
-    controls.hidden = true;
-    fits?.disconnect();
+    controls.close();
     elements.appModePane.inert = false;
     deps.view.review();
     for (const card of elements.viewport.querySelectorAll<HTMLElement>(":scope > .flow-node")) unmark(card);
@@ -355,14 +320,14 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     deps.view.review(() => (showing === "changes" ? shown.changes : shown.merge.graph));
     stamp++;
     markAll();
-    show.select(showing);
+    controls.select(showing);
     const entry = shown.entries[current];
     if (entry?.node && showing === "changes") deps.view.reveal(entry.node);
     told?.({ lines: shown.entries, current: showing === "changes" ? current : -1 });
   }
 
   return {
-    controls,
+    controls: controls.element,
     draw(base, theirs, shown) {
       const landed: { merge?: FlowMerge; drawing?: Drawing } = {};
       const live = deps.view.review((liveGraph) => {
@@ -384,9 +349,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
       redrawn.observe(elements.edgeGroup, { childList: true });
       // App mode's fields write the nodes the drawing stands in for.
       elements.appModePane.inert = true;
-      controls.hidden = false;
-      fits?.observe(elements.root);
-      fitWidth();
+      controls.open();
       redraw();
       return { merge: drawing.merge, count: drawing.entries.length };
     },

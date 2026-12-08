@@ -1,0 +1,28 @@
+/* A copilot change drawn on a Table for the writer to take or leave whole.
+   A mark sits on a cell's or header's content and fills the cell it is in,
+   over the hover band; each entry's gutter shows the chat card's glyph for
+   what the change does to it. */
+
+.table-review-mark {
+  display: block;
+  margin-inline: auto;
+}
+
+.data-table-form .data-table :is(td, th):has(> :is(.table-review-cell, .table-review-column):is(.added, .changed)) {
+  background: var(--diff-add-bg);
+}
+
+.data-table-form .data-table :is(td, th):has(> :is(.table-review-cell, .table-review-column).removed) {
+  background: var(--diff-del-bg);
+}
+
+.data-table-form .data-table :is(td, th):has(> :is(.table-review-cell, .table-review-column).kept) {
+  background: var(--color-warning-bg);
+}
+
+/* What the change takes away reads struck through. */
+.table-review-cell.removed,
+.table-review-column.removed .data-table-column-label {
+  text-decoration: line-through;
+  opacity: 0.55;
+}

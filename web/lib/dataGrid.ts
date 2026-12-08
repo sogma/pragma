@@ -531,6 +531,8 @@ export interface TableFormSpec {
   /** Opens the row's full card: from its gutter in the list, from its
    * corner on a card. */
   openRow?(row: TableRow, index: number): void;
+  /** What a list row's gutter shows where rows open no card. */
+  rowMark?(row: TableRow): HTMLElement;
   /** The rows ticked: each list row ends in its checkbox. A card has none. */
   selection?: RowSelection<TableRow>;
   /** Below the rows, or below an empty Table's notice. */
@@ -595,9 +597,14 @@ function tableCards(spec: TableFormSpec): HTMLElement {
   return list;
 }
 
+function gutterOf({ openRow, rowMark }: TableFormSpec): GridColumn<TableRow>[] {
+  if (openRow) return [rowGutterColumn(openRow)];
+  return rowMark ? [{ headerClass: ROW_GUTTER, cell: rowMark, cellClass: ROW_GUTTER }] : [];
+}
+
 function tableGrid(spec: TableFormSpec): HTMLElement {
   const columns: GridColumn<TableRow>[] = [
-    ...(spec.openRow ? [rowGutterColumn<TableRow>(spec.openRow)] : []),
+    ...gutterOf(spec),
     ...spec.columns.map((column) => ({
       header: spec.header?.(column) ?? createColumnHeader(column.label, undefined).element,
       cell: (row: TableRow) => spec.cell(column, row),

@@ -156,6 +156,10 @@
   outline: none;
 }
 
+.editor-table-toolbar {
+  display: contents;
+}
+
 /* A Table's own control in the floating toolbar: Delete, while rows are
    selected in Edit mode. A line parts it from the box's own buttons, as it
    parts a Class's tools. */

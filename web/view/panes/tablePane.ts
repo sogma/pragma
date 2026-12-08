@@ -54,6 +54,7 @@ import {
 import { el, iconButton } from "../../lib/dom.ts";
 import { createFieldPopover } from "../../lib/fieldPopover.ts";
 import { type CellOptions, createCell } from "../../lib/fieldValue.ts";
+import { flash } from "../../lib/flash.ts";
 import { type Flyout, openFlyout } from "../../lib/flyout.ts";
 import { createLinksPopover } from "../../lib/linksPopover.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
@@ -69,10 +70,13 @@ import type { FormatRegistry } from "../../services/formats.ts";
 import { promptMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { readPathValue } from "../../services/pathField.ts";
+import type { SaveSource } from "../../services/saveQueue.ts";
 import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
 import { tableCellControls } from "../../tableCells.ts";
+import { createTableProposals, type TableProposals, type TableReviewView } from "../../tableProposals.ts";
+import type { TableDrawing } from "../../tableReview.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
 
 let addColumnFlyout: Flyout | undefined;
@@ -209,7 +213,7 @@ export interface TableViewDeps {
   canLeaveReadingView: () => boolean;
   // `onWritten` runs once that content is written, unless a newer save of
   // the path supersedes it first.
-  scheduleSave: (path: string, content: string, onWritten?: () => void) => void;
+  scheduleSave: (path: string, content: string, onWritten?: () => void, source?: SaveSource) => void;
   // Called after every (re-)render, once editorTable's new content — and
   // the table's name, once known — is in hand, so the group re-places its
   // title bar.
@@ -240,7 +244,7 @@ export interface TableViewDeps {
   linksWritten?: () => void;
 }
 
-export interface TableView {
+export interface TableView extends TableReviewView {
   // The view's own controls for the floating toolbar: Delete, for the
   // ticked rows.
   readonly toolbar: HTMLElement;
@@ -310,12 +314,16 @@ export function createTableView(deps: TableViewDeps): TableView {
   let pending: { row: TableRow; values: Record<string, string> } | undefined;
   // Dropped as its card closed: focus goes back to Add, not to a row.
   let dropped = false;
+  // A copilot change drawn over the rows, made again from them on each draw,
+  // and this draw's: the Table takes no edit while it shows.
+  let reviewing: ((live: TableFile) => TableDrawing | undefined) | undefined;
+  let drawing: TableDrawing | undefined;
 
   // Every save bumps `modified` to today; `created` is set the same way the
   // first time a table's ever saved through pragma (there's no separate
   // "new table" flow to have set it earlier — see docs/protocol.md's Tables
   // section) and left untouched after that.
-  function persistActiveTable(onWritten?: () => void): void {
+  function persistActiveTable(onWritten?: () => void, source?: SaveSource): void {
     if (!activeTable) return;
     const { file } = activeTable;
     // Belt-and-braces against the pane's own read-only lock: re-serializing a
@@ -327,12 +335,17 @@ export function createTableView(deps: TableViewDeps): TableView {
     const content = serializeTableFile({ ...working, metadata: stampTableDates(working.metadata, today) });
     // A save that overtakes the one carrying a links change carries it too,
     // so whichever lands reads the toolkits again.
-    deps.scheduleSave(file.path, content, () => {
-      onWritten?.();
-      if (!linksUnread) return;
-      linksUnread = false;
-      deps.linksWritten?.();
-    });
+    deps.scheduleSave(
+      file.path,
+      content,
+      () => {
+        onWritten?.();
+        if (!linksUnread) return;
+        linksUnread = false;
+        deps.linksWritten?.();
+      },
+      source,
+    );
   }
 
   // The file's own layout is carried through untouched: a layout switch is
@@ -585,9 +598,10 @@ export function createTableView(deps: TableViewDeps): TableView {
 
   // Values lock as the grid's do. The card's layout is the Table's shape,
   // so it is arranged in Design mode alone, as the columns are.
-  const valuesLocked = (): boolean => deps.isReadingView() || activeTable?.file.locked !== undefined || designing;
+  const valuesLocked = (): boolean =>
+    deps.isReadingView() || activeTable?.file.locked !== undefined || designing || drawing !== undefined;
   const arrangeable = (): boolean =>
-    designing && !deps.isReadingView() && activeTable !== undefined && !activeTable.file.locked;
+    designing && !deps.isReadingView() && activeTable !== undefined && !activeTable.file.locked && !drawing;
 
   // The rows ticked in the list, known by their id, which outlasts a fresh
   // read of the file. A row without one is known by the row itself, which a
@@ -631,7 +645,7 @@ export function createTableView(deps: TableViewDeps): TableView {
     const total = activeTable?.rows.length ?? 0;
     deleteButton.hidden = count === 0 || valuesLocked() || layout !== "list";
     layoutButton.hidden = !arrangeable();
-    linksButton.hidden = !linksEditable();
+    linksButton.hidden = !linksEditable() || drawing !== undefined;
     toolbar.hidden = deleteButton.hidden && layoutButton.hidden && linksButton.hidden;
     if (layoutButton.hidden) layoutFlyout?.close();
     if (linksButton.hidden) linksFlyout?.close();
@@ -855,6 +869,11 @@ export function createTableView(deps: TableViewDeps): TableView {
   // documents follow too.
   function renderActiveTablePane(): void {
     if (!activeTable) return;
+    drawing = reviewing?.(workingFile(activeTable));
+    if (drawing) {
+      renderReview(activeTable.file, drawing);
+      return;
+    }
     const { file, columns, rows } = activeTable;
     // Two independent locks on the whole grid: the session's reading-view
     // toggle, and a file this build must not save over (the save refuses it too).
@@ -916,6 +935,33 @@ export function createTableView(deps: TableViewDeps): TableView {
     });
     deps.editorTable.appendChild(drawn);
     selection.prune();
+    showToolbar();
+  }
+
+  // A change drawn as a list that takes no edit and opens no card: what is
+  // drawn is what Accept lands.
+  function renderReview(file: TableFileResponse, shown: TableDrawing): void {
+    drawn?.remove();
+    drawn = createTableForm({
+      columns: shown.columns,
+      rows: shown.rows,
+      layout: "list",
+      rowHeight: file.rowHeight,
+      locked: file.locked,
+      version: file.version,
+      editable: false,
+      readOnly: true,
+      cell: (column, row) =>
+        shown.cell(
+          column,
+          row,
+          buildTableCell(column, row, () => {}, true, { inPlace: true }),
+        ),
+      header: (column) => shown.header(column, createColumnHeader(column.label, undefined).element),
+      rowMark: (row) => shown.rowMark(row),
+    });
+    deps.editorTable.appendChild(drawn);
+    selection.clear();
     showToolbar();
   }
 
@@ -989,6 +1035,7 @@ export function createTableView(deps: TableViewDeps): TableView {
       const another = activeTable !== undefined && activeTable.file.path !== file.path;
       if (another) {
         designing = false;
+        reviewing = undefined;
         folderPrompt?.close();
         rowCard?.close(false);
         selection.clear();
@@ -1039,12 +1086,65 @@ export function createTableView(deps: TableViewDeps): TableView {
       activeTable = undefined;
       pending = undefined;
       designing = false;
+      reviewing = undefined;
+      drawing = undefined;
     },
     isActive(): boolean {
       return activeTable !== undefined;
     },
     getFileName(): string | undefined {
       return activeTable?.file.name;
+    },
+    current() {
+      if (!activeTable || activeTable.file.locked) return undefined;
+      if (rowCard?.isOpen()) {
+        rowCard.close(false);
+        renderActiveTablePane();
+        deps.onRendered();
+      }
+      return activeTable && workingFile(activeTable);
+    },
+    review(drawingOf) {
+      if (!activeTable || activeTable.file.locked) return undefined;
+      if (!drawingOf && !reviewing) return undefined;
+      reviewing = drawingOf;
+      if (drawingOf) {
+        rowCard?.close(false);
+        closeAddColumnPopover();
+        layoutFlyout?.close();
+        linksFlyout?.close();
+        designing = false;
+      }
+      renderActiveTablePane();
+      deps.onRendered();
+      if (!drawing) reviewing = undefined;
+      return drawing;
+    },
+    // A change lands on the list, to be seen: a Table shown as cards shows
+    // its list, and the layout picked for it stays.
+    land(table, source, touched) {
+      if (!activeTable || activeTable.file.locked) return;
+      const { file } = activeTable;
+      if (JSON.stringify(table.links ?? []) !== JSON.stringify(activeTable.links)) linksUnread = true;
+      Object.assign(activeTable, {
+        columns: table.columns,
+        rows: table.rows,
+        card: table.card,
+        smallCard: table.smallCard,
+        links: table.links ?? [],
+      });
+      Object.assign(file, { layout: table.layout, rowHeight: table.rowHeight });
+      layout = "list";
+      persistActiveTable(undefined, source);
+      renderActiveTablePane();
+      deps.onRendered();
+      const shown = drawn?.querySelectorAll<HTMLTableRowElement>("tbody > tr") ?? [];
+      activeTable.rows.forEach((row, index) => {
+        if (!touched.has(row)) return;
+        for (const cell of shown[index]?.cells ?? []) {
+          if (!cell.matches(".row-gutter, .row-select")) flash(cell);
+        }
+      });
     },
     isCardOpen: () => rowCard?.isOpen() ?? false,
     closeCard: () => rowCard?.close(),
@@ -1084,11 +1184,13 @@ export interface TablePaneDeps
   // The pane read the toolkits of the Table it shows: on each open, and once
   // a change to its links is written.
   toolkitsRead?: (pane: TablePane) => void;
+  // A line in the group's status bar: a copilot change landed or decided.
+  announce: (text: string) => void;
 }
 
 /** A Table's pane, as the Tools tab reads it: the Table shown with the
  * toolkits its last read gave, and the Table as a click there takes it. */
-export interface TablePane extends EditorPane {
+export interface TablePane extends EditorPane, Pick<TableProposals, "propose" | "decideProposal"> {
   readonly kind: "table";
   shownTable(): { path: string; toolkits: readonly TextToolkitInfo[] } | undefined;
   atClick(): (TableAtClick & { path: string }) | undefined;
@@ -1113,6 +1215,7 @@ export type TablePaneWiring = Omit<
   | "openPath"
   | "reloadPath"
   | "reportReadout"
+  | "announce"
 > & { tabs: () => Pick<Tabs, "openSpacePath" | "reloadPath"> };
 
 export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescriptor {
@@ -1132,6 +1235,7 @@ export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescrip
         onRendered: () => group.rendered(),
         dialogHost: group.element,
         reportReadout: (text) => group.reportReadout(text),
+        announce: (text) => void group.announce(text),
       }),
   };
 }
@@ -1173,6 +1277,15 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
   const properties = deps.metadataProperties();
   // Find searches the values in every mode, never replacing them.
   const find = createPageFind({ root: element, values: valueCells });
+  const proposals = createTableProposals({
+    view,
+    shown: () => shown?.path,
+    sizedBy: frame,
+    announce: deps.announce,
+  });
+  // A change's controls first: the view's own hide while it waits.
+  const toolbar = el("div", "editor-table-toolbar");
+  toolbar.append(proposals.controls, view.toolbar);
 
   // The file the view holds, whose metadata the Properties tab edits.
   let shown: TableFileResponse | undefined;
@@ -1192,7 +1305,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
   // Drawn at once, since the view holds every row it needs; the pick is kept
   // for the table's next open, from ⋮ › Layout and from Layout alike.
   function pickLayout(id: string): void {
-    if (!shown || !isTableLayout(id) || id === view.getLayout()) return;
+    if (!shown || !isTableLayout(id) || id === view.getLayout() || proposals.reviewing()) return;
     view.setLayout(id);
     deps.saveLayout(shown.path, id).catch((error: unknown) => {
       window.alert(error instanceof Error ? error.message : "Failed to change the layout.");
@@ -1214,7 +1327,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     kind: "table",
     element: frame,
     inspector: selected.section,
-    toolbar: view.toolbar,
+    toolbar,
     toolbarAside: find.host,
     properties: properties.section,
     async setInput(tab, ctx, prefetched) {
@@ -1229,6 +1342,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       deps.cardModes(context);
       view.render(file);
       shown = file;
+      proposals.shownChanged();
       toolkits = file.toolkits ?? [];
       find.show(file.path);
       showProperties(file);
@@ -1239,6 +1353,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       find.show(undefined);
       view.clear();
       shown = undefined;
+      proposals.shownChanged();
       toolkits = [];
       properties.clear();
     },
@@ -1263,11 +1378,18 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     selectedFile: () => previewedFile(media.shownPath()),
     findable: () => (shown ? "find" : undefined),
     openFind: () => find.open(),
-    design: { isActive: () => view.isDesigning(), toggle: () => view.setDesigning(!view.isDesigning()) },
+    propose: proposals.propose,
+    decideProposal: proposals.decideProposal,
+    design: {
+      isActive: () => view.isDesigning(),
+      toggle: () => view.setDesigning(!view.isDesigning()),
+      available: () => !proposals.reviewing(),
+    },
+    // While a change waits the list is the one layout drawn.
     layout: {
-      current: () => view.getLayout(),
+      current: () => (proposals.reviewing() ? "list" : view.getLayout()),
       set: pickLayout,
-      available: () => TABLE_LAYOUTS,
+      available: () => (proposals.reviewing() ? TABLE_LAYOUTS.filter(({ id }) => id === "list") : TABLE_LAYOUTS),
     },
     dispose() {
       media.dispose();

@@ -350,29 +350,72 @@ describe("runChatOn", () => {
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain("quince");
   });
 
-  // The pane would save its in-memory copy over an accepted rewrite.
-  it("refuses to propose an edit to the file an open Table pane renders", async () => {
-    const tablePath = path.join(spaceRoot, "cast.table.html");
-    await writeFile(tablePath, "<table></table>\n", "utf8");
-    const model = scripted([
-      { toolCall: { name: "propose_edit_file", input: { path: "cast.table.html", newContent: "x" } } },
-      { text: "Can't." },
+  // The change reaches the Table's pane, merged with the writer's edits. The
+  // pane saves the name and metadata from its own copy, and changes a
+  // column's id only with the Flows that name it, so a change to those is
+  // refused.
+  it("takes an edit to an open Table for its pane in either mode, and refuses one to a column's id", async () => {
+    const tablePath = path.join(spaceRoot, "shots.table.html");
+    const table = (rows: [string, string][], lens = { id: "lens", label: "Lens" }, name = "Shots") =>
+      serializeTableFile({
+        version: "1.0",
+        name,
+        columns: [
+          { id: "shot", type: "text", label: "Shot" },
+          { ...lens, type: "text" },
+        ],
+        rows: rows.map(([shot, value], index) => ({ id: `r_${index}`, values: { shot, [lens.id]: value } })),
+      });
+    const read = table([["1A", "35mm"]]);
+    await writeFile(tablePath, read, "utf8");
+    const editTo = (newContent: string) =>
+      scripted([
+        { toolCall: { name: "read_space_file", input: { path: "shots.table.html" } } },
+        { toolCall: { name: "propose_edit_file", input: { path: "shots.table.html", newContent } } },
+        { text: "Done." },
+      ]);
+    const focused: EditorContext = { view: "table", filePath: tablePath };
+    const note: EditorContext = { view: "document", filePath: notePath };
+    const system = (model: MockLanguageModelV4) => String(model.doStreamCalls[0].prompt[0].content);
+    const reply = (model: MockLanguageModelV4) => JSON.stringify(model.doStreamCalls[2].prompt);
+
+    const editing = editTo(table([["1A", "50mm"]]));
+    const landed = await runChatOn(editing, spaceRoot, focused, [], "change it", { mode: "editing" });
+    expect(landed.changes).toMatchObject([
+      { kind: "edit", path: "shots.table.html", before: read, newContent: table([["1A", "50mm"]]) },
     ]);
+    expect(system(editing)).toContain("the change lands on the writer's Table, and they can undo it");
+    expect(system(editing)).toContain("Keep each row's `data-id` and each column's `data-field` as they are");
 
-    const result = await runChatOn(model, spaceRoot, { view: "table", filePath: tablePath }, [], "add a row");
+    const beside = editTo(table([["1A", "50mm"]]));
+    const besideOptions = { mode: "editing" as const, beside: focused };
+    expect((await runChatOn(beside, spaceRoot, note, [], "change it", besideOptions)).changes).toHaveLength(1);
+    expect(system(beside)).toContain("the change lands on the writer's Table");
 
-    expect(result.changes).toBeUndefined();
-    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
+    const suggesting = editTo(table([["1A", "50mm"]]));
+    const suggested = await runChatOn(suggesting, spaceRoot, focused, [], "change it", { mode: "suggesting" });
+    expect(suggested.changes).toHaveLength(1);
+    expect(system(suggesting)).toContain("drawn on the writer's Table, for them to accept or reject whole");
 
-    const editing = scripted([
-      { toolCall: { name: "propose_edit_file", input: { path: "cast.table.html", newContent: "x" } } },
-      { text: "Can't." },
-    ]);
-    const context: EditorContext = { view: "table", filePath: tablePath };
-    expect(
-      (await runChatOn(editing, spaceRoot, context, [], "add a row", { mode: "editing" })).changes,
-    ).toBeUndefined();
-    expect(JSON.stringify(editing.doStreamCalls[1].prompt)).toContain("can't be changed from chat");
+    const viewing = scripted([{ text: "ok" }]);
+    await runChatOn(viewing, spaceRoot, focused, [], "what is it?", { mode: "viewing" });
+    expect(system(viewing)).toContain("can't be changed from chat while it's open");
+
+    const renaming = editTo(table([["1A", "35mm"]], undefined, "Shot list"));
+    expect((await runChatOn(renaming, spaceRoot, focused, [], "rename it")).changes).toBeUndefined();
+    expect(reply(renaming)).toContain("Keep its name unchanged");
+
+    const focal = { id: "focal", label: "Focal length" };
+    const moving = editTo(table([["1A", "35mm"]], focal));
+    expect((await runChatOn(moving, spaceRoot, focused, [], "rename the column")).changes).toBeUndefined();
+    expect(reply(moving)).toContain("Keep the `lens` column's id (its `data-field`) unchanged");
+
+    const relabeled = editTo(table([["1A", ""]], { id: "lens_2", label: "Lens" }));
+    expect((await runChatOn(relabeled, spaceRoot, focused, [], "clear it")).changes).toBeUndefined();
+    expect(reply(relabeled)).toContain("the `lens` column's id");
+
+    const swapped = editTo(table([["1A", "Rain"]], { id: "audio", label: "Audio" }));
+    expect((await runChatOn(swapped, spaceRoot, focused, [], "swap the column")).changes).toHaveLength(1);
   });
 
   // The change reaches the canvas, merged with the writer's edits. The pane
@@ -457,17 +500,14 @@ describe("runChatOn", () => {
 
   // The other group's pane would save its copy over an accepted rewrite, as
   // the focused one's would.
-  it("refuses to propose an edit to a Table the other group has open, and proposes one to a document there", async () => {
+  it("refuses to propose an edit to a Table the other group has open in Viewing, and proposes one to a document there", async () => {
     const tablePath = path.join(spaceRoot, "cast.table.html");
     await writeFile(tablePath, "<table></table>\n", "utf8");
-    const toTable = scripted([
-      { toolCall: { name: "propose_edit_file", input: { path: "cast.table.html", newContent: "x" } } },
-      { text: "Can't." },
-    ]);
-    const onTable = await runChatOn(toTable, spaceRoot, { view: "document", filePath: notePath }, [], "add a row", {
+    const toTable = scripted([{ text: "Can't." }]);
+    await runChatOn(toTable, spaceRoot, { view: "document", filePath: notePath }, [], "add a row", {
       beside: { view: "table", filePath: tablePath },
+      mode: "viewing",
     });
-    expect(onTable.changes).toBeUndefined();
     expect(String(toTable.doStreamCalls[0].prompt[0].content)).toContain("can't be changed from chat while");
 
     const besidePath = path.join(spaceRoot, "other.md");

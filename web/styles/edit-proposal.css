@@ -163,8 +163,8 @@
 }
 
 /* While a proposal waits, its controls take the reading toggle's place in
-   the toolbar: reading view decides none of it. They hide in reading view,
-   which gives the toggle back. */
+   the toolbar: reading view decides none of it. A note's hide in reading
+   view, which gives the toggle back. */
 .editor-toolbar-box:has(.edit-proposal-controls:not([hidden])) .editor-toolbar-reading-toggle {
   display: none;
 }

@@ -2,13 +2,9 @@
    whole: its controls in the group's toolbar, and the marks on the cards,
    fields and wires the change touches. */
 
-.flow-review-controls {
-  display: contents;
-}
-
 /* While a change waits, its controls take Run's and App mode's place: a
    run waits for the decision, and App mode's form takes no edit until it. */
-.editor-toolbar-box:has(.flow-review-controls:not([hidden])) :is(.flow-run-button, .editor-toolbar-app-toggle) {
+.editor-toolbar-box:has(.edit-proposal-controls:not([hidden])) :is(.flow-run-button, .editor-toolbar-app-toggle) {
   display: none;
 }
 

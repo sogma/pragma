@@ -233,6 +233,14 @@ describe("mergeTableChange: columns", () => {
     expect(kept).toEqual([]);
   });
 
+  it("gives each merged row the live Table has as the live Table has it, with a removed column's cells", () => {
+    const { table: merged, liveRows } = mergeTableChange(read, proposed, read);
+    expect(merged.rows.map((each) => liveRows.get(each))).toEqual([shot1A, shot1B, shot3A, shot4A, undefined]);
+    const columns = mergeTableChange(read, theirs, read);
+    expect(liveRows.size).toBe(4);
+    expect(columns.liveRows.get(columns.table.rows[0])?.values.lens).toBe("35mm");
+  });
+
   it("gives a row the writer added since an empty cell in an added column", () => {
     const mine = row("r_9a", "9A", "24mm", "Mine", "Draft");
     const { table: merged } = mergeTableChange(read, theirs, table([...read.rows, mine]));

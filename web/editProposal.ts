@@ -623,19 +623,77 @@ function lineBetween(): HTMLElement {
   return line;
 }
 
+/** A value nothing would show, said in words: blank, or its spaces counted. */
+export function inWords(value: unknown): string | undefined {
+  const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
+  if (!text) return "blank";
+  if (/^ +$/.test(text)) return text.length === 1 ? "a space" : countText(text.length, "space");
+  return undefined;
+}
+
+/** A value as a line or a tooltip quotes it: short, in words where nothing
+ * would show, and in quotes when it starts or ends with a space, or a
+ * separator of " / " would lose the spaces that make it. */
+export function shortValue(value: unknown): string {
+  const words = inWords(value);
+  if (words) return words;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const short = text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  return text === text.trim() ? short : JSON.stringify(short);
+}
+
+const SHOWING = [
+  { value: "changes" as const, label: "Changes", className: "edit-proposal-show-changes" },
+  { value: "result" as const, label: "Result", className: "edit-proposal-show-result" },
+];
+
+/** Changes and Result, Accept and Reject, for a change a pane draws for the
+ * writer to take or leave whole. Hidden until opened. */
+export interface WholeChangeControls {
+  readonly element: HTMLElement;
+  /** Shows them, fitted to the width of the element they were made for. */
+  open(): void;
+  select(showing: ProposalShowing): void;
+  close(): void;
+}
+
+export function wholeChangeControls(options: {
+  // Below NARROW_WIDTH of it, the switch shows glyphs alone.
+  sizedBy: HTMLElement;
+  show(showing: ProposalShowing): void;
+  decide(accept: boolean): void;
+}): WholeChangeControls {
+  const element = el("div", "edit-proposal-controls");
+  element.hidden = true;
+  const show = createSegmented<ProposalShowing>("Show", SHOWING, options.show);
+  const accept = buildProposalAction("Accept", "apply", "accept");
+  const reject = buildProposalAction("Reject", "decline", "reject");
+  accept.addEventListener("click", () => options.decide(true));
+  reject.addEventListener("click", () => options.decide(false));
+  element.append(show.element, lineBetween(), accept, reject, lineBetween());
+  const fitWidth = () => show.setCompact(options.sizedBy.clientWidth < NARROW_WIDTH);
+  const fits = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fitWidth);
+  return {
+    element,
+    open() {
+      element.hidden = false;
+      fits?.observe(options.sizedBy);
+      fitWidth();
+    },
+    select: (showing) => show.select(showing),
+    close() {
+      element.hidden = true;
+      fits?.disconnect();
+    },
+  };
+}
+
 // The controls are the pane's toolbar's, not the editor's: they stay in
 // reach wherever the writer has scrolled. Hidden while the editor is
 // read-only: reading view shows a proposal but decides none of it.
 function proposalControls(controls: HTMLElement): Extension {
   return ViewPlugin.define((view) => {
-    const show = createSegmented<ProposalShowing>(
-      "Show",
-      [
-        { value: "changes", label: "Changes", className: "edit-proposal-show-changes" },
-        { value: "result", label: "Result", className: "edit-proposal-show-result" },
-      ],
-      (showing) => showProposalAs(view, showing),
-    );
+    const show = createSegmented<ProposalShowing>("Show", SHOWING, (showing) => showProposalAs(view, showing));
     const summary = el("span", "edit-proposal-summary");
     summary.dataset.tooltipOverflow = "";
     const prev = iconButton("edit-proposal-step edit-proposal-prev", "Previous alternative");

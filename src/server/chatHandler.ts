@@ -32,6 +32,7 @@ import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPa
 import type { ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { skillsNamedIn } from "../protocol/skills.ts";
+import { parseTableFile } from "../protocol/tableFile.ts";
 import {
   type FlowEdgeInstance,
   type FlowGraph,
@@ -40,6 +41,8 @@ import {
   isFlowFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
+  rowWithId,
+  type TableColumn,
   thumbnailKindForPath,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
@@ -256,10 +259,10 @@ function isPaneBackedView(context: EditorContext): context is Extract<EditorCont
   return context.view === "flow" || context.view === "table";
 }
 
-// A change to an open Flow reaches its canvas instead, merged with the
-// writer's edits there. A Table refuses it while open.
+// A change to an open Flow or Table reaches its pane instead, merged with
+// the writer's edits there.
 function refusesChat(context: EditorContext, mode: ChatMode): boolean {
-  return isPaneBackedView(context) && (context.view === "table" || mode === "viewing");
+  return isPaneBackedView(context) && mode === "viewing";
 }
 
 // Editing's one exception, in its prompt's, its tools' and their results' words.
@@ -267,28 +270,59 @@ const RULES_WAIT =
   "A change to your instructions, an `AGENTS.md` or a skill, waits for the writer to accept it in " +
   "Editing too, and so does a change that needs one: nothing is written until they do.";
 
-function openFlowEdit(mode: ChatMode): string {
+function openPaneEdit(view: "flow" | "table", mode: ChatMode): string {
+  const surface = view === "flow" ? "canvas" : "Table";
   const lands =
-    mode === "editing"
-      ? "the change lands on the writer's canvas as one step they can undo"
-      : "the change is drawn on the writer's canvas, for them to accept or reject whole";
+    mode !== "editing"
+      ? `the change is drawn on the writer's ${surface}, for them to accept or reject whole`
+      : view === "flow"
+        ? "the change lands on the writer's canvas as one step they can undo"
+        : "the change lands on the writer's Table, and they can undo it";
+  const known =
+    view === "table"
+      ? " Keep each row's `data-id` and each column's `data-field` as they are, since the Table knows its " +
+        "rows and columns by them; a new row needs no `data-id`."
+      : "";
   return (
-    `To change it, read its file whole and give propose_edit_file the whole new file: ${lands}, and a value ` +
-    "they've changed since you read it stays theirs. Its name, metadata and format version can't be changed " +
-    "while it's open."
+    `To change it, read its file whole and give propose_edit_file the whole new file: ${lands}, and a ` +
+    `${view === "flow" ? "value" : "cell"} they've changed since you read it stays theirs.${known} Its name, ` +
+    "metadata and format version can't be changed while it's open."
   );
 }
 
-// The parts of a Flow file outside its graph, which an open Flow's pane
-// saves from its own copy, so a change to them from chat would be lost.
-function offCanvasChanges(before: string, after: string): string[] {
-  const [was, wants] = [parseFlowFile(before), parseFlowFile(after)];
+// What an open Flow's or Table's pane saves from its own copy, so a change
+// to it from chat would be lost: the name, metadata and format version, and
+// a Table's column ids, which the pane changes only after rewriting the
+// Flows that name them. A column whose cells reappear under a new id, or
+// whose label does, had its id changed.
+function heldByPane(relative: string, before: string, after: string): string[] {
+  const [was, wants] = isFlowFile(relative)
+    ? [parseFlowFile(before), parseFlowFile(after)]
+    : [parseTableFile(before), parseTableFile(after)];
   if (!was || !wants) return [];
-  return [
-    was.name !== wants.name ? "name" : "",
-    JSON.stringify(was.metadata ?? []) !== JSON.stringify(wants.metadata ?? []) ? "metadata" : "",
-    was.version !== wants.version ? "format version" : "",
-  ].filter(Boolean);
+  const held = [
+    was.name !== wants.name ? "its name" : "",
+    JSON.stringify(was.metadata ?? []) !== JSON.stringify(wants.metadata ?? []) ? "its metadata" : "",
+    was.version !== wants.version ? "its format version" : "",
+  ];
+  if ("columns" in was && "columns" in wants) {
+    const kept = new Set(wants.columns.map((column) => column.id));
+    const old = new Set(was.columns.map((column) => column.id));
+    const added = wants.columns.filter((column) => !old.has(column.id));
+    const rows = was.rows.flatMap((row) => {
+      const now = row.id && rowWithId(was.rows, row.id) === row ? rowWithId(wants.rows, row.id) : undefined;
+      return now ? [[row, now] as const] : [];
+    });
+    for (const column of was.columns.filter((each) => !kept.has(each.id))) {
+      const moved = (to: TableColumn) =>
+        rows.some(([row]) => (row.values[column.id] ?? "") !== "") &&
+        rows.every(([row, now]) => (row.values[column.id] ?? "") === (now.values[to.id] ?? ""));
+      if (added.some((to) => to.label === column.label || moved(to))) {
+        held.push(`the \`${column.id}\` column's id (its \`data-field\`)`);
+      }
+    }
+  }
+  return held.filter(Boolean);
 }
 
 // How much of a selection is quoted into the prompt before only its range
@@ -562,7 +596,9 @@ async function describeBeside(
   }
   if (isPaneBackedView(beside)) {
     sentences.push(
-      refusesChat(beside, mode) || isPrivate ? "It can't be changed from chat while it's open." : openFlowEdit(mode),
+      refusesChat(beside, mode) || isPrivate
+        ? "It can't be changed from chat while it's open."
+        : openPaneEdit(beside.view, mode),
     );
   }
   return sentences.join(" ");
@@ -715,7 +751,7 @@ async function buildSpaceContext(
       refusesChat(context, mode) || openDocumentIsPrivate
         ? "It can't be changed from chat while it's open: describe any change for the writer to make in the " +
           "pane instead."
-        : openFlowEdit(mode);
+        : openPaneEdit(context.view, mode);
     sections.push(
       `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
@@ -919,11 +955,11 @@ export async function runChatOn(
   const inScope = (address: string) =>
     (!libraryChat && copilotAccessOf(libraries, address) !== "space") ||
     isWithin(addressKey(scope), addressKey(address));
-  // What the panes on screen hold: a Flow on its canvas in Editing takes a
-  // change there, and every other one refuses it.
+  // What the panes on screen hold: a Flow or Table takes a change there,
+  // but in Viewing.
   const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
   const heldByPanes = onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath);
-  const onCanvas = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
+  const inPanes = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
   const staged = createStagedChanges();
   // Whether the change staged for `target` is written as the reply arrives,
   // by the rule the change card applies, over the turn as it stands.
@@ -1572,12 +1608,14 @@ export async function runChatOn(
       }
       const checked = await checkProposal(spaceRoot, relative, input.newContent, read.content, proposedEntries);
       if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
-      const offCanvas = onCanvas.includes(resolved) ? offCanvasChanges(read.content, checked.content) : [];
-      if (offCanvas.length > 0) {
+      const held = inPanes.includes(resolved) ? heldByPane(relative, read.content, checked.content) : [];
+      if (held.length > 0) {
+        const pane = isFlowFile(relative)
+          ? "on the writer's canvas, which takes a change to its graph only"
+          : "as a Table in the writer's editor, which keeps its name, metadata, format version and column ids";
         return (
-          `Nothing was changed: \`${relative}\` is open on the writer's canvas, which takes a change to its ` +
-          `graph only. Keep its ${offCanvas.join(" and ")} unchanged, and describe that change for the writer ` +
-          "to make instead."
+          `Nothing was changed: \`${relative}\` is open ${pane}. Keep ${held.join(" and ")} unchanged, and ` +
+          "describe that change for the writer to make instead."
         );
       }
       const replaced = staged.stage(

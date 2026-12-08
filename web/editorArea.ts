@@ -82,6 +82,7 @@ import { lutPane } from "./view/panes/lutPane.ts";
 import { trashedMediaPanes } from "./view/panes/mediaPane.ts";
 import { createTrashedPdfPane } from "./view/panes/pdfPane.ts";
 import { proposalPane } from "./view/panes/proposalPane.ts";
+import { isTablePane } from "./view/panes/tablePane.ts";
 import { trashPane } from "./view/panes/trashPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
 import { type AppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "./view/statusbar.ts";
@@ -1256,7 +1257,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       for (const pane of visiblePanes()) {
         const shown = isFlowPane(pane)
           ? pane.propose(edit, onSettled, apply, onLines)
-          : isDocumentPane(pane)
+          : isDocumentPane(pane) || isTablePane(pane)
             ? pane.propose(edit, onSettled, apply)
             : undefined;
         if (shown !== undefined) return shown;
@@ -1267,7 +1268,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       return visiblePanes().some(
         (pane) =>
           (isDocumentPane(pane) && pane.path() === path && pane.decideProposal(accept)) ||
-          (isFlowPane(pane) && pane.decideProposal(path, accept)),
+          ((isFlowPane(pane) || isTablePane(pane)) && pane.decideProposal(path, accept)),
       );
     },
     showProposalLine(path, index, node) {

@@ -45,6 +45,9 @@ export interface TableMerge {
   table: TableFile;
   changes: TableChange[];
   kept: KeptTableEdit[];
+  /** Each merged row the live Table has, and that row as the live Table
+   * has it: with the cells of a column the change removed. */
+  liveRows: Map<TableRow, TableRow>;
 }
 
 const same = (left: unknown, right: unknown): boolean =>
@@ -294,5 +297,6 @@ export function mergeTableChange(base: TableFile, theirs: TableFile, live: Table
     else record[field] = wants;
     changes.push({ kind: "table", field });
   }
-  return { table, changes, kept };
+  const liveRows = new Map([...mergedOfLive].map(([liveRow, row]) => [row, liveRow]));
+  return { table, changes, kept, liveRows };
 }
