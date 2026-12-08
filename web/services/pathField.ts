@@ -24,7 +24,7 @@ import type { Flyout } from "../lib/flyout.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import { type InheritedSetting, settingFolderLabel } from "./contextSettings.ts";
 import { showExtensions } from "./settings.ts";
-import { linkRoots, openTreePicker } from "./treePicker.ts";
+import { folderEntries, linkRoots, openTreePicker } from "./treePicker.ts";
 
 export interface PathFieldSpec {
   /** The document the value is written in, rooted. */
@@ -176,12 +176,15 @@ export function createPathField(spec: PathFieldSpec): HTMLElement {
   }
 
   // A setting's folders: the context's own tree, opened from the whole field.
-  function chooseFolder(): void {
-    if (!folders || spec.readOnly) return;
+  async function chooseFolder(): Promise<void> {
+    if (!folders || spec.readOnly || entry.getAttribute("aria-expanded") === "true") return;
     entry.setAttribute("aria-expanded", "true");
+    const tree = await folderEntries(folders.within);
+    if (!entry.isConnected) return;
     openTreePicker({
       anchor: entry,
       alignTo: root,
+      tree,
       within: folders.within,
       current: target?.present && target.folder ? target.path : undefined,
       reveal: folders.inherited?.path,
@@ -195,7 +198,7 @@ export function createPathField(spec: PathFieldSpec): HTMLElement {
     });
   }
 
-  if (folders) entry.addEventListener("click", chooseFolder);
+  if (folders) entry.addEventListener("click", () => void chooseFolder());
   else
     onLinkClick(entry, (place) => {
       if (target?.present) spec.openPath(target.folder ? `${target.path}/` : target.path, place);

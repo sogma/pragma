@@ -247,7 +247,7 @@ export const notFile = (_: CommandContext, arg?: TreeTarget) => arg?.node?.type 
 export const isDirectory = (_: CommandContext, arg: TreeTarget) => arg.node?.type === "directory";
 const isRow = (_: CommandContext, arg: TreeTarget) => arg.node !== null;
 // Space bookkeeping refuses a library whatever its access, so what only the
-// space keeps (New Site, a folder's context, kinds made from a seed) asks this.
+// space keeps (New Site, kinds made from a seed) asks this.
 export const inSpace = (arg?: TreeTarget) => !isLibraryRoot(rootOf(arg));
 // A copy made in a preset folder would count as a preset, never as the
 // space's content.

@@ -4,21 +4,28 @@ import { WORLD_SETTING } from "../../../src/protocol/scopeSettings.ts";
 import { contextSettingsCard, contextSettingsGroups } from "../../../web/services/contextSettings.ts";
 import type { ScopeSettingWords } from "../../../web/services/formats.ts";
 
-// Each scope's block by its folder, the screenplays the space holds, and its
-// folders.
+// Each scope's block by its folder, the screenplays the space and its
+// libraries hold, and their folders, every path rooted.
 const space = vi.hoisted(() => ({
   blocks: {} as Record<string, unknown>,
   screenplays: [] as string[],
   folders: new Set<string>(),
 }));
 
-vi.mock("../../../web/core/spaceTree.ts", () => ({
-  scopeBlock: (folder: string) => space.blocks[folder],
-  holdsDocumentType: (folder: string, type: string) =>
-    type === "screenplay" && space.screenplays.some((file) => file.startsWith(`${folder}/`)),
-  findDirectoryNode: (path: string) =>
-    space.folders.has(path) ? { name: path.slice(path.lastIndexOf("/") + 1), path, type: "directory" } : undefined,
-  pathNames: { libraryName: () => undefined, icon: () => ({ glyph: "folder" }) },
+vi.mock("../../../web/core/spaceTree.ts", async () => {
+  const { formatRootedPath, parseRootedPath } = await import("../../../src/protocol/rootedPath.ts");
+  return {
+    scopeBlockIn: (path: string) => (folder: string) =>
+      space.blocks[formatRootedPath({ root: parseRootedPath(path).root, path: folder })],
+    holdsDocumentType: (folder: string, type: string) =>
+      type === "screenplay" && space.screenplays.some((file) => file.startsWith(`${folder}/`)),
+    folderListed: (path: string) => space.folders.has(path),
+    pathNames: { libraryName: () => undefined, icon: () => ({ glyph: "folder" }) },
+  };
+});
+
+vi.mock("../../../web/core/libraries.ts", () => ({
+  libraryName: (id: string) => (id === "shelf" ? "Shelf" : undefined),
 }));
 
 const SCREENPLAY: ScopeSettingWords = {
@@ -72,6 +79,21 @@ describe("the Properties tab's card", () => {
     expect(gone?.firstChild?.textContent).toBe("Missing:");
     expect(gone?.querySelector(".path-label")?.textContent).toBe("drafts/world");
     expect(value({ screenplay: { world: "../notes/" } })?.textContent).toBe("Names no folder here");
+  });
+
+  it("reads a library's context within that library, its top named for the library", () => {
+    space.blocks = { "lib:shelf": { screenplay: { world: "world/" } }, "lib:shelf/film": "" };
+    space.screenplays = ["lib:shelf/film/scene.fountain"];
+    space.folders = new Set(["lib:shelf/world", "lib:shelf/film/notes"]);
+    const value = (pragma: unknown) =>
+      contextSettingsCard("lib:shelf/film", pragma, words, vi.fn())?.querySelector(".context-setting-value");
+    const given = value("");
+    expect(given?.classList.contains("is-inherited")).toBe(true);
+    expect(given?.querySelector(".path-label")?.textContent).toBe("world");
+    expect(given?.querySelector(".context-setting-from")?.textContent).toBe("from Shelf");
+    expect(value({ screenplay: { world: "notes/" } })?.textContent).toBe("notes");
+    expect(value({ screenplay: { world: "drafts/" } })?.classList.contains("is-missing")).toBe(true);
+    expect(value({ screenplay: { world: "../world/" } })?.textContent).toBe("Names no folder here");
   });
 
   it("lists the keys nothing declares, a kind's and core's, as written", () => {

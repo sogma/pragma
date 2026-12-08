@@ -591,24 +591,44 @@ export function worldNameResolver(docPath: string): ((name: string) => string | 
   };
 }
 
-/** The settings of the scope a space folder opens, as its AGENTS.md's
- * `pragma` value holds them; undefined for a folder that opens none, or
- * whose block holds no settings. "" is the space's own. */
-export function scopeBlock(folder: string): unknown {
-  return currentPaths?.settings?.[folder];
-}
-
-/** `scopeBlock` for the root the rooted path `path` sits in, a library's
- * included, its folders named within that root. */
+/** The settings of each scope in the root the rooted path `path` sits in, a
+ * library's included, by its folder named within that root, "" being the
+ * root's own: a scope's AGENTS.md's `pragma` value, undefined for a folder
+ * that opens none or a block that holds no settings. */
 export function scopeBlockIn(path: string): (folder: string) => unknown {
   const listing = listingOf(path);
   return (folder) => listing?.settings?.[folder];
 }
 
-/** Whether the space folder at `folder` holds a document of `type` anywhere
- * under it. */
+/** Resolves once the listing of the root the rooted path `path` sits in has
+ * landed, or failed to: a library's is asked for if it hasn't been. */
+export async function loadListingOf(path: string): Promise<void> {
+  const { root } = parseRootedPath(path);
+  if (isLibraryRoot(root)) await libraryPaths.load(root.library);
+}
+
+/** Whether its root's listing holds a folder at the rooted path `path`, a
+ * root's top included; undefined while that listing is still to land. */
+export function folderListed(path: string): boolean | undefined {
+  const listing = listingOf(path);
+  if (!listing) return undefined;
+  const within = parseRootedPath(path).path;
+  return within === "" || listing.folders.includes(within);
+}
+
+/** The AGENTS.md the folder at the rooted path `folder` holds, its name in
+ * any case, rooted, as its root's listing has it. */
+export function agentsFileIn(folder: string): string | undefined {
+  const { root, path } = parseRootedPath(folder);
+  const found = listingOf(folder)?.files.find((file) => dirnameOf(file) === path && isAgentsFile(file));
+  return found === undefined ? undefined : formatRootedPath({ root, path: found });
+}
+
+/** Whether the folder at the rooted path `folder` holds a document of `type`
+ * anywhere under it. */
 export function holdsDocumentType(folder: string, type: DocumentType): boolean {
-  return currentPaths?.files.some((file) => isWithin(folder, file) && documentTypeFor(file) === type) ?? false;
+  const within = parseRootedPath(folder).path;
+  return listingOf(folder)?.files.some((file) => isWithin(within, file) && documentTypeFor(file) === type) ?? false;
 }
 
 /** What a document links to: each file it names, once, in order of first

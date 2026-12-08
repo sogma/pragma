@@ -133,6 +133,9 @@ describe("createPathLabel", () => {
     expect(pieces(from("notes/world", "forbidden"))).toEqual(["notes", "/", "world"]);
     expect(pieces(from("lib:personas/world", "forbidden"))).toEqual(["[library]", "Personas", "/", "world"]);
     expect(from("forbidden/story/world", "forbidden").dataset.tooltip).toBe("forbidden/story/world");
+    expect(pieces(from("lib:personas/cast/world", "lib:personas/cast"))).toEqual(["world"]);
+    expect(pieces(from("lib:personas/world", "lib:personas"))).toEqual(["world"]);
+    expect(pieces(from("lib:personas/world", "lib:other"))).toEqual(["[library]", "Personas", "/", "world"]);
   });
 
   it("draws a path standing alone without the box that sets one apart in running text", () => {

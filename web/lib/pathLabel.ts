@@ -36,7 +36,7 @@ export interface PathLabelOptions {
    * for a path inside a sentence: a label there has a whole line to fill,
    * and every folder would crowd the sentence. */
   compact?: boolean;
-  /** The space folder the path is shown from, the folders above it left
+  /** The folder the path is shown from, rooted, the folders above it left
    * out, as a context's setting reads from its context. The path naming
    * that folder itself shows its name. */
   from?: string;
@@ -95,11 +95,12 @@ function steps(
     // An unparseable path still names something to someone: shown as written.
     return { library: false, between: [], last: [part("path-label-name", path)] };
   }
-  const library = isLibraryRoot(rooted.root) ? rooted.root.library : undefined;
+  // Both rooted, so one root's folder never trims another's path. Shown
+  // from a folder, a library's path drops its name too, as a space's would.
+  const trimmed = from !== undefined && from !== "" && rooted.path !== "" && isWithin(from, path);
+  const library = isLibraryRoot(rooted.root) && !trimmed ? rooted.root.library : undefined;
   let shown = rooted.path;
-  if (from && library === undefined && isWithin(from, rooted.path)) {
-    shown = rooted.path === from ? basenameOf(from) : rooted.path.slice(from.length + 1);
-  }
+  if (trimmed) shown = path === from ? basenameOf(path) : path.slice(from.length + 1);
   const folders = dirnameOf(shown).split("/").filter(Boolean);
   let where: HTMLElement | undefined;
   if (library !== undefined) where = part("path-label-root", libraryName(library) ?? library);

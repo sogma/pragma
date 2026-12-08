@@ -14,6 +14,8 @@ const listing = vi.hoisted(() => ({
   entries: new Map<string, "file" | "directory">(),
   scopes: new Set<string>(),
   folders: new Map<string, SpaceTreeNode>(),
+  // A library's tree, each path within the library.
+  library: [] as SpaceTreeNode[],
 }));
 
 vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => {
@@ -46,6 +48,8 @@ vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => {
     libraryFiles: async () => [],
     findDirectoryNode: (path: string) => listing.folders.get(path),
     findDirectoryChildren: (path: string) => listing.folders.get(path)?.children,
+    folderListed: (path: string) => listing.folders.has(path),
+    loadLibraryTree: async () => listing.library,
     // The listing as the tree draws it, folders first, each by name.
     getTree: () => {
       const top: SpaceTreeNode[] = [];
@@ -271,25 +275,30 @@ describe("a setting's folder field", () => {
   const chooser = picker;
   const rowNames = () =>
     [...(chooser()?.querySelectorAll(".node-label") ?? [])].map((row) => row.querySelector(".node-name")?.textContent);
-
-  it("opens a chooser over the context's own folders from its whole name, every one closed", () => {
-    const { part } = folderSetup("");
+  // Its folders are read as it opens.
+  async function choose(part: (name: string) => HTMLElement): Promise<void> {
     part("entry").click();
+    await vi.waitFor(() => expect(chooser()).not.toBeNull());
+  }
+
+  it("opens a chooser over the context's own folders from its whole name, every one closed", async () => {
+    const { part } = folderSetup("");
+    await choose(part);
     expect(rowNames()).toEqual(["shots", "story"]);
     chooser()?.remove();
   });
 
-  it("opens the folders above the one it holds", () => {
+  it("opens the folders above the one it holds", async () => {
     const { part } = folderSetup("story/world/");
-    part("entry").click();
+    await choose(part);
     expect(rowNames()).toEqual(["shots", "story", "screenplay", "world"]);
     expect(chooser()?.querySelector(".node-label.active")?.getAttribute("data-path")).toBe("film/story/world");
     chooser()?.remove();
   });
 
-  it("writes a picked folder from its AGENTS.md, by the scope rule", () => {
+  it("writes a picked folder from its AGENTS.md, by the scope rule", async () => {
     const { part, spec } = folderSetup("");
-    part("entry").click();
+    await choose(part);
     const shots = [...(chooser()?.querySelectorAll<HTMLElement>(".node-label") ?? [])].find(
       (row) => row.dataset.path === "film/shots",
     );
@@ -298,9 +307,21 @@ describe("a setting's folder field", () => {
     expect(chooser()).toBeNull();
   });
 
-  it("searches folder names, keeping the folders above a match", () => {
+  it("chooses among a library context's own folders, and writes the pick within the library", async () => {
+    listing.library = [folder("film", [folder("film/shots"), folder("film/story")]), folder("notes")];
+    const { part, spec } = setup("", {
+      docPath: "lib:shelf/film/AGENTS.md",
+      folders: { within: "lib:shelf/film", openFolder: vi.fn() },
+    });
+    await choose(part);
+    expect(rowNames()).toEqual(["shots", "story"]);
+    pickerRow("lib:shelf/film/shots")?.click();
+    expect(spec.onChange).toHaveBeenCalledWith("shots/");
+  });
+
+  it("searches folder names, keeping the folders above a match", async () => {
     const { part } = folderSetup("");
-    part("entry").click();
+    await choose(part);
     const search = chooser()?.querySelector("input") as HTMLInputElement;
     search.value = "wor";
     search.dispatchEvent(new Event("input"));

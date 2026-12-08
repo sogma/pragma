@@ -517,6 +517,49 @@ describe("a library, loaded on first use", () => {
   });
 });
 
+describe("a folder as its root's listing has it", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const shelf: SpaceTreeNode[] = [
+    {
+      name: "film",
+      path: "film",
+      type: "directory",
+      children: [
+        { name: "agents.md", path: "film/agents.md", type: "file" },
+        { name: "scene.fountain", path: "film/scene.fountain", type: "file" },
+      ],
+    },
+    { name: "AGENTS.md", path: "AGENTS.md", type: "file" },
+  ];
+
+  it("reads a library's folders, AGENTS.md files and documents once its listing lands", async () => {
+    const spaceTree = await freshSpaceTree();
+    vi.stubGlobal("fetch", serve(SAMPLE_TREE, listingOf(SAMPLE_TREE), { shelf }));
+    expect(spaceTree.folderListed("lib:shelf/film")).toBeUndefined();
+    await spaceTree.loadListingOf("lib:shelf/film");
+    expect(spaceTree.folderListed("lib:shelf/film")).toBe(true);
+    expect(spaceTree.folderListed("lib:shelf")).toBe(true);
+    expect(spaceTree.folderListed("lib:shelf/drafts")).toBe(false);
+    expect(spaceTree.agentsFileIn("lib:shelf/film")).toBe("lib:shelf/film/agents.md");
+    expect(spaceTree.agentsFileIn("lib:shelf")).toBe("lib:shelf/AGENTS.md");
+    expect(spaceTree.holdsDocumentType("lib:shelf/film", "screenplay")).toBe(true);
+  });
+
+  it("reads the space's from the space's listing, never a library's", async () => {
+    const spaceTree = await freshSpaceTree();
+    vi.stubGlobal("fetch", serve(SAMPLE_TREE, listingOf(SAMPLE_TREE), { shelf }));
+    await spaceTree.refresh();
+    await spaceTree.loadListingOf("lib:shelf");
+    expect(spaceTree.folderListed("projects/nested")).toBe(true);
+    expect(spaceTree.folderListed("film")).toBe(false);
+    expect(spaceTree.agentsFileIn("film")).toBeUndefined();
+    expect(spaceTree.holdsDocumentType("film", "screenplay")).toBe(false);
+  });
+});
+
 describe("what a `[[` offers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

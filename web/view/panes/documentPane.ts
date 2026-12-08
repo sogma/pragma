@@ -76,7 +76,7 @@ import {
 import { tags } from "@lezer/highlight";
 import type { ProposedFileEdit, SelectedRange } from "../../../src/protocol/api.ts";
 import { opensFrontmatter, splitFrontmatter } from "../../../src/protocol/frontmatter.ts";
-import { basenameOf, dirnameOf, formatRootedPath, isLibraryPath } from "../../../src/protocol/rootedPath.ts";
+import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { isAgentsFile } from "../../../src/protocol/scopes.ts";
 import { imageMediaTypeForPath, isFountainFile, isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
@@ -95,6 +95,7 @@ import {
   isSpaceImageMediaType,
   pastedImageName,
 } from "../../core/imageAttach.ts";
+import { isWritableRoot } from "../../core/libraries.ts";
 import {
   CHAT_IMAGE_NOT_SAVED,
   carriesChatImage,
@@ -1232,13 +1233,15 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     return note;
   }
 
-  // The context a space folder's own AGENTS.md opens, never the space's:
-  // its settings shown read-only, each opening the Context dialog at it.
+  // The context a folder's own AGENTS.md opens, never a root's: its
+  // settings shown read-only, each opening the Context dialog at it. A
+  // library's only where it takes writes, as the dialog writes there.
   function contextOf(): { card(data: Record<string, unknown>): HTMLElement | undefined; open(): void } | undefined {
     const path = current?.path;
-    if (path === undefined || !isAgentsFile(path) || isLibraryPath(path)) return undefined;
+    if (path === undefined || !isAgentsFile(path)) return undefined;
+    const { root, path: within } = parseRootedPath(path);
+    if (!isWritableRoot(root) || dirnameOf(within) === "") return undefined;
     const folder = dirnameOf(path);
-    if (folder === "") return undefined;
     const open = (setting?: string) => deps.runCommand("context.open", { folder, setting });
     const words = (kind: string) => deps.formats.scopeSettings(kind);
     return {

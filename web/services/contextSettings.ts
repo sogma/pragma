@@ -2,7 +2,13 @@
 // edits them and the Properties tab shows them: a group per document kind
 // whose settings apply to the context, a row per declared setting, then any
 // key the block holds that nothing declares, read-only and kept as written.
-import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
+import {
+  basenameOf,
+  dirnameOf,
+  formatRootedPath,
+  isLibraryRoot,
+  parseRootedPath,
+} from "../../src/protocol/rootedPath.ts";
 import {
   isSettingsBlock,
   SCOPE_SETTINGS,
@@ -12,7 +18,8 @@ import {
   settingValue,
 } from "../../src/protocol/scopeSettings.ts";
 import type { DocumentType } from "../../src/protocol/types.ts";
-import { findDirectoryNode, holdsDocumentType, pathNames, scopeBlock } from "../core/spaceTree.ts";
+import { libraryName } from "../core/libraries.ts";
+import { folderListed, holdsDocumentType, pathNames, scopeBlockIn } from "../core/spaceTree.ts";
 import { buildOpenRow } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { ScopeSettingWords } from "./formats.ts";
@@ -67,22 +74,37 @@ function settingGroups(folder: string, pragma: unknown, words: SettingWords): Se
   return [group(undefined, block), ...kindGroups].filter((each) => each.rows.length > 0 || each.unknown.length > 0);
 }
 
-/** What an enclosing context gives a setting: the folder, that context's
- * folder and its name. */
+/** What an enclosing context gives a setting: the folder and that context's
+ * folder, each rooted, and the context's name. */
 export interface InheritedSetting {
   path: string;
   scope: string;
   from: string;
 }
 
-/** What an enclosing context gives `setting` for the context at `folder`;
- * undefined when none gives it a folder. */
+/** What an enclosing context in its root gives `setting` for the context at
+ * the rooted path `folder`; undefined when none gives it a folder. */
 export function inheritedSetting(folder: string, setting: ScopeSetting): InheritedSetting | undefined {
-  if (folder === "") return undefined;
-  const source = settingSource(scopeBlock, dirnameOf(folder), setting);
+  const { root, path: within } = parseRootedPath(folder);
+  if (within === "") return undefined;
+  const source = settingSource(scopeBlockIn(folder), dirnameOf(within), setting);
   const path = source && settingFolder(source.scope, source.value);
   if (!source || path === undefined) return undefined;
-  return { path, scope: source.scope, from: source.scope === "" ? "the space" : basenameOf(source.scope) };
+  const rootName = isLibraryRoot(root) ? (libraryName(root.library) ?? root.library) : "the space";
+  return {
+    path: formatRootedPath({ root, path }),
+    scope: formatRootedPath({ root, path: source.scope }),
+    from: source.scope === "" ? rootName : basenameOf(source.scope),
+  };
+}
+
+// Settings are read within their root, so a library context's folder goes
+// in without its root and comes back with it: read rooted, every one of its
+// settings would name no folder.
+function settingFolderAt(folder: string, written: string): string | undefined {
+  const { root, path } = parseRootedPath(folder);
+  const found = settingFolder(path, written);
+  return found === undefined ? undefined : formatRootedPath({ root, path: found });
 }
 
 function groupElement(title: string | undefined, rows: HTMLElement[], cardClass = "settings-card"): HTMLElement {
@@ -164,11 +186,11 @@ export function contextSettingsGroups(
   );
 }
 
-/** A setting's folder for the context at `folder`, as the Context dialog's
- * field and the Properties tab's card both show it: the folder `written`
- * names, else the one `inherited` gives, quiet and named for where it comes
- * from, each as its path from the context that gives it; else what the
- * setting lacks. A blank `written` counts as none. */
+/** A setting's folder for the context at the rooted path `folder`, as the
+ * Context dialog's field and the Properties tab's card both show it: the
+ * folder `written` names, else the one `inherited` gives, quiet and named
+ * for where it comes from, each as its path from the context that gives it;
+ * else what the setting lacks. A blank `written` counts as none. */
 export function settingFolderLabel(
   folder: string,
   written: string | undefined,
@@ -178,13 +200,14 @@ export function settingFolderLabel(
   label.className = "context-setting-value";
   const own = written?.trim() ? written : undefined;
   const given = own === undefined ? inherited : undefined;
-  const shown = own === undefined ? given?.path : settingFolder(folder, own);
+  const shown = own === undefined ? given?.path : settingFolderAt(folder, own);
   if (shown === undefined) {
     label.classList.add("is-empty");
     label.textContent = own === undefined ? "None" : "Names no folder here";
     return label;
   }
-  const missing = findDirectoryNode(shown) === undefined;
+  // A library's listing still to land counts nothing missing.
+  const missing = folderListed(shown) === false;
   label.classList.toggle("is-inherited", given !== undefined);
   label.classList.toggle("is-missing", missing);
   if (missing) label.append("Missing:");

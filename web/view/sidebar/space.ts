@@ -17,7 +17,9 @@ import { isPresetKind, PRESET_KINDS, type PresetKind, presetFolderOf } from "../
 import {
   basenameOf,
   dirnameOf,
+  formatRootedPath,
   isLibraryPath,
+  isLibraryRoot,
   isWithin,
   type PathRoot,
   parseRootedPath,
@@ -51,7 +53,7 @@ import {
 } from "../../core/apiClient.ts";
 import { splitDocumentProperties } from "../../core/documentContent.ts";
 import { ownSortOf } from "../../core/folderOrder.ts";
-import { isLibraryLocated, libraryIds, libraryName } from "../../core/libraries.ts";
+import { isLibraryLocated, isWritableRoot, libraryIds, libraryName } from "../../core/libraries.ts";
 import {
   displayName,
   type EntryIcon,
@@ -59,7 +61,6 @@ import {
   fileTypeClass,
   fileTypeLabel,
   flattenTreeFilePaths,
-  hasScope,
   opensFromTrash,
   removalDialog,
   TRASH_DRAG_TYPE,
@@ -211,10 +212,9 @@ export interface SpaceView
   /** A write just landed: redraws the tree if it moved the document within a
    * folder ordered by property, or changed an AGENTS.md's icon. */
   noteSaved(path: string, content: string): void;
-  openFolderContext(node: SpaceTreeNode, focus?: string): void;
-  /** The Context dialog of the space folder at `folder`, focused on the
-   * setting with this id and flashing it, as a reveal does. */
-  openContext(folder: string, setting?: string): void;
+  /** The Context dialog of the folder at the rooted path `folder`, focused
+   * on the setting with this id and flashing it, as a reveal does. */
+  openContext(folder: string, setting?: string): Promise<void>;
 }
 
 // The Context dialog's words: what the switch is for, and what a context
@@ -1253,18 +1253,17 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     const folder = zoomFolderOf(node);
     if (folder !== "") zoomTo(folder);
   });
-  // A folder's AGENTS.md offers its folder's Context… too. The space root's
-  // never does: the space is always a context, so there is nothing to switch.
+  // A folder's AGENTS.md offers its folder's Context… too. A root's never
+  // does: the space and each library are always a context, so there is
+  // nothing to switch. A library offers it only where it takes writes.
   const isFolderAgentsFile = (_: CommandContext, arg: TreeTarget) =>
-    arg.node?.type === "file" && isAgentsFile(arg.node.path) && dirnameOf(arg.node.path) !== "";
+    arg.node?.type === "file" && isAgentsFile(arg.node.path) && dirnameOf(parseRootedPath(arg.node.path).path) !== "";
   commands.register({
     id: "tree.context",
     label: "Context…",
-    when: (context, arg: TreeTarget) => inSpace(arg) && (isDirectory(context, arg) || isFolderAgentsFile(context, arg)),
-    run: onRow((node) => {
-      const folder = node.type === "directory" ? node : spaceTree.findDirectoryNode(dirnameOf(node.path));
-      if (folder) openFolderContext(folder);
-    }),
+    when: (context, arg: TreeTarget) =>
+      isWritableRoot(arg.root ?? "space") && (isDirectory(context, arg) || isFolderAgentsFile(context, arg)),
+    run: onRow((node) => void openContext(node.type === "directory" ? node.path : dirnameOf(node.path))),
   });
   // A context's AGENTS.md opens its dialog from the Properties tab, by path
   // rather than by a tree row, focused on the setting it was asked for.
@@ -1273,7 +1272,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     label: "Context…",
     when: (_, arg) => isContextTarget(arg),
     run: (_, arg) => {
-      if (isContextTarget(arg)) openContext(arg.folder, arg.setting);
+      if (isContextTarget(arg)) void openContext(arg.folder, arg.setting);
     },
   });
   // Where a file or folder named elsewhere sits in the tree: a tab's, a
@@ -1429,25 +1428,26 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   //
   // Turned on, a context takes each setting's start folder its folder holds,
   // written into the file, so a setting never means anything unwritten.
-  function openContext(folder: string, setting?: string): void {
-    const node = spaceTree.findDirectoryNode(folder);
-    if (node) openFolderContext(node, setting);
-  }
-
-  function openFolderContext(node: SpaceTreeNode, focus?: string): void {
-    let agents = node.children?.find((child) => child.type === "file" && isAgentsFile(child.path))?.path;
-    const on = new Emitter(hasScope(node));
+  //
+  // A library's folder is read from its own listing, as a space folder is
+  // from the space's.
+  async function openContext(folder: string, focus?: string): Promise<void> {
+    await spaceTree.loadListingOf(folder);
+    if (spaceTree.folderListed(folder) !== true) return;
+    const { root, path: within } = parseRootedPath(folder);
+    let agents = spaceTree.agentsFileIn(folder);
+    const on = new Emitter(spaceTree.scopeOfEntry(folder) === folder);
     let busy = false;
     // The block as the dialog last read or wrote it.
-    let pragma: unknown = spaceTree.scopeBlock(node.path);
+    let pragma: unknown = spaceTree.scopeBlockIn(folder)(within);
     let unreadable = false;
 
     // The dialog's title says what it is and the folder's path which folder,
     // its icon taking the switch's state before the tree catches up.
     const folderPath = (): HTMLElement =>
       createPathLabel(
-        node.path,
-        { ...spaceTree.pathNames, icon: () => ({ ...entryIcon(node), scope: on.get() }) },
+        folder,
+        { ...spaceTree.pathNames, icon: () => ({ ...spaceTree.entryIconAt(folder, "directory"), scope: on.get() }) },
         { type: "directory", standalone: true },
       );
     let shownPath = folderPath();
@@ -1511,9 +1511,9 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     // The settings a context turned on here would take, written from its
     // AGENTS.md as any path is.
     const starts = () =>
-      startingSettings(node.path, (path) => spaceTree.findDirectoryNode(path) !== undefined).flatMap(
-        ({ setting, folder }) => {
-          const written = spaceTree.writePathFrom(node.path, { root: "space", path: folder }, { folder: true });
+      startingSettings(within, (path) => spaceTree.folderListed(formatRootedPath({ root, path })) === true).flatMap(
+        ({ setting, folder: start }) => {
+          const written = spaceTree.writePathFrom(folder, { root, path: start }, { folder: true });
           return written === undefined ? [] : [{ setting, written }];
         },
       );
@@ -1540,7 +1540,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
     const describe = (value: boolean) => {
       const name = agents ? basenameOf(agents) : "AGENTS.md";
-      const file = `${node.name}/${name}`;
+      const file = `${basenameOf(folder)}/${name}`;
       if (value) {
         note.replaceChildren("Turning it off removes the ", code("pragma"), ` key${held()} from ${file}.`);
         return;
@@ -1557,19 +1557,19 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     function settingField(row: SettingRow): HTMLElement {
       const own = settingValue(pragma, row.setting);
       return createPathField({
-        docPath: agents ?? `${node.path}/AGENTS.md`,
+        docPath: agents ?? `${folder}/AGENTS.md`,
         value: typeof own === "string" ? own : "",
         readOnly: !on.get() || unreadable,
         onChange: (next) => void writeSettingValue(row.setting, next.trim() === "" ? undefined : next),
         openPath: (path, place) => void deps.open(path, { place }),
         notify: (message) => window.alert(message),
         folders: {
-          within: node.path,
+          within: folder,
           openFolder: (folder) => {
             handle.close();
             deps.openDirectory(folder);
           },
-          inherited: inheritedSetting(node.path, row.setting),
+          inherited: inheritedSetting(folder, row.setting),
         },
       });
     }
@@ -1586,12 +1586,28 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     function renderSettings(): void {
       const focused = document.activeElement?.closest<HTMLElement>(".folder-context-settings .field-row")?.dataset
         .setting;
+      drawnUnlisted = spaceTree.folderListed(folder) === undefined;
       settingsHost.classList.toggle("is-off", !on.get());
       settingsHost.replaceChildren(
-        ...contextSettingsGroups(node.path, pragma, deps.settingWords, (row) => settingField(row)),
+        ...contextSettingsGroups(folder, pragma, deps.settingWords, (row) => settingField(row)),
       );
       if (focused) focusSetting(focused, false);
     }
+
+    // A write in a library relists it, its listing dropped until something
+    // asks again: what was drawn without it is drawn again once it lands.
+    // Only that: the folder picker's own read of the library lands here too,
+    // and a redraw then would pull its field out from under it.
+    let drawnUnlisted = false;
+    const unlisten = spaceTree.onLibraryTreeLoaded(() => {
+      if (!drawnUnlisted) return;
+      describe(on.get());
+      renderSettings();
+    });
+    void handle.closed.then(unlisten);
+    // The space's tree is read again after a write here; a library relists
+    // itself on the write's notice (web/core/written.ts).
+    const relist = (): Promise<void> => (isLibraryRoot(root) ? Promise.resolve() : refresh());
 
     async function writeSettingValue(setting: ScopeSetting, value: string | undefined): Promise<void> {
       if (!agents) return;
@@ -1602,7 +1618,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
           pragma = properties.pragma;
         });
         describe(on.get());
-        void refresh();
+        void relist();
       } catch (thrown) {
         error.textContent = thrown instanceof Error ? thrown.message : "Couldn't change the setting.";
         error.hidden = false;
@@ -1647,6 +1663,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     async function turn(value: boolean): Promise<void> {
       busy = true;
       error.hidden = true;
+      await spaceTree.loadListingOf(folder);
       const taken = value ? starts() : [];
       on.set(value);
       try {
@@ -1662,14 +1679,14 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
         } else {
           const data: Record<string, unknown> = { pragma: "" };
           for (const { setting, written } of taken) writeSetting(data, setting, written);
-          const plain = `---\npragma: ""\n---\n\n# ${node.name}\n`;
+          const plain = `---\npragma: ""\n---\n\n# ${basenameOf(folder)}\n`;
           const created = taken.length > 0 ? editFrontmatter(plain, data) : plain;
-          agents = (await postCreateEntry(node.path, "AGENTS.md", "file", created)).path;
+          agents = (await postCreateEntry(folder, "AGENTS.md", "file", created)).path;
           pragma = data.pragma;
         }
         describe(value);
         renderSettings();
-        await refresh();
+        await relist();
       } catch (thrown) {
         on.set(!value);
         error.textContent = thrown instanceof Error ? thrown.message : "Couldn't change the folder's context.";
@@ -1702,7 +1719,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     noteSaved,
     confirmDelete: actions.confirmDelete,
     trash: actions.trash,
-    openFolderContext,
     openContext,
   };
 }

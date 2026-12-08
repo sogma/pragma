@@ -8,7 +8,7 @@ import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { formatRootedPath, isLibraryPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { ensureLibraryPermissions, isLibraryLocated, libraryIds, libraryName } from "../core/libraries.ts";
 import { displayName, type EntryIcon, entryIcon, nodeFileType } from "../core/paths.ts";
-import { findDirectoryChildren, getTree, loadLibraryTree, pathNames } from "../core/spaceTree.ts";
+import { findDirectoryChildren, findEntry, getTree, loadLibraryTree, pathNames } from "../core/spaceTree.ts";
 import { setEntryIcon } from "../lib/dom.ts";
 import { type Flyout, openFlyout, topPlace } from "../lib/flyout.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
@@ -412,6 +412,15 @@ export function libraryRow(id: string, entries: readonly SpaceTreeNode[]): Space
     }));
   const top = formatRootedPath({ root: { library: id }, path: "" });
   return { name: libraryName(id) ?? id, path: top, type: "directory", children: rooted(entries) };
+}
+
+/** The entries of the folder at the rooted path `folder`, as a picker draws
+ * them, every path rooted: a library's read as the picker opens. */
+export async function folderEntries(folder: string): Promise<SpaceTreeNode[]> {
+  const { root, path } = parseRootedPath(folder);
+  if (!isLibraryRoot(root)) return findDirectoryChildren(path) ?? [];
+  const top = libraryRow(root.library, await loadLibraryTree(root.library));
+  return (path === "" ? top : findEntry(folder, top.children))?.children ?? [];
 }
 
 /** What a document in `docDir` can name entries in, as a picker draws it: a
