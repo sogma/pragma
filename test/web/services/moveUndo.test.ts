@@ -13,6 +13,7 @@ function harness(respond: (move: EntryMove) => MoveEntryResponse | undefined = (
       return moves.map(respond);
     }),
     announce: vi.fn(),
+    changed: vi.fn(),
   } satisfies MoveUndoDeps;
   return { undo: createMoveUndo(deps), deps, calls };
 }
@@ -85,13 +86,18 @@ describe("taking moves back", () => {
     );
     expect(announced(deps).at(-1)).toBe("Moved a.md to f.");
 
+    expect(deps.changed).toHaveBeenCalledTimes(1);
+
     vi.mocked(deps.move).mockImplementationOnce(async (moves) => moves.map(() => undefined));
     await undo.take("undo");
     expect(undo.next("undo")).toBeUndefined();
     expect(undo.next("redo")).toBeUndefined();
+    // The step it dropped changed what Undo offers, though nothing moved.
+    expect(deps.changed).toHaveBeenCalledTimes(2);
 
     undo.record("move", [{ from: "c.md", to: "f/c.md" }], [undefined]);
     expect(undo.next("undo")).toBeUndefined();
+    expect(deps.changed).toHaveBeenCalledTimes(2);
   });
 
   it("runs a second press after the first has landed", async () => {
@@ -123,6 +129,7 @@ describe("taking moves back", () => {
     vi.mocked(deps.move).mockRejectedValueOnce(new Error("offline"));
 
     await expect(undo.take("undo")).rejects.toThrow("offline");
+    expect(deps.changed).toHaveBeenCalledTimes(3);
     await undo.take("undo");
 
     expect(vi.mocked(deps.move).mock.calls.at(-1)?.[0][0].from).toBe("f/a.md");

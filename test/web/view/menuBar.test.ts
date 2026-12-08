@@ -105,6 +105,51 @@ describe("the menu bar", () => {
     expect(menu("Edit")[0]).toEqual({ label: "Undo", command: "flow.undo", enabled: true, chord: "Meta+Z" });
   });
 
+  it("gives Undo and Redo to a tree or gallery with focus and a step to take", async () => {
+    const { commands, keybindings, menu } = setup();
+    let step: "rename" | undefined;
+    for (const [id, word, key] of [
+      ["tree.undoMove", "Undo", "Mod+Z"],
+      ["tree.redoMove", "Redo", "Mod+Shift+Z"],
+    ] as const) {
+      commands.register({
+        id,
+        label: `${word} Move or Rename`,
+        menuLabel: () => `${word} Rename`,
+        when: () => step !== undefined,
+        run: vi.fn(),
+      });
+      keybindings.register({ key, command: id });
+    }
+    const list = document.createElement("ul");
+    list.className = "tree-list";
+    list.tabIndex = 0;
+    document.body.append(list);
+    const history = () => menu("Edit").slice(0, 2);
+
+    try {
+      list.focus();
+      await tick();
+      expect(history()).toEqual([{ role: "undo" }, { role: "redo" }]);
+
+      // A rename landing elsewhere moves no focus and presses no key.
+      step = "rename";
+      commands.changed();
+      await tick();
+      expect(history()).toEqual([
+        { label: "Undo Rename", command: "tree.undoMove", enabled: true, chord: "Meta+Z" },
+        { label: "Redo Rename", command: "tree.redoMove", enabled: true, chord: "Shift+Meta+Z" },
+      ]);
+
+      list.blur();
+      commands.changed();
+      await tick();
+      expect(history()).toEqual([{ role: "undo" }, { role: "redo" }]);
+    } finally {
+      list.remove();
+    }
+  });
+
   it("names whichever of Bookmark and Edit bookmark applies", async () => {
     const { commands, menuBar, menu } = setup();
     let bookmarked = false;

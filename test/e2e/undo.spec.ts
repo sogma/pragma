@@ -55,11 +55,6 @@ test("takes a drag into a folder back with Ctrl+Z, and forward again with Ctrl+S
     await page.keyboard.press("Control+Shift+z");
     await expect(await treeRow(page, `${top}/dst/a.md`)).toBeVisible();
     await expect(announced).toHaveText("Moved a.md to dst.");
-
-    // The same step from the menu, where nothing has focus to take a key.
-    await (await treeRow(page, `${top}/dst`)).click({ button: "right" });
-    await page.locator(".context-menu button", { hasText: "Undo Move" }).click();
-    await expect(await treeRow(page, `${top}/src/a.md`)).toBeVisible();
   } finally {
     await request.post("/api/space/delete", { data: { path: top, trash: false } });
   }

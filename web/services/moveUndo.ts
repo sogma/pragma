@@ -34,6 +34,8 @@ export interface MoveUndoDeps {
   move(moves: readonly EntryMove[], failed: string): Promise<readonly (MoveEntryResponse | undefined)[]>;
   /** Says what a step did, where the writer looks for it. */
   announce(text: string): void;
+  /** Called whenever what Undo or Redo would take back may have changed. */
+  changed(): void;
 }
 
 export interface MoveUndo {
@@ -108,10 +110,11 @@ export function createMoveUndo(deps: MoveUndoDeps): MoveUndo {
       stacks.redo = [];
       push("undo", { kind, moves: done });
       deps.announce(describe(kind, done, false));
+      deps.changed();
     },
     next: (direction) => stacks[direction].at(-1)?.kind,
     take(direction) {
-      const task = running.then(() => take(direction));
+      const task = running.then(() => take(direction)).finally(() => deps.changed());
       running = task.catch(() => undefined);
       return task;
     },

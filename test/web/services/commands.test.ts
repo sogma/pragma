@@ -36,4 +36,17 @@ describe("commands", () => {
     first.dispose(); // stale: must not remove the newer registration
     expect(commands.get("a")?.label).toBe("A2");
   });
+
+  it("tells each listener of a change until it stops listening", () => {
+    const commands = createCommands();
+    const kept = vi.fn();
+    const dropped = vi.fn();
+    commands.onChange(kept);
+    const stop = commands.onChange(dropped);
+    commands.changed();
+    stop();
+    commands.changed();
+    expect(kept).toHaveBeenCalledTimes(2);
+    expect(dropped).toHaveBeenCalledTimes(1);
+  });
 });

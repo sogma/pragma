@@ -278,6 +278,11 @@ function seedForKind(kind: CreateKind | undefined, name: string): { fileName: st
   return { fileName: name };
 }
 
+// Undo takes a move back only while a tree's list or a gallery itself has
+// focus, never the name field a tree draws inside its list: Undo is an
+// editor's or a text field's everywhere else.
+export const entriesHaveFocus = (): boolean => document.activeElement?.matches(".tree-list, .editor-gallery") === true;
+
 export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   const hosts: { owns: (root: PathRoot) => boolean; host: TreeHost }[] = [];
   const hostOf = (root: PathRoot): TreeHost | undefined => hosts.find((entry) => entry.owns(root))?.host;
@@ -289,6 +294,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   const undo = createMoveUndo({
     move: (moves, failed) => deps.move(moves, async () => hostFor(moves[0].from)?.refresh(), failed),
     announce: (text) => deps.announce(text),
+    changed: () => deps.commands.changed(),
   });
 
   const drag = createDragHold<SpaceTreeNode[]>();
@@ -739,11 +745,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   });
   commands.register({ id: "tree.undoMove", label: "Undo Move or Rename", ...takesBack("undo", "Undo") });
   commands.register({ id: "tree.redoMove", label: "Redo Move or Rename", ...takesBack("redo", "Redo") });
-  const undoItems: MenuItem[] = (["tree.undoMove", "tree.redoMove"] as const).map((command) => ({
-    command,
-    group: "undo",
-    keys: () => deps.keybindings.chordsFor(command),
-  }));
   const isFolderRow = (context: CommandContext, arg: unknown) => isDirectory(context, arg as TreeTarget);
   const notFolderRow = (context: CommandContext, arg: unknown) => !isFolderRow(context, arg);
   // A gallery tile opens this menu too (`naming`), where Mod+click opens a
@@ -808,7 +809,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "tree.context", group: "folder" },
     { command: "search.inFolder", group: "folder", when: (_, arg) => inSpace(arg as TreeTarget) },
     copyPathItem({ group: "copy" }),
-    ...undoItems,
     {
       command: "tree.delete",
       group: "delete",
@@ -818,7 +818,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   ]);
   // A right-click on one of several selected rows: only what acts on them all.
   menus.register("tree-selection", [
-    ...undoItems,
     {
       command: "tree.delete",
       group: "delete",
@@ -831,14 +830,10 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     },
   ]);
   deps.keybindings.register({ key: "F2", command: "tree.rename" });
-  // Mod+Z is an editor's or a text field's everywhere else, so it takes a
-  // move back only while a tree's list or a gallery itself has focus, never
-  // the name field a tree draws inside its list.
-  const onEntries = () => document.activeElement?.matches(".tree-list, .editor-gallery") === true;
-  deps.keybindings.register({ key: "Mod+Z", command: "tree.undoMove", when: onEntries });
-  deps.keybindings.register({ key: "Mod+Shift+Z", command: "tree.redoMove", when: onEntries });
+  deps.keybindings.register({ key: "Mod+Z", command: "tree.undoMove", when: entriesHaveFocus });
+  deps.keybindings.register({ key: "Mod+Shift+Z", command: "tree.redoMove", when: entriesHaveFocus });
   if (currentPlatform() !== "mac")
-    deps.keybindings.register({ key: "Ctrl+Y", command: "tree.redoMove", when: onEntries });
+    deps.keybindings.register({ key: "Ctrl+Y", command: "tree.redoMove", when: entriesHaveFocus });
   // A browser opens a window of its own on Mod+N and never hands it to the
   // page, so only the desktop app binds it.
   if (window.pragmaElectron) deps.keybindings.register({ key: "Mod+N", command: "tree.newNote" });

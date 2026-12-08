@@ -407,20 +407,20 @@ describe("dropping", () => {
 // The tree's own moves and renames, taken back through the same move path.
 describe("undoing a move", () => {
   const drop = () => fakeDrag("drop").event;
-  const labelsOf = (menus: ReturnType<typeof harness>["menus"], target: TreeTarget) =>
-    menus
-      .resolve("tree", emptyContext, target)
-      .filter((item) => item.command?.endsWith("Move"))
-      .map((item) => [item.label, item.keys]);
+  const labelOf = (commands: ReturnType<typeof harness>["commands"], id: string) =>
+    commands.isEnabled(id, emptyContext) ? commands.get(id)?.menuLabel?.(emptyContext, undefined) : undefined;
 
   it("moves a dropped entry back, refreshing its tree, and offers Redo after", async () => {
-    const { actions, deps, tree, commands, menus } = harness();
+    const { actions, deps, tree, commands } = harness();
+    const changed = vi.fn();
+    commands.onChange(changed);
     expect(commands.isEnabled("tree.undoMove", emptyContext)).toBe(false);
 
     actions.editing().onDragStart([note]);
     actions.editing().onDrop(drop(), other, "into");
     await vi.waitFor(() => expect(deps.announce).toHaveBeenCalledWith("Moved a.md to other."));
-    expect(labelsOf(menus, { node: other })).toEqual([["Undo Move", ["Ctrl+Z"]]]);
+    expect(labelOf(commands, "tree.undoMove")).toBe("Undo Move");
+    expect(changed).toHaveBeenCalledTimes(1);
 
     vi.mocked(tree.refresh).mockClear();
     await commands.run("tree.undoMove", emptyContext);
@@ -432,15 +432,17 @@ describe("undoing a move", () => {
     );
     expect(tree.refresh).toHaveBeenCalled();
     expect(deps.announce).toHaveBeenLastCalledWith("Moved a.md back to notes.");
-    expect(labelsOf(menus, { node: other })).toEqual([["Redo Move", ["Ctrl+Shift+Z", "Ctrl+Y"]]]);
+    expect(labelOf(commands, "tree.undoMove")).toBeUndefined();
+    expect(labelOf(commands, "tree.redoMove")).toBe("Redo Move");
+    expect(changed).toHaveBeenCalledTimes(2);
   });
 
-  it("names a rename as one, in the menu and the palette", async () => {
-    const { actions, deps, commands, menus } = harness();
+  it("names a rename as one, in the menu bar and the palette", async () => {
+    const { actions, deps, commands } = harness();
     actions.editing().onRenameSubmit(note, "b.md");
     await vi.waitFor(() => expect(deps.announce).toHaveBeenCalledWith("Renamed a.md to b.md."));
 
-    expect(labelsOf(menus, { node: null })).toEqual([["Undo Rename", ["Ctrl+Z"]]]);
+    expect(labelOf(commands, "tree.undoMove")).toBe("Undo Rename");
     expect(commands.get("tree.undoMove")?.label).toBe("Undo Move or Rename");
     await commands.run("tree.undoMove", emptyContext);
     expect(deps.move).toHaveBeenLastCalledWith(
@@ -448,6 +450,30 @@ describe("undoing a move", () => {
       expect.any(Function),
       "Couldn't undo the rename.",
     );
+  });
+
+  // They act on the last step anywhere, never on the row right-clicked.
+  it("leaves Undo and Redo out of a row's menu", async () => {
+    const { actions, deps, commands, menus } = harness();
+    actions.editing().onRenameSubmit(note, "b.md");
+    await vi.waitFor(() => expect(deps.announce).toHaveBeenCalledTimes(1));
+    actions.editing().onRenameSubmit(note, "c.md");
+    await vi.waitFor(() => expect(deps.announce).toHaveBeenCalledTimes(2));
+    await commands.run("tree.undoMove", emptyContext);
+    expect(commands.isEnabled("tree.undoMove", emptyContext)).toBe(true);
+    expect(commands.isEnabled("tree.redoMove", emptyContext)).toBe(true);
+
+    const offered = (menu: string, target: TreeTarget) =>
+      menus.resolve(menu, emptyContext, target).map((item) => item.command);
+    const rows: [string, TreeTarget][] = [
+      ["tree", { node: other }],
+      ["tree", { node: null }],
+      ["tree-selection", { node: note, selection: [note, other] }],
+    ];
+    for (const [menu, target] of rows) {
+      expect(offered(menu, target)).not.toContain("tree.undoMove");
+      expect(offered(menu, target)).not.toContain("tree.redoMove");
+    }
   });
 
   it("takes Mod+Z only while a tree's list or a gallery itself has focus", async () => {

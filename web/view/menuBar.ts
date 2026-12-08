@@ -21,6 +21,7 @@ import type { MenuItem, MenuRegistry, ResolvedMenuItem } from "../services/menus
 import { assistantHidden, formatColumn, shortcuts, sidebarHidden } from "../services/settings.ts";
 import { loadRecentSpaces, type RecentSpaces, recentSpaceRows } from "../services/spaceSwitch.ts";
 import type { Tabs } from "../services/tabs.ts";
+import { entriesHaveFocus } from "../services/treeActions.ts";
 
 export interface MenuBarDeps {
   commands: CommandRegistry;
@@ -41,7 +42,9 @@ export interface MenuBar {
 
 // One of Pragma's commands, as any menu names one, or one of macOS's own
 // items by role. With both, the role stands in while the command doesn't
-// apply. `chord` is a role's shortcut, in place of its own.
+// apply, but not while the row's own `when` leaves it out: that row gives
+// its place to the one beside it. `chord` is a role's shortcut, in place of
+// its own.
 type Row = MenuItem & { role?: MenuBarRole; chord?: string };
 
 interface BarMenu {
@@ -55,6 +58,9 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
   // Of two commands that apply one at a time, the one that does.
   const applies = (command: string) => (context: CommandContext) => commands.isEnabled(command, context);
   const unless = (command: string) => (context: CommandContext) => !commands.isEnabled(command, context);
+  // A tree's Undo and Redo, while a tree or a gallery has the focus they act from.
+  const inTree = (command: string) => (context: CommandContext) => entriesHaveFocus() && applies(command)(context);
+  const notInTree = (command: string) => (context: CommandContext) => !inTree(command)(context);
   return [
     {
       label: "Pragma",
@@ -99,9 +105,12 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
     {
       label: "Edit",
       rows: [
-        // A Flow canvas keeps its own history, which a field's Undo can't reach.
-        { command: "flow.undo", label: "Undo", role: "undo", group: "history" },
-        { command: "flow.redo", label: "Redo", role: "redo", group: "history" },
+        // A tree's moves and renames, else a Flow canvas's own history, which
+        // a field's Undo can't reach, else macOS's.
+        { command: "tree.undoMove", when: inTree("tree.undoMove"), group: "history" },
+        { command: "flow.undo", label: "Undo", role: "undo", when: notInTree("tree.undoMove"), group: "history" },
+        { command: "tree.redoMove", when: inTree("tree.redoMove"), group: "history" },
+        { command: "flow.redo", label: "Redo", role: "redo", when: notInTree("tree.redoMove"), group: "history" },
         { role: "cut", group: "clipboard" },
         { role: "copy", group: "clipboard" },
         { role: "paste", group: "clipboard" },
@@ -187,6 +196,7 @@ export function wireMenuBar(deps: MenuBarDeps): MenuBar | undefined {
   });
 
   function describeRow(row: Row, context: CommandContext): MenuBarItem | undefined {
+    if (row.when?.(context, undefined) === false) return undefined;
     if (row.command === undefined && row.submenu === undefined && row.role !== undefined) return roleItem(row);
     const [resolved] = deps.menus.resolveItems([row], context, undefined, { keepInapplicable: true });
     if (row.role !== undefined && (resolved === undefined || resolved.disabled)) return roleItem(row);
@@ -250,8 +260,9 @@ export function wireMenuBar(deps: MenuBarDeps): MenuBar | undefined {
   // Capturing, so an event a surface stops on its way still counts.
   for (const type of ["focusin", "keyup", "pointerup"]) listen(document, type, sync, true);
   listen(window, "focus", () => void refreshSpaces());
-  const { tabs } = deps;
-  for (const change of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed, tabs.onHistoryChange]) change(sync);
+  const { tabs, commands } = deps;
+  for (const change of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed, tabs.onHistoryChange, commands.onChange])
+    change(sync);
   for (const setting of [bookmarks, shortcuts, formatColumn, sidebarHidden, assistantHidden]) setting.subscribe(sync);
   void refreshSpaces();
   return { sync, refreshSpaces: () => void refreshSpaces() };

@@ -35,10 +35,16 @@ export interface CommandRegistry {
   isEnabled(id: string, context: CommandContext, arg?: unknown): boolean;
   // Runs `id` when it exists and applies. Resolves to whether it ran.
   run(id: string, context: CommandContext, arg?: unknown): Promise<boolean>;
+  // A command whose `when` or `menuLabel` turns on something no focus, key or
+  // click marks, such as a server's answer, calls `changed` when it turns: a
+  // menu that stays drawn (macOS's menu bar) listens to describe it again.
+  changed(): void;
+  onChange(listener: () => void): () => void;
 }
 
 export function createCommands(): CommandRegistry {
   const commands = new Map<string, Command>();
+  const listeners = new Set<() => void>();
 
   function isEnabled(id: string, context: CommandContext, arg?: unknown): boolean {
     const command = commands.get(id);
@@ -60,6 +66,13 @@ export function createCommands(): CommandRegistry {
       if (!command || !isEnabled(id, context, arg)) return false;
       await command.run(context, arg);
       return true;
+    },
+    changed() {
+      for (const listener of listeners) listener();
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
 }
