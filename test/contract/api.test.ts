@@ -294,6 +294,13 @@ describe("API contract", () => {
       "search-fixture/inner/b.md",
     ]);
     expect(await search("q=%20")).toEqual({ files: [], truncated: false });
+    // A folder the tree never shows finds nothing, though the walk starts there.
+    await mkdir(path.join(testServer.spaceRoot, ".search-fixture"), { recursive: true });
+    await writeFile(path.join(testServer.spaceRoot, ".search-fixture/c.md"), "zebrafinch\n");
+    for (const dir of [".search-fixture", "search-fixture/../.search-fixture", "..", "search-fixture/nowhere"]) {
+      expect(await search(`q=zebrafinch&dir=${encodeURIComponent(dir)}`)).toEqual({ files: [], truncated: false });
+    }
+    await rm(path.join(testServer.spaceRoot, ".search-fixture"), { recursive: true });
     await rm(path.join(testServer.spaceRoot, "search-fixture"), { recursive: true });
   });
 

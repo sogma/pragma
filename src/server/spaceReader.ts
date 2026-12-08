@@ -26,7 +26,7 @@ import {
 import { cut, filesNamedBy, fromRoot } from "./pathContext.ts";
 import { presetPaths } from "./presets.ts";
 import { namedEntryPath, PathAccessError } from "./rootedFiles.ts";
-import { libraryTree, readInScope, scopeTree, searchLibrary, searchScope } from "./scopedReads.ts";
+import { libraryTree, readInScope, type SearchMatch, scopeTree, searchFiles } from "./scopedReads.ts";
 import { readLibraryFile } from "./spaceFiles.ts";
 import { isPrivateFile, isSpaceListedFile, listRootPaths, spaceListing } from "./tree.ts";
 
@@ -387,20 +387,24 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   }
 
   const matchLine = (text: string) => (limits.line ? oneLine(text, limits.line) : text);
+  type Name = (inside: string, folder?: boolean) => string;
+  // A match as the model is shown it: the entry, then its link.
+  const shownMatch = (match: SearchMatch, shown: Name, note: Name) => {
+    if ("line" in match) return `${shown(match.path)}:${match.line}${note(match.path)}: ${matchLine(match.text)}`;
+    if ("tag" in match) return `${shown(match.path)}${note(match.path)}: tagged ${match.tag}`;
+    const folder = match.type === "directory";
+    return `${shown(match.path, folder)}${note(match.path, folder)}`;
+  };
 
   async function searchIn(library: ReaderLibrary, inside: string, written: string, wanted: string): Promise<string> {
     const found = await findInLibrary(library, inside, "directory");
     if (found === undefined) return noFolder(written);
-    const matches = await searchLibrary(library.dir, found, wanted, limits.matches + 1);
+    const at = { dir: library.dir, root: { library: library.id } };
+    const matches = await searchFiles(spaceRoot, { at, folder: found, query: wanted, limit: limits.matches + 1 });
     if (matches.length === 0) return `Nothing in ${atLibrary(library, found, true)} matches "${wanted}".`;
-    const lines = matches
-      .slice(0, limits.matches)
-      .map((match) =>
-        match.line === undefined
-          ? libraryLinked(library, match.path, match.type === "directory")
-          : `${atLibrary(library, match.path)}:${match.line}${linkNote(libraryAddress(library, match.path))}: ` +
-            matchLine(match.text ?? ""),
-      );
+    const shown: Name = (entry, folder) => atLibrary(library, entry, folder);
+    const note: Name = (entry, folder) => linkNote(libraryAddress(library, entry), folder);
+    const lines = matches.slice(0, limits.matches).map((match) => shownMatch(match, shown, note));
     return spendMatches(lines, matches.length > limits.matches);
   }
 
@@ -418,11 +422,15 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       if (found === undefined || !isWithin(scope, found) || isHiddenPath(found)) return noFolder(folder);
       dir = found;
     }
-    const matches = (await searchScope(spaceRoot, dir, wanted)).filter((match) => match.path !== options.withheld);
+    const matches = await searchFiles(spaceRoot, {
+      at: { dir: spaceRoot, root: "space" },
+      folder: dir,
+      query: wanted,
+      limit: limits.matches + 1,
+      withheld: options.withheld,
+    });
     if (matches.length === 0) return `Nothing in ${dir === scope ? where : show(dir, true)} matches "${wanted}".`;
-    const lines = matches
-      .slice(0, limits.matches)
-      .map((match) => `${show(match.path)}:${match.line}${linkNote(match.path)}: ${matchLine(match.text)}`);
+    const lines = matches.slice(0, limits.matches).map((match) => shownMatch(match, show, linkNote));
     return spendMatches(lines, matches.length > limits.matches);
   }
 
@@ -622,7 +630,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     );
   const each = [options.linkTo && "the link to name it by", options.descriptions && "its description when it has one"];
   const extras = each.filter(Boolean).join(" and ");
-  const query = z.string().describe("The text to look for");
+  const query = z.string().describe("The text to look for, with any `tag:name` terms");
   const searchInput: z.ZodRawShape = inLibraries
     ? {
         query,
@@ -659,7 +667,9 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       description:
         `Search the text of the files in ${where} for a word or phrase, ignoring case, to find where ` +
         `something is mentioned. Gives each matching line with its file${options.linkTo ? ", that file's link" : ""} ` +
-        "and line number." +
+        "and line number. A `tag:name` term keeps only the files carrying that tag or one nested under it; a " +
+        "query of tags alone gives where each file writes them. Presets, such as templates, are left out" +
+        (inLibraries ? " unless the folder searched is theirs." : ": list their folder instead.") +
         (inLibraries
           ? " Pass a library's address as folder to search it: there it also finds the files and folders whose " +
             "names hold the text, given with no line number, since a library is mostly pictures and video."

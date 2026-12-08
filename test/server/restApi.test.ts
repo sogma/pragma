@@ -89,6 +89,15 @@ describe("the REST surface", () => {
     expect((await call("/search")).status).toBe(400);
   });
 
+  it("keeps the documents carrying a tag: term's tag", async () => {
+    writeFileSync(path.join(space, "moth.md"), "---\ntags: [moth]\n---\nA #moth lamp\n");
+    expect((await call("/search?q=tag%3Amoth")).body.matches).toEqual([
+      { path: "moth.md", tag: "moth" },
+      { path: "moth.md", line: 4, text: "A #moth lamp" },
+    ]);
+    expect((await call("/search?q=tag%3Amoth%20banana")).body.matches).toEqual([]);
+  });
+
   it("serves Pragma's spec a section at a time", async () => {
     const listing = (await call("/spec")).body;
     expect(listing.sections).toEqual(expect.arrayContaining(["tables", "flows"]));

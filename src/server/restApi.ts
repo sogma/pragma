@@ -17,13 +17,16 @@ import { FlowAlreadyRunningError, runFlowHeadless, UnattendedRunRefusedError } f
 import { findSection, outlineOf, sectionText } from "./markdownSections.ts";
 import { loadProtocolSpec, sectionAnchors } from "./protocolSpec.ts";
 import { runnableFlows } from "./runnableFlows.ts";
-import { searchSpaceFiles } from "./tree.ts";
+import { searchFiles } from "./scopedReads.ts";
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(body, null, 2));
 }
+
+// What one search gives, as the MCP tool's.
+const SEARCH_MATCHES = 50;
 
 const notFound = (res: ServerResponse, path: string) => send(res, 404, { error: `No such file: ${path}` });
 
@@ -99,7 +102,8 @@ export async function handleRestRequest(
       send(res, 400, { error: "Pass a query as ?q=" });
       return true;
     }
-    send(res, 200, { matches: await searchSpaceFiles(spaceRoot, query) });
+    const at = { dir: spaceRoot, root: "space" as const };
+    send(res, 200, { matches: await searchFiles(spaceRoot, { at, folder: "", query, limit: SEARCH_MATCHES }) });
     return true;
   }
 

@@ -330,18 +330,10 @@ export async function filterPrivateNodes(spaceRoot: string, nodes: SpaceTreeNode
   return result;
 }
 
-export interface SpaceSearchMatch {
-  path: string;
-  line: number;
-  text: string;
-}
-
-const MAX_SEARCH_MATCHES = 50;
-
 // Deliberately narrower than the tree's own visibility, which includes
-// images: a substring scan reads every returned path as utf8 text (below),
-// which would just decode binary image bytes into garbage. So this stays
-// scoped to genuinely text files rather than "whatever the tree shows."
+// images: a search reads every searchable path as utf8 text, which would
+// just decode binary image bytes into garbage. So this stays scoped to
+// genuinely text files rather than "whatever the tree shows."
 const SEARCHED_KINDS = new Set<FileKind>(["note", "screenplay", "table", "class", "flow", "applet"]);
 
 /** Whether a search reads a file's text: a document, never media. */
@@ -359,34 +351,8 @@ function flattenFilePaths(nodes: SpaceTreeNode[]): string[] {
   return paths;
 }
 
-/** Every text file the space tree shows, space-relative, in tree order —
- * what both searches walk — under the folder `dir` when given. */
+/** Every text file the space tree shows, space-relative, in tree order,
+ * under the folder `dir` when given: what the Search view walks. */
 export async function searchableFiles(spaceRoot: string, dir = ""): Promise<string[]> {
   return flattenFilePaths(await buildTree(path.join(spaceRoot, ...dir.split("/")), spaceRoot));
-}
-
-/** Plain in-process, case-insensitive substring scan across every text file
- * the space tree shows, under `dir` when given — no `rg` dependency, fine at
- * personal-space scale. The agent tools' search: private documents skipped,
- * raw lines, first 50 matches. */
-export async function searchSpaceFiles(spaceRoot: string, query: string, dir = ""): Promise<SpaceSearchMatch[]> {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-
-  const matches: SpaceSearchMatch[] = [];
-
-  for (const relativePath of await searchableFiles(spaceRoot, dir)) {
-    if (matches.length >= MAX_SEARCH_MATCHES) break;
-
-    const content = await readFile(path.join(spaceRoot, relativePath), "utf8");
-    if (isPrivateContent(relativePath, content)) continue;
-    const lines = content.split("\n");
-    for (let i = 0; i < lines.length && matches.length < MAX_SEARCH_MATCHES; i++) {
-      if (lines[i].toLowerCase().includes(needle)) {
-        matches.push({ path: relativePath, line: i + 1, text: lines[i].trim() });
-      }
-    }
-  }
-
-  return matches;
 }

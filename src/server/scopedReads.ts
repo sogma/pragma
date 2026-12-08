@@ -9,27 +9,19 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceTreeNode } from "../protocol/api.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
-import { isWithin } from "../protocol/rootedPath.ts";
+import { formatRootedPath, isLibraryRoot, isWithin } from "../protocol/rootedPath.ts";
+import { readSearchQuery } from "../protocol/searchQuery.ts";
+import type { IndexRoot } from "./documentIndex.ts";
+import { presetPaths } from "./presets.ts";
 import { absent } from "./rootedFiles.ts";
 import { readSpaceFile, resolveWithinSpace } from "./spaceFiles.ts";
-import {
-  buildTree,
-  filterPrivateNodes,
-  isSearchableFile,
-  type SpaceSearchMatch,
-  searchSpaceFiles,
-  spaceListing,
-} from "./tree.ts";
+import { carrying, matchingLines, writtenTags } from "./spaceSearch.ts";
+import { buildTree, filterPrivateNodes, isSearchableFile, spaceListing } from "./tree.ts";
 
 /** The scope's folder as the space tree shows it, private files left out. */
 export async function scopeTree(spaceRoot: string, scope: string): Promise<SpaceTreeNode[]> {
   const dir = path.join(spaceRoot, ...scope.split("/"));
   return filterPrivateNodes(spaceRoot, await buildTree(dir, spaceRoot, "space", spaceListing()));
-}
-
-/** The agent search over the scope's text files. */
-export function searchScope(spaceRoot: string, scope: string, query: string): Promise<SpaceSearchMatch[]> {
-  return searchSpaceFiles(spaceRoot, query, scope);
 }
 
 /** A file's text by its space-relative path, through the space's privacy
@@ -48,46 +40,68 @@ export async function libraryTree(libraryDir: string, folder: string): Promise<S
   return filterPrivateNodes(libraryDir, await buildTree(dir, libraryDir, "library"));
 }
 
-/** One match in a library: an entry whose name holds the query, or a line of
- * a document that does. */
-export interface LibraryMatch {
-  path: string;
-  type: "file" | "directory";
-  line?: number;
-  text?: string;
+/** One match of a model's search: a line of a document, a tag one carries
+ * in its properties, or, in a library, an entry whose name holds the text. */
+export type SearchMatch =
+  | { path: string; line: number; text: string }
+  | { path: string; tag: string }
+  | { path: string; type: "file" | "directory" };
+
+export interface SearchAsked {
+  /** The space or a library, and the folder in it searched, "" for its top. */
+  at: IndexRoot;
+  folder: string;
+  query: string;
+  /** The most matches given. */
+  limit: number;
+  /** A file never shown, by its path in the root. */
+  withheld?: string;
 }
 
-/** A library's search under `folder`, in tree order, up to `limit` matches.
- * Names count as well as text: a library is mostly media, which has no text
- * to find, and a list of a large folder stops long before its end. */
-export async function searchLibrary(
-  libraryDir: string,
-  folder: string,
-  query: string,
-  limit: number,
-): Promise<LibraryMatch[]> {
-  const needle = query.trim().toLowerCase();
-  const matches: LibraryMatch[] = [];
-  if (!needle) return matches;
+/** A model's search, in tree order: each line holding the query's text,
+ * ignoring case, in a document carrying every tag its `tag:` terms name. In
+ * a library names count too: it is mostly media, which has no text to find,
+ * and a list of a large folder stops long before its end. A preset is found
+ * only by a search narrowed to its folder, as the Search view finds one. */
+export async function searchFiles(spaceRoot: string, asked: SearchAsked): Promise<SearchMatch[]> {
+  const { at, folder, limit } = asked;
+  const { tags: wanted, text: needle } = readSearchQuery(asked.query);
+  const matches: SearchMatch[] = [];
+  if (!needle && wanted.length === 0) return matches;
+  const inLibrary = isLibraryRoot(at.root);
+  const named = (name: string) => inLibrary && needle !== "" && name.toLowerCase().includes(needle.toLowerCase());
+  const tagged = wanted.length > 0 ? await carrying(at, wanted) : undefined;
+  const isPresetPath = presetPaths(spaceRoot);
+  const isPreset = (inside: string) => isPresetPath(formatRootedPath({ root: at.root, path: inside }));
+  const amongPresets = isPreset(folder);
+  const add = (match: SearchMatch) => {
+    if (matches.length < limit) matches.push(match);
+  };
+
   const visit = async (nodes: readonly SpaceTreeNode[]): Promise<void> => {
     for (const node of nodes) {
       if (matches.length >= limit) return;
-      if (node.name.toLowerCase().includes(needle)) matches.push({ path: node.path, type: node.type });
+      if (node.path === asked.withheld || (!amongPresets && isPreset(node.path))) continue;
       if (node.type === "directory") {
+        if (!tagged && named(node.name)) add({ path: node.path, type: "directory" });
         await visit(node.children ?? []);
         continue;
       }
-      if (!isSearchableFile(node.path)) continue;
-      const content = await readFile(path.join(libraryDir, ...node.path.split("/")), "utf8").catch(() => "");
-      if (isPrivateContent(node.path, content)) continue;
-      for (const [index, line] of content.split("\n").entries()) {
-        if (matches.length >= limit) return;
-        if (line.toLowerCase().includes(needle)) {
-          matches.push({ path: node.path, type: "file", line: index + 1, text: line.trim() });
-        }
+      const tags = tagged?.get(node.path);
+      if (tagged && !tags) continue;
+      // A file read as gone is left out whole: nothing says it isn't private.
+      let content: string | undefined;
+      if (isSearchableFile(node.path)) {
+        content = await readFile(path.join(at.dir, ...node.path.split("/")), "utf8").catch(() => undefined);
+        if (content === undefined || isPrivateContent(node.path, content)) continue;
       }
+      if (named(node.name)) add({ path: node.path, type: "file" });
+      if (content === undefined) continue;
+      const hits = tags && !needle ? writtenTags(tags, wanted) : matchingLines(content, needle);
+      for (const hit of hits) add({ path: node.path, ...hit });
     }
   };
-  await visit(await libraryTree(libraryDir, folder));
+  const dir = path.join(at.dir, ...folder.split("/"));
+  await visit(await buildTree(dir, at.dir, inLibrary ? "library" : "space"));
   return matches;
 }

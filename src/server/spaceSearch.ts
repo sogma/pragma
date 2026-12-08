@@ -1,14 +1,17 @@
-// The Search view's search: each file searched as what its kind holds, not
-// as its source. A Table, Class or Flow is markup on disk, and a
-// line match there is mostly noise — every one of them has a <title>, a
-// data-type, a <select> — so those are read through their own readers and
-// matched by value. Text documents and Applets match by line.
+// The space's searches: the Search view's, here, and a model's (scopedReads.ts),
+// which shares its line match, its `tag:` terms and its walk. A `tag:` term
+// keeps the documents carrying the tag, as the document index has them; a
+// query of tags alone lists where each document writes them.
 //
-// The agent tools' search (tree.ts) stays on raw lines: an agent goes on to
-// read and edit the raw file.
+// What a match is differs on purpose. The Search view searches each file as
+// what its kind holds: a Table, Class or Flow is markup on disk, and a line
+// match there is mostly noise (every one has a <title>, a data-type, a
+// <select>), so those are matched by value. A model's search stays on raw
+// lines: a model goes on to read and edit the raw file.
 //
-// A `tag:` term keeps the documents carrying the tag, as the document index
-// has them. A query of tags alone lists where each document writes them.
+// So does privacy. The Search view is the person searching their own space,
+// private documents included; a model's search never shows one. Each search
+// holds its own rule rather than taking it as an option a caller could miss.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse } from "../protocol/api.ts";
@@ -19,8 +22,10 @@ import { readSearchQuery } from "../protocol/searchQuery.ts";
 import { readTableFile } from "../protocol/tableFile.ts";
 import { isTagOrNested } from "../protocol/tags.ts";
 import { isClassFile, isFlowFile, isTableFile, type MetadataEntry } from "../protocol/types.ts";
-import { documentIndex, type IndexedTag } from "./documentIndex.ts";
+import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
+import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { presetPaths } from "./presets.ts";
+import { resolveWithinSpace } from "./spaceFiles.ts";
 import { searchableFiles } from "./tree.ts";
 
 // A value shown on one row: a multi-line prompt reads as one line.
@@ -92,6 +97,15 @@ async function structuredValues(filePath: string): Promise<Value[] | undefined> 
   return values.length > 0 ? values : undefined;
 }
 
+/** The lines of `content` holding `needle`, ignoring case, each counted
+ * from 1 and trimmed. */
+export function matchingLines(content: string, needle: string): { line: number; text: string }[] {
+  const lowered = needle.toLowerCase();
+  return content
+    .split("\n")
+    .flatMap((text, index) => (text.toLowerCase().includes(lowered) ? [{ line: index + 1, text: text.trim() }] : []));
+}
+
 async function textHits(filePath: string, needle: string): Promise<SpaceSearchHit[]> {
   const values = await structuredValues(filePath);
   if (values) {
@@ -99,36 +113,59 @@ async function textHits(filePath: string, needle: string): Promise<SpaceSearchHi
       .filter(({ text }) => text.toLowerCase().includes(needle))
       .map(({ label, text }) => ({ label, text: oneLine(text) }));
   }
-  return (await readFile(filePath, "utf8"))
-    .split("\n")
-    .flatMap((text, index) => (text.toLowerCase().includes(needle) ? [{ line: index + 1, text: text.trim() }] : []));
+  return matchingLines(await readFile(filePath, "utf8"), needle);
 }
 
-// Where a document writes the tags a query asks for: a line once for the tags
-// written on it, and a property's tag by its key.
-function tagHits(tags: readonly IndexedTag[], wanted: readonly string[]): SpaceSearchHit[] {
-  const hits: SpaceSearchHit[] = [];
+/** Where a document writes the tags a query asks for: a line once for the
+ * tags written on it, and a property's tag by its name. */
+export function writtenTags(
+  tags: readonly IndexedTag[],
+  wanted: readonly string[],
+): ({ line: number; text: string } | { tag: string })[] {
+  const written: ({ line: number; text: string } | { tag: string })[] = [];
   const lines = new Set<number>();
   for (const tag of tags) {
     if (!wanted.some((name) => isTagOrNested(tag.name, name))) continue;
-    if (tag.line === undefined) hits.push({ label: "tags", text: tag.name });
+    if (tag.line === undefined) written.push({ tag: tag.name });
     else if (!lines.has(tag.line)) {
       lines.add(tag.line);
-      hits.push({ line: tag.line, text: (tag.text ?? "").trim() });
+      written.push({ line: tag.line, text: (tag.text ?? "").trim() });
     }
   }
-  return hits;
+  return written;
 }
 
-// The documents carrying every tag in `wanted`, each with its tags.
-async function carrying(spaceRoot: string, wanted: readonly string[]): Promise<Map<string, IndexedTag[]>> {
+/** The documents in a root carrying every tag in `wanted`, by their paths
+ * in it, each with its tags. */
+export async function carrying(root: IndexRoot, wanted: readonly string[]): Promise<Map<string, IndexedTag[]>> {
   const found = new Map<string, IndexedTag[]>();
-  for (const document of await documentIndex().tagged({ dir: spaceRoot, root: "space" })) {
+  for (const document of await documentIndex().tagged(root)) {
     const carries = (name: string) => document.tags.some((tag) => isTagOrNested(tag.name, name));
     if (wanted.every(carries)) found.set(document.path, document.tags);
   }
   return found;
 }
+
+// The folder a search is narrowed to, as the disk spells it, or undefined for
+// one the tree never shows: outside the space, through a link, or under a
+// dotted folder such as `.trash/`. The walk starts there, so this is what
+// keeps a written `dir` from reaching anything the whole space's walk skips.
+function narrowedFolder(spaceRoot: string, dir: string): string | undefined {
+  let absolute: string;
+  try {
+    absolute = resolveWithinSpace(spaceRoot, dir);
+  } catch {
+    return undefined;
+  }
+  if (hiddenBelow(spaceRoot, absolute)) return undefined;
+  return path.relative(pathOnDisk(spaceRoot), pathOnDisk(absolute)).split(path.sep).join("/");
+}
+
+const walked = (spaceRoot: string, dir: string) =>
+  searchableFiles(spaceRoot, dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+    throw error;
+  });
 
 /** Case-insensitive substring search over every file the space tree shows,
  * under `dir` when given, private documents included — this is the person
@@ -141,23 +178,25 @@ export async function searchSpaceContent(
 ): Promise<SpaceSearchResponse> {
   const { tags: wanted, text } = readSearchQuery(query);
   const needle = text.toLowerCase();
-  if (!needle && wanted.length === 0) return { files: [], truncated: false };
-  const tagged = wanted.length > 0 ? await carrying(spaceRoot, wanted) : undefined;
+  const dir = options.dir === undefined ? "" : narrowedFolder(spaceRoot, options.dir);
+  if ((!needle && wanted.length === 0) || dir === undefined) return { files: [], truncated: false };
+  const tagged = wanted.length > 0 ? await carrying({ dir: spaceRoot, root: "space" }, wanted) : undefined;
 
-  const prefix = options.dir ? `${options.dir}/` : "";
   // A preset is found only by a search narrowed to its folder: the rest of
   // the space is its content, which never holds one.
   const isPreset = presetPaths(spaceRoot);
-  const amongPresets = options.dir !== undefined && isPreset(options.dir);
+  const amongPresets = dir !== "" && isPreset(dir);
   const files: SpaceSearchFile[] = [];
   let count = 0;
 
-  for (const relativePath of await searchableFiles(spaceRoot)) {
-    if (!relativePath.startsWith(prefix)) continue;
+  for (const relativePath of await walked(spaceRoot, dir)) {
     if (!amongPresets && isPreset(relativePath)) continue;
     const tags = tagged?.get(relativePath);
     if (tagged && !tags) continue;
-    const hits = tags && !needle ? tagHits(tags, wanted) : await textHits(path.join(spaceRoot, relativePath), needle);
+    const hits =
+      tags && !needle
+        ? writtenTags(tags, wanted).map((hit) => ("tag" in hit ? { label: "tags", text: hit.tag } : hit))
+        : await textHits(path.join(spaceRoot, relativePath), needle);
     if (hits.length === 0) continue;
     const room = options.maxMatches - count;
     files.push({ path: relativePath, matches: hits.slice(0, room) });

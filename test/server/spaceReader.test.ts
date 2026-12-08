@@ -82,6 +82,35 @@ it("holds each matching line to its limit", async () => {
   expect(found.length).toBeLessThan(220);
 });
 
+describe("a search", () => {
+  it("says there are more when the matches pass the limit", async () => {
+    write("many.md", "needle\n".repeat(60));
+    const found = (await reader().search("needle")).split("\n");
+    expect(found).toHaveLength(51);
+    expect(found[49]).toBe("many.md:50: needle");
+    expect(found[50]).toBe("(There are more. Search for something narrower to see them.)");
+  });
+
+  it("keeps the files carrying a tag: term's tag, and gives where each writes it for tags alone", async () => {
+    write("moths/a.md", "---\ntags: [Moth]\n---\n\nThe #moth/luna lamp\n");
+    write("moths/b.md", "A moth lamp, untagged\n");
+    write("moths/secret.md", `${PRIVATE}A #moth lamp\n`);
+    const files = reader();
+    expect(await files.search("tag:moth")).toBe("moths/a.md: tagged Moth\nmoths/a.md:5: The #moth/luna lamp");
+    expect(await files.search("tag:moth/luna lamp")).toBe("moths/a.md:5: The #moth/luna lamp");
+    expect(await files.search("tag:moth lantern")).toBe('Nothing in the space matches "tag:moth lantern".');
+  });
+
+  it("leaves presets out unless the folder searched is theirs", async () => {
+    write("_presets.json", '{ "templates": ["presets/templates/"] }\n');
+    write("presets/templates/Meeting.md", "Attendees:\n");
+    write("meetings/monday.md", "Attendees: Lina\n");
+    const files = reader();
+    expect(await files.search("attendees")).toBe("meetings/monday.md:1: Attendees: Lina");
+    expect(await files.search("attendees", "presets/templates")).toBe("presets/templates/Meeting.md:1: Attendees:");
+  });
+});
+
 describe("what a read admits", () => {
   it("reads only what the tree lists where only the listed are read", async () => {
     write("_tags.json", '{"tags": {}}\n');
@@ -155,6 +184,15 @@ describe("a library", () => {
 
   it("finds entries by name as well as text, and nothing in a private note", async () => {
     expect(await reader({ libraries: footage() }).search("tunnel", "lib:footage")).toBe(
+      ["lib:footage/day 1/notes.md:3: The tunnel shot. [Kit](kit.md)", "lib:footage/day 1/Tunnel wide.png"].join("\n"),
+    );
+  });
+
+  it("leaves out a folder of it the space lists as presets, unless that is the folder searched", async () => {
+    write("_presets.json", '{ "templates": ["lib:footage/day 1/"] }\n');
+    const files = reader({ libraries: footage() });
+    expect(await files.search("tunnel", "lib:footage")).toBe('Nothing in lib:footage/ matches "tunnel".');
+    expect(await files.search("tunnel", "lib:footage/day 1")).toBe(
       ["lib:footage/day 1/notes.md:3: The tunnel shot. [Kit](kit.md)", "lib:footage/day 1/Tunnel wide.png"].join("\n"),
     );
   });
