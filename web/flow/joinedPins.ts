@@ -4,7 +4,7 @@
 // canvas measures them as it measures pins, ahead of the hidden ones.
 import {
   getHandleBounds,
-  type Handle,
+  type HandleBounds,
   type InternalNodeBase,
   Position,
   type HandleType as XYHandleType,
@@ -45,8 +45,8 @@ export function measureHandles(
   scale: number,
   nodeId: string,
   type: XYHandleType,
-): Handle[] {
-  const joined = [...el.querySelectorAll<HTMLElement>(`.flow-joined-pin.${type}`)].map((pin): Handle => {
+): HandleBounds[] {
+  const joined = [...el.querySelectorAll<HTMLElement>(`.flow-joined-pin.${type}`)].map((pin): HandleBounds => {
     const box = pin.getBoundingClientRect();
     return {
       id: pin.dataset.handleid ?? null,
@@ -67,7 +67,7 @@ export function measureHandles(
 
 /** One point per side where every wire into a collapsed card meets when no
  * joined pin names its port: the handle lookup falls back to an id-less entry. */
-export function meetingPoint(nodeId: string, type: XYHandleType, x: number, y: number): Handle {
+export function meetingPoint(nodeId: string, type: XYHandleType, x: number, y: number): HandleBounds {
   const position = type === "target" ? Position.Left : Position.Right;
   return { id: null, nodeId, type, position, x, y, width: 0, height: 0 };
 }

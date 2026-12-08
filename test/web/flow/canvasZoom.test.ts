@@ -10,7 +10,7 @@ function mountZoom(transform: Transform, nodeLookup = new Map<string, InternalNo
   const elements = createFlowElements();
   elements.pane.getBoundingClientRect = () => new DOMRect(100, 50, 800, 600);
   const panZoom = {
-    setViewport: vi.fn<PanZoomInstance["setViewport"]>(async () => undefined),
+    setViewport: vi.fn<PanZoomInstance["setViewport"]>(async () => true),
     scaleTo: vi.fn<PanZoomInstance["scaleTo"]>(async () => true),
   };
   createCanvasZoom({

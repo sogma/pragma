@@ -2,7 +2,7 @@ import {
   type Connection,
   ConnectionMode,
   type ConnectionState,
-  type Handle,
+  type HandleBounds,
   type InternalNodeBase,
   infiniteExtent,
   initialConnection,
@@ -184,7 +184,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const history = createFlowHistory(elements.root);
 
   let connectionState: ConnectionState = initialConnection;
-  let fromHandle: Handle | null = null;
+  let fromHandle: HandleBounds | null = null;
   let nextNodeSuffix = 1;
   // The flow's consent prompt, permissions panel, and dialog chain
   // (services/capabilityBroker.ts), scoped to the canvas host while a flow
@@ -223,7 +223,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     return ports.find((p) => p.id === handleId)?.type ?? null;
   }
 
-  function findHandle(nodeId: string, handleId: string | null, type: XYHandleType): Handle | null {
+  function findHandle(nodeId: string, handleId: string | null, type: XYHandleType): HandleBounds | null {
     const bounds = nodeLookup.get(nodeId)?.internals.handleBounds?.[type];
     // Only a collapsed node's id-less stand-in takes any id: on an open card
     // a wire naming a missing port would land on the wrong pin.
@@ -497,9 +497,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     renderEdges();
   }
 
-  // Mounts an already-constructed FlowNodeInstance (fresh or loaded from
-  // disk): the card itself comes from nodeCard.ts; this places it, records
-  // it for xyflow, measures it, and wires XYDrag.
+  // Mounts a FlowNodeInstance, fresh or loaded from disk: places the card nodeCard.ts builds,
+  // records it for xyflow, measures it, and wires XYDrag.
   function mountNode(flowNode: FlowNodeInstance): void {
     if (!FLOW_NODE_REGISTRY[flowNode.type]) return;
     flowNodeById.set(flowNode.id, flowNode);
@@ -513,6 +512,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
         positionAbsolute: { ...flowNode.position },
         z: 0,
         userNode: { id: flowNode.id, position: flowNode.position, data: {} } as NodeBase,
+        isParent: false,
       },
     };
     nodeLookup.set(flowNode.id, internal);

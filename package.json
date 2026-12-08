@@ -93,7 +93,7 @@
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
-    "@xyflow/system": "^0.0.84",
+    "@xyflow/system": "^1.0.1",
     "codemirror": "^6.0.2",
     "d3-force-3d": "^3.0.6",
     "electron": "^45.5.0",

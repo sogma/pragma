@@ -9,7 +9,7 @@ import {
   type ConnectionState,
   getBezierPath,
   getStraightPath,
-  type Handle,
+  type HandleBounds,
   type InternalNodeBase,
   Position,
   type Transform,
@@ -44,7 +44,7 @@ export interface WiresDeps {
   viewport: HTMLElement;
   graph(): FlowGraph;
   nodeLookup: ReadonlyMap<string, InternalNodeBase>;
-  findHandle(nodeId: string, handleId: string | null, type: XYHandleType): Handle | null;
+  findHandle(nodeId: string, handleId: string | null, type: XYHandleType): HandleBounds | null;
   portTypeOf(nodeId: string, handleId: string | null, type: XYHandleType): FlowPortType | null;
   // A drag from the pin a loose end hangs from; connecting replaces `loose`.
   startConnection(

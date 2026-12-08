@@ -88,8 +88,7 @@ export function createCanvasView(elements: FlowElements, onMove: (viewport: View
       transform = t;
     },
     connectionInProgress: false,
-    paneClickDistance: 0,
-    selectionOnDrag: false,
+    paneDragThreshold: 0,
   });
   apply(ORIGIN);
 
