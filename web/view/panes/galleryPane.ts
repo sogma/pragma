@@ -10,7 +10,8 @@
 // around the tiles has the toolbar's. A card is a tile in all of this.
 //
 // Tiles come in the order the folder shows, the tree's, which a drag
-// arranges while that is manual order.
+// arranges while that is manual order. Files dropped from outside Pragma are
+// copied in as a drop on the folder's tree row copies them.
 import type { FolderLayout } from "../../../src/protocol/localSort.ts";
 import {
   dirnameOf,
@@ -36,15 +37,23 @@ import {
   getVideoFormat,
   type PixelFormatResponse,
   postClipFacts,
+  postCreateEntry,
+  postUploadFile,
   putThumbnail,
   rawFileUrl,
   thumbnailUrl,
 } from "../../core/apiClient.ts";
 import { shownSort, showsManualOrder } from "../../core/folderOrder.ts";
+import { isWritableRoot } from "../../core/libraries.ts";
 import {
   CANT_OPEN,
+  type ChatImageRef,
+  carriesChatImage,
+  carriesDesktopFiles,
+  desktopFiles,
   displayName,
   draggedPathInFlight,
+  droppedChatImage,
   type EntryIcon,
   extensionOf,
   folderContentsLabel,
@@ -70,12 +79,14 @@ import { createInlineError } from "../../lib/inlineError.ts";
 import { type ThumbnailHud, thumbnailHud } from "../../lib/mediaHud.ts";
 import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
+import { saveChatImageCopy } from "../../services/chatImageCopies.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { contextView } from "../../services/contextPicks.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { type SortByTarget, setFolderLayout, setLocalSort, sortByItems } from "../../services/folderSorts.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
+import { type DroppedImportResult, describeImportProblems, importDroppedFiles } from "../../services/mediaImport.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/menus.ts";
 import type { Setting } from "../../services/settings.ts";
 import * as settings from "../../services/settings.ts";
@@ -273,6 +284,13 @@ export interface GalleryPaneDeps {
   /** Lays the folder out as tiles or cards on this install; every gallery
    * showing it lists it again. */
   setLayout(path: string, layout: FolderLayout): Promise<void>;
+  /** Copies files dropped from outside Pragma into `dir`, as a tree drop
+   * does, with its progress dialog. */
+  importFiles(files: readonly File[], dir: string): Promise<DroppedImportResult>;
+  /** Saves a copy of a chat's image in `folder`, answering with its path. */
+  saveChatImage(image: ChatImageRef, folder: string): Promise<string>;
+  /** Whether files may be added to `folder`: a read-only library's refuses. */
+  writable(folder: string): boolean;
   /** The pane shows a new folder: its title is placed again. */
   onRendered(): void;
   /** Its line in the status bar, where a document's count goes. */
@@ -337,6 +355,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   let field: { input: HTMLInputElement; whole(value: string): string } | undefined;
   let refreshWanted = false;
   let redrawWanted = false;
+  // What a drop just copied in, selected once a listing has it.
+  let revealWanted: string[] | undefined;
 
   // Over the grid, stepping through the folder's entries; the one shown is
   // the selected tile.
@@ -877,8 +897,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   });
   // A tile drags like the tree row for the same file: into a note, a media
   // field or a Load Image node, or onto a folder of its root's tree, which
-  // moves it. The only drop a gallery takes is one of its own entries, or
-  // that entry's tree row, arranging a folder shown in manual order.
+  // moves it. The only entry a gallery takes is one of its own, or that
+  // entry's tree row, arranging a folder shown in manual order.
   wireEntryDrag(canvas, (event) => {
     const index = tileIndexOf(event);
     return index === undefined ? undefined : entries[index];
@@ -930,6 +950,71 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     );
   });
   canvas.addEventListener("dragend", () => mark(undefined));
+
+  // Files from outside Pragma, or a chat's image, land in the folder tile
+  // under the pointer, else in this folder. Held on the scroll region, not
+  // the canvas: an empty folder's canvas has no height to drop on. Nothing
+  // opens after; the first new tile is selected, which scrolls to it.
+  let lit: HTMLElement | undefined;
+  function light(tile: HTMLElement | undefined): void {
+    lit?.classList.remove("drag-over");
+    lit = tile;
+    tile?.classList.add("drag-over");
+  }
+
+  function copyTarget(event: DragEvent): { folder: string; tile?: HTMLElement } | undefined {
+    if (folderPath === undefined || !(carriesDesktopFiles(event) || carriesChatImage(event))) return undefined;
+    const index = tileIndexOf(event);
+    const entry = index === undefined ? undefined : entries[index];
+    if (entry?.type !== "directory") return { folder: folderPath };
+    return {
+      folder: entry.path,
+      tile: (event.target as HTMLElement).closest<HTMLElement>(".gallery-tile") ?? undefined,
+    };
+  }
+
+  async function copyIn(folder: string, files: readonly File[], image: ChatImageRef | undefined): Promise<void> {
+    const shown = folderPath;
+    let landed: string[] = [];
+    let problems: string | undefined;
+    if (files.length > 0) {
+      const result = await deps.importFiles(files, folder);
+      landed = result.imported;
+      problems = describeImportProblems(result);
+    } else if (image) {
+      try {
+        landed = [await deps.saveChatImage(image, folder)];
+      } catch (error) {
+        problems = error instanceof Error ? error.message : "Failed to save the image.";
+      }
+    }
+    if (landed.length > 0 && folderPath === shown) {
+      revealWanted = folder === shown ? landed : [folder];
+      void load(true);
+    }
+    if (problems) window.alert(problems);
+  }
+
+  scroller.addEventListener("dragover", (event) => {
+    const target = copyTarget(event);
+    if (!target) return;
+    event.preventDefault();
+    const writes = deps.writable(target.folder);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = writes ? "copy" : "none";
+    light(writes ? target.tile : undefined);
+  });
+  scroller.addEventListener("dragleave", (event) => {
+    if (!scroller.contains(event.relatedTarget as Node | null)) light(undefined);
+  });
+  scroller.addEventListener("drop", (event) => {
+    const target = copyTarget(event);
+    light(undefined);
+    if (!target || !deps.writable(target.folder)) return;
+    event.preventDefault();
+    // Read now: a drop's files are gone once its handlers return.
+    const files = desktopFiles(event);
+    void copyIn(target.folder, files, files.length > 0 ? undefined : droppedChatImage(event));
+  });
 
   element.addEventListener("keydown", (event) => {
     if (event.target !== element) return;
@@ -1010,6 +1095,12 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       scroller.scrollTop = place?.scrollTop ?? 0;
       renderWindow();
     }
+    if (revealWanted) {
+      const wanted = new Set(revealWanted);
+      revealWanted = undefined;
+      const index = entries.findIndex((entry) => wanted.has(entry.path));
+      if (index !== -1) select(index);
+    }
     // A create asked for inside a folder tile waited for that folder; any
     // other folder opening means the person went elsewhere instead.
     if (!keepPlace && asked?.kind === "create" && asked.pending.parentPath !== path) asked = undefined;
@@ -1020,6 +1111,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     // Leaving the folder is a click away from a field, which commits it.
     refreshWanted = false;
     redrawWanted = false;
+    revealWanted = undefined;
     closeField(true);
     remember();
     preview.close();
@@ -1215,7 +1307,7 @@ const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: []
 export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
   registerGalleryCommands(wiring);
   const renderer = createThumbnailRenderer({ rawFileUrl, upload: putThumbnail });
-  const deps: Omit<GalleryPaneDeps, "dialog" | "onRendered" | "reportReadout"> = {
+  const deps: Omit<GalleryPaneDeps, "dialog" | "importFiles" | "onRendered" | "reportReadout"> = {
     listFolder: fetchFolder,
     thumbnailUrl,
     rawFileUrl,
@@ -1241,16 +1333,22 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     views: contextView,
     tileSize: settings.galleryTileSize,
     setLayout: setFolderLayout,
+    saveChatImage: saveChatImageCopy,
+    writable: (folder) => isWritableRoot(parseRootedPath(folder).root),
   };
   return {
     kind: "gallery",
     chrome: CHROME,
-    create: (group) =>
-      createGalleryPane({
+    create: (group) => {
+      const dialog = wiring.dialog();
+      return createGalleryPane({
         ...deps,
-        dialog: wiring.dialog(),
+        dialog,
+        importFiles: (files, dir) =>
+          importDroppedFiles(files, dir, { dialog, createEntry: postCreateEntry, upload: postUploadFile }),
         onRendered: () => group.rendered(),
         reportReadout: (text) => group.reportReadout(text),
-      }),
+      });
+    },
   };
 }

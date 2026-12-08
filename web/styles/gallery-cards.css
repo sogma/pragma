@@ -24,6 +24,12 @@
   box-shadow: 5px 0 0 -2px var(--color-accent);
 }
 
+.gallery-tile.is-card.drag-over {
+  background: var(--color-accent-bg);
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+}
+
 .gallery-card-head {
   display: flex;
   align-items: center;

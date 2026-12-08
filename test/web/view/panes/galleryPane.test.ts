@@ -8,7 +8,7 @@ import type {
   TableFileResponse,
   TextFileResponse,
 } from "../../../../web/core/apiClient.ts";
-import { noteDragInFlight } from "../../../../web/core/paths.ts";
+import { CHAT_IMAGE_DRAG_TYPE, noteDragInFlight } from "../../../../web/core/paths.ts";
 import { refresh as refreshSpaceTree } from "../../../../web/core/spaceTree.ts";
 import { PREVIEW_PAGE_MENU } from "../../../../web/filePreview.ts";
 import type { NamingSurface } from "../../../../web/lib/inlineEdit.ts";
@@ -34,6 +34,7 @@ import {
   visibleRange,
 } from "../../../../web/view/panes/galleryPane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
+import { fakeDrag } from "../../support/drag.ts";
 import { memoryViews } from "../../support/editorLayout.ts";
 import { testFormats } from "../../support/formats.ts";
 
@@ -179,6 +180,9 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     views: memoryViews().views,
     tileSize: setting("medium"),
     setLayout: vi.fn(async () => undefined),
+    importFiles: vi.fn(async () => ({ imported: [], refused: [], failed: [], cancelled: false })),
+    saveChatImage: vi.fn(async () => "lib:footage/copy.png"),
+    writable: () => true,
     onRendered: vi.fn(),
     reportReadout: vi.fn(),
     ...overrides,
@@ -1339,6 +1343,104 @@ describe("the gallery pane", () => {
       await open(manual.pane);
       expect(drop(manual.pane, "elsewhere/a.png", "c.png", true)).toBe(false);
       expect(setLocalSort).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("files dropped from outside Pragma", () => {
+    const shot = new File(["x"], "shot.png", { type: "image/png" });
+    const imported = (...paths: string[]) => ({ imported: paths, refused: [], failed: [], cancelled: false });
+    function dropOn(target: HTMLElement, carried: Parameters<typeof fakeDrag>[1] = { files: [shot] }) {
+      const over = fakeDrag("dragover", carried).event;
+      target.dispatchEvent(over);
+      const drop = fakeDrag("drop", carried).event;
+      target.dispatchEvent(drop);
+      return { over, drop };
+    }
+
+    it("copies them into the folder and selects the first new tile, opening nothing", async () => {
+      const listing = Array.from({ length: 30 }, (_, i) => file(`take ${String(i).padStart(2, "0")}.png`));
+      const listFolder = vi.fn(async () => ({ entries: listing, order: BY_NAME }));
+      const importFiles = vi.fn(async () => imported("lib:footage/zz 1.png", "lib:footage/zz 2.png"));
+      const { pane, deps, scroller } = setup([], { listFolder, importFiles });
+      await open(pane);
+      listFolder.mockResolvedValue({ entries: [...listing, file("zz 1.png"), file("zz 2.png")], order: BY_NAME });
+
+      const { over, drop } = dropOn(scroller);
+      expect(over.defaultPrevented).toBe(true);
+      expect(over.dataTransfer?.dropEffect).toBe("copy");
+      expect(drop.defaultPrevented).toBe(true);
+      expect(importFiles).toHaveBeenCalledWith([shot], "lib:footage");
+      await settle();
+      expect(pane.selectedFile?.()).toEqual({ path: "lib:footage/zz 1.png", previewing: false });
+      expect(scroller.scrollTop).toBeGreaterThan(0);
+      expect(deps.openEntry).not.toHaveBeenCalled();
+    });
+
+    it("takes them in an empty folder, which has no tiles to drop on", async () => {
+      const listFolder = vi.fn(async () => ({ entries: [] as FolderEntry[], order: BY_NAME }));
+      const importFiles = vi.fn(async () => imported("lib:footage/shot.png"));
+      const { pane } = setup([], { listFolder, importFiles });
+      await open(pane);
+      listFolder.mockResolvedValue({ entries: [file("shot.png")], order: BY_NAME });
+      const status = pane.element.querySelector(".gallery-status") as HTMLElement;
+      dropOn(status);
+      await settle();
+      expect(tileNamed(pane, "shot").classList.contains("is-selected")).toBe(true);
+    });
+
+    it("copies them into a folder tile, lit while they are over it, and selects that tile", async () => {
+      const importFiles = vi.fn(async () => imported("lib:footage/day 2/shot.png"));
+      const { pane } = setup([folder("day 2"), file("a.png")], { importFiles });
+      await open(pane);
+      const day = tileNamed(pane, "day 2");
+      day.dispatchEvent(fakeDrag("dragover", { files: [shot] }).event);
+      expect(day.classList.contains("drag-over")).toBe(true);
+      tileNamed(pane, "a").dispatchEvent(fakeDrag("dragover", { files: [shot] }).event);
+      expect(day.classList.contains("drag-over")).toBe(false);
+      expect(tileNamed(pane, "a").classList.contains("drag-over")).toBe(false);
+
+      dropOn(day);
+      expect(day.classList.contains("drag-over")).toBe(false);
+      expect(importFiles).toHaveBeenCalledWith([shot], "lib:footage/day 2");
+      await settle();
+      expect(pane.selectedFile?.()?.path).toBe("lib:footage/day 2");
+    });
+
+    it("saves a copy of a chat's image dropped on it", async () => {
+      const listFolder = vi.fn(async () => ({ entries: [file("a.png")], order: BY_NAME }));
+      const saveChatImage = vi.fn(async () => "lib:footage/copy.png");
+      const { pane, scroller } = setup([], { listFolder, saveChatImage });
+      await open(pane);
+      listFolder.mockResolvedValue({ entries: [file("a.png"), file("copy.png")], order: BY_NAME });
+      const image = { chat: "c1", name: "copy.png" };
+      const { over } = dropOn(scroller, { data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(image) } });
+      expect(over.dataTransfer?.dropEffect).toBe("copy");
+      expect(saveChatImage).toHaveBeenCalledWith(image, "lib:footage");
+      await settle();
+      expect(pane.selectedFile?.()?.path).toBe("lib:footage/copy.png");
+    });
+
+    it("refuses them in a folder that takes no new files", async () => {
+      const { pane, deps } = setup([folder("day 2")], { writable: () => false });
+      await open(pane);
+      const day = tileNamed(pane, "day 2");
+      const { over, drop } = dropOn(day);
+      expect(over.dataTransfer?.dropEffect).toBe("none");
+      expect(day.classList.contains("drag-over")).toBe(false);
+      expect(drop.defaultPrevented).toBe(false);
+      expect(deps.importFiles).not.toHaveBeenCalled();
+    });
+
+    it("says what it couldn't copy, selecting nothing", async () => {
+      const alert = vi.spyOn(window, "alert").mockImplementation(() => undefined);
+      const importFiles = vi.fn(async () => ({ ...imported(), refused: ["notes.docx"] }));
+      const { pane, scroller } = setup([file("a.png")], { importFiles });
+      await open(pane);
+      dropOn(scroller, { files: [new File(["x"], "notes.docx")] });
+      await settle();
+      expect(alert).toHaveBeenCalledWith(expect.stringContaining("notes.docx"));
+      expect(pane.selectedFile?.()).toBeUndefined();
+      alert.mockRestore();
     });
   });
 

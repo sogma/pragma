@@ -77,6 +77,14 @@
   box-shadow: 5px 0 0 -2px var(--color-accent);
 }
 
+/* A folder tile files from outside Pragma would be copied into: the tree's
+   drop-into look. */
+.gallery-tile.drag-over .gallery-tile-frame {
+  background: var(--color-accent-bg);
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+}
+
 /* Contained, not cropped: a frame's composition is what someone browsing
    footage or stills is looking at. Faded in, so a thumbnail made on the spot
    replaces the glyph rather than popping over it. */
