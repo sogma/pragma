@@ -6,20 +6,21 @@ import path from "node:path";
 import { withHostStateLock } from "../config/hostStateFile.ts";
 import { globalChatSessionsDir } from "../config/loadConfig.ts";
 import { type ChatSummary, isChatId } from "../protocol/api.ts";
+import { chatFileMediaType } from "../protocol/chatFiles.ts";
 import { entryNameKey, illegalEntryNameReason } from "../protocol/entryName.ts";
 import { extensionForMediaType, RASTER_IMAGE_EXTENSIONS, rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import { type ChatEvent, formatChatEvents, parseChatLog, summarizeChat } from "./chatLog.ts";
 import { writeFileAtomic } from "./spaceFiles.ts";
 
-/** An image a chat keeps: its bytes, and their media type. */
+/** A file a chat keeps: its bytes, and their media type. */
 export interface ChatImageData {
   mediaType: string;
   data: Uint8Array;
 }
 
 /** Where chats are kept, by space id and chat id, each as its events in the
- * order they happened, with the images made in it. A host with other storage
- * installs its own before any chat is read. */
+ * order they happened, with the images made in it and the files added to it.
+ * A host with other storage installs its own before any chat is read. */
 export interface ChatStore {
   /** Every chat of the space that was asked anything, newest first. */
   list(spaceId: string): Promise<ChatSummary[]>;
@@ -30,23 +31,32 @@ export interface ChatStore {
   /** Keeps an image with a chat as `<stem> <n>`, `n` the lowest number no
    * image of the chat has with that stem, and resolves with the name it took. */
   addImage(spaceId: string, chatId: string, stem: string, image: ChatImageData): Promise<string>;
-  /** An image the chat keeps, or undefined when it keeps none of that name. */
-  readImage(spaceId: string, chatId: string, name: string): Promise<ChatImageData | undefined>;
-  /** Removes a chat and the images made in it. */
+  /** Keeps a file with a chat under `name`, or `<stem> <n>` with its
+   * extension once that is taken, `n` from 2, and resolves with the name it
+   * took. */
+  addFile(spaceId: string, chatId: string, name: string, data: Uint8Array): Promise<string>;
+  /** A file the chat keeps, or undefined when it keeps none of that name. */
+  readFile(spaceId: string, chatId: string, name: string): Promise<ChatImageData | undefined>;
+  /** Removes a chat and the files it keeps. */
   remove(spaceId: string, chatId: string): Promise<void>;
   clear(spaceId: string): Promise<void>;
 }
 
-/** Whether `name` can be one of a chat's images: one file name, legal in a
- * space too since a copy of it may land there, and a raster image's. */
-export function isChatImageName(name: unknown): name is string {
+/** Whether `name` can be one of a chat's files: one file name, legal in a
+ * space too since a copy of it may land there, of a kind a chat keeps. */
+export function isChatFileName(name: unknown): name is string {
   return (
     typeof name === "string" &&
     name.length <= 255 &&
     !/[\\/]/.test(name) &&
     illegalEntryNameReason(name) === null &&
-    rasterImageMediaTypeForPath(name) !== undefined
+    chatFileMediaType(name) !== undefined
   );
+}
+
+/** Whether `name` can be one of a chat's images, a raster image's. */
+export function isChatImageName(name: unknown): name is string {
+  return isChatFileName(name) && rasterImageMediaTypeForPath(name) !== undefined;
 }
 
 let installed: ChatStore | undefined;
@@ -69,7 +79,7 @@ interface Indexed {
 }
 
 /** One JSONL file per chat, named by its id, and a folder of the same id
- * beside it for its images; only a chat id or an image's name names a file,
+ * beside it for its files; only a chat id or a file's name names a file,
  * so neither reaches a path outside the folder. The list is an index kept in
  * memory and checked against each file's time and size, so it reads again
  * only the chats that changed, whoever changed them.
@@ -81,10 +91,10 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
   const indexes = new Map<string, Map<string, Indexed>>();
 
   function fileOf(spaceId: string, chatId: string): string {
-    return `${imagesOf(spaceId, chatId)}${EXTENSION}`;
+    return `${filesOf(spaceId, chatId)}${EXTENSION}`;
   }
 
-  function imagesOf(spaceId: string, chatId: string): string {
+  function filesOf(spaceId: string, chatId: string): string {
     if (!isChatId(chatId)) throw new Error(`Not a chat id: ${chatId}`);
     return path.join(dirOf(spaceId), chatId);
   }
@@ -111,6 +121,23 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
+  }
+
+  // A stem and number taken in any type stays taken, so two files never
+  // differ by their extension alone. Number 0 is the stem alone.
+  function keep(spaceId: string, chatId: string, stem: string, extension: string, data: Uint8Array, from: number) {
+    const dir = filesOf(spaceId, chatId);
+    return withHostStateLock(dirOf(spaceId), async () => {
+      await mkdir(dir, { recursive: true });
+      const taken = new Set((await readdir(dir)).map((name) => entryNameKey(name.replace(/\.[^.]*$/, ""))));
+      const numbered = (number: number) => (number === 0 ? stem : `${stem} ${number}`);
+      let number = from;
+      while (taken.has(entryNameKey(numbered(number)))) number = number === 0 ? 2 : number + 1;
+      const name = `${numbered(number)}${extension}`;
+      if (!isChatFileName(name)) throw new Error(`Not a name for a chat's file: ${name}`);
+      await writeFileAtomic(path.join(dir, name), data);
+      return name;
+    });
   }
 
   return {
@@ -148,26 +175,19 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
       });
     },
     async addImage(spaceId, chatId, stem, image) {
-      const dir = imagesOf(spaceId, chatId);
       const extension = extensionForMediaType(image.mediaType, RASTER_IMAGE_EXTENSIONS) ?? "png";
-      return withHostStateLock(dirOf(spaceId), async () => {
-        await mkdir(dir, { recursive: true });
-        // A stem and number taken in any type stays taken, so two images
-        // never differ by their extension alone.
-        const taken = new Set((await readdir(dir)).map((name) => entryNameKey(name.replace(/\.[^.]*$/, ""))));
-        let number = 1;
-        while (taken.has(entryNameKey(`${stem} ${number}`))) number++;
-        const name = `${stem} ${number}.${extension}`;
-        if (!isChatImageName(name)) throw new Error(`Not a name for a chat's image: ${name}`);
-        await writeFileAtomic(path.join(dir, name), image.data);
-        return name;
-      });
+      return keep(spaceId, chatId, stem, `.${extension}`, image.data, 1);
     },
-    async readImage(spaceId, chatId, name) {
-      const mediaType = rasterImageMediaTypeForPath(name);
-      if (!isChatImageName(name) || mediaType === undefined) return undefined;
+    async addFile(spaceId, chatId, name, data) {
+      if (!isChatFileName(name)) throw new Error(`Not a name for a chat's file: ${name}`);
+      const dot = name.lastIndexOf(".");
+      return keep(spaceId, chatId, name.slice(0, dot), name.slice(dot), data, 0);
+    },
+    async readFile(spaceId, chatId, name) {
+      const mediaType = chatFileMediaType(name);
+      if (!isChatFileName(name) || mediaType === undefined) return undefined;
       try {
-        return { mediaType, data: await readFile(path.join(imagesOf(spaceId, chatId), name)) };
+        return { mediaType, data: await readFile(path.join(filesOf(spaceId, chatId), name)) };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
@@ -175,10 +195,10 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
     },
     async remove(spaceId, chatId) {
       const file = fileOf(spaceId, chatId);
-      const images = imagesOf(spaceId, chatId);
+      const files = filesOf(spaceId, chatId);
       await withHostStateLock(dirOf(spaceId), async () => {
         await rm(file, { force: true });
-        await rm(images, { recursive: true, force: true });
+        await rm(files, { recursive: true, force: true });
       });
       indexes.get(dirOf(spaceId))?.delete(chatId);
     },

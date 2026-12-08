@@ -1841,7 +1841,7 @@ export interface ChatImage {
  * there was none, each turn that failed, and each card in its last words,
  * with the images made from it. */
 export type ChatEntry =
-  | { kind: "asked"; text: string }
+  | { kind: "asked"; text: string; attached?: ChatAttachment[] }
   | ({ kind: "answered" } & Pick<
       ChatResponse,
       "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
@@ -2732,6 +2732,18 @@ export interface ChatRequestBody {
   // Absent is "suggesting". An unknown mode is refused, never read as one
   // that grants more.
   mode?: ChatMode;
+  // What the writer added to the turn, each read for the model with it.
+  attached?: ChatAttachment[];
+}
+
+/** Something the writer adds to a turn: an entry of the space or a library,
+ * by its rooted path, or a file the chat keeps, by its name there. */
+export type ChatAttachment = { path: string; folder?: true } | { file: string };
+
+/** POST /api/chats/files?id=&name=: the name the chat keeps the file under,
+ * its own stepped around one taken. */
+export interface ChatFileResponse {
+  name: string;
 }
 
 // /api/git/commit

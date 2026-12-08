@@ -26,12 +26,13 @@ import {
   chatEntries,
   chatImageNames,
   chatScope,
+  chatTextFileNames,
   clipTitle,
   hasAnswer,
   modelHistory,
   summarizeChat,
 } from "./chatLog.ts";
-import { type ChatImageData, chatStore } from "./chatStore.ts";
+import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { readLibraries } from "./libraries.ts";
 import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
@@ -134,12 +135,13 @@ export interface ChatImages {
 }
 
 /** What a turn is handed: the conversation as the model reads it, the
- * chat's images, and the folder whose chat it is, as its log records it
- * rather than as the turn names it, so a client can't widen what a chat may
- * change. */
+ * chat's images, the text of each text file added to it, and the folder
+ * whose chat it is, as its log records it rather than as the turn names it,
+ * so a client can't widen what a chat may change. */
 export interface ChatTurnLog {
   history: ChatMessage[];
   images: ChatImages;
+  fileText(name: string): string | undefined;
   scope: string;
 }
 
@@ -150,7 +152,7 @@ export interface ChatTurnLog {
  * `linkTo` writes for it. */
 export async function runChatTurn(
   spaceRoot: string,
-  { chat, scope, message }: Pick<ChatRequestBody, "chat" | "scope" | "message">,
+  { chat, scope, message, attached }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached">,
   run: (log: ChatTurnLog) => Promise<ChatResponse>,
   { title, linkTo }: { title: ChatTitler; linkTo?: (rootedPath: string) => string | undefined },
 ): Promise<ChatResponse> {
@@ -168,16 +170,24 @@ export async function runChatTurn(
     const kept = chatScope(events);
     const home = events.length === 0 ? kept : homeOf(kept, scopesNow(spaceRoot));
     if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
-    await store.append(spaceId, chat, [...started, { type: "asked", at: Date.now(), text: message }]);
+    const asked: ChatEvent = { type: "asked", at: Date.now(), text: message, ...(attached?.length && { attached }) };
+    await store.append(spaceId, chat, [...started, asked]);
     const images: ChatImages = {
-      names: chatImageNames(events),
-      read: (name) => store.readImage(spaceId, chat, name),
+      names: chatImageNames([...events, asked]),
+      read: async (name) => (isChatImageName(name) ? store.readFile(spaceId, chat, name) : undefined),
     };
+    const texts = new Map<string, string>();
+    for (const name of chatTextFileNames([...events, asked])) {
+      const kept = texts.has(name) ? undefined : await store.readFile(spaceId, chat, name);
+      if (kept) texts.set(name, new TextDecoder().decode(kept.data));
+    }
+    const fileText = (name: string) => texts.get(name);
     let response: ChatResponse;
     try {
       response = await run({
-        history: modelHistory(events, linkTo),
+        history: modelHistory(events, linkTo, fileText),
         images,
+        fileText,
         scope: chatScope([...events, ...started]),
       });
     } catch (error) {
@@ -283,7 +293,14 @@ export async function keepChatImage(
 /** An image the chat keeps, or undefined when it keeps none of that name. */
 export async function readChatImage(spaceRoot: string, chat: string, name: string): Promise<ChatImageData | undefined> {
   const spaceId = spaceIdOf(spaceRoot);
-  return spaceId === undefined ? undefined : chatStore().readImage(spaceId, chat, name);
+  if (spaceId === undefined || !isChatImageName(name)) return undefined;
+  return chatStore().readFile(spaceId, chat, name);
+}
+
+/** Keeps a file the writer added with a chat, before the turn that carries
+ * it, answering with the name it took. */
+export async function keepChatFile(spaceRoot: string, chat: string, name: string, data: Uint8Array): Promise<string> {
+  return chatStore().addFile(registeredSpaceId(spaceRoot), chat, name, data);
 }
 
 /** A folder that isn't there to take a copy. */
@@ -296,17 +313,17 @@ export class ChatImageSaveError extends Error {
   }
 }
 
-/** Copies an image the chat keeps into a folder of the space or of a
- * library, its own name stepped around a taken one as a dropped file's is,
- * and records where, answering with the copy's path. Undefined when the chat
- * keeps no such image. */
+/** Copies an image or a file the chat keeps into a folder of the space or
+ * of a library, its own name stepped around a taken one as a dropped file's
+ * is, and records where, answering with the copy's path. Undefined when the
+ * chat keeps no such file. */
 export async function saveChatImage(
   spaceRoot: string,
   { id: chat, image, folder }: ChatImageSaveRequestBody,
 ): Promise<string | undefined> {
   const spaceId = registeredSpaceId(spaceRoot);
   const store = chatStore();
-  const kept = await store.readImage(spaceId, chat, image);
+  const kept = await store.readFile(spaceId, chat, image);
   if (!kept) return undefined;
   const parent = resolveRootedPath(spaceRoot, folder, "write");
   if (!(await stat(parent.filePath).catch(() => undefined))?.isDirectory()) {

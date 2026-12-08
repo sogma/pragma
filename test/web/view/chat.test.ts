@@ -10,6 +10,7 @@ import {
   fetchChats,
   fetchSkills,
   postChat,
+  postChatFile,
   postChatImage,
   postChatRecord,
   postCreateEntry,
@@ -49,6 +50,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postRenameChat: vi.fn(async () => {}),
   postDeleteChat: vi.fn(async () => {}),
   postChatImage: vi.fn(),
+  postChatFile: vi.fn(),
   postSaveChatImage: vi.fn(),
 }));
 
@@ -167,6 +169,7 @@ beforeEach(() => {
   vi.mocked(postRenameChat).mockClear();
   vi.mocked(postDeleteChat).mockClear();
   vi.mocked(postChatImage).mockReset();
+  vi.mocked(postChatFile).mockReset();
   vi.mocked(postSaveChatImage).mockReset();
   setup();
 });
@@ -237,6 +240,108 @@ describe("the chat composer", () => {
     const failure = [...document.querySelectorAll("#chat-messages .inline-error")].at(-1);
     expect(failure?.querySelector(".inline-error-message")?.textContent).toBe("No model selected.");
     expect(failure?.querySelector(".setting-link")?.textContent).toBe("Go to AI Models settings");
+  });
+});
+
+describe("what a turn carries", () => {
+  const form = () => document.querySelector("#chat-form") as HTMLElement;
+  const chips = () =>
+    [...document.querySelectorAll("#chat-form .chat-attached-chip")].map((chip) => chip.textContent?.trim());
+  const note = () => document.querySelector(".chat-attached-note") as HTMLElement;
+
+  // A drag over the composer and its drop: a tree row's by its path, or
+  // files from the desktop. Answers whether the composer took it.
+  function dropOnComposer(carried: { path: string; folder?: boolean } | { files: File[] }): boolean {
+    const data =
+      "path" in carried
+        ? { "text/plain": carried.path, [DRAGGED_ENTRY_TYPE]: carried.folder ? "directory" : "file" }
+        : undefined;
+    const files = "files" in carried ? carried.files : undefined;
+    const over = fakeDrag("dragover", { data, files }).event;
+    form().dispatchEvent(over);
+    form().dispatchEvent(fakeDrag("drop", { data, files }).event);
+    return over.defaultPrevented;
+  }
+
+  it("sends a dropped entry with the turn and shows it under the message", async () => {
+    expect(dropOnComposer({ path: "cast/ada.md" })).toBe(true);
+    dropOnComposer({ path: "cast", folder: true });
+    dropOnComposer({ path: "cast/ada.md" });
+    expect(chips()).toEqual(["cast/ada.md", "cast"]);
+
+    await sendTurn();
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({
+      message: "go",
+      attached: [{ path: "cast/ada.md" }, { path: "cast", folder: true }],
+    });
+    expect(chips()).toEqual([]);
+    const sent = document.querySelector("#chat-messages .chat-message.user .chat-attached.sent");
+    expect(sent?.querySelectorAll(".chat-attached-chip")).toHaveLength(2);
+  });
+
+  it("sends a turn with no chips as words alone", async () => {
+    await sendTurn();
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).not.toHaveProperty("attached");
+  });
+
+  it("refuses a video, saying why, and takes a chip off when asked", () => {
+    dropOnComposer({ path: "shots/take.mp4" });
+    expect(chips()).toEqual([]);
+    expect(note().hidden).toBe(false);
+    expect(note().textContent).toContain("can't watch a video");
+
+    dropOnComposer({ path: "cast/ada.md" });
+    expect(note().hidden).toBe(true);
+    document.querySelector<HTMLButtonElement>('button[aria-label="Remove ada.md"]')?.click();
+    expect(chips()).toEqual([]);
+  });
+
+  it("keeps a desktop file with the chat as the turn goes, and refuses a kind it can't keep", async () => {
+    const notes = new File(["# Notes"], "notes.md", { type: "text/markdown" });
+    const archive = new File(["zip"], "old.zip", { type: "application/zip" });
+    expect(dropOnComposer({ files: [notes, archive] })).toBe(true);
+    expect(chips()).toEqual(["notes.md"]);
+    expect(note().textContent).toContain(`"old.zip" stays out`);
+    expect(postChatFile).not.toHaveBeenCalled();
+
+    vi.mocked(postChatFile).mockResolvedValueOnce("notes 2.md");
+    await sendTurn();
+    expect(postChatFile).toHaveBeenCalledWith(chatSent(0), notes);
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ attached: [{ file: "notes 2.md" }] });
+  });
+
+  it("leaves the message and its chips when a file doesn't go up, and doesn't send one twice", async () => {
+    const first = new File(["a"], "a.txt", { type: "text/plain" });
+    const second = new File(["b"], "b.csv", { type: "text/csv" });
+    dropOnComposer({ files: [first, second] });
+    vi.mocked(postChatFile).mockResolvedValueOnce("a.txt").mockRejectedValueOnce(new Error("The space is full."));
+
+    await sendTurn();
+    expect(postChat).not.toHaveBeenCalled();
+    expect(input().value).toBe("go");
+    expect(note().textContent).toBe("The space is full.");
+    expect(chips()).toEqual(["a.txt", "b.csv"]);
+
+    vi.mocked(postChatFile).mockResolvedValueOnce("b.csv");
+    press({});
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalled());
+    expect(postChatFile).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(postChatFile).mock.calls[2]?.[1]).toBe(second);
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ attached: [{ file: "a.txt" }, { file: "b.csv" }] });
+  });
+
+  it("shows a reopened chat's message with what it carried", async () => {
+    const latest = kept("a", "Act two");
+    vi.mocked(fetchChats).mockResolvedValue([latest]);
+    vi.mocked(fetchChat).mockResolvedValue({
+      chat: latest,
+      entries: [{ kind: "asked", text: "read these", attached: [{ path: "cast/ada.md" }, { file: "notes.md" }] }],
+    });
+    setup();
+    await vi.waitFor(() => expect(document.querySelector("#chat-messages .chat-attached.sent")).not.toBeNull());
+    const sent = [...document.querySelectorAll("#chat-messages .chat-attached.sent .chat-attached-chip")];
+    expect(sent.map((chip) => chip.textContent?.trim())).toEqual(["cast/ada.md", "notes.md"]);
+    expect((sent[1] as HTMLElement).draggable).toBe(true);
   });
 });
 

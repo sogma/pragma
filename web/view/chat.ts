@@ -8,6 +8,7 @@
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
 import type {
+  ChatAttachment,
   ChatCardRow,
   ChatEntry,
   ChatLogResponse,
@@ -36,7 +37,7 @@ import {
 } from "../core/apiClient.ts";
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
-import { folderTitle, linkedEntry } from "../core/paths.ts";
+import { type ChatImageRef, folderTitle, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, must, setEntryIcon } from "../lib/dom.ts";
@@ -53,6 +54,7 @@ import { startJuggle } from "../lib/typingJuggle.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
+import { attachedRow, wireComposerAttachments } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -182,6 +184,13 @@ export function wireChat(deps: ChatDeps): Chat {
   const input = must<HTMLTextAreaElement>("#chat-input");
   const sendButton = must<HTMLButtonElement>("#chat-send");
   const typing = must<HTMLElement>("#chat-typing");
+  const attachedChips = el("div", "chat-attached");
+  const attachedNote = el("div", "caption chat-attached-note");
+  attachedChips.hidden = true;
+  attachedNote.hidden = true;
+  input.before(attachedChips, attachedNote);
+  const attachments = wireComposerAttachments(form, input, attachedChips, attachedNote, () => showing.chat);
+  const openAttachedImage = (image: ChatImageRef) => deps.stagePreview.showChatImages([image], 0);
 
   // A library's chat whose copilot may not see that library: the composer
   // gives way to a line saying so, beside the way to change it. The server
@@ -361,7 +370,7 @@ export function wireChat(deps: ChatDeps): Chat {
   function entryElements(chat: ChatSummary, entry: ChatEntry): HTMLElement[] {
     switch (entry.kind) {
       case "asked":
-        return [messageElement({ role: "user", content: entry.text })];
+        return [userMessage(chat.id, entry.text, entry.attached ?? [])];
       case "answered":
         return answerElements(entry);
       case "failed":
@@ -662,6 +671,13 @@ export function wireChat(deps: ChatDeps): Chat {
     });
   }
 
+  // The writer's message, with what it carried under its words.
+  function userMessage(chat: string, text: string, attached: readonly ChatAttachment[]): HTMLElement {
+    const message = messageElement({ role: "user", content: text });
+    if (attached.length > 0) message.append(attachedRow(chat, attached, openAttachedImage));
+    return message;
+  }
+
   // The assistant's replies are model-generated markdown, rendered through
   // the same renderer reading view uses, minus frontmatter handling; the
   // user's own turns stay plain text. A reply's paths are read as from a
@@ -805,13 +821,28 @@ export function wireChat(deps: ChatDeps): Chat {
     const text = input.value.trim();
     if (!text) return;
 
-    input.value = "";
+    const thread = showing;
     input.disabled = true;
     syncSendButton();
-
-    const thread = showing;
+    // Files from outside the space go up first; one that doesn't leaves the
+    // message and its chips as they were. A turn carrying nothing waits for
+    // nothing, so its message shows at once.
+    let attached: ChatAttachment[] = [];
+    if (!attachments.empty()) {
+      try {
+        attached = await attachments.sendWith(thread.chat);
+      } catch (error) {
+        attachments.say(error instanceof Error ? error.message : "Couldn't add the files.");
+        input.disabled = false;
+        syncSendButton();
+        input.focus();
+        return;
+      }
+    }
+    input.value = "";
+    attachments.clear();
     thread.reopens = false;
-    append(thread, messageElement({ role: "user", content: text }));
+    append(thread, userMessage(thread.chat, text, attached));
 
     // The dots go as soon as either branch below has something real to show
     // in their place, rather than in `finally`, which would leave them
@@ -822,7 +853,12 @@ export function wireChat(deps: ChatDeps): Chat {
       await deps.flushPendingSave();
       await thread.kept;
       const pick = deps.chatPick.request();
-      const response = await postChat(focused, { chat: thread.chat, scope: thread.scope, message: text }, pick, beside);
+      const response = await postChat(
+        focused,
+        { chat: thread.chat, scope: thread.scope, message: text, ...(attached.length > 0 && { attached }) },
+        pick,
+        beside,
+      );
       const { changes = [], proposedImage } = response;
       stopWaiting();
       for (const el of answerElements(response)) append(thread, el);

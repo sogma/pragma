@@ -5,6 +5,7 @@ import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet,
 import { z } from "zod";
 import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers, spaceTrust } from "../config/loadConfig.ts";
 import type {
+  ChatAttachment,
   ChatImageReference,
   ChatMessage,
   ChatMode,
@@ -17,6 +18,7 @@ import type {
   TurnChange,
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
+import { isChatTextFile } from "../protocol/chatFiles.ts";
 import { isCopilotRulesFile, waitingChanges } from "../protocol/copilotRules.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
@@ -47,6 +49,7 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
+import { attachedText } from "./chatLog.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
@@ -852,7 +855,8 @@ export interface ExternalTools {
 /** How one turn runs: the model's effort, what the copilot may change
  * (absent is "suggesting"), the folder whose chat it is (absent is the
  * space's), what the writer's other editor group shows, the file the focused
- * pane points at, and the images made in the chat. */
+ * pane points at, the images the chat keeps, what the writer added to the
+ * turn and the text of each text file added to the chat. */
 export interface ChatTurn {
   effort?: EffortLevel;
   mode?: ChatMode;
@@ -860,6 +864,8 @@ export interface ChatTurn {
   beside?: EditorContext;
   selected?: SelectedFile;
   chatImages?: ChatImages;
+  attached?: readonly ChatAttachment[];
+  fileText?: (name: string) => string | undefined;
 }
 
 /** Read/write scoped to the open document, plus read-only navigation across
@@ -936,6 +942,8 @@ export async function runChatOn(
     beside,
     selected,
     chatImages,
+    attached = [],
+    fileText = () => undefined,
     contextSources,
     thumbnails,
     imagesInToolResults = false,
@@ -1718,7 +1726,68 @@ export async function runChatOn(
     },
   });
 
-  const messages: ModelMessage[] = [...history, { role: "user", content: message }];
+  // What the writer added to the turn is read before it starts, so the model
+  // never has to choose to: a document whole, as read_space_file reads it,
+  // which an edit to it is then based on; a folder as its list; an image
+  // with the message, as one the copilot looked at.
+  const added: string[] = [];
+  const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
+  const readTool = readerTools.find((each) => each.name === "read_space_file");
+  for (const each of attached) {
+    if ("file" in each) {
+      const name = `"${each.file}"`;
+      if (isChatTextFile(each.file)) {
+        const text = fileText(each.file);
+        added.push(
+          text === undefined
+            ? `(The writer added ${name}, which this chat doesn't keep.)`
+            : attachedText(`The file ${name} the writer added to this chat:`, text),
+        );
+        continue;
+      }
+      const image = await chatImages?.read(each.file);
+      if (!image) {
+        added.push(`(The writer added the image ${name}, which this chat doesn't keep.)`);
+        continue;
+      }
+      if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
+      addedImages.push({ caption: `The image ${name} the writer added to this chat:`, ...image });
+      continue;
+    }
+    const link = itsLink(linkTo, each.path, each.folder);
+    if (each.folder) {
+      const heading = `The writer attached the folder \`${each.path}\`.${link} It holds:`;
+      added.push(attachedText(heading, await reader.list(each.path)));
+    } else if (rasterImageMediaTypeForPath(each.path) && copilotAccessOf(libraries, each.path) !== "none") {
+      const image = await readRasterImage(spaceRoot, each.path).catch(() => undefined);
+      if (!image) {
+        added.push(`(The writer attached the image \`${each.path}\`, which isn't there.)`);
+        continue;
+      }
+      if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
+      addedImages.push({ caption: `The writer attached the image \`${each.path}\`.${link}`, ...image });
+    } else if (readTool) {
+      const heading = `The writer attached \`${each.path}\`.${link}`;
+      added.push(attachedText(heading, await readTool.run({ path: each.path })));
+    }
+  }
+  const asked = [message, ...added].join("\n\n");
+  const messages: ModelMessage[] = [
+    ...history,
+    {
+      role: "user",
+      content:
+        addedImages.length === 0
+          ? asked
+          : [
+              { type: "text", text: asked },
+              ...addedImages.flatMap((image) => [
+                { type: "text" as const, text: image.caption },
+                { type: "file" as const, mediaType: image.mediaType, data: image.data },
+              ]),
+            ],
+    },
+  ];
   const spaceContext = await buildSpaceContext(
     spaceRoot,
     context,

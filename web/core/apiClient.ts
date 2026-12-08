@@ -18,6 +18,7 @@ import type {
   Backlink,
   BacklinksResponse,
   ChatDeleteRequestBody,
+  ChatFileResponse,
   ChatImageRequestBody,
   ChatImageResponse,
   ChatImageSaveRequestBody,
@@ -1671,7 +1672,7 @@ function chatViewQuery(context: ChatViewContext, beside: ChatViewContext | undef
 /** `beside` is the tab the other editor group shows, when it names a file. */
 export async function postChat(
   context: ChatViewContext,
-  turn: Pick<ChatRequestBody, "chat" | "scope" | "message">,
+  turn: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached">,
   models: Pick<ChatRequestBody, "model" | "effort" | "mode"> = {},
   beside?: ChatViewContext,
 ): Promise<ChatResponse> {
@@ -1722,6 +1723,15 @@ export async function postChatImage(body: ChatImageRequestBody, signal?: AbortSi
     fallback: "Failed to generate the image",
     signal,
   });
+}
+
+/** Keeps a file the writer added with a chat, answering with the name the
+ * chat keeps it under. */
+export async function postChatFile(chat: string, file: File): Promise<string> {
+  const query = new URLSearchParams({ id: chat, name: file.name });
+  const response = await fetch(`/api/chats/files?${query}`, { method: "POST", body: file });
+  if (!response.ok) throw await readError(response, { fallback: `Couldn't add "${file.name}"` });
+  return ((await response.json()) as ChatFileResponse).name;
 }
 
 /** An image a chat keeps, as an `<img>` src. */

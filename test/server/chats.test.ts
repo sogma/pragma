@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, globalChatSessionsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMessage, ChatResponse } from "../../src/protocol/api.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
-import { isChatImageReferences, parseChatLog } from "../../src/server/chatLog.ts";
+import {
+  ATTACHED_TEXT_CHARS,
+  attachedText,
+  isChatAttachments,
+  isChatImageReferences,
+  parseChatLog,
+} from "../../src/server/chatLog.ts";
 import { type ChatImageData, chatStore } from "../../src/server/chatStore.ts";
 import {
   ChatBusyError,
@@ -13,6 +19,7 @@ import {
   chatImageStem,
   cleanTitle,
   deleteChat,
+  keepChatFile,
   keepChatImage,
   listChats,
   moveChats,
@@ -606,5 +613,78 @@ describe("a chat's images", () => {
     expect(chatImageStem("...")).toBe("image");
     expect(chatImageStem("@image_1 at night, stars")).toBe("at night");
     expect(chatImageStem("@image_2")).toBe("image");
+  });
+});
+
+// A file the writer drops or pastes is kept with the chat, never in the
+// space, and a turn carries it, or an entry of the space, by name.
+describe("a chat's added files", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+
+  it("keeps a file under its own name, stepping around a taken one, and none of another kind", async () => {
+    const root = space();
+    expect(await keepChatFile(root, A, "notes.md", bytes("# Notes\n"))).toBe("notes.md");
+    expect(await keepChatFile(root, A, "notes.md", bytes("# More\n"))).toBe("notes 2.md");
+    expect(await keepChatFile(root, A, "NOTES.png", bytes("png"))).toBe("NOTES 3.png");
+    await expect(keepChatFile(root, A, "run.exe", bytes("MZ"))).rejects.toThrow("Not a name for a chat's file");
+    await expect(keepChatFile(root, A, "logo.svg", bytes("<svg/>"))).rejects.toThrow();
+    const dir = path.join(globalChatSessionsDir(idOf(root)), A);
+    expect((await readdir(dir)).sort()).toEqual(["NOTES 3.png", "notes 2.md", "notes.md"]);
+    expect(await readdir(root)).not.toContain("notes.md");
+    // Served as a picture only when it is one.
+    expect(await readChatImage(root, A, "notes.md")).toBeUndefined();
+    expect(await readChatImage(root, A, "NOTES 3.png")).toBeDefined();
+  });
+
+  it("keeps what a turn carried with its message, and hands the model a text file again on each turn", async () => {
+    const root = space();
+    await keepChatFile(root, A, "photo.png", bytes("png"));
+    await keepChatFile(root, A, "scene.md", bytes("INT. KITCHEN"));
+    const attached = [{ path: "cast", folder: true as const }, { file: "photo.png" }, { file: "scene.md" }];
+    let first: ChatTurnLog | undefined;
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "use these", attached },
+      async (log) => {
+        first = log;
+        return { reply: "Done." };
+      },
+      { title: untitled, linkTo: (rooted) => `[[${rooted}]]` },
+    );
+    expect(first?.images.names).toEqual(["photo.png"]);
+    expect(first?.fileText("scene.md")).toBe("INT. KITCHEN");
+    expect((await openChat(root, A))?.entries[0]).toEqual({ kind: "asked", text: "use these", attached });
+
+    const seen: ChatMessage[][] = [];
+    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("Ok.", seen), {
+      title: untitled,
+      linkTo: (rooted) => `[[${rooted}]]`,
+    });
+    expect(seen[0]?.[0]?.content).toBe(
+      [
+        "use these",
+        "(The writer attached the folder `cast`. Its link is [[cast]].)",
+        '(The writer added the image "photo.png" to this chat. It\'s kept with this chat, not in the space.)',
+        'The file "scene.md" the writer added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
+      ].join("\n\n"),
+    );
+  });
+
+  it("cuts a long file's text where the limit falls, and says so", () => {
+    const text = "x".repeat(ATTACHED_TEXT_CHARS + 5);
+    expect(attachedText("A file:", text)).toBe(
+      `A file:\n<attached>\n${"x".repeat(ATTACHED_TEXT_CHARS)}\n</attached>\n` +
+        "(Cut here: the file goes on for 5 more characters.)",
+    );
+  });
+
+  it("reads what a turn carries as paths and files a chat keeps, and skips a line that holds anything else", () => {
+    expect(isChatAttachments([{ path: "a.md" }, { path: "cast", folder: true }, { file: "x.png" }])).toBe(true);
+    for (const wrong of [[{ path: "a", file: "b" }], [{ file: "" }], [{ path: "a", folder: false }], [{}], "a.md"]) {
+      expect(isChatAttachments(wrong)).toBe(false);
+    }
+    expect(isChatAttachments(Array.from({ length: 21 }, () => ({ path: "a.md" })))).toBe(false);
+    const line = JSON.stringify({ type: "asked", at: 1, text: "hi", attached: [{ nope: 1 }] });
+    expect(parseChatLog(line)).toEqual([{ type: "asked", at: 1, text: "hi" }]);
   });
 });

@@ -34,6 +34,7 @@ import {
   isHiddenName,
   newEntryNameProblem,
   sanitizeEntryName,
+  uploadedFileName,
 } from "../../protocol/entryName.ts";
 import { parseSortChoice, toSortValue } from "../../protocol/folderSort.ts";
 import { isPrivate, parseFrontmatter, withoutPublishState } from "../../protocol/frontmatter.ts";
@@ -234,10 +235,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   app.all("/api/space/upload", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
-    const requested = c.req.query("name")?.trim() ?? "";
-    // Whatever the OS put in front of the name is dropped rather than
-    // honored: a drag can carry a full path, and a name is a name.
-    const name = sanitizeEntryName(requested.split(/[/\\]/).pop() ?? "");
+    const name = uploadedFileName(c.req.query("name") ?? "");
     if (!name) return c.text("Invalid name", 400);
 
     // The extension decides, and only media and LUTs pass. The bytes are never

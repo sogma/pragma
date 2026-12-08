@@ -1,0 +1,315 @@
+// What a writer adds to a copilot turn besides its words: an entry dragged
+// from the space, a file dropped from the desktop or pasted, or one of the
+// chat's own images. Each shows as a chip above the prompt until the turn is
+// sent, and under the message once it is.
+//
+// A file from outside the space is kept with the chat, never in the space,
+// and goes up only as the turn is sent, so a chip taken off costs nothing.
+import type { ChatAttachment } from "../../src/protocol/api.ts";
+import {
+  CHAT_ATTACHMENTS_MAX,
+  CHAT_FILE_KINDS,
+  chatFileMaxBytes,
+  chatFileMediaType,
+  isChatTextFile,
+} from "../../src/protocol/chatFiles.ts";
+import { basenameOf, formatRootedPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { pdfMediaTypeForPath, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
+import { chatImageUrl, postChatFile } from "../core/apiClient.ts";
+import { libraryRowOf } from "../core/libraries.ts";
+import {
+  type ChatImageRef,
+  carriesChatImage,
+  carriesDesktopFiles,
+  carriesEntries,
+  DRAGGED_ENTRY_TYPE,
+  desktopFiles,
+  droppedChatImage,
+  readDraggedPath,
+  SELECTION_DRAG_TYPE,
+  writeChatImageDrag,
+} from "../core/paths.ts";
+import { pathNames } from "../core/spaceTree.ts";
+import { createEntryIcon, el, iconButton } from "../lib/dom.ts";
+import { createPathLabel } from "../lib/pathLabel.ts";
+
+// A chip's thing before the turn goes: an entry, a file still on this
+// computer with its picture's address while it shows, or a file the chat
+// keeps.
+type Held =
+  | { kind: "entry"; path: string; folder: boolean }
+  | { kind: "desktop"; file: File; url?: string }
+  | { kind: "kept"; name: string };
+
+export interface ComposerAttachments {
+  /** Whether nothing is added. */
+  empty(): boolean;
+  /** Keeps each file from outside the space with the chat and answers what
+   * the turn carries. A failed upload throws, the chips left as they were. */
+  sendWith(chat: string): Promise<ChatAttachment[]>;
+  /** Takes every chip off, as a sent turn does. */
+  clear(): void;
+  /** Says why something didn't go, under the chips. */
+  say(text: string): void;
+}
+
+// Why the copilot can't take an entry of the space, or undefined when it can.
+function entryRefusal(path: string, folder: boolean): string | undefined {
+  const name = `"${basenameOf(path)}"`;
+  if (!folder && videoMediaTypeForPath(path)) return `The copilot can't watch a video, so ${name} stays out.`;
+  if (!folder && pdfMediaTypeForPath(path)) return `The copilot can't read a PDF, so ${name} stays out.`;
+  const { root } = parseRootedPath(path);
+  if (isLibraryRoot(root) && libraryRowOf(root.library)?.copilot === "none") {
+    return `The copilot can't see the library ${name} is in.`;
+  }
+  return undefined;
+}
+
+// Why a chat can't keep a file from outside the space, or undefined.
+function fileRefusal(file: File): string | undefined {
+  if (!chatFileMediaType(file.name)) return `"${file.name}" stays out: a chat keeps ${CHAT_FILE_KINDS}.`;
+  const max = chatFileMaxBytes(file.name);
+  if (file.size > max) return `"${file.name}" is over the ${max / (1024 * 1024)} MB a chat keeps of it.`;
+  if (file.size === 0) return `"${file.name}" is empty.`;
+  return undefined;
+}
+
+// A text file's icon, a plain file's included: a chip must show something.
+const fileIcon = (name: string) => createEntryIcon({ glyph: pathNames.icon(name, "file").glyph ?? "file" });
+
+function chip(className: string, ...content: Node[]): HTMLElement {
+  const box = el("span", `chat-attached-chip ${className}`);
+  box.append(...content);
+  return box;
+}
+
+// A file the chat keeps, by its name: an image's picture, or a text file's
+// icon and name. Either is copied into a folder by a drop on a tree.
+function keptChip(ref: ChatImageRef, open: (image: ChatImageRef) => void): HTMLElement {
+  const name = el("span", "chat-attached-name", ref.name);
+  if (isChatTextFile(ref.name)) {
+    const box = chip("chat-attached-file", fileIcon(ref.name), name);
+    box.draggable = true;
+    box.addEventListener("dragstart", (event) => {
+      if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, "");
+    });
+    return box;
+  }
+  const picture = document.createElement("img");
+  picture.className = "chat-attached-picture";
+  picture.src = chatImageUrl(ref.chat, ref.name);
+  picture.alt = ref.name;
+  picture.addEventListener("dragstart", (event) => {
+    if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, picture.src);
+  });
+  picture.addEventListener("click", () => open(ref));
+  return chip("chat-attached-image", picture, name);
+}
+
+/** What a sent message carried, as the row under its words. */
+export function attachedRow(
+  chat: string,
+  attached: readonly ChatAttachment[],
+  open: (image: ChatImageRef) => void,
+): HTMLElement {
+  const row = el("div", "chat-attached sent");
+  for (const each of attached) {
+    if ("file" in each) row.append(keptChip({ chat, name: each.file }, open));
+    else {
+      const type = each.folder ? "directory" : "file";
+      row.append(
+        chip("chat-attached-entry", createPathLabel(each.path, pathNames, { type, compact: true, standalone: true })),
+      );
+    }
+  }
+  return row;
+}
+
+/** Wires the composer's drops and pastes to chips in `row`, a refusal said
+ * in `note` until the next change. */
+export function wireComposerAttachments(
+  form: HTMLElement,
+  input: HTMLTextAreaElement,
+  row: HTMLElement,
+  note: HTMLElement,
+  showing: () => string,
+): ComposerAttachments {
+  const held: Held[] = [];
+
+  function say(text: string): void {
+    note.textContent = text;
+    note.hidden = text === "";
+  }
+
+  function draw(): void {
+    row.replaceChildren(
+      ...held.map((thing) => {
+        const box = holdChip(thing);
+        const remove = iconButton("chat-attached-remove", `Remove ${nameOf(thing)}`);
+        remove.addEventListener("click", () => {
+          held.splice(held.indexOf(thing), 1);
+          if (thing.kind === "desktop" && thing.url) URL.revokeObjectURL(thing.url);
+          draw();
+          input.focus();
+        });
+        box.append(remove);
+        return box;
+      }),
+    );
+    row.hidden = held.length === 0;
+  }
+
+  const nameOf = (thing: Held) =>
+    thing.kind === "entry" ? basenameOf(thing.path) : thing.kind === "desktop" ? thing.file.name : thing.name;
+
+  function holdChip(thing: Held): HTMLElement {
+    if (thing.kind === "entry") {
+      const type = thing.folder ? "directory" : "file";
+      return chip(
+        "chat-attached-entry",
+        createPathLabel(thing.path, pathNames, { type, compact: true, standalone: true }),
+      );
+    }
+    const name = el("span", "chat-attached-name", nameOf(thing));
+    if (thing.kind === "kept" && isChatTextFile(thing.name))
+      return chip("chat-attached-file", fileIcon(thing.name), name);
+    if (thing.kind === "kept") {
+      const picture = document.createElement("img");
+      picture.className = "chat-attached-picture";
+      picture.src = chatImageUrl(showing(), thing.name);
+      picture.alt = thing.name;
+      return chip("chat-attached-image", picture, name);
+    }
+    if (!thing.url) return chip("chat-attached-file", fileIcon(thing.file.name), name);
+    const picture = document.createElement("img");
+    picture.className = "chat-attached-picture";
+    picture.src = thing.url;
+    picture.alt = thing.file.name;
+    return chip("chat-attached-image", picture, name);
+  }
+
+  // False once the turn holds as many things as it carries.
+  function add(thing: Held): boolean {
+    if (held.length >= CHAT_ATTACHMENTS_MAX) {
+      say(`A message carries at most ${CHAT_ATTACHMENTS_MAX} things.`);
+      return false;
+    }
+    const same = (other: Held) =>
+      (thing.kind === "entry" && other.kind === "entry" && other.path === thing.path) ||
+      (thing.kind === "kept" && other.kind === "kept" && other.name === thing.name);
+    if (!held.some(same)) held.push(thing);
+    return true;
+  }
+
+  function addFiles(files: readonly File[]): void {
+    const refusals: string[] = [];
+    for (const file of files) {
+      const refused = fileRefusal(file);
+      if (refused) {
+        refusals.push(refused);
+        continue;
+      }
+      const url = rasterImageMediaTypeForPath(file.name) ? URL.createObjectURL(file) : undefined;
+      if (!add({ kind: "desktop", file, url })) {
+        if (url) URL.revokeObjectURL(url);
+        break;
+      }
+    }
+    if (refusals.length > 0) say(refusals.join(" "));
+    draw();
+  }
+
+  // A drop the composer takes: an entry, a chat's image, or files from the
+  // desktop. Anything else, plain text dragged in, falls through to the
+  // prompt.
+  const takes = (event: DragEvent) => carriesEntries(event) || carriesChatImage(event) || carriesDesktopFiles(event);
+
+  form.addEventListener("dragover", (event) => {
+    if (!takes(event)) return;
+    // The effect stays the drag's own, but for the desktop's: a tree row
+    // allows a move alone, and any other would refuse the drop.
+    event.preventDefault();
+    if (carriesDesktopFiles(event) && event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    form.classList.add("drag-over");
+  });
+  form.addEventListener("dragleave", (event) => {
+    if (!form.contains(event.relatedTarget as Node | null)) form.classList.remove("drag-over");
+  });
+  form.addEventListener("drop", (event) => {
+    form.classList.remove("drag-over");
+    if (!takes(event)) return;
+    // Kept from the prompt too, which would take a path as text.
+    event.preventDefault();
+    say("");
+    const files = desktopFiles(event);
+    if (files.length > 0) return addFiles(files);
+    const ours = droppedChatImage(event);
+    if (ours) {
+      if (ours.chat !== showing()) return say("An image from another chat goes in once it's saved to a folder.");
+      add({ kind: "kept", name: ours.name });
+      return draw();
+    }
+    if ((event.dataTransfer?.types ?? []).includes(SELECTION_DRAG_TYPE)) {
+      return say("Drag the files in one at a time.");
+    }
+    const dragged = readDraggedPath(event);
+    if (!dragged) return;
+    const path = formatRootedPath(dragged);
+    const folder = event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory";
+    const refused = entryRefusal(path, folder);
+    if (refused) return say(refused);
+    add({ kind: "entry", path, folder });
+    draw();
+  });
+
+  // A picture pasted, as a screenshot is, goes in as a file; text pastes as
+  // text.
+  input.addEventListener("paste", (event) => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0 || event.clipboardData?.types.includes("text/plain")) return;
+    event.preventDefault();
+    say("");
+    addFiles(files.map((file) => (file.name ? file : new File([file], pastedName(file), { type: file.type }))));
+  });
+
+  input.addEventListener("input", () => say(""));
+
+  return {
+    empty: () => held.length === 0,
+    // A file that went up turns into one the chat keeps, so sending again
+    // after a later one fails doesn't keep it twice.
+    async sendWith(chat) {
+      const attached: ChatAttachment[] = [];
+      try {
+        for (const [at, thing] of held.entries()) {
+          if (thing.kind === "entry")
+            attached.push({ path: thing.path, ...(thing.folder && { folder: true as const }) });
+          else if (thing.kind === "kept") attached.push({ file: thing.name });
+          else {
+            const name = await postChatFile(chat, thing.file);
+            if (thing.url) URL.revokeObjectURL(thing.url);
+            held[at] = { kind: "kept", name };
+            attached.push({ file: name });
+          }
+        }
+      } catch (error) {
+        draw();
+        throw error;
+      }
+      return attached;
+    },
+    clear() {
+      for (const thing of held) if (thing.kind === "desktop" && thing.url) URL.revokeObjectURL(thing.url);
+      held.length = 0;
+      say("");
+      draw();
+    },
+    say,
+  };
+}
+
+// A pasted picture comes with no name of its own, or a generic one.
+function pastedName(file: File): string {
+  const extension = file.type === "image/jpeg" ? "jpg" : (file.type.split("/")[1] ?? "png");
+  return `Pasted image.${extension}`;
+}

@@ -28,6 +28,84 @@
   border-color: var(--border-focus);
 }
 
+#chat-form.drag-over {
+  outline: 1px dashed var(--color-accent);
+  outline-offset: -1px;
+}
+
+/* What a turn carries, above the prompt while it's written and under the
+   message once sent: each thing a chip, a picture as a small square. */
+.chat-attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  cursor: default;
+}
+
+.chat-attached-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+  background: var(--bg-primary);
+  font-size: var(--small-font-size);
+}
+
+.chat-attached.sent {
+  margin-top: 6px;
+  white-space: normal;
+}
+
+.chat-attached.sent .chat-attached-chip {
+  padding-inline-end: 6px;
+}
+
+.chat-attached-image {
+  padding-inline-start: 2px;
+}
+
+.chat-attached-picture {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  border-radius: var(--control-radius);
+}
+
+.chat-attached.sent .chat-attached-picture {
+  cursor: pointer;
+}
+
+.chat-attached-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-attached-remove {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.chat-attached-remove::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-x) center / contain no-repeat;
+}
+
+.chat-attached-note {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
 #chat-input {
   display: block;
   width: 100%;

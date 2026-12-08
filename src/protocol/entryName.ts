@@ -55,6 +55,13 @@ export function sanitizeEntryName(name: string): string {
   return name.replace(ILLEGAL_NAME_CHARS_GLOBAL, "-").replace(/^\.+/, "").trim();
 }
 
+/** The name an upload sends with its bytes, repaired. A folder path in front
+ * of it, in either slash, is dropped rather than honored: a drag can carry
+ * one, and a name is a name. Can return "", which a caller refuses. */
+export function uploadedFileName(sent: string): string {
+  return sanitizeEntryName(sent.split(/[/\\]/).pop() ?? "");
+}
+
 /** The name for a document whose typed title is kept verbatim inside it, so
  * the name need only read like it: a spaced colon becomes a spaced dash
  * (`Part 1: Intro` → `Part 1 - Intro`), a bare one a hyphen (`12:30` →

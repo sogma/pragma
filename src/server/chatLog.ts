@@ -3,6 +3,7 @@
 // and the model's next turn each see is folded from these events here, and
 // nowhere else, so a store keeps events alone.
 import type {
+  ChatAttachment,
   ChatCardRow,
   ChatEntry,
   ChatImage,
@@ -14,6 +15,7 @@ import type {
   ChatUnanswered,
 } from "../protocol/api.ts";
 import { isChatCardRows, isChatSentence } from "../protocol/api.ts";
+import { CHAT_ATTACHMENTS_MAX, isChatTextFile } from "../protocol/chatFiles.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
@@ -27,7 +29,7 @@ export type ChatEvent =
   | { type: "created"; at: number; scope: string }
   | { type: "moved"; at: number; scope: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
-  | { type: "asked"; at: number; text: string }
+  | { type: "asked"; at: number; text: string; attached?: ChatAttachment[] }
   | ({ type: "answered"; at: number } & Pick<
       ChatResponse,
       "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
@@ -76,6 +78,30 @@ export function isChatImageReferences(value: unknown): value is ChatImageReferen
   });
 }
 
+/** Whether `value` lists what a turn carries: each an entry by its path, a
+ * folder said so, or a file the chat keeps by its name. */
+export function isChatAttachments(value: unknown): value is ChatAttachment[] {
+  if (!Array.isArray(value) || value.length > CHAT_ATTACHMENTS_MAX) return false;
+  return value.every((attached: unknown) => {
+    if (!isRecord(attached)) return false;
+    const { path, folder, file } = attached;
+    if (typeof file === "string") return path === undefined && folder === undefined && file !== "";
+    return typeof path === "string" && (folder === undefined || folder === true);
+  });
+}
+
+/** The most of an added file's text a turn hands the model. */
+export const ATTACHED_TEXT_CHARS = 100_000;
+
+/** A file's text as a turn hands it to the model, under what it is, cut
+ * where the limit falls with a word that it was. */
+export function attachedText(heading: string, text: string): string {
+  const cut = text.length > ATTACHED_TEXT_CHARS;
+  const shown = cut ? text.slice(0, ATTACHED_TEXT_CHARS) : text;
+  const rest = cut ? `\n(Cut here: the file goes on for ${text.length - ATTACHED_TEXT_CHARS} more characters.)` : "";
+  return `${heading}\n<attached>\n${shown}\n</attached>${rest}`;
+}
+
 /** One line read back as the event it names, or undefined for a line that
  * doesn't parse or names no event: such a line is skipped, never fatal. */
 export function parseChatEvent(line: string): ChatEvent | undefined {
@@ -97,7 +123,13 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
         ? { type: "titled", at, title: value.title, by: "model" }
         : { type: "titled", at, title: value.title };
     case "asked":
-      return typeof value.text === "string" ? { type: "asked", at, text: value.text } : undefined;
+      if (typeof value.text !== "string") return undefined;
+      return {
+        type: "asked",
+        at,
+        text: value.text,
+        ...(isChatAttachments(value.attached) && value.attached.length > 0 && { attached: value.attached }),
+      };
     case "answered": {
       if (typeof value.reply !== "string") return undefined;
       const { unanswered, lookedAt, lookedAtGallery: gallery, lookedAtChatImages: made, usedSkills } = value;
@@ -242,7 +274,7 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
   for (const event of events) {
     switch (event.type) {
       case "asked":
-        entries.push({ kind: "asked", text: event.text });
+        entries.push({ kind: "asked", text: event.text, ...(event.attached && { attached: event.attached }) });
         break;
       case "answered": {
         const { type: _type, at: _at, ...answer } = event;
@@ -284,9 +316,25 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
   return entries;
 }
 
-/** The names of the images made in the chat, in the order they were made. */
+// The files the writer added to the chat, by name, in the order added.
+const addedFiles = (events: readonly ChatEvent[]): string[] =>
+  events.flatMap((event) =>
+    event.type === "asked" ? (event.attached ?? []).flatMap((each) => ("file" in each ? [each.file] : [])) : [],
+  );
+
+/** The names of the images the chat keeps, made in it or added to it, in
+ * the order they came. */
 export function chatImageNames(events: readonly ChatEvent[]): string[] {
-  return events.flatMap((event) => (event.type === "image" ? [event.name] : []));
+  return events.flatMap((event) => {
+    if (event.type === "image") return [event.name];
+    return addedFiles([event]).filter((name) => !isChatTextFile(name));
+  });
+}
+
+/** The names of the text files added to the chat, which the model is
+ * handed again on every turn. */
+export function chatTextFileNames(events: readonly ChatEvent[]): string[] {
+  return addedFiles(events).filter(isChatTextFile);
 }
 
 // The references an image was made from, as the note on it names them: by
@@ -305,6 +353,30 @@ function madeFrom(
   return ` and the reference images ${named.join("; ")}`;
 }
 
+// What a turn carried, as the model reads it on a later turn: an entry by its
+// path, to read again for what it holds now; an added image by its name; an
+// added text file whole again, since nothing else can read it.
+function attachedLater(
+  attached: readonly ChatAttachment[],
+  linkTo: (rootedPath: string) => string | undefined,
+  fileText: (name: string) => string | undefined,
+): string[] {
+  return attached.map((each) => {
+    if ("path" in each) {
+      const link = linkTo(each.path);
+      const what = each.folder ? "the folder" : "";
+      return `(The writer attached ${what}${what && " "}\`${each.path}\`.${link ? ` Its link is ${link}.` : ""})`;
+    }
+    if (!isChatTextFile(each.file)) {
+      return `(The writer added the image "${each.file}" to this chat. It's kept with this chat, not in the space.)`;
+    }
+    const text = fileText(each.file);
+    return text === undefined
+      ? `(The writer added "${each.file}" to this chat, which no longer keeps it.)`
+      : attachedText(`The file "${each.file}" the writer added to this chat:`, text);
+  });
+}
+
 /** The conversation as the model reads it on the next turn. A reply that
  * never came stands as its reason, in parentheses. A note on what the writer
  * decided joins the reply before it, never a turn of its own, which would
@@ -312,10 +384,12 @@ function madeFrom(
  * dropped. A failed turn leaves its message standing alone.
  *
  * A saved copy's note, and a reference's, carries the link `linkTo` writes
- * for its path, as every path the copilot is handed does. */
+ * for its path, as every path the copilot is handed does. An added text
+ * file is handed again as `fileText` reads it. */
 export function modelHistory(
   events: readonly ChatEvent[],
   linkTo: (rootedPath: string) => string | undefined = () => undefined,
+  fileText: (name: string) => string | undefined = () => undefined,
 ): ChatMessage[] {
   const history: ChatMessage[] = [];
   const note = (text: string) => {
@@ -324,9 +398,11 @@ export function modelHistory(
   };
   for (const event of events) {
     switch (event.type) {
-      case "asked":
-        history.push({ role: "user", content: event.text });
+      case "asked": {
+        const added = attachedLater(event.attached ?? [], linkTo, fileText);
+        history.push({ role: "user", content: [event.text, ...added].join("\n\n") });
         break;
+      }
       case "answered":
         history.push({
           role: "assistant",

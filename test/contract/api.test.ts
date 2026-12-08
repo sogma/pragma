@@ -3372,7 +3372,7 @@ describe("API contract — libraries", () => {
     expect((await get(`id=..&name=a.png`)).status).toBe(404);
     expect(await refusal("/api/chats/images/save", { id: image.id, image: "a.png" })).toEqual([
       400,
-      "A copy names its chat, its image and the folder it goes to.",
+      "A copy names its chat, its file and the folder it goes to.",
     ]);
     expect(await refusal("/api/chats/images/save", { id: image.id, image: "a.png", folder: "" })).toEqual([
       404,
@@ -3391,6 +3391,70 @@ describe("API contract — libraries", () => {
       need: { kind: "provider", model: "anthropic/claude-sonnet-5" },
       message: expect.stringContaining('No provider "anthropic" is configured'),
     });
+  });
+
+  it("POST /api/chats/files keeps a dropped file with its chat, and a turn carries it beside an entry of the space", async () => {
+    const chat = newChat();
+    const upload = (name: string, body: string, id = chat) =>
+      fetch(`${testServer.baseUrl}/api/chats/files?id=${id}&name=${encodeURIComponent(name)}`, {
+        method: "POST",
+        body,
+      });
+    const kept = await upload("C:\\desk\\notes.md", "# Notes\n");
+    expect(kept.status).toBe(200);
+    expect(await kept.json()).toEqual({ name: "notes.md" });
+    expect(await (await upload("notes.md", "again")).json()).toEqual({ name: "notes 2.md" });
+    const refused = async (res: Promise<Response>) => {
+      const answer = await res;
+      return [answer.status, await answer.text()];
+    };
+    expect(await refused(upload("run.exe", "MZ"))).toEqual([
+      415,
+      "A chat keeps an image, or a .md, .txt, .csv or .html file.",
+    ]);
+    expect(await refused(upload("empty.txt", ""))).toEqual([400, "Empty file"]);
+    expect(await refused(upload("big.txt", "x".repeat(2 * 1024 * 1024 + 1)))).toEqual([
+      413,
+      "A chat keeps at most 2 MB of such a file.",
+    ]);
+    expect((await upload("a.md", "x", "../x")).status).toBe(400);
+
+    const dir = path.join(testServer.spaceRoot, "attach-fixture");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "a.md"), "# A\n");
+    await mkdir(path.join(testServer.spaceRoot, ".attach-hidden"), { recursive: true });
+    await writeFile(path.join(testServer.spaceRoot, ".attach-hidden", "b.md"), "# B\n");
+    const turn = (attached: unknown) =>
+      fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat, scope: "", message: "look", attached }),
+      });
+    try {
+      for (const [attached, said] of [
+        [[{ path: "attach-fixture/nowhere.md" }], `"attach-fixture/nowhere.md" can't be added: it isn't there.`],
+        [[{ path: ".attach-hidden/b.md" }], `".attach-hidden/b.md" can't be added: it isn't there.`],
+        [[{ path: "../outside.md" }], `"../outside.md" can't be added: it isn't there.`],
+        [[{ file: "../notes.md" }], `"../notes.md" isn't a file a chat keeps.`],
+        [[{ nope: 1 }], "Each thing a turn carries is a path or a file the chat keeps."],
+      ] as const) {
+        expect(await refused(turn(attached))).toEqual([400, said]);
+      }
+      // No model here to answer, but the message is kept with what it
+      // carried, a folder said so by the disk.
+      await turn([{ path: "attach-fixture" }, { path: "attach-fixture/a.md", folder: true }, { file: "notes.md" }]);
+      const opened = (await (await fetch(`${testServer.baseUrl}/api/chats/open?id=${chat}`)).json()) as {
+        entries: unknown[];
+      };
+      expect(opened.entries[0]).toEqual({
+        kind: "asked",
+        text: "look",
+        attached: [{ path: "attach-fixture", folder: true }, { path: "attach-fixture/a.md" }, { file: "notes.md" }],
+      });
+    } finally {
+      await rm(dir, { recursive: true });
+      await rm(path.join(testServer.spaceRoot, ".attach-hidden"), { recursive: true });
+    }
   });
 
   // The MCP server list. The test server is the production adapter with the

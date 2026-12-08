@@ -1841,6 +1841,65 @@ describe("runChatOn", () => {
     );
   });
 
+  // What the writer added to a turn is in its message before the model
+  // starts, so it never has to choose to read it.
+  describe("what the writer attached", () => {
+    it("hands the model a document, a folder's list, a chat's text file and each image with the message", async () => {
+      await mkdir(path.join(spaceRoot, "cast"), { recursive: true });
+      await writeFile(path.join(spaceRoot, "cast", "lina.md"), "# Lina\n\nCopper hair.\n");
+      await writeFile(path.join(spaceRoot, "frame.png"), PNG);
+      const kept = {
+        names: ["photo.png"],
+        read: async (name: string) => (name === "photo.png" ? { mediaType: "image/png", data: PNG } : undefined),
+      };
+      const model = scripted([{ text: "Seen." }]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "use these", {
+        chatImages: kept,
+        attached: [
+          { path: "cast/lina.md" },
+          { path: "cast", folder: true },
+          { path: "frame.png" },
+          { file: "scene.md" },
+          { file: "photo.png" },
+        ],
+        fileText: (name) => (name === "scene.md" ? "INT. KITCHEN" : undefined),
+      });
+      const asked = model.doStreamCalls[0].prompt.at(-1);
+      expect(asked?.role).toBe("user");
+      const parts = asked?.content as Array<{ type: string; text?: string; mediaType?: string }>;
+      expect(parts[0]?.text).toBe(
+        [
+          "use these",
+          "The writer attached `cast/lina.md`. Its link is [[cast/lina]].\n<attached>\n# Lina\n\nCopper hair.\n\n</attached>",
+          "The writer attached the folder `cast`. Its link is [[cast/]]. It holds:\n" +
+            "<attached>\ncast/lina.md (link [[cast/lina]])\n</attached>",
+          'The file "scene.md" the writer added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
+        ].join("\n\n"),
+      );
+      expect(parts.slice(1).map((part) => part.text ?? part.mediaType)).toEqual([
+        "The writer attached the image `frame.png`. Its link is [[frame.png]].",
+        "image/png",
+        'The image "photo.png" the writer added to this chat:',
+        "image/png",
+      ]);
+      expect(result.lookedAt).toEqual(["frame.png"]);
+      expect(result.lookedAtChatImages).toEqual(["photo.png"]);
+    });
+
+    it("hands over no private document, and says what a chat no longer keeps", async () => {
+      await writeFile(path.join(spaceRoot, "secret.md"), "---\nvisibility: private\n---\nThe vault code.\n");
+      const model = scripted([{ text: "Ok." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "read these", {
+        attached: [{ path: "secret.md" }, { file: "gone.md" }, { file: "gone.png" }],
+      });
+      const text = JSON.stringify(model.doStreamCalls[0].prompt.at(-1)?.content);
+      expect(text).not.toContain("vault code");
+      expect(text).toContain("There's no file at secret.md");
+      expect(text).toContain(`(The writer added \\"gone.md\\", which this chat doesn't keep.)`);
+      expect(text).toContain(`(The writer added the image \\"gone.png\\", which this chat doesn't keep.)`);
+    });
+  });
+
   describe("a turn that changes several files", () => {
     const call = (name: string, input: object) => ({ toolCall: { name, input } });
     const create = (parentPath: string, name: string, type = "file", content?: string) =>

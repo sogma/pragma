@@ -6,6 +6,7 @@ import {
   isNamed,
   sanitizeEntryName,
   spellingIn,
+  uploadedFileName,
 } from "../../src/protocol/entryName.ts";
 
 describe("judging a name someone typed", () => {
@@ -51,6 +52,14 @@ describe("repairing a name nobody can be asked about", () => {
 
   it("can leave nothing behind, which is the caller's to refuse", () => {
     expect(sanitizeEntryName("...")).toBe("");
+  });
+
+  it("keeps only the name an upload sends, whatever path the OS put in front of it", () => {
+    expect(uploadedFileName("notes.md")).toBe("notes.md");
+    expect(uploadedFileName("/home/ada/notes.md")).toBe("notes.md");
+    expect(uploadedFileName("C:\\Users\\ada\\take:1.png")).toBe("take-1.png");
+    expect(uploadedFileName("  ../..hidden.png ")).toBe("hidden.png");
+    expect(uploadedFileName("folder/")).toBe("");
   });
 });
 

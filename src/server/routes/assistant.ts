@@ -1,8 +1,11 @@
+import { statSync } from "node:fs";
 import type { Context, Hono } from "hono";
 import {
   besideParam,
   CHAT_MODES,
+  type ChatAttachment,
   type ChatDeleteRequestBody,
+  type ChatFileResponse,
   type ChatImageRequestBody,
   type ChatImageResponse,
   type ChatImageSaveRequestBody,
@@ -20,18 +23,22 @@ import {
   type SelectedRange,
 } from "../../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
+import { CHAT_FILE_KINDS, chatFileMaxBytes } from "../../protocol/chatFiles.ts";
+import { uploadedFileName } from "../../protocol/entryName.ts";
 import { defaultTextModel, UnresolvedModelError } from "../../protocol/modelProvider.ts";
+import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import { type EditorContext, EffortLevelError, linksFrom, runChat, type SelectedFile } from "../chatHandler.ts";
 import { ChatImageError, makeChatImage } from "../chatImages.ts";
-import { isChatImageReferences } from "../chatLog.ts";
-import { isChatImageName } from "../chatStore.ts";
+import { isChatAttachments, isChatImageReferences } from "../chatLog.ts";
+import { isChatFileName, isChatImageName } from "../chatStore.ts";
 import {
   ChatBusyError,
   ChatImageSaveError,
   deleteChat,
+  keepChatFile,
   listChats,
   openChat,
   readChatImage,
@@ -142,6 +149,46 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
   return shown ? { view: "document", ...shown, selection } : { view: "none" };
 }
 
+// What a turn carries, each entry as it stands on disk, a folder said so by
+// the disk rather than the client; or why one can't go. An entry the copilot
+// may not see, a hidden one included, is refused as one that isn't there.
+function attachedEntries(spaceRoot: string, given: readonly ChatAttachment[]): ChatAttachment[] | string {
+  const entries: ChatAttachment[] = [];
+  for (const each of given) {
+    if ("file" in each) {
+      if (!isChatFileName(each.file)) return `"${each.file}" isn't a file a chat keeps.`;
+      entries.push({ file: each.file });
+      continue;
+    }
+    const missing = `"${each.path}" can't be added: it isn't there.`;
+    if (isClosedLibraryPath(spaceRoot, each.path)) return missing;
+    try {
+      const { filePath, rooted } = resolveRootedPath(spaceRoot, each.path, "read");
+      const facts = isHiddenPath(rooted.path) ? undefined : statSync(filePath, { throwIfNoEntry: false });
+      if (!facts) return missing;
+      entries.push({ path: formatRootedPath(rooted), ...(facts.isDirectory() && { folder: true as const }) });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof PathAccessError) return missing;
+      throw error;
+    }
+  }
+  return entries;
+}
+
+// The request's body, or undefined once it passes `max`, a body that claims
+// no length included. Past the cap the rest is read and dropped rather than
+// the stream cut, which would lose the refusal with the connection.
+async function bodyUpTo(request: Request, max: number): Promise<Uint8Array | undefined> {
+  if (Number(request.headers.get("content-length")) > max) return undefined;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.length;
+    if (size <= max) chunks.push(chunk);
+  }
+  return size > max ? undefined : Buffer.concat(chunks);
+}
+
 // A refusal a setting fixes, as JSON with the setting it needs: a key the
 // provider refused is the person's to fix, as 401; anything else as 400.
 function setupRefusal(c: Context, error: unknown): Response | undefined {
@@ -168,6 +215,11 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       if (body.mode !== undefined && !CHAT_MODES.includes(body.mode)) {
         return c.text(`Unknown copilot mode "${body.mode}".`, 400);
       }
+      if (body.attached !== undefined && !isChatAttachments(body.attached)) {
+        return c.text("Each thing a turn carries is a path or a file the chat keeps.", 400);
+      }
+      const attached = attachedEntries(spaceRoot, body.attached ?? []);
+      if (typeof attached === "string") return c.text(attached, 400);
       const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
       // Read only for a history naming a saved copy, since each read looks
       // through the space for its scopes.
@@ -178,8 +230,8 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       };
       const result = await runChatTurn(
         spaceRoot,
-        body,
-        ({ history, images, scope }) =>
+        { ...body, attached },
+        ({ history, images, fileText, scope }) =>
           runChat(spaceRoot, context, history, body.message, model, {
             effort: body.effort,
             mode: body.mode,
@@ -187,6 +239,8 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
             beside: beside.view === "none" ? undefined : beside,
             selected,
             chatImages: images,
+            attached,
+            fileText,
             contextSources,
             thumbnails,
           }),
@@ -238,6 +292,21 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
     }
   });
 
+  // A file the writer drops or pastes into the composer, kept with the chat
+  // as the turn that carries it is sent. The extension decides, as an upload
+  // to the space's does, and the bytes are never sniffed.
+  app.post("/api/chats/files", async (c) => {
+    const id = c.req.query("id");
+    const name = uploadedFileName(c.req.query("name") ?? "");
+    if (!isChatId(id)) return c.text("A file names its chat.", 400);
+    if (!isChatFileName(name)) return c.text(`A chat keeps ${CHAT_FILE_KINDS}.`, 415);
+    const max = chatFileMaxBytes(name);
+    const data = await bodyUpTo(c.req.raw, max);
+    if (!data) return c.text(`A chat keeps at most ${max / (1024 * 1024)} MB of such a file.`, 413);
+    if (data.length === 0) return c.text("Empty file", 400);
+    return c.json<ChatFileResponse>({ name: await keepChatFile(spaceRoot, id, name, data) });
+  });
+
   // A name is never reused within its chat, nor a chat's id, so a copy the
   // browser keeps stays right.
   app.get("/api/chats/images", async (c) => {
@@ -254,8 +323,8 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
 
   app.post("/api/chats/images/save", async (c) => {
     const { id, image, folder } = (await c.req.json()) as Incoming<ChatImageSaveRequestBody>;
-    if (!isChatId(id) || !isChatImageName(image) || typeof folder !== "string") {
-      return c.text("A copy names its chat, its image and the folder it goes to.", 400);
+    if (!isChatId(id) || !isChatFileName(image) || typeof folder !== "string") {
+      return c.text("A copy names its chat, its file and the folder it goes to.", 400);
     }
     try {
       const saved = await saveChatImage(spaceRoot, { id, image, folder });
