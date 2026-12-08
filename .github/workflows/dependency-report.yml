@@ -1,0 +1,34 @@
+name: Dependency report
+
+# Every Monday, lists the dependency updates old enough to take in one open
+# issue (scripts/dependency-report.mjs). Updates land as ordinary commits on
+# main, so this only reports: it installs nothing and opens no pull request.
+#
+# The issue is assigned to the login in the DEPENDENCY_REPORT_ASSIGNEE
+# repository variable, which is what makes its comments notify someone.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - run: node scripts/dependency-report.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSIGNEE: ${{ vars.DEPENDENCY_REPORT_ASSIGNEE }}
