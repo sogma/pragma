@@ -4,19 +4,22 @@ import { createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
 
-// Files a side panel shows over the open tab: a root's entries, each with its
-// ⋮, a chat's images, each named by its name, or pictures still on this
-// computer; one shown at a time.
+// Files a side panel shows over the editor, its groups and their tab strips
+// as one: a root's entries, each with its ⋮, a chat's images, each named by
+// its name, or pictures still on this computer; one shown at a time.
 
 afterEach(() => {
   document.body.innerHTML = "";
 });
 
 function setUp() {
-  document.body.innerHTML = `<button id="opener"></button><div id="pane-host"></div>`;
+  document.body.innerHTML = `<button id="opener"></button><div id="strips"></div><div id="pane-host"></div>`;
   const host = document.getElementById("pane-host") as HTMLElement;
+  const strips = document.getElementById("strips") as HTMLElement;
   const preview = createStagePreview({
-    stage: () => ({ host, context: "art" }),
+    host,
+    covers: [strips, host],
+    context: () => "art",
     loadFile: vi.fn(),
     formats: createFormats(),
     contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
@@ -24,10 +27,11 @@ function setUp() {
     openPath: vi.fn(),
   });
   const boxes = () => [...host.querySelectorAll<HTMLElement>(":scope > .stage-preview")];
-  const shownIn = (box: HTMLElement) => !(box.querySelector<HTMLElement>(".file-preview")?.hidden ?? true);
+  // Each source's overlay in the one box: whether it shows.
+  const shown = () => [...host.querySelectorAll<HTMLElement>(".file-preview")].map((overlay) => !overlay.hidden);
   const press = (box: HTMLElement, key: string) =>
     box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-  return { host, preview, boxes, shownIn, press };
+  return { host, strips, preview, boxes, shown, press };
 }
 
 describe("createStagePreview", () => {
@@ -51,18 +55,26 @@ describe("createStagePreview", () => {
   });
 
   it("closes what it shows when it shows something else", () => {
-    const { preview, boxes, shownIn } = setUp();
+    const { preview, boxes, shown } = setUp();
     preview.showFiles(["renders/dawn.png"], 0);
     preview.showChatImages([{ chat: "c1", name: "fox.png" }], 0);
-    const [files, chat] = boxes();
-    expect(shownIn(files)).toBe(false);
-    expect(shownIn(chat)).toBe(true);
-    expect(chat.querySelector(".media-hud-more")).toBeNull();
+    expect(shown()).toEqual([false, true]);
+    expect(boxes()[0].querySelector(".media-hud-more")).toBeNull();
 
     preview.showFiles(["renders/dusk.png"], 0);
-    expect(boxes()).toHaveLength(2);
-    expect(shownIn(files)).toBe(true);
-    expect(shownIn(chat)).toBe(false);
+    expect(boxes()).toHaveLength(1);
+    expect(shown()).toEqual([true, false]);
+  });
+
+  it("covers the tab strips and the groups as one box", () => {
+    const { host, strips, preview, boxes } = setUp();
+    const at = (left: number, top: number, width: number, height: number) => () =>
+      DOMRect.fromRect({ x: left, y: top, width, height });
+    strips.getBoundingClientRect = at(240, 0, 800, 40);
+    host.getBoundingClientRect = at(240, 40, 800, 600);
+    preview.showPictures([{ name: "fox.png", url: "blob:fox" }], 0);
+    const { left, top, width, height } = boxes()[0].style;
+    expect([left, top, width, height]).toEqual(["240px", "0px", "800px", "640px"]);
   });
 
   it("shows pictures still on this computer by their names, two of one name apart, dragging none", () => {

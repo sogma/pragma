@@ -169,8 +169,9 @@ export interface EditorArea {
   unfoldAll(kind: DocumentPaneKind): void;
   /** The other group, while its active tab and `group`'s scroll as one. */
   scrollPartner(group: EditorGroup): EditorGroup | undefined;
-  /** What a side panel shows over the focused group's pane, which it fills,
-   * in the guides and look of the context its tab is seen in. */
+  /** What a side panel shows over the editor, every group and its tab strip,
+   * in the guides and look of the context its caller names, else the focused
+   * tab's. */
   readonly stagePreview: StagePreview;
 }
 
@@ -288,7 +289,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
 
   // One for every side panel, so a second shown closes the first.
   const stagePreview = createStagePreview({
-    stage: () => ({ host: partsFor(workspace.focusedGroup()).host, context: scopeOfTab(workspace.activeTab()) ?? "" }),
+    host: deps.root,
+    covers: [deps.stripHost, deps.root],
+    context: () => scopeOfTab(workspace.activeTab()) ?? "",
     loadFile: deps.loadFile,
     formats: deps.formats,
     contextMenu: deps.contextMenu,

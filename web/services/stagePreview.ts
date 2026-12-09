@@ -1,6 +1,7 @@
-// Files shown over the open tab, from a side panel that lacks the room: the
+// Files shown over the editor, from a side panel that lacks the room: the
 // gallery's preview, with its keys, zoom, guides and look, its arrows
-// stepping through the files it was shown with.
+// stepping through the files it was shown with. It covers every group and
+// their tab strips, as what it shows belongs to none of them.
 //
 // A chat's images are no root's entries, so the preview names each by its
 // name, gives it no ⋮, and drags it as the chat's own. A picture still on
@@ -18,20 +19,27 @@ import {
 
 export interface StagePreviewDeps
   extends Pick<FilePreviewDeps, "loadFile" | "formats" | "contextMenu" | "dialog" | "openPath"> {
-  /** Where the open tab's pane shows, and the context its tab is seen in. */
-  stage(): { host: HTMLElement; context: string };
+  /** Holds the preview: inside the editor, whose styles a previewed page
+   * takes. */
+  host: HTMLElement;
+  /** What the preview covers, as one box: the editor's tab strips and its
+   * groups. */
+  covers: readonly HTMLElement[];
+  /** The context a file is seen in when its caller names none: the focused
+   * tab's. */
+  context(): string;
 }
 
 export interface StagePreview {
-  /** Shows `paths[index]` over the open tab, the arrows stepping through
-   * `paths`, each a root's entry. */
-  showFiles(paths: readonly string[], index: number): void;
-  /** Shows `images[index]` over the open tab, the arrows stepping through
+  /** Shows `paths[index]` over the editor, the arrows stepping through
+   * `paths`, each a root's entry, seen in `context`. */
+  showFiles(paths: readonly string[], index: number, context?: string): void;
+  /** Shows `images[index]` over the editor, the arrows stepping through
    * `images`, all of one chat. */
-  showChatImages(images: readonly ChatImageRef[], index: number): void;
-  /** Shows `pictures[index]` over the open tab, the arrows stepping through
+  showChatImages(images: readonly ChatImageRef[], index: number, context?: string): void;
+  /** Shows `pictures[index]` over the editor, the arrows stepping through
    * `pictures`, each still on this computer. */
-  showPictures(pictures: readonly LocalPicture[], index: number): void;
+  showPictures(pictures: readonly LocalPicture[], index: number, context?: string): void;
 }
 
 /** A picture still on this computer: its file's name, and the address the
@@ -53,23 +61,51 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
   let context = "";
   // What had focus as the preview opened, which a close hands it back to.
   let back: HTMLElement | undefined;
-  // One preview to each group's host and source, made the first time it
-  // shows one: the preview reads a file's URL and drag from its deps, which
-  // differ by source. The host goes with its group, and its previews with it.
-  const previews = new WeakMap<HTMLElement, Map<Source, FilePreview>>();
+
+  // One preview to each source, made the first time it shows one: the
+  // preview reads a file's URL and drag from its deps, which differ by
+  // source.
+  const previews = new Map<Source, FilePreview>();
   let shown: FilePreview | undefined;
 
-  function previewIn(host: HTMLElement, source: Source): FilePreview {
-    const byHost = previews.get(host) ?? new Map<Source, FilePreview>();
-    previews.set(host, byHost);
-    const kept = byHost.get(source);
+  // Takes no press itself, so nothing is covered but by the backdrop; it
+  // holds focus for the preview's keys. Fixed over what it covers, as the
+  // editor clips what it holds and the strips lie in the header, outside it.
+  const box = document.createElement("div");
+  box.className = "stage-preview";
+  box.tabIndex = -1;
+  deps.host.append(box);
+  function place(): void {
+    const rects = deps.covers.map((each) => each.getBoundingClientRect());
+    if (rects.length === 0) return;
+    const left = Math.min(...rects.map((rect) => rect.left));
+    const top = Math.min(...rects.map((rect) => rect.top));
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+    box.style.width = `${Math.max(...rects.map((rect) => rect.right)) - left}px`;
+    box.style.height = `${Math.max(...rects.map((rect) => rect.bottom)) - top}px`;
+  }
+  const refit = () => {
+    if (shown?.shownIndex() === undefined) return;
+    place();
+    shown.fit();
+  };
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(refit);
+    for (const each of deps.covers) observer.observe(each);
+  }
+  window.addEventListener("resize", refit);
+  box.addEventListener("keydown", (event) => {
+    if (event.target !== box || event.metaKey || event.ctrlKey || event.altKey || !shown) return;
+    if (event.key === "Escape" && shown.shownIndex() !== undefined) shown.close();
+    else if (!shown.key(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  function previewOf(source: Source): FilePreview {
+    const kept = previews.get(source);
     if (kept) return kept;
-    // Over the pane and takes no press itself, so the pane is never covered
-    // but by the backdrop; it holds focus for the preview's keys.
-    const box = document.createElement("div");
-    box.className = "stage-preview";
-    box.tabIndex = -1;
-    host.append(box);
     const preview = createFilePreview({
       ...servedPreviewSources(),
       loadFile: deps.loadFile,
@@ -105,54 +141,48 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
             }
           : {}),
     });
-    box.addEventListener("keydown", (event) => {
-      if (event.target !== box || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "Escape" && preview.shownIndex() !== undefined) preview.close();
-      else if (!preview.key(event.key)) return;
-      event.preventDefault();
-      event.stopPropagation();
-    });
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => preview.fit()).observe(host);
-    byHost.set(source, preview);
+    previews.set(source, preview);
     return preview;
   }
 
-  function show(source: Source, list: readonly PreviewFile[], index: number): void {
-    const stage = deps.stage();
+  function show(source: Source, list: readonly PreviewFile[], index: number, seenIn: string): void {
     lists[source] = list;
-    context = stage.context;
+    context = seenIn;
     const active = document.activeElement;
     back = active instanceof HTMLElement ? active : undefined;
-    const preview = previewIn(stage.host, source);
+    const preview = previewOf(source);
     if (shown !== preview) shown?.close(false);
     shown = preview;
+    place();
     preview.show(index);
   }
 
   return {
-    showFiles(paths, index) {
+    showFiles(paths, index, seenIn = deps.context()) {
       show(
         "files",
         paths.map((path) => ({ path, name: basenameOf(path) })),
         index,
+        seenIn,
       );
     },
-    showChatImages(images, index) {
+    showChatImages(images, index, seenIn = deps.context()) {
       chat = images[0]?.chat ?? "";
       show(
         "chat",
         images.map((image) => ({ path: image.name, name: image.name })),
         index,
+        seenIn,
       );
     },
-    showPictures(pictures, index) {
+    showPictures(pictures, index, seenIn = deps.context()) {
       pictureUrls.clear();
       const files = pictures.map((picture, at) => {
         const path = `${at}/${picture.name}`;
         pictureUrls.set(path, picture.url);
         return { path, name: picture.name };
       });
-      show("pictures", files, index);
+      show("pictures", files, index, seenIn);
     },
   };
 }

@@ -155,17 +155,15 @@
   --hud-shown: 1;
 }
 
-/* A file shown over the open tab from a side panel (stagePreview.ts): the
-   pane host places the box only while the overlay shows, so no pane's own
-   layout ever counts from it, and the box takes no press, leaving the pane
-   under it to the backdrop alone. */
-.editor-pane-host:has(> .stage-preview > .pane-overlay:not([hidden])) {
-  position: relative;
-}
+/* A file shown over the editor from a side panel (stagePreview.ts), fixed
+   over the groups and their tab strips. The box takes no press, leaving what
+   it covers to the backdrop alone.
 
+   The backdrop is no-drag: on Electron the strips lie in the header's
+   window-drag region, which would take its press there. */
 .stage-preview {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  z-index: var(--z-pane-overlay);
   pointer-events: none;
 }
 
@@ -175,4 +173,5 @@
 
 .stage-preview > .pane-overlay {
   pointer-events: auto;
+  -webkit-app-region: no-drag;
 }

@@ -144,7 +144,9 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     },
     trashEntry: vi.fn(async () => ({})),
     stagePreview: createStagePreview({
-      stage: () => ({ host: document.getElementById("pane-host") as HTMLElement, context: "art" }),
+      host: document.getElementById("pane-host") as HTMLElement,
+      covers: [],
+      context: () => "art",
       loadFile: vi.fn(),
       formats: createFormats(),
       contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
@@ -299,6 +301,24 @@ describe("what a turn carries", () => {
     expect(chips()).toEqual([]);
   });
 
+  it("names the library the copilot can't see, beside the way to its Properties", () => {
+    const run = vi.fn(async () => true);
+    setup("suggesting", { commands: { run } });
+    const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
+    setLibraryPermissions([{ ...footage, copilot: "none" }]);
+    dropOnComposer({ path: "lib:footage/day1/take_ 2 long generated name.png" });
+    expect(chips()).toEqual([]);
+    expect(note().textContent).toBe(`The copilot can't see the library "Footage".Properties…`);
+
+    note().querySelector<HTMLButtonElement>("button")?.click();
+    expect(run).toHaveBeenCalledWith("library.copilot", expect.anything(), {
+      kind: "library",
+      ...footage,
+      copilot: "none",
+    });
+    setLibraryPermissions([]);
+  });
+
   it("keeps a desktop file with the chat as the turn goes, and refuses a kind it can't keep", async () => {
     const notes = new File(["# Notes"], "notes.md", { type: "text/markdown" });
     const archive = new File(["zip"], "old.zip", { type: "application/zip" });
@@ -355,7 +375,7 @@ describe("what a turn carries", () => {
       );
     const press = (key: string) =>
       document
-        .querySelector("#pane-host .stage-preview:not(:has(.file-preview[hidden]))")
+        .querySelector("#pane-host .stage-preview")
         ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     const { createObjectURL, revokeObjectURL } = URL;
     beforeEach(() => {
@@ -377,10 +397,12 @@ describe("what a turn carries", () => {
       chipNamed("owl.png")?.click();
       expect(shownSrc()).toBe("blob:owl.png");
       expect(document.querySelector("#pane-host .media-hud-more")).toBeNull();
+      // The preview keeps the focus the composer would take for its prompt.
+      expect(document.activeElement).toBe(document.querySelector("#pane-host .stage-preview"));
       press("ArrowLeft");
       expect(shownSrc()).toBe("blob:fox.png");
 
-      chipNamed("renders/dawn.png")?.click();
+      chipNamed("renders/dawn.png")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       expect(shownSrc()).toBe("/api/file/raw?path=renders%2Fdawn.png");
       expect(chipNamed("cast/ada.md")?.classList.contains("opens")).toBe(false);
 
@@ -413,6 +435,20 @@ describe("what a turn carries", () => {
       expect(shownSrc()).toBe("/api/file/raw?path=renders%2Fdawn.png");
       expect(document.querySelector("#pane-host .media-hud-more")).not.toBeNull();
     });
+
+    it("shows a picture in the chat's scope, whatever tab is focused", () => {
+      const stagePreview = { showFiles: vi.fn(), showChatImages: vi.fn(), showPictures: vi.fn() };
+      setup("suggesting", { stagePreview });
+      look("cast", "cast");
+      dropOnComposer({ files: [new File(["fox"], "fox.png", { type: "image/png" })] });
+      dropOnComposer({ path: "renders/dawn.png" });
+      look("renders", "cast", "renders");
+
+      chipNamed("fox.png")?.click();
+      expect(stagePreview.showPictures).toHaveBeenCalledWith([{ name: "fox.png", url: "blob:fox.png" }], 0, "cast");
+      chipNamed("renders/dawn.png")?.click();
+      expect(stagePreview.showFiles).toHaveBeenCalledWith(["renders/dawn.png"], 0, "cast");
+    });
   });
 });
 
@@ -430,7 +466,7 @@ describe("a library's chat", () => {
     expect(document.querySelector<HTMLElement>("#chat-form")?.hidden).toBe(true);
     unseen?.querySelector("button")?.click();
     expect(run).toHaveBeenCalledWith(
-      "library.properties",
+      "library.copilot",
       expect.anything(),
       expect.objectContaining({ kind: "library", id: "footage" }),
     );

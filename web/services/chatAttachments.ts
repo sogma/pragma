@@ -6,7 +6,7 @@
 //
 // A file from outside the space is kept with the chat, never in the space,
 // and goes up only as the turn is sent, so a chip taken off costs nothing.
-import type { ChatAttachment } from "../../src/protocol/api.ts";
+import type { ChatAttachment, LibraryRow } from "../../src/protocol/api.ts";
 import {
   CHAT_ATTACHMENTS_MAX,
   CHAT_FILE_KINDS,
@@ -43,7 +43,8 @@ type Held =
   | { kind: "desktop"; file: File; url?: string }
   | { kind: "kept"; name: string };
 
-/** How a chip opens its picture over the open tab. */
+/** What a chip opens: its picture, over the editor. And what a refusal
+ * opens: the Properties of a library the copilot can't see. */
 export interface AttachmentOpen {
   /** One the chat keeps. */
   chatImage(image: ChatImageRef): void;
@@ -51,6 +52,17 @@ export interface AttachmentOpen {
   entry(path: string): void;
   /** Ones still on this computer, the one clicked at `index`. */
   pictures(pictures: readonly LocalPicture[], index: number): void;
+  /** A library's Properties, opened on the copilot's access to it. */
+  library(row: LibraryRow): void;
+}
+
+/** The button beside a line saying the copilot can't see a library, which
+ * opens the library's Properties on the copilot's access. */
+export function libraryPropertiesButton(open: () => void): HTMLButtonElement {
+  const button = el("button", "btn", "Properties…");
+  button.type = "button";
+  button.addEventListener("click", open);
+  return button;
 }
 
 export interface ComposerAttachments {
@@ -65,15 +77,15 @@ export interface ComposerAttachments {
   say(text: string): void;
 }
 
-// Why the copilot can't take an entry of the space, or undefined when it can.
-function entryRefusal(path: string, folder: boolean): string | undefined {
+// Why the copilot can't take an entry of the space, or undefined when it
+// can, with the library whose Properties would let it.
+function entryRefusal(path: string, folder: boolean): { text: string; library?: LibraryRow } | undefined {
   const name = `"${basenameOf(path)}"`;
-  if (!folder && videoMediaTypeForPath(path)) return `The copilot can't watch a video, so ${name} stays out.`;
-  if (!folder && pdfMediaTypeForPath(path)) return `The copilot can't read a PDF, so ${name} stays out.`;
+  if (!folder && videoMediaTypeForPath(path)) return { text: `The copilot can't watch a video, so ${name} stays out.` };
+  if (!folder && pdfMediaTypeForPath(path)) return { text: `The copilot can't read a PDF, so ${name} stays out.` };
   const { root } = parseRootedPath(path);
-  if (isLibraryRoot(root) && libraryRowOf(root.library)?.copilot === "none") {
-    return `The copilot can't see the library ${name} is in.`;
-  }
+  const library = isLibraryRoot(root) ? libraryRowOf(root.library) : undefined;
+  if (library?.copilot === "none") return { text: `The copilot can't see the library "${library.label}".`, library };
   return undefined;
 }
 
@@ -95,11 +107,19 @@ function chip(className: string, ...content: Node[]): HTMLElement {
   return box;
 }
 
-// A click anywhere on the chip but its remove button opens it.
+// A button: a click anywhere on the chip but its remove button opens it,
+// as Enter or Space does.
 function opening(box: HTMLElement, open: () => void): HTMLElement {
   box.classList.add("opens");
+  box.setAttribute("role", "button");
+  box.tabIndex = 0;
   box.addEventListener("click", (event) => {
     if (!(event.target instanceof Element && event.target.closest(".chat-attached-remove"))) open();
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.target !== box || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    open();
   });
   return box;
 }
@@ -162,8 +182,9 @@ export function wireComposerAttachments(
 ): ComposerAttachments {
   const held: Held[] = [];
 
-  function say(text: string): void {
-    note.textContent = text;
+  function say(text: string, library?: LibraryRow): void {
+    note.replaceChildren(el("span", "", text));
+    if (library) note.append(libraryPropertiesButton(() => open.library(library)));
     note.hidden = text === "";
   }
 
@@ -291,7 +312,7 @@ export function wireComposerAttachments(
     const path = formatRootedPath(dragged);
     const folder = event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory";
     const refused = entryRefusal(path, folder);
-    if (refused) return say(refused);
+    if (refused) return say(refused.text, refused.library);
     add({ kind: "entry", path, folder });
     draw();
   });

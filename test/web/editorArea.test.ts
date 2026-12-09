@@ -376,18 +376,13 @@ describe("editor area", () => {
     expect(strips().map((strip) => strip.classList.contains("unfocused"))).toEqual([false, true]);
   });
 
-  it("shows a side panel's files over the focused group's pane", async () => {
-    const { tabs, area, columns } = await setup();
+  it("shows a side panel's files over every group, never in one", async () => {
+    const { tabs, area, root, columns } = await setup();
     await tabs.openEntry("a.md");
     await tabs.openToSide("b.md");
-    const hosts = columns().map((column) => column.querySelector(".editor-pane-host") as HTMLElement);
-    const shownOver = (host: HTMLElement) =>
-      host.querySelector<HTMLElement>(":scope > .stage-preview .file-preview")?.hidden === false;
     area.stagePreview.showFiles(["renders/dawn.png"], 0);
-    expect(hosts.map(shownOver)).toEqual([false, true]);
-    columns()[0].dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    area.stagePreview.showFiles(["renders/dawn.png"], 0);
-    expect(hosts.map(shownOver)).toEqual([true, false]);
+    expect(root.querySelector(":scope > .stage-preview .file-preview")?.hasAttribute("hidden")).toBe(false);
+    expect(columns().some((column) => column.querySelector(".stage-preview"))).toBe(false);
   });
 
   it("flashes the tab a run opens beside, and leaves the writer's strip focused", async () => {

@@ -204,7 +204,7 @@ const isSaved = (job: JobView) => job.stage === "saved" && job.file !== undefine
 
 /** Where a saved job's file goes from its row under Finished. */
 export interface FinishedOpens {
-  /** A plain click: `paths[index]` over the open tab, the arrows stepping
+  /** A plain click: `paths[index]` over the editor, the arrows stepping
    * through every file the list saved, newest first. */
   preview(paths: readonly string[], index: number): void;
   /** A click that asks for a new tab or the group beside. */

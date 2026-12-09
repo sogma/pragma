@@ -47,7 +47,7 @@ export interface ToolkitRunsDeps {
   confirm: DialogService["confirm"];
   // Where a saved file opens on a click that asks for a place.
   openPath(path: string, place: OpenPlace): void;
-  // Shows `paths[index]` over the open tab, the arrows stepping through
+  // Shows `paths[index]` over the editor, the arrows stepping through
   // `paths`, the document left open.
   preview(paths: readonly string[], index: number): void;
   // How many rows Running lists for the shown document.
@@ -138,7 +138,7 @@ export function createToolkitRuns(deps: ToolkitRunsDeps): ToolkitRuns {
   }
 
   // What the item made, a clip playing in place and a picture shown, each a
-  // click from showing over the open tab, and each file a click from opening
+  // click from showing over the editor, and each file a click from opening
   // beside the document: opening it in the document's own group would stop
   // the run.
   function askCard(entry: Entry, ask: ToolkitAsk, answer: (go: boolean) => void, clips: ResultClip[]): HTMLElement {

@@ -103,7 +103,13 @@
   mask: var(--icon-x) center / contain no-repeat;
 }
 
+/* A refusal, with the button that would lift it at the end when there is
+   one, as the line a library's chat gives way to. */
 .chat-attached-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--text-secondary);
   cursor: default;
 }

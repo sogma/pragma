@@ -756,16 +756,25 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
     },
   });
 
+  const propertiesDeps = {
+    ...deps,
+    report: (title: string, error: unknown) => report(title, error, "Failed to save the library's properties."),
+  };
   deps.commands.register({
     id: "library.properties",
     label: "Properties…",
     // Offered for every library: the name and description are the space's.
     when: (_, arg: ListItemTarget | undefined) => arg?.kind === "library",
-    run: (_, arg: ListItemTarget) =>
-      openLibraryProperties(
-        { ...deps, report: (title, error) => report(title, error, "Failed to save the library's properties.") },
-        libraryTarget(arg),
-      ),
+    run: (_, arg: ListItemTarget) => openLibraryProperties(propertiesDeps, libraryTarget(arg)),
+  });
+
+  // Properties opened on the copilot's access, for a line saying the copilot
+  // can't see the library. In no menu: a row's ⋮ offers Properties itself.
+  deps.commands.register({
+    id: "library.copilot",
+    label: "Copilot Access…",
+    when: (_, arg: ListItemTarget | undefined) => arg?.kind === "library",
+    run: (_, arg: ListItemTarget) => openLibraryProperties(propertiesDeps, libraryTarget(arg), "copilot"),
   });
 
   deps.commands.register({

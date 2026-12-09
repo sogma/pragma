@@ -6,6 +6,7 @@ import type { Access, CopilotAccess } from "../core/apiClient.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { el } from "./dom.ts";
+import { flash } from "./flash.ts";
 import { createInlineError } from "./inlineError.ts";
 import type { ListItemTarget } from "./listItemMenu.ts";
 import { wireChoicePicker } from "./picker.ts";
@@ -79,8 +80,13 @@ function folderName(folder: string): string {
 }
 
 /** Opens a library's Properties, and resolves once it has closed and every
- * change made in it is saved. */
-export async function openLibraryProperties(deps: LibraryPropertiesDeps, target: LibraryTarget): Promise<void> {
+ * change made in it is saved. `at` "copilot" lands on the copilot's access,
+ * its picker focused and its row flashed, when the library has one here. */
+export async function openLibraryProperties(
+  deps: LibraryPropertiesDeps,
+  target: LibraryTarget,
+  at?: "copilot",
+): Promise<void> {
   const ids = `library-properties-${++dialogCount}`;
   const located = target.path !== undefined;
   // What the server holds, as this dialog last saved or found it.
@@ -194,6 +200,7 @@ export async function openLibraryProperties(deps: LibraryPropertiesDeps, target:
   const computerGroup = el("div", "settings-group");
   computerGroup.append(el("h3", "section-label settings-group-title", "Access"), computerCard);
   const computerFailures = failures(computerGroup);
+  let landing: { row: HTMLElement; control: HTMLElement } | undefined;
 
   // What Pragma and the copilot may do need a folder on this computer, so a
   // library never located here shows neither; a missing one keeps both, since
@@ -266,9 +273,13 @@ export async function openLibraryProperties(deps: LibraryPropertiesDeps, target:
     };
     const access = fieldRow("You", "You and the Flows you run. This computer only.");
     access.append(control(accessButton));
-    const copilot = fieldRow("Copilot", "Never more than yours. What it reads goes to your chat model.");
+    const copilot = fieldRow(
+      "Copilot",
+      "What the chat model can see or change in this library. Never more than your access.",
+    );
     copilot.append(control(copilotButton));
     computerCard.append(access, copilot);
+    if (at === "copilot") landing = { row: copilot, control: copilotButton };
   }
 
   const content = el("div", "dialog-body dialog-cards");
@@ -280,6 +291,7 @@ export async function openLibraryProperties(deps: LibraryPropertiesDeps, target:
     icon: { glyph: "library" },
     content,
     className: "dialog-wide",
+    ...(landing && { initialFocus: landing.control }),
     // Escape takes back what a field holds unsaved before it closes anything.
     onEscape: () => {
       for (const [field, saved] of [
@@ -294,6 +306,7 @@ export async function openLibraryProperties(deps: LibraryPropertiesDeps, target:
       return false;
     },
   });
+  if (landing) flash(landing.row);
 
   await handle.closed;
   open = false;

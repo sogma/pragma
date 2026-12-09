@@ -1066,8 +1066,8 @@ describe("createLibraryManager", () => {
   // Opens Properties on `row` and hands back its parts: each text field by
   // its label, each picker by its name, a pick from a picker's menu, and a
   // close that waits for the saves closing starts.
-  function properties(m: ReturnType<typeof manager>, row: ListItemTarget) {
-    const running = m.commands.run("library.properties", context, row);
+  function properties(m: ReturnType<typeof manager>, row: ListItemTarget, command = "library.properties") {
+    const running = m.commands.run(command, context, row);
     const options = m.open.mock.calls.at(-1)?.[0] as DialogOptions;
     const handle = m.open.mock.results.at(-1)?.value as DialogHandle;
     const { content } = options;
@@ -1117,7 +1117,9 @@ describe("createLibraryManager", () => {
     expect(rows).toEqual([
       "Folder/media/one",
       expect.stringMatching(/^YouYou and the Flows you run\. This computer only\./),
-      expect.stringMatching(/^CopilotNever more than yours\. What it reads goes to your chat model\./),
+      expect.stringMatching(
+        /^CopilotWhat the chat model can see or change in this library\. Never more than your access\./,
+      ),
     ]);
     expect(shown.picker("You")?.getAttribute("aria-label")).toBe("You: Read & write");
     expect(shown.picker("Copilot")?.getAttribute("aria-label")).toBe("Copilot: Read only");
@@ -1127,6 +1129,23 @@ describe("createLibraryManager", () => {
     expect(shown.content.querySelectorAll("button")).toHaveLength(2);
     await shown.close();
     expect(m.refresh).not.toHaveBeenCalled();
+  });
+
+  it("lands on the copilot's access from a line saying the copilot can't see the library", async () => {
+    const m = manager();
+    const plain = properties(m, target());
+    expect(plain.options.initialFocus).toBeUndefined();
+    await plain.close();
+
+    const shown = properties(m, target(), "library.copilot");
+    const copilot = shown.picker("Copilot");
+    expect(shown.options.initialFocus).toBe(copilot);
+    expect(copilot?.closest(".field-row")?.classList.contains("flash")).toBe(true);
+    await shown.close();
+
+    const unlocated = properties(m, target({ missing: true, path: undefined }), "library.copilot");
+    expect(unlocated.options.initialFocus).toBeUndefined();
+    await unlocated.close();
   });
 
   it("shows no access or copilot for a library it hasn't located", async () => {

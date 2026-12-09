@@ -56,7 +56,12 @@ import { startJuggle } from "../lib/typingJuggle.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
-import { type AttachmentOpen, attachedRow, wireComposerAttachments } from "../services/chatAttachments.ts";
+import {
+  type AttachmentOpen,
+  attachedRow,
+  libraryPropertiesButton,
+  wireComposerAttachments,
+} from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -204,7 +209,8 @@ export function wireChat(deps: ChatDeps): Chat {
   attachedNote.hidden = true;
   input.before(attachedChips, attachedNote);
   // Every image the chat shows, made or attached, each once in the order it
-  // first shows, for the arrows to step through.
+  // first shows, for the arrows to step through. Each picture is seen in the
+  // chat's scope, whatever tab is focused.
   const openChatImage = (image: ChatImageRef) => {
     const shown = messages.querySelectorAll<HTMLElement>(".chat-image, .chat-attached.sent .chat-attached-image");
     const names = [...new Set([...shown].map((each) => each.dataset.image ?? ""))];
@@ -212,12 +218,14 @@ export function wireChat(deps: ChatDeps): Chat {
     deps.stagePreview.showChatImages(
       names.map((name) => ({ chat: image.chat, name })),
       names.indexOf(image.name),
+      showing.scope,
     );
   };
   const openAttached: AttachmentOpen = {
     chatImage: openChatImage,
-    entry: (path) => deps.stagePreview.showFiles([path], 0),
-    pictures: (pictures, index) => deps.stagePreview.showPictures(pictures, index),
+    entry: (path) => deps.stagePreview.showFiles([path], 0, showing.scope),
+    pictures: (pictures, index) => deps.stagePreview.showPictures(pictures, index, showing.scope),
+    library: openLibraryProperties,
   };
   const attachments = wireComposerAttachments(
     form,
@@ -232,8 +240,10 @@ export function wireChat(deps: ChatDeps): Chat {
   // gives way to a line saying so, beside the way to change it. The server
   // refuses such a turn anyway.
   const unseen = el("div", "chat-unseen");
-  const propertiesButton = el("button", "btn", "Properties…");
-  propertiesButton.type = "button";
+  const propertiesButton = libraryPropertiesButton(() => {
+    const row = unseenLibrary();
+    if (row) openLibraryProperties(row);
+  });
   unseen.append(el("span", "", "The copilot can't see this library."), propertiesButton);
   form.before(unseen);
   function unseenLibrary(): LibraryRow | undefined {
@@ -251,10 +261,9 @@ export function wireChat(deps: ChatDeps): Chat {
     unseen.hidden = row === undefined;
     form.hidden = row !== undefined;
   }
-  propertiesButton.addEventListener("click", () => {
-    const row = unseenLibrary();
-    if (row) void deps.commands.run("library.properties", deps.commandContext(), { kind: "library", ...row });
-  });
+  function openLibraryProperties(row: LibraryRow): void {
+    void deps.commands.run("library.copilot", deps.commandContext(), { kind: "library", ...row });
+  }
   onLibraryRows(syncUnseen);
   void ensureLibraryPermissions();
 
@@ -995,7 +1004,7 @@ export function wireChat(deps: ChatDeps): Chat {
   });
   // The box is the field, so a click on its empty space lands in the text.
   form.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element) || !event.target.closest("button")) input.focus();
+    if (!(event.target instanceof Element) || !event.target.closest('button, [role="button"]')) input.focus();
   });
 
   return { follow };
