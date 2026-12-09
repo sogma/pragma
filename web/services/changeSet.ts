@@ -3,6 +3,7 @@
 // in, the Table a Flow names), so Accept takes its needs along, and Reject
 // and Undo what needs it; a button under the pointer marks every row it
 // would decide.
+import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   ChatCardLine,
   ChatCardRow,
@@ -15,7 +16,7 @@ import type {
 import { waitingChanges } from "../../src/protocol/copilotRules.ts";
 import { isWithin } from "../../src/protocol/rootedPath.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
-import { postCreateEntry, putFile, SaveConflictError } from "../core/apiClient.ts";
+import { postCreateEntry, postSkillFile, putFile, SaveConflictError } from "../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts";
 import { folderTitle, joinSpacePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
@@ -533,7 +534,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (row.creates) {
       const created = await create(row);
       noted(`(The writer created "${row.path}".)`);
-      if (opens && created.type === "file") await deps.revealCreatedEntry(created);
+      // No tree lists a skill's files, so one opens in a tab of its own.
+      if (opens && isSpaceSkillAddress(created.path)) await deps.tabs.openEntryBeside(created.path);
+      else if (opens && created.type === "file") await deps.revealCreatedEntry(created);
       return;
     }
     // A Flow or Table opened since the turn holds its file: its pane takes
@@ -561,7 +564,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function create(row: Row): Promise<CreateEntryResponse> {
     if (row.change.kind !== "create") throw new Error(`"${row.path}" isn't a new entry.`);
     const { parentPath, name, type, content } = row.change;
-    const created = await postCreateEntry(parentPath, name, type, type === "file" ? content : undefined);
+    // The space's file routes refuse `.agents/`: a skill's file is made by
+    // the skills' own, which checks a new skill's SKILL.md.
+    const created = isSpaceSkillAddress(row.path)
+      ? await postSkillFile(row.path, content ?? "")
+      : await postCreateEntry(parentPath, name, type, type === "file" ? content : undefined);
     row.path = created.path;
     row.step = { at: "applied", how: "created" };
     return created;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TurnChange } from "../../../src/protocol/api.ts";
-import { postCreateEntry, putFile, SaveConflictError } from "../../../web/core/apiClient.ts";
+import { postCreateEntry, postSkillFile, putFile, SaveConflictError } from "../../../web/core/apiClient.ts";
 import type { ChangeView } from "../../../web/core/changeView.ts";
 import type { ProposalLine, ProposalLines, ProposalOutcome } from "../../../web/editProposal.ts";
 import {
@@ -15,6 +15,7 @@ import {
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postCreateEntry: vi.fn(),
+  postSkillFile: vi.fn(),
   putFile: vi.fn(),
 }));
 
@@ -96,6 +97,9 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (parent, name, type) => ({ path: parent ? `${parent}/${name}` : name, type }));
   vi.mocked(putFile).mockReset().mockResolvedValue({ revision: "r2" });
+  vi.mocked(postSkillFile)
+    .mockReset()
+    .mockImplementation(async (address) => ({ path: address, type: "file" }));
 });
 
 describe("a turn's changes in Suggesting", () => {
@@ -600,6 +604,42 @@ describe("a turn's changes in Editing", () => {
     await vi.waitFor(() =>
       expect(putFile).toHaveBeenLastCalledWith(skill.path, "More steps.\n", "r2", { source: "copilot" }),
     );
+  });
+
+  // No tree lists a skill's files, so the one made opens in a tab.
+  it("holds a new skill for the writer, and Accept makes it through the skills' route, SKILL.md first", async () => {
+    const skill: TurnChange[] = [
+      { kind: "create", parentPath: ".agents/skills/critique", name: "SKILL.md", type: "file", content: "Head.\n" },
+      {
+        kind: "create",
+        parentPath: ".agents/skills/critique/refs",
+        name: "notes.md",
+        type: "file",
+        content: "Notes.\n",
+        needs: [0],
+      },
+    ];
+    const { set, deps } = setup(skill, "editing");
+    await set.start();
+    expect(postSkillFile).not.toHaveBeenCalled();
+    expect(head(set)).toBe("Accept these 2 changes?");
+
+    button(set, ".agents/skills/critique/refs/notes.md", "apply")?.click();
+    await vi.waitFor(() => expect(postSkillFile).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(postSkillFile).mock.calls).toEqual([
+      [".agents/skills/critique/SKILL.md", "Head.\n"],
+      [".agents/skills/critique/refs/notes.md", "Notes.\n"],
+    ]);
+    expect(postCreateEntry).not.toHaveBeenCalled();
+    expect(deps.revealCreatedEntry).not.toHaveBeenCalled();
+
+    const { set: one, deps: oneDeps } = setup([skill[0]], "editing");
+    await one.start();
+    button(one, ".agents/skills/critique/SKILL.md", "apply")?.click();
+    await vi.waitFor(() =>
+      expect(oneDeps.tabs.openEntryBeside).toHaveBeenCalledWith(".agents/skills/critique/SKILL.md"),
+    );
+    expect(oneDeps.revealCreatedEntry).not.toHaveBeenCalled();
   });
 
   it("draws an AGENTS.md open in the editor over it, to decide there, instead of applying it", async () => {

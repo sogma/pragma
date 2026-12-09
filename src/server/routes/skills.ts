@@ -7,8 +7,10 @@ import { loadGlobalConfig, saveGlobalConfig, spaceTrust } from "../../config/loa
 import { isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AdoptSkillRequest,
+  CreateEntryResponse,
   DeleteSkillRequest,
   ImportSkillRequest,
+  NewSkillFileRequest,
   NewSkillRequest,
   NewSkillResponse,
   PutFileRequestBody,
@@ -21,6 +23,7 @@ import type {
 } from "../../protocol/api.ts";
 import { noteKnown, savedBy, writeDocument } from "../history.ts";
 import {
+  addSkillFile,
   adoptSkill,
   createSkill,
   deleteSkill,
@@ -143,6 +146,12 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       const content = bytes.toString("utf8");
       if (!isUserSkillAddress(address)) noteKnown(spaceRoot, filePath, content);
       return c.json<SkillFileResponse>({ address, content, revision: revisionOf(bytes) });
+    }
+    if (c.req.method === "POST") {
+      const { content } = (await c.req.json().catch(() => ({}))) as Incoming<NewSkillFileRequest>;
+      if (typeof content !== "string") return c.text("A new skill file takes its content", 400);
+      const made = await addSkillFile(spaceRoot, address, content);
+      return c.json<CreateEntryResponse>({ path: made.address, type: "file" });
     }
     if (c.req.method !== "PUT") return c.body(null, 405);
     const filePath = skillFilePath(spaceRoot, address, "write");

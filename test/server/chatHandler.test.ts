@@ -613,7 +613,9 @@ describe("runChatOn", () => {
 
     expect(toolOutput(model, 1)).toContain("There's no file at .agents/skills/review/SKILL.md");
     expect(toolOutput(model, 2)).toBe("There's no file at .agents/skills/review/SKILL.md in the space.");
-    expect(toolOutput(model, 3)).toContain("Nothing was created: there's no folder at .agents/skills/review");
+    expect(toolOutput(model, 3)).toContain(
+      "Nothing was created: this space isn't trusted, so its skills don't reach you.",
+    );
     expect(result.changes).toBeUndefined();
   });
 
@@ -2685,17 +2687,14 @@ describe("runChatOn", () => {
         },
       ]);
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "Any chat may propose a change to one of your skills.",
+        "Any chat may propose a new skill, or a change to one of yours.",
       );
     });
 
-    it("refuse a change to a skill not read whole, one that breaks its SKILL.md, and any addition", async () => {
+    it("refuse a change to a skill not read whole, one that breaks its SKILL.md, a script and a user skill", async () => {
       trust(true);
       const SKILL = ".agents/skills/review/SKILL.md";
       const renamed = "---\nname: critique\ndescription: Reviews a draft.\n---\n\nQuokka steps.\n";
-      const create = (parentPath: string, name: string, type: string) => ({
-        toolCall: { name: "propose_create_document", input: { parentPath, name, type } },
-      });
       const model = scripted([
         { toolCall: { name: "propose_edit_file", input: { path: SKILL, newContent: renamed } } },
         { toolCall: { name: "read_skill", input: { skill: "review" } } },
@@ -2707,8 +2706,6 @@ describe("runChatOn", () => {
             input: { path: "user:.agents/skills/outline/SKILL.md", newContent: "x" },
           },
         },
-        create(".agents/skills/review", "tips.md", "file"),
-        create(".agents/skills/", "critique", "directory"),
         { toolCall: { name: "read_space_file", input: { path: SKILL } } },
         { text: "Done." },
       ]);
@@ -2726,11 +2723,93 @@ describe("runChatOn", () => {
       expect(toolOutput(model, 5)).toBe(
         "A user skill is only read in Pragma: describe the change for the writer to make.",
       );
-      const adds = "Nothing was proposed: from chat you can change a skill's Markdown files, but not add a skill";
-      expect(toolOutput(model, 6)).toContain(adds);
-      expect(toolOutput(model, 7)).toContain(adds);
-      expect(toolOutput(model, 8)).toContain(`There's no file at ${SKILL}`);
+      expect(toolOutput(model, 6)).toContain(`There's no file at ${SKILL}`);
       expect(result.changes).toBeUndefined();
+    });
+
+    // A new skill is the copilot's instructions too, so it waits as an edit
+    // to one does; its SKILL.md comes first, and its other files need it.
+    it("are proposed new, SKILL.md first, from any chat, waiting in Editing too", async () => {
+      trust(true);
+      const at = ".agents/skills/critique";
+      const head = "---\nname: critique\ndescription: Critiques a draft.\n---\n\nPangolin steps.\n";
+      const create = (parentPath: string, name: string, content: string) => ({
+        toolCall: { name: "propose_create_document", input: { parentPath, name, type: "file", content } },
+      });
+      const model = scripted([
+        create(at, "notes.md", "Notes."),
+        create(at, "SKILL.md", "---\nname: crit\n---\n"),
+        create(at, "SKILL.md", head),
+        create(`${at}/refs`, "notes.md", "Notes."),
+        { toolCall: { name: "propose_edit_file", input: { path: `${at}/refs/notes.md`, newContent: "More notes." } } },
+        { text: "Proposed." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, folder(), [], "make a critique skill", {
+        mode: "editing",
+        scope: "projects",
+      });
+
+      const waits = "A change to your instructions, an `AGENTS.md` or a skill, waits for the writer";
+      expect(toolOutput(model, 1)).toBe(
+        `Nothing was created: there's no skill \`critique\`. Propose its \`${at}/SKILL.md\` first, then its other files.`,
+      );
+      expect(toolOutput(model, 2)).toBe(
+        "Nothing was created: a new skill's SKILL.md must name it and say when to use it, in its frontmatter. " +
+          "Fix these, then propose it again.\n- It's named “crit”, not after its folder\n- Its frontmatter has no description",
+      );
+      expect(toolOutput(model, 3)).toContain(`Proposed \`${at}/SKILL.md\`. ${waits}`);
+      expect(toolOutput(model, 4)).toContain(`Proposed \`${at}/refs/notes.md\`. ${waits}`);
+      expect(toolOutput(model, 5)).toContain(
+        `Proposed \`${at}/refs/notes.md\` with this text in place of what you gave it before. ${waits}`,
+      );
+      expect(result.changes).toEqual([
+        { kind: "create", parentPath: at, name: "SKILL.md", type: "file", content: head },
+        {
+          kind: "create",
+          parentPath: `${at}/refs`,
+          name: "notes.md",
+          type: "file",
+          content: "More notes.",
+          needs: [0],
+        },
+      ]);
+      expect(waitingChanges(result.changes ?? [], "editing")).toEqual([true, true]);
+    });
+
+    it("take a new Markdown file, refusing a folder, a script, a taken name and a skill it can't read", async () => {
+      trust(true);
+      await mkdir(path.join(spaceRoot, ".agents", "skills", "secret"), { recursive: true });
+      await writeFile(
+        path.join(spaceRoot, ".agents", "skills", "secret", "SKILL.md"),
+        "---\nname: secret\ndescription: Kept.\nvisibility: private\n---\n",
+      );
+      const create = (parentPath: string, name: string, type = "file") => ({
+        toolCall: { name: "propose_create_document", input: { parentPath, name, type, content: "Tips." } },
+      });
+      const model = scripted([
+        create(".agents/skills/review", "tips.md"),
+        create(".agents/skills/", "critique", "directory"),
+        create(".agents/skills/review", "run.py"),
+        create(".agents/skills/review", "skill.md"),
+        create(".agents/skills/Review", "more.md"),
+        create(".agents/skills/secret", "more.md"),
+        { text: "Done." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, folder(), [], "add to the skill");
+
+      expect(toolOutput(model, 1)).toBe("Proposed `.agents/skills/review/tips.md`.");
+      expect(toolOutput(model, 2)).toContain("Nothing was proposed: a skill's folders come with the files in them.");
+      expect(toolOutput(model, 3)).toContain("Nothing was proposed: only Markdown files are added to a skill");
+      expect(toolOutput(model, 4)).toContain(
+        "Nothing was proposed: `.agents/skills/review/SKILL.md` already exists. To change it,",
+      );
+      expect(toolOutput(model, 5)).toContain("that skill's folder is `review`, so name the file");
+      expect(toolOutput(model, 6)).toContain("a skill `secret` is already here and you can't read it");
+      expect(result.changes).toEqual([
+        { kind: "create", parentPath: ".agents/skills/review", name: "tips.md", type: "file", content: "Tips." },
+      ]);
     });
 
     it("named in a space nobody trusted are left as text", async () => {

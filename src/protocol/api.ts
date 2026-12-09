@@ -220,6 +220,13 @@ export interface SkillFileResponse {
   revision: string;
 }
 
+// A POST there makes the file, refusing with a 409 one that is there, and
+// answers a CreateEntryResponse. A new skill starts with its SKILL.md, which
+// must name it and describe it; any other file goes in a skill that is there.
+export interface NewSkillFileRequest {
+  content: string;
+}
+
 // POST /api/space/skills: makes `.agents/skills/<name>/SKILL.md` holding the
 // format's two fields, refusing with a 409 a name a skill already has.
 export interface NewSkillRequest {

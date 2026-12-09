@@ -116,6 +116,7 @@ import type {
   MoveEntryResponse,
   MoveFromTrashRequestBody,
   MoveFromTrashResponse,
+  NewSkillFileRequest,
   NewSkillRequest,
   NewSkillResponse,
   PixelFormatResponse,
@@ -523,6 +524,15 @@ export async function postNewSkill(name: string, description: string): Promise<N
     method: "POST",
     body: { name, description } satisfies NewSkillRequest,
     fallback: "Couldn't make the skill",
+  });
+}
+
+/** Makes a skill's Markdown file, and the skill with its SKILL.md. */
+export async function postSkillFile(address: string, content: string): Promise<CreateEntryResponse> {
+  return request<CreateEntryResponse>(`/api/space/skills/file?address=${encodeURIComponent(address)}`, {
+    method: "POST",
+    body: { content } satisfies NewSkillFileRequest,
+    fallback: "Couldn't add the file to the skill",
   });
 }
 

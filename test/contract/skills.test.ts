@@ -172,6 +172,44 @@ describe("API contract — skills", () => {
     expect((await post("Outline", "Outlines.")).status).toBe(400);
   });
 
+  it("adds a skill's Markdown file, making the skill from its SKILL.md, and never over one there", async () => {
+    const add = (address: string, content: unknown) =>
+      fetch(fileUrl(address), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+    const head = "---\nname: critique\ndescription: Critiques a draft.\n---\nSteps.\n";
+
+    // A new skill starts with a SKILL.md that names it.
+    expect((await add(".agents/skills/critique/notes.md", "x")).status).toBe(404);
+    const unnamed = await add(".agents/skills/critique/SKILL.md", "---\nname: crit\ndescription: Critiques.\n---\n");
+    expect(unnamed.status).toBe(400);
+    expect(await unnamed.text()).toBe("It's named “crit”, not after its folder");
+    const made = await add(".agents/skills/critique/SKILL.md", head);
+    expect(made.status).toBe(200);
+    expect(await made.json()).toEqual({ path: ".agents/skills/critique/SKILL.md", type: "file" });
+    expect(readWrittenPaths(made.headers.get(WRITTEN_HEADER))).toEqual([".agents/skills/critique/SKILL.md"]);
+    expect((await skills()).skills.find((skill) => skill.folder === "critique")?.description).toBe(
+      "Critiques a draft.",
+    );
+
+    // Then its other files, in a folder of their own too.
+    expect((await add(".agents/skills/critique/refs/notes.md", "Pangolin.\n")).status).toBe(200);
+    const notes = path.join(testServer.spaceRoot, ".agents/skills/critique/refs/notes.md");
+    expect(await readFile(notes, "utf8")).toBe("Pangolin.\n");
+
+    // Never over a file there, its name in any case.
+    expect((await add(".agents/skills/critique/refs/NOTES.md", "again")).status).toBe(409);
+    expect((await add(".agents/skills/critique/SKILL.md", head)).status).toBe(409);
+    expect(await readFile(notes, "utf8")).toBe("Pangolin.\n");
+
+    // Only Markdown, only the space's own, only text.
+    expect((await add(".agents/skills/critique/run.py", "x")).status).toBe(400);
+    expect((await add("user:.agents/skills/critique/x.md", "x")).status).toBe(403);
+    expect((await add(".agents/skills/critique/y.md", 3)).status).toBe(400);
+  });
+
   it("renames, deletes into the trash and restores a skill, naming each skill folder written", async () => {
     const post = (route: string, body: object) =>
       fetch(`${testServer.baseUrl}/api/space/skills/${route}`, {

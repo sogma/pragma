@@ -257,6 +257,40 @@ export async function createSkill(
   return { address, filePath };
 }
 
+/** Makes the Markdown file `address` names in a space skill, never over one
+ * that is there. A skill that isn't there starts with its SKILL.md, whose
+ * frontmatter must name it and say when to use it; any other file goes in a
+ * skill that is there. */
+export async function addSkillFile(
+  spaceRoot: string,
+  address: string,
+  content: string,
+): Promise<{ address: string; filePath: string }> {
+  const filePath = skillFilePath(spaceRoot, address, "write");
+  const { skill, path: inside } = parseSkillAddress(address);
+  const dir = path.join(skillsDir(spaceRoot), skill);
+  if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) {
+    if (inside !== SKILL_FILE) {
+      throw new SkillRequestError(`No skill “${skill}” is here: a new skill starts with its ${SKILL_FILE}`, 404);
+    }
+    const problem = skillNameProblem(skill) ?? readSkillHead(skill, content).problems[0];
+    if (problem) throw new SkillRequestError(problem);
+    await refuseTaken(spaceRoot, skill);
+  }
+  const parent = path.dirname(filePath);
+  const taken = (await readdir(parent).catch((): string[] => [])).find(
+    (entry) => entryNameKey(entry) === entryNameKey(path.basename(filePath)),
+  );
+  if (taken !== undefined) throw new SkillRequestError(`“${taken}” is already in the skill`, 409);
+  const written = formatSkillAddress(skill, inside);
+  recordWrite(written, filePath);
+  await mkdir(parent, { recursive: true });
+  await writeFile(filePath, content, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "EEXIST" ? new SkillRequestError(`“${written}” is already there`, 409) : error;
+  });
+  return { address: written, filePath };
+}
+
 // A name a skill folder already has, folded as entry names are; `except` is
 // the folder being renamed, which may take its own name in another case.
 async function refuseTaken(spaceRoot: string, name: string, except?: string): Promise<void> {

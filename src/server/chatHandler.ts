@@ -5,10 +5,12 @@ import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet,
 import { z } from "zod";
 import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers, spaceTrust } from "../config/loadConfig.ts";
 import {
+  AGENTS_FOLDER,
   formatSkillAddress,
   isSkillAddress,
   isSpaceSkillAddress,
   parseSkillAddress,
+  SKILLS_FOLDER,
 } from "../protocol/agentsAddress.ts";
 import type {
   ChatAttachment,
@@ -72,6 +74,7 @@ import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveRootedPath } from "./rootedFiles.ts";
+import { skillFilePath } from "./skills.ts";
 import {
   findNameCollision,
   findNearestReadme,
@@ -1403,7 +1406,8 @@ export async function runChatOn(
 
   // Registered here alone, never on the shared reader, which the look and
   // the agent API take whole.
-  const skills = await copilotSkills(spaceRoot, spaceTrust(loadGlobalConfig(), spaceRoot) === true);
+  const trusted = spaceTrust(loadGlobalConfig(), spaceRoot) === true;
+  const skills = await copilotSkills(spaceRoot, trusted);
   // A space skill's file read whole is what an edit to it is based on, as a
   // space file read whole is; a user skill is only read in Pragma.
   const keepSkillRead = (
@@ -1413,7 +1417,7 @@ export async function runChatOn(
   ) => {
     if (whole && !user) wholeReads.set(addressKey(formatSkillAddress(folder, file ?? SKILL_FILE)), whole);
   };
-  const changesSkills = changes && skills.some((each) => !each.user);
+  const changesSkills = changes && trusted;
   const usedSkills: string[] = [];
   const skillTools: ToolSet = {};
   if (skills.length > 0) {
@@ -1561,6 +1565,11 @@ export async function runChatOn(
       "writes to it; calling it again for the same path replaces the earlier one. A Flow, Table, " +
       `Class or Applet is checked first: if this answers with problems, nothing was ${editing ? "created" : "proposed"}, so ` +
       "fix them and call it again. " +
+      (changesSkills
+        ? "To add a skill, create `.agents/skills/<name>/SKILL.md`, whose frontmatter gives its `name`, the " +
+          "folder's, and its `description`, what it does and when to use it; then any other Markdown files it " +
+          "needs in that folder. "
+        : "") +
       (editing
         ? "Once you've made every change, say in your reply what you created and why."
         : "Once you've proposed every change, say in your reply what you're proposing and why. Never " +
@@ -1572,19 +1581,16 @@ export async function runChatOn(
           (scope === ""
             ? 'Space-relative directory the new entry goes in ("" for the space root)'
             : `${libraryChat ? "`lib:<id>/…` or space-relative" : "Space-relative"} directory the new entry goes in${insideScope}`) +
-            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : ""),
+            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : "") +
+            (changesSkills ? ", or `.agents/skills/<skill>` for a skill's Markdown file" : ""),
         ),
       name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
       type: z.enum(["file", "directory"]),
       content: z.string().optional().describe("Initial file contents. Omit for an empty file or a directory."),
     }),
     execute: async (input) => {
-      if (changesSkills && isSpaceSkillAddress(`${input.parentPath.trim().replace(/\/+$/, "")}/`)) {
-        return (
-          `Nothing was ${editing ? "created" : "proposed"}: from chat you can change a skill's Markdown files, ` +
-          "but not add a skill or a file to one. Describe what to add for the writer to make."
-        );
-      }
+      const written = path.posix.join(input.parentPath.trim(), input.name.trim());
+      if (isSpaceSkillAddress(`${written}/`)) return proposeSkillFile(written, input.type, input.content ?? "");
       const access = copilotAccessOf(libraries, input.parentPath);
       if (access === "none") return `There's no folder at ${input.parentPath} in the space.`;
       if (access === "read-only") return readOnlyLibrary(input.parentPath);
@@ -1660,6 +1666,85 @@ export async function runChatOn(
     return undefined;
   }
 
+  const unnamedSkill = (done: string, problems: readonly string[]) =>
+    [
+      `Nothing was ${done}: a new skill's ${SKILL_FILE} must name it and say when to use it, in its frontmatter. ` +
+        "Fix these, then propose it again.",
+      ...problems.map((problem) => `- ${problem}`),
+    ].join("\n");
+
+  // A new skill, or a new Markdown file in one, is a proposal the writer
+  // accepts, as an edit to a skill is. Its folders come with its files, a
+  // new skill's SKILL.md first, so the skill is never made without one; a
+  // file of any other kind stays the writer's to add.
+  const proposeSkillFile = async (written: string, type: "file" | "directory", content: string): Promise<string> => {
+    const done = editing ? "created" : "proposed";
+    if (!changesSkills) {
+      return `Nothing was ${done}: this space isn't trusted, so its skills don't reach you. Describe the skill for the writer to make.`;
+    }
+    let parsed: ReturnType<typeof parseSkillAddress>;
+    try {
+      parsed = parseSkillAddress(written);
+    } catch (error) {
+      return `Nothing was ${done}: ${error instanceof Error ? error.message : String(error)}.`;
+    }
+    const head = formatSkillAddress(parsed.skill, SKILL_FILE);
+    if (type === "directory" || parsed.path === "") {
+      return `Nothing was ${done}: a skill's folders come with the files in them. Propose the file itself, \`${head}\` first for a new skill.`;
+    }
+    if (!isMarkdownFile(parsed.path)) {
+      return `Nothing was ${done}: only Markdown files are added to a skill from chat. Describe this file for the writer to add.`;
+    }
+    const address = formatSkillAddress(parsed.skill, parsed.path);
+    let filePath: string;
+    try {
+      filePath = skillFilePath(spaceRoot, address, "write");
+    } catch (error) {
+      return `Nothing was ${done}: ${error instanceof Error ? error.message : String(error)}.`;
+    }
+    const skillsDir = path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
+    const taken = existsSync(skillsDir) ? findNameCollision(skillsDir, parsed.skill) : undefined;
+    const listed = skills.some((each) => !each.user && each.folder === taken);
+    if (taken !== undefined && !listed) {
+      return `Nothing was ${done}: a skill \`${taken}\` is already here and you can't read it, so pick another name.`;
+    }
+    if (taken !== undefined && taken !== parsed.skill) {
+      return `Nothing was ${done}: that skill's folder is \`${taken}\`, so name the file \`${formatSkillAddress(taken, parsed.path)}\`.`;
+    }
+    const parent = path.dirname(filePath);
+    const there = existsSync(parent) ? findNameCollision(parent, path.basename(filePath)) : undefined;
+    if (there !== undefined) {
+      const at = formatSkillAddress(parsed.skill, path.posix.join(path.posix.dirname(parsed.path), there));
+      return `Nothing was ${done}: \`${at}\` already exists. To change it, read it whole with read_skill and use propose_edit_file.`;
+    }
+    const needs: string[] = [];
+    if (!listed && parsed.path === SKILL_FILE) {
+      const problems = readSkillHead(parsed.skill, content).problems;
+      if (problems.length > 0) {
+        return unnamedSkill(done, problems);
+      }
+    } else if (!listed) {
+      if (staged.at(head)?.kind !== "create") {
+        return `Nothing was ${done}: there's no skill \`${parsed.skill}\`. Propose its \`${head}\` first, then its other files.`;
+      }
+      needs.push(head);
+    }
+    const replaced = staged.stage(
+      {
+        kind: "create",
+        parentPath: path.posix.dirname(address),
+        name: path.posix.basename(address),
+        type: "file",
+        content,
+      },
+      needs,
+    );
+    return (
+      `Proposed \`${address}\`.${await waitsWhy(address)}` +
+      (replaced ? " It takes the place of your earlier proposal for that path." : "")
+    );
+  };
+
   // A skill's file changes only by a proposal the writer accepts, from any
   // chat, since a skill is the whole space's; only its Markdown files do, so
   // a script keeps what it is.
@@ -1673,8 +1758,22 @@ export async function runChatOn(
       return absent;
     }
     if (parsed.user) return "A user skill is only read in Pragma: describe the change for the writer to make.";
-    if (!skills.some((each) => !each.user && each.folder === parsed.skill)) return absent;
     const address = formatSkillAddress(parsed.skill, parsed.path);
+    // A file proposed this turn is made with the text the edit gives it.
+    const creating = staged.at(address);
+    if (creating?.kind === "create" && creating.type === "file") {
+      const listed = skills.some((each) => !each.user && each.folder === parsed.skill);
+      const problems = !listed && parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, newContent).problems : [];
+      if (problems.length > 0) {
+        return unnamedSkill(done, problems);
+      }
+      staged.stage(
+        { ...creating, content: newContent },
+        listed || parsed.path === SKILL_FILE ? [] : [formatSkillAddress(parsed.skill, SKILL_FILE)],
+      );
+      return `Proposed \`${address}\` with this text in place of what you gave it before.${editing ? ` ${RULES_WAIT}` : ""}`;
+    }
+    if (!skills.some((each) => !each.user && each.folder === parsed.skill)) return absent;
     if (!isMarkdownFile(parsed.path)) {
       return `Nothing was ${done}: only a skill's Markdown files change from chat. Describe this change for the writer to make.`;
     }
@@ -2062,7 +2161,7 @@ export async function runChatOn(
             : ` A change anywhere else in the space waits for the writer${editing ? ", in Editing too" : ""}: ` +
               "propose it all the same, rather than asking first, and say in your reply that it waits. The writer " +
               "may accept it, and may let this chat change that scope from now on.") +
-          (changesSkills ? " Any chat may propose a change to one of your skills." : ""));
+          (changesSkills ? " Any chat may propose a new skill, or a change to one of yours." : ""));
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =
