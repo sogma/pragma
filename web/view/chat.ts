@@ -56,7 +56,7 @@ import { startJuggle } from "../lib/typingJuggle.ts";
 import { renderMarkdownInline } from "../markdownRender.ts";
 import { installLinkPreview } from "../notePreview.ts";
 import { type ChangeSet, createChangeSet, keptChangeRows, type ProposalSurface } from "../services/changeSet.ts";
-import { attachedRow, wireComposerAttachments } from "../services/chatAttachments.ts";
+import { type AttachmentOpen, attachedRow, wireComposerAttachments } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -136,7 +136,7 @@ export interface ChatDeps {
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** Shows a chat's image over the open tab, at a size the chat has no
    * room for. */
-  stagePreview: Pick<StagePreview, "showChatImages">;
+  stagePreview: Pick<StagePreview, "showFiles" | "showChatImages" | "showPictures">;
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
@@ -203,8 +203,30 @@ export function wireChat(deps: ChatDeps): Chat {
   attachedChips.hidden = true;
   attachedNote.hidden = true;
   input.before(attachedChips, attachedNote);
-  const attachments = wireComposerAttachments(form, input, attachedChips, attachedNote, () => showing.chat);
-  const openAttachedImage = (image: ChatImageRef) => deps.stagePreview.showChatImages([image], 0);
+  // Every image the chat shows, made or attached, each once in the order it
+  // first shows, for the arrows to step through.
+  const openChatImage = (image: ChatImageRef) => {
+    const shown = messages.querySelectorAll<HTMLElement>(".chat-image, .chat-attached.sent .chat-attached-image");
+    const names = [...new Set([...shown].map((each) => each.dataset.image ?? ""))];
+    if (!names.includes(image.name)) names.splice(0, names.length, image.name);
+    deps.stagePreview.showChatImages(
+      names.map((name) => ({ chat: image.chat, name })),
+      names.indexOf(image.name),
+    );
+  };
+  const openAttached: AttachmentOpen = {
+    chatImage: openChatImage,
+    entry: (path) => deps.stagePreview.showFiles([path], 0),
+    pictures: (pictures, index) => deps.stagePreview.showPictures(pictures, index),
+  };
+  const attachments = wireComposerAttachments(
+    form,
+    input,
+    attachedChips,
+    attachedNote,
+    () => showing.chat,
+    openAttached,
+  );
 
   // A library's chat whose copilot may not see that library: the composer
   // gives way to a line saying so, beside the way to change it. The server
@@ -280,14 +302,7 @@ export function wireChat(deps: ChatDeps): Chat {
     imageModel: deps.chatPick.imageModel,
     contextMenu: deps.contextMenu,
     drawn,
-    // Every image the chat shows, in its order, for the arrows to step through.
-    open: (image) => {
-      const names = [...messages.querySelectorAll<HTMLElement>(".chat-image")].map((tile) => tile.dataset.image ?? "");
-      deps.stagePreview.showChatImages(
-        names.map((name) => ({ chat: image.chat, name })),
-        names.indexOf(image.name),
-      );
-    },
+    open: openChatImage,
   });
 
   // The chat each scope shows, and every chat shown this session by id, so
@@ -742,7 +757,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // The writer's message, with what it carried under its words.
   function userMessage(chat: string, text: string, attached: readonly ChatAttachment[]): HTMLElement {
     const message = messageElement({ role: "user", content: text });
-    if (attached.length > 0) message.append(attachedRow(chat, attached, openAttachedImage));
+    if (attached.length > 0) message.append(attachedRow(chat, attached, openAttached));
     return message;
   }
 

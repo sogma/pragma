@@ -1,8 +1,10 @@
 // Files shown over the open tab, from a side panel that lacks the room: the
 // gallery's preview, with its keys, zoom, guides and look, its arrows
-// stepping through the files it was shown with. A chat's images are no
-// root's entries, so the preview names each by its name, gives it no ⋮, and
-// drags it as the chat's own.
+// stepping through the files it was shown with.
+//
+// A chat's images are no root's entries, so the preview names each by its
+// name, gives it no ⋮, and drags it as the chat's own. A picture still on
+// this computer drags nowhere: nothing keeps it yet.
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { chatImageUrl } from "../core/apiClient.ts";
 import { type ChatImageRef, writeChatImageDrag } from "../core/paths.ts";
@@ -27,13 +29,27 @@ export interface StagePreview {
   /** Shows `images[index]` over the open tab, the arrows stepping through
    * `images`, all of one chat. */
   showChatImages(images: readonly ChatImageRef[], index: number): void;
+  /** Shows `pictures[index]` over the open tab, the arrows stepping through
+   * `pictures`, each still on this computer. */
+  showPictures(pictures: readonly LocalPicture[], index: number): void;
 }
 
-type Source = "files" | "chat";
+/** A picture still on this computer: its file's name, and the address the
+ * browser shows it from. */
+export interface LocalPicture {
+  name: string;
+  url: string;
+}
+
+type Source = "files" | "chat" | "pictures";
 
 export function createStagePreview(deps: StagePreviewDeps): StagePreview {
-  const lists: Record<Source, readonly PreviewFile[]> = { files: [], chat: [] };
+  const lists: Record<Source, readonly PreviewFile[]> = { files: [], chat: [], pictures: [] };
   let chat = "";
+  // Each local picture's address, by the path its list gives it: its place
+  // there before its name, as two pasted pictures can share a name, and the
+  // name last, as its extension says what the preview shows.
+  const pictureUrls = new Map<string, string>();
   let context = "";
   // What had focus as the preview opened, which a close hands it back to.
   let back: HTMLElement | undefined;
@@ -78,7 +94,16 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
                 writeChatImageDrag(transfer, { chat, name: file.path }, chatImageUrl(chat, file.path)),
             },
           }
-        : {}),
+        : source === "pictures"
+          ? {
+              rawFileUrl: (path: string) => pictureUrls.get(path) ?? "",
+              outsideRoots: {
+                drag: (_file: PreviewFile, transfer: DataTransfer) => {
+                  transfer.effectAllowed = "none";
+                },
+              },
+            }
+          : {}),
     });
     box.addEventListener("keydown", (event) => {
       if (event.target !== box || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -119,6 +144,15 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
         images.map((image) => ({ path: image.name, name: image.name })),
         index,
       );
+    },
+    showPictures(pictures, index) {
+      pictureUrls.clear();
+      const files = pictures.map((picture, at) => {
+        const path = `${at}/${picture.name}`;
+        pictureUrls.set(path, picture.url);
+        return { path, name: picture.name };
+      });
+      show("pictures", files, index);
     },
   };
 }

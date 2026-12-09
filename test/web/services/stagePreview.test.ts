@@ -5,7 +5,8 @@ import { createFormats } from "../../../web/services/formats.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
 
 // Files a side panel shows over the open tab: a root's entries, each with its
-// ⋮, or a chat's images, each named by its name; one shown at a time.
+// ⋮, a chat's images, each named by its name, or pictures still on this
+// computer; one shown at a time.
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -62,5 +63,30 @@ describe("createStagePreview", () => {
     expect(boxes()).toHaveLength(2);
     expect(shownIn(files)).toBe(true);
     expect(shownIn(chat)).toBe(false);
+  });
+
+  it("shows pictures still on this computer by their names, two of one name apart, dragging none", () => {
+    const { preview, boxes, press } = setUp();
+    preview.showPictures(
+      [
+        { name: "Pasted image.png", url: "blob:first" },
+        { name: "Pasted image.png", url: "blob:second" },
+      ],
+      1,
+    );
+    const [box] = boxes();
+    const img = () => box.querySelector<HTMLImageElement>(".file-preview-frame img");
+    expect(img()?.getAttribute("src")).toBe("blob:second");
+    expect(box.querySelector(".media-hud-name")?.textContent).toBe("Pasted image.png");
+    expect(box.querySelector(".media-hud-more")).toBeNull();
+    press(box, "ArrowLeft");
+    expect(img()?.getAttribute("src")).toBe("blob:first");
+
+    const transfer = { effectAllowed: "all", setData: vi.fn() } as unknown as DataTransfer;
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.assign(drag, { dataTransfer: transfer });
+    img()?.dispatchEvent(drag);
+    expect(transfer.effectAllowed).toBe("none");
+    expect(transfer.setData).not.toHaveBeenCalled();
   });
 });

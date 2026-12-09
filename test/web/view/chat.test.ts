@@ -346,6 +346,74 @@ describe("what a turn carries", () => {
     expect(sent.map((chip) => chip.textContent?.trim())).toEqual(["cast/ada.md", "notes.md"]);
     expect((sent[1] as HTMLElement).draggable).toBe(true);
   });
+
+  describe("a picture's chip", () => {
+    const shownSrc = () => document.querySelector("#pane-host .file-preview-frame img")?.getAttribute("src");
+    const chipNamed = (text: string, within = "#chat-form") =>
+      [...document.querySelectorAll<HTMLElement>(`${within} .chat-attached-chip`)].find(
+        (chip) => chip.textContent?.trim() === text,
+      );
+    const press = (key: string) =>
+      document
+        .querySelector("#pane-host .stage-preview:not(:has(.file-preview[hidden]))")
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const { createObjectURL, revokeObjectURL } = URL;
+    beforeEach(() => {
+      URL.createObjectURL = vi.fn((file: Blob) => `blob:${(file as File).name}`);
+      URL.revokeObjectURL = vi.fn();
+    });
+    afterEach(() => {
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+    });
+
+    it("opens a picture still on this computer, or the space's, over the open tab", () => {
+      const fox = new File(["fox"], "fox.png", { type: "image/png" });
+      const owl = new File(["owl"], "owl.png", { type: "image/png" });
+      dropOnComposer({ files: [fox, owl] });
+      dropOnComposer({ path: "renders/dawn.png" });
+      dropOnComposer({ path: "cast/ada.md" });
+
+      chipNamed("owl.png")?.click();
+      expect(shownSrc()).toBe("blob:owl.png");
+      expect(document.querySelector("#pane-host .media-hud-more")).toBeNull();
+      press("ArrowLeft");
+      expect(shownSrc()).toBe("blob:fox.png");
+
+      chipNamed("renders/dawn.png")?.click();
+      expect(shownSrc()).toBe("/api/file/raw?path=renders%2Fdawn.png");
+      expect(chipNamed("cast/ada.md")?.classList.contains("opens")).toBe(false);
+
+      document.querySelector<HTMLButtonElement>('button[aria-label="Remove fox.png"]')?.click();
+      expect(shownSrc()).toBe("/api/file/raw?path=renders%2Fdawn.png");
+    });
+
+    it("steps a sent picture through every image the chat shows", async () => {
+      const latest = kept("a", "Act two");
+      vi.mocked(fetchChats).mockResolvedValue([latest]);
+      vi.mocked(fetchChat).mockResolvedValue({
+        chat: latest,
+        entries: [
+          { kind: "asked", text: "this one", attached: [{ file: "fox.png" }, { path: "renders/dawn.png" }] },
+          { kind: "asked", text: "and these", attached: [{ file: "owl.png" }, { file: "fox.png" }] },
+        ],
+      });
+      setup();
+      await vi.waitFor(() => expect(document.querySelector("#chat-messages .chat-attached.sent")).not.toBeNull());
+      const sent = "#chat-messages .chat-attached.sent";
+      [...document.querySelectorAll<HTMLElement>(`${sent} .chat-attached-chip`)]
+        .filter((chip) => chip.textContent?.trim() === "fox.png")[1]
+        ?.click();
+      const shown = () => new URL(shownSrc() ?? "", "http://x").searchParams.get("name");
+      expect(shown()).toBe("fox.png");
+      press("ArrowRight");
+      expect(shown()).toBe("owl.png");
+
+      chipNamed("renders/dawn.png", sent)?.click();
+      expect(shownSrc()).toBe("/api/file/raw?path=renders%2Fdawn.png");
+      expect(document.querySelector("#pane-host .media-hud-more")).not.toBeNull();
+    });
+  });
 });
 
 describe("a library's chat", () => {

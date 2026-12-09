@@ -1,7 +1,8 @@
 // What a writer adds to a copilot turn besides its words: an entry dragged
 // from the space, a file dropped from the desktop or pasted, or one of the
 // chat's own images. Each shows as a chip above the prompt until the turn is
-// sent, and under the message once it is.
+// sent, and under the message once it is. A picture's chip opens it over the
+// open tab, as a chat's made images open.
 //
 // A file from outside the space is kept with the chat, never in the space,
 // and goes up only as the turn is sent, so a chip taken off costs nothing.
@@ -32,6 +33,7 @@ import {
 import { pathNames } from "../core/spaceTree.ts";
 import { createEntryIcon, el, iconButton } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
+import type { LocalPicture } from "./stagePreview.ts";
 
 // A chip's thing before the turn goes: an entry, a file still on this
 // computer with its picture's address while it shows, or a file the chat
@@ -40,6 +42,16 @@ type Held =
   | { kind: "entry"; path: string; folder: boolean }
   | { kind: "desktop"; file: File; url?: string }
   | { kind: "kept"; name: string };
+
+/** How a chip opens its picture over the open tab. */
+export interface AttachmentOpen {
+  /** One the chat keeps. */
+  chatImage(image: ChatImageRef): void;
+  /** An entry of the space. */
+  entry(path: string): void;
+  /** Ones still on this computer, the one clicked at `index`. */
+  pictures(pictures: readonly LocalPicture[], index: number): void;
+}
 
 export interface ComposerAttachments {
   /** Whether nothing is added. */
@@ -83,8 +95,25 @@ function chip(className: string, ...content: Node[]): HTMLElement {
   return box;
 }
 
+// A click anywhere on the chip but its remove button opens it.
+function opening(box: HTMLElement, open: () => void): HTMLElement {
+  box.classList.add("opens");
+  box.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element && event.target.closest(".chat-attached-remove"))) open();
+  });
+  return box;
+}
+
+// An entry's chip, which opens it when it is a picture the copilot sees.
+function entryChip(path: string, folder: boolean, open: (path: string) => void): HTMLElement {
+  const type = folder ? "directory" : "file";
+  const box = chip("chat-attached-entry", createPathLabel(path, pathNames, { type, compact: true, standalone: true }));
+  return !folder && rasterImageMediaTypeForPath(path) ? opening(box, () => open(path)) : box;
+}
+
 // A file the chat keeps, by its name: an image's picture, or a text file's
-// icon and name. Either is copied into a folder by a drop on a tree.
+// icon and name. Either is copied into a folder by a drop on a tree. An
+// image's chip carries its name for the chat's list of images it shows.
 function keptChip(ref: ChatImageRef, open: (image: ChatImageRef) => void): HTMLElement {
   const name = el("span", "chat-attached-name", ref.name);
   if (isChatTextFile(ref.name)) {
@@ -102,25 +131,21 @@ function keptChip(ref: ChatImageRef, open: (image: ChatImageRef) => void): HTMLE
   picture.addEventListener("dragstart", (event) => {
     if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, picture.src);
   });
-  picture.addEventListener("click", () => open(ref));
-  return chip("chat-attached-image", picture, name);
+  const box = opening(chip("chat-attached-image", picture, name), () => open(ref));
+  box.dataset.image = ref.name;
+  return box;
 }
 
 /** What a sent message carried, as the row under its words. */
 export function attachedRow(
   chat: string,
   attached: readonly ChatAttachment[],
-  open: (image: ChatImageRef) => void,
+  open: Pick<AttachmentOpen, "chatImage" | "entry">,
 ): HTMLElement {
   const row = el("div", "chat-attached sent");
   for (const each of attached) {
-    if ("file" in each) row.append(keptChip({ chat, name: each.file }, open));
-    else {
-      const type = each.folder ? "directory" : "file";
-      row.append(
-        chip("chat-attached-entry", createPathLabel(each.path, pathNames, { type, compact: true, standalone: true })),
-      );
-    }
+    if ("file" in each) row.append(keptChip({ chat, name: each.file }, open.chatImage));
+    else row.append(entryChip(each.path, each.folder === true, open.entry));
   }
   return row;
 }
@@ -133,6 +158,7 @@ export function wireComposerAttachments(
   row: HTMLElement,
   note: HTMLElement,
   showing: () => string,
+  open: AttachmentOpen,
 ): ComposerAttachments {
   const held: Held[] = [];
 
@@ -162,30 +188,38 @@ export function wireComposerAttachments(
   const nameOf = (thing: Held) =>
     thing.kind === "entry" ? basenameOf(thing.path) : thing.kind === "desktop" ? thing.file.name : thing.name;
 
+  // The pictures still on this computer, in the order their chips show.
+  function localPictures(): { thing: Held; picture: LocalPicture }[] {
+    return held.flatMap((thing) =>
+      thing.kind === "desktop" && thing.url ? [{ thing, picture: { name: thing.file.name, url: thing.url } }] : [],
+    );
+  }
+
   function holdChip(thing: Held): HTMLElement {
-    if (thing.kind === "entry") {
-      const type = thing.folder ? "directory" : "file";
-      return chip(
-        "chat-attached-entry",
-        createPathLabel(thing.path, pathNames, { type, compact: true, standalone: true }),
-      );
-    }
+    if (thing.kind === "entry") return entryChip(thing.path, thing.folder, open.entry);
     const name = el("span", "chat-attached-name", nameOf(thing));
     if (thing.kind === "kept" && isChatTextFile(thing.name))
       return chip("chat-attached-file", fileIcon(thing.name), name);
     if (thing.kind === "kept") {
+      const ref = { chat: showing(), name: thing.name };
       const picture = document.createElement("img");
       picture.className = "chat-attached-picture";
-      picture.src = chatImageUrl(showing(), thing.name);
+      picture.src = chatImageUrl(ref.chat, ref.name);
       picture.alt = thing.name;
-      return chip("chat-attached-image", picture, name);
+      return opening(chip("chat-attached-image", picture, name), () => open.chatImage(ref));
     }
     if (!thing.url) return chip("chat-attached-file", fileIcon(thing.file.name), name);
     const picture = document.createElement("img");
     picture.className = "chat-attached-picture";
     picture.src = thing.url;
     picture.alt = thing.file.name;
-    return chip("chat-attached-image", picture, name);
+    return opening(chip("chat-attached-image", picture, name), () => {
+      const pictures = localPictures();
+      open.pictures(
+        pictures.map((each) => each.picture),
+        pictures.findIndex((each) => each.thing === thing),
+      );
+    });
   }
 
   // False once the turn holds as many things as it carries.
