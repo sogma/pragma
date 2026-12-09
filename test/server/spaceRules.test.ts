@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { findNearestReadme, readSpaceRulesFile } from "../../src/server/spaceFiles.ts";
+import { findNearestReadme, readScopeRulesFile, readSpaceRulesFile } from "../../src/server/spaceFiles.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const PRIVATE = "---\nvisibility: private\n---\n";
@@ -29,6 +29,43 @@ describe("the space's operating-rules file", () => {
     writeFileSync(path.join(dir, "AGENTS.md"), `${PRIVATE}secret rules`);
 
     expect(await readSpaceRulesFile(dir)).toBeNull();
+  });
+});
+
+describe("a scope's rules", () => {
+  const SCOPE = '---\npragma: ""\n---\n\n';
+
+  beforeEach(() => {
+    mkdirSync(path.join(dir, "film"));
+  });
+
+  // The frontmatter holds the scope's settings, nothing to follow.
+  it("are its AGENTS.md past the frontmatter, its name in any case", async () => {
+    writeFileSync(path.join(dir, "film", "agents.md"), `${SCOPE}# Film\n\nKeep scenes short.\n`);
+
+    expect(await readScopeRulesFile(dir, "film")).toEqual({
+      path: "film/agents.md",
+      content: "# Film\n\nKeep scenes short.",
+    });
+  });
+
+  it("are none while the file holds headings alone, as a new scope's first does", async () => {
+    writeFileSync(path.join(dir, "film", "AGENTS.md"), `${SCOPE}# Film\n\n## Notes\n`);
+
+    expect(await readScopeRulesFile(dir, "film")).toBeNull();
+  });
+
+  it("are none without the file, through a link, or when it is private", async () => {
+    expect(await readScopeRulesFile(dir, "film")).toBeNull();
+
+    const outside = path.join(tempDir("pragma-rules-outside-"), "rules.md");
+    writeFileSync(outside, "Outside rules.");
+    symlinkSync(outside, path.join(dir, "film", "AGENTS.md"));
+    expect(await readScopeRulesFile(dir, "film")).toBeNull();
+
+    mkdirSync(path.join(dir, "secret"));
+    writeFileSync(path.join(dir, "secret", "AGENTS.md"), `---\npragma: ""\nvisibility: private\n---\nSecret rules.`);
+    expect(await readScopeRulesFile(dir, "secret")).toBeNull();
   });
 });
 

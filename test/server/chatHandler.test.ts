@@ -2242,6 +2242,27 @@ describe("runChatOn", () => {
       expect(toolOutput(model, 4)).toContain("`outline.md` is outside this chat's folder `lib:footage/day 1`");
     });
 
+    it("in a chat of its own, follows its library's rules and each scope's around the chat, after the space's", async () => {
+      give("read-only");
+      await writeFile(path.join(spaceRoot, "AGENTS.md"), "Space rules.\n", "utf8");
+      await writeFile(path.join(library, "AGENTS.md"), "Footage rules.\n", "utf8");
+      await writeFile(path.join(library, "day 1", "AGENTS.md"), '---\npragma: ""\n---\n\nDay rules.\n', "utf8");
+      const model = scripted([{ text: "ok" }]);
+
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "hi", { scope: "lib:footage/day 1" });
+
+      const system = String(model.doStreamCalls[0].prompt[0].content);
+      const order = [
+        "Space rules.",
+        "## Operating rules for `lib:footage` (lib:footage/AGENTS.md)",
+        "Footage rules.",
+        "## Operating rules for `lib:footage/day 1` (lib:footage/day 1/AGENTS.md)",
+        "Day rules.",
+      ].map((text) => system.indexOf(text));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
     it("refuses a turn in a chat of its own while its copilot can't see it", async () => {
       give("none");
       await expect(
@@ -2405,6 +2426,50 @@ describe("runChatOn", () => {
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
         "only inside it and in a library you may change",
       );
+    });
+  });
+
+  // A scope's AGENTS.md gives the rules for its folder, so a chat follows
+  // those of every scope around its own, the closest winning.
+  describe("each scope's rules", () => {
+    const scoped = (body: string) => `---\npragma: ""\n---\n\n${body}`;
+    const systemOf = (model: MockLanguageModelV4) => String(model.doStreamCalls[0].prompt[0].content);
+
+    beforeEach(async () => {
+      await mkdir(path.join(spaceRoot, "projects", "mara", "act-one"), { recursive: true });
+      await writeFile(path.join(spaceRoot, "AGENTS.md"), "Root rules.\n", "utf8");
+      await writeFile(path.join(spaceRoot, "projects", "AGENTS.md"), "Plain rules.\n", "utf8");
+      await writeFile(path.join(spaceRoot, "projects", "mara", "agents.md"), scoped("# Mara\n\nMara rules.\n"));
+      await writeFile(path.join(spaceRoot, "projects", "mara", "act-one", "AGENTS.md"), scoped("# Act one\n"));
+      await writeFile(path.join(spaceRoot, "projects", "mara", "scene.md"), "# Scene\n", "utf8");
+    });
+
+    it("hands a chat the rules of each scope around its own after the space's, the closest last", async () => {
+      const model = scripted([{ text: "ok" }]);
+
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "hi", { scope: "projects/mara/act-one" });
+
+      const system = systemOf(model);
+      expect(system).toContain(
+        "## Operating rules for `projects/mara` (projects/mara/agents.md)\n\nThe folder `projects/mara` gives rules of its own.",
+      );
+      expect(system).toContain(
+        "They apply inside it, and win over the rules above where the two differ.\n\n# Mara\n\nMara rules.",
+      );
+      expect(system.indexOf("Root rules.")).toBeLessThan(system.indexOf("Mara rules."));
+      // A plain AGENTS.md opens no scope, and a new scope's first gives nothing to follow.
+      expect(system).not.toContain("Plain rules.");
+      expect(system).not.toContain("Operating rules for `projects/mara/act-one`");
+    });
+
+    it("follows the chat's scope, never the open file's", async () => {
+      const model = scripted([{ text: "ok" }]);
+      const scene: EditorContext = { view: "document", filePath: path.join(spaceRoot, "projects", "mara", "scene.md") };
+
+      await runChatOn(model, spaceRoot, scene, [], "hi", { scope: "" });
+
+      expect(systemOf(model)).toContain("Root rules.");
+      expect(systemOf(model)).not.toContain("Mara rules.");
     });
   });
 

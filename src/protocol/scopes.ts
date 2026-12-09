@@ -49,6 +49,17 @@ export function scopeOf(scopes: ScopeFolders, path: string): string {
   return "";
 }
 
+/** Every scope the entry at `path` sits in, given the folders scopes open
+ * over in its root, outermost first: the root's own, "", then each one at or
+ * above it, down to the one `scopeOf` gives. */
+export function enclosingScopes(scopes: ScopeFolders, path: string): string[] {
+  const inner: string[] = [];
+  for (let current = path; current !== ""; current = dirnameOf(current)) {
+    if (scopes.has(current)) inner.unshift(current);
+  }
+  return ["", ...inner];
+}
+
 /** The scope the entry at the rooted path `rooted` sits in, as that scope's
  * folder's rooted path: the deepest one at or above it, or its root's top.
  * `scopes` are the folders scopes open over in that path's own root, never

@@ -25,6 +25,7 @@ import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import {
   absent,
   escapesRoot,
+  formatWithinRoot,
   namedEntryPath,
   PathAccessError,
   refuseLink,
@@ -436,6 +437,29 @@ export async function readSpaceRulesFile(spaceRoot: string): Promise<string | nu
   const found = namedEntryPath(spaceRoot, "AGENTS.md");
   return isFileAt(found) ? readForPrompt(spaceRoot, path.basename(found)) : null;
 }
+
+/** What the `AGENTS.md`, its name in any case, in the scope folder at the
+ * rooted path `folder` gives the copilot as that scope's rules: its text past
+ * the frontmatter, which holds the scope's settings. Null when it is absent,
+ * a link or withheld, or holds headings alone, as a new scope's first does. */
+export async function readScopeRulesFile(
+  spaceRoot: string,
+  folder: string,
+): Promise<{ path: string; content: string } | null> {
+  try {
+    const resolved = resolveRootedPath(spaceRoot, folder, "read");
+    const found = namedEntryPath(resolved.filePath, "AGENTS.md");
+    if (!isFileAt(found)) return null;
+    const address = formatWithinRoot(resolved, found);
+    const { body } = readFrontmatter(await readRootedFile(spaceRoot, address));
+    return body.split("\n").some(isRuleLine) ? { path: address, content: body.trim() } : null;
+  } catch {
+    return null;
+  }
+}
+
+// A line that gives something to follow: neither blank nor a heading.
+const isRuleLine = (line: string) => line.trim() !== "" && !/^#{1,6}(\s|$)/.test(line.trim());
 
 export interface NearestReadme {
   path: string;

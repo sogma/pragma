@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { isAgentsFile, isScopeAgentsFile, opensScope, sameScope, scopeOf } from "../../src/protocol/scopes.ts";
+import {
+  enclosingScopes,
+  isAgentsFile,
+  isScopeAgentsFile,
+  opensScope,
+  sameScope,
+  scopeOf,
+} from "../../src/protocol/scopes.ts";
 
 describe("opensScope", () => {
   it("opens one for an AGENTS.md holding a pragma key, whatever the key holds", () => {
@@ -62,6 +69,25 @@ describe("scopeOf", () => {
     expect(scopeOf(scopes, "projects/notes.md")).toBe("");
     expect(scopeOf(scopes, "projects/filmstrip/a.md")).toBe("");
     expect(scopeOf(new Set(), "a/b.md")).toBe("");
+  });
+});
+
+describe("enclosingScopes", () => {
+  const scopes = new Set(["projects/film", "projects/film/episodes/one"]);
+
+  it("lists every scope around an entry, the root's first and the closest last", () => {
+    expect(enclosingScopes(scopes, "projects/film/episodes/one/x.md")).toEqual([
+      "",
+      "projects/film",
+      "projects/film/episodes/one",
+    ]);
+    expect(enclosingScopes(scopes, "projects/film/episodes/two/x.md")).toEqual(["", "projects/film"]);
+  });
+
+  it("counts a scope's own folder as inside it, and gives the root's alone outside any other", () => {
+    expect(enclosingScopes(scopes, "projects/film")).toEqual(["", "projects/film"]);
+    expect(enclosingScopes(scopes, "projects/notes.md")).toEqual([""]);
+    expect(enclosingScopes(scopes, "")).toEqual([""]);
   });
 });
 

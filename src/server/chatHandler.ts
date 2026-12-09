@@ -31,7 +31,7 @@ import {
   resolveModel,
 } from "../protocol/modelProvider.ts";
 import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
-import type { ScopeFolders } from "../protocol/scopes.ts";
+import { enclosingScopes, type ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { skillsNamedIn } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
@@ -71,6 +71,7 @@ import {
   readRasterImage,
   readRevision,
   readRootedFile,
+  readScopeRulesFile,
   readSpaceFile,
   readSpaceRulesFile,
   resolveWithinSpace,
@@ -78,7 +79,7 @@ import {
 import { createSpaceReader, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
 import { fileVersion, type ThumbnailFacts, type ThumbnailStore, thumbnailMediaType } from "./thumbnailStore.ts";
-import { buildTree, filterPrivateNodes, isPrivateFile, scopesOnDisk, spaceListing } from "./tree.ts";
+import { buildTree, filterPrivateNodes, isPrivateFile, rootScopesOnDisk, scopesOnDisk, spaceListing } from "./tree.ts";
 
 /** The link the copilot copies to name an entry, a folder ending in `/`;
  * undefined for a path no root of the space holds. */
@@ -676,9 +677,32 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
   ].join("\n");
 }
 
+// The rules each scope around a chat's gives, outermost first, past the
+// space root's own, which every chat reads: a library chat's start at its
+// library's top.
+async function scopeRules(
+  spaceRoot: string,
+  scope: string,
+): Promise<Array<{ folder: string; path: string; content: string }>> {
+  let folders: string[];
+  try {
+    const { root, path: inRoot } = parseRootedPath(scope);
+    folders = enclosingScopes(rootScopesOnDisk(spaceRoot, scope), inRoot)
+      .map((each) => formatRootedPath({ root, path: each }))
+      .filter((folder) => folder !== "");
+  } catch {
+    return [];
+  }
+  const read = await Promise.all(folders.map((folder) => readScopeRulesFile(spaceRoot, folder)));
+  return folders.flatMap((folder, at) => {
+    const rules = read[at];
+    return rules ? [{ folder, ...rules }] : [];
+  });
+}
+
 /** Assembles the copilot's orientation: what's open in the editor, the
- * space's own operating rules (its root AGENTS.md), the nearest project README and
- * the space's libraries. This lets the copilot answer "what project is this"
+ * operating rules of the space and of each scope around the chat's (their
+ * AGENTS.md), the nearest project README and the space's libraries. This lets the copilot answer "what project is this"
  * without first guessing it should go looking.
  *
  * A library's file has no project around it. Each module's context source
@@ -694,6 +718,7 @@ async function buildSpaceContext(
   libraries: readonly LibraryRow[],
   mode: ChatMode,
   skills: readonly CopilotSkill[],
+  scope: string,
 ): Promise<string> {
   const sections: string[] = [];
   let startDir: string;
@@ -789,6 +814,13 @@ async function buildSpaceContext(
 
   const rules = await readSpaceRulesFile(spaceRoot);
   if (rules) sections.push(`## This space's operating rules (AGENTS.md)\n\n${rules}`);
+  for (const scoped of await scopeRules(spaceRoot, scope)) {
+    sections.push(
+      `## Operating rules for \`${scoped.folder}\` (${scoped.path})\n\n` +
+        `The folder \`${scoped.folder}\` gives rules of its own.${itsLink(linkTo, scoped.folder, true)} ` +
+        `They apply inside it, and win over the rules above where the two differ.\n\n${scoped.content}`,
+    );
+  }
 
   const readme = await findNearestReadme(spaceRoot, startDir);
   if (readme) {
@@ -1799,6 +1831,7 @@ export async function runChatOn(
     libraries,
     mode,
     skills,
+    scope,
   );
 
   const systemForView =
