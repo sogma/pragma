@@ -767,13 +767,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // The output row handing on what the box shows, moved from the outputs to
   // the right of the box, into the path pin's row where there is one. It is
   // named only while that pin's wire stands in for the box.
-  function placePathOutput(pin: PlacedPin, picker: PathPicker): void {
-    let fileRow = picker.target.parentElement;
+  function placeOutputBeside(pin: PlacedPin, box: HTMLElement): void {
+    let fileRow = box.parentElement;
     if (!fileRow?.classList.contains("flow-path-row")) {
       fileRow = document.createElement("div");
       fileRow.className = "flow-port-row flow-path-row";
-      picker.target.replaceWith(fileRow);
-      fileRow.appendChild(picker.target);
+      box.replaceWith(fileRow);
+      fileRow.appendChild(box);
     }
     fileRow.appendChild(pin.row);
     nameInTooltip(pin);
@@ -2557,6 +2557,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     let rowsPortLabelEl: HTMLElement | undefined;
     let textPortLabelEl: HTMLElement | undefined;
     let pathOutput: PlacedPin | undefined;
+    let pickOutput: PlacedPin | undefined;
     let promptTextOutput: PlacedPin | undefined;
     for (const port of ports.outputs) {
       // Get Field's field1-field10 are its slot rows, rendered below.
@@ -2567,6 +2568,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (port.id === "text") textPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (Object.hasOwn(BOX_OUTPUTS, flowNode.type) && port.id === BOX_OUTPUTS[flowNode.type])
         pathOutput = { port, row };
+      if (flowNode.type === "loadRow" && port.id === "row") pickOutput = { port, row };
       if (flowNode.type === "prompt" && port.id === "text") promptTextOutput = { port, row };
       outputsEl.appendChild(row);
     }
@@ -2605,8 +2607,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
 
     if (flowNode.type === "loadRow" && selectedPortLabelEl) {
-      pathPicker = pickers.createLoadTablePicker(flowNode, selectedPortLabelEl);
-      contentEl.appendChild(pathPicker.el);
+      const picker = pickers.createLoadTablePicker(flowNode, selectedPortLabelEl);
+      pathPicker = picker;
+      contentEl.appendChild(picker.el);
+      // The row the dropdown picks, handed on right of it.
+      if (pickOutput) placeOutputBeside(pickOutput, picker.pick);
     } else if (flowNode.type === "loadRandomRow" && selectedPortLabelEl) {
       pathPicker = pickers.createLoadRandomRowPicker(flowNode, selectedPortLabelEl);
       contentEl.appendChild(pathPicker.el);
@@ -2706,7 +2711,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
 
     if (pathPicker && pathPin) placePathPin(flowNode.id, pathPin, pathPicker);
-    if (pathPicker && pathOutput) placePathOutput(pathOutput, pathPicker);
+    if (pathPicker && pathOutput) placeOutputBeside(pathOutput, pathPicker.target);
 
     if (flowNode.type === "showText" || flowNode.type === "showObject" || flowNode.type === "showResult") {
       contentEl.appendChild(createReadOnlyTextbox(flowNode));

@@ -146,7 +146,7 @@ export function sourceIn(
 export interface Pickers {
   createDropzone(node: FlowNodeInstance): PathPicker;
   createVideoPicker(node: FlowNodeInstance): ClipPicker;
-  createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker;
+  createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): LoadRowPicker;
   createLoadRandomRowPicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker;
   createLoadNotePicker(node: FlowNodeInstance): PathPicker;
   createWriteNotePicker(node: FlowNodeInstance): PathPicker;
@@ -192,6 +192,12 @@ export interface ClipPicker extends PathPicker {
 export interface PathPicker {
   el: HTMLDivElement;
   target: HTMLElement;
+}
+
+/** A Load Row's Table, and the dropdown picking its row, which the `row`
+ * output sits right of. */
+export interface LoadRowPicker extends PathPicker {
+  pick: HTMLElement;
 }
 
 /** A Make Object's or a Write Table's Table: the drop target, and the stat
@@ -879,7 +885,7 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   // A Load Row's "Select <column>" dropdown over its table's first column,
-  // the value Expose shows: App mode builds it alone, the card under the chip
+  // the value Expose shows: App mode builds it alone, the card over the chip
   // naming the table. Neither `tablePath` nor `selectedValue` is in
   // configFields, and editing one refreshes the other.
   //
@@ -955,10 +961,10 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: selectField, target: select, refresh };
   }
 
-  // loadRow's card: a drag-only drop target naming the table, over its
-  // "Select <column>" dropdown. `selectedLabelEl` is the "selected" output
+  // loadRow's card: its "Select <column>" dropdown, over a drag-only drop
+  // target naming the table. `selectedLabelEl` is the "selected" output
   // port's label, already built by the caller.
-  function createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker {
+  function createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): LoadRowPicker {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-config";
 
@@ -995,8 +1001,8 @@ export function createPickers(deps: PickerDeps): Pickers {
       })();
     });
 
-    wrap.append(...target.elements, rows.el);
-    return { el: wrap, target: target.elements[0] };
+    wrap.append(rows.el, ...target.elements);
+    return { el: wrap, target: target.elements[0], pick: rows.target };
   }
 
   // loadRandomRow's config: the same table drop target, with an optional
@@ -1095,7 +1101,7 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     void refresh();
 
-    wrap.append(...target.elements, weightField);
+    wrap.append(weightField, ...target.elements);
     return { el: wrap, target: target.elements[0] };
   }
 
@@ -1413,7 +1419,7 @@ export function createPickers(deps: PickerDeps): Pickers {
 
   // A folder loader's "Selected …" dropdown of its folder's direct children
   // the node takes (no recursion), the value Expose shows: App mode builds it
-  // alone, the card under the chip naming the folder, which hears how many
+  // alone, the card over the chip naming the folder, which hears how many
   // there are.
   //
   // Listing needs no capability check: the space tree is already visible in
@@ -1463,8 +1469,8 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: selectField, target: select, refresh };
   }
 
-  // A folder loader's card: a drop-only folder over its "Selected …"
-  // dropdown.
+  // A folder loader's card: its "Selected …" dropdown, over a drop-only
+  // folder.
   function createFolderPicker(node: FlowNodeInstance): PathPicker {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-config";
@@ -1487,7 +1493,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       files.refresh();
     });
 
-    wrap.append(...target.elements, files.el);
+    wrap.append(files.el, ...target.elements);
     return { el: wrap, target: files.target };
   }
 

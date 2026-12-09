@@ -2041,6 +2041,20 @@ describe("a Load node's path output", () => {
     expect(pick?.querySelector(".flow-space-drop")).toBeNull();
   });
 
+  it("leaves a Load Row's row to the dropdown that picks it", () => {
+    const { cards } = setup();
+    const el = cards.build(node("loadRow"));
+    const pin = el.querySelector('.handle.source[data-handleid="row"]') as HTMLElement;
+    const pickRow = pin.closest(".flow-path-row") as HTMLElement;
+    expect(pickRow.parentElement?.classList.contains("flow-config-field")).toBe(true);
+    expect(pickRow.querySelector(":scope > select")).not.toBeNull();
+    expect(pickRow.querySelector(".flow-space-drop")).toBeNull();
+    expect(el.querySelector('.flow-node-outputs [data-handleid="row"]')).toBeNull();
+    expect(el.querySelector('.flow-node-outputs [data-handleid="selected"]')).not.toBeNull();
+    const random = cards.build(node("loadRandomRow"));
+    expect(random.querySelector('.flow-node-outputs [data-handleid="row"]')).not.toBeNull();
+  });
+
   it("stays among a writer's outputs", () => {
     const { cards } = setup();
     for (const type of ["writeNote", "addToNote", "addRow", "updateRow"]) {

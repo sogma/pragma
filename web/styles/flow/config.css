@@ -266,7 +266,8 @@
   margin: 0 10px;
 }
 
-/* A folder loader's pick, which its `path` output hands on. */
+/* A loader's pick, which an output beside it hands on: a folder loader's
+   `path`, a Load Row's `row`. */
 .flow-config-field > .flow-path-row {
   margin-right: -10px;
 }
@@ -290,8 +291,8 @@
   display: none;
 }
 
-/* The `path` output's own row, at the far end, unnamed beside the file as
-   the path pin is. */
+/* An output's own row beside the box it hands on, at the far end, unnamed
+   as the path pin is. */
 .flow-path-row > .flow-port-row {
   margin-left: auto;
 }
