@@ -78,7 +78,7 @@
   cursor: nwse-resize;
 }
 
-/* A label above the box's top left corner, its × above the top right; both
+/* A label above the box's top left corner, its × beside the top right; both
    inside the box's top edge where the picture leaves no room above it. */
 .region-label,
 .region-remove {
@@ -116,20 +116,21 @@
   opacity: 1;
 }
 
+/* The dialogs' close disc, its X a hole showing a lime dot laid under it.
+   The disc is opaque: a see-through one would show the dot's edge. */
 .region-remove {
-  right: -2px;
+  left: calc(100% + 4px);
   width: 20px;
-  border-radius: 50%;
-  background: var(--media-hud-bg);
-  color: var(--highlight-bg);
+  background: radial-gradient(circle, var(--highlight-bg) 6.5px, transparent 7px);
+  color: var(--highlight-fg);
 }
 
 .region-remove::before {
   content: "";
-  width: 12px;
-  height: 12px;
+  width: 20px;
+  height: 20px;
   background-color: currentColor;
-  mask: var(--icon-x) center / contain no-repeat;
+  mask: var(--icon-circle-x) center / contain no-repeat;
 }
 
 .region-box:not(.is-selected) :is(.region-handle, .region-remove) {
@@ -147,6 +148,7 @@
 
 .region-box.labels-inside .region-remove {
   right: 2px;
+  left: auto;
 }
 
 /* Select, just before the ⋮ and drawn as it is: muted while off, as the
