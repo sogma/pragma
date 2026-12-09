@@ -38,7 +38,7 @@ import {
   type ProviderLanguageModel,
   resolveModel,
 } from "../protocol/modelProvider.ts";
-import { regionMentions } from "../protocol/pictureRegions.ts";
+import { attachmentMentions } from "../protocol/pictureRegions.ts";
 import {
   formatRootedPath,
   isLibraryPath,
@@ -65,7 +65,7 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
-import { attachedText, REGION_BOXES, regionsInWords } from "./chatLog.ts";
+import { attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
@@ -2058,13 +2058,14 @@ export async function runChatOn(
   const added: string[] = [];
   const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
   const readTool = readerTools.find((each) => each.name === "read_space_file");
-  const mentions = regionMentions(attached.map((each) => each.regions));
-  const regionWords = regionsInWords(attached);
+  const mentions = attachmentMentions(attached);
+  const regionWords = regionsInWords(attached, mentions);
   for (const [at, each] of attached.entries()) {
+    const inMessage = inTheMessage(mentions[at]);
     const addImage = async (caption: string, image: Picture) => {
       const regions = each.regions ?? [];
       if (regions.length === 0) return addedImages.push({ caption, ...image });
-      const named = regions.map((region, place) => ({ name: `@${mentions[at][place]}`, box: region.box }));
+      const named = regions.map((region, place) => ({ name: `@${mentions[at]?.regions[place]}`, box: region.box }));
       const marked = await markedRegions(image, named).catch(() => undefined);
       if (!marked) {
         addedImages.push({
@@ -2095,11 +2096,11 @@ export async function runChatOn(
       const image = await chatImages?.read(each.file).catch((error: Error) => error);
       if (!image || image instanceof Error) {
         const why = image ? `couldn't be read: ${image.message}` : "this chat doesn't keep";
-        added.push(`(The writer added the image ${name}, which ${why}.)`);
+        added.push(`(The writer added the image ${name}${inMessage}, which ${why}.)`);
         continue;
       }
       if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
-      await addImage(`The image ${name} the writer added to this chat:`, image);
+      await addImage(`The image ${name} the writer added to this chat${inMessage}:`, image);
       continue;
     }
     const link = itsLink(linkTo, each.path, each.folder);
@@ -2110,11 +2111,11 @@ export async function runChatOn(
       const image = await readRasterImage(spaceRoot, each.path).catch((error: NodeJS.ErrnoException) => error);
       if (image instanceof Error) {
         const why = image.code === "ENOENT" ? "which isn't there" : `which couldn't be read: ${image.message}`;
-        added.push(`(The writer attached the image \`${each.path}\`, ${why}.)`);
+        added.push(`(The writer attached the image \`${each.path}\`${inMessage}, ${why}.)`);
         continue;
       }
       if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
-      await addImage(`The writer attached the image \`${each.path}\`.${link}`, image);
+      await addImage(`The writer attached the image \`${each.path}\`${inMessage}.${link}`, image);
     } else if (readTool) {
       const heading = `The writer attached \`${each.path}\`.${link}`;
       added.push(attachedText(heading, await readTool.run({ path: each.path })));

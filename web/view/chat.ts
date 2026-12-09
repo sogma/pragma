@@ -218,7 +218,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // chat's scope, whatever tab is focused. The one going with the turn, when
   // opened from its chip, takes its regions there.
   const openChatImage = (image: ChatImageRef, regions?: RegionEditing) => {
-    const shown = messages.querySelectorAll<HTMLElement>(".chat-image, .chat-attached.sent .chat-attached-image");
+    const shown = messages.querySelectorAll<HTMLElement>(".chat-image, .chat-attached.sent [data-image]");
     const names = [...new Set([...shown].map((each) => each.dataset.image ?? ""))];
     if (!names.includes(image.name)) names.splice(0, names.length, image.name);
     deps.stagePreview.showChatImages(

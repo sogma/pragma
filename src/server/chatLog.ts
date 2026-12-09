@@ -18,7 +18,7 @@ import { isChatCardRows, isChatSentence } from "../protocol/api.ts";
 import { CHAT_ATTACHMENTS_MAX, isChatTextFile } from "../protocol/chatFiles.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
-import { isPictureRegions, regionMentions } from "../protocol/pictureRegions.ts";
+import { attachmentMentions, isPictureRegions, type PictureMentions } from "../protocol/pictureRegions.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 
@@ -104,14 +104,25 @@ export function isChatAttachments(value: unknown): value is ChatAttachment[] {
 }
 
 /** The regions a turn's pictures carry, each `@<mention>` with its box, as
- * the model is told of them in words. */
-export function regionsInWords(attached: readonly ChatAttachment[]): string[] {
-  const mentions = regionMentions(attached.map((each) => each.regions));
+ * the model is told of them in words; `mentions` are the turn's. */
+export function regionsInWords(
+  attached: readonly ChatAttachment[],
+  mentions: readonly (PictureMentions | undefined)[],
+): string[] {
   return attached.map((each, at) =>
     (each.regions ?? [])
-      .map((region, place) => `@${mentions[at][place]} [${region.box.map((value) => value.toFixed(3)).join(", ")}]`)
+      .map((region, place) => {
+        const box = region.box.map((value) => value.toFixed(3)).join(", ");
+        return `@${mentions[at]?.regions[place]} [${box}]`;
+      })
       .join(", "),
   );
+}
+
+/** What a picture goes by in its message, as the model is told after its
+ * path or name; nothing for an attachment that isn't a picture. */
+export function inTheMessage(mentions: PictureMentions | undefined): string {
+  return mentions ? `, @${mentions.image} in the message` : "";
 }
 
 /** How the model is told to read a region's box in words. */
@@ -416,16 +427,18 @@ function attachedLater(
   linkTo: (rootedPath: string) => string | undefined,
   fileText: (name: string) => string | undefined,
 ): string[] {
-  const regions = regionsInWords(attached);
+  const mentions = attachmentMentions(attached);
+  const regions = regionsInWords(attached, mentions);
   return attached.map((each, at) => {
     const selected = regions[at] ? ` The writer selected regions on it: ${regions[at]}.${REGION_BOXES}` : "";
+    const named = inTheMessage(mentions[at]);
     if ("path" in each) {
       const link = linkTo(each.path);
       const what = each.folder ? "the folder" : "";
-      return `(The writer attached ${what}${what && " "}\`${each.path}\`.${link ? ` Its link is ${link}.` : ""}${selected})`;
+      return `(The writer attached ${what}${what && " "}\`${each.path}\`${named}.${link ? ` Its link is ${link}.` : ""}${selected})`;
     }
     if (!isChatTextFile(each.file)) {
-      return `(The writer added the image "${each.file}" to this chat. It's kept with this chat, not in the space.${selected})`;
+      return `(The writer added the image "${each.file}" to this chat${named}. It's kept with this chat, not in the space.${selected})`;
     }
     const text = fileText(each.file);
     return text === undefined

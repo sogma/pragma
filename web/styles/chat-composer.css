@@ -244,3 +244,28 @@
   background-color: currentColor;
   mask: var(--icon-arrow-up) center / contain no-repeat;
 }
+
+/* The prompt's `@` list (lib/mentionSuggestions.ts): a look at each picture
+   or region, its mention whole, and its picture's name cut short at the
+   list's width. */
+.context-menu.mention-suggestions {
+  max-width: 360px;
+}
+
+.mention-suggestion-thumb {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--control-radius);
+  background-repeat: no-repeat;
+}
+
+.mention-suggestion-mention {
+  flex: none;
+}
+
+.mention-suggestions .context-menu-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

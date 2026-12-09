@@ -1,10 +1,12 @@
-// The regions a writer selects on a picture they add to a copilot turn: each
-// a box in fractions of the picture as it shows, its orientation applied, and
-// an optional label. The prompt names a region by its mention, the label
-// folded to lowercase letters, digits and underscores, as `@image_1` is.
+// The pictures a writer adds to a copilot turn, and the regions they select
+// on one: each a box in fractions of the picture as it shows, its orientation
+// applied, and an optional label. The prompt names a picture `@image_1`, and
+// a region by its mention, the label folded to lowercase letters, digits and
+// underscores.
 //
 // Read alike by the composer that writes the mentions and the host that
 // draws and cuts the regions for the model.
+import { rasterImageMediaTypeForPath } from "./types.ts";
 
 /** A region's box: `[x, y, width, height]`, each a fraction of the
  * picture's width or height, from its top left corner. */
@@ -58,21 +60,50 @@ function mentionStem(label: string | undefined): string {
     .replace(/^_+|_+$/g, "");
 }
 
-/** Each region's mention, without its @, across a turn's pictures in order:
- * its label folded, or `region_<n>` for one with none, `n` its place among
- * all of the turn's regions. A mention an earlier region took gets `_2`,
- * `_3` and on. */
-export function regionMentions(pictures: readonly (readonly PictureRegion[] | undefined)[]): string[][] {
-  const taken = new Set<string>();
+/** A turn's attachment, as far as its mentions go: an entry by its path, a
+ * folder said so, or a file the chat keeps by its name. */
+export interface MentionedAttachment {
+  path?: string;
+  folder?: true;
+  file?: string;
+  regions?: readonly PictureRegion[];
+}
+
+/** A picture's mentions, without their @. */
+export interface PictureMentions {
+  /** `image_<n>`, `n` its place among the turn's pictures. */
+  image: string;
+  /** Each of its regions', in order. */
+  regions: string[];
+}
+
+/** Whether an attachment is a picture the model is shown: a raster image's
+ * file, never a folder. */
+export function isPictureAttachment(attached: MentionedAttachment): boolean {
+  const name = attached.file ?? attached.path;
+  return attached.folder !== true && name !== undefined && rasterImageMediaTypeForPath(name) !== undefined;
+}
+
+/** The mentions a turn's attachments go by, in order, or undefined for one
+ * that isn't a picture. A region's is its label folded, or `region_<n>` for
+ * one with none, `n` its place among all of the turn's regions. One a
+ * picture or an earlier region took gets `_2`, `_3` and on. */
+export function attachmentMentions(attached: readonly MentionedAttachment[]): (PictureMentions | undefined)[] {
+  let pictures = 0;
+  const images = attached.map((each) => (isPictureAttachment(each) ? `image_${++pictures}` : undefined));
+  const taken = new Set(images.filter((image) => image !== undefined));
   let place = 0;
-  return pictures.map((regions = []) =>
-    regions.map((region) => {
+  return attached.map((each, at) => {
+    const image = images[at];
+    if (image === undefined) return undefined;
+    const regions = (each.regions ?? []).map((region) => {
       place += 1;
       const stem = mentionStem(region.label) || `region_${place}`;
       let mention = stem;
       for (let count = 2; taken.has(mention); count++) mention = `${stem}_${count}`;
       taken.add(mention);
       return mention;
-    }),
-  );
+    });
+    return { image, regions };
+  });
 }

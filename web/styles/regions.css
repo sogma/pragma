@@ -181,27 +181,3 @@
 .media-hud-select[aria-pressed="true"] {
   color: var(--highlight-bg);
 }
-
-/* The prompt's `@` list: a look at each region, its mention whole, and its
-   picture's name cut short at the list's width. */
-.context-menu.region-suggestions {
-  max-width: 360px;
-}
-
-.region-suggestion-thumb {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--control-radius);
-  background-repeat: no-repeat;
-}
-
-.region-suggestion-mention {
-  flex: none;
-}
-
-.region-suggestions .context-menu-detail {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}

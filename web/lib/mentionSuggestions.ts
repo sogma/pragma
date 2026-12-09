@@ -1,17 +1,18 @@
-// The `@` list in the copilot's prompt: the regions selected on the pictures
-// going with the turn, each by its mention, with the part of its picture it
-// holds. A pick writes `@<mention>` and a space in place of what was typed.
+// The `@` list in the copilot's prompt: the pictures going with the turn and
+// the regions selected on them, each by its mention, with a look at what it
+// names. A pick writes `@<mention>` and a space in place of what was typed.
 import type { RegionBox } from "../../src/protocol/pictureRegions.ts";
 import { createSuggestionList, type SuggestionAnchor, type SuggestionRow } from "./suggestionList.ts";
 
-/** A region the prompt can name. */
-export interface RegionOffer {
+/** A picture or a region the prompt can name. */
+export interface MentionOffer {
   /** Its mention, without the @. */
   mention: string;
   /** Its picture's address and name. */
   url: string;
   name: string;
-  box: RegionBox;
+  /** A region's box; left out for the whole picture. */
+  box?: RegionBox;
 }
 
 // The `@` the text before the caret ends in, and the word typed after it. An
@@ -21,30 +22,35 @@ function openMention(before: string): { start: number; typed: string } | undefin
   return match ? { start: match.index, typed: match[1].toLowerCase() } : undefined;
 }
 
-// Its picture cut to the region, as a background sized and placed so the
-// region fills the box.
-function thumbnail(offer: RegionOffer): HTMLElement {
-  const [x, y, width, height] = offer.box;
+// The picture, or the picture cut to the region, as a background sized and
+// placed so the region fills the box.
+function thumbnail(offer: MentionOffer): HTMLElement {
   const thumb = document.createElement("span");
-  thumb.className = "region-suggestion-thumb";
+  thumb.className = "mention-suggestion-thumb";
   thumb.style.backgroundImage = `url(${JSON.stringify(offer.url)})`;
+  if (!offer.box) {
+    thumb.style.backgroundSize = "cover";
+    thumb.style.backgroundPosition = "center";
+    return thumb;
+  }
+  const [x, y, width, height] = offer.box;
   thumb.style.backgroundSize = `${100 / width}% ${100 / height}%`;
   const at = (start: number, span: number) => (span >= 1 ? 0 : (start / (1 - span)) * 100);
   thumb.style.backgroundPosition = `${at(x, width)}% ${at(y, height)}%`;
   return thumb;
 }
 
-export function attachRegionSuggestions(
+export function attachMentionSuggestions(
   field: HTMLTextAreaElement,
-  offers: () => readonly RegionOffer[],
+  offers: () => readonly MentionOffer[],
   anchor?: () => SuggestionAnchor,
 ): void {
   let open: { start: number; typed: string } | undefined;
   let shown: SuggestionRow[] = [];
   const list = createSuggestionList(field, {
-    id: "region-suggestions",
-    label: "Regions",
-    className: "region-suggestions",
+    id: "mention-suggestions",
+    label: "Pictures and regions",
+    className: "mention-suggestions",
     onClose: () => {
       open = undefined;
       shown = [];
@@ -61,16 +67,16 @@ export function attachRegionSuggestions(
       if (list.isShowing()) list.close();
       return;
     }
-    const begins = (offer: RegionOffer) => (offer.mention.startsWith(typed) ? 0 : 1);
+    const begins = (offer: MentionOffer) => (offer.mention.startsWith(typed) ? 0 : 1);
     shown = [...matches].sort((a, b) => begins(a) - begins(b)).map(row);
     list.show(shown, 0);
   }
 
-  function row(offer: RegionOffer): SuggestionRow {
+  function row(offer: MentionOffer): SuggestionRow {
     return {
       fill: (element) => {
         const mention = document.createElement("span");
-        mention.className = "region-suggestion-mention";
+        mention.className = "mention-suggestion-mention";
         mention.textContent = `@${offer.mention}`;
         const detail = document.createElement("span");
         detail.className = "context-menu-detail";

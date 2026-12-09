@@ -7,19 +7,19 @@
 // A file from outside the space is kept with the chat, never in the space,
 // and goes up only as the turn is sent, so a chip taken off costs nothing.
 //
-// A picture opened from its chip takes regions, selected over it, which its
-// chip counts and the prompt names by `@` (pictureRegions.ts). Renaming or
-// removing one rewrites the prompt's mentions of it, and of any region whose
-// mention that moves.
+// The prompt names a picture by `@image_1` on, its chip showing that mention
+// with its path in the tooltip. Opened from its chip, a picture takes
+// regions, selected over it, which its chip counts and the prompt names by
+// `@` too (pictureRegions.ts). Removing a picture, or renaming or removing a
+// region, rewrites the prompt's mentions of every one whose mention moves.
 import type { ChatAttachment, LibraryRow } from "../../src/protocol/api.ts";
 import {
   CHAT_ATTACHMENTS_MAX,
   CHAT_FILE_KINDS,
   chatFileMaxBytes,
   chatFileMediaType,
-  isChatTextFile,
 } from "../../src/protocol/chatFiles.ts";
-import { type PictureRegion, regionMentions } from "../../src/protocol/pictureRegions.ts";
+import { attachmentMentions, type MentionedAttachment, type PictureRegion } from "../../src/protocol/pictureRegions.ts";
 import { basenameOf, formatRootedPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { pdfMediaTypeForPath, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
 import { chatImageUrl, postChatFile, rawFileUrl } from "../core/apiClient.ts";
@@ -38,20 +38,21 @@ import {
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { createEntryIcon, el, iconButton } from "../lib/dom.ts";
+import { attachMentionSuggestions, type MentionOffer } from "../lib/mentionSuggestions.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { RegionEditing } from "../lib/regionLayer.ts";
-import { attachRegionSuggestions, type RegionOffer } from "../lib/regionSuggestions.ts";
 import type { SuggestionAnchor } from "../lib/suggestionList.ts";
 import type { LocalPicture, RegionsAt } from "./stagePreview.ts";
 
 // A chip's thing before the turn goes: an entry, a file still on this
 // computer with its picture's address while it shows, or a file the chat
-// keeps; a picture's regions with it, each by an id that outlives a change.
+// keeps; a picture's regions with it. Each, and each region, by an id that
+// outlives a change, its mention following it.
 type Held = (
   | { kind: "entry"; path: string; folder: boolean }
   | { kind: "desktop"; file: File; url?: string }
   | { kind: "kept"; name: string }
-) & { regions: { id: number; region: PictureRegion }[] };
+) & { id: number; regions: { id: number; region: PictureRegion }[] };
 
 /** What a chip opens: its picture, over the editor, with the regions it
  * edits there when it is going with the turn. And what a refusal opens: the
@@ -141,36 +142,43 @@ function opening(box: HTMLElement, open: () => void): HTMLElement {
   return box;
 }
 
-// An entry's chip, which opens it when it is a picture the copilot sees.
-function entryChip(path: string, folder: boolean, open: (path: string) => void): HTMLElement {
-  const type = folder ? "directory" : "file";
-  const box = chip("chat-attached-entry", createPathLabel(path, pathNames, { type, compact: true, standalone: true }));
-  return !folder && rasterImageMediaTypeForPath(path) ? opening(box, () => open(path)) : box;
+// A picture's chip: a look at it and the mention the prompt names it by,
+// its path or name in the tooltip, as a path's label keeps its own.
+function pictureChip(src: string, mention: string, named: string): { box: HTMLElement; picture: HTMLImageElement } {
+  const picture = document.createElement("img");
+  picture.className = "chat-attached-picture";
+  picture.src = src;
+  picture.alt = named;
+  const box = chip("chat-attached-image", picture, el("span", "chat-attached-name", `@${mention}`));
+  box.dataset.tooltip = named;
+  return { box, picture };
 }
 
-// A file the chat keeps, by its name: an image's picture, or a text file's
-// icon and name. Either is copied into a folder by a drop on a tree. An
-// image's chip carries its name for the chat's list of images it shows.
-function keptChip(ref: ChatImageRef, open: (image: ChatImageRef) => void): HTMLElement {
-  const name = el("span", "chat-attached-name", ref.name);
-  if (isChatTextFile(ref.name)) {
-    const box = chip("chat-attached-file", fileIcon(ref.name), name);
+// An entry's chip: a picture's, which opens it, or its path's.
+function entryChip(path: string, folder: boolean, mention: string | undefined, open: (path: string) => void) {
+  if (mention !== undefined) return opening(pictureChip(rawFileUrl(path), mention, path).box, () => open(path));
+  const type = folder ? "directory" : "file";
+  return chip("chat-attached-entry", createPathLabel(path, pathNames, { type, compact: true, standalone: true }));
+}
+
+// A file the chat keeps: an image's picture, or a text file's icon and name.
+// Either is copied into a folder by a drop on a tree. An image's chip carries
+// its name for the chat's list of images it shows.
+function keptChip(ref: ChatImageRef, mention: string | undefined, open: (image: ChatImageRef) => void): HTMLElement {
+  if (mention === undefined) {
+    const box = chip("chat-attached-file", fileIcon(ref.name), el("span", "chat-attached-name", ref.name));
     box.draggable = true;
     box.addEventListener("dragstart", (event) => {
       if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, "");
     });
     return box;
   }
-  const picture = document.createElement("img");
-  picture.className = "chat-attached-picture";
-  picture.src = chatImageUrl(ref.chat, ref.name);
-  picture.alt = ref.name;
+  const { box, picture } = pictureChip(chatImageUrl(ref.chat, ref.name), mention, ref.name);
   picture.addEventListener("dragstart", (event) => {
     if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, picture.src);
   });
-  const box = opening(chip("chat-attached-image", picture, name), () => open(ref));
   box.dataset.image = ref.name;
-  return box;
+  return opening(box, () => open(ref));
 }
 
 /** What a sent message carried, as the row under its words. */
@@ -180,11 +188,13 @@ export function attachedRow(
   open: Pick<AttachmentOpen, "chatImage" | "entry">,
 ): HTMLElement {
   const row = el("div", "chat-attached sent");
-  for (const each of attached) {
+  const mentions = attachmentMentions(attached);
+  for (const [at, each] of attached.entries()) {
+    const image = mentions[at]?.image;
     const box =
       "file" in each
-        ? keptChip({ chat, name: each.file }, (image) => open.chatImage(image))
-        : entryChip(each.path, each.folder === true, (path) => open.entry(path));
+        ? keptChip({ chat, name: each.file }, image, (picture) => open.chatImage(picture))
+        : entryChip(each.path, each.folder === true, image, (path) => open.entry(path));
     row.append(regionCount(box, each.regions?.length ?? 0));
   }
   return row;
@@ -202,18 +212,33 @@ export function wireComposerAttachments(
   anchor?: () => SuggestionAnchor,
 ): ComposerAttachments {
   const held: Held[] = [];
-  let nextRegion = 0;
+  let nextId = 0;
 
-  // Every region's mention in the turn as it stands, by its id.
+  const asMentioned = (thing: Held): MentionedAttachment => ({
+    ...(thing.kind === "entry"
+      ? { path: thing.path, ...(thing.folder && { folder: true as const }) }
+      : { file: thing.kind === "desktop" ? thing.file.name : thing.name }),
+    regions: thing.regions.map((each) => each.region),
+  });
+
+  // Every picture's and region's mention in the turn as it stands, by id.
   function mentionsById(): Map<number, string> {
-    const mentions = regionMentions(held.map((thing) => thing.regions.map((each) => each.region)));
-    return new Map(held.flatMap((thing, at) => thing.regions.map((each, place) => [each.id, mentions[at][place]])));
+    const mentions = attachmentMentions(held.map(asMentioned));
+    return new Map(
+      held.flatMap((thing, at) => {
+        const named = mentions[at];
+        if (!named) return [];
+        const regions = thing.regions.map((each, place): [number, string] => [each.id, named.regions[place]]);
+        return [[thing.id, named.image] as [number, string], ...regions];
+      }),
+    );
   }
 
-  // Runs a change to the regions, then rewrites each mention in the prompt
-  // that it moved, all at once so two that trade names stay right; a gone
-  // region's lose their @. The caret keeps its place in the text around it.
-  function changeRegions(change: () => void): void {
+  // Runs a change to the pictures or their regions, then rewrites each
+  // mention in the prompt that it moved, all at once so two that trade names
+  // stay right; a gone one's lose their @. The caret keeps its place in the
+  // text around it.
+  function changeMentions(change: () => void): void {
     const before = mentionsById();
     change();
     const after = mentionsById();
@@ -245,16 +270,16 @@ export function wireComposerAttachments(
       },
       firstNumber: () =>
         1 + held.slice(0, held.indexOf(thing)).reduce((count, other) => count + other.regions.length, 0),
-      add: (region) => changeRegions(() => thing.regions.push({ id: nextRegion++, region })),
+      add: (region) => changeMentions(() => thing.regions.push({ id: nextId++, region })),
       change: (index, region) =>
-        changeRegions(() => {
+        changeMentions(() => {
           thing.regions[index] = { id: thing.regions[index].id, region };
         }),
-      remove: (index) => changeRegions(() => thing.regions.splice(index, 1)),
+      remove: (index) => changeMentions(() => thing.regions.splice(index, 1)),
     };
   }
 
-  // Each picture's address, for the `@` list's look at a region.
+  // Each picture's address, for its chip and the `@` list's look at it.
   const pictureUrl = (thing: Held) =>
     thing.kind === "entry"
       ? rawFileUrl(thing.path)
@@ -262,18 +287,21 @@ export function wireComposerAttachments(
         ? chatImageUrl(showing(), thing.name)
         : (thing.url ?? "");
 
-  attachRegionSuggestions(
+  attachMentionSuggestions(
     input,
-    (): RegionOffer[] => {
+    (): MentionOffer[] => {
       const byId = mentionsById();
-      return held.flatMap((thing) =>
-        thing.regions.map((each) => ({
+      return held.flatMap((thing) => {
+        const image = byId.get(thing.id);
+        if (image === undefined) return [];
+        const offer = { url: pictureUrl(thing), name: nameOf(thing) };
+        const regions = thing.regions.map((each) => ({
+          ...offer,
           mention: byId.get(each.id) ?? "",
-          url: pictureUrl(thing),
-          name: nameOf(thing),
           box: each.region.box,
-        })),
-      );
+        }));
+        return [{ ...offer, mention: image }, ...regions];
+      });
     },
     anchor,
   );
@@ -285,12 +313,13 @@ export function wireComposerAttachments(
   }
 
   function draw(): void {
+    const byId = mentionsById();
     row.replaceChildren(
       ...held.map((thing) => {
-        const box = holdChip(thing);
+        const box = regionCount(heldChip(thing, byId.get(thing.id)), thing.regions.length);
         const remove = iconButton("chat-attached-remove", `Remove ${nameOf(thing)}`);
         remove.addEventListener("click", () => {
-          changeRegions(() => held.splice(held.indexOf(thing), 1));
+          changeMentions(() => held.splice(held.indexOf(thing), 1));
           if (thing.kind === "desktop" && thing.url) URL.revokeObjectURL(thing.url);
           input.focus();
         });
@@ -311,30 +340,20 @@ export function wireComposerAttachments(
     );
   }
 
-  function holdChip(thing: Held): HTMLElement {
-    return regionCount(heldChip(thing), thing.regions.length);
-  }
-
-  function heldChip(thing: Held): HTMLElement {
+  // A thing's chip, `mention` a picture's.
+  function heldChip(thing: Held, mention: string | undefined): HTMLElement {
     if (thing.kind === "entry")
-      return entryChip(thing.path, thing.folder, (path) => open.entry(path, editingOf(thing)));
-    const name = el("span", "chat-attached-name", nameOf(thing));
-    if (thing.kind === "kept" && isChatTextFile(thing.name))
-      return chip("chat-attached-file", fileIcon(thing.name), name);
+      return entryChip(thing.path, thing.folder, mention, (path) => open.entry(path, editingOf(thing)));
+    if (mention === undefined) {
+      const name = nameOf(thing);
+      return chip("chat-attached-file", fileIcon(name), el("span", "chat-attached-name", name));
+    }
+    const { box } = pictureChip(pictureUrl(thing), mention, nameOf(thing));
     if (thing.kind === "kept") {
       const ref = { chat: showing(), name: thing.name };
-      const picture = document.createElement("img");
-      picture.className = "chat-attached-picture";
-      picture.src = chatImageUrl(ref.chat, ref.name);
-      picture.alt = thing.name;
-      return opening(chip("chat-attached-image", picture, name), () => open.chatImage(ref, editingOf(thing)));
+      return opening(box, () => open.chatImage(ref, editingOf(thing)));
     }
-    if (!thing.url) return chip("chat-attached-file", fileIcon(thing.file.name), name);
-    const picture = document.createElement("img");
-    picture.className = "chat-attached-picture";
-    picture.src = thing.url;
-    picture.alt = thing.file.name;
-    return opening(chip("chat-attached-image", picture, name), () => {
+    return opening(box, () => {
       const pictures = localPictures();
       open.pictures(
         pictures.map((each) => each.picture),
@@ -369,7 +388,7 @@ export function wireComposerAttachments(
         continue;
       }
       const url = rasterImageMediaTypeForPath(file.name) ? URL.createObjectURL(file) : undefined;
-      if (!add({ kind: "desktop", file, url, regions: [] })) {
+      if (!add({ kind: "desktop", id: nextId++, file, url, regions: [] })) {
         if (url) URL.revokeObjectURL(url);
         break;
       }
@@ -405,7 +424,7 @@ export function wireComposerAttachments(
     const ours = droppedChatImage(event);
     if (ours) {
       if (ours.chat !== showing()) return say("An image from another chat goes in once it's saved to a folder.");
-      add({ kind: "kept", name: ours.name, regions: [] });
+      add({ kind: "kept", id: nextId++, name: ours.name, regions: [] });
       return draw();
     }
     if ((event.dataTransfer?.types ?? []).includes(SELECTION_DRAG_TYPE)) {
@@ -417,7 +436,7 @@ export function wireComposerAttachments(
     const folder = event.dataTransfer?.getData(DRAGGED_ENTRY_TYPE) === "directory";
     const refused = entryRefusal(path, folder);
     if (refused) return say(refused.text, refused.library);
-    add({ kind: "entry", path, folder, regions: [] });
+    add({ kind: "entry", id: nextId++, path, folder, regions: [] });
     draw();
   });
 
@@ -449,7 +468,7 @@ export function wireComposerAttachments(
           else {
             const name = await postChatFile(chat, thing.file);
             if (thing.url) URL.revokeObjectURL(thing.url);
-            held[at] = { kind: "kept", name, regions: thing.regions };
+            held[at] = { kind: "kept", id: thing.id, name, regions: thing.regions };
             attached.push({ file: name, ...selected });
           }
         }

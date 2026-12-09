@@ -369,9 +369,11 @@ describe("what a turn carries", () => {
 
   describe("a picture's chip", () => {
     const shownSrc = () => document.querySelector("#pane-host .file-preview-frame img")?.getAttribute("src");
+    // A picture's chip by its path or name, which its tooltip holds; any
+    // other by its text.
     const chipNamed = (text: string, within = "#chat-form") =>
       [...document.querySelectorAll<HTMLElement>(`${within} .chat-attached-chip`)].find(
-        (chip) => chip.textContent?.trim() === text,
+        (chip) => chip.dataset.tooltip === text || chip.textContent?.trim() === text,
       );
     const press = (key: string) =>
       document
@@ -410,6 +412,59 @@ describe("what a turn carries", () => {
       expect(shownSrc()).toBe("/api/file/raw?path=renders%2Fdawn.png");
     });
 
+    it("names each picture @image_N in the order of the chips, its path or name in the tooltip", () => {
+      dropOnComposer({ path: "cast/ada.md" });
+      dropOnComposer({ path: "renders/dawn.png" });
+      dropOnComposer({ files: [new File(["fox"], "fox.png", { type: "image/png" })] });
+      expect(chips()).toEqual(["cast/ada.md", "@image_1", "@image_2"]);
+      expect(chipNamed("renders/dawn.png")?.textContent?.trim()).toBe("@image_1");
+      expect(chipNamed("fox.png")?.textContent?.trim()).toBe("@image_2");
+
+      type("compare @ima");
+      const rows = [...document.querySelectorAll(".mention-suggestions [role=option]")];
+      expect(rows.map((row) => row.querySelector(".mention-suggestion-mention")?.textContent)).toEqual([
+        "@image_1",
+        "@image_2",
+      ]);
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(input().value).toBe("compare @image_1 ");
+    });
+
+    it("renumbers the pictures as one is taken off, the prompt with them", () => {
+      dropOnComposer({ path: "renders/dawn.png" });
+      dropOnComposer({ path: "renders/dusk.png" });
+      type("is @image_1 lighter than @image_2?");
+      document.querySelector<HTMLButtonElement>('button[aria-label="Remove dawn.png"]')?.click();
+      expect(chips()).toEqual(["@image_1"]);
+      expect(chipNamed("renders/dusk.png")?.textContent?.trim()).toBe("@image_1");
+      expect(input().value).toBe("is image_1 lighter than @image_1?");
+    });
+
+    it("names a sent message's pictures as it named them", async () => {
+      const latest = kept("a", "Act two");
+      vi.mocked(fetchChats).mockResolvedValue([latest]);
+      vi.mocked(fetchChat).mockResolvedValue({
+        chat: latest,
+        entries: [
+          {
+            kind: "asked",
+            text: "these",
+            attached: [{ path: "cast/ada.md" }, { file: "fox.png" }, { path: "renders/dawn.png" }],
+          },
+        ],
+      });
+      setup();
+      await vi.waitFor(() => expect(document.querySelector("#chat-messages .chat-attached.sent")).not.toBeNull());
+      const sent = [
+        ...document.querySelectorAll<HTMLElement>("#chat-messages .chat-attached.sent .chat-attached-chip"),
+      ];
+      expect(sent.map((chip) => [chip.textContent?.trim(), chip.dataset.tooltip])).toEqual([
+        ["cast/ada.md", undefined],
+        ["@image_1", "fox.png"],
+        ["@image_2", "renders/dawn.png"],
+      ]);
+    });
+
     it("steps a sent picture through every image the chat shows", async () => {
       const latest = kept("a", "Act two");
       vi.mocked(fetchChats).mockResolvedValue([latest]);
@@ -424,7 +479,7 @@ describe("what a turn carries", () => {
       await vi.waitFor(() => expect(document.querySelector("#chat-messages .chat-attached.sent")).not.toBeNull());
       const sent = "#chat-messages .chat-attached.sent";
       [...document.querySelectorAll<HTMLElement>(`${sent} .chat-attached-chip`)]
-        .filter((chip) => chip.textContent?.trim() === "fox.png")[1]
+        .filter((chip) => chip.dataset.tooltip === "fox.png")[1]
         ?.click();
       const shown = () => new URL(shownSrc() ?? "", "http://x").searchParams.get("name");
       expect(shown()).toBe("fox.png");
@@ -490,14 +545,14 @@ describe("what a turn carries", () => {
       it("lists the regions after an @ in the prompt and writes the one picked", () => {
         openWithARegion();
         type("look at @reg");
-        const rows = [...document.querySelectorAll(".region-suggestions [role=option]")];
-        expect(rows.map((row) => row.querySelector(".region-suggestion-mention")?.textContent)).toEqual(["@region_1"]);
+        const rows = [...document.querySelectorAll(".mention-suggestions [role=option]")];
+        expect(rows.map((row) => row.querySelector(".mention-suggestion-mention")?.textContent)).toEqual(["@region_1"]);
         enter();
         expect(input().value).toBe("look at @region_1 ");
         expect(postChat).not.toHaveBeenCalled();
 
         type("mail me@reg");
-        expect(document.querySelector(".region-suggestions [role=option]")).toBeNull();
+        expect(document.querySelector(".mention-suggestions [role=option]")).toBeNull();
       });
     });
 

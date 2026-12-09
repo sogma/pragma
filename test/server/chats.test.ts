@@ -789,7 +789,8 @@ describe("a chat's added files", () => {
       [
         "use these",
         "(The writer attached the folder `cast`. Its link is [[cast]].)",
-        '(The writer added the image "photo.png" to this chat. It\'s kept with this chat, not in the space. ' +
+        '(The writer added the image "photo.png" to this chat, @image_1 in the message. It\'s kept with this ' +
+          "chat, not in the space. " +
           "The writer selected regions on it: @red_car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, " +
           "height] in fractions of the picture's width and height from its top left corner.)",
         'The file "scene.md" the writer added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',

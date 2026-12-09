@@ -1884,9 +1884,9 @@ describe("runChatOn", () => {
         ].join("\n\n"),
       );
       expect(parts.slice(1).map((part) => part.text ?? part.mediaType)).toEqual([
-        "The writer attached the image `frame.png`. Its link is [[frame.png]].",
+        "The writer attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]].",
         "image/png",
-        'The image "photo.png" the writer added to this chat:',
+        'The image "photo.png" the writer added to this chat, @image_2 in the message:',
         "image/png",
       ]);
       expect(result.lookedAt).toEqual(["frame.png"]);
@@ -1928,15 +1928,15 @@ describe("runChatOn", () => {
           ],
         });
         expect(partsOf(model)).toEqual([
-          "The writer attached the image `frame.png`. Its link is [[frame.png]]. The regions the writer selected, " +
-            "@red_car, @region_2, are drawn on it, each named under its box:",
+          "The writer attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]]. The " +
+            "regions the writer selected, @red_car, @region_2, are drawn on it, each named under its box:",
           "marked @red_car @region_2 1568",
           "@red_car, cut from it at full resolution:",
           "crop 0.5 0.5 0.25 0.25",
           "@region_2, cut from it at full resolution:",
           "crop 0 0 0.1 0.1",
-          'The image "photo.png" the writer added to this chat: The regions the writer selected, @red_car_2, are ' +
-            "drawn on it, each named under its box:",
+          'The image "photo.png" the writer added to this chat, @image_2 in the message: The regions the writer ' +
+            "selected, @red_car_2, are drawn on it, each named under its box:",
           "marked @red_car_2 1568",
           "@red_car_2, cut from it at full resolution:",
           "crop 0.2 0.2 0.5 0.5",
@@ -1956,9 +1956,9 @@ describe("runChatOn", () => {
         });
         const parts = partsOf(model);
         expect(parts[0]).toBe(
-          "The writer attached the image `frame.png`. Its link is [[frame.png]]. The writer selected regions on " +
-            "it: @car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, height] in fractions of the picture's " +
-            "width and height from its top left corner.",
+          "The writer attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]]. The " +
+            "writer selected regions on it: @car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, height] " +
+            "in fractions of the picture's width and height from its top left corner.",
         );
         expect(parts).toHaveLength(2);
       } finally {
@@ -1976,7 +1976,9 @@ describe("runChatOn", () => {
       expect(text).not.toContain("vault code");
       expect(text).toContain("There's no file at secret.md");
       expect(text).toContain(`(The writer added \\"gone.md\\", which this chat doesn't keep.)`);
-      expect(text).toContain(`(The writer added the image \\"gone.png\\", which this chat doesn't keep.)`);
+      expect(text).toContain(
+        `(The writer added the image \\"gone.png\\", @image_1 in the message, which this chat doesn't keep.)`,
+      );
     });
   });
 
