@@ -337,9 +337,14 @@ export function wireChat(deps: ChatDeps): Chat {
   let elsewhere: string | undefined;
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
-  // The chat whose reply is on its way, and its dots' juggle. The dots lie
-  // outside every transcript, so they show only while that chat does.
-  let waiting: { thread: Thread; stop: () => void } | undefined;
+  // The chat whose reply is on its way, and the chats with an image on its
+  // way from a card, by id, with how many. The dots lie outside every
+  // transcript, so they show only while such a chat does; they juggle while
+  // either waits anywhere, so a reply handing over to an image never restarts
+  // them.
+  let waiting: Thread | undefined;
+  const making = new Map<string, number>();
+  let juggle: (() => void) | undefined;
   messages.replaceChildren(showing.transcript, recent);
   renderHeader();
   void readChats();
@@ -589,8 +594,31 @@ export function wireChat(deps: ChatDeps): Chat {
     { label: "Delete…", group: "remove", danger: true, run: (_, arg) => deleteKept(chatOf(arg)) },
   ]);
 
+  // A reply's dots win over an image's in the same chat: the reply lands
+  // first, and the image's red, green and blue come back after it.
   function syncTyping(): void {
-    typing.hidden = waiting?.thread !== showing;
+    const replying = waiting === showing;
+    const imaging = making.has(showing.chat);
+    typing.hidden = !replying && !imaging;
+    typing.classList.toggle("making-image", imaging && !replying);
+    const busy = waiting !== undefined || making.size > 0;
+    if (busy && !juggle) juggle = startJuggle(typing);
+    if (!busy && juggle) {
+      juggle();
+      juggle = undefined;
+    }
+  }
+
+  // Counts an image on its way from a card in `chat` until the returned done.
+  function imageOnItsWay(chat: string): () => void {
+    making.set(chat, (making.get(chat) ?? 0) + 1);
+    syncTyping();
+    return () => {
+      const left = (making.get(chat) ?? 1) - 1;
+      if (left > 0) making.set(chat, left);
+      else making.delete(chat);
+      syncTyping();
+    };
   }
 
   function follow(): void {
@@ -846,7 +874,13 @@ export function wireChat(deps: ChatDeps): Chat {
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
     const card = randomId();
-    const place = { chat: thread.chat, scope: thread.scope, card, keep: cardKeeper(thread, card) };
+    const place = {
+      chat: thread.chat,
+      scope: thread.scope,
+      card,
+      keep: cardKeeper(thread, card),
+      making: () => imageOnItsWay(thread.chat),
+    };
     append(thread, imageCards.proposed(place, image));
   }
 
@@ -916,12 +950,11 @@ export function wireChat(deps: ChatDeps): Chat {
   // where its text will start, so waiting reads as "the assistant is about
   // to answer" rather than a stalled UI.
   function startWaiting(thread: Thread): void {
-    waiting = { thread, stop: startJuggle(typing) };
+    waiting = thread;
     syncTyping();
   }
 
   function stopWaiting(): void {
-    waiting?.stop();
     waiting = undefined;
     syncTyping();
   }

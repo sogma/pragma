@@ -75,10 +75,8 @@
 }
 
 /* Where an image being made lands, in its asked shape within the picture's
-   own bounds, the juggling dots (typing-juggle.css) at its middle. */
+   own bounds. */
 .chat-image-pending {
-  display: grid;
-  place-items: center;
   align-self: center;
   width: min(100%, calc(360px * var(--chat-image-ratio)));
   aspect-ratio: var(--chat-image-ratio);

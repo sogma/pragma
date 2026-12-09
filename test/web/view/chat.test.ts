@@ -1442,20 +1442,56 @@ describe("an image card", () => {
     expect(postChatImage).toHaveBeenCalledTimes(1);
   });
 
-  it("juggles where the image will land, in the shape asked for, until it does", async () => {
+  it("holds the image's place in the shape asked for, the chat's dots in red, green and blue until it lands", async () => {
+    const dots = () => document.querySelector("#chat-typing") as HTMLElement;
+    look("projects/a", "projects/a");
     vi.mocked(postChat).mockResolvedValueOnce(proposal);
     await sendTurn();
     let land: (made: Awaited<ReturnType<typeof postChatImage>>) => void = () => {};
     vi.mocked(postChatImage).mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
     cardButton("Generate")?.click();
     const pending = lastCard()?.querySelector<HTMLElement>(".chat-image-pending");
-    expect(pending?.querySelectorAll(".typing-juggle span")).toHaveLength(3);
+    expect(pending?.childElementCount).toBe(0);
     expect(pending?.style.getPropertyValue("--chat-image-ratio")).toBe(String(16 / 9));
     expect(cardButton("Generating…")?.disabled).toBe(true);
+    expect(dots().hidden).toBe(false);
+    expect(dots().classList.contains("making-image")).toBe(true);
+
+    look("projects/b", "projects/b");
+    switchButton().click();
+    expect(dots().hidden).toBe(true);
+    look("projects/a", "projects/a");
+    expect(dots().hidden).toBe(false);
 
     land(made("a fox at dusk 1.png"));
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));
     expect(lastCard()?.querySelector(".chat-image-pending")).toBeNull();
+    expect(dots().hidden).toBe(true);
+    expect(dots().classList.contains("making-image")).toBe(false);
+  });
+
+  it("shows a reply's dots first while an image is on its way in the same chat, then the image's again", async () => {
+    const dots = () => document.querySelector("#chat-typing") as HTMLElement;
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    let land: (made: Awaited<ReturnType<typeof postChatImage>>) => void = () => {};
+    vi.mocked(postChatImage).mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+    cardButton("Generate")?.click();
+    let reply: (response: ChatResponse) => void = () => {};
+    vi.mocked(postChat).mockImplementationOnce(() => new Promise((resolve) => (reply = resolve)));
+    type("and a wider one?");
+    press({});
+    expect(dots().hidden).toBe(false);
+    expect(dots().classList.contains("making-image")).toBe(false);
+
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(2));
+    reply({ reply: "Once this one lands." });
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(dots().hidden).toBe(false);
+    expect(dots().classList.contains("making-image")).toBe(true);
+
+    land(made("a fox at dusk 1.png"));
+    await vi.waitFor(() => expect(dots().hidden).toBe(true));
   });
 
   it("keeps Generate off while the prompt is empty", async () => {

@@ -1,7 +1,7 @@
-/* The juggling dots, while a reply is on its way (chat.css) and on an
-   image card waiting for its image (chat-image.css): one box, the cascade
-   moved by typingJuggle.ts, whose hands and catch row match this box. The
-   translate each sets is that row, where they rest under reduced motion.
+/* The chat's juggling dots, while a reply or a card's image is on its way
+   (chat.css): one box, the cascade moved by typingJuggle.ts, whose hands
+   and catch row match this box. The translate each sets is that row, where
+   they rest under reduced motion.
 
    Nothing around the box may clip it: the high throws rise past its top. */
 .typing-juggle {
@@ -24,4 +24,18 @@
 
 .typing-juggle span:nth-child(3) {
   translate: 20px 18.2px;
+}
+
+/* An image on its way: each ball keeps one color through every throw, so
+   the crossings show. */
+.typing-juggle.making-image span:nth-child(1) {
+  background: var(--pragma-red);
+}
+
+.typing-juggle.making-image span:nth-child(2) {
+  background: var(--pragma-green);
+}
+
+.typing-juggle.making-image span:nth-child(3) {
+  background: var(--pragma-blue);
 }

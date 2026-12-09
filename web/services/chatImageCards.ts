@@ -35,7 +35,6 @@ import { labeledPaths } from "../lib/labeledPaths.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import { sweep } from "../lib/sweep.ts";
-import { startJuggle } from "../lib/typingJuggle.ts";
 import { onChatImageCopied } from "./chatImageCopies.ts";
 import type { ContextMenuService } from "./menus.ts";
 
@@ -75,6 +74,8 @@ export interface ImageCardPlace {
 export interface ProposedImageCard extends ImageCardPlace {
   card: string;
   keep(text: ChatSentence, note?: string): void;
+  /** Marks an image on its way from the card, until the returned done. */
+  making(): () => void;
 }
 
 export interface ChatImageCards {
@@ -220,16 +221,13 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     return list;
   }
 
-  // Where an image being made will land, in the shape asked for, the chat's
-  // juggling dots in it until it does.
-  function pending(aspectRatio: string): { el: HTMLElement; stop(): void } {
+  // Where an image being made will land, in the shape asked for. The chat's
+  // dots juggle for it, not anything in here.
+  function pending(aspectRatio: string): HTMLElement {
     const [width, height] = aspectRatio.split(":").map(Number);
     const el = part("chat-image-pending");
     el.style.setProperty("--chat-image-ratio", String(width / height));
-    const dots = part("typing-juggle");
-    dots.append(...[0, 1, 2].map(() => document.createElement("span")));
-    el.append(dots);
-    return { el, stop: startJuggle(dots) };
+    return el;
   }
 
   // A card's references, each a thumbnail named by the mention its prompt
@@ -398,8 +396,12 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         generate.textContent = "Generating…";
         sync();
         const waiting = pending(ratio.value);
-        made.append(waiting.el);
-        waiting.el.scrollIntoView({ block: "nearest" });
+        const landed = place.making();
+        made.append(waiting);
+        // The buttons too, so a card at the chat's end leaves the room under
+        // it to the chat's dots rather than juggling over Generating….
+        waiting.scrollIntoView({ block: "nearest" });
+        actions.scrollIntoView({ block: "nearest" });
         let result: ChatImageResponse;
         try {
           result = await postChatImage({
@@ -414,8 +416,8 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
           fail(error instanceof Error ? error.message : "Failed to generate the image.", setupNeedOf(error));
           return;
         } finally {
-          waiting.stop();
-          waiting.el.remove();
+          landed();
+          waiting.remove();
           busy = false;
           generate.textContent = count > 0 ? "Generate again" : "Generate";
           sync();
