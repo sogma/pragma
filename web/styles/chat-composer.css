@@ -81,6 +81,12 @@
   cursor: pointer;
 }
 
+/* An entry's path gives way inside its chip, so the region count and the ×
+   after it stay in view: as a flex item it would keep its whole width. */
+.chat-attached-chip > .path-label {
+  min-width: 0;
+}
+
 /* How many regions a picture carries, in the boxes' own colors. */
 .chat-attached-regions {
   flex: none;
