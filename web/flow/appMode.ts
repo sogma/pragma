@@ -43,8 +43,8 @@ import type { ContextMenuService } from "../services/menus.ts";
 import { type AppletFrame, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { combinedTileSize, createAppModeGrid, TILE_SIZES } from "./appModeGrid.ts";
 import {
+  createGenerateButton,
   createIntStepper,
-  createRegenerateButton,
   createSelectControl,
   createSelectPicker,
   formLabel,
@@ -143,8 +143,8 @@ export interface AppModeDeps {
   // A loaded chip's right-click, the card's own menu.
   openChipMenu: PickerDeps["openChipMenu"];
   run(): Promise<void>;
-  // Regenerate: the node alone, as a new take, on its last inputs.
-  regenerate(nodeId: string): void;
+  // A Generate node's Generate.
+  generate(nodeId: string): void;
   // An Applet node's file, read from the Flow's folder, and its frame's
   // markup with the node client.
   loadFile(stored: string): Promise<FileResponse>;
@@ -230,10 +230,9 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   // Each Load picker's clean-up, a clip's player among them, run with the
   // form's.
   const appModePickers = new Set<() => void>();
-  // Each reusing node's Regenerate, by node id. It shows only beside a result
-  // its field shows, since it asks for another, and on a node that holds on
-  // request only while it holds, so a switch edit here updates it in place.
-  const appModeRegenerates = new Map<string, { button: HTMLButtonElement; node: FlowNodeInstance; shown: boolean }>();
+  // Each Generate node's Generate, by node id. It shows only beside a result
+  // its field shows, since the form's Run makes the first.
+  const appModeGenerates = new Map<string, { button: HTMLButtonElement; node: FlowNodeInstance }>();
   // How each exposed field that a run can move on shows its config again, by
   // node id: an Int's value, a Generate node's seed.
   const appModeFieldShows = new Map<string, (() => void)[]>();
@@ -264,7 +263,6 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   function persistAppModeEdit(nodeId: string): void {
     appModeDirtyNodeIds.add(nodeId);
     deps.persistGraph();
-    syncAppModeRegenerate(nodeId);
   }
 
   // Every checkbox-shaped App mode field is the app's switch, not the graph
@@ -317,28 +315,19 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       );
       wrap.append(header, value);
     }
-    const regenerate = buildAppModeRegenerate(node, port);
-    if (regenerate) wrap.append(regenerate);
+    const generate = buildAppModeGenerate(node, port);
+    if (generate) wrap.append(generate);
     appModeOutputEls.set(`${node.id}:${port.id}`, { el: value, nodeId: node.id, portId: port.id, portType: port.type });
     return wrap;
   }
 
-  // `shown`, when given, is whether the node's result field now shows one.
-  function syncAppModeRegenerate(nodeId: string, shown?: boolean): void {
-    const entry = appModeRegenerates.get(nodeId);
-    if (!entry) return;
-    if (shown !== undefined) entry.shown = shown;
-    const holds = FLOW_NODE_REGISTRY[entry.node.type]?.reuse !== "optional" || entry.node.config.reuse === "true";
-    entry.button.hidden = !entry.shown || !holds;
-  }
-
-  // Regenerate sits on a reusing type's result.
-  function buildAppModeRegenerate(node: FlowNodeInstance, port: FlowPort): HTMLButtonElement | undefined {
+  // Generate sits on a Generate node's result.
+  function buildAppModeGenerate(node: FlowNodeInstance, port: FlowPort): HTMLButtonElement | undefined {
     const reuse = FLOW_NODE_REGISTRY[node.type]?.reuse;
     if (!reuse || port.id !== resultPort(node)?.id) return undefined;
-    const button = createRegenerateButton(node.type, () => deps.regenerate(node.id));
-    appModeRegenerates.set(node.id, { button, node, shown: false });
-    syncAppModeRegenerate(node.id);
+    const button = createGenerateButton(node.type, () => deps.generate(node.id));
+    button.hidden = true;
+    appModeGenerates.set(node.id, { button, node });
     return button;
   }
 
@@ -372,8 +361,8 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     });
     showAppModeClip(node.id, undefined);
     wrap.appendChild(value);
-    const regenerate = buildAppModeRegenerate(node, port);
-    if (regenerate) wrap.append(regenerate);
+    const generate = buildAppModeGenerate(node, port);
+    if (generate) wrap.append(generate);
     return wrap;
   }
 
@@ -396,7 +385,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     appModeGrid?.dispose();
     appModeGrid = null;
     appModeOutputEls.clear();
-    appModeRegenerates.clear();
+    appModeGenerates.clear();
     appModeFieldShows.clear();
     for (const view of appModeChartViews.values()) view.dispose();
     appModeChartViews.clear();
@@ -1058,7 +1047,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       for (const entry of appModeOutputEls.values()) {
         if (included(entry.nodeId)) renderAppModeOutputValue(entry, undefined);
       }
-      for (const nodeId of appModeRegenerates.keys()) if (included(nodeId)) syncAppModeRegenerate(nodeId, false);
+      for (const [nodeId, { button }] of appModeGenerates) if (included(nodeId)) button.hidden = true;
       for (const [nodeId, view] of appModeChartViews) if (included(nodeId)) view.show(undefined);
       for (const nodeId of appModeClipViews.keys()) if (included(nodeId)) showAppModeClip(nodeId, undefined);
     },
@@ -1078,10 +1067,10 @@ export function createAppMode(deps: AppModeDeps): AppMode {
         const saved = outputs?.path?.type === "text" && outputs.path.value ? outputs.path.value : undefined;
         renderAppModeOutputValue(entry, outputs?.[entry.portId], saved && flowTreePath(deps.flowPath(), saved));
       }
-      for (const [nodeId, { node }] of appModeRegenerates) {
+      for (const [nodeId, { button, node }] of appModeGenerates) {
         if (!included(nodeId)) continue;
         const result = outcome.outputs.get(nodeId)?.[resultPort(node)?.id ?? ""];
-        syncAppModeRegenerate(nodeId, !outcome.errors.has(nodeId) && result !== undefined);
+        button.hidden = outcome.errors.has(nodeId) || result === undefined;
       }
       for (const [nodeId, view] of appModeChartViews) {
         if (!included(nodeId)) continue;

@@ -161,8 +161,8 @@ describe("a failure a setting fixes", () => {
 });
 
 describe("known outputs", () => {
-  // How Regenerate runs one node on its last inputs: what fed it is given,
-  // not run again.
+  // How a Generate in a For Each zone runs on the zone's last item: the For
+  // Each is given, not run again.
   it("takes a known node's outputs as given and runs only what's left", async () => {
     const read = vi.fn();
     const result = await runFlow(
@@ -386,6 +386,37 @@ describe("holding a result", () => {
     expect(ran.fingerprints.has("gen-1")).toBe(true);
   });
 
+  // A Generate's run: a new answer keeps its prompt, though the writer's reuse is off.
+  it("holds every other node that reuses on request in a Generate's run, reuse on or not", async () => {
+    const recall = await firstRun("a");
+    const { generate, sandbox } = generating("second");
+    const ran = await runFlow(
+      promptToGenerate("a", "false"),
+      context({ sandbox, regenerating: "answer-2" }),
+      undefined,
+      undefined,
+      recall,
+    );
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(ran.outputs.get("gen-1")).toEqual(reply("first"));
+  });
+
+  it("never holds the node a Generate makes anew, though its reuse is on", async () => {
+    const recall = await firstRun("a");
+    const { generate, sandbox } = generating("second");
+    const ran = await runFlow(
+      promptToGenerate("a", "true"),
+      context({ sandbox, regenerating: "gen-1" }),
+      undefined,
+      undefined,
+      recall,
+    );
+
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
+  });
+
   // Turning Reuse result on repeat on must match the result already stored.
   it("leaves reuse out of the fingerprint", async () => {
     const fingerprintWith = async (reuse: string) =>
@@ -472,7 +503,7 @@ describe("a disabled node", () => {
     );
   });
 
-  // A Regenerate run is given the last outputs; a node disabled since gives none.
+  // A run is given a node's last outputs; a node disabled since gives none.
   it("gives nothing, even when the outputs it gave last are known", async () => {
     const known = new Map([["prompt-1", { text: { type: "text" as const, value: "remembered" } }]]);
     const ran = await runFlow(graph, context(), undefined, known);

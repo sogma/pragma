@@ -204,12 +204,12 @@ export interface FlowNodeTypeDefinition {
   action?: boolean;
   // A run may hand back the node's earlier result instead of running it
   // again. "always": the type finds its own earlier results by its inputs
-  // and take, so Regenerate asks the host for a new take. "optional": a host
+  // and take, so Generate asks the host for a new take. "optional": a host
   // that remembers runs keeps the last result, and the node's `reuse` turns
-  // reuse on. A host offers Regenerate by this flag, never by type name.
+  // reuse on. A host offers Generate by this flag, never by type name.
   reuse?: "always" | "optional";
   // An "always" type's config key holding its take, where an editor writes
-  // the take a Regenerate made.
+  // the take a Generate made.
   regenerate?: { key: string };
   // A config value an editor moves on once a run it started has run the
   // node, to what `next` gives; undefined leaves it. A run started anywhere
@@ -936,7 +936,7 @@ function randomSeed(): string {
  * it only starts a file name inside that folder, never a path.
  *
  * A result's name ends in a digest of its inputs and its take, so an
- * unchanged Run finds it instead of paying again, and Regenerate asks for
+ * unchanged Run finds it instead of paying again, and Generate asks for
  * the next take. A random id there would pay on every Run. */
 const generateImage = withPathInput(
   {
@@ -974,7 +974,7 @@ const generateImage = withPathInput(
         key: "take",
         label: "Take",
         type: "text",
-        description: "Which take of the image. Regenerate makes the next.",
+        description: "Which take of the image. Generate makes the next.",
       },
     ],
     configKeys: ["outputFolderPath", "seed", "take", IMAGE_REFERENCE_SLOTS.slotsKey],
@@ -1044,7 +1044,7 @@ const generateVideo = withPathInput(
         key: "take",
         label: "Take",
         type: "text",
-        description: "Which take of the clip, never sent to the model. Regenerate makes the next.",
+        description: "Which take of the clip, never sent to the model. Generate makes the next.",
       },
     ],
     configKeys: [
@@ -1845,7 +1845,7 @@ export function affixModeOf(node: FlowNodeInstance): AffixMode {
   return FLOW_NODE_REGISTRY[node.type]?.affix?.fallback ?? "prepend";
 }
 
-/** Writes the take a Regenerate made into its node, so the next Run finds
+/** Writes the take a Generate made into its node, so the next Run finds
  * that take; take 1 goes blank, as clearing the take finds the first. False
  * for a type with no take, or when the node holds that take already. */
 export function writeTake(node: FlowNodeInstance, take: number): boolean {
@@ -1951,7 +1951,7 @@ export function refusesWire(graph: FlowGraph, source: string, target: string): b
 }
 
 /** The output a reusing node's result is: what its card shows as held and
- * Regenerate sits on. A reply's text, never the prompt beside it, which
+ * App mode's Generate sits on. A reply's text, never the prompt beside it, which
  * hands the same reply on with its images. */
 export function resultPort(node: FlowNodeInstance): FlowPort | undefined {
   return nodePorts(node).outputs.find((port) => port.type !== "prompt");

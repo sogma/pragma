@@ -281,7 +281,7 @@ describe("pickers", () => {
   it("a results folder's Clear keeps the card, and Load Image's clears its picture", async () => {
     const { deps, pickers } = setup();
     const generate = node("generateImage", { outputFolderPath: "renders" });
-    const chip = chipOf(pickers.createGenerationPicker(generate, vi.fn()).el);
+    const chip = chipOf(pickers.createGenerationPicker(generate).el);
     chipClear(deps, chip)();
     expect(generate.config.outputFolderPath).toBeUndefined();
     expect(deps.remount).not.toHaveBeenCalled();
@@ -716,7 +716,7 @@ describe("pickers", () => {
 
   it("a Generate Video result's clip takes no drops: a result is no pick", () => {
     const { pickers } = setup();
-    const view = pickers.createGenerationPicker(node("generateVideo", { outputFolderPath: "clips" }), vi.fn());
+    const view = pickers.createGenerationPicker(node("generateVideo", { outputFolderPath: "clips" }));
     view.show({ path: { type: "text", value: "/clips/a.mp4" } }, []);
     const clip = view.el.querySelector(".flow-node-video-result") as HTMLElement;
     expect(clip.hidden).toBe(false);

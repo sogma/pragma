@@ -128,7 +128,7 @@ export interface FlowHistory {
   closed(): void;
   // After every change to the live graph.
   changed(graph: FlowGraph): void;
-  // A change no step takes back, such as the take a Regenerate made.
+  // A change no step takes back, such as the take a Generate made.
   settled(graph: FlowGraph): void;
   // The next change comes from outside the canvas, such as the copilot's: a
   // step of its own, which typing into a field it changed never joins.

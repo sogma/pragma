@@ -349,28 +349,35 @@
   display: none !important;
 }
 
-/* Reuse result on repeat's last result and Regenerate, under the switch,
-   spaced like the fields above them. */
+/* Reuse result on repeat's last result, under the switch, spaced like the
+   fields above it. */
 .flow-node-held {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-/* Regenerate's die before its word, both centered: the card stretches the
-   button to its width. The die is 16px, not the 12px of a glyph beside a
-   word elsewhere: the d20's lines blur together any smaller on a 100% screen.
+/* A Generate node's last row, its button the card's width. */
+.flow-node-generate {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 10px;
+}
+
+/* Generate's die before its word, both centered. The die is 16px, not the
+   12px of a glyph beside a word elsewhere: the d20's lines blur together any
+   smaller on a 100% screen.
 
    The negative margin keeps the button a worded one's height, since the die
    is taller than the word's line. */
-.flow-regenerate {
+.flow-generate {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
 }
 
-.flow-regenerate::before {
+.flow-generate:not(.going)::before {
   content: "";
   flex: none;
   width: 16px;

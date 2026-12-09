@@ -51,7 +51,7 @@ describe("runMemory", () => {
     const memoryOf = createRunMemory(() => "");
     memoryOf("a.flow.html").record(ran([["gen-1", "from a", "fp"]]));
     expect(memoryOf("b.flow.html").recall("gen-1", "fp")).toBeUndefined();
-    expect(memoryOf("b.flow.html").known().size).toBe(0);
+    expect(memoryOf("b.flow.html").outputs("gen-1")).toBeUndefined();
   });
 
   // A blank model falls back to the default, so a new default is a new input.
@@ -63,7 +63,7 @@ describe("runMemory", () => {
     expect(memoryOf("a.flow.html").recall("gen-1", "fp")).toBeUndefined();
   });
 
-  it("gives Regenerate every node's last outputs but its own", () => {
+  it("gives back each node's last outputs, fingerprinted or not", () => {
     const memoryOf = createRunMemory(() => "");
     memoryOf("a.flow.html").record(
       ran([
@@ -71,25 +71,18 @@ describe("runMemory", () => {
         ["gen-1", "g", "fp"],
       ]),
     );
-    expect([...memoryOf("a.flow.html", "gen-1").known().keys()]).toEqual(["prompt-1"]);
+    const memory = memoryOf("a.flow.html");
+    expect([memory.outputs("prompt-1"), memory.outputs("gen-1")]).toEqual([text("p"), text("g")]);
   });
 
-  // Regenerate asks for a new result, so the node it runs is never answered
-  // from memory, though the next Run is.
-  it("never recalls the node Regenerate runs anew", () => {
-    const memoryOf = createRunMemory(() => "");
-    memoryOf("a.flow.html").record(ran([["gen-1", "kept", "fp"]]));
-    expect(memoryOf("a.flow.html", "gen-1").recall("gen-1", "fp")).toBeUndefined();
-    expect(memoryOf("a.flow.html").recall("gen-1", "fp")).toEqual(text("kept"));
-  });
-
-  // A Regenerate run hands back what it was given, with no fingerprint; the
-  // stored one has to survive, or the held result would never match again.
+  // A Generate in a For Each zone hands back the For Each it was given, with
+  // no fingerprint; a stored one has to survive, or a held result would
+  // never match again.
   it("keeps a given node's entry when the run hands its outputs back", () => {
     const memoryOf = createRunMemory(() => "");
     memoryOf("a.flow.html").record(ran([["gen-1", "kept", "fp"]]));
-    const memory = memoryOf("a.flow.html", "image-1");
-    const given = memory.known();
+    const memory = memoryOf("a.flow.html");
+    const given = new Map([["gen-1", text("kept")]]);
     memory.record(
       ran([
         ["gen-1", "kept"],

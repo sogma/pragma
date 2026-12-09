@@ -73,7 +73,7 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "./rootedPath.ts";
-import { placeRow, rowPlace, soleRowId } from "./rowPlaces.ts";
+import { placeRow, type RowPlace, rowPlace, soleRowId } from "./rowPlaces.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
 import {
   type ContextPicture,
@@ -285,11 +285,14 @@ export interface NodeExecutionContext {
   /** The run's one clock reading, taken as it starts, which every date
    * placeholder it fills reads: a run across midnight names one day. */
   clock: ClockReading;
-  /** The node a Regenerate runs for: a type that finds its own results asks
+  /** The node a Generate runs for: a type that finds its own results asks
    * the host for a new take, and hands the take it got to `madeTake`, for an
    * editor to write into the node. */
   regenerating?: string;
   madeTake?: (nodeId: string, take: number) => void;
+  /** Where the row a node handed on in its last run was read, from the
+   * host's memory: what a Generate's run keeps a random pick to. */
+  lastRow?: (nodeId: string) => RowPlace | undefined;
 }
 
 /** A text generation as it settled: the host's answer, or what it failed
@@ -921,23 +924,35 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
             .filter(({ weight }) => Number.isFinite(weight) && weight > 0)
         : [];
       const pool = weighted.length > 0 ? weighted : result.rows.map((candidate) => ({ candidate, weight: 1 }));
-      const totalWeight = pool.reduce((sum, { weight }) => sum + weight, 0);
-      let pick = Math.random() * totalWeight;
-      let match = pool[pool.length - 1].candidate;
-      for (const { candidate, weight } of pool) {
-        if (pick < weight) {
-          match = candidate;
-          break;
+      const address = tableAddress(context, tablePath);
+      // A Generate's run keeps the row picked last, read afresh, while it is
+      // still one this pick could give: a new image keeps the prompt it had.
+      const last = context.regenerating === undefined ? undefined : context.lastRow?.(node.id);
+      let match =
+        last?.table === address
+          ? pool.find(({ candidate }) =>
+              last.id ? candidate.id === last.id : result.rows.indexOf(candidate) === last.index,
+            )?.candidate
+          : undefined;
+      if (!match) {
+        let pick = Math.random() * pool.reduce((sum, { weight }) => sum + weight, 0);
+        match = pool[pool.length - 1].candidate;
+        for (const { candidate, weight } of pool) {
+          if (pick < weight) {
+            match = candidate;
+            break;
+          }
+          pick -= weight;
         }
-        pick -= weight;
       }
+      const picked = match;
       const value = documentValues(context.flowPath, tablePath);
       const [first] = result.columns;
       row = Object.fromEntries(
-        result.columns.map((column) => [column.id, value(column.type, match.values[column.id] ?? "")]),
+        result.columns.map((column) => [column.id, value(column.type, picked.values[column.id] ?? "")]),
       );
-      placeRow(row, tableAddress(context, tablePath), result.rows.indexOf(match), soleRowId(result.rows, match));
-      selected = value(first.type, match.values[first.id] ?? "");
+      placeRow(row, address, result.rows.indexOf(picked), soleRowId(result.rows, picked));
+      selected = value(first.type, picked.values[first.id] ?? "");
     }
   }
   return {

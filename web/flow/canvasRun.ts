@@ -1,11 +1,12 @@
 // The canvas's Run, started from the toolbar, App mode's Run item or a
-// node's Regenerate. Runs go side by side, each on a snapshot of the Flow
+// node's Generate. Runs go side by side, each on a snapshot of the Flow
 // saved as it starts: it shows each node's result as that node finishes,
 // unless a newer run has reached the node, and moves on a node's value once
 // the node has run (docs/protocol.md, Execution).
 //
 // A cancelled run shows nothing more, and cancels the async jobs it started.
 import { upstreamGraph } from "../../src/protocol/flowActions.ts";
+import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import {
   FLOW_NODE_REGISTRY,
   moveOnAfterRun,
@@ -15,6 +16,7 @@ import {
 } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runFlow } from "../../src/protocol/flowRuntime.ts";
 import { type FlowZone, flowZones, itemWord } from "../../src/protocol/flowZones.ts";
+import { rowPlace } from "../../src/protocol/rowPlaces.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowGraph,
@@ -31,7 +33,7 @@ import type { FlowHistory } from "./flowHistory.ts";
 import { withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
 import type { NodeCards } from "./nodeCard.ts";
-import { createRunMemory } from "./runMemory.ts";
+import { createRunMemory, type FlowRunMemory } from "./runMemory.ts";
 import type { FlowViewDeps } from "./xyflowAdapter.ts";
 import type { Zones, ZoneView } from "./zones.ts";
 
@@ -64,7 +66,7 @@ export interface CanvasRunDeps
   graph(): FlowGraph;
   node(nodeId: string): FlowNodeInstance | undefined;
   nodeEls: ReadonlyMap<string, HTMLElement>;
-  cards: Pick<NodeCards, "clearRunState" | "showRunResult">;
+  cards: Pick<NodeCards, "clearRunState" | "showRunResult" | "showGenerating">;
   appMode: Pick<AppMode, "clearResults" | "showResults" | "showConfig" | "isActive" | "showAsk">;
   // Each For Each zone's label: its run's items, stepper and ask.
   zones: Pick<Zones, "show">;
@@ -83,12 +85,12 @@ export interface CanvasRunDeps
 export type CanvasRunHost = Pick<CanvasRunDeps, "openToSide">;
 
 export interface CanvasRun {
-  // With `regenerate`, that node runs alone and never from memory, as a new
-  // take if its type finds its own results: what feeds it comes from the last
-  // run where it can, so a Generate Text upstream doesn't pay again. A node
-  // no run has reached yet runs too, as the node's branch.
-  run(regenerate?: string): Promise<void>;
-  // A card drawn afresh glows again while a run is in its node.
+  run(): Promise<void>;
+  // A node's Generate (docs/protocol.md, Run result reuse). Pressed again
+  // while the run it started goes, it stops that run.
+  generate(nodeId: string): Promise<void>;
+  // A card drawn afresh glows again while a run is in its node, and its
+  // Generate reads Stop again while its run goes.
   restyle(nodeId: string): void;
 }
 
@@ -107,6 +109,23 @@ interface RunState {
   claimed: string[];
   controller: AbortController;
   cancelled: boolean;
+  // The node whose Generate started it.
+  generating?: string;
+}
+
+type Given = Map<string, Record<string, PortValue>>;
+
+// What a node's Generate runs: the node and what feeds it, nothing after it.
+// In a For Each zone the For Each is given the item the zone's last run
+// ended with, so one item runs, not the whole list, and nothing before the
+// For Each runs; before any run reaches the zone, the whole list runs.
+function generatePart(graph: FlowGraph, nodeId: string, memory: FlowRunMemory): { part: FlowGraph; known?: Given } {
+  const known: Given = new Map();
+  for (const [forEach, zone] of flowZones(graph)) {
+    const item = zone.members.has(nodeId) ? memory.outputs(forEach) : undefined;
+    if (item) known.set(forEach, item);
+  }
+  return { part: upstreamGraph(graph, nodeId, new Set(known.keys())), ...(known.size > 0 ? { known } : {}) };
 }
 
 // Every node `from` feeds, however far: what waits on a zone's End.
@@ -124,9 +143,9 @@ function downstreamOf(graph: FlowGraph, from: string): string[] {
 }
 
 export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
-  // Each Flow's runs, for Regenerate and Reuse result on repeat. Not reset
+  // Each Flow's runs, for Generate and Reuse result on repeat. Not reset
   // when the graph clears: every tab switch renders the Flow afresh, and
-  // Regenerate after a glance at another tab still needs them.
+  // Generate after a glance at another tab still needs them.
   const runMemory = createRunMemory(() => `${deps.modelLists.defaultOf("text")} ${deps.modelLists.defaultEffort()}`);
   const active = new Set<RunState>();
   let nextId = 1;
@@ -135,10 +154,12 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
   // result there, oldest first: its card shows the last one's. A run that
   // ends drops the older ones, and a cancelled run drops itself, so an older
   // run never replaces a newer run's result. By Flow, the newest run whose
-  // outputs Regenerate is given.
+  // outputs are remembered.
   const claims = new Map<string, number[]>();
   const newestRecorded = new Map<string, number>();
   const nodeKey = (flowPath: string, id: string) => `${flowPath}\n${id}`;
+  // By Flow and node, the run a node's Generate started, while it goes.
+  const generates = new Map<string, RunState>();
   const showing = (flowPath: string) => deps.flow()?.file.path === flowPath;
   const going = () => [...active].filter((run) => !run.cancelled);
 
@@ -165,6 +186,20 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     deps.nodeEls.get(id)?.classList.toggle("running", lit);
   }
 
+  function syncGenerate(id: string): void {
+    const path = deps.flow()?.file.path;
+    deps.cards.showGenerating(id, path !== undefined && generates.has(nodeKey(path, id)));
+  }
+
+  // A Generate's run, stopped or ended: its button reads Generate again.
+  function letGo(run: RunState): void {
+    if (run.generating === undefined) return;
+    const key = nodeKey(run.flowPath, run.generating);
+    if (generates.get(key) !== run) return;
+    generates.delete(key);
+    syncGenerate(run.generating);
+  }
+
   function release(run: RunState, keep: (id: number) => boolean): void {
     for (const key of run.claimed) claims.set(key, (claims.get(key) ?? []).filter(keep));
   }
@@ -177,6 +212,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     for (const job of run.jobs) void cancelJob(job).catch(() => undefined);
     release(run, (id) => id !== run.id);
     for (const id of run.running.keys()) glow(id);
+    letGo(run);
     report();
   }
 
@@ -205,7 +241,15 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     }
   }
 
-  async function run(regenerate?: string): Promise<void> {
+  function generate(nodeId: string): Promise<void> {
+    const flow = deps.flow();
+    const going = flow && generates.get(nodeKey(flow.file.path, nodeId));
+    if (!going) return run(nodeId);
+    cancel(going);
+    return Promise.resolve();
+  }
+
+  async function run(generating?: string): Promise<void> {
     const flow = deps.flow();
     if (!flow) return;
     // A locked flow can't run, because running writes: the pre-flight save
@@ -221,8 +265,8 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       );
       return;
     }
-    // A node a run leaves out runs nothing, so Regenerate makes no take.
-    if (regenerate && nodesLeftOut(deps.graph()).has(regenerate)) return;
+    // A node a run leaves out runs nothing, so its Generate makes no take.
+    if (generating !== undefined && (!deps.node(generating) || nodesLeftOut(deps.graph()).has(generating))) return;
 
     const number = (counted.get(flow.file.path) ?? 0) + 1;
     counted.set(flow.file.path, number);
@@ -239,17 +283,24 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       claimed: [],
       controller: new AbortController(),
       cancelled: false,
+      ...(generating !== undefined ? { generating } : {}),
     };
     active.add(state);
+    if (generating !== undefined) {
+      generates.set(nodeKey(state.flowPath, generating), state);
+      syncGenerate(generating);
+    }
     report();
     // Each For Each zone the run holds, and the nodes waiting on its End.
     const zones = new Map<string, FlowZone>();
     const afterZone = new Map<string, string[]>();
     try {
-      const regenerated = regenerate ? deps.node(regenerate) : undefined;
-      const rerun = regenerated ? [regenerated.id] : undefined;
-      deps.cards.clearRunState(rerun);
-      deps.appMode.clearResults(rerun);
+      const memory = runMemory(flow.file.path);
+      const partOf = (from: FlowGraph) =>
+        generating === undefined ? { part: from } : generatePart(from, generating, memory);
+      const only = generating === undefined ? undefined : partOf(deps.graph()).part.nodes.map((node) => node.id);
+      deps.cards.clearRunState(only);
+      deps.appMode.clearResults(only);
 
       // Pre-flight save, awaited rather than debounced: the run has to fail
       // loudly right here if the write didn't land, rather than let the
@@ -294,7 +345,11 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         confirmRest: (ask) =>
           deps.appMode.isActive() ? askInAppMode(ask) : latest ? askOnLabel(ask) : askInDialog(ask),
         signal: state.controller.signal,
-        regenerating: regenerated?.id,
+        regenerating: generating,
+        lastRow: (id) => {
+          const row = memory.outputs(id)?.row;
+          return row?.type === "object" ? rowPlace(row.value) : undefined;
+        },
         madeTake: (id, take) => {
           const node = deps.flow() === flow ? deps.node(id) : undefined;
           if (node && writeTake(node, take)) settle(id);
@@ -311,7 +366,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           };
         },
       });
-      const target = regenerated ? upstreamGraph(graph, regenerated.id) : graph;
+      const { part: target, known } = partOf(graph);
       const zoneOf = new Map<string, string>();
       for (const [forEach, zone] of flowZones(target)) {
         zones.set(forEach, zone);
@@ -357,7 +412,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         showZones(latest);
       };
       // A zone done: what waited goes on, and its cards show its last item,
-      // which is also what a Regenerate of one of them is given.
+      // which is also the item a Generate of one of them runs on.
       const settleZone = (forEach: string, progress: RunResult) => {
         waiting(afterZone.get(forEach), undefined);
         const last = progress.zones?.get(forEach)?.items.findLastIndex((item) => item !== undefined) ?? -1;
@@ -389,8 +444,6 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           state.controller.signal.addEventListener("abort", () => answer(false), { once: true });
           showZones(latest);
         });
-      const memory = runMemory(flow.file.path, regenerated?.id);
-      const known = regenerated ? memory.known() : undefined;
       // Asked for together, before any node starts: a refusal leaves nothing
       // spent or written, where a prompt partway through leaves half a run.
       const needs = runCapabilities(target, flow.file.path, known);
@@ -482,6 +535,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       release(state, (id) => id >= state.id);
     } finally {
       active.delete(state);
+      letGo(state);
       for (const id of state.running.keys()) glow(id);
       for (const ids of afterZone.values()) waiting(ids, undefined);
       // A cancelled run's labels go back to rest where no run holds the zone.
@@ -494,5 +548,12 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     }
   }
 
-  return { run, restyle: glow };
+  return {
+    run: () => run(),
+    generate,
+    restyle: (id) => {
+      glow(id);
+      syncGenerate(id);
+    },
+  };
 }

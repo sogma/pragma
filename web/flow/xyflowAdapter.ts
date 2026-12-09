@@ -432,7 +432,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     flowPath,
     modelFields: createModelFields(deps),
     contextMenu: deps.contextMenu,
-    regenerate: (nodeId: string) => void canvasRun.run(nodeId),
+    generate: (nodeId: string) => void canvasRun.generate(nodeId),
     loadFile: (stored: string) => fetchFile(flowTreePath(flowPath(), stored)),
     injectAppletRuntime: injectAppletNodeRuntime,
     previewResult: deps.previewResult,

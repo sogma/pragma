@@ -136,7 +136,7 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
 
   // A type that finds its own results is asked for another as a new take,
   // which it keeps in its config.
-  it("gives every type that finds its own results a take Regenerate writes, and no other", () => {
+  it("gives every type that finds its own results a take Generate writes, and no other", () => {
     for (const definition of Object.values(FLOW_NODE_REGISTRY)) {
       expect(definition.regenerate !== undefined, definition.type).toBe(definition.reuse === "always");
       if (definition.regenerate) expect(definition.configKeys).toContain(definition.regenerate.key);
@@ -208,7 +208,7 @@ describe("writeTake", () => {
     config,
   });
 
-  it("writes the take a Regenerate made into a video or an image, leaving the seed", () => {
+  it("writes the take a Generate made into a video or an image, leaving the seed", () => {
     const video = node("generateVideo");
     expect(writeTake(video, 4)).toBe(true);
     expect(video.config.take).toBe("4");

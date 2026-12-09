@@ -43,7 +43,7 @@ import { pathNames } from "../core/spaceTree.ts";
 import { countText, formatFrameRate } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
-import { appendSelectOptions, createRegenerateButton, createSelectControl, fillPickSelect } from "./controls.ts";
+import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
 import type { ChipTarget } from "./flowMenus.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { createPickedPicture, type PickedFile, storedFile } from "./pickerHud.ts";
@@ -162,7 +162,7 @@ export interface Pickers {
   // as App mode shows it, with no chip naming the table or folder.
   createRowSelect(node: FlowNodeInstance): LoaderSelect;
   createFolderSelect(node: FlowNodeInstance): LoaderSelect;
-  createGenerationPicker(node: FlowNodeInstance, onRegenerate: () => void): GenerationView;
+  createGenerationPicker(node: FlowNodeInstance): GenerationView;
   createGetFieldPicker(node: FlowNodeInstance): FieldPicker;
   createChartPicker(node: FlowNodeInstance): ChartPicker;
   // The names of the columns of the rows wired into a node's input, by key,
@@ -171,8 +171,8 @@ export interface Pickers {
   createAppletPicker(node: FlowNodeInstance, onChosen: () => void): AppletPicker;
 }
 
-/** A Generate Image or Generate Video node's results folder, its last
- * result, and Regenerate. */
+/** A Generate Image or Generate Video node's results folder and its last
+ * result. */
 export interface GenerationView extends PathPicker {
   // A run's outputs, or none, and the lines the run reported under them.
   show(outputs: Record<string, PortValue | undefined> | undefined, lines: readonly string[]): void;
@@ -1643,12 +1643,12 @@ export function createPickers(deps: PickerDeps): Pickers {
   // generateImage's and generateVideo's config: the folder results go to, a
   // space folder or a library one (a read-write library keeps big binaries
   // out of a space's git history). The drag isn't consent: the first run
-  // asks. Below it, the last result, what the run reported, and Regenerate;
-  // a click on the result previews its file.
+  // asks. Below it, the last result and what the run reported; a click on
+  // the result previews its file.
   //
   // A wired folder hides only the target (`shows-result`): the result is the
   // run's, wherever it went.
-  function createGenerationPicker(node: FlowNodeInstance, onRegenerate: () => void): GenerationView {
+  function createGenerationPicker(node: FlowNodeInstance): GenerationView {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-config shows-result";
 
@@ -1682,11 +1682,8 @@ export function createPickers(deps: PickerDeps): Pickers {
     const report = document.createElement("p");
     report.className = "flow-node-report nodrag";
     report.hidden = true;
-    const regenerate = createRegenerateButton(node.type, onRegenerate);
-    // Regenerate asks for another result, so it shows only beside one.
-    regenerate.hidden = true;
 
-    wrap.append(...target.elements, clip?.el ?? picture, report, regenerate);
+    wrap.append(...target.elements, clip?.el ?? picture, report);
     return {
       el: wrap,
       target: target.elements[0],
@@ -1698,7 +1695,6 @@ export function createPickers(deps: PickerDeps): Pickers {
         picture.hidden = !image;
         if (image) picture.src = `data:${image.mediaType};base64,${image.data}`;
         else picture.removeAttribute("src");
-        regenerate.hidden = !(clip ? path : image);
         report.hidden = lines.length === 0;
         report.textContent = lines.join("\n");
       },

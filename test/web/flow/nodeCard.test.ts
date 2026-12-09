@@ -38,7 +38,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     flowPath: () => "story.flow.html",
     modelFields,
     contextMenu: { open: (options) => void opened.push(options), close() {}, isOpen: () => false },
-    regenerate: vi.fn(),
+    generate: vi.fn(),
     zoom: () => 1,
     startConnection: vi.fn(),
     onLayoutChange: vi.fn(),
@@ -1227,9 +1227,15 @@ describe("an Applet node's card", () => {
     expect(deps.persistGraph).toHaveBeenCalledTimes(1);
 
     const preview = el.querySelector<HTMLImageElement>(".flow-node-image-result") as HTMLImageElement;
-    const regenerate = [...el.querySelectorAll("button")].find((button) => button.textContent === "Regenerate");
-    expect([preview.hidden, regenerate?.hidden]).toEqual([true, true]);
-    expect(regenerate?.classList.contains("flow-regenerate")).toBe(true);
+    // Generate is the card's last row, there before any result.
+    const generate = el.querySelector<HTMLButtonElement>(
+      ".flow-node-content > .flow-node-generate:last-child > button",
+    );
+    expect([preview.hidden, generate?.hidden, generate?.textContent]).toEqual([true, false, "Generate"]);
+    expect(generate?.classList.contains("flow-generate")).toBe(true);
+    expect(generate?.dataset.tooltip).toBe(
+      "A new take from this node. What feeds it runs too, reusing each result whose inputs repeat.",
+    );
     const picture = { type: "image", mediaType: "image/png", data: "AAAA" } as const;
     const saved = { type: "text", value: "/art/a-0123456789ab.png" } as const;
     cards.showRunResult({
@@ -1244,9 +1250,15 @@ describe("an Applet node's card", () => {
     preview.click();
     expect(deps.previewResult).toHaveBeenCalledWith("art/a-0123456789ab.png");
 
-    expect(regenerate?.hidden).toBe(false);
-    regenerate?.click();
-    expect(deps.regenerate).toHaveBeenCalledWith(flowNode.id);
+    generate?.click();
+    expect(deps.generate).toHaveBeenCalledWith(flowNode.id);
+
+    // Stop while the run it started goes, and Generate again after.
+    cards.showGenerating(flowNode.id, true);
+    expect([generate?.textContent, generate?.classList.contains("going")]).toEqual(["Stop", true]);
+    expect(generate?.dataset.tooltip).toBe("Stop this generation");
+    cards.showGenerating(flowNode.id, false);
+    expect([generate?.textContent, generate?.classList.contains("going")]).toEqual(["Generate", false]);
   });
 
   it("a Generate Video card takes a results folder, picks video models, and plays its last clip", () => {
@@ -1265,9 +1277,8 @@ describe("an Applet node's card", () => {
     expect(flowNode.config.model).toBe("higgsfield/seedance1_5");
 
     const frame = el.querySelector<HTMLElement>(".flow-node-video-result") as HTMLElement;
-    const regenerate = [...el.querySelectorAll("button")].find((button) => button.textContent === "Regenerate");
-    expect([frame.hidden, regenerate?.hidden]).toEqual([true, true]);
-    expect(regenerate?.dataset.tooltip).toBe("A new take, run on this node's last inputs");
+    expect(frame.hidden).toBe(true);
+    expect(el.querySelectorAll(".flow-generate")).toHaveLength(1);
     expect(el.querySelector(".flow-node-image-result")).toBeNull();
 
     // No port carries video: the card plays the file its path names.
@@ -1283,7 +1294,6 @@ describe("an Applet node's card", () => {
     expect(frame.querySelector(".video-lut")).toBeNull();
     expect(frame.querySelector(".video-guides")).toBeNull();
     expect(el.querySelector(".flow-node-report")?.textContent).toBe("Quoted 2.4 credits.");
-    expect(regenerate?.hidden).toBe(false);
     // A click on the picture previews the file, the card's copy paused.
     media[1].mockClear();
     frame.querySelector("video")?.click();
@@ -2078,22 +2088,18 @@ describe("a Load node's path output", () => {
 
 describe("nodeCard Reuse result on repeat", () => {
   // The switch, and under it the held view: the held output with its label
-  // and note, then Regenerate.
+  // and note.
   function heldParts(el: HTMLElement) {
     const toggle = [...el.querySelectorAll<HTMLElement>(".flow-config-field.checkbox")].find(
       (field) => field.textContent === "Reuse result on repeat",
     );
     const held = el.querySelector<HTMLElement>(".flow-node-held");
     const result = held?.querySelector<HTMLElement>(".flow-config-field");
-    const regenerate = [...(held?.querySelectorAll("button") ?? [])].find(
-      (button) => button.textContent === "Regenerate",
-    );
     return {
       checkbox: toggle?.querySelector<HTMLInputElement>('input[type="checkbox"]'),
       toggle,
       held,
       result,
-      regenerate,
       label: result?.querySelector("label"),
       text: result?.querySelector("textarea"),
       note: result?.querySelector("p"),
@@ -2102,18 +2108,18 @@ describe("nodeCard Reuse result on repeat", () => {
 
   const reply = (id: string, value: string) => new Map([[id, { text: { type: "text" as const, value } }]]);
 
-  it("shows the held output and Regenerate once a run gives a result, while the switch is on", () => {
+  it("shows the held output once a run gives a result, while the switch is on", () => {
     const { cards, deps } = setup();
     const flowNode = node("generateText");
     const el = cards.build(flowNode);
-    const { checkbox, toggle, held, regenerate, label, text, note } = heldParts(el);
+    const { checkbox, toggle, held, label, text, note } = heldParts(el);
     expect(toggle?.dataset.tooltip).toBe("Reuse the last result generated when its inputs and settings repeat.");
     expect(held?.hidden).toBe(true);
 
     (checkbox as HTMLInputElement).checked = true;
     checkbox?.dispatchEvent(new Event("change"));
     expect(flowNode.config.reuse).toBe("true");
-    // Nothing to show or regenerate yet.
+    // Nothing to show yet.
     expect(held?.hidden).toBe(true);
     expect(deps.onLayoutChange).toHaveBeenCalledWith(flowNode.id);
 
@@ -2130,11 +2136,14 @@ describe("nodeCard Reuse result on repeat", () => {
       reports: new Map([[flowNode.id, ["Held: its inputs and settings repeated."]]]),
     });
     expect(note?.textContent).toBe("Held: its inputs and settings repeated.");
-    // The shared button, which the stylesheet draws with its die.
-    expect(regenerate?.classList.contains("flow-regenerate")).toBe(true);
-    expect(regenerate?.dataset.tooltip).toBe("A new result, run on this node's last inputs");
-    regenerate?.click();
-    expect(deps.regenerate).toHaveBeenCalledWith(flowNode.id);
+    // Generate is the card's own row, not the held view's.
+    expect(held?.querySelector("button")).toBeNull();
+    const generate = el.querySelector<HTMLButtonElement>(".flow-node-generate > .flow-generate");
+    expect(generate?.dataset.tooltip).toBe(
+      "A new result from this node. What feeds it runs too, reusing each result whose inputs repeat.",
+    );
+    generate?.click();
+    expect(deps.generate).toHaveBeenCalledWith(flowNode.id);
 
     cards.showRunResult({ outputs: new Map(), errors: new Map([[flowNode.id, "the model refused"]]) });
     expect(held?.hidden).toBe(true);
@@ -2468,6 +2477,18 @@ describe("a disabled node's card", () => {
     expect([card.classList.contains("disabled"), fed.classList.contains("skipped")]).toEqual([true, true]);
     markLeftOut(all, new Map());
     expect([card.classList.contains("disabled"), fed.classList.contains("skipped")]).toEqual([false, false]);
+  });
+
+  // It would run nothing, so it can't be pressed.
+  it("takes Generate's press away while the node or one feeding it is disabled", () => {
+    const { cards } = setup();
+    const card = cards.build(node("generateImage"));
+    const generate = card.querySelector<HTMLButtonElement>(".flow-generate");
+    const all = new Map([["generateImage-1", card]]);
+    markLeftOut(all, new Map([["generateImage-1", "prompt-9"]]));
+    expect(generate?.disabled).toBe(true);
+    markLeftOut(all, new Map());
+    expect(generate?.disabled).toBe(false);
   });
 
   // No failure, so muted, and gone with the next run's clearing.

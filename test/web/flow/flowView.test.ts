@@ -211,11 +211,11 @@ function runnableView() {
     documentWritten: vi.fn(),
     openToSide,
   } as unknown as Parameters<typeof createFlowView>[1]);
-  // Clicks the Generate Image card's Regenerate and resolves the prompt its
-  // image call was sent, once the run has ended.
-  async function regenerate(): Promise<string | undefined> {
+  // Clicks the Generate node's Generate and resolves the prompt its image
+  // call was sent, once the run has ended.
+  async function generate(): Promise<string | undefined> {
     const reports = onRunsChange.mock.calls.length;
-    const button = [...elements.pane.querySelectorAll("button")].find((b) => b.textContent === "Regenerate");
+    const button = [...elements.pane.querySelectorAll("button")].find((b) => b.textContent === "Generate");
     button?.click();
     await vi.waitFor(() => {
       expect(onRunsChange.mock.calls.length).toBeGreaterThan(reports);
@@ -223,7 +223,7 @@ function runnableView() {
     });
     return vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2].prompt;
   }
-  return { view, regenerate, elements, openToSide };
+  return { view, generate, elements, openToSide };
 }
 
 // Your view, the canvas's place and the App mode switch, is only reported:
@@ -333,37 +333,36 @@ describe("flowView Open to the Side", () => {
   });
 });
 
-describe("flowView Regenerate", () => {
+describe("flowView Generate", () => {
   // One view shows every Flow its group opens, and node ids repeat across
   // Flows: every Flow's first Prompt is prompt-1.
   it("never runs on another Flow's outputs under the same node id", async () => {
-    const { view, regenerate } = runnableView();
+    const { view, generate } = runnableView();
     view.render(flowFile("flows/other.flow.html", [promptNode("from the other Flow")]));
     await view.run();
     view.render(imageFlow("from this Flow"));
-    expect(await regenerate()).toBe("from this Flow");
+    expect(await generate()).toBe("from this Flow");
   });
 
-  // Every tab switch renders the Flow afresh, and Regenerate after one still
-  // runs on what the last run fed the node, not on the Prompt as it now reads.
-  it("runs on its own Flow's last outputs after a tab switch", async () => {
-    const { view, regenerate } = runnableView();
+  // What feeds the node runs again, so an edit made since reaches it.
+  it("runs on the Prompt as it now reads, after a tab switch too", async () => {
+    const { view, generate } = runnableView();
     view.render(imageFlow("as run"));
     await view.run();
     view.render(flowFile("flows/other.flow.html", [promptNode("from the other Flow")]));
     view.render(imageFlow("edited since"));
-    expect(await regenerate()).toBe("as run");
+    expect(await generate()).toBe("edited since");
   });
 
   // The host picks the new take, one past the highest in the folder, and the
   // node then holds it, so the next Run finds that take.
   it("asks the host for a new take and writes the one it made into the node", async () => {
-    const { view, regenerate } = runnableView();
+    const { view, generate } = runnableView();
     const file = imageFlow("a fox");
     view.render(file);
     await view.run();
     expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).not.toHaveProperty("newTake");
-    await regenerate();
+    await generate();
     expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ newTake: true });
     expect(file.graph.nodes[1].config.take).toBe("3");
 
@@ -394,16 +393,16 @@ describe("flowView Reuse result on repeat", () => {
     expect(calls()).toBe(before + 2);
   });
 
-  // Regenerate asks for a new reply though the inputs repeat, and the next
+  // Generate asks for a new reply though the inputs repeat, and the next
   // Run holds that one. Only a type that finds its own results has a take.
-  it("Regenerate on a held node asks the model again, and the next Run holds the new reply", async () => {
+  it("Generate on a held node asks the model again, and the next Run holds the new reply", async () => {
     const calls = () => vi.mocked(sandboxGenerate).mock.calls.length;
-    const { view, regenerate } = runnableView();
+    const { view, generate } = runnableView();
     const file = heldFlow("a brief");
     view.render(file);
     await view.run();
     const before = calls();
-    await regenerate();
+    await generate();
     expect(calls()).toBe(before + 1);
     expect(file.graph.nodes[1].config.take).toBeUndefined();
 
@@ -778,7 +777,7 @@ describe("flowView Int", () => {
   const box = (root: ParentNode) => root.querySelector<HTMLInputElement>(".flow-int-stepper input")?.value;
 
   // Moved on after the run, so the run gave 5. Undo takes back a person's
-  // edits, not what a run moved, as with a Regenerate's take.
+  // edits, not what a run moved, as with a Generate's take.
   it("moves the value on once a run has used it, saved and shown on the card, as no Undo step", async () => {
     const { card, elements, saved, view } = keyedView([intNode("int-1", { value: "5", control: "increment" })]);
     await view.run();
@@ -861,8 +860,8 @@ describe("flowView Disable", () => {
   });
 });
 
-describe("flowView Regenerate on a disabled node", () => {
-  // It would run nothing, so it makes no take and asks for nothing.
+describe("flowView Generate on a disabled node", () => {
+  // It would run nothing, so it can't be pressed, makes no take and asks for nothing.
   it("leaves the take as it was and makes no image call", async () => {
     const calls = () => vi.mocked(sandboxGenerateImage).mock.calls.length;
     const { view, elements } = runnableView();
@@ -873,8 +872,8 @@ describe("flowView Regenerate on a disabled node", () => {
     file.graph.nodes[1].mode = "disabled";
     file.graph.nodes[1].config.take = "7";
     view.render(file);
-    const button = [...elements.pane.querySelectorAll("button")].find((b) => b.textContent === "Regenerate");
-    expect(button).toBeDefined();
+    const button = [...elements.pane.querySelectorAll("button")].find((b) => b.textContent === "Generate");
+    expect(button?.disabled).toBe(true);
     button?.click();
     await tick();
     expect(file.graph.nodes[1].config.take).toBe("7");

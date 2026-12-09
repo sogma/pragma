@@ -188,7 +188,7 @@ describe("performSandboxGenerateImage", () => {
     expect(calls).toHaveLength(2);
   });
 
-  // Regenerate asks for a new take: one past the highest of these inputs in
+  // Generate asks for a new take: one past the highest of these inputs in
   // the folder, whatever take the node holds, so going back to take 1 first
   // never hands back take 2.
   it("makes a new take one past the highest of these inputs in the folder", async () => {

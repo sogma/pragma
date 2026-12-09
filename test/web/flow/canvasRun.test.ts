@@ -119,7 +119,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     graph: () => shown,
     node: (id: string) => shown.nodes.find((each) => each.id === id),
     nodeEls,
-    cards: { clearRunState: vi.fn(), showRunResult: vi.fn() },
+    cards: { clearRunState: vi.fn(), showRunResult: vi.fn(), showGenerating: vi.fn() },
     appMode: {
       clearResults: vi.fn(),
       showResults: vi.fn(),
@@ -332,6 +332,106 @@ describe("canvasRun side by side", () => {
     replies[0]("for a");
     await first;
     expect(shownReplies(deps.cards.showRunResult, "generate-2")).toEqual([]);
+    expect(lastRuns()).toEqual([]);
+  });
+});
+
+// A prompt written by one Generate Text, answered by a second, then shown.
+function twoGenerates(prompt: string): FlowGraph {
+  return {
+    nodes: [
+      node("prompt-1", "prompt", { text: prompt }),
+      node("writer-2", "generateText"),
+      node("answer-3", "generateText"),
+      node("show-4", "showText"),
+    ],
+    edges: [
+      { id: "e1", source: "prompt-1", sourcePort: "prompt", target: "writer-2", targetPort: "prompt" },
+      { id: "e2", source: "writer-2", sourcePort: "prompt", target: "answer-3", targetPort: "prompt" },
+      { id: "e3", source: "answer-3", sourcePort: "text", target: "show-4", targetPort: "text" },
+    ],
+  };
+}
+
+describe("canvasRun Generate", () => {
+  // Answers each model call at once, with the prompt it was sent.
+  const echo = () => {
+    vi.mocked(sandboxGenerate).mockReset();
+    vi.mocked(sandboxGenerate).mockImplementation(async (_kind, _path, body) => ({
+      reply: `re: ${body.instruction}`,
+      model: "test/text",
+    }));
+    return () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
+  };
+
+  it("runs the node and what feeds it, and nothing after it", async () => {
+    const sent = echo();
+    const { canvasRun, deps } = setUp(twoGenerates("a kite"));
+    await canvasRun.generate("writer-2");
+    expect(sent()).toEqual(["a kite"]);
+    expect(deps.cards.clearRunState).toHaveBeenCalledWith(["prompt-1", "writer-2"]);
+    expect(deps.cards.showRunResult.mock.calls.some(([, ids]) => (ids as string[]).includes("show-4"))).toBe(false);
+  });
+
+  // A new answer keeps its prompt: the writer is held though its reuse is
+  // off, until what it receives changes.
+  it("makes the node anew and holds a Generate above it while what that receives repeats", async () => {
+    const sent = echo();
+    const graph = twoGenerates("a kite");
+    const { canvasRun } = setUp(graph);
+    await canvasRun.run();
+    expect(sent()).toEqual(["a kite", "re: a kite"]);
+
+    await canvasRun.generate("answer-3");
+    expect(sent()).toEqual(["a kite", "re: a kite", "re: a kite"]);
+
+    graph.nodes[0].config.text = "a boat";
+    await canvasRun.generate("answer-3");
+    expect(sent().slice(3)).toEqual(["a boat", "re: a boat"]);
+
+    // The toolbar's Run holds nothing with reuse off.
+    await canvasRun.run();
+    expect(sent().slice(5)).toEqual(["a boat", "re: a boat"]);
+  });
+
+  it("reads Stop while its run goes, and a second press stops that run", async () => {
+    const { replies, instructions } = heldReplies();
+    const { canvasRun, deps, lastRuns } = setUp(promptToText("a kite"));
+    const running = canvasRun.generate("generate-2");
+    await vi.waitFor(() => expect(instructions()).toHaveLength(1));
+    expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("generate-2", true);
+
+    await canvasRun.generate("generate-2");
+    expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("generate-2", false);
+    expect(lastRuns()).toEqual([]);
+    expect(instructions()).toHaveLength(1);
+    replies[0]("too late");
+    await running;
+    expect(shownReplies(deps.cards.showRunResult, "generate-2")).toEqual([]);
+  });
+
+  // A card drawn afresh, by a take written or a tab switch, reads Stop again.
+  it("gives a card drawn afresh its Stop while its run goes", async () => {
+    const { replies, instructions } = heldReplies();
+    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const running = canvasRun.generate("generate-2");
+    await vi.waitFor(() => expect(instructions()).toHaveLength(1));
+    deps.cards.showGenerating.mockClear();
+    canvasRun.restyle("generate-2");
+    expect(deps.cards.showGenerating).toHaveBeenCalledExactlyOnceWith("generate-2", true);
+    replies[0]("done");
+    await running;
+    expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("generate-2", false);
+  });
+
+  it("runs nothing for a disabled node or one it feeds", async () => {
+    const sent = echo();
+    const graph = twoGenerates("a kite");
+    graph.nodes[1].mode = "disabled";
+    const { canvasRun, lastRuns } = setUp(graph);
+    await canvasRun.generate("writer-2");
+    await canvasRun.generate("answer-3");
+    expect(sent()).toEqual([]);
     expect(lastRuns()).toEqual([]);
   });
 });
@@ -588,6 +688,25 @@ describe("canvasRun For Each zones", () => {
     const done = lastView(deps);
     expect([done?.total, done?.shown, done?.settled, done?.running, done?.ask]).toEqual([3, 2, 3, false, undefined]);
     expect(nodeEls.get("join-6")?.classList.contains("flow-node-waiting")).toBe(false);
+  });
+
+  // The item the zone's last run ended with, read again from nothing.
+  it("runs a node's Generate in the zone on the last item alone", async () => {
+    rows();
+    const sent = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
+    vi.mocked(sandboxGenerate).mockReset();
+    vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
+    const { canvasRun, deps } = setUp(summaries());
+    const running = canvasRun.run();
+    await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+    lastView(deps)?.ask?.answer(true);
+    await running;
+    expect(sent()).toEqual(["A", "B", "C"]);
+    vi.mocked(sandboxRead).mockClear();
+
+    await canvasRun.generate("gen-4");
+    expect(sent()).toEqual(["A", "B", "C", "C"]);
+    expect(sandboxRead).not.toHaveBeenCalled();
   });
 
   it("ends the run at Stop, running nothing after the zone", async () => {

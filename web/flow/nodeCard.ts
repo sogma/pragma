@@ -83,13 +83,14 @@ import {
   appendSelectOptions,
   applyNodeColor,
   createCollectPicker,
+  createGenerateButton,
   createIntStepper,
-  createRegenerateButton,
   createSelectControl,
   createSelectPicker,
   defaultNodeColor,
   formLabel,
   nodeColor,
+  setGenerating,
   skippedText,
 } from "./controls.ts";
 import type { FlowMenus } from "./flowMenus.ts";
@@ -315,8 +316,8 @@ export interface NodeCardDeps {
   modelFields: ModelFields;
   // The menu a select widget's picker opens.
   contextMenu: ContextMenuService;
-  // Regenerate: the node alone, on its last inputs.
-  regenerate(nodeId: string): void;
+  // A Generate node's Generate, or the Stop of the run it started.
+  generate(nodeId: string): void;
   zoom(): number;
   // A left-drag from a pin starts drawing a connection on the canvas.
   startConnection(event: MouseEvent, nodeId: string, handleId: string, type: XYHandleType, el: HTMLElement): void;
@@ -350,12 +351,15 @@ export interface NodeCardDeps {
 }
 
 /** Marks each card with what a run does with it (nodesLeftOut): a disabled
- * one greyed with its tag, one a disabled node feeds dimmed (nodes.css). */
+ * one greyed with its tag, one a disabled node feeds dimmed (nodes.css),
+ * and neither's Generate pressable, since it would run nothing. */
 export function markLeftOut(cards: ReadonlyMap<string, HTMLElement>, leftOut: ReadonlyMap<string, string>): void {
   for (const [id, el] of cards) {
     const disabledBy = leftOut.get(id);
     el.classList.toggle("disabled", disabledBy === id);
     el.classList.toggle("skipped", disabledBy !== undefined && disabledBy !== id);
+    const generate = el.querySelector<HTMLButtonElement>(".flow-generate");
+    if (generate) generate.disabled = disabledBy !== undefined;
   }
 }
 
@@ -406,6 +410,8 @@ export interface NodeCards {
   // Each result textbox from its one output, each chart from its rows, each
   // error box from its node's failure. Every node's, or only these nodes'.
   showRunResult(outcome: NodeRunOutcome, only?: readonly string[]): void;
+  // A node's Generate reads Stop while the run it started goes.
+  showGenerating(nodeId: string, going: boolean): void;
   // Drops a removed node's registrations.
   forget(nodeId: string): void;
   clear(): void;
@@ -456,6 +462,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // its hold on the Spellcheck setting.
   const textEditors = new Map<string, Disposable>();
   const generationViews = new Map<string, GenerationView>();
+  const generateButtons = new Map<string, { button: HTMLButtonElement; type: string }>();
   const modelSettingsViews = new Map<string, ModelSettingsView>();
   const titleEls = new Map<string, { title: HTMLElement; node: FlowNodeInstance }>();
   const resolutionRefreshers = new Map<string, () => void>();
@@ -2208,9 +2215,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   }
 
   // Under a reusing node's switch, once a run gives the node a result: that
-  // result, a note when a Run held it, and Regenerate, which asks for another
-  // and so needs a first. Every run fills it and the switch only shows it, so
-  // turning Reuse result on repeat on shows the result already there.
+  // result and a note when a Run held it. Every run fills it and the switch
+  // only shows it, so turning Reuse result on repeat on shows the result
+  // already there.
   function createHeldView(node: FlowNodeInstance): HTMLDivElement {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-held";
@@ -2230,8 +2237,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     report.className = "flow-node-report nodrag";
     report.hidden = true;
     result.append(label, textarea, pictured, report);
-    const regenerate = createRegenerateButton(node.type, () => deps.regenerate(node.id));
-    wrap.append(result, regenerate);
+    wrap.append(result);
     let held = false;
     const refresh = () => {
       wrap.hidden = node.config.reuse !== "true" || !held || contextWired(node);
@@ -2664,7 +2670,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
           contentEl.appendChild(trailing);
         }
       }
-      const view = pickers.createGenerationPicker(flowNode, () => deps.regenerate(flowNode.id));
+      const view = pickers.createGenerationPicker(flowNode);
       generationViews.set(flowNode.id, view);
       pathPicker = view;
       contentEl.appendChild(view.el);
@@ -2729,6 +2735,15 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       resultEl.hidden = true;
       contentEl.appendChild(resultEl);
       resultEls.set(flowNode.id, resultEl);
+    }
+    // The card's last row, under any failure.
+    if (definition.reuse) {
+      const row = document.createElement("div");
+      row.className = "flow-node-generate";
+      const button = createGenerateButton(flowNode.type, () => deps.generate(flowNode.id));
+      generateButtons.set(flowNode.id, { button, type: flowNode.type });
+      row.appendChild(button);
+      contentEl.appendChild(row);
     }
 
     el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), commentEl);
@@ -2835,6 +2850,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         if (included(id)) showError(id, skippedText(deps.graph(), disabled), true);
       }
     },
+    showGenerating(nodeId, going) {
+      const entry = generateButtons.get(nodeId);
+      if (entry) setGenerating(entry.button, entry.type, going);
+    },
     forget(nodeId) {
       chartViews.get(nodeId)?.dispose();
       chartViews.delete(nodeId);
@@ -2844,6 +2863,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       textEditors.delete(nodeId);
       generationViews.get(nodeId)?.dispose();
       generationViews.delete(nodeId);
+      generateButtons.delete(nodeId);
       modelSettingsViews.delete(nodeId);
       resolutionRefreshers.delete(nodeId);
       titleEls.delete(nodeId);
@@ -2895,6 +2915,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         heldViews,
         contextReports,
         unusedSyncers,
+        generateButtons,
       ]) {
         map.clear();
       }

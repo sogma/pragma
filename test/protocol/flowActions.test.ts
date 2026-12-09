@@ -178,6 +178,11 @@ describe("upstreamGraph", () => {
   it("keeps a node and what it depends on, and nothing after it", () => {
     expect(ids(upstreamGraph(graph, "gen-a"))).toEqual(["ask-a", "doc", "gen-a", "guide", "tighten"]);
   });
+
+  // A given node's outputs are handed to the run, so what fed it never runs.
+  it("keeps a given node but nothing before it", () => {
+    expect(ids(upstreamGraph(graph, "gen-a", new Set(["guide"])))).toEqual(["ask-a", "gen-a", "guide", "tighten"]);
+  });
 });
 
 describe("runAction", () => {

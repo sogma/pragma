@@ -134,6 +134,14 @@ function fingerprintOf(node: FlowNodeInstance, inputs: Record<string, PortValue>
   return shortDigest({ type: node.type, config, inputs });
 }
 
+// Whether a fingerprinted node is answered from memory. A node's Generate
+// makes that node anew and every other node that reuses on request is held,
+// `reuse` on or not, so a new image doesn't also pay for a new prompt.
+function holds(node: FlowNodeInstance, context: NodeExecutionContext): boolean {
+  if (context.regenerating === undefined) return node.config.reuse === "true";
+  return node.id !== context.regenerating;
+}
+
 function incomingEdgesByTarget(graph: FlowGraph): Map<string, FlowEdgeInstance[]> {
   const map = new Map<string, FlowEdgeInstance[]>();
   for (const edge of graph.edges) {
@@ -220,10 +228,10 @@ function sumOf(
 }
 
 /** Runs the graph. A node in `known` is not executed again: its outputs are
- * taken as given, which is how one node runs alone on the inputs its last
- * run had, without paying again for what fed it. With `recall`, a node that
- * reuses on request is fingerprinted, and one whose `reuse` is on is answered
- * from the host's memory when its fingerprint repeats.
+ * taken as given, which is how a node in a For Each zone runs on the item
+ * its last run ended with. With `recall`, a node that reuses on request is
+ * fingerprinted, and one held (`reuse` on, or any but the node a Generate
+ * makes anew) is answered from the host's memory when its fingerprint repeats.
  *
  * With `first`, that node runs before any other starts, and if it fails,
  * nothing else does. */
@@ -266,7 +274,7 @@ export async function runFlow(
   });
   const done = new Set<string>();
   // Before anything is given: a node disabled since the last run gives
-  // nothing, even to a Regenerate that would otherwise take its outputs.
+  // nothing, even to a Generate that would otherwise take its outputs.
   for (const [id, disabled] of nodesLeftOut(graph)) {
     done.add(id);
     if (id !== disabled) skipped.set(id, disabled);
@@ -449,7 +457,7 @@ export async function runFlow(
         const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
         const fingerprint =
           recall && definition?.reuse === "optional" && !readsContext ? fingerprintOf(node, inputs) : undefined;
-        const held = fingerprint && node.config.reuse === "true" ? recall?.(id, fingerprint) : undefined;
+        const held = fingerprint && holds(node, context) ? recall?.(id, fingerprint) : undefined;
         if (held && fingerprint) {
           item.outputs.set(id, held);
           item.fingerprints.set(id, fingerprint);
@@ -510,7 +518,7 @@ export async function runFlow(
     }
 
     // The zone's nodes and its For Each show the last item that ran, which
-    // is also what a Regenerate of one of them is given.
+    // is also the item a Generate of one of them runs on.
     const last = run.items.findLast((item) => item !== undefined);
     for (const id of order) {
       const shown = last?.outputs.get(id);
@@ -697,7 +705,7 @@ export async function runFlow(
       const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
       const fingerprint =
         recall && definition?.reuse === "optional" && !readsContext ? fingerprintOf(node, inputs) : undefined;
-      const held = fingerprint && node.config.reuse === "true" ? recall?.(node.id, fingerprint) : undefined;
+      const held = fingerprint && holds(node, context) ? recall?.(node.id, fingerprint) : undefined;
       if (held && fingerprint) {
         outputs.set(node.id, held);
         fingerprints.set(node.id, fingerprint);

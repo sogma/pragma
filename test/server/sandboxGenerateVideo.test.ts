@@ -314,7 +314,7 @@ describe("performSandboxGenerateVideo", () => {
     expect(starts[1]).toEqual(expect.objectContaining({ prompt: starts[0].prompt, seed: undefined }));
   });
 
-  // Regenerate asks for a new take: one past the highest of these inputs in
+  // Generate asks for a new take: one past the highest of these inputs in
   // the folder or still being made, whatever take the node holds.
   it("makes a new take one past the highest in the folder, counting one still being made", async () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");

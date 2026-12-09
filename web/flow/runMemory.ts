@@ -1,6 +1,7 @@
 // What a Flow view remembers of each Flow's runs: every node's last outputs,
-// given back to Regenerate, and beside a node that reuses on request the
-// fingerprint its outputs answer, for Reuse result on repeat.
+// which a node's Generate keeps a For Each's item and a random pick to, and
+// beside a node that reuses on request the fingerprint its outputs answer,
+// for Reuse result on repeat and the nodes a Generate holds.
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import type { Recall, RunResult } from "../../src/protocol/flowRuntime.ts";
 
@@ -18,11 +19,10 @@ interface Remembered {
   textDefault: string;
 }
 
-/** One run's view of its Flow's memory, taken as the run starts. A node the
- * run regenerates is `fresh`: never recalled, and not among what it's given. */
+/** One run's view of its Flow's memory, taken as the run starts. */
 export interface FlowRunMemory {
-  // The Flow's last outputs, but the fresh node's: what Regenerate is given.
-  known(): Map<string, Outputs>;
+  // A node's outputs in the last run that reached it.
+  outputs(nodeId: string): Outputs | undefined;
   recall: Recall;
   // Keeps what the run produced. A node the run was given keeps its entry.
   record(ran: RunResult, given?: ReadonlyMap<string, Outputs>): void;
@@ -30,17 +30,16 @@ export interface FlowRunMemory {
 
 // Keyed by Flow path, then node id: one view shows every Flow its group
 // opens, and node ids repeat across Flows.
-export function createRunMemory(textDefault: () => string): (flowPath: string, fresh?: string) => FlowRunMemory {
+export function createRunMemory(textDefault: () => string): (flowPath: string) => FlowRunMemory {
   const byFlow = new Map<string, Map<string, Remembered>>();
-  return (flowPath, fresh) => {
+  return (flowPath) => {
     const nodes = byFlow.get(flowPath) ?? new Map<string, Remembered>();
     byFlow.set(flowPath, nodes);
     const fallback = textDefault();
     return {
-      known: () =>
-        new Map([...nodes].filter(([id]) => id !== fresh).map(([id, entry]): [string, Outputs] => [id, entry.outputs])),
+      outputs: (nodeId) => nodes.get(nodeId)?.outputs,
       recall: (nodeId, fingerprint) => {
-        const entry = nodeId === fresh ? undefined : nodes.get(nodeId);
+        const entry = nodes.get(nodeId);
         if (entry?.textDefault !== fallback) return undefined;
         return entry.fingerprint === fingerprint ? entry.outputs : entry.items?.get(fingerprint);
       },

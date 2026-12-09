@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenerateVideoRequestBody } from "../../src/protocol/api.ts";
 import {
   describeContextSent,
@@ -601,6 +601,66 @@ describe("Load Row's pick", () => {
   // An empty row would run every downstream node on nothing, and say nothing.
   it("fails on a pick the table no longer has", async () => {
     await expect(loadRow("Two")).rejects.toThrow('"t.table.html" no longer has a row "Two"');
+  });
+});
+
+describe("Load Random Row's pick", () => {
+  const pick = (overrides: Partial<NodeExecutionContext> = {}, weightColumn?: string) =>
+    NODE_EXECUTORS.loadRandomRow(
+      {
+        id: "random-1",
+        type: "loadRandomRow",
+        position: { x: 0, y: 0 },
+        config: { tablePath: "t.table.html", ...(weightColumn ? { weightColumn } : {}) },
+      },
+      {},
+      context(overrides),
+    );
+  const picked = async (overrides: Partial<NodeExecutionContext> = {}, weightColumn?: string) =>
+    (await pick(overrides, weightColumn)).selected;
+
+  beforeEach(() => {
+    sandboxRead.mockResolvedValue({
+      kind: "table",
+      columns: [
+        { id: "scene", label: "Scene", type: "text" },
+        { id: "weight", label: "Weight", type: "integer" },
+      ],
+      rows: [
+        { id: "r1", values: { scene: "One", weight: "1" } },
+        { id: "r2", values: { scene: "Two", weight: "" } },
+      ],
+    });
+    vi.spyOn(Math, "random").mockReturnValue(0);
+  });
+  afterEach(() => {
+    vi.mocked(Math.random).mockRestore();
+  });
+
+  // A new image keeps its prompt: the row is read again, the pick kept.
+  it("keeps the row it picked last in a Generate's run, read afresh", async () => {
+    const lastRow = () => ({ table: "space:t.table.html", index: 1, id: "r2" });
+    expect(await picked({ lastRow })).toEqual({ type: "text", value: "One" });
+    expect(await picked({ lastRow, regenerating: "image-2" })).toEqual({ type: "text", value: "Two" });
+  });
+
+  it("picks again when the row is gone, out of the pool, or from another Table", async () => {
+    const generate = (place: { table: string; index: number; id?: string }) => ({
+      lastRow: () => place,
+      regenerating: "image-2",
+    });
+    expect(await picked(generate({ table: "space:t.table.html", index: 2, id: "r9" }))).toEqual({
+      type: "text",
+      value: "One",
+    });
+    expect(await picked(generate({ table: "space:t.table.html", index: 1, id: "r2" }), "weight")).toEqual({
+      type: "text",
+      value: "One",
+    });
+    expect(await picked(generate({ table: "space:other.table.html", index: 1, id: "r2" }))).toEqual({
+      type: "text",
+      value: "One",
+    });
   });
 });
 
@@ -1745,7 +1805,7 @@ describe("the Generate Image node", () => {
     );
   });
 
-  it("sends the take it holds, and on Regenerate asks for a new take and hands back the one it got", async () => {
+  it("sends the take it holds, and on Generate asks for a new take and hands back the one it got", async () => {
     const generateImage = vi.fn(async (..._args: unknown[]) => ({ ...answer, take: 4 }));
     const madeTake = vi.fn();
     const sandbox = { ...context().sandbox, generateImage };
@@ -2610,7 +2670,7 @@ describe("the Generate Video node", () => {
     ]);
   });
 
-  it("asks for a new take on Regenerate, whatever take it holds, and hands back the one it got", async () => {
+  it("asks for a new take on Generate, whatever take it holds, and hands back the one it got", async () => {
     const generateVideo = vi.fn(async (..._args: unknown[]) => ({ ...answer, take: 7 }));
     const madeTake = vi.fn();
     await NODE_EXECUTORS.generateVideo(

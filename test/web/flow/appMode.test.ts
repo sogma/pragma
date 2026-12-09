@@ -49,7 +49,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
     modelFields: fakeModelFields(),
     contextMenu: { open: (options) => void opened.push(options), close() {}, isOpen: () => false },
     openChipMenu: vi.fn(),
-    regenerate: vi.fn(),
+    generate: vi.fn(),
     run: vi.fn(async () => undefined),
     showRuns: vi.fn(),
     remountNodes: vi.fn(),
@@ -154,30 +154,30 @@ describe("appMode", () => {
     expect(output.dataset.tooltip).toBeUndefined();
   });
 
-  it("puts Regenerate on the image output of a type that reuses its results, and on no other output", () => {
+  it("puts Generate on the image output of a Generate node, and on no other output", () => {
     const generated = node("generateImage", {}, ["image", "path"]);
     const loaded = node("loadImage", {}, ["image"]);
     const { appMode, deps, elements } = setup([generated, loaded]);
     appMode.setActive(true);
-    const regenerate = [...elements.appModePane.querySelectorAll("button")].filter(
-      (button) => button.textContent === "Regenerate",
+    const generate = [...elements.appModePane.querySelectorAll("button")].filter(
+      (button) => button.textContent === "Generate",
     );
-    expect(regenerate).toHaveLength(1);
-    expect(regenerate[0].closest(".flow-app-node")?.getAttribute("data-node-id")).toBe("generateImage-1");
+    expect(generate).toHaveLength(1);
+    expect(generate[0].closest(".flow-app-node")?.getAttribute("data-node-id")).toBe("generateImage-1");
     // The card's own button, which the stylesheet draws with its die.
-    expect(regenerate[0].classList.contains("flow-regenerate")).toBe(true);
-    // It asks for another result, so it waits for a first.
-    expect(regenerate[0].hidden).toBe(true);
+    expect(generate[0].classList.contains("flow-generate")).toBe(true);
+    // The form's Run makes the first, so it waits for one.
+    expect(generate[0].hidden).toBe(true);
     appMode.showResults({
       outputs: new Map([["generateImage-1", { image: { type: "image", mediaType: "image/png", data: "AAAA" } }]]),
       errors: new Map(),
     });
-    expect(regenerate[0].hidden).toBe(false);
-    regenerate[0].click();
-    expect(deps.regenerate).toHaveBeenCalledWith("generateImage-1");
+    expect(generate[0].hidden).toBe(false);
+    generate[0].click();
+    expect(deps.generate).toHaveBeenCalledWith("generateImage-1");
   });
 
-  it("shows a Generate Video node's exposed path as its clip, with Regenerate for a new take", () => {
+  it("shows a Generate Video node's exposed path as its clip, with Generate for a new take", () => {
     // jsdom plays no media.
     const media = [
       vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
@@ -188,12 +188,14 @@ describe("appMode", () => {
     appMode.setActive(true);
     const tile = elements.appModePane.querySelector('[data-node-id="generateVideo-1"]') as HTMLElement;
     const value = tile.querySelector(".flow-app-output-value") as HTMLElement;
-    const regenerate = [...tile.querySelectorAll("button")].find(
-      (button) => button.textContent === "Regenerate",
+    const generate = [...tile.querySelectorAll("button")].find(
+      (button) => button.textContent === "Generate",
     ) as HTMLButtonElement;
     expect(value.textContent).toBe("Not run yet");
-    expect(regenerate.hidden).toBe(true);
-    expect(regenerate.dataset.tooltip).toBe("A new take, run on this node's last inputs");
+    expect(generate.hidden).toBe(true);
+    expect(generate.dataset.tooltip).toBe(
+      "A new take from this node. What feeds it runs too, reusing each result whose inputs repeat.",
+    );
 
     appMode.showResults({
       outputs: new Map([["generateVideo-1", { path: { type: "text", value: "/clips/a.mp4" } }]]),
@@ -201,7 +203,7 @@ describe("appMode", () => {
     });
     expect(value.classList.contains("has-clip")).toBe(true);
     expect(value.querySelector("video")?.getAttribute("src")).toBe("/api/file/raw?path=clips%2Fa.mp4");
-    expect(regenerate.hidden).toBe(false);
+    expect(generate.hidden).toBe(false);
 
     appMode.showResults({ outputs: new Map(), errors: new Map([["generateVideo-1", "Video generation failed"]]) });
     expect(value.className).toBe("flow-app-output-value error");
@@ -269,33 +271,29 @@ describe("appMode", () => {
     expect([name("toggleText-1"), name("generateText-1")]).toEqual(["true", "Reuse result on repeat"]);
   });
 
-  it("puts Regenerate on a held text node's result once it has one, while it holds, following its switch", () => {
-    const generate = node("generateText", { reuse: "false" }, ["reuse", "text"]);
-    const { appMode, deps, elements } = setup([generate]);
+  // Its reuse off or on: the form's Run asks again for every reply, Generate
+  // for this one alone.
+  it("puts Generate on a text node's result once it has one, whatever its switch says", () => {
+    const node1 = node("generateText", { reuse: "false" }, ["reuse", "text"]);
+    const { appMode, deps, elements } = setup([node1]);
     appMode.setActive(true);
-    const regenerate = [...elements.appModePane.querySelectorAll("button")].find(
-      (button) => button.textContent === "Regenerate",
+    const generate = [...elements.appModePane.querySelectorAll("button")].find(
+      (button) => button.textContent === "Generate",
     );
-    const toggle = () => elements.appModePane.querySelector<HTMLButtonElement>(".toggle-switch")?.click();
     const reply = {
       outputs: new Map([["generateText-1", { text: { type: "text" as const, value: "r" } }]]),
       errors: new Map(),
     };
-    expect(regenerate?.hidden).toBe(true);
-
-    toggle();
-    expect(generate.config.reuse).toBe("true");
-    expect(regenerate?.hidden).toBe(true); // nothing generated yet
+    expect(generate?.hidden).toBe(true);
     appMode.showResults(reply);
-    expect(regenerate?.hidden).toBe(false);
-    regenerate?.click();
-    expect(deps.regenerate).toHaveBeenCalledWith("generateText-1");
+    expect(generate?.hidden).toBe(false);
+    generate?.click();
+    expect(deps.generate).toHaveBeenCalledWith("generateText-1");
 
     appMode.clearResults();
-    expect(regenerate?.hidden).toBe(true);
-    appMode.showResults(reply);
-    toggle();
-    expect(regenerate?.hidden).toBe(true);
+    expect(generate?.hidden).toBe(true);
+    appMode.showResults({ outputs: new Map(), errors: new Map([["generateText-1", "the model refused"]]) });
+    expect(generate?.hidden).toBe(true);
   });
 
   it("the Run item sits last, runs the graph while runs go, and counts them, revealing them", () => {
@@ -1104,7 +1102,7 @@ describe("an exposed Int in App mode", () => {
   });
 
   // A run moves a value on under the form's own control: an Int's value
-  // after the run, a Generate Image's take on Regenerate.
+  // after the run, a Generate Image's take on Generate.
   it("shows a value a run moved on, from the node's config", () => {
     const int = node("int", { value: "4" }, ["value"]);
     const image = { ...node("generateImage", { take: "2" }, ["take"]), id: "generateImage-2" };

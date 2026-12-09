@@ -66,13 +66,15 @@ export function flowActions(graph: FlowGraph): FlowAction[] {
     });
 }
 
-// The nodes `from` holds and everything their inputs reach, transitively.
-function withUpstream(graph: FlowGraph, from: Iterable<string>): FlowGraph {
+// The nodes `from` holds and everything their inputs reach, transitively,
+// short of what feeds a node in `given`.
+function withUpstream(graph: FlowGraph, from: Iterable<string>, given?: ReadonlySet<string>): FlowGraph {
   const keep = new Set<string>();
   const pending = [...from];
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
     if (keep.has(id)) continue;
     keep.add(id);
+    if (given?.has(id)) continue;
     for (const edge of graph.edges) if (edge.target === id) pending.push(edge.source);
   }
   return {
@@ -97,9 +99,10 @@ export function actionGraph(graph: FlowGraph, buttonId: string): FlowGraph {
 }
 
 /** The part of `graph` one node needs: the node and everything its inputs
- * reach, and nothing after it, so running it alone redoes no later work. */
-export function upstreamGraph(graph: FlowGraph, nodeId: string): FlowGraph {
-  return withUpstream(graph, [nodeId]);
+ * reach, and nothing after it, so running it alone redoes no later work. A
+ * node in `given`, its outputs handed to the run, needs nothing before it. */
+export function upstreamGraph(graph: FlowGraph, nodeId: string, given?: ReadonlySet<string>): FlowGraph {
+  return withUpstream(graph, [nodeId], given);
 }
 
 /** Runs a click's part, the Button before any other node: a Button that
