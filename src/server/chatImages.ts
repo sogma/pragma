@@ -8,8 +8,8 @@ import type { ChatImageReference, ChatImageRequestBody, ChatImageResponse } from
 import { callImageModel, type ImageResult } from "../protocol/imageGeneration.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
 import { jobSettings } from "../protocol/videoGeneration.ts";
-import { chatStore, isChatImageName } from "./chatStore.ts";
-import { chatImageStem, keepChatImage, registeredSpaceId } from "./chats.ts";
+import { chatStore } from "./chatStore.ts";
+import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId } from "./chats.ts";
 import { type JobOutcome, type JobRunner, jobRunner } from "./jobRunner.ts";
 import { type JobRecord, type JobStore, jobStore, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, resolveImageModel } from "./mediaModels.ts";
@@ -59,9 +59,9 @@ async function readReferences(
     references.map(async (reference) => {
       const named = `@image_${reference.pin}`;
       if ("image" in reference) {
-        const image = isChatImageName(reference.image)
-          ? await chatStore().readFile(spaceId, chat, reference.image)
-          : undefined;
+        const image = await readChatPicture(spaceId, chat, reference.image).catch((error: Error) => {
+          throw new ChatImageError(`${named}: ${error.message}.`, 400);
+        });
         if (!image) throw new ChatImageError(`${named}: this chat keeps no image named "${reference.image}".`, 400);
         return { ...reference, ...image };
       }

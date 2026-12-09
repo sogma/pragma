@@ -46,6 +46,7 @@ import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
 import type { ChipTarget } from "./flowMenus.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
+import { inlineImageFile } from "./modelImages.ts";
 import { createPickedPicture, type PickedFile, storedFile } from "./pickerHud.ts";
 import { createResultClip } from "./resultClip.ts";
 
@@ -684,11 +685,19 @@ export function createPickers(deps: PickerDeps): Pickers {
         refuse(`Unsupported type: ${file.type || "unknown"}`);
         return;
       }
+      inlineImageFile(file).then(
+        (inline) => showPicked(file, inline),
+        () => refuse(`Couldn't read ${file.name}`),
+      );
+    }
+
+    // `inline` is the file's picture as a run carries it.
+    function showPicked(file: File, inline: Blob): void {
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = typeof reader.result === "string" ? reader.result : "";
         const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-        deps.pickedImages.set(node.id, { mediaType: file.type, data: base64, name: file.name });
+        deps.pickedImages.set(node.id, { mediaType: inline.type, data: base64, name: file.name });
         const pins = { name: stripExtension(file.name), path: "" };
         showPreview(dataUrl, { name: file.name, size: file.size }, pins, false);
         showLocation("", file.name);
@@ -697,7 +706,7 @@ export function createPickers(deps: PickerDeps): Pickers {
           deps.persistGraph();
         }
       };
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(inline);
     }
 
     // Reads a persisted or freshly dragged path through the gated broker the

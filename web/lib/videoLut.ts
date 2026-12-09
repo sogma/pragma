@@ -229,7 +229,7 @@ export interface LutLayer {
 }
 
 // The stills whose files may hold more than one frame.
-const ANIMATED_TYPES = new Set(["image/gif", "image/webp"]);
+const ANIMATED_TYPES = new Set(["image/gif", "image/webp", "image/avif"]);
 
 // A GIF frame shown for 10 ms or less, which browsers show for 100.
 const SHORTEST_FRAME_MS = 10;

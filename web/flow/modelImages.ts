@@ -4,6 +4,7 @@
 // 5 MB once in base64, which a generated still's PNG passes. Only the copy
 // sent shrinks: what a node hands on keeps the original.
 import type { GenerateRequestBody, PickedImagePayload } from "../../src/protocol/api.ts";
+import { isInlineImageMediaType } from "../../src/protocol/types.ts";
 import { base64ToBytes, bytesToBase64 } from "../lib/base64.ts";
 import { fitWithin } from "../services/thumbnails.ts";
 
@@ -63,4 +64,26 @@ export async function fitImagesForModel<Body extends GenerateRequestBody>(body: 
   const images: Record<string, PickedImagePayload> = {};
   for (const [key, image] of Object.entries(body.images)) images[key] = await fitForModel(image);
   return { ...body, images };
+}
+
+/** A raster image picked from the computer, as a run carries it: in a type
+ * a model takes, as it is, or, for an AVIF, drawn and encoded as WebP, which
+ * keeps clear parts clear. A browser that can't encode WebP hands back PNG,
+ * which does too. */
+export async function inlineImageFile(file: Blob): Promise<Blob> {
+  if (isInlineImageMediaType(file.type)) return file;
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No 2D canvas to convert an image on");
+    context.drawImage(image, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.9));
+    if (!blob) throw new Error("This browser can't encode the image");
+    return blob;
+  } finally {
+    image.close();
+  }
 }

@@ -27,7 +27,7 @@ import { CHATGPT_RESOURCE, needsSignIn } from "./chatgptAuth.ts";
 import { chatGptPlanFetch, listChatGptModels } from "./chatgptPlan.ts";
 import { type ProviderImageModel, withListedAspectRatios, withOptions } from "./imageGeneration.ts";
 import { SetupError, type SetupNeed } from "./setupNeed.ts";
-import type { RasterImageMediaType } from "./types.ts";
+import type { InlineImageMediaType } from "./types.ts";
 import type { ProviderVideoModel } from "./videoGeneration.ts";
 
 /**
@@ -49,7 +49,7 @@ import type { ProviderVideoModel } from "./videoGeneration.ts";
 // this into each provider's wire shape.
 export type PromptContentBlock =
   | { type: "text"; text: string }
-  | { type: "image"; mediaType: RasterImageMediaType; data: string };
+  | { type: "image"; mediaType: InlineImageMediaType; data: string };
 
 // A plain string is the common case (a text-only prompt); the array form
 // carries image blocks ahead of a trailing text block.

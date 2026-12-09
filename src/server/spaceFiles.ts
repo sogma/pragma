@@ -15,13 +15,13 @@ import {
   isMarkdownFile,
   notARasterImage,
   pdfMediaTypeForPath,
-  type RasterImageMediaType,
   rasterImageMediaTypeForPath,
   splitDocumentName,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { EntryListFileError, type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import {
   absent,
   escapesRoot,
@@ -399,16 +399,14 @@ async function readContentFile(rootDir: string, relativePath: string, escapeMess
 }
 
 /** The doorway's read of a raster image's bytes, for a model to see, from the
- * space or a library: a hidden one reads as absent, and none is private, since
- * neither a raster image nor a library holds a `visibility`. */
-export async function readRasterImage(
-  spaceRoot: string,
-  input: string,
-): Promise<{ mediaType: RasterImageMediaType; data: Uint8Array }> {
+ * space or a library, in a type a model takes: a hidden one reads as absent,
+ * and none is private, since neither a raster image nor a library holds a
+ * `visibility`. */
+export async function readRasterImage(spaceRoot: string, input: string): Promise<InlinePicture> {
   const { filePath } = resolveRootedPath(spaceRoot, input, "read");
   const mediaType = rasterImageMediaTypeForPath(filePath);
   if (mediaType === undefined) throw new Error(notARasterImage(input));
-  return { mediaType, data: await readFile(filePath) };
+  return inlinePicture({ mediaType, data: await readFile(filePath) });
 }
 
 /** The doorway read for a file the copilot's prompt folds in on its own:

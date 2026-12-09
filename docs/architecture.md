@@ -44,7 +44,7 @@ Authentication and same-origin checks precede Hono for every `/api/*` request. T
 - Only an external-URL host accepts API requests with proxy headers, preventing proxy exposure of unauthenticated local servers.
 - Space bytes never execute on the app's origin. Raw-file responses use a sandbox CSP: no scripts, an opaque origin and no external loads.
 - Scripted parsers run in opaque-origin frames without network access; the host supplies bytes and data files. No frame's own CSP stops it navigating, so the page's `frame-src` admits only the video embed's player; a new kind of embedded frame is added there.
-- Media uses streaming raw-file routes with byte ranges, never text routes. SVG renders through image elements; pixel operations accept only raster images. PDF link messages may open only web or mail URLs in new windows.
+- Media uses streaming raw-file routes with byte ranges, never text routes. SVG renders through image elements; pixel operations accept only raster images. An image leaves for a model, a Flow value or the publisher only as a JPEG, PNG, GIF or WebP: a raster image of another type is converted through the image processor first. PDF link messages may open only web or mail URLs in new windows.
 
 ### Desktop boundary
 

@@ -1641,7 +1641,8 @@ describe("runChatOn", () => {
 
     const kept = {
       names: ["red fox 1.png"],
-      read: async (name: string) => (name === "red fox 1.png" ? { mediaType: "image/png", data: PNG } : undefined),
+      read: async (name: string) =>
+        name === "red fox 1.png" ? { mediaType: "image/png" as const, data: PNG } : undefined,
     };
 
     it("passes references the copilot could look at, numbered in its order, and refuses any other", async () => {
@@ -1855,7 +1856,8 @@ describe("runChatOn", () => {
       await writeFile(path.join(spaceRoot, "frame.png"), PNG);
       const kept = {
         names: ["photo.png"],
-        read: async (name: string) => (name === "photo.png" ? { mediaType: "image/png", data: PNG } : undefined),
+        read: async (name: string) =>
+          name === "photo.png" ? { mediaType: "image/png" as const, data: PNG } : undefined,
       };
       const model = scripted([{ text: "Seen." }]);
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "use these", {
@@ -1898,6 +1900,7 @@ describe("runChatOn", () => {
       crop: async (_picture, box) => named(`crop ${box.join(" ")}`),
       markBoxes: async (_picture, boxes, longest) =>
         named(`marked ${boxes.map((each) => each.name).join(" ")} ${longest}`),
+      convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
     };
     const partsOf = (model: ReturnType<typeof scripted>) =>
       ((model.doStreamCalls[0].prompt.at(-1)?.content ?? []) as Array<{ text?: string; data?: { data: Uint8Array } }>)
@@ -1910,7 +1913,8 @@ describe("runChatOn", () => {
         await writeFile(path.join(spaceRoot, "frame.png"), PNG);
         const kept = {
           names: ["photo.png"],
-          read: async (name: string) => (name === "photo.png" ? { mediaType: "image/png", data: PNG } : undefined),
+          read: async (name: string) =>
+            name === "photo.png" ? { mediaType: "image/png" as const, data: PNG } : undefined,
         };
         const model = scripted([{ text: "Seen." }]);
         await runChatOn(model, spaceRoot, { view: "none" }, [], "compare @red_car and @red_car_2", {

@@ -3,6 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
+import { avif } from "../support/avif.ts";
 
 const processor = createSharpImageProcessor();
 const sizeOf = async (data: Uint8Array) => {
@@ -13,6 +14,8 @@ const still = (format: "jpeg" | "png") =>
   sharp({ create: { width: 1600, height: 900, channels: 3, background: "#1b2440" } })
     [format]()
     .toBuffer();
+// Half clear, and stored wide but shown tall.
+const turnedAvif = () => avif({ width: 160, height: 90, alpha: true, orientation: 6 });
 
 describe("the image processor on sharp", () => {
   it("cuts a region at full resolution, in the picture's own format", async () => {
@@ -38,6 +41,19 @@ describe("the image processor on sharp", () => {
     expect(marked.mediaType).toBe("image/png");
     expect(await sizeOf(marked.data)).toEqual([800, 450]);
     expect(await sizeOf((await processor.markBoxes(png, boxes, 4000)).data)).toEqual([1600, 900]);
+  });
+
+  it("converts an AVIF to the WebP asked for, as it shows and keeping its clear parts", async () => {
+    const webp = await processor.convert({ mediaType: "image/avif", data: await turnedAvif() }, "image/webp");
+    expect(webp.mediaType).toBe("image/webp");
+    const { format, width, height, hasAlpha } = await sharp(webp.data).metadata();
+    expect({ format, width, height, hasAlpha }).toEqual({ format: "webp", width: 90, height: 160, hasAlpha: true });
+  });
+
+  it("cuts a region from an AVIF as a WebP, a type a model takes", async () => {
+    const crop = await processor.crop({ mediaType: "image/avif", data: await turnedAvif() }, [0, 0, 1, 0.5]);
+    expect(crop.mediaType).toBe("image/webp");
+    expect(await sizeOf(crop.data)).toEqual([90, 80]);
   });
 
   it("rejects what isn't a picture", async () => {

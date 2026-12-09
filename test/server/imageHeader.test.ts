@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bytesReader } from "../../src/server/headerReader.ts";
-import { readImageDimensions, readPixelFormat } from "../../src/server/imageHeader.ts";
+import { rasterTypeOf, readImageDimensions, readPixelFormat } from "../../src/server/imageHeader.ts";
+import { avif } from "../support/avif.ts";
 import { countingReader } from "../support/countingReader.ts";
 
 // A real 2x2 RGBA PNG, so the common path runs against encoder output rather
@@ -187,5 +188,60 @@ describe("readPixelFormat", () => {
   it("refuses an SVG and a truncated header rather than guessing", async () => {
     await expect(format(Buffer.from("<svg/>"))).rejects.toThrow(/raster/);
     await expect(format(PNG_RGBA_2X2.subarray(0, 20))).rejects.toThrow(/IHDR/);
+  });
+});
+
+// A copy of an encoder's AVIF with one box changed, where no encoder option
+// makes the case.
+function edited(bytes: Buffer, edit: (copy: Buffer) => void): Buffer {
+  const copy = Buffer.from(bytes);
+  edit(copy);
+  return copy;
+}
+
+// The first `pixi` box is the primary item's in an encoder's output.
+const pixiAt = (bytes: Buffer) => bytes.indexOf("pixi", 0, "latin1") - 4;
+
+describe("AVIF", () => {
+  it("is told from its ftyp brands, the major or a compatible one", async () => {
+    const bytes = await avif();
+    expect(rasterTypeOf(bytes.subarray(0, 32))).toBe("image/avif");
+    const compatible = edited(bytes, (copy) => copy.write("mif1", 8, "latin1"));
+    expect(rasterTypeOf(compatible.subarray(0, 32))).toBe("image/avif");
+    const heic = edited(bytes, (copy) => {
+      for (let at = 8; at < copy.readUInt32BE(0); at += 4) {
+        if (copy.toString("latin1", at, at + 4) === "avif") copy.write("heic", at, "latin1");
+      }
+    });
+    expect(rasterTypeOf(heic.subarray(0, 32))).toBeUndefined();
+    await expect(format(heic)).rejects.toThrow(/not a raster image/);
+  });
+
+  it("reads a real AVIF's size and pixel format from its primary item", async () => {
+    expect(await size(await avif())).toEqual({ width: 40, height: 30 });
+    expect(await format(await avif())).toEqual({ colorModel: "rgb", alpha: false, bitDepth: 8 });
+    expect(await format(await avif({ alpha: true }))).toEqual({ colorModel: "rgb", alpha: true, bitDepth: 8 });
+    expect(await format(await avif({ bitdepth: 10 }))).toEqual({ colorModel: "rgb", alpha: false, bitDepth: 10 });
+  });
+
+  // A browser applies the rotation, so the size is the one it shows.
+  it("swaps the size of one stored a quarter turn from how it shows", async () => {
+    expect(await size(await avif({ orientation: 6 }))).toEqual({ width: 30, height: 40 });
+  });
+
+  it("reads one channel as grayscale, and the depth from av1C without pixi", async () => {
+    const bytes = await avif({ bitdepth: 10 });
+    const gray = edited(bytes, (copy) => {
+      copy[pixiAt(copy) + 12] = 1;
+    });
+    expect(await format(gray)).toEqual({ colorModel: "grayscale", alpha: false, bitDepth: 10 });
+    const noPixi = edited(bytes, (copy) => copy.write("free", pixiAt(copy) + 4, "latin1"));
+    expect(await format(noPixi)).toEqual({ colorModel: "rgb", alpha: false, bitDepth: 10 });
+  });
+
+  it("refuses a meta box cut short rather than guessing", async () => {
+    const bytes = await avif();
+    const cut = bytes.subarray(0, pixiAt(bytes));
+    await expect(size(cut)).rejects.toThrow(/AVIF/);
   });
 });

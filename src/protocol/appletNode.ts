@@ -9,7 +9,7 @@ import {
   type FlowNodeInstance,
   type FlowPort,
   isBase64,
-  RASTER_IMAGE_MEDIA_TYPES,
+  isInlineImageMediaType,
 } from "./types.ts";
 
 export const APPLET_NODE_TYPE = "applet";
@@ -113,7 +113,7 @@ function portValue(port: FlowPort, raw: unknown): PortValue | string {
           ? { mediaType: raw.mediaType, data: raw.data }
           : undefined;
       if (!image) return `"${port.id}" takes an image as a base64 data URL`;
-      if (!(RASTER_IMAGE_MEDIA_TYPES as readonly string[]).includes(image.mediaType)) {
+      if (!isInlineImageMediaType(image.mediaType)) {
         return `"${port.id}" takes JPEG, PNG, GIF or WebP, not ${image.mediaType}`;
       }
       return { type: "image", ...image };

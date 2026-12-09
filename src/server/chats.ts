@@ -24,6 +24,7 @@ import { referenceMentions } from "../protocol/referenceMentions.ts";
 import { isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
+import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import {
   type ChatEvent,
   chatAllowances,
@@ -38,6 +39,7 @@ import {
 } from "./chatLog.ts";
 import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
+import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import { readLibraries } from "./libraries.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
@@ -160,10 +162,11 @@ function scopesNow(spaceRoot: string): ScopesByRoot {
  * undefined when none comes. */
 export type ChatTitler = (question: string, reply: string) => Promise<string | undefined>;
 
-/** The images a chat keeps, as a turn of it may look at them. */
+/** The images a chat keeps, as a turn of it may look at them: each in a
+ * type a model takes. */
 export interface ChatImages {
   names: string[];
-  read(name: string): Promise<ChatImageData | undefined>;
+  read(name: string): Promise<InlinePicture | undefined>;
 }
 
 /** What a turn is handed: the conversation as the model reads it, the
@@ -208,7 +211,7 @@ export async function runChatTurn(
     await store.append(spaceId, chat, [...started, asked]);
     const images: ChatImages = {
       names: chatImageNames([...events, asked]),
-      read: async (name) => (isChatImageName(name) ? store.readFile(spaceId, chat, name) : undefined),
+      read: (name) => readChatPicture(spaceId, chat, name),
     };
     const texts = new Map<string, string>();
     for (const name of chatTextFileNames([...events, asked])) {
@@ -282,7 +285,16 @@ export async function recordInChat(
 
 const STEM_WORDS = 5;
 const STEM_LENGTH = 48;
-const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif)$/i;
+const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif|avif)$/i;
+
+/** An image a chat keeps, as a model is sent it: in a type a model takes.
+ * Undefined when the chat keeps none of that name. */
+export async function readChatPicture(spaceId: string, chat: string, name: string): Promise<InlinePicture | undefined> {
+  const mediaType = rasterImageMediaTypeForPath(name);
+  if (!mediaType || !isChatImageName(name)) return undefined;
+  const kept = await chatStore().readFile(spaceId, chat, name);
+  return kept && inlinePicture({ mediaType, data: kept.data });
+}
 
 /** The start of the names of the images a prompt makes: its first few words,
  * up to the first clause's end and without its references' mentions, as a

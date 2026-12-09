@@ -678,24 +678,29 @@ export function hasKnownKind(filePath: string): boolean {
   return fileKindForPath(filePath) !== undefined;
 }
 
-// The four raster image types, which every supported vision model accepts
-// as a base64 image — a closed set, not arbitrary strings. The client
-// allowlist-checks a dropped File's type against this before ever sending it.
-export const RASTER_IMAGE_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+// The types an image travels in as base64, to a model, a Flow or an applet:
+// every supported vision model takes these four, and none takes an AVIF, so
+// a host converts an AVIF to WebP before it goes (docs/protocol.md). A closed
+// set, checked before anything is sent.
+export const INLINE_IMAGE_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+export type InlineImageMediaType = (typeof INLINE_IMAGE_MEDIA_TYPES)[number];
+
+export const RASTER_IMAGE_MEDIA_TYPES = [...INLINE_IMAGE_MEDIA_TYPES, "image/avif"] as const;
 export type RasterImageMediaType = (typeof RASTER_IMAGE_MEDIA_TYPES)[number];
+
+export function isInlineImageMediaType(mediaType: string): mediaType is InlineImageMediaType {
+  return (INLINE_IMAGE_MEDIA_TYPES as readonly string[]).includes(mediaType);
+}
 
 /** Whether `text` is base64, the only form an image's bytes travel in. */
 export const isBase64 = (text: string): boolean => /^[A-Za-z0-9+/]*={0,2}$/.test(text);
 
 /** Whether a media type and data make an image a port or a generation can
- * carry: one of the raster types, as base64. A URL in its place would be
+ * carry: one of the inline types, as base64. A URL in its place would be
  * fetched by whoever it was handed to, so it is refused, never passed on. */
 export function isInlineImage(mediaType: unknown, data: unknown): boolean {
   return (
-    typeof mediaType === "string" &&
-    (RASTER_IMAGE_MEDIA_TYPES as readonly string[]).includes(mediaType) &&
-    typeof data === "string" &&
-    isBase64(data)
+    typeof mediaType === "string" && isInlineImageMediaType(mediaType) && typeof data === "string" && isBase64(data)
   );
 }
 
@@ -708,6 +713,7 @@ export const RASTER_IMAGE_EXTENSIONS: Record<string, RasterImageMediaType> = {
   ".png": "image/png",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".avif": "image/avif",
 };
 
 /** A vector image is drawn from its instructions at any size, and is never
@@ -885,7 +891,7 @@ export function thumbnailKindForPath(filePath: string): "image" | "video" | unde
 /** One image input to a generation call — base64 bytes plus their media
  * type, keyed by the caller's own field id. */
 export interface GenerateImageInput {
-  mediaType: RasterImageMediaType;
+  mediaType: InlineImageMediaType;
   data: string;
 }
 

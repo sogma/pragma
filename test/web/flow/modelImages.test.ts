@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fitForModel, fitImagesForModel, MODEL_IMAGE_EDGE } from "../../../web/flow/modelImages.ts";
+import { fitForModel, fitImagesForModel, inlineImageFile, MODEL_IMAGE_EDGE } from "../../../web/flow/modelImages.ts";
 
 // jsdom decodes and encodes nothing: the bitmap stands in at the size a test
 // gives it, and the canvas records what it was asked to draw and encode.
@@ -78,5 +78,23 @@ describe("images for a text model", () => {
     expect(await fitImagesForModel(none)).toBe(none);
     decoded = { width: 800, height: 600 };
     expect((await fitImagesForModel({ ...body, images: { image_2: small } })).images).toEqual({ image_2: small });
+  });
+
+  // A browser shows an AVIF, but no model takes one.
+  it("passes a picked image a model takes as it is, and draws an AVIF out as WebP", async () => {
+    const webp = new Blob(["webp bytes"], { type: "image/webp" });
+    expect(await inlineImageFile(webp)).toBe(webp);
+    expect(encodes).toEqual([]);
+
+    decoded = { width: 800, height: 600 };
+    const converted = await inlineImageFile(new Blob(["avif bytes"], { type: "image/avif" }));
+    expect(converted.type).toBe("image/webp");
+    expect(drawn).toEqual(["image"]);
+    expect(encodes).toEqual([["image/webp", 0.9]]);
+  });
+
+  it("rejects an AVIF that won't decode", async () => {
+    decoded = undefined;
+    await expect(inlineImageFile(new Blob(["avif bytes"], { type: "image/avif" }))).rejects.toThrow();
   });
 });

@@ -9,6 +9,7 @@ import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { grantCapability } from "../../src/server/grants.ts";
+import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
 import {
   declaresCapability,
@@ -23,6 +24,8 @@ import {
   readSandboxTarget,
   SandboxRequestError,
 } from "../../src/server/sandbox.ts";
+import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
+import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
@@ -139,6 +142,28 @@ describe("sandbox documents", () => {
     expect(image).toEqual({ kind: "image", mediaType: "image/png", data: PNG.toString("base64") });
 
     expect(await readSandboxTarget(space, "notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+  });
+
+  // A run carries an image in a type a model takes (protocol.md): an AVIF
+  // goes as a WebP, and one that can't be converted fails the read, named.
+  it("reads an AVIF as the WebP a run carries", async () => {
+    writeFileSync(path.join(space, "frame.avif"), await avif());
+    const image = await readSandboxTarget(space, "frame.avif");
+    expect(image).toMatchObject({ kind: "image", mediaType: "image/webp" });
+    if (image.kind === "image") {
+      expect(await decoded(Buffer.from(image.data, "base64"))).toEqual({ format: "webp", width: 40, height: 30 });
+    }
+
+    const failing = createSharpImageProcessor();
+    installImageProcessor({ ...failing, convert: () => Promise.reject(new Error("no image library")) });
+    try {
+      await expect(readSandboxTarget(space, "frame.avif")).rejects.toThrow(
+        /"frame\.avif": Couldn't convert this AVIF image to WebP: no image library/,
+      );
+      expect(await statusOf(readSandboxTarget(space, "frame.avif"))).toBe(400);
+    } finally {
+      installImageProcessor(createSharpImageProcessor());
+    }
   });
 
   // A clip goes on by reference (protocol.md's Ports and types): its bytes

@@ -14,7 +14,8 @@ import { applyReferenceEdits, findMarkdownReferences, type MarkdownReference } f
 import { type PublisherConnection, putSogmaFileBytes, type SogmaFile, stageSogmaFile } from "../protocol/publisher.ts";
 import { resolveFileReference } from "../protocol/relativeReference.ts";
 import { dirnameOf, hasPathScheme, isLibraryPath } from "../protocol/rootedPath.ts";
-import { imageMediaTypeForPath } from "../protocol/types.ts";
+import { extensionForMediaType, imageMediaTypeForPath, rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import { inlinePicture } from "./imageProcessor.ts";
 import { PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
 
 /** The publisher's ceiling for an image, which is lower than its ceiling for
@@ -75,12 +76,13 @@ const WEB_URL = /^https?:/i;
 /** Reads one image — a space path, or a `lib:` path into a library — as the
  * publisher will take it, or says why it can't be sent. `fatal` marks the one
  * refusal that stops a whole publish — an image over the size ceiling —
- * rather than leaving an embed as written. */
+ * rather than leaving an embed as written. The publisher takes no AVIF, so
+ * one goes as a WebP, named for it. */
 export async function readPublishableImage(
   spaceRoot: string,
   spacePath: string,
 ): Promise<
-  | { ok: true; mimeType: string; bytes: Uint8Array<ArrayBuffer>; sha256: string }
+  | { ok: true; filename: string; mimeType: string; bytes: Uint8Array<ArrayBuffer>; sha256: string }
   | { ok: false; reason: string; fatal?: boolean }
 > {
   const mimeType = imageMediaTypeForPath(spacePath);
@@ -95,12 +97,22 @@ export async function readPublishableImage(
   }
   if (!existsSync(absolute)) return { ok: false, reason: "the file is missing" };
 
+  const raster = rasterImageMediaTypeForPath(spacePath);
+  let sent: { mediaType: string; data: Uint8Array } = { mediaType: mimeType, data: await readFile(absolute) };
+  if (sent.data.byteLength === 0) return { ok: false, reason: "the file is empty" };
+  if (raster) {
+    try {
+      sent = await inlinePicture({ mediaType: raster, data: sent.data });
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   // Copied out of the Buffer `readFile` hands back rather than passed
   // along: a Buffer's backing store is wider than a request body accepts,
   // so sending one directly does not compile. The copy costs about a
   // millisecond per megabyte and is what keeps the upload untyped-cast-free.
-  const bytes = new Uint8Array(await readFile(absolute));
-  if (bytes.byteLength === 0) return { ok: false, reason: "the file is empty" };
+  const bytes = new Uint8Array(sent.data);
   if (bytes.byteLength > MAX_PUBLISHED_IMAGE_BYTES) {
     return {
       ok: false,
@@ -110,7 +122,11 @@ export async function readPublishableImage(
         `${describeSize(MAX_PUBLISHED_IMAGE_BYTES)} the publisher accepts for images.`,
     };
   }
-  return { ok: true, mimeType, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  const name = path.basename(spacePath);
+  const filename =
+    sent.mediaType === mimeType ? name : `${path.parse(name).name}.${extensionForMediaType(sent.mediaType)}`;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  return { ok: true, filename, mimeType: sent.mediaType, bytes, sha256 };
 }
 
 /** Finds every image embed in `markdown`, resolves each to a file in the
@@ -158,7 +174,7 @@ export async function collectPublishImages(
       skipped.push({ raw, reason: read.reason });
       continue;
     }
-    const { mimeType, bytes, sha256 } = read;
+    const { filename, mimeType, bytes, sha256 } = read;
     const existing = byDigest.get(sha256);
     if (existing) {
       existing.references.push(reference);
@@ -168,7 +184,7 @@ export async function collectPublishImages(
     byDigest.set(sha256, {
       sha256,
       spacePath,
-      filename: path.basename(spacePath),
+      filename,
       mimeType,
       bytes,
       references: [reference],

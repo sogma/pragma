@@ -32,6 +32,7 @@ import {
   saveChatImage,
 } from "../../src/server/chats.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
+import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 // Chats live in the install-global config directory, so each test gets a
@@ -578,6 +579,24 @@ describe("a chat's images", () => {
       reply: "Seen.",
       lookedAtChatImages: ["A red fox 1.png"],
     });
+  });
+
+  it("hands a turn an AVIF the chat keeps as a WebP, a type a model takes", async () => {
+    const root = space();
+    await chatWithImage(root);
+    const name = await keepChatFile(root, A, "frame.avif", await avif());
+    let read: ChatImageData | undefined;
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "look at it" },
+      async ({ images }) => {
+        read = await images.read(name);
+        return { reply: "Seen." };
+      },
+      { title: untitled },
+    );
+    expect(read?.mediaType).toBe("image/webp");
+    expect(read && (await decoded(read.data))).toEqual({ format: "webp", width: 40, height: 30 });
   });
 
   it("keeps the skills an answer read with it", async () => {

@@ -2092,15 +2092,14 @@ export async function runChatOn(
         );
         continue;
       }
-      const image = await chatImages?.read(each.file);
-      if (!image) {
-        added.push(`(The writer added the image ${name}, which this chat doesn't keep.)`);
+      const image = await chatImages?.read(each.file).catch((error: Error) => error);
+      if (!image || image instanceof Error) {
+        const why = image ? `couldn't be read: ${image.message}` : "this chat doesn't keep";
+        added.push(`(The writer added the image ${name}, which ${why}.)`);
         continue;
       }
       if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
-      const picture = rasterPicture(each.file, image);
-      if (picture) await addImage(`The image ${name} the writer added to this chat:`, picture);
-      else addedImages.push({ caption: `The image ${name} the writer added to this chat:`, ...image });
+      await addImage(`The image ${name} the writer added to this chat:`, image);
       continue;
     }
     const link = itsLink(linkTo, each.path, each.folder);
@@ -2108,9 +2107,10 @@ export async function runChatOn(
       const heading = `The writer attached the folder \`${each.path}\`.${link} It holds:`;
       added.push(attachedText(heading, await reader.list(each.path)));
     } else if (rasterImageMediaTypeForPath(each.path) && copilotAccessOf(libraries, each.path) !== "none") {
-      const image = await readRasterImage(spaceRoot, each.path).catch(() => undefined);
-      if (!image) {
-        added.push(`(The writer attached the image \`${each.path}\`, which isn't there.)`);
+      const image = await readRasterImage(spaceRoot, each.path).catch((error: NodeJS.ErrnoException) => error);
+      if (image instanceof Error) {
+        const why = image.code === "ENOENT" ? "which isn't there" : `which couldn't be read: ${image.message}`;
+        added.push(`(The writer attached the image \`${each.path}\`, ${why}.)`);
         continue;
       }
       if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
@@ -2399,11 +2399,4 @@ async function markedRegions(picture: Picture, named: readonly NamedBox[]) {
   const copy = await processor.markBoxes(picture, named, MARKED_LONGEST);
   const crops = await Promise.all(named.map((region) => processor.crop(picture, region.box)));
   return { copy, crops };
-}
-
-// A file the chat keeps, as a picture an image processor takes: one a raster
-// image's name says it is.
-function rasterPicture(name: string, image: { data: Uint8Array }): Picture | undefined {
-  const mediaType = rasterImageMediaTypeForPath(name);
-  return mediaType && { mediaType, data: image.data };
 }

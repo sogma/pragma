@@ -7,7 +7,7 @@
 // The type is read from the file's signature, as a browser reads it, never
 // from its name: a JPEG saved as `.png` measures as the JPEG it is, as the
 // editor's `<img>` measures it. Header-only: every format below carries these
-// facts in its first bytes or in one small segment.
+// facts in its first bytes or in one small segment or box.
 import type { PixelFormat } from "../protocol/api.ts";
 import type { RasterImageMediaType } from "../protocol/types.ts";
 import type { ByteReader } from "./headerReader.ts";
@@ -18,17 +18,18 @@ export interface ImageDimensions {
 }
 
 const NAMES: Record<RasterImageMediaType, string> = {
-  "image/png": "PNG",
-  "image/gif": "GIF",
-  "image/jpeg": "JPEG",
-  "image/webp": "WebP",
+  "image/png": "a PNG",
+  "image/gif": "a GIF",
+  "image/jpeg": "a JPEG",
+  "image/webp": "a WebP",
+  "image/avif": "an AVIF",
 };
 
 /** A header that doesn't read: no raster signature, a damaged header, or a
  * format this can't name. */
 export class UnreadableImageHeader extends Error {
   constructor(asked: string, mediaType: RasterImageMediaType | undefined, detail: string) {
-    super(`Could not read the ${asked} of ${mediaType ? `a ${NAMES[mediaType]}` : "this file"}: ${detail}`);
+    super(`Could not read the ${asked} of ${mediaType ? NAMES[mediaType] : "this file"}: ${detail}`);
     this.name = "UnreadableImageHeader";
   }
 }
@@ -43,7 +44,20 @@ export function rasterTypeOf(head: Buffer): RasterImageMediaType | undefined {
   if (head.length >= 12 && head.toString("latin1", 0, 4) === "RIFF" && head.toString("latin1", 8, 12) === "WEBP") {
     return "image/webp";
   }
-  return undefined;
+  return isAvif(head) ? "image/avif" : undefined;
+}
+
+// An AVIF opens with an `ftyp` box naming it among its brands: the major
+// brand, or one of the compatible brands after the minor version.
+const AVIF_BRANDS = new Set(["avif", "avis"]);
+
+function isAvif(head: Buffer): boolean {
+  if (head.length < 12 || head.toString("latin1", 4, 8) !== "ftyp") return false;
+  const brandAt = (at: number) => head.toString("latin1", at, at + 4);
+  if (AVIF_BRANDS.has(brandAt(8))) return true;
+  const end = Math.min(head.readUInt32BE(0), head.length);
+  for (let at = 16; at + 4 <= end; at += 4) if (AVIF_BRANDS.has(brandAt(at))) return true;
+  return false;
 }
 
 interface RasterHeader {
@@ -188,13 +202,127 @@ async function jpeg(read: ByteReader): Promise<RasterHeader | string> {
   return "no frame header";
 }
 
+interface IsoBox {
+  type: string;
+  payload: Buffer;
+}
+
+// The boxes inside bytes already read. A box of size 0 runs to the end.
+function* isoBoxes(bytes: Buffer): Generator<IsoBox> {
+  for (let at = 0; at + 8 <= bytes.length; ) {
+    const size = bytes.readUInt32BE(at) || bytes.length - at;
+    if (size < 8 || at + size > bytes.length) return;
+    yield { type: bytes.toString("latin1", at + 4, at + 8), payload: bytes.subarray(at + 8, at + size) };
+    at += size;
+  }
+}
+
+function isoChild(bytes: Buffer, type: string): Buffer | undefined {
+  for (const box of isoBoxes(bytes)) if (box.type === type) return box.payload;
+  return undefined;
+}
+
+// More than any still's item table needs, and a bound on what one read takes.
+const MAX_META = 1024 * 1024;
+
+// The `meta` box's payload: among the top-level boxes, usually right after
+// `ftyp`, though a writer may put it after the picture data.
+async function avifMeta(read: ByteReader): Promise<Buffer | string> {
+  for (let offset = 0, boxes = 0; boxes < 64; boxes++) {
+    const head = await read(offset, 16);
+    if (head.length < 8) break;
+    let size = head.readUInt32BE(0);
+    if (size === 1 && head.length === 16) size = Number(head.readBigUInt64BE(8));
+    if (head.toString("latin1", 4, 8) === "meta") {
+      if (size === 0) size = MAX_META;
+      if (size < 8 || size > MAX_META) return "a meta box of no readable size";
+      return read(offset + 8, size - 8);
+    }
+    if (size < 8) break;
+    offset += size;
+  }
+  return "no meta box";
+}
+
+// The property indices, from 1, each item is associated with.
+function itemProperties(ipma: Buffer): Map<number, number[]> {
+  const wideItems = ipma[0] >= 1;
+  const wideIndices = (ipma[3] & 1) === 1;
+  const items = new Map<number, number[]>();
+  let at = 8;
+  for (let entry = ipma.readUInt32BE(4); entry > 0; entry--) {
+    const item = wideItems ? ipma.readUInt32BE(at) : ipma.readUInt16BE(at);
+    at += wideItems ? 4 : 2;
+    const indices: number[] = [];
+    for (let count = ipma[at++]; count > 0; count--) {
+      indices.push(wideIndices ? ipma.readUInt16BE(at) & 0x7fff : ipma[at] & 0x7f);
+      at += wideIndices ? 2 : 1;
+    }
+    items.set(item, indices);
+  }
+  return items;
+}
+
+const ALPHA_AUXILIARIES = ["urn:mpeg:mpegB:cicp:systems:auxiliary:alpha", "urn:mpeg:hevc:2015:auxid:1"];
+
+// The facts are the primary item's properties: `ispe` its size, before an
+// `irot` a browser applies, so a quarter turn swaps them; `pixi` its channels
+// and depth, else its `av1C`'s flags. Alpha is another item, an auxiliary
+// image a property names. A grid's tiles and an alpha plane carry their own
+// properties, so only the primary item's are read.
+function avifFacts(meta: Buffer): RasterHeader | string {
+  const children = meta.subarray(4);
+  const pitm = isoChild(children, "pitm");
+  const iprp = isoChild(children, "iprp");
+  const ipco = iprp && isoChild(iprp, "ipco");
+  const ipma = iprp && isoChild(iprp, "ipma");
+  if (!pitm || !ipco || !ipma) return "no primary item's properties";
+  const primary = pitm[0] === 0 ? pitm.readUInt16BE(4) : pitm.readUInt32BE(4);
+  const properties = [...isoBoxes(ipco)];
+  const own = (itemProperties(ipma).get(primary) ?? []).map((index) => properties[index - 1]);
+  const property = (type: string) => own.find((box) => box?.type === type)?.payload;
+  const ispe = property("ispe");
+  if (!ispe || ispe.length < 12) return "no size for its primary item";
+  const turned = ((property("irot")?.[0] ?? 0) & 1) === 1;
+  const [width, height] = turned
+    ? [ispe.readUInt32BE(8), ispe.readUInt32BE(4)]
+    : [ispe.readUInt32BE(4), ispe.readUInt32BE(8)];
+  const alpha = properties.some(
+    (box) => box.type === "auxC" && ALPHA_AUXILIARIES.includes(box.payload.toString("latin1", 4).replace(/\0.*$/s, "")),
+  );
+  const pixi = property("pixi");
+  const av1C = property("av1C");
+  if (pixi && pixi.length >= 6) {
+    return { width, height, pixels: { colorModel: pixi[4] === 1 ? "grayscale" : "rgb", alpha, bitDepth: pixi[5] } };
+  }
+  if (av1C && av1C.length >= 3) {
+    const flags = av1C[2];
+    const bitDepth = flags & 0x40 ? (flags & 0x20 ? 12 : 10) : 8;
+    return { width, height, pixels: { colorModel: flags & 0x10 ? "grayscale" : "rgb", alpha, bitDepth } };
+  }
+  return { width, height, pixels: "no pixi or av1C property for its primary item" };
+}
+
+async function avif(read: ByteReader): Promise<RasterHeader | string> {
+  const meta = await avifMeta(read);
+  if (typeof meta === "string") return meta;
+  try {
+    return avifFacts(meta);
+  } catch (error) {
+    if (error instanceof RangeError) return "a truncated meta box";
+    throw error;
+  }
+}
+
 async function rasterHeader(
   read: ByteReader,
   asked: string,
 ): Promise<RasterHeader & { mediaType: RasterImageMediaType }> {
   const head = await read(0, 32);
   const mediaType = rasterTypeOf(head);
-  if (!mediaType) throw new UnreadableImageHeader(asked, undefined, "not a raster image (PNG, GIF, JPEG or WebP)");
+  if (!mediaType) {
+    throw new UnreadableImageHeader(asked, undefined, "not a raster image (PNG, GIF, JPEG, WebP or AVIF)");
+  }
   const header =
     mediaType === "image/png"
       ? png(head)
@@ -202,7 +330,9 @@ async function rasterHeader(
         ? gif(head)
         : mediaType === "image/webp"
           ? webp(head)
-          : await jpeg(read);
+          : mediaType === "image/avif"
+            ? await avif(read)
+            : await jpeg(read);
   if (typeof header === "string") throw new UnreadableImageHeader(asked, mediaType, header);
   return { ...header, mediaType };
 }

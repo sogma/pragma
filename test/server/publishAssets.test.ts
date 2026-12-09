@@ -7,6 +7,7 @@ import {
   type PublishImage,
   rewriteImageEmbeds,
 } from "../../src/server/publishAssets.ts";
+import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -159,6 +160,17 @@ describe("collecting the images a publish has to upload", () => {
     const { images, skipped } = await collect(root, "blog/post.md", "blog", "![L](logo.svg)");
 
     expect(images.map((image) => image.mimeType)).toEqual(["image/svg+xml"]);
+    expect(skipped).toEqual([]);
+  });
+
+  it("sends an AVIF, which the publisher doesn't take, as a WebP named for it", async () => {
+    const root = await space({ "blog/post.md": "", "blog/frame.avif": await avif() });
+
+    const { images, skipped } = await collect(root, "blog/post.md", "blog", "![F](frame.avif)");
+
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({ spacePath: "blog/frame.avif", filename: "frame.webp", mimeType: "image/webp" });
+    expect(await decoded(images[0].bytes)).toEqual({ format: "webp", width: 40, height: 30 });
     expect(skipped).toEqual([]);
   });
 

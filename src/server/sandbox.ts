@@ -94,6 +94,7 @@ import {
   noFileAt,
   notAVideo,
   RASTER_IMAGE_EXTENSIONS,
+  type RasterImageMediaType,
   rasterImageMediaTypeForPath,
   rowWithId,
   type TableColumn,
@@ -110,6 +111,7 @@ import { findResult, highestTake, resultStart, saveResult, takeOf } from "./gene
 import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted } from "./grants.ts";
 import { withHeaderReader } from "./headerReader.ts";
 import { writeDocument } from "./history.ts";
+import { inlinePicture } from "./imageProcessor.ts";
 import { type JobOutcome, type JobRunner, jobRunner, type NewJob } from "./jobRunner.ts";
 import { type JobRecord, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
@@ -264,6 +266,24 @@ async function readClip(filePath: string, mediaType: string, shown: string): Pro
   }
 }
 
+// A raster image as a run carries it: base64, in a type a model takes.
+async function imageValue(mediaType: RasterImageMediaType, data: Uint8Array, shown: string) {
+  try {
+    const picture = await inlinePicture({ mediaType, data });
+    const bytes = Buffer.from(picture.data.buffer, picture.data.byteOffset, picture.data.byteLength);
+    return { mediaType: picture.mediaType, data: bytes.toString("base64") };
+  } catch (error) {
+    throw new SandboxRequestError(400, `"${shown}": ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+// A generation's result as its run is handed it.
+async function resultImage(name: string, data: Buffer): Promise<{ mediaType: string; data: string }> {
+  const mediaType = rasterImageMediaTypeForPath(name);
+  if (!mediaType) return { mediaType: "application/octet-stream", data: data.toString("base64") };
+  return imageValue(mediaType, data, name);
+}
+
 /** Reads a granted target, parsed by its kind. `resolvedTargetPath` is a
  * rooted path (the space written bare), already
  * resolved from its document-relative form; the rooted resolver, not the
@@ -280,7 +300,9 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
 
   try {
     const mediaType = rasterImageMediaTypeForPath(filePath);
-    if (mediaType) return { kind: "image", mediaType, data: (await readFile(filePath)).toString("base64") };
+    if (mediaType) {
+      return { kind: "image", ...(await imageValue(mediaType, await readFile(filePath), resolvedTargetPath)) };
+    }
     const videoType = videoMediaTypeForPath(filePath);
     if (videoType) return { kind: "video", ...(await readClip(filePath, videoType, resolvedTargetPath)) };
     // Not readTableFile: it reads a file that isn't there as an empty one,
@@ -934,7 +956,7 @@ function copyOf(data: Parameters<typeof writeFileAtomic>[1], found: string) {
   };
 }
 
-const IMAGE_NAME_EXTENSION = /\.(png|jpe?g|webp|gif)$/i;
+const IMAGE_NAME_EXTENSION = /\.(png|jpe?g|webp|gif|avif)$/i;
 const VIDEO_NAME_EXTENSION = /\.(mp4|m4v|webm|mov)$/i;
 
 // The folder a generation writes into: the one the document declares for
@@ -1170,10 +1192,9 @@ export async function startSandboxGenerateImage(
       const kept = carried
         ? found
         : path.basename(await saveResult(folderPath, start, digest, take, copyOf(data, found)));
-      const mediaType = rasterImageMediaTypeForPath(kept) ?? "application/octet-stream";
       return {
         found: {
-          image: { mediaType, data: data.toString("base64") },
+          image: await resultImage(kept, data),
           path: `${folder}/${kept}`,
           model,
           take,
@@ -1248,10 +1269,7 @@ async function imageResponse(
   const data = await readFile(filePath);
   const provider = job.provider;
   return {
-    image: {
-      mediaType: rasterImageMediaTypeForPath(file) ?? "application/octet-stream",
-      data: data.toString("base64"),
-    },
+    image: await resultImage(file, data),
     path: `${folder}/${file}`,
     model,
     take,

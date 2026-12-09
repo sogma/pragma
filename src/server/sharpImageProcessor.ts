@@ -3,8 +3,8 @@
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
 import type { RegionBox } from "../protocol/pictureRegions.ts";
-import type { RasterImageMediaType } from "../protocol/types.ts";
-import type { ImageProcessor, NamedBox, Picture } from "./imageProcessor.ts";
+import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
+import type { ImageProcessor, InlinePicture, NamedBox, Picture } from "./imageProcessor.ts";
 
 type Sharp = typeof import("sharp").default;
 
@@ -35,7 +35,7 @@ export function createSharpImageProcessor(): ImageProcessor {
     async crop(picture, box) {
       const { image, width, height } = await open(picture);
       const area = pixels(box, width, height);
-      return encode(image.extract(area), picture.mediaType);
+      return encode(image.extract(area), keptType(picture.mediaType));
     },
 
     async markBoxes(picture, boxes, longest) {
@@ -50,7 +50,12 @@ export function createSharpImageProcessor(): ImageProcessor {
       const marked = sharp(data, {
         raw: { width: info.width, height: info.height, channels: info.channels },
       }).composite([{ input: overlay }]);
-      return encode(marked, picture.mediaType);
+      return encode(marked, keptType(picture.mediaType));
+    },
+
+    async convert(picture, mediaType) {
+      const { image } = await open(picture);
+      return encode(image, mediaType);
     },
   };
 }
@@ -67,12 +72,24 @@ function pixels(box: RegionBox, width: number, height: number) {
   };
 }
 
-// A photo stays a JPEG; anything else becomes a PNG, which keeps clear parts
-// clear, a GIF's included.
-async function encode(image: import("sharp").Sharp, from: RasterImageMediaType): Promise<Picture> {
-  if (from === "image/jpeg") return { mediaType: "image/jpeg", data: await image.jpeg({ quality: 90 }).toBuffer() };
-  if (from === "image/webp") return { mediaType: "image/webp", data: await image.webp({ quality: 90 }).toBuffer() };
-  return { mediaType: "image/png", data: await image.png().toBuffer() };
+// What a crop or a marked copy is encoded as: a photo stays a JPEG, a WebP
+// or an AVIF becomes a WebP, a type a model takes; anything else becomes a
+// PNG, which keeps clear parts clear, a GIF's included.
+function keptType(from: RasterImageMediaType): InlineImageMediaType {
+  if (from === "image/jpeg") return "image/jpeg";
+  return from === "image/webp" || from === "image/avif" ? "image/webp" : "image/png";
+}
+
+async function encode(image: import("sharp").Sharp, mediaType: InlineImageMediaType): Promise<InlinePicture> {
+  const encoded =
+    mediaType === "image/jpeg"
+      ? image.jpeg({ quality: 90 })
+      : mediaType === "image/webp"
+        ? image.webp({ quality: 90 })
+        : mediaType === "image/gif"
+          ? image.gif()
+          : image.png();
+  return { mediaType, data: await encoded.toBuffer() };
 }
 
 // How wide a mention's characters are, in ems of the widest bold sans-serif

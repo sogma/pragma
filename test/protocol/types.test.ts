@@ -11,6 +11,8 @@ import {
   imageMediaTypeForPath,
   isFlowFile,
   isFountainFile,
+  isInlineImage,
+  isInlineImageMediaType,
   isLutFile,
   isMarkdownFile,
   isNewerFormatVersion,
@@ -122,6 +124,7 @@ describe("extensionForMediaType", () => {
       "image/png",
       "image/gif",
       "image/webp",
+      "image/avif",
       "image/svg+xml",
       "video/mp4",
       "video/quicktime",
@@ -131,6 +134,7 @@ describe("extensionForMediaType", () => {
       "png",
       "gif",
       "webp",
+      "avif",
       "svg",
       "mp4",
       "mov",
@@ -145,7 +149,7 @@ describe("extensionForMediaType", () => {
   });
 
   it("names nothing for a type no table lists", () => {
-    expect([extensionForMediaType("audio/mpeg"), extensionForMediaType("image/avif")]).toEqual([undefined, undefined]);
+    expect([extensionForMediaType("audio/mpeg"), extensionForMediaType("image/heic")]).toEqual([undefined, undefined]);
   });
 });
 
@@ -185,6 +189,17 @@ describe("raster and vector images", () => {
     expect(thumbnailKindForPath("art/cover.png")).toBe("image");
     expect(thumbnailKindForPath("art/logo.svg")).toBeUndefined();
     expect(thumbnailKindForPath("take.mp4")).toBe("video");
+  });
+
+  // A browser shows an AVIF and no model takes one, so it is a raster image
+  // that goes to a model converted.
+  it("counts an AVIF a raster image, though not a type an image travels in", () => {
+    expect(rasterImageMediaTypeForPath("shots/Frame.AVIF")).toBe("image/avif");
+    expect(fileKindForPath("shots/frame.avif")).toBe("image");
+    expect(thumbnailKindForPath("shots/frame.avif")).toBe("image");
+    expect(isInlineImageMediaType("image/avif")).toBe(false);
+    expect(isInlineImageMediaType("image/webp")).toBe(true);
+    expect(isInlineImage("image/avif", "AAAA")).toBe(false);
   });
 
   it("names a vector image as one when refusing it as a raster image", () => {

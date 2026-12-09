@@ -15,7 +15,7 @@ import {
   type SogmaFile,
   type SogmaSettingsResult,
 } from "../protocol/publisher.ts";
-import { basenameOf, isLibraryPath } from "../protocol/rootedPath.ts";
+import { isLibraryPath } from "../protocol/rootedPath.ts";
 import {
   flattenSettingsSchema,
   readSettingsToggle,
@@ -214,11 +214,7 @@ export async function runUploadSiteImage(
   if (!read.ok) {
     return { ok: false, message: read.fatal ? read.reason : `Can't use "${imagePath}": ${read.reason}.`, status: 400 };
   }
-  const uploaded = await uploadImage(publisher, site.id, {
-    spacePath: imagePath,
-    filename: basenameOf(imagePath),
-    ...read,
-  });
+  const uploaded = await uploadImage(publisher, site.id, { spacePath: imagePath, ...read });
   if (!uploaded.ok) return { ok: false, message: uploaded.message, status: uploaded.responded ? 400 : 502 };
   if (!uploaded.file.publicId) return { ok: false, message: "The publisher gave the image no public id.", status: 502 };
   return { ok: true, publicId: uploaded.file.publicId, preview: imagePreview(uploaded.file) };
