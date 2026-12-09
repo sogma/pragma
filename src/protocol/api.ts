@@ -609,6 +609,9 @@ export interface SpaceSearchResponse {
 export interface CreateEntryResponse {
   path: string;
   type: "file" | "directory";
+  // The folders above the new entry it made, outermost first: a new
+  // entry's folders are made with it.
+  folders?: string[];
 }
 
 /** What `/api/space/upload` actually wrote. The requested name is a request,
@@ -2154,6 +2157,9 @@ export interface DuplicateEntryRequestBody {
 export interface DeleteEntryRequestBody {
   path: string;
   trash?: boolean;
+  // Removes a folder only while it holds nothing, past the trash, refusing
+  // one that holds anything with a 409.
+  ifEmpty?: boolean;
 }
 
 export interface LinkedFromRequestBody {

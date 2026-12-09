@@ -8,7 +8,7 @@
 // routes at the end refuse a library outright, and the rest skip that
 // bookkeeping for one.
 import { constants, createWriteStream, existsSync, readFileSync, statSync } from "node:fs";
-import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -76,7 +76,13 @@ import {
   resolveSiteForPath,
 } from "../sites.ts";
 import { keepSpaceBookmarks } from "../spaceBookmarks.ts";
-import { findNameCollision, moveEntryToTrash, resolveWithinSpace, uniqueEntryName } from "../spaceFiles.ts";
+import {
+  findNameCollision,
+  foldersToMake,
+  moveEntryToTrash,
+  resolveWithinSpace,
+  uniqueEntryName,
+} from "../spaceFiles.ts";
 import { type ReferenceRewriteResult, readRewriteRestore, rewriteMovedReferences } from "../spaceReferences.ts";
 import {
   duplicateStructureEntry,
@@ -88,6 +94,7 @@ import {
   writeStructure,
 } from "../structure.ts";
 import { isSpaceListedFile, spaceListing } from "../tree.ts";
+import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
@@ -208,20 +215,35 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const parentDir = parent.filePath;
     const targetPath = path.join(parentDir, entryName);
 
-    // Guarded on the parent existing because this is the one route handed
-    // a parent that doesn't: `mkdir` below is recursive, so creating
-    // `notes/2026/` in one gesture is legal and nothing there can collide.
-    if (existsSync(parentDir) && findNameCollision(parentDir, entryName)) {
+    // The one route handed a parent that may not be there: a new entry's
+    // folders are made with it, so `notes/2026/a.md` is one gesture. Only
+    // an existing parent can hold a name that collides.
+    const above = foldersToMake(parentDir);
+    if ("blocked" in above) {
+      const there = formatWithinRoot(parent, above.blocked);
+      return c.text(
+        statSync(above.blocked).isDirectory() ? `"${there}" is already there` : `"${there}" is a file`,
+        409,
+      );
+    }
+    if (above.make.length === 0 && findNameCollision(parentDir, entryName)) {
       return c.text("Already exists", 409);
     }
+    const folders = above.make.map((made) => formatWithinRoot(parent, made));
+    if (folders.length > 0) recordWrite(folders[0], above.make[0]);
 
     if (body.type === "directory") {
       await mkdir(targetPath, { recursive: true });
     } else {
+      await mkdir(parentDir, { recursive: true });
       await writeFile(targetPath, typeof body.content === "string" ? body.content : "", { flag: "wx" });
     }
 
-    return c.json<CreateEntryResponse>({ path: formatWithinRoot(parent, targetPath), type: body.type });
+    return c.json<CreateEntryResponse>({
+      path: formatWithinRoot(parent, targetPath),
+      type: body.type,
+      ...(folders.length > 0 && { folders }),
+    });
   });
 
   // Bytes into a root, the only write route whose body isn't JSON; picks a
@@ -496,6 +518,17 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     if (targetPath === target.rootDir) return c.text("Cannot delete the root itself", 400);
     if (!existsSync(targetPath)) return c.text("Not found", 404);
+    // An empty folder holds nothing to restore, so it skips the trash; the
+    // removal itself refuses a folder that holds anything by then.
+    if (body.ifEmpty === true) {
+      const removed = await rmdir(targetPath).then(
+        () => true,
+        () => false,
+      );
+      if (!removed) return c.text("Not empty", 409);
+      await forgetEntry(spaceRoot, target);
+      return c.json<DeleteEntryResponse>({ path: formatWithinRoot(target, targetPath), pendingUnpublish: 0 });
+    }
 
     // Published documents are captured before they're gone — afterwards
     // there is no frontmatter left to read an id from. Best-effort and never

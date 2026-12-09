@@ -11,14 +11,16 @@
   flex-wrap: wrap;
 }
 
-/* The rows run to the card's edges, the lines between them the card's. */
+/* The rows run to the card's edges, the lines between them the card's. The
+   line under the last is the footer's, so a card with no footer ends on
+   its last row. */
 .chat-changes-list {
   display: flex;
   flex-direction: column;
   margin: 0 -8px;
   padding: 0;
   list-style: none;
-  border-block: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-color);
 }
 
 .chat-change {
@@ -276,6 +278,9 @@ button.chat-change-line:hover {
 
 .chat-changes .chat-confirm-actions {
   flex-wrap: wrap;
+  margin: -8px -8px 0;
+  padding: 8px 8px 0;
+  border-top: 1px solid var(--border-color);
 }
 
 /* A change's tab (view/panes/proposalPane.ts) is a version's page; these

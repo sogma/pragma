@@ -973,6 +973,19 @@ export async function postDeleteEntry(path: string, trash: boolean): Promise<Del
   });
 }
 
+/** Removes the folder at `path` while it holds nothing, past the trash:
+ * false when it holds anything, or can't be removed. */
+export async function postRemoveEmptyFolder(path: string): Promise<boolean> {
+  return request<DeleteEntryResponse>("/api/space/delete", {
+    method: "POST",
+    body: { path, ifEmpty: true } satisfies DeleteEntryRequestBody,
+    fallback: "Couldn't remove the folder",
+  }).then(
+    () => true,
+    () => false,
+  );
+}
+
 /** What links into `paths` from outside them: what deleting them would break. */
 export async function fetchLinkedFrom(paths: readonly string[]): Promise<LinkedFromResponse> {
   return request<LinkedFromResponse>("/api/space/linked-from", {

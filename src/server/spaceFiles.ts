@@ -69,6 +69,21 @@ export function findNameCollision(dir: string, name: string, exempt?: string): s
   return undefined;
 }
 
+/** The folders `dir` and those above it need made, outermost first, or the
+ * entry in the way of the first: a file where a folder goes, or an entry
+ * holding the first missing name in another case, as names fold. */
+export function foldersToMake(dir: string): { make: string[] } | { blocked: string } {
+  const make: string[] = [];
+  let at = dir;
+  for (let up = path.dirname(at); !existsSync(at) && up !== at; up = path.dirname(at)) {
+    make.unshift(at);
+    at = up;
+  }
+  if (!statSync(at).isDirectory()) return { blocked: at };
+  const clash = make.length > 0 ? findNameCollision(at, path.basename(make[0])) : undefined;
+  return clash === undefined ? { make } : { blocked: path.join(at, clash) };
+}
+
 /** Writes a file without ever leaving a half-written one behind: a plain
  * writeFile truncates first, so a failure partway destroys the old content.
  * A temp file renamed over the target means a reader sees the whole old file

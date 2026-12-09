@@ -18,26 +18,30 @@ export interface SpaceWalk {
 export async function walkSpace(dir: string, unreadable: "skip" | "fail"): Promise<SpaceWalk> {
   const files: string[] = [];
   const folders: string[] = [];
-  const walk = async (absolute: string, relative: string): Promise<void> => {
+  // Whether the folder was there to list. One removed since its parent was
+  // listed is no part of the space, and no failure: a write landing mid-walk
+  // would otherwise fail the walk.
+  const walk = async (absolute: string, relative: string): Promise<boolean> => {
     let listed: Dirent[];
     try {
       listed = await readdir(absolute, { withFileTypes: true });
     } catch (error) {
+      if (relative !== "" && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
       if (unreadable === "fail") throw error;
-      return;
+      return true;
     }
     await Promise.all(
       listed.map(async (entry) => {
         if (isHiddenName(entry.name) || entry.isSymbolicLink()) return;
         const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
         if (entry.isDirectory()) {
-          folders.push(child);
-          await walk(path.join(absolute, entry.name), child);
+          if (await walk(path.join(absolute, entry.name), child)) folders.push(child);
         } else if (entry.isFile()) {
           files.push(child);
         }
       }),
     );
+    return true;
   };
   await walk(dir, "");
   return { files, folders };

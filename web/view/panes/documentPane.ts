@@ -311,9 +311,9 @@ export interface DocumentPane extends EditorPane {
   // many changes it shows, or undefined when `edit` is for a file this pane
   // isn't showing.
   propose(edit: ProposedFileEdit, onSettled: (outcome: ProposalOutcome) => void, apply?: boolean): number | undefined;
-  // Accepts or rejects what is left of the proposal drawn over the open
-  // file, out of reading view; false when none is.
-  decideProposal(accept: boolean): boolean;
+  // Accepts or rejects what is left of the proposal drawn over `path`, out
+  // of reading view; false when this pane shows another file or none is.
+  decideProposal(path: string, accept: boolean): boolean;
   // Puts `text` in place of the open file's, title and properties among it,
   // as one edit undo takes back, saved as a restore. False with no document
   // open to take it.
@@ -1668,7 +1668,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     apply: boolean,
     userEvent?: string,
   ): number | undefined {
-    if (!current || current.path !== edit.path) return undefined;
+    // By the tab's address: a skill's tab has that and no path.
+    if (current?.key !== edit.path) return undefined;
     const model = current.model;
     // The whole file the editor holds in Source mode takes a rewrite whole,
     // its title and properties changes among the text's.
@@ -1841,8 +1842,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       return (model && formatOf(model).menu) ?? [];
     },
     propose: (edit, onSettled, apply = false) => showProposal(edit, onSettled, apply),
-    decideProposal(accept) {
-      if (!current || !hasProposal(view.state)) return false;
+    decideProposal(path, accept) {
+      if (current?.key !== path || !hasProposal(view.state)) return false;
       if (view.state.readOnly) deps.leaveReadingView();
       if (accept) acceptAll(view);
       else rejectAll(view);

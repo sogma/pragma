@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -48,6 +49,37 @@ describe("API contract — written entries", () => {
     const deleted = await post("/api/space/delete", { path: "written/c.md" });
     expect(deleted.status).toBe(200);
     expect(named(deleted)).toEqual(["written/c.md"]);
+  });
+
+  // The copilot's Undo removes the folders a new file came with, once empty.
+  it("makes a new file's folders, names the outermost, and removes an empty folder past the trash", async () => {
+    const created = await post("/api/space/create", { parentPath: "written/new/deeper", name: "c.md", type: "file" });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({
+      path: "written/new/deeper/c.md",
+      type: "file",
+      folders: ["written/new", "written/new/deeper"],
+    });
+    expect(named(created).sort()).toEqual(["written/new", "written/new/deeper"]);
+
+    const full = await post("/api/space/delete", { path: "written/new/deeper", ifEmpty: true });
+    expect(full.status).toBe(409);
+    expect((await post("/api/space/delete", { path: "written/new/deeper/c.md" })).status).toBe(200);
+    const trashed = async () => (await (await fetch(`${testServer.baseUrl}/api/space/trash`)).json()).entries.length;
+    const before = await trashed();
+    const emptied = await post("/api/space/delete", { path: "written/new/deeper", ifEmpty: true });
+    expect(emptied.status).toBe(200);
+    expect(named(emptied)).toEqual(["written/new/deeper"]);
+    expect((await post("/api/space/delete", { path: "written/new", ifEmpty: true })).status).toBe(200);
+    expect(await trashed()).toBe(before);
+    expect(existsSync(path.join(testServer.spaceRoot, "written/new"))).toBe(false);
+
+    // A folder there in another case, or a file, is in the way.
+    await mkdir(path.join(testServer.spaceRoot, "Caps"));
+    const clash = await post("/api/space/create", { parentPath: "caps/x", name: "d.md", type: "file" });
+    expect(clash.status).toBe(409);
+    expect(await clash.text()).toBe('"Caps" is already there');
+    expect(existsSync(path.join(testServer.spaceRoot, "caps"))).toBe(false);
   });
 
   it("names the space's top folder as an empty path", async () => {

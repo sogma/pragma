@@ -13,10 +13,16 @@ import type {
   ProposedFileEdit,
   TurnChange,
 } from "../../src/protocol/api.ts";
-import { waitingChanges } from "../../src/protocol/copilotRules.ts";
+import { type WaitReason, waitReasons } from "../../src/protocol/copilotRules.ts";
 import { isWithin } from "../../src/protocol/rootedPath.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
-import { postCreateEntry, postSkillFile, putFile, SaveConflictError } from "../core/apiClient.ts";
+import {
+  postCreateEntry,
+  postRemoveEmptyFolder,
+  postSkillFile,
+  putFile,
+  SaveConflictError,
+} from "../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts";
 import { folderTitle, joinSpacePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
@@ -99,6 +105,7 @@ interface Row {
   readonly needs: readonly number[];
   // Decided by the writer, as every change is in Suggesting.
   readonly held: boolean;
+  readonly waits: WaitReason | undefined;
   step: Step;
   // Written at some point in Editing, whatever an undo did since.
   made: boolean;
@@ -136,7 +143,8 @@ const changes = (count: number) => countText(count, "change");
 const reason = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[], mode: Mode): ChangeSet {
-  const held = waitingChanges(turn, mode);
+  const waits = waitReasons(turn, mode);
+  const held = waits.map((reason) => reason !== undefined);
   // A card whose every change waits reads as Suggesting's.
   const proposing = held.every(Boolean);
   const rows: Row[] = turn.map((change, index) => {
@@ -152,6 +160,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       after: creates ? (change.content ?? "") : change.newContent,
       needs: change.needs ?? [],
       held: held[index],
+      waits: waits[index],
       step: { at: "pending" },
       made: false,
       current: -1,
@@ -186,6 +195,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   let busy = false;
   let touched = false;
+  // The folders the card's new entries were made in, each removed again once
+  // an undo leaves it empty.
+  const madeFolders = new Set<string>();
   let gone = false;
   let reach: Reach | undefined;
   // The notes one action gathers, kept together once it is done.
@@ -286,6 +298,24 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     button.addEventListener("pointerleave", () => setReach(undefined));
     const line = el("div", "chat-change-note chat-change-outside");
     line.append(el("span", "", "Outside this chat's context."), button);
+    return line;
+  }
+
+  // Why Editing left a row for the writer, while they have yet to decide it.
+  // Suggesting needs no line: there every change waits.
+  function waitLine(row: Row): HTMLElement | undefined {
+    if (mode !== "editing" || !decides(row)) return undefined;
+    const why =
+      row.waits === "instructions"
+        ? "Instructions for the Copilot, so it waits for you."
+        : row.waits === "skill"
+          ? "One of the Copilot's skills, so it waits for you."
+          : row.waits === "needs" && needsOf(row).some(decides)
+            ? "Needs a change that waits for you."
+            : undefined;
+    if (why === undefined) return undefined;
+    const line = el("div", "chat-change-note chat-change-waits");
+    line.append(el("span", "", why));
     return line;
   }
 
@@ -569,6 +599,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     const created = isSpaceSkillAddress(row.path)
       ? await postSkillFile(row.path, content ?? "")
       : await postCreateEntry(parentPath, name, type, type === "file" ? content : undefined);
+    for (const folder of created.folders ?? []) madeFolders.add(folder);
     row.path = created.path;
     row.step = { at: "applied", how: "created" };
     return created;
@@ -610,6 +641,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       const trashed = await deps.trashEntry(row.path);
       if (!trashed) return;
       row.step = { at: "undone", ...(trashed.unpublishNote ? { why: trashed.unpublishNote } : {}) };
+      await removeEmptyFolders();
       return noted(`(The writer undid creating "${row.path}"; it's in the Trash.)`);
     }
     if (step.how === "written") {
@@ -624,6 +656,12 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       return noted(`(The writer undid your edit to "${row.path}".)`);
     }
     await undoOnScreen(row);
+  }
+
+  // Deepest first, so a folder emptied by removing the one inside it goes too.
+  async function removeEmptyFolders(): Promise<void> {
+    const deepest = [...madeFolders].sort((a, b) => b.split("/").length - a.split("/").length);
+    for (const folder of deepest) if (await postRemoveEmptyFolder(folder)) madeFolders.delete(folder);
   }
 
   // The reverse of an edit made over the open document, made the same way,
@@ -915,7 +953,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
     const note = noteOf(row);
     if (note) item.append(note);
-    const outside = outsideLine(row);
+    const outside = outsideLine(row) ?? waitLine(row);
     if (outside) item.append(outside);
     return item;
   }

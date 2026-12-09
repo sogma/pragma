@@ -1,3 +1,4 @@
+import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type { SelectedRange } from "../../src/protocol/api.ts";
 import type { ChatViewContext, SelectedFile, Tab } from "./apiClient.ts";
 import { scopeOfTab } from "./tabContext.ts";
@@ -34,6 +35,13 @@ function paneView(
   if (activeTab.kind === "applet") return { view: "applet", path: activeTab.path };
   if (activeTab.kind === "flow") return { view: "flow", path: activeTab.path, node: selection?.node };
   if (activeTab.kind === "table") return { view: "table", path: activeTab.path };
+  // A space skill's file reads as a document, by its address; a user skill's
+  // is only read in Pragma, so the copilot is told of none.
+  if (activeTab.kind === "skill") {
+    return isSpaceSkillAddress(activeTab.address)
+      ? { view: "document", path: activeTab.address, selection: selection?.range }
+      : { view: "none" };
+  }
   return activePath !== undefined
     ? { view: "document", path: activePath, selection: selection?.range }
     : { view: "none" };

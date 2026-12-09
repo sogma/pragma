@@ -18,21 +18,35 @@ function isSkillPath(path: string): boolean {
   return skills !== undefined && isNamed(agents, AGENTS_FOLDER) && isNamed(skills, SKILLS_FOLDER);
 }
 
-/** Which of a turn's changes wait for the writer to decide: every one in
- * Suggesting, and in Editing a change to a rules file or outside the chat's
- * folders and every change that needs one, so the copilot never rewrites its
- * own instructions, nor reaches past what it was let change, unseen. */
-export function waitingChanges(turn: readonly TurnChange[], mode: "suggesting" | "editing"): boolean[] {
-  const waits: boolean[] = [];
+/** Why a change waits for the writer to decide it: it falls outside the
+ * chat's folders, it is an `AGENTS.md` or a skill's file, it needs a change
+ * that waits, or the mode is Suggesting. The first that holds is the one
+ * given, so a change waits in Editing exactly when it has a reason other
+ * than the mode. */
+export type WaitReason = "outside" | "instructions" | "skill" | "needs" | "suggesting";
+
+/** Why each of a turn's changes waits, undefined for one Editing writes as
+ * the reply arrives. The copilot's tools and its change card both ask here,
+ * so the copilot never rewrites its own instructions, nor reaches past what
+ * it was let change, unseen. */
+export function waitReasons(turn: readonly TurnChange[], mode: "suggesting" | "editing"): (WaitReason | undefined)[] {
+  const reasons: (WaitReason | undefined)[] = [];
   for (const change of turn) {
     const target =
       change.kind === "edit" ? change.path : change.parentPath ? `${change.parentPath}/${change.name}` : change.name;
-    waits.push(
-      mode === "suggesting" ||
-        change.outside !== undefined ||
-        isCopilotRulesFile(target) ||
-        (change.needs ?? []).some((need) => waits[need]),
+    reasons.push(
+      change.outside !== undefined
+        ? "outside"
+        : isAgentsFile(target)
+          ? "instructions"
+          : isSkillPath(target)
+            ? "skill"
+            : (change.needs ?? []).some((need) => reasons[need] !== undefined)
+              ? "needs"
+              : mode === "suggesting"
+                ? "suggesting"
+                : undefined,
     );
   }
-  return waits;
+  return reasons;
 }

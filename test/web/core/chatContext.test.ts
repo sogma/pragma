@@ -89,6 +89,19 @@ describe("chatViewContext", () => {
     expect(chatViewContext({ kind: "empty" }, undefined, undefined)).toEqual({ view: "none" });
   });
 
+  // The server drops one the copilot may not read, as in a space nobody trusted.
+  it("names a space skill's tab as a document by its address, with its range, and a user skill's as none", () => {
+    const range = { startLine: 3, startColumn: 1, endLine: 3, endColumn: 5 };
+    const address = ".agents/skills/review/SKILL.md";
+    expect(chatViewContext({ kind: "skill", address }, "notes/old.md", { range })).toEqual({
+      view: "document",
+      path: address,
+      selection: range,
+    });
+    const user = { kind: "skill" as const, address: "user:.agents/skills/outline/SKILL.md" };
+    expect(chatViewContext(user, "notes/old.md", undefined)).toEqual({ view: "none" });
+  });
+
   // The server drops one from a library the copilot may not see.
   it("names a library's file in its own view, by its address", () => {
     const tabs: [Tab, ChatViewContext][] = [

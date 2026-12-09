@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TurnChange } from "../../../src/protocol/api.ts";
-import { postCreateEntry, postSkillFile, putFile, SaveConflictError } from "../../../web/core/apiClient.ts";
+import {
+  postCreateEntry,
+  postRemoveEmptyFolder,
+  postSkillFile,
+  putFile,
+  SaveConflictError,
+} from "../../../web/core/apiClient.ts";
 import type { ChangeView } from "../../../web/core/changeView.ts";
 import type { ProposalLine, ProposalLines, ProposalOutcome } from "../../../web/editProposal.ts";
 import {
@@ -15,6 +21,7 @@ import {
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postCreateEntry: vi.fn(),
+  postRemoveEmptyFolder: vi.fn(),
   postSkillFile: vi.fn(),
   putFile: vi.fn(),
 }));
@@ -97,6 +104,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (parent, name, type) => ({ path: parent ? `${parent}/${name}` : name, type }));
   vi.mocked(putFile).mockReset().mockResolvedValue({ revision: "r2" });
+  vi.mocked(postRemoveEmptyFolder).mockReset().mockResolvedValue(false);
   vi.mocked(postSkillFile)
     .mockReset()
     .mockImplementation(async (address) => ({ path: address, type: "file" }));
@@ -570,6 +578,39 @@ describe("a turn's changes in Editing", () => {
     revision: "r1",
   };
 
+  it("removes the folders a new file came with once an undo leaves them empty, deepest first", async () => {
+    const there = new Set(["cast", "cast/leads", "cast/leads/Mara.md", "cast/leads/Jon.md"]);
+    vi.mocked(postCreateEntry).mockImplementation(async (parent, name, type) => ({
+      path: `${parent}/${name}`,
+      type,
+      ...(name === "Mara.md" && { folders: ["cast", "cast/leads"] }),
+    }));
+    const tried: string[] = [];
+    vi.mocked(postRemoveEmptyFolder).mockImplementation(async (folder) => {
+      tried.push(folder);
+      if ([...there].some((entry) => entry.startsWith(`${folder}/`))) return false;
+      return there.delete(folder);
+    });
+    const trashEntry = vi.fn(async (path: string) => {
+      there.delete(path);
+      return {};
+    });
+    const sheets: TurnChange[] = [
+      { kind: "create", parentPath: "cast/leads", name: "Mara.md", type: "file", content: "# Mara\n" },
+      { kind: "create", parentPath: "cast/leads", name: "Jon.md", type: "file", content: "# Jon\n" },
+    ];
+    const { set } = setup(sheets, "editing", { trashEntry });
+    await set.start();
+
+    button(set, "cast/leads/Mara.md", "undo")?.click();
+    await vi.waitFor(() => expect(tried).toEqual(["cast/leads", "cast"]));
+    expect(there.has("cast/leads")).toBe(true);
+
+    button(set, "cast/leads/Jon.md", "undo")?.click();
+    await vi.waitFor(() => expect(tried).toEqual(["cast/leads", "cast", "cast/leads", "cast"]));
+    expect([...there]).toEqual([]);
+  });
+
   it("holds a change to an AGENTS.md for the writer, and writes the rest", async () => {
     const { set } = setup([RULES, OUTLINE], "editing");
     await set.start();
@@ -640,6 +681,33 @@ describe("a turn's changes in Editing", () => {
       expect(oneDeps.tabs.openEntryBeside).toHaveBeenCalledWith(".agents/skills/critique/SKILL.md"),
     );
     expect(oneDeps.revealCreatedEntry).not.toHaveBeenCalled();
+  });
+
+  it("says under each row Editing left why it waits, until it's decided", async () => {
+    const rules: TurnChange = { kind: "create", parentPath: "", name: "AGENTS.md", type: "file" };
+    const note: TurnChange = { kind: "create", parentPath: "", name: "notes.md", type: "file", needs: [0] };
+    const skill: TurnChange = {
+      kind: "edit",
+      path: ".agents/skills/review/SKILL.md",
+      before: "Steps.\n",
+      newContent: "More steps.\n",
+      revision: "r2",
+    };
+    const { set } = setup([rules, note, skill, OUTLINE], "editing");
+    await set.start();
+    const why = (path: string) => item(set, path).querySelector(".chat-change-waits")?.textContent;
+    expect(why("AGENTS.md")).toBe("Instructions for the Copilot, so it waits for you.");
+    expect(why("notes.md")).toBe("Needs a change that waits for you.");
+    expect(why(skill.path)).toBe("One of the Copilot's skills, so it waits for you.");
+    expect(why("outline.md")).toBeUndefined();
+
+    button(set, "AGENTS.md", "apply")?.click();
+    await vi.waitFor(() => expect(why("AGENTS.md")).toBeUndefined());
+    expect(why("notes.md")).toBeUndefined();
+
+    // Suggesting says none: every change waits there.
+    const { set: suggesting } = setup([rules], "suggesting");
+    expect(suggesting.element.querySelector(".chat-change-waits")).toBeNull();
   });
 
   it("draws an AGENTS.md open in the editor over it, to decide there, instead of applying it", async () => {

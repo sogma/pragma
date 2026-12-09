@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TurnChange } from "../../src/protocol/api.ts";
-import { isCopilotRulesFile, waitingChanges } from "../../src/protocol/copilotRules.ts";
+import { isCopilotRulesFile, waitReasons } from "../../src/protocol/copilotRules.ts";
 
 describe("isCopilotRulesFile", () => {
   it("is any AGENTS.md, in any case, and no other filename", () => {
@@ -21,7 +21,7 @@ describe("isCopilotRulesFile", () => {
   });
 });
 
-describe("waitingChanges", () => {
+describe("waitReasons", () => {
   const edit = (path: string, needs?: number[]): TurnChange => ({
     kind: "edit",
     path,
@@ -38,18 +38,19 @@ describe("waitingChanges", () => {
     ...(needs && { needs }),
   });
 
-  it("holds every change in Suggesting", () => {
-    expect(waitingChanges([edit("a.md"), create("", "b.md")], "suggesting")).toEqual([true, true]);
+  it("holds every change in Suggesting, each by its own reason where it has one", () => {
+    const turn = [edit("a.md"), create("", "AGENTS.md"), edit(".agents/skills/x/SKILL.md"), edit("b.md", [1])];
+    expect(waitReasons(turn, "suggesting")).toEqual(["suggesting", "instructions", "skill", "needs"]);
   });
 
   it("holds a rules file in Editing, and what needs it, however far down", () => {
     const turn = [create("", "notes"), create("notes", "AGENTS.md", [0]), edit("a.md", [1]), edit("b.md", [2])];
-    expect(waitingChanges(turn, "editing")).toEqual([false, true, true, true]);
+    expect(waitReasons(turn, "editing")).toEqual([undefined, "instructions", "needs", "needs"]);
   });
 
   it("holds a change outside the chat's folders in Editing, the space's own scope included, and what needs it", () => {
     const turn = [{ ...create("kai", "x.md"), outside: "kai" }, edit("a.md", [0]), { ...edit("b.md"), outside: "" }];
-    expect(waitingChanges(turn, "editing")).toEqual([true, true, true]);
-    expect(waitingChanges([edit("c.md")], "editing")).toEqual([false]);
+    expect(waitReasons(turn, "editing")).toEqual(["outside", "needs", "outside"]);
+    expect(waitReasons([edit("c.md")], "editing")).toEqual([undefined]);
   });
 });

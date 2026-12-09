@@ -12,7 +12,7 @@ import {
   saveGlobalConfig,
 } from "../../src/config/loadConfig.ts";
 import type { ChatResponse, CopilotAccess } from "../../src/protocol/api.ts";
-import { waitingChanges } from "../../src/protocol/copilotRules.ts";
+import { waitReasons } from "../../src/protocol/copilotRules.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
@@ -1908,31 +1908,30 @@ describe("runChatOn", () => {
     const create = (parentPath: string, name: string, type = "file", content?: string) =>
       call("propose_create_document", { parentPath, name, type, ...(content !== undefined && { content }) });
 
-    it("hands back every change, a file in a folder only once the folder is proposed", async () => {
+    it("hands back every change, a file's new folders made with it", async () => {
       await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
       const model = scripted([
-        create("cast", "mara.md", "file", "# Mara\n"),
-        create("", "cast", "directory"),
-        create("cast", "mara.md", "file", "# Mara\n"),
+        create("cast/leads", "mara.md", "file", "# Mara\n"),
+        create("", "props", "directory"),
+        create("props", "list.md", "file", "# Props\n"),
         create("", "jon.md", "file", "# Jon\n"),
         call("read_space_file", { path: "outline.md" }),
-        call("propose_edit_file", { path: "outline.md", newContent: "# Outline\n\n[[cast/mara]]\n" }),
+        call("propose_edit_file", { path: "outline.md", newContent: "# Outline\n\n[[cast/leads/mara]]\n" }),
         { text: "Proposed the sheets and the link." },
       ]);
 
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheets");
 
       expect(result.changes?.map((change) => (change.kind === "create" ? change.name : change.path))).toEqual([
-        "cast",
         "mara.md",
+        "props",
+        "list.md",
         "jon.md",
         "outline.md",
       ]);
-      expect(toolOutput(model, 1)).toBe(
-        "Nothing was proposed: there's no folder `cast`: propose creating it first, then the file in it.",
-      );
-      // A file in a folder made this turn needs the folder.
-      expect(result.changes?.map((change) => change.needs)).toEqual([undefined, [0], undefined, undefined]);
+      expect(toolOutput(model, 1)).toBe("Proposed `cast/leads/mara.md`.");
+      // A file in a folder proposed this turn needs the folder.
+      expect(result.changes?.map((change) => change.needs)).toEqual([undefined, undefined, [1], undefined, undefined]);
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("call the tool once for each");
     });
 
@@ -1971,12 +1970,14 @@ describe("runChatOn", () => {
 
     it("names a new file as the create route will, and refuses one it would refuse", async () => {
       await writeFile(path.join(spaceRoot, "jon.md"), "# Jon\n", "utf8");
+      await mkdir(path.join(spaceRoot, "Kits"));
       const model = scripted([
         create("", "Mara"),
         create("", "JON.md"),
         create("", "a:b.md"),
-        create("nowhere", "x.md"),
+        create("kits/a", "x.md"),
         create("note.md", "x.md"),
+        create("note.md/sub", "x.md"),
         { text: "ok" },
       ]);
 
@@ -1990,9 +1991,10 @@ describe("runChatOn", () => {
         "Nothing was proposed: A name can't contain < > : \" | ? * or control characters.",
       );
       expect(toolOutput(model, 4)).toBe(
-        "Nothing was proposed: there's no folder `nowhere`: propose creating it first, then the file in it.",
+        "Nothing was proposed: `Kits` is already there, spelled that way: put the entry in it.",
       );
       expect(toolOutput(model, 5)).toBe("Nothing was proposed: `note.md` is a file, not a folder.");
+      expect(toolOutput(model, 6)).toBe("Nothing was proposed: there's no folder at note.md/sub in the space.");
     });
 
     // A Flow, Table or Applet is checked against the turn's other proposals
@@ -2169,7 +2171,7 @@ describe("runChatOn", () => {
           ["y.md", "projects/kai"],
           ["z.md", undefined],
         ]);
-        expect(waitingChanges(result.changes ?? [], "editing")).toEqual([true, true, false]);
+        expect(waitReasons(result.changes ?? [], "editing")).toEqual(["outside", "outside", undefined]);
         expect(toolOutput(model, 1)).toContain(
           "Proposed `projects/kai/drafts/x.md`. It's outside what this chat may change, in the scope " +
             "`projects/kai`, so it waits for the writer, in Editing too: they may accept it, and may let this " +
@@ -2706,14 +2708,13 @@ describe("runChatOn", () => {
             input: { path: "user:.agents/skills/outline/SKILL.md", newContent: "x" },
           },
         },
-        { toolCall: { name: "read_space_file", input: { path: SKILL } } },
         { text: "Done." },
       ]);
 
       const result = await runChatOn(model, spaceRoot, folder(), [], "change the skill");
 
       expect(toolOutput(model, 1)).toBe(
-        `Nothing was proposed: read \`${SKILL}\` whole first, with read_skill, so your edit is based on all of it.`,
+        `Nothing was proposed: read \`${SKILL}\` whole first, with read_skill or read_space_file, so your edit is based on all of it.`,
       );
       expect(toolOutput(model, 3)).toBe(
         "Nothing was proposed: this leaves the skill's SKILL.md with problems. Fix them, then propose it again.\n" +
@@ -2723,7 +2724,6 @@ describe("runChatOn", () => {
       expect(toolOutput(model, 5)).toBe(
         "A user skill is only read in Pragma: describe the change for the writer to make.",
       );
-      expect(toolOutput(model, 6)).toContain(`There's no file at ${SKILL}`);
       expect(result.changes).toBeUndefined();
     });
 
@@ -2774,7 +2774,7 @@ describe("runChatOn", () => {
           needs: [0],
         },
       ]);
-      expect(waitingChanges(result.changes ?? [], "editing")).toEqual([true, true]);
+      expect(waitReasons(result.changes ?? [], "editing")).toEqual(["skill", "skill"]);
     });
 
     it("take a new Markdown file, refusing a folder, a script, a taken name and a skill it can't read", async () => {
@@ -2810,6 +2810,57 @@ describe("runChatOn", () => {
       expect(result.changes).toEqual([
         { kind: "create", parentPath: ".agents/skills/review", name: "tips.md", type: "file", content: "Tips." },
       ]);
+    });
+
+    it("read with read_space_file by their address, a read an edit may be based on", async () => {
+      trust(true);
+      const SKILL = ".agents/skills/review/SKILL.md";
+      const next = "---\nname: review\ndescription: Reviews a draft.\n---\n\nQuokka steps, twice.\n";
+      const model = scripted([
+        { toolCall: { name: "read_space_file", input: { path: SKILL } } },
+        { toolCall: { name: "propose_edit_file", input: { path: SKILL, newContent: next } } },
+        { text: "Proposed." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, folder(), [], "improve the review skill");
+
+      expect(toolOutput(model, 1)).toContain("Quokka steps.");
+      expect(toolOutput(model, 2)).toBe(`Proposed the edit to \`${SKILL}\`.`);
+      expect(result.changes).toMatchObject([{ kind: "edit", path: SKILL, newContent: next }]);
+      expect(result.usedSkills).toEqual(["review"]);
+    });
+
+    // Open in a tab, a skill's file is the open document, for any chat.
+    it("open in a tab are read and changed with the document's tools, and are no file untrusted", async () => {
+      const SKILL = ".agents/skills/review/SKILL.md";
+      const open: EditorContext = { view: "document", filePath: path.join(spaceRoot, SKILL) };
+      const next = "---\nname: review\ndescription: Reviews a draft.\n---\n\nQuokka steps, twice.\n";
+      trust(true);
+      const model = scripted([
+        { toolCall: { name: "read_current_document", input: {} } },
+        { toolCall: { name: "edit_current_document", input: { newContent: next } } },
+        { text: "Proposed." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, open, [], "improve this skill", {
+        mode: "editing",
+        scope: "projects",
+      });
+
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+        `The currently open document is \`${SKILL}\`.\n`,
+      );
+      expect(toolOutput(model, 1)).toContain("Quokka steps.");
+      expect(toolOutput(model, 2)).toContain(
+        "Changes shown to the writer for review; nothing is applied until they accept. A change to your instructions",
+      );
+      expect(result.changes).toMatchObject([{ kind: "edit", path: SKILL, newContent: next }]);
+
+      trust(false);
+      const untrusted = scripted([{ text: "ok" }]);
+      await runChatOn(untrusted, spaceRoot, open, [], "improve this skill", { mode: "editing" });
+      expect(offeredTools(untrusted)).not.toContain("read_current_document");
+      expect(String(untrusted.doStreamCalls[0].prompt[0].content)).not.toContain(SKILL);
     });
 
     it("named in a space nobody trusted are left as text", async () => {

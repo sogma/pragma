@@ -1283,6 +1283,22 @@ describe("documentPane", () => {
       expect(pane.view.state.doc.toString()).toBe(`${text}!`);
     });
 
+    // The copilot's change to a skill names the file by its address.
+    it("draws a proposal named by its address, decides it there, and saves it once accepted", async () => {
+      const { pane, queue } = setup("skill");
+      await pane.setInput({ kind: "skill", address: SKILL }, current);
+      const next = text.replace("twice", "three times");
+
+      const shown = pane.propose({ path: SKILL, before: text, newContent: next, revision: "rev-skill" }, vi.fn());
+
+      expect(shown).toBe(1);
+      expect(pane.decideProposal("notes/review.md", true)).toBe(false);
+      expect(pane.view.state.doc.toString()).toBe(text);
+      expect(pane.decideProposal(SKILL, true)).toBe(true);
+      expect(pane.view.state.doc.toString()).toBe(next);
+      expect(queue.schedule.mock.lastCall?.slice(0, 2)).toEqual([SKILL, next]);
+    });
+
     it("keeps its cached state, reading nothing, and renders nothing for an open gone stale", async () => {
       const { pane } = setup("skill");
       const tab: Tab = { kind: "skill", address: SKILL };

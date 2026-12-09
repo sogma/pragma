@@ -1268,7 +1268,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     decideProposal(path, accept) {
       return visiblePanes().some(
         (pane) =>
-          (isDocumentPane(pane) && pane.path() === path && pane.decideProposal(accept)) ||
+          (isDocumentPane(pane) && pane.decideProposal(path, accept)) ||
           ((isFlowPane(pane) || isTablePane(pane)) && pane.decideProposal(path, accept)),
       );
     },

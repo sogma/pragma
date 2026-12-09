@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
@@ -27,7 +27,7 @@ import type {
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
 import { isChatTextFile } from "../protocol/chatFiles.ts";
-import { isCopilotRulesFile, waitingChanges } from "../protocol/copilotRules.ts";
+import { isCopilotRulesFile, waitReasons } from "../protocol/copilotRules.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY, IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -78,6 +78,7 @@ import { skillFilePath } from "./skills.ts";
 import {
   findNameCollision,
   findNearestReadme,
+  foldersToMake,
   readRasterImage,
   readRevision,
   readRootedFile,
@@ -110,6 +111,8 @@ export function linksFrom(spaceRoot: string): LinkTo {
     },
   };
   return (rootedPath, folder = false) => {
+    // No listing holds a skill's file, so no link finds one.
+    if (isSkillAddress(rootedPath)) return undefined;
     try {
       return wikilinkFromRoot(parseRootedPath(rootedPath), scopes, folder);
     } catch {
@@ -238,9 +241,25 @@ function addressOf(spaceRoot: string, view: Exclude<EditorContext, { view: "none
 }
 
 // A file's text for the model, by its address, through the doorway of the
-// root it sits in.
+// root it sits in, or a skill's own, which the space's refuses.
 function readAddressed(spaceRoot: string, address: string): Promise<string> {
+  if (isSpaceSkillAddress(address)) return readFile(skillFilePath(spaceRoot, address), "utf8");
   return isLibraryPath(address) ? readRootedFile(spaceRoot, address) : readSpaceFile(spaceRoot, address);
+}
+
+// An open skill's file reaches the model only as the skill would: in a
+// trusted space, and only a skill it may read. Any other reads as no file.
+function skillShown(spaceRoot: string, view: EditorContext, skills: readonly CopilotSkill[]): EditorContext {
+  if (view.view !== "document" || view.path !== undefined) return view;
+  const address = addressOf(spaceRoot, view);
+  if (!isSpaceSkillAddress(address)) return view;
+  try {
+    skillFilePath(spaceRoot, address);
+    const { skill } = parseSkillAddress(address);
+    return skills.some((each) => !each.user && each.folder === skill) ? view : { view: "none" };
+  } catch {
+    return { view: "none" };
+  }
 }
 
 /** What the copilot may do with an entry, by its address: whatever the mode
@@ -992,7 +1011,7 @@ function cutShort(
 export async function runChatOn(
   languageModel: ProviderLanguageModel,
   spaceRoot: string,
-  context: EditorContext,
+  shown: EditorContext,
   history: ChatMessage[],
   message: string,
   {
@@ -1001,7 +1020,7 @@ export async function runChatOn(
     mode = "suggesting",
     scope = "",
     allowed = [],
-    beside,
+    beside: shownBeside,
     selected,
     chatImages,
     attached = [],
@@ -1028,6 +1047,10 @@ export async function runChatOn(
   // reply arrives.
   const changes = mode !== "viewing";
   const editing = mode === "editing";
+  const trusted = spaceTrust(loadGlobalConfig(), spaceRoot) === true;
+  const skills = await copilotSkills(spaceRoot, trusted);
+  const context = skillShown(spaceRoot, shown, skills);
+  const beside = shownBeside && skillShown(spaceRoot, shownBeside, skills);
   // A library reaches the model only as far as it lets the copilot here,
   // read once a turn: the route already left out one it may not see.
   const libraries = libraryRows(spaceRoot).libraries;
@@ -1064,12 +1087,12 @@ export async function runChatOn(
   const staged = createStagedChanges();
   // Whether the change staged for `target` is written as the reply arrives,
   // by the rule the change card applies, over the turn as it stands.
-  const writesNow = (target: string): boolean => {
-    if (!editing) return false;
+  const waitsFor = (target: string) => {
     const turn = staged.ordered();
     const at = turn.findIndex((change) => addressKey(changeAddress(change)) === addressKey(target));
-    return !waitingChanges(turn, "editing")[at];
+    return waitReasons(turn, mode === "editing" ? "editing" : "suggesting")[at];
   };
+  const writesNow = (target: string): boolean => editing && waitsFor(target) === undefined;
   // The rules of the scopes around the chat's folders, which the prompt
   // carries, and so every folder whose rules the model has been told.
   const promptRules = await rulesAround(spaceRoot, [scope, ...allowed]);
@@ -1078,10 +1101,13 @@ export async function runChatOn(
   // folders names the scope the writer may allow, with the rules around it
   // the model hasn't been told yet.
   async function waitsWhy(target: string): Promise<string> {
+    const why = waitsFor(target);
     const outside = staged.at(target)?.outside;
-    if (outside === undefined) {
+    if (why !== "outside" || outside === undefined) {
+      // Suggesting's tools already say that every change waits.
       if (!editing) return "";
-      return isCopilotRulesFile(target) ? ` ${RULES_WAIT}` : " It waits for the writer, as a change it needs does.";
+      if (why === "instructions" || why === "skill") return ` ${RULES_WAIT}`;
+      return why === "needs" ? " It waits for the writer, as a change it needs does." : "";
     }
     const unread = (await scopeRules(spaceRoot, outside)).filter((rules) => !toldRules.has(addressKey(rules.folder)));
     for (const rules of unread) toldRules.add(addressKey(rules.folder));
@@ -1160,7 +1186,9 @@ export async function runChatOn(
   const openAddress = context.view === "none" ? undefined : addressOf(spaceRoot, context);
   // Whether the open document's own tools may change it: a library the
   // copilot may only read keeps them to reading.
-  const openOutsideScope = changes && openAddress !== undefined && !inScope(openAddress);
+  // Any chat may propose a change to a skill, which waits all the same.
+  const openOutsideScope =
+    changes && openAddress !== undefined && !inScope(openAddress) && !isSpaceSkillAddress(openAddress);
   const changesOpen = changes && openAddress !== undefined && mayChange(openAddress) && !openOutsideScope;
   if (context.view === "document" && !openDocumentIsPrivate) {
     const filePath = context.filePath;
@@ -1406,8 +1434,6 @@ export async function runChatOn(
 
   // Registered here alone, never on the shared reader, which the look and
   // the agent API take whole.
-  const trusted = spaceTrust(loadGlobalConfig(), spaceRoot) === true;
-  const skills = await copilotSkills(spaceRoot, trusted);
   // A space skill's file read whole is what an edit to it is based on, as a
   // space file read whole is; a user skill is only read in Pragma.
   const keepSkillRead = (
@@ -1510,15 +1536,37 @@ export async function runChatOn(
     }
   };
 
+  // A skill's file the model may read, by its address, answered as read_skill
+  // answers; undefined for any other path, which the space reader answers.
+  const readSkillAt = async (written: string): Promise<string | undefined> => {
+    let parsed: ReturnType<typeof parseSkillAddress>;
+    try {
+      parsed = parseSkillAddress(written);
+    } catch {
+      return undefined;
+    }
+    const listed = skills.find((each) => each.folder === parsed.skill && each.user === parsed.user);
+    if (!listed) return undefined;
+    const file = parsed.path === "" || parsed.path === SKILL_FILE ? undefined : parsed.path;
+    const answer = await readSkillForCopilot(spaceRoot, listed, file, CHAT_ANSWER_LIMIT);
+    if (answer.read && !usedSkills.includes(listed.folder)) usedSkills.push(listed.folder);
+    keepSkillRead(listed, file, answer.whole);
+    return answer.text;
+  };
+
   // A whole read through the space reader is what an edit to that file is
   // based on. Its revision is read before the text, so both must be of one
   // file: a read the reader found under another spelling records nothing.
+  // The shared reader never takes a skill, so this tool alone does.
   const readerTools = reader.tools.map((each) =>
     each.name !== "read_space_file"
       ? each
       : {
           ...each,
           run: async (input: Record<string, unknown>) => {
+            const written = String(input.path ?? "").trim();
+            const skillText = isSkillAddress(written) ? await readSkillAt(written) : undefined;
+            if (skillText !== undefined) return skillText;
             const target = input.section === undefined ? editTarget(String(input.path)) : undefined;
             const revision = target && (await readRevision(target.resolved).catch(() => undefined));
             const took = reader.taken().length;
@@ -1560,9 +1608,10 @@ export async function runChatOn(
           "writer reviews the turn's proposals once you reply, and an entry is created only if they " +
           "accept it. Pass `content` when the new file should start with text (scaffolding an " +
           "`.applet.html`, say) so the writer sees it. ") +
-      "Call it once for each file or folder the request needs, one call at a time, a folder before " +
-      "what goes in it and a file before one that names it, such as a Table before the Flow that " +
-      "writes to it; calling it again for the same path replaces the earlier one. A Flow, Table, " +
+      "Call it once for each file the request needs, one call at a time, a file before one that names " +
+      "it, such as a Table before the Flow that writes to it; calling it again for the same path " +
+      "replaces the earlier one. A file's folders are made with it, so propose a folder only to leave " +
+      "it empty. A Flow, Table, " +
       `Class or Applet is checked first: if this answers with problems, nothing was ${editing ? "created" : "proposed"}, so ` +
       "fix them and call it again. " +
       (changesSkills
@@ -1641,22 +1690,24 @@ export async function runChatOn(
   });
 
   // Why an entry can't be made where it's proposed, or undefined when it
-  // can: its folder is there or proposed this turn, and its name is free.
-  // A folder may be made inside one that isn't there yet, as the create
-  // route makes every folder above it.
+  // can: its name is free, and the folders it goes in are there or can be
+  // made, as the create route makes them with it.
   async function createProblem(parentPath: string, name: string, type: "file" | "directory") {
-    let parentDir: string;
+    let resolved: ResolvedRootedPath;
     try {
-      parentDir = resolveRootedPath(spaceRoot, parentPath, "read").filePath;
+      resolved = resolveRootedPath(spaceRoot, parentPath, "read");
     } catch {
       return `there's no folder at ${parentPath} in the space.`;
     }
+    const parentDir = resolved.filePath;
     const parent = await stat(parentDir).catch(() => undefined);
-    const proposed = staged.at(parentPath);
-    const proposedFolder = proposed?.kind === "create" && proposed.type === "directory";
     if (parent && !parent.isDirectory()) return `\`${parentPath}\` is a file, not a folder.`;
-    if (!parent && !proposedFolder && type === "file") {
-      return `there's no folder \`${parentPath}\`: propose creating it first, then the file in it.`;
+    const above = parent ? undefined : foldersToMake(parentDir);
+    if (above && "blocked" in above) {
+      const there = formatWithinRoot(resolved, above.blocked);
+      return (await stat(above.blocked)).isDirectory()
+        ? `\`${there}\` is already there, spelled that way: put the entry in it.`
+        : `\`${there}\` is a file, not a folder.`;
     }
     const taken = parent && findNameCollision(parentDir, name);
     if (taken) {
@@ -1715,7 +1766,7 @@ export async function runChatOn(
     const there = existsSync(parent) ? findNameCollision(parent, path.basename(filePath)) : undefined;
     if (there !== undefined) {
       const at = formatSkillAddress(parsed.skill, path.posix.join(path.posix.dirname(parsed.path), there));
-      return `Nothing was ${done}: \`${at}\` already exists. To change it, read it whole with read_skill and use propose_edit_file.`;
+      return `Nothing was ${done}: \`${at}\` already exists. To change it, read it whole and use propose_edit_file.`;
     }
     const needs: string[] = [];
     if (!listed && parsed.path === SKILL_FILE) {
@@ -1748,7 +1799,7 @@ export async function runChatOn(
   // A skill's file changes only by a proposal the writer accepts, from any
   // chat, since a skill is the whole space's; only its Markdown files do, so
   // a script keeps what it is.
-  const proposeSkillEdit = (written: string, newContent: string): string => {
+  const proposeSkillEdit = async (written: string, newContent: string): Promise<string> => {
     const done = editing ? "changed" : "proposed";
     const absent = `There's no file at ${written} in the space.`;
     let parsed: ReturnType<typeof parseSkillAddress>;
@@ -1771,7 +1822,7 @@ export async function runChatOn(
         { ...creating, content: newContent },
         listed || parsed.path === SKILL_FILE ? [] : [formatSkillAddress(parsed.skill, SKILL_FILE)],
       );
-      return `Proposed \`${address}\` with this text in place of what you gave it before.${editing ? ` ${RULES_WAIT}` : ""}`;
+      return `Proposed \`${address}\` with this text in place of what you gave it before.${await waitsWhy(address)}`;
     }
     if (!skills.some((each) => !each.user && each.folder === parsed.skill)) return absent;
     if (!isMarkdownFile(parsed.path)) {
@@ -1779,7 +1830,7 @@ export async function runChatOn(
     }
     const read = wholeReads.get(addressKey(address));
     if (!read) {
-      return `Nothing was ${done}: read \`${address}\` whole first, with read_skill, so your edit is based on all of it.`;
+      return `Nothing was ${done}: read \`${address}\` whole first, with read_skill or read_space_file, so your edit is based on all of it.`;
     }
     // Only what the edit breaks: a skill the writer left wanting stays theirs.
     const was = parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, read.content).problems : [];
@@ -1801,7 +1852,7 @@ export async function runChatOn(
       revision: read.revision,
     });
     return (
-      `Proposed the edit to \`${address}\`.${editing ? ` ${RULES_WAIT}` : ""}` +
+      `Proposed the edit to \`${address}\`.${await waitsWhy(address)}` +
       (replaced ? " It takes the place of your earlier edit to that file." : "")
     );
   };
@@ -1833,8 +1884,8 @@ export async function runChatOn(
       "created with. A Flow, Table, Class or Applet is checked first: if this answers with problems, " +
       `nothing was ${editing ? "changed" : "proposed"}, so fix them and call it again. ` +
       (changesSkills
-        ? "To change one of your skills, read its file whole with read_skill and give its path, " +
-          "`.agents/skills/<skill>/<file>`: only a skill's Markdown files change from chat. "
+        ? "To change one of your skills, read its file whole, with read_skill or with read_space_file and its " +
+          "path, `.agents/skills/<skill>/<file>`, and give that path: only a skill's Markdown files change from chat. "
         : "") +
       (editing
         ? "Once you've made every change, say what you changed."
