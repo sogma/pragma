@@ -1,0 +1,62 @@
+/* What a chat may change past its own context: on the change card, the line
+   under a change outside it, and in the header, the folders the writer let
+   it change besides. */
+
+/* The line's button lets the chat change that scope. It is never the
+   card's default action, so it reads as words, boxed only under the
+   pointer. */
+.chat-change-allow {
+  padding: 0 3px;
+  margin: 0 -3px;
+  border-radius: var(--code-chip-radius);
+  color: var(--text-primary);
+  font-size: inherit;
+}
+
+/* The folders the chat may change besides its own, a line of its own under
+   the rest, one name and take-back after another. It stays one line, each
+   name giving way to an ellipsis: the header grows by exactly its height,
+   and the transcript's top padding with it. */
+.chat-allowed {
+  flex-basis: 100%;
+  min-width: 0;
+  height: var(--chat-allowed-height);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+#assistant-chat:has(.chat-allowed:not([hidden])) {
+  --chat-header-height: calc(var(--chat-header-row) + var(--chat-allowed-height));
+}
+
+.chat-allowed-label,
+.chat-allowed-remove {
+  flex: none;
+}
+
+.chat-allowed-folder {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chat-allowed-folder + .chat-allowed-folder {
+  margin-inline-start: 6px;
+}
+
+.chat-allowed-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.chat-allowed-name.is-gone {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}

@@ -13,10 +13,11 @@ import type {
   TurnChange,
 } from "../../src/protocol/api.ts";
 import { waitingChanges } from "../../src/protocol/copilotRules.ts";
+import { isWithin } from "../../src/protocol/rootedPath.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import { postCreateEntry, putFile, SaveConflictError } from "../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../core/changeView.ts";
-import { joinSpacePath } from "../core/paths.ts";
+import { folderTitle, joinSpacePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import type { ProposalLine, ProposalLines, ProposalOutcome } from "../editProposal.ts";
 import { buildProposalAction, countText, el, type ProposalActionLook } from "../lib/dom.ts";
@@ -57,6 +58,8 @@ export interface ChangeSetDeps {
   chatTitle(): string | undefined;
   /** Keeps what the card says now, and tells the copilot `note` with it. */
   keep(text: ChatSentence, rows: ChatCardRow[], note?: string): void;
+  /** Lets the chat change `folder` from now on, as the writer said. */
+  allow(folder: string): Promise<void>;
 }
 
 export interface ChangeSet {
@@ -107,7 +110,9 @@ interface Row {
 }
 
 // What a pointer on a button reaches: one row's action, or the footer's.
-type Reach = { action: "apply" | "decline" | "undo"; row: number } | { action: "applyAll" | "declineAll" | "undoAll" };
+type Reach =
+  | { action: "apply" | "decline" | "undo" | "allow"; row: number }
+  | { action: "applyAll" | "declineAll" | "undoAll" };
 
 const decides = (row: Row) => row.step.at === "pending" || row.step.at === "drawn";
 const applied = (row: Row) => row.step.at === "applied";
@@ -207,6 +212,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (!target) return new Set();
     if (!("row" in target)) return new Set(rows.filter(target.action === "undoAll" ? written : decides));
     const row = rows[target.row];
+    if (target.action === "allow") return new Set(allowTakes(row));
     if (target.action === "apply") return new Set([row, ...closure(row, needsOf, decides)]);
     if (target.action === "decline") return new Set([row, ...closure(row, dependents, decides)]);
     return new Set([row, ...closure(row, dependents, applied)]);
@@ -231,6 +237,55 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       decline: pending.length ? `${declineWord}, ${declineJoin} ${paths(pending)}` : declineWord,
       undo: written.length ? `${undoWord}, with ${paths(written)}` : undoWord,
     };
+  }
+
+  // ---- a change outside the chat's folders ------------------------------
+
+  // The scope a change asks for, while the writer has yet to decide it.
+  const asks = (row: Row) => (decides(row) ? row.change.outside : undefined);
+  const scopeWords = (folder: string) => (folder === "" ? "the whole space" : folderTitle(folder));
+
+  // What letting the chat change a row's scope accepts: every change on the
+  // card still to decide in that scope, with what each needs.
+  function allowTakes(row: Row): Row[] {
+    const folder = asks(row);
+    if (folder === undefined) return [];
+    const taken: Row[] = [];
+    for (const each of rows) {
+      const outside = asks(each);
+      if (outside === undefined || !isWithin(folder, outside)) continue;
+      for (const one of [each, ...closure(each, needsOf, decides)]) if (!taken.includes(one)) taken.push(one);
+    }
+    return taken;
+  }
+
+  async function allowFrom(row: Row): Promise<void> {
+    const folder = asks(row);
+    if (folder === undefined) return;
+    const taken = allowTakes(row);
+    await deps.allow(folder);
+    noted(`(The writer let this chat change ${folder === "" ? "the whole space" : `"${folder}"`} from now on.)`);
+    for (const each of taken) if (decides(each)) await apply(each, rows.length === 1);
+  }
+
+  // Under a row the writer has yet to decide outside the chat's folders.
+  function outsideLine(row: Row): HTMLElement | undefined {
+    const folder = asks(row);
+    if (folder === undefined) return undefined;
+    const others = allowTakes(row).filter((each) => each !== row);
+    const words = scopeWords(folder);
+    const button = el("button", "flat-button chat-change-allow", `Let this chat change ${words}`);
+    button.type = "button";
+    button.disabled = busy;
+    button.dataset.tooltip =
+      `Accept${others.length > 0 ? `, with ${names(others.map((each) => each.path))}` : ""}, ` +
+      `and let this chat change ${words} from now on`;
+    button.addEventListener("click", () => void act(() => allowFrom(row)));
+    button.addEventListener("pointerenter", () => setReach({ action: "allow", row: row.index }));
+    button.addEventListener("pointerleave", () => setReach(undefined));
+    const line = el("div", "chat-change-note chat-change-outside");
+    line.append(el("span", "", "Outside this chat's context."), button);
+    return line;
   }
 
   // What the row says of its change, and the color it says it in.
@@ -784,7 +839,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     const marked = reached(next);
     for (const [index, item] of [...list.children].entries()) {
       const row = rows[index];
-      const action = reach && marked.has(row) ? reach.action.replace("All", "") : undefined;
+      const action = reach && marked.has(row) ? reach.action.replace("All", "").replace("allow", "apply") : undefined;
       if (action) (item as HTMLElement).dataset.reach = action;
       else delete (item as HTMLElement).dataset.reach;
     }
@@ -853,6 +908,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
     const note = noteOf(row);
     if (note) item.append(note);
+    const outside = outsideLine(row);
+    if (outside) item.append(outside);
     return item;
   }
 

@@ -10,6 +10,7 @@ import {
   fetchChats,
   fetchSkills,
   postChat,
+  postChatAllow,
   postChatFile,
   postChatImage,
   postChatRecord,
@@ -47,6 +48,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchSkills: vi.fn(async () => ({ version: "1", trusted: true, skills: [] })),
   fetchLibraries: vi.fn(async () => ({ libraries: [] })),
   postChatRecord: vi.fn(async () => {}),
+  postChatAllow: vi.fn(async () => []),
   postRenameChat: vi.fn(async () => {}),
   postDeleteChat: vi.fn(async () => {}),
   postChatImage: vi.fn(),
@@ -166,6 +168,7 @@ beforeEach(() => {
   vi.mocked(fetchChats).mockReset().mockResolvedValue([]);
   vi.mocked(fetchChat).mockReset();
   vi.mocked(postChatRecord).mockClear();
+  vi.mocked(postChatAllow).mockReset().mockResolvedValue([]);
   vi.mocked(postRenameChat).mockClear();
   vi.mocked(postDeleteChat).mockClear();
   vi.mocked(postChatImage).mockReset();
@@ -993,6 +996,67 @@ describe("a kept chat", () => {
     expect(transcript()).toEqual([]);
     await say("fresh");
     expect(chatSent(0)).not.toBe(today.id);
+  });
+});
+
+describe("the folders a chat may change besides its own", () => {
+  const allowedNames = () =>
+    [...document.querySelectorAll<HTMLElement>(".chat-allowed-name")].map((el) => [
+      el.textContent,
+      el.classList.contains("is-gone"),
+    ]);
+  const allowedLine = () => document.querySelector<HTMLElement>(".chat-allowed");
+
+  it("lists one under the header once the writer lets the chat change it from a card, and takes it back", async () => {
+    look("projects/a", "projects/a");
+    expect(allowedLine()?.hidden).toBe(true);
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "Proposed.",
+      changes: [
+        {
+          kind: "create",
+          parentPath: "projects/kai",
+          name: "x.md",
+          type: "file",
+          content: "# X\n",
+          outside: "projects/kai",
+        },
+      ],
+    });
+    vi.mocked(postCreateEntry).mockResolvedValue({ path: "projects/kai/x.md", type: "file" });
+    vi.mocked(postChatAllow).mockResolvedValueOnce([{ folder: "projects/kai" }]);
+    await say("go");
+
+    document.querySelector<HTMLButtonElement>(".chat-change-allow")?.click();
+    await vi.waitFor(() => expect(allowedLine()?.hidden).toBe(false));
+    expect(postChatAllow).toHaveBeenCalledWith(chatSent(0), "projects/kai", true);
+    expect(allowedLine()?.querySelector(".chat-allowed-label")?.textContent).toBe("Can also change");
+    expect(allowedNames()).toEqual([["kai", false]]);
+    expect(postCreateEntry).toHaveBeenCalledWith("projects/kai", "x.md", "file", "# X\n");
+
+    const remove = document.querySelector<HTMLButtonElement>(".chat-allowed-remove");
+    expect(remove?.dataset.tooltip).toBe("Take back: changes in kai wait for you again");
+    remove?.click();
+    await vi.waitFor(() => expect(allowedLine()?.hidden).toBe(true));
+    expect(postChatAllow).toHaveBeenLastCalledWith(chatSent(0), "projects/kai", false);
+  });
+
+  it("shows a kept chat's, one whose folder is gone struck through", async () => {
+    const latest = {
+      ...kept("a", "Act two", "projects/a"),
+      allowed: [{ folder: "projects/kai" }, { folder: "", gone: true as const }],
+    };
+    vi.mocked(fetchChats).mockResolvedValue([latest]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
+    setup();
+    look("projects/a", "projects/a");
+
+    await vi.waitFor(() =>
+      expect(allowedNames()).toEqual([
+        ["kai", false],
+        ["the whole space", true],
+      ]),
+    );
   });
 });
 

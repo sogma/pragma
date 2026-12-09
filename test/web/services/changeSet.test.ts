@@ -58,6 +58,7 @@ function setup(
     tabs: { openEntryBeside: vi.fn(async () => {}), openProposal: vi.fn(async () => {}) },
     chatTitle: () => "Set up the cast list",
     keep: vi.fn(),
+    allow: vi.fn(async () => {}),
     ...overrides,
   };
   const set = createChangeSet(deps, turn, mode);
@@ -834,5 +835,91 @@ describe("a change's tab", () => {
     set.close();
     expect(seen).toHaveBeenCalled();
     expect(view.look().gone).toBe(true);
+  });
+});
+
+describe("a change outside the chat's context", () => {
+  const OUTSIDE: TurnChange[] = [
+    {
+      kind: "create",
+      parentPath: "projects/kai",
+      name: "a.md",
+      type: "file",
+      content: "# A\n",
+      outside: "projects/kai",
+    },
+    { kind: "edit", path: "projects/mara/c.md", before: "c\n", newContent: "C\n", revision: "r1" },
+    {
+      kind: "edit",
+      path: "projects/kai/drafts/b.md",
+      before: "b\n",
+      newContent: "B\n",
+      revision: "r1",
+      outside: "projects/kai/drafts",
+    },
+    { kind: "edit", path: "notes.md", before: "n\n", newContent: "N\n", revision: "r1", outside: "" },
+  ];
+  const outsideLine = (set: ChangeSet, path: string) =>
+    item(set, path).querySelector<HTMLElement>(".chat-change-outside");
+  const allowButton = (set: ChangeSet, path: string) =>
+    item(set, path).querySelector<HTMLButtonElement>(".chat-change-allow");
+
+  it("waits in Editing, saying so under its row, beside a change that's written", async () => {
+    const { set } = setup(OUTSIDE, "editing");
+    await set.start();
+    expect(putFile).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(putFile).mock.lastCall?.[0]).toBe("projects/mara/c.md");
+    expect(postCreateEntry).not.toHaveBeenCalled();
+    expect(head(set)).toBe("Made 1 of 4 changes. 3 wait for you.");
+    expect(outsideLine(set, "projects/kai/a.md")?.textContent).toBe(
+      "Outside this chat's context.Let this chat change kai",
+    );
+    expect(allowButton(set, "notes.md")?.textContent).toBe("Let this chat change the whole space");
+    expect(outsideLine(set, "projects/mara/c.md")).toBeNull();
+    expect(button(set, "projects/kai/a.md", "apply")).not.toBeNull();
+  });
+
+  it("lets the chat change the scope, accepting the card's changes in it and no other", async () => {
+    const { set, deps } = setup(OUTSIDE, "editing");
+    await set.start();
+    const allow = allowButton(set, "projects/kai/a.md");
+    expect(allow?.dataset.tooltip).toBe(
+      "Accept, with projects/kai/drafts/b.md, and let this chat change kai from now on",
+    );
+    allow?.dispatchEvent(new Event("pointerenter"));
+    expect(reached(set)).toEqual(["projects/kai/a.md:apply", "projects/kai/drafts/b.md:apply"]);
+
+    allow?.click();
+    await vi.waitFor(() => expect(head(set)).toBe("Made 3 of 4 changes. 1 waits for you."));
+    expect(deps.allow).toHaveBeenCalledWith("projects/kai");
+    expect(postCreateEntry).toHaveBeenCalledWith("projects/kai", "a.md", "file", "# A\n");
+    expect(putFile).toHaveBeenLastCalledWith("projects/kai/drafts/b.md", "B\n", "r1", { source: "copilot" });
+    expect(outsideLine(set, "projects/kai/a.md")).toBeNull();
+    expect(outsideLine(set, "notes.md")).not.toBeNull();
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toContain(
+      '(The writer let this chat change "projects/kai" from now on.)',
+    );
+  });
+
+  it("accepts nothing when the chat can't be let change the scope", async () => {
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const allow = vi.fn(async () => {
+      throw new Error("No such folder");
+    });
+    const { set } = setup(OUTSIDE, "suggesting", { allow });
+    await set.start();
+    allowButton(set, "notes.md")?.click();
+    await vi.waitFor(() => expect(alert).toHaveBeenCalledWith("No such folder"));
+    expect(putFile).not.toHaveBeenCalled();
+    expect(outsideLine(set, "notes.md")).not.toBeNull();
+    alert.mockRestore();
+  });
+
+  it("leaves the line once the writer decides the change on its own", async () => {
+    const { set, deps } = setup([OUTSIDE[3]], "suggesting");
+    await set.start();
+    button(set, "notes.md", "decline")?.click();
+    await vi.waitFor(() => expect(outsideLine(set, "notes.md")).toBeNull());
+    expect(deps.allow).not.toHaveBeenCalled();
   });
 });

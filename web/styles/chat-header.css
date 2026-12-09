@@ -1,12 +1,15 @@
 /* Whose chat shows: its scope, the focused tab's scope as a switch while
-   that is another, the Chats list, and New chat. It lies frosted over the transcript
-   (frost-header.css), its lift waiting out the gap above the first message
-   (chat.css). */
+   that is another, the Chats list, and New chat, with a line under them
+   while the chat may change folders besides its own (chat-allow.css). It
+   lies frosted over the transcript (frost-header.css), its lift waiting out
+   the gap above the first message (chat.css). */
 .chat-header {
   --frost-header-gap: var(--chat-header-gap);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  align-content: flex-start;
+  gap: 0 4px;
   min-height: var(--chat-header-height);
   padding: 0 6px 0 8px;
 }
@@ -15,6 +18,7 @@
    switch sits at the right beside them. */
 .chat-scope {
   min-width: 0;
+  min-height: var(--chat-header-row);
   display: flex;
   align-items: center;
   gap: 6px;

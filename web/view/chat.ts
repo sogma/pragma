@@ -8,6 +8,7 @@
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
 import type {
+  ChatAllowance,
   ChatAttachment,
   ChatCardRow,
   ChatEntry,
@@ -31,6 +32,7 @@ import {
   fetchChats,
   fetchSkills,
   postChat,
+  postChatAllow,
   postChatRecord,
   postDeleteChat,
   postRenameChat,
@@ -40,7 +42,7 @@ import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/l
 import { type ChatImageRef, folderTitle, linkedEntry } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
-import { addCodeBlockCopyButtons, buildCopyButton, el, must, setEntryIcon } from "../lib/dom.ts";
+import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -167,6 +169,9 @@ interface Thread {
   reopens: boolean;
   // Its turns' change cards, whose open tabs learn when the chat is deleted.
   readonly changeSets: ChangeSet[];
+  // The folders the writer let it change besides its own, as the host last
+  // said.
+  allowed: ChatAllowance[];
 }
 
 // What a chat placed here from a folder gone since says of where it began.
@@ -175,7 +180,16 @@ const cameFrom = (folder: string) => `from ${folderTitle(folder)}`;
 function newThread(scope: string, reopens = false): Thread {
   const transcript = document.createElement("div");
   transcript.className = "chat-thread";
-  return { scope, chat: randomId(), transcript, scrollTop: 0, kept: Promise.resolve(), reopens, changeSets: [] };
+  return {
+    scope,
+    chat: randomId(),
+    transcript,
+    scrollTop: 0,
+    kept: Promise.resolve(),
+    reopens,
+    changeSets: [],
+    allowed: [],
+  };
 }
 
 export function wireChat(deps: ChatDeps): Chat {
@@ -254,7 +268,9 @@ export function wireChat(deps: ChatDeps): Chat {
   newChatIcon.className = "chat-new-icon";
   newChatIcon.setAttribute("aria-hidden", "true");
   newChatButton.append(newChatIcon);
-  header.append(scopeLabel, switchButton, chatsButton, newChatButton);
+  // A line under the rest, while the chat may change folders besides its own.
+  const allowedLine = el("div", "chat-allowed");
+  header.append(scopeLabel, switchButton, chatsButton, newChatButton, allowedLine);
 
   // An empty chat's list of the scope's latest chats, under the transcript.
   const recent = document.createElement("div");
@@ -326,6 +342,12 @@ export function wireChat(deps: ChatDeps): Chat {
     listing = fetchChats()
       .then((list) => {
         chats = list;
+        // A move or a deleted folder changes what an allowance covers.
+        for (const chat of list) {
+          const thread = opened.get(chat.id);
+          if (thread) thread.allowed = chat.allowed ?? [];
+        }
+        renderHeader();
         renderRecent();
         return list;
       })
@@ -364,6 +386,7 @@ export function wireChat(deps: ChatDeps): Chat {
       kept: Promise.resolve(),
       reopens: false,
       changeSets: [],
+      allowed: chat.allowed ?? [],
     };
   }
 
@@ -552,7 +575,52 @@ export function wireChat(deps: ChatDeps): Chat {
       switchButton.setAttribute("aria-label", `Switch to ${folderTitle(elsewhere)}`);
       switchButton.dataset.tooltip = `Switch to ${folderTitle(elsewhere)}`;
     }
+    renderAllowed();
     syncNewChat();
+  }
+
+  // "Can also change", then each folder with its take-back. One whose folder
+  // is gone stays listed, covering nothing, until taken back.
+  function renderAllowed(): void {
+    const thread = showing;
+    allowedLine.hidden = thread.allowed.length === 0;
+    if (allowedLine.hidden) {
+      allowedLine.replaceChildren();
+      return;
+    }
+    const parts = thread.allowed.map(({ folder, gone }) => {
+      const words = folder === "" ? "the whole space" : folderTitle(folder);
+      const name = el("span", "chat-allowed-name", words);
+      if (gone) {
+        name.classList.add("is-gone");
+        name.dataset.tooltip = `${folder} is gone, so this covers nothing until it's back`;
+      } else if (folder) name.dataset.tooltip = folder;
+      const remove = iconButton(
+        "chat-allowed-remove",
+        `Take back ${words}`,
+        `Take back: changes in ${words} wait for you again`,
+      );
+      remove.addEventListener("click", () => void takeBack(thread, folder));
+      const part = el("span", "chat-allowed-folder");
+      part.append(name, remove);
+      return part;
+    });
+    allowedLine.replaceChildren(el("span", "chat-allowed-label", "Can also change"), ...parts);
+  }
+
+  async function allowIn(thread: Thread, folder: string): Promise<void> {
+    thread.allowed = await postChatAllow(thread.chat, folder, true);
+    if (thread === showing) renderHeader();
+  }
+
+  async function takeBack(thread: Thread, folder: string): Promise<void> {
+    try {
+      thread.allowed = await postChatAllow(thread.chat, folder, false);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Couldn't take it back.");
+      return;
+    }
+    if (thread === showing) renderHeader();
   }
 
   // Nothing to start over in an empty chat, nor while a reply is on its way.
@@ -753,6 +821,7 @@ export function wireChat(deps: ChatDeps): Chat {
         tabs: deps.tabs,
         chatTitle: () => chats?.find((chat) => chat.id === thread.chat)?.title,
         keep: (text, rows, note) => keep(thread, { card: { id: card, text, rows }, ...(note && { note }) }),
+        allow: (folder) => allowIn(thread, folder),
       },
       changes,
       mode,

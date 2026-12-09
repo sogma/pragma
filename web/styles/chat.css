@@ -2,7 +2,9 @@
    header, and the fade and dots at its end) stays inside the chat, under the
    resize strips at its edges (assistant.css). */
 #assistant-chat {
-  --chat-header-height: 32px;
+  --chat-header-row: 32px;
+  --chat-allowed-height: 24px;
+  --chat-header-height: var(--chat-header-row);
   --chat-header-gap: 8px;
   --chat-message-gap: 10px;
   --chat-end-room: 40px;

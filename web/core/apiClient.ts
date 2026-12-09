@@ -17,6 +17,9 @@ import type {
   AppletInfoResponse,
   Backlink,
   BacklinksResponse,
+  ChatAllowance,
+  ChatAllowRequestBody,
+  ChatAllowResponse,
   ChatDeleteRequestBody,
   ChatFileResponse,
   ChatImageRequestBody,
@@ -1705,6 +1708,17 @@ export async function postRenameChat(id: string, title: string): Promise<void> {
     body: { id, title } satisfies ChatRenameRequestBody,
     fallback: "Failed to rename the chat",
   });
+}
+
+/** Lets a chat change a folder besides its own, or takes that back: the
+ * chat's allowances after. */
+export async function postChatAllow(id: string, folder: string, allow: boolean): Promise<ChatAllowance[]> {
+  const { allowed } = await request<ChatAllowResponse>("/api/chats/allow", {
+    method: "POST",
+    body: { id, folder, allow } satisfies ChatAllowRequestBody,
+    fallback: allow ? "Failed to let the chat change the folder" : "Failed to take the folder back",
+  });
+  return allowed;
 }
 
 export async function postDeleteChat(id: string): Promise<void> {
