@@ -18,9 +18,10 @@
   cursor: crosshair;
 }
 
-/* The bars stay up while Select is on, so it can be turned off, and while
-   the pointer is on a region, which takes the hover off the picture. */
-.media-frame:has(> .region-layer:is(.is-selecting, :hover)) > .media-hud {
+/* Select leaves the bars as they are. The layer, or a region on it, takes
+   the hover off the picture under it, so it shows them as the picture's
+   hover does. */
+.media-frame:has(> .region-layer:hover) > .media-hud {
   --hud-shown: 1;
 }
 
@@ -151,8 +152,8 @@
   left: auto;
 }
 
-/* Select, just before the ⋮ and drawn as it is: muted while off, as the
-   guides switch is, and on a tint while on. */
+/* Select, just before the ⋮ and drawn as it is: muted, as the guides
+   switch is, and its icon in the regions' lime while on. */
 .media-hud-select {
   align-self: center;
   flex: none;
@@ -172,9 +173,13 @@
   mask: var(--icon-square-dashed) center / contain no-repeat;
 }
 
-.media-hud-select:is(:hover, [aria-pressed="true"]) {
+.media-hud-select:hover {
   background: color-mix(in srgb, var(--media-hud-fg) 16%, transparent);
   color: var(--media-hud-fg);
+}
+
+.media-hud-select[aria-pressed="true"] {
+  color: var(--highlight-bg);
 }
 
 /* The prompt's `@` list: a look at each region, its mention whole, and its
