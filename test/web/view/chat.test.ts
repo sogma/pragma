@@ -1409,7 +1409,7 @@ describe("an image card", () => {
     );
     expect(picture?.alt).toBe("a fox at dusk");
     expect(lastCard()?.querySelector(".inline-error")).toBeNull();
-    expect(cardButton("Don't generate")).toBeUndefined();
+    expect(cardButton("Skip")).toBeUndefined();
     await vi.waitFor(() => expect(cardButton("Generate again")?.disabled).toBe(false));
     await vi.waitFor(() => expect(records()).toHaveLength(2));
     expect(records()[1].card).toEqual({ id: card?.id, text: ["Generated 1 image."] });
@@ -1515,13 +1515,13 @@ describe("an image card", () => {
     expect(failure?.querySelector(".inline-error-message")?.textContent).toBe("No image model selected.");
     expect(failure?.querySelector(".setting-link")).not.toBeNull();
     expect(cardLabel()).toBe("Generate an image?");
-    expect(cardButton("Don't generate")).toBeDefined();
+    expect(cardButton("Skip")).toBeDefined();
   });
 
-  it("records Don't generate with a note for the copilot, leaving the card's prompt to read", async () => {
+  it("records Skip with a note for the copilot, leaving the card's prompt to read", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(proposal);
     await sendTurn();
-    cardButton("Don't generate")?.click();
+    cardButton("Skip")?.click();
     expect(cardLabel()).toBe("No image generated.");
     expect(cardButtons()).toHaveLength(0);
     expect(promptField()?.readOnly).toBe(true);
@@ -1684,7 +1684,7 @@ describe("an image card", () => {
   it("keeps the references once the writer doesn't generate", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();
-    cardButton("Don't generate")?.click();
+    cardButton("Skip")?.click();
     expect(pins()).toEqual(["@image_1", "@image_2"]);
     expect(removeButton(1)).toBeNull();
     expect(dropOnCard({ path: "art/owl.png" }).taken).toBe(false);
