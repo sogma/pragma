@@ -1687,8 +1687,10 @@ export type ProposedChange = ({ kind: "create" } & ProposedCreate) | ({ kind: "e
 
 /** A change as a turn hands it back. `needs` lists, by their places in the
  * turn's changes, the ones it needs written first: a Table a Flow names, the
- * folder a new file goes in. Absent when it needs none. */
-export type TurnChange = ProposedChange & { needs?: number[] };
+ * folder a new file goes in. Absent when it needs none. `outside` marks one
+ * outside every folder the chat may change, naming the scope it falls in,
+ * "" for the space's own: it waits for the writer, who may allow that scope. */
+export type TurnChange = ProposedChange & { needs?: number[]; outside?: string };
 
 export interface ChatResponse {
   reply: string;
@@ -1751,7 +1753,9 @@ export function isChatId(value: unknown): value is string {
  * "" for the space's own; `title` is the one given, else the first message's
  * first line. Times are milliseconds since the epoch. `formerScope` is set
  * for a chat whose folder no longer opens a scope: that folder, `scope` then
- * being the scope that holds it now. */
+ * being the scope that holds it now.
+ *
+ * `allowed` lists the folders the writer let it change besides, oldest first. */
 export interface ChatSummary {
   id: string;
   scope: string;
@@ -1759,6 +1763,15 @@ export interface ChatSummary {
   created: number;
   updated: number;
   formerScope?: string;
+  allowed?: ChatAllowance[];
+}
+
+/** A folder a chat may change besides its scope's, the folders in it
+ * included. `gone` once the folder isn't there: it then covers nothing, and
+ * covers its tree again if the folder comes back. */
+export interface ChatAllowance {
+  folder: string;
+  gone?: true;
 }
 
 /** A card's words as kept: text, and paths drawn as path labels, each with
@@ -1888,6 +1901,19 @@ export interface ChatRenameRequestBody {
 
 export interface ChatDeleteRequestBody {
   id: string;
+}
+
+/** POST /api/chats/allow: lets a chat change a folder of the space besides
+ * its own, or with `allow: false` takes that back. Answers the chat's
+ * allowances as they stand after. */
+export interface ChatAllowRequestBody {
+  id: string;
+  folder: string;
+  allow: boolean;
+}
+
+export interface ChatAllowResponse {
+  allowed: ChatAllowance[];
 }
 
 /** POST /api/chats/images: makes an image for a chat's card, on `model`, a

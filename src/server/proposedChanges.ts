@@ -16,13 +16,16 @@ export function addressKey(address: string): string {
   return address.split("/").filter(Boolean).map(entryNameKey).join("/");
 }
 
+/** A change as staged, marked when it falls outside the chat's folders. */
+export type StagedChange = ProposedChange & Pick<TurnChange, "outside">;
+
 export interface StagedChanges {
   /** The change staged for an address. */
-  at(address: string): ProposedChange | undefined;
+  at(address: string): StagedChange | undefined;
   /** Stages a change in place of any for the same address, keeping that
    * one's place in the order, with the addresses of the changes it needs
    * written first. Says whether it replaced one. */
-  stage(change: ProposedChange, needs?: readonly string[]): boolean;
+  stage(change: StagedChange, needs?: readonly string[]): boolean;
   /** Takes back the change for an address. */
   withdraw(address: string): void;
   /** Every change, each after those it needs, else in the order first
@@ -31,7 +34,7 @@ export interface StagedChanges {
 }
 
 export function createStagedChanges(): StagedChanges {
-  const staged = new Map<string, { change: ProposedChange; needs: string[] }>();
+  const staged = new Map<string, { change: StagedChange; needs: string[] }>();
   return {
     at: (address) => staged.get(addressKey(address))?.change,
     stage(change, needs = []) {

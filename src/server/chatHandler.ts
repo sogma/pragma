@@ -37,7 +37,7 @@ import {
   resolveModel,
 } from "../protocol/modelProvider.ts";
 import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
-import { enclosingScopes, type ScopeFolders } from "../protocol/scopes.ts";
+import { enclosingScopes, type ScopeFolders, scopeOf } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { readSkillHead, SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
@@ -684,13 +684,16 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
   ].join("\n");
 }
 
+interface ScopeRules {
+  folder: string;
+  path: string;
+  content: string;
+}
+
 // The rules each scope around a chat's gives, outermost first, past the
 // space root's own, which every chat reads: a library chat's start at its
 // library's top.
-async function scopeRules(
-  spaceRoot: string,
-  scope: string,
-): Promise<Array<{ folder: string; path: string; content: string }>> {
+async function scopeRules(spaceRoot: string, scope: string): Promise<ScopeRules[]> {
   let folders: string[];
   try {
     const { root, path: inRoot } = parseRootedPath(scope);
@@ -707,13 +710,25 @@ async function scopeRules(
   });
 }
 
+// The rules around each of `folders` in turn, each scope's once.
+async function rulesAround(spaceRoot: string, folders: readonly string[]): Promise<ScopeRules[]> {
+  const all: ScopeRules[] = [];
+  for (const folder of folders) {
+    for (const rules of await scopeRules(spaceRoot, folder)) {
+      if (!all.some((each) => addressKey(each.folder) === addressKey(rules.folder))) all.push(rules);
+    }
+  }
+  return all;
+}
+
 /** Assembles the copilot's orientation: what's open in the editor, the
- * operating rules of the space and of each scope around the chat's (their
- * AGENTS.md), the nearest project README and the space's libraries. This lets the copilot answer "what project is this"
+ * operating rules of the space and of each scope around the chat's folders
+ * (their AGENTS.md), the nearest project README and the space's libraries. This lets the copilot answer "what project is this"
  * without first guessing it should go looking.
  *
  * A library's file has no project around it. Each module's context source
- * adds its own section after the README. */
+ * adds its own section after the README. A pane outside the chat's folders
+ * takes a change as Suggesting's are taken. */
 async function buildSpaceContext(
   spaceRoot: string,
   context: EditorContext,
@@ -725,10 +740,13 @@ async function buildSpaceContext(
   libraries: readonly LibraryRow[],
   mode: ChatMode,
   skills: readonly CopilotSkill[],
-  scope: string,
+  scopedRules: readonly ScopeRules[],
+  outside: (address: string) => boolean,
 ): Promise<string> {
   const sections: string[] = [];
   let startDir: string;
+  const paneMode = (view: EditorContext): ChatMode =>
+    mode === "editing" && view.view !== "none" && outside(addressOf(spaceRoot, view)) ? "suggesting" : mode;
   // A library's file places the turn nowhere in the space.
   const placed = (address: string, dir: string) => (isLibraryPath(address) ? spaceRoot : dir);
 
@@ -786,7 +804,7 @@ async function buildSpaceContext(
       refusesChat(context, mode) || openDocumentIsPrivate
         ? "It can't be changed from chat while it's open: describe any change for the writer to make in the " +
           "pane instead."
-        : openPaneEdit(context.view, mode);
+        : openPaneEdit(context.view, paneMode(context));
     sections.push(
       `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
@@ -816,12 +834,12 @@ async function buildSpaceContext(
 
   if (selected) sections.push(await describeSelectedFile(selected, linkTo));
 
-  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo, mode));
+  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo, paneMode(beside)));
   if (besideDescription) sections.push(besideDescription);
 
   const rules = await readSpaceRulesFile(spaceRoot);
   if (rules) sections.push(`## This space's operating rules (AGENTS.md)\n\n${rules}`);
-  for (const scoped of await scopeRules(spaceRoot, scope)) {
+  for (const scoped of scopedRules) {
     sections.push(
       `## Operating rules for \`${scoped.folder}\` (${scoped.path})\n\n` +
         `The folder \`${scoped.folder}\` gives rules of its own.${itsLink(linkTo, scoped.folder, true)} ` +
@@ -893,13 +911,14 @@ export interface ExternalTools {
 
 /** How one turn runs: the model's effort, what the copilot may change
  * (absent is "suggesting"), the folder whose chat it is (absent is the
- * space's), what the writer's other editor group shows, the file the focused
- * pane points at, the images the chat keeps, what the writer added to the
- * turn and the text of each text file added to the chat. */
+ * space's) and the folders the writer let it change besides, what the
+ * other editor group shows, the file the focused pane points at, the chat's
+ * images, what the writer added and the text of each text file added. */
 export interface ChatTurn {
   effort?: EffortLevel;
   mode?: ChatMode;
   scope?: string;
+  allowed?: readonly string[];
   beside?: EditorContext;
   selected?: SelectedFile;
   chatImages?: ChatImages;
@@ -978,6 +997,7 @@ export async function runChatOn(
     effort,
     mode = "suggesting",
     scope = "",
+    allowed = [],
     beside,
     selected,
     chatImages,
@@ -1012,16 +1032,27 @@ export async function runChatOn(
     const access = copilotAccessOf(libraries, address);
     return access === "space" || access === "read-write";
   };
-  // A chat changes only what its scope's folder holds, a scope inside it
-  // included. A library also answers to its own Copilot setting, which is
-  // all a space chat's change there answers to.
+  // A chat changes what its scope's folder holds, a scope inside it
+  // included, and what the folders the writer let it change hold. A library
+  // also answers to its own Copilot setting, which is all a space chat's
+  // change there answers to.
   const libraryChat = isLibraryPath(scope);
   if (libraryChat && copilotAccessOf(libraries, scope) === "none") {
     throw new Error("The copilot can't see this library: its Copilot setting, in its Properties, is None.");
   }
-  const inScope = (address: string) =>
-    (!libraryChat && copilotAccessOf(libraries, address) !== "space") ||
-    isWithin(addressKey(scope), addressKey(address));
+  const inScope = (address: string) => {
+    const inSpace = copilotAccessOf(libraries, address) === "space";
+    return (
+      (!libraryChat && !inSpace) ||
+      isWithin(addressKey(scope), addressKey(address)) ||
+      (inSpace && allowed.some((folder) => isWithin(addressKey(folder), addressKey(address))))
+    );
+  };
+  // A change in the space past those folders is staged anyway, marked with
+  // the scope it falls in: it waits for the writer, who alone may allow it.
+  const spaceScopes = scopesOnDisk(spaceRoot);
+  const outsideOf = (address: string): string | undefined =>
+    copilotAccessOf(libraries, address) === "space" && !inScope(address) ? scopeOf(spaceScopes, address) : undefined;
   // What the panes on screen hold: a Flow or Table takes a change there,
   // but in Viewing.
   const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
@@ -1036,7 +1067,34 @@ export async function runChatOn(
     const at = turn.findIndex((change) => addressKey(changeAddress(change)) === addressKey(target));
     return !waitingChanges(turn, "editing")[at];
   };
-  const waitsWhy = editing ? ` ${RULES_WAIT}` : "";
+  // The rules of the scopes around the chat's folders, which the prompt
+  // carries, and so every folder whose rules the model has been told.
+  const promptRules = await rulesAround(spaceRoot, [scope, ...allowed]);
+  const toldRules = new Set(promptRules.map((rules) => addressKey(rules.folder)));
+  // Why the change staged for `target` waits. One outside the chat's
+  // folders names the scope the writer may allow, with the rules around it
+  // the model hasn't been told yet.
+  async function waitsWhy(target: string): Promise<string> {
+    const outside = staged.at(target)?.outside;
+    if (outside === undefined) {
+      if (!editing) return "";
+      return isCopilotRulesFile(target) ? ` ${RULES_WAIT}` : " It waits for the writer, as a change it needs does.";
+    }
+    const unread = (await scopeRules(spaceRoot, outside)).filter((rules) => !toldRules.has(addressKey(rules.folder)));
+    for (const rules of unread) toldRules.add(addressKey(rules.folder));
+    return (
+      ` It's outside what this chat may change, in ${outside === "" ? "the space's own scope" : `the scope \`${outside}\``}, ` +
+      `so it waits for the writer${editing ? ", in Editing too" : ""}: they may accept it, and may let this chat ` +
+      `change ${outside === "" ? "the whole space" : `\`${outside}\``} from now on. Say so in your reply.` +
+      unread
+        .map(
+          (rules) =>
+            `\n\nThe folder \`${rules.folder}\` gives rules of its own (${rules.path}), which apply inside it and ` +
+            `win over the space's where the two differ:\n\n${rules.content}`,
+        )
+        .join("")
+    );
+  }
   // What a proposal's paths find before the space's: the turn's other
   // proposals, a file by the text it's proposed with.
   const proposedEntries: ProposedEntries = {
@@ -1174,7 +1232,7 @@ export async function runChatOn(
           return (
             (writesNow(relativePath)
               ? "Changes applied to the document; the writer can undo them."
-              : `Changes shown to the writer for review; nothing is applied until they accept.${waitsWhy}`) +
+              : `Changes shown to the writer for review; nothing is applied until they accept.${await waitsWhy(relativePath)}`) +
             (replaced ? " They take the place of your earlier edit to it." : "") +
             filledIn(input.newContent, checked.content) +
             (await recheckStaged(relativePath))
@@ -1415,11 +1473,11 @@ export async function runChatOn(
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
     "describe the change for the writer to make instead.";
-  // Said to a change outside the chat's folder.
+  // Said to a change outside the chat's scope.
   const outsideScope = (address: string, done: string) =>
-    `Nothing was ${done}: \`${address}\` is outside this chat's folder \`${scope}\`. ` +
+    `Nothing was ${done}: \`${address}\` is outside this chat's scope \`${scope}\`. ` +
     "Tell the writer they can ask for it in the space's own chat.";
-  const insideScope = scope === "" ? "" : `, inside \`${scope}\``;
+  const insideScope = scope === "" ? "" : "; one outside what this chat may change waits for the writer";
   // Where a path leads, as the create route resolves it: what the scope
   // check measures, so no spelling of `..` or a separator passes for a path
   // inside the chat's folder.
@@ -1513,7 +1571,7 @@ export async function runChatOn(
         .describe(
           (scope === ""
             ? 'Space-relative directory the new entry goes in ("" for the space root)'
-            : `${libraryChat ? "`lib:<id>/…`" : "Space-relative"} directory the new entry goes in${insideScope}`) +
+            : `${libraryChat ? "`lib:<id>/…` or space-relative" : "Space-relative"} directory the new entry goes in${insideScope}`) +
             (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : ""),
         ),
       name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
@@ -1542,12 +1600,9 @@ export async function runChatOn(
       }
       const parentPath = input.parentPath === "." ? "" : input.parentPath;
       const target = path.posix.join(parentPath, name);
-      if (
-        (access === "space" || libraryChat) &&
-        !inScope(path.posix.join(resolvedAddress(parentPath) ?? parentPath, name))
-      ) {
-        return outsideScope(target, editing ? "created" : "proposed");
-      }
+      const lands = path.posix.join(resolvedAddress(parentPath) ?? parentPath, name);
+      if (access !== "space" && !inScope(lands)) return outsideScope(target, editing ? "created" : "proposed");
+      const outside = outsideOf(lands);
       const where = await createProblem(parentPath, name, input.type);
       if (where) return `Nothing was ${editing ? "created" : "proposed"}: ${where}`;
       let { content } = input;
@@ -1564,11 +1619,14 @@ export async function runChatOn(
           name,
           type: input.type,
           ...(input.type === "file" && content !== undefined && { content }),
+          ...(outside !== undefined && { outside }),
         },
         needs,
       );
       return (
-        (writesNow(target) ? `Created \`${target}\`; the writer can undo it.` : `Proposed \`${target}\`.${waitsWhy}`) +
+        (writesNow(target)
+          ? `Created \`${target}\`; the writer can undo it.`
+          : `Proposed \`${target}\`.${await waitsWhy(target)}`) +
         (replaced ? " It takes the place of your earlier proposal for that path." : "") +
         filledIn(input.content ?? "", content ?? "") +
         (await recheckStaged(target))
@@ -1644,7 +1702,7 @@ export async function runChatOn(
       revision: read.revision,
     });
     return (
-      `Proposed the edit to \`${address}\`.${waitsWhy}` +
+      `Proposed the edit to \`${address}\`.${editing ? ` ${RULES_WAIT}` : ""}` +
       (replaced ? " It takes the place of your earlier edit to that file." : "")
     );
   };
@@ -1687,7 +1745,7 @@ export async function runChatOn(
       path: z
         .string()
         .describe(
-          `${libraryChat ? "`lib:<id>/…`" : "Space-relative"} path of the existing file to edit${insideScope}` +
+          `${libraryChat ? "`lib:<id>/…` or space-relative" : "Space-relative"} path of the existing file to edit${insideScope}` +
             (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : "") +
             (changesSkills ? ", or `.agents/skills/<skill>/<file>` for a skill's" : ""),
         ),
@@ -1705,11 +1763,12 @@ export async function runChatOn(
           : `There's no file at ${input.path} in the space.`;
       }
       const { resolved, relative } = target;
-      if (!inScope(relative)) return outsideScope(relative, editing ? "changed" : "proposed");
+      if (access !== "space" && !inScope(relative)) return outsideScope(relative, editing ? "changed" : "proposed");
+      const outside = outsideOf(relative);
       if (access !== "space" && (isFlowFile(relative) || isAppletFile(relative))) {
         return "Pragma doesn't open a library's Flows or Applets, so it doesn't change them from chat either.";
       }
-      if (context.view === "document" && resolved === context.filePath) {
+      if (context.view === "document" && resolved === context.filePath && documentTools.edit_current_document) {
         return (
           "That's the document the writer currently has open — use edit_current_document for it, " +
           "not propose_edit_file."
@@ -1730,7 +1789,7 @@ export async function runChatOn(
         const now = writesNow(relative);
         return (
           `${now ? "Created" : "Proposed"} \`${relative}\` with this text in place of what you gave it before.` +
-          (now ? "" : waitsWhy) +
+          (now ? "" : await waitsWhy(relative)) +
           filledIn(input.newContent, checked.content) +
           (await recheckStaged(relative))
         );
@@ -1758,13 +1817,20 @@ export async function runChatOn(
         );
       }
       const replaced = staged.stage(
-        { kind: "edit", path: relative, before: read.content, newContent: checked.content, revision: read.revision },
+        {
+          kind: "edit",
+          path: relative,
+          before: read.content,
+          newContent: checked.content,
+          revision: read.revision,
+          ...(outside !== undefined && { outside }),
+        },
         checked.needs,
       );
       return (
         (writesNow(relative)
           ? `Written to \`${relative}\`; the writer can undo it.`
-          : `Proposed the edit to \`${relative}\`.${waitsWhy}`) +
+          : `Proposed the edit to \`${relative}\`.${await waitsWhy(relative)}`) +
         (replaced ? " It takes the place of your earlier edit to that file." : "") +
         filledIn(input.newContent, checked.content) +
         (await recheckStaged(relative))
@@ -1910,7 +1976,8 @@ export async function runChatOn(
     libraries,
     mode,
     skills,
-    scope,
+    promptRules,
+    (address) => outsideOf(address) !== undefined,
   );
 
   const systemForView =
@@ -1925,10 +1992,13 @@ export async function runChatOn(
         : "You are a writing collaborator embedded in a text editor, scoped to a single open " +
           (!changesOpen
             ? "document, which you can read with read_current_document." +
-              (openOutsideScope
-                ? ` It's outside this chat's folder \`${scope}\`, so you can't change it: describe any change ` +
-                  "for the writer to make, or tell them they can ask for it in the space's own chat."
-                : "")
+              (!openOutsideScope
+                ? ""
+                : openAddress !== undefined && outsideOf(openAddress) !== undefined
+                  ? " It's outside what this chat may change, so edit_current_document isn't offered: propose a " +
+                    "change to it with propose_edit_file, and it waits for the writer."
+                  : ` It's outside this chat's scope \`${scope}\`, so you can't change it: describe any change ` +
+                    "for the writer to make, or tell them they can ask for it in the space's own chat.")
             : editing
               ? "document. Call read_current_document before editing so your changes build on the latest " +
                 "text, and use edit_current_document to make the changes the writer asks for: they're " +
@@ -1956,6 +2026,16 @@ export async function runChatOn(
           "look at files in the space when answering needs more than what's already given to you " +
           "below (read_space_file reads text only, never a raster image, video, or PDF).";
 
+  const allowedNames = allowed.map((folder) => `\`${folder}\``);
+  const allowedWords = allowed.includes("")
+    ? "The writer let this chat change anything in the space. "
+    : allowedNames.length > 0
+      ? `The writer let this chat change files in ${
+          allowedNames.length === 1
+            ? allowedNames[0]
+            : `${allowedNames.slice(0, -1).join(", ")} and ${allowedNames[allowedNames.length - 1]}`
+        } too. `
+      : "";
   const systemCreation = !changes
     ? ""
     : " If the writer wants a new file or directory added to the space, call propose_create_document " +
@@ -1973,11 +2053,16 @@ export async function runChatOn(
         ? ""
         : ` This chat belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
           (libraryChat && !mayChange(scope)
-            ? "Its library lets you read its files but not change them"
-            : `You can create and change files only inside it${writesLibraries && !libraryChat ? " and in a library you may change" : ""}`) +
-          ", though you may read the whole space. For a change anywhere else, tell the writer they can ask " +
-          "for it in the space's own chat." +
-          (changesSkills ? " A change to one of your skills is the exception: any chat may propose one." : ""));
+            ? "Its library lets you read its files but not change them. "
+            : `You can create and change files inside it${writesLibraries && !libraryChat ? " and in a library you may change" : ""}. `) +
+          allowedWords +
+          "You may read the whole space." +
+          (allowed.includes("")
+            ? ""
+            : ` A change anywhere else in the space waits for the writer${editing ? ", in Editing too" : ""}: ` +
+              "propose it all the same, rather than asking first, and say in your reply that it waits. The writer " +
+              "may accept it, and may let this chat change that scope from now on.") +
+          (changesSkills ? " Any chat may propose a change to one of your skills." : ""));
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =

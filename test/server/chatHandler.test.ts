@@ -12,6 +12,7 @@ import {
   saveGlobalConfig,
 } from "../../src/config/loadConfig.ts";
 import type { ChatResponse, CopilotAccess } from "../../src/protocol/api.ts";
+import { waitingChanges } from "../../src/protocol/copilotRules.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
@@ -2097,17 +2098,19 @@ describe("runChatOn", () => {
 
     describe("from a folder's chat", () => {
       const scope = { scope: "projects/mara" };
-      const outside = (address: string) =>
-        `Nothing was proposed: \`${address}\` is outside this chat's folder \`projects/mara\`. ` +
-        "Tell the writer they can ask for it in the space's own chat.";
+      const marks = (result: ChatResponse) =>
+        result.changes?.map((change) => [change.kind === "create" ? change.name : change.path, change.outside]);
+      const KAI_RULES = '---\npragma: ""\n---\n\nKai rules.\n';
 
       beforeEach(async () => {
         await mkdir(path.join(spaceRoot, "projects", "mara", "notes"), { recursive: true });
+        await mkdir(path.join(spaceRoot, "projects", "kai", "drafts"), { recursive: true });
         await writeFile(path.join(spaceRoot, "projects", "mara", "outline.md"), "# Mara\n", "utf8");
+        await writeFile(path.join(spaceRoot, "projects", "kai", "AGENTS.md"), KAI_RULES, "utf8");
         await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
       });
 
-      it("proposes changes only inside its folder, a folder or scope inside it included", async () => {
+      it("marks a change outside its folder with the scope it falls in, a folder or scope inside it included", async () => {
         const model = scripted([
           create("projects/mara", "scene.md", "file", "# Scene\n"),
           create("projects/mara/notes", "a.md"),
@@ -2124,33 +2127,117 @@ describe("runChatOn", () => {
 
         const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", scope);
 
-        expect(result.changes?.map((change) => (change.kind === "create" ? change.name : change.path))).toEqual([
-          "scene.md",
-          "a.md",
-          "cast",
-          "jon.md",
-          "projects/mara/outline.md",
+        expect(marks(result)).toEqual([
+          ["scene.md", undefined],
+          ["a.md", undefined],
+          ["cast", undefined],
+          ["jon.md", undefined],
+          ["b.md", ""],
+          ["outline.md", ""],
+          ["projects/mara/outline.md", undefined],
         ]);
-        expect(toolOutput(model, 5)).toBe(outside("projects/b.md"));
-        expect(toolOutput(model, 6)).toBe(outside("projects/c.md"));
-        expect(toolOutput(model, 8)).toBe(outside("outline.md"));
+        expect(toolOutput(model, 5)).toBe(
+          "Proposed `projects/b.md`. It's outside what this chat may change, in the space's own scope, so it " +
+            "waits for the writer: they may accept it, and may let this chat change the whole space from now on. " +
+            "Say so in your reply.",
+        );
+        // A `..` never passes for a path inside the chat's folder.
+        expect(toolOutput(model, 6)).toBe("Nothing was proposed: there's no folder at projects/mara/.. in the space.");
         const system = String(model.doStreamCalls[0].prompt[0].content);
         expect(system).toContain("This chat belongs to the folder `projects/mara`.");
         expect(system).toContain(
-          "You can create and change files only inside it, though you may read the whole space.",
+          "You can create and change files inside it. You may read the whole space. A change anywhere else in " +
+            "the space waits for the writer: propose it all the same, rather than asking first, and say in your " +
+            "reply that it waits. The writer may accept it, and may let this chat change that scope from now on.",
         );
       });
 
-      it("keeps an open document outside its folder to reading, and says why", async () => {
+      it("waits in Editing for a change outside its folder, and gives the rules around it once a turn", async () => {
+        const model = scripted([
+          create("projects/kai/drafts", "x.md", "file", "# X\n"),
+          create("projects/kai", "y.md", "file", "# Y\n"),
+          create("projects/mara", "z.md", "file", "# Z\n"),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { ...scope, mode: "editing" });
+
+        expect(marks(result)).toEqual([
+          ["x.md", "projects/kai"],
+          ["y.md", "projects/kai"],
+          ["z.md", undefined],
+        ]);
+        expect(waitingChanges(result.changes ?? [], "editing")).toEqual([true, true, false]);
+        expect(toolOutput(model, 1)).toContain(
+          "Proposed `projects/kai/drafts/x.md`. It's outside what this chat may change, in the scope " +
+            "`projects/kai`, so it waits for the writer, in Editing too: they may accept it, and may let this " +
+            "chat change `projects/kai` from now on. Say so in your reply.\n\nThe folder `projects/kai` gives " +
+            "rules of its own (projects/kai/AGENTS.md), which apply inside it and win over the space's where the " +
+            "two differ:\n\n",
+        );
+        expect(toolOutput(model, 1)).toContain("Kai rules.");
+        expect(toolOutput(model, 2)).not.toContain("Kai rules.");
+        expect(toolOutput(model, 3)).toBe("Created `projects/mara/z.md`; the writer can undo it.");
+        expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("Kai rules.");
+      });
+
+      it("works in a folder the writer allowed as in its own, the scopes inside it included", async () => {
+        const drafts = path.join(spaceRoot, "projects", "kai", "drafts");
+        await writeFile(path.join(drafts, "AGENTS.md"), '---\npragma: ""\n---\n', "utf8");
+        await writeFile(path.join(drafts, "notes.md"), "# Notes\n", "utf8");
+        const model = scripted([
+          create("projects/kai/drafts", "x.md", "file", "# X\n"),
+          call("read_space_file", { path: "outline.md" }),
+          call("propose_edit_file", { path: "outline.md", newContent: "# Outline\n\nMore.\n" }),
+          { text: "ok" },
+        ]);
+        const filePath = path.join(drafts, "notes.md");
+
+        const result = await runChatOn(model, spaceRoot, { view: "document", filePath }, [], "go", {
+          ...scope,
+          allowed: ["projects/kai"],
+          mode: "editing",
+        });
+
+        expect(marks(result)).toEqual([
+          ["x.md", undefined],
+          ["outline.md", ""],
+        ]);
+        expect(toolOutput(model, 1)).toBe("Created `projects/kai/drafts/x.md`; the writer can undo it.");
+        expect(offeredTools(model)).toContain("edit_current_document");
+        const system = String(model.doStreamCalls[0].prompt[0].content);
+        expect(system).toContain("The writer let this chat change files in `projects/kai` too.");
+        expect(system).toContain("## Operating rules for `projects/kai` (projects/kai/AGENTS.md)");
+        expect(system).toContain("Kai rules.");
+      });
+
+      it("lets no tool allow a folder", async () => {
         const model = scripted([{ text: "ok" }]);
 
-        await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", scope);
+        await runChatOn(model, spaceRoot, { view: "none" }, [], "hi", { ...scope, mode: "editing" });
+
+        expect(offeredTools(model).filter((name) => /allow|permi|grant/i.test(name))).toEqual([]);
+      });
+
+      it("keeps edit_current_document from an open document outside its folder, whose change waits", async () => {
+        const model = scripted([
+          call("read_current_document", {}),
+          call("propose_edit_file", { path: "note.md", newContent: "# Note\n\nMore.\n" }),
+          { text: "ok" },
+        ]);
+
+        const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", {
+          ...scope,
+          mode: "editing",
+        });
 
         expect(offeredTools(model)).toContain("read_current_document");
         expect(offeredTools(model)).not.toContain("edit_current_document");
         expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-          "It's outside this chat's folder `projects/mara`, so you can't change it",
+          "It's outside what this chat may change, so edit_current_document isn't offered: propose a change to " +
+            "it with propose_edit_file, and it waits for the writer.",
         );
+        expect(marks(result)).toEqual([["note.md", ""]]);
       });
 
       it("edits an open document inside its folder", async () => {
@@ -2214,7 +2301,7 @@ describe("runChatOn", () => {
       await writeFile(path.join(library, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
     });
 
-    it("in a chat of its own, proposes only inside that chat's folder, never in the space", async () => {
+    it("in a chat of its own, proposes inside that chat's folder, and in the space only as a change that waits", async () => {
       give("read-write");
       await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
       const model = scripted([
@@ -2237,9 +2324,13 @@ describe("runChatOn", () => {
 
       const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { scope: "lib:footage/day 1" });
 
-      expect(result.changes?.map((change) => (change.kind === "create" ? change.name : change.path))).toEqual(["b.md"]);
-      expect(toolOutput(model, 2)).toContain("`lib:footage/c.md` is outside this chat's folder `lib:footage/day 1`");
-      expect(toolOutput(model, 4)).toContain("`outline.md` is outside this chat's folder `lib:footage/day 1`");
+      expect(result.changes).toMatchObject([
+        { kind: "create", name: "b.md" },
+        { kind: "edit", path: "outline.md", outside: "" },
+      ]);
+      expect(result.changes?.[0].outside).toBeUndefined();
+      expect(toolOutput(model, 2)).toContain("`lib:footage/c.md` is outside this chat's scope `lib:footage/day 1`");
+      expect(toolOutput(model, 4)).toContain("It's outside what this chat may change, in the space's own scope");
     });
 
     it("in a chat of its own, follows its library's rules and each scope's around the chat, after the space's", async () => {
@@ -2424,7 +2515,7 @@ describe("runChatOn", () => {
 
       expect(result.changes).toMatchObject([{ kind: "edit", path: NOTE }]);
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "only inside it and in a library you may change",
+        "You can create and change files inside it and in a library you may change.",
       );
     });
   });
@@ -2594,7 +2685,7 @@ describe("runChatOn", () => {
         },
       ]);
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "A change to one of your skills is the exception: any chat may propose one.",
+        "Any chat may propose a change to one of your skills.",
       );
     });
 

@@ -19,14 +19,20 @@ function isSkillPath(path: string): boolean {
 }
 
 /** Which of a turn's changes wait for the writer to decide: every one in
- * Suggesting, and in Editing a change to a rules file and every change that
- * needs one, so the copilot never rewrites its own instructions unseen. */
+ * Suggesting, and in Editing a change to a rules file or outside the chat's
+ * folders and every change that needs one, so the copilot never rewrites its
+ * own instructions, nor reaches past what it was let change, unseen. */
 export function waitingChanges(turn: readonly TurnChange[], mode: "suggesting" | "editing"): boolean[] {
   const waits: boolean[] = [];
   for (const change of turn) {
     const target =
       change.kind === "edit" ? change.path : change.parentPath ? `${change.parentPath}/${change.name}` : change.name;
-    waits.push(mode === "suggesting" || isCopilotRulesFile(target) || (change.needs ?? []).some((need) => waits[need]));
+    waits.push(
+      mode === "suggesting" ||
+        change.outside !== undefined ||
+        isCopilotRulesFile(target) ||
+        (change.needs ?? []).some((need) => waits[need]),
+    );
   }
   return waits;
 }

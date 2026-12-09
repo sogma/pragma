@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, globalChatSessionsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -13,6 +13,7 @@ import {
 } from "../../src/server/chatLog.ts";
 import { type ChatImageData, chatStore } from "../../src/server/chatStore.ts";
 import {
+  allowInChat,
   ChatBusyError,
   ChatImageSaveError,
   type ChatTurnLog,
@@ -395,6 +396,79 @@ describe("a chat whose folder no longer opens a scope", () => {
     await scoped(root, "projects/a");
     expect(await listChats(root)).toEqual([expect.objectContaining({ id: A, scope: "" })]);
     expect((await listChats(root))[0].formerScope).toBeUndefined();
+  });
+});
+
+describe("a chat's allowances", () => {
+  // Each turn's allowances, as the run is handed them.
+  function recording(seen: string[][]) {
+    return async ({ allowed }: ChatTurnLog): Promise<ChatResponse> => {
+      seen.push(allowed);
+      return { reply: "ok" };
+    };
+  }
+
+  it("hands each turn the folders the writer allowed, as the disk spells them, until taken back", async () => {
+    const root = space();
+    await scoped(root, "projects/a", "projects/b");
+    const seen: string[][] = [];
+    const turn = (message: string) =>
+      runChatTurn(root, { chat: A, scope: "projects/a", message }, recording(seen), { title: untitled });
+    await turn("one");
+    expect(await allowInChat(root, { id: A, folder: "Projects/B", allow: true })).toEqual([{ folder: "projects/b" }]);
+    expect(await allowInChat(root, { id: A, folder: "projects/b", allow: true })).toEqual([{ folder: "projects/b" }]);
+    await turn("two");
+    expect((await listChats(root))[0].allowed).toEqual([{ folder: "projects/b" }]);
+    expect((await openChat(root, A))?.chat.allowed).toEqual([{ folder: "projects/b" }]);
+
+    expect(await allowInChat(root, { id: A, folder: "projects/b", allow: false })).toEqual([]);
+    await turn("three");
+    expect(seen).toEqual([[], ["projects/b"], []]);
+    expect((await listChats(root))[0].allowed).toBeUndefined();
+  });
+
+  it("allows a folder of the space alone, and only for a chat there is", async () => {
+    const root = space();
+    await scoped(root, "projects/a");
+    await runChatTurn(root, { chat: A, scope: "projects/a", message: "one" }, answering("ok"), { title: untitled });
+    await expect(allowInChat(root, { id: A, folder: "gone", allow: true })).rejects.toMatchObject({ status: 404 });
+    await expect(allowInChat(root, { id: A, folder: "lib:footage/x", allow: true })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(allowInChat(root, { id: A, folder: "../outside", allow: true })).rejects.toThrow();
+    expect(await allowInChat(root, { id: B, folder: "projects", allow: true })).toBeUndefined();
+    expect(await allowInChat(root, { id: A, folder: "", allow: true })).toEqual([{ folder: "" }]);
+  });
+
+  it("follows its folder's move, and covers nothing while the folder is gone", async () => {
+    const root = space();
+    await scoped(root, "projects/a", "projects/b");
+    const seen: string[][] = [];
+    const turn = (message: string) =>
+      runChatTurn(root, { chat: A, scope: "projects/a", message }, recording(seen), { title: untitled });
+    await turn("one");
+    await allowInChat(root, { id: A, folder: "projects/b", allow: true });
+    await rename(path.join(root, "projects"), path.join(root, "archive"));
+    await moveChats(root, "projects", "archive");
+    expect((await listChats(root))[0]).toMatchObject({ scope: "archive/a", allowed: [{ folder: "archive/b" }] });
+
+    await rename(path.join(root, "archive/b"), path.join(root, "b-later"));
+    expect((await listChats(root))[0].allowed).toEqual([{ folder: "archive/b", gone: true }]);
+    await turn("two");
+    await rename(path.join(root, "b-later"), path.join(root, "archive/b"));
+    await turn("three");
+    expect(seen).toEqual([[], [], ["archive/b"]]);
+  });
+
+  it("reads a log without allowances as none, and skips a line that names no folder", async () => {
+    const root = space();
+    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering("One."), { title: untitled });
+    const file = path.join(globalChatSessionsDir(idOf(root)), `${A}.jsonl`);
+    await appendFile(file, '{"type":"allowed","at":1}\n');
+    expect((await listChats(root))[0].allowed).toBeUndefined();
+    const seen: string[][] = [];
+    await runChatTurn(root, { chat: A, scope: "", message: "two" }, recording(seen), { title: untitled });
+    expect(seen).toEqual([[]]);
   });
 });
 

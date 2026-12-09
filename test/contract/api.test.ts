@@ -3256,6 +3256,29 @@ describe("API contract — libraries", () => {
     expect((await get(`/api/chats/open?id=${chat}`)).status).toBe(404);
   });
 
+  it("lets the page allow a chat a folder besides its own, and take it back", async () => {
+    const post = (route: string, body: Record<string, unknown>) =>
+      fetch(`${testServer.baseUrl}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await mkdir(path.join(testServer.spaceRoot, "research"), { recursive: true });
+    const chat = newChat();
+    await post("/api/chat?folderPath=", { chat, scope: "", message: "hi" });
+
+    const allowed = await post("/api/chats/allow", { id: chat, folder: "research", allow: true });
+    expect(await allowed.json()).toEqual({ allowed: [{ folder: "research" }] });
+    const listed = (await (await fetch(`${testServer.baseUrl}/api/chats`)).json()).chats;
+    expect(listed).toContainEqual(expect.objectContaining({ id: chat, allowed: [{ folder: "research" }] }));
+    const taken = await post("/api/chats/allow", { id: chat, folder: "research", allow: false });
+    expect(await taken.json()).toEqual({ allowed: [] });
+
+    expect((await post("/api/chats/allow", { id: chat, folder: "nowhere", allow: true })).status).toBe(404);
+    expect((await post("/api/chats/allow", { id: newChat(), folder: "research", allow: true })).status).toBe(404);
+    expect((await post("/api/chats/allow", { id: chat, folder: "research" })).status).toBe(400);
+  });
+
   it("refuses a chat named by anything but its id, and a record or title with nothing in it", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {

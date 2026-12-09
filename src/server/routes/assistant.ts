@@ -3,6 +3,8 @@ import type { Context, Hono } from "hono";
 import {
   besideParam,
   CHAT_MODES,
+  type ChatAllowRequestBody,
+  type ChatAllowResponse,
   type ChatAttachment,
   type ChatDeleteRequestBody,
   type ChatFileResponse,
@@ -35,6 +37,7 @@ import { ChatImageError, makeChatImage } from "../chatImages.ts";
 import { isChatAttachments, isChatImageReferences } from "../chatLog.ts";
 import { isChatFileName, isChatImageName } from "../chatStore.ts";
 import {
+  allowInChat,
   ChatBusyError,
   ChatImageSaveError,
   deleteChat,
@@ -232,11 +235,12 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       const result = await runChatTurn(
         spaceRoot,
         { ...body, attached },
-        ({ history, images, fileText, scope }) =>
+        ({ history, images, fileText, scope, allowed }) =>
           runChat(spaceRoot, context, history, body.message, model, {
             effort,
             mode: body.mode,
             scope,
+            allowed,
             beside: beside.view === "none" ? undefined : beside,
             selected,
             chatImages: images,
@@ -366,6 +370,22 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
     return (await renameChat(spaceRoot, body.id, title)) ? c.body(null, 204) : c.text("No such chat", 404);
+  });
+
+  // Only the page reaches this, never the copilot's tools nor an agent's
+  // token, so what a chat may change is the writer's word alone.
+  app.post("/api/chats/allow", async (c) => {
+    const body = (await c.req.json()) as Incoming<ChatAllowRequestBody>;
+    if (!isChatId(body.id) || typeof body.folder !== "string" || typeof body.allow !== "boolean") {
+      return c.text("An allowance names its chat, a folder and whether it's given.", 400);
+    }
+    try {
+      const allowed = await allowInChat(spaceRoot, { id: body.id, folder: body.folder, allow: body.allow });
+      return allowed ? c.json<ChatAllowResponse>({ allowed }) : c.text("No such chat", 404);
+    } catch (error) {
+      if (error instanceof PathAccessError) return c.text(error.message, error.status);
+      throw error;
+    }
   });
 
   app.post("/api/chats/delete", async (c) => {

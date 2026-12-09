@@ -2,10 +2,13 @@
 // installed chat store (chatStore.ts) by the space's id. The host keeps each
 // conversation, so a turn hands the model what the log says was said, never
 // what a client claims was.
+import { statSync } from "node:fs";
 import { rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import type {
+  ChatAllowance,
+  ChatAllowRequestBody,
   ChatImage,
   ChatImageSaveRequestBody,
   ChatLogResponse,
@@ -18,11 +21,12 @@ import type {
 import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { referenceMentions } from "../protocol/referenceMentions.ts";
-import { isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
+import { isLibraryPath, isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
 import {
   type ChatEvent,
+  chatAllowances,
   chatEntries,
   chatImageNames,
   chatScope,
@@ -35,7 +39,7 @@ import {
 import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { readLibraries } from "./libraries.ts";
-import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
+import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
 
@@ -66,14 +70,15 @@ export async function listChats(spaceRoot: string): Promise<ChatSummary[]> {
   const id = spaceIdOf(spaceRoot);
   if (id === undefined) return [];
   const scopes = scopesNow(spaceRoot);
-  return (await chatStore().list(id)).map((chat) => placed(chat, scopes));
+  const there = folderThere(spaceRoot);
+  return (await chatStore().list(id)).map((chat) => placed(chat, scopes, there));
 }
 
 export async function openChat(spaceRoot: string, chatId: string): Promise<ChatLogResponse | undefined> {
   const id = spaceIdOf(spaceRoot);
   const events = id === undefined ? undefined : await chatStore().read(id, chatId);
   const chat = events && summarizeChat(chatId, events);
-  return chat && { chat: placed(chat, scopesNow(spaceRoot)), entries: chatEntries(events) };
+  return chat && { chat: placed(chat, scopesNow(spaceRoot), folderThere(spaceRoot)), entries: chatEntries(events) };
 }
 
 // A chat whose folder no longer opens a scope, deleted or its AGENTS.md
@@ -81,9 +86,36 @@ export async function openChat(spaceRoot: string, chatId: string): Promise<ChatL
 // A library not located here shows its chats in the space's own. Worked out
 // at each read and never written, so a folder back from the Trash, or a
 // library located again, gets its chats back.
-function placed(chat: ChatSummary, scopesFor: ScopesByRoot): ChatSummary {
+//
+// An allowance whose folder is gone is marked so, the same way.
+function placed(chat: ChatSummary, scopesFor: ScopesByRoot, there: (folder: string) => boolean): ChatSummary {
   const scope = homeOf(chat.scope, scopesFor);
-  return scope === chat.scope ? chat : { ...chat, scope, formerScope: chat.scope };
+  const allowed =
+    chat.allowed &&
+    marked(
+      chat.allowed.map(({ folder }) => folder),
+      there,
+    );
+  return {
+    ...chat,
+    ...(allowed && { allowed }),
+    ...(scope !== chat.scope && { scope, formerScope: chat.scope }),
+  };
+}
+
+const marked = (folders: readonly string[], there: (folder: string) => boolean): ChatAllowance[] =>
+  folders.map((folder) => (there(folder) ? { folder } : { folder, gone: true }));
+
+// Whether a folder an allowance names is there now. One that isn't covers
+// nothing: a turn would otherwise make it again by writing inside it.
+function folderThere(spaceRoot: string): (folder: string) => boolean {
+  return (folder) => {
+    try {
+      return statSync(resolveRootedPath(spaceRoot, folder, "read").filePath).isDirectory();
+    } catch {
+      return false;
+    }
+  };
 }
 
 function homeOf(scope: string, scopesFor: ScopesByRoot): string {
@@ -135,14 +167,16 @@ export interface ChatImages {
 }
 
 /** What a turn is handed: the conversation as the model reads it, the
- * chat's images, the text of each text file added to it, and the folder
- * whose chat it is, as its log records it rather than as the turn names it,
- * so a client can't widen what a chat may change. */
+ * chat's images, the text of each text file added to it, the folder whose
+ * chat it is and the folders it was let change besides, those still there,
+ * as its log records them rather than as the turn names them, so a client
+ * can't widen what a chat may change. */
 export interface ChatTurnLog {
   history: ChatMessage[];
   images: ChatImages;
   fileText(name: string): string | undefined;
   scope: string;
+  allowed: string[];
 }
 
 /** Runs one turn of a chat, starting the chat with it when there is none:
@@ -189,6 +223,7 @@ export async function runChatTurn(
         images,
         fileText,
         scope: chatScope([...events, ...started]),
+        allowed: chatAllowances(events).filter(folderThere(spaceRoot)),
       });
     } catch (error) {
       const need = setupNeedOf(error);
@@ -358,19 +393,47 @@ export async function deleteChat(spaceRoot: string, chat: string): Promise<void>
   if (spaceId !== undefined) await chatStore().remove(spaceId, chat);
 }
 
+/** Lets a chat change a folder of the space besides its own, or takes that
+ * back. Answers its allowances after, undefined when there is no such chat. */
+export async function allowInChat(
+  spaceRoot: string,
+  { id: chat, folder, allow }: ChatAllowRequestBody,
+): Promise<ChatAllowance[] | undefined> {
+  const spaceId = registeredSpaceId(spaceRoot);
+  const store = chatStore();
+  const events = await store.read(spaceId, chat);
+  if (events === undefined) return undefined;
+  const there = folderThere(spaceRoot);
+  // Kept as the disk spells it, so a take-back and a move find it again.
+  let named = folder;
+  if (allow) {
+    if (isLibraryPath(folder)) throw new PathAccessError(400, "Only a folder of the space can be allowed.");
+    const resolved = resolveHeldPath(spaceRoot, folder, "write");
+    named = formatWithinRoot(resolved, resolved.filePath);
+    if (!there(named)) throw new PathAccessError(404, "No such folder");
+  }
+  const event: ChatEvent = { type: allow ? "allowed" : "disallowed", at: Date.now(), folder: named };
+  await store.append(spaceId, chat, [event]);
+  return marked(chatAllowances([...events, event]), there);
+}
+
 /** Carries a folder's chats, and those of every folder in it, to where a
- * move put it, by rooted path. Best effort, as the move's other bookkeeping
- * is. */
+ * move put it, by rooted path, and each chat's allowances there with them.
+ * Best effort, as the move's other bookkeeping is. */
 export async function moveChats(spaceRoot: string, from: string, to: string): Promise<void> {
   try {
     const spaceId = spaceIdOf(spaceRoot);
     if (spaceId === undefined) return;
     const store = chatStore();
     for (const chat of await store.list(spaceId)) {
-      if (!isAtOrUnder(chat.scope, from)) continue;
-      await store.append(spaceId, chat.id, [
-        { type: "moved", at: Date.now(), scope: followMove(chat.scope, from, to) },
-      ]);
+      const at = Date.now();
+      const events: ChatEvent[] = [];
+      if (isAtOrUnder(chat.scope, from)) events.push({ type: "moved", at, scope: followMove(chat.scope, from, to) });
+      for (const { folder } of chat.allowed ?? []) {
+        if (!isAtOrUnder(folder, from)) continue;
+        events.push({ type: "disallowed", at, folder }, { type: "allowed", at, folder: followMove(folder, from, to) });
+      }
+      if (events.length > 0) await store.append(spaceId, chat.id, events);
     }
   } catch {
     // see above

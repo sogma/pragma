@@ -46,4 +46,10 @@ describe("waitingChanges", () => {
     const turn = [create("", "notes"), create("notes", "AGENTS.md", [0]), edit("a.md", [1]), edit("b.md", [2])];
     expect(waitingChanges(turn, "editing")).toEqual([false, true, true, true]);
   });
+
+  it("holds a change outside the chat's folders in Editing, the space's own scope included, and what needs it", () => {
+    const turn = [{ ...create("kai", "x.md"), outside: "kai" }, edit("a.md", [0]), { ...edit("b.md"), outside: "" }];
+    expect(waitingChanges(turn, "editing")).toEqual([true, true, true]);
+    expect(waitingChanges([edit("c.md")], "editing")).toEqual([false]);
+  });
 });

@@ -24,10 +24,15 @@ import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
  * the epoch. A card's latest words replace its earlier ones where the card
  * first appeared; a note goes to the model at the end of the reply before it.
  * A title the writer gives wins over the model's, whichever came last. An
- * image made from a card, and a copy of one saved, reach the model as notes. */
+ * image made from a card, and a copy of one saved, reach the model as notes.
+ *
+ * `allowed` and `disallowed` give and take back a folder the chat may change
+ * besides its own; a move of that folder takes back the old path and allows
+ * the new one. */
 export type ChatEvent =
   | { type: "created"; at: number; scope: string }
   | { type: "moved"; at: number; scope: string }
+  | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
   | { type: "asked"; at: number; text: string; attached?: ChatAttachment[] }
   | ({ type: "answered"; at: number } & Pick<
@@ -117,6 +122,9 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
     case "created":
     case "moved":
       return typeof value.scope === "string" ? { type: value.type, at, scope: value.scope } : undefined;
+    case "allowed":
+    case "disallowed":
+      return typeof value.folder === "string" ? { type: value.type, at, folder: value.folder } : undefined;
     case "titled":
       if (typeof value.title !== "string") return undefined;
       return value.by === "model"
@@ -224,6 +232,19 @@ export function chatScope(events: readonly ChatEvent[]): string {
   return scope;
 }
 
+/** The folders the writer let the chat change besides its own, oldest
+ * first, whether or not each is there now. */
+export function chatAllowances(events: readonly ChatEvent[]): string[] {
+  const folders: string[] = [];
+  for (const event of events) {
+    if (event.type !== "allowed" && event.type !== "disallowed") continue;
+    const at = folders.indexOf(event.folder);
+    if (event.type === "disallowed" && at !== -1) folders.splice(at, 1);
+    if (event.type === "allowed" && at === -1) folders.push(event.folder);
+  }
+  return folders;
+}
+
 /** The chat as the list shows it, or undefined for one never asked anything,
  * which the list leaves out. */
 export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSummary | undefined {
@@ -237,6 +258,8 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     switch (event.type) {
       case "created":
       case "moved":
+      case "allowed":
+      case "disallowed":
         break;
       case "titled":
         if (event.by === "model") modelTitle = event.title;
@@ -251,7 +274,15 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     }
   }
   if (asked === undefined || created === undefined) return undefined;
-  return { id, scope: chatScope(events), title: given ?? modelTitle ?? firstLine(asked), created, updated };
+  const allowed = chatAllowances(events).map((folder) => ({ folder }));
+  return {
+    id,
+    scope: chatScope(events),
+    title: given ?? modelTitle ?? firstLine(asked),
+    created,
+    updated,
+    ...(allowed.length > 0 && { allowed }),
+  };
 }
 
 type CardEntry = Extract<ChatEntry, { kind: "card" }>;
