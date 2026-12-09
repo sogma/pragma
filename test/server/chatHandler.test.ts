@@ -20,8 +20,10 @@ import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
 import { type EditorContext, runChat, runChatOn, type SelectedFile } from "../../src/server/chatHandler.ts";
 import { createContextSources } from "../../src/server/copilotContext.ts";
+import { type ImageProcessor, installImageProcessor } from "../../src/server/imageProcessor.ts";
 import type { McpConnector } from "../../src/server/mcpTools.ts";
 import { resolveRootedPath } from "../../src/server/rootedFiles.ts";
+import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
 import {
   fileVersion,
@@ -1887,6 +1889,77 @@ describe("runChatOn", () => {
       ]);
       expect(result.lookedAt).toEqual(["frame.png"]);
       expect(result.lookedAtChatImages).toEqual(["photo.png"]);
+    });
+
+    // A fake processor names what it made in its bytes, so the test reads
+    // which picture each part is.
+    const named = (text: string) => ({ mediaType: "image/png" as const, data: new TextEncoder().encode(text) });
+    const fakeProcessor: ImageProcessor = {
+      crop: async (_picture, box) => named(`crop ${box.join(" ")}`),
+      markBoxes: async (_picture, boxes, longest) =>
+        named(`marked ${boxes.map((each) => each.name).join(" ")} ${longest}`),
+    };
+    const partsOf = (model: ReturnType<typeof scripted>) =>
+      ((model.doStreamCalls[0].prompt.at(-1)?.content ?? []) as Array<{ text?: string; data?: { data: Uint8Array } }>)
+        .slice(1)
+        .map((part) => part.text ?? new TextDecoder().decode(part.data?.data));
+
+    it("hands the model a picture's regions drawn and named on a copy, then each cut out whole", async () => {
+      installImageProcessor(fakeProcessor);
+      try {
+        await writeFile(path.join(spaceRoot, "frame.png"), PNG);
+        const kept = {
+          names: ["photo.png"],
+          read: async (name: string) => (name === "photo.png" ? { mediaType: "image/png", data: PNG } : undefined),
+        };
+        const model = scripted([{ text: "Seen." }]);
+        await runChatOn(model, spaceRoot, { view: "none" }, [], "compare @red_car and @red_car_2", {
+          chatImages: kept,
+          attached: [
+            {
+              path: "frame.png",
+              regions: [{ label: "Red car", box: [0.5, 0.5, 0.25, 0.25] }, { box: [0, 0, 0.1, 0.1] }],
+            },
+            { file: "photo.png", regions: [{ label: "red car!", box: [0.2, 0.2, 0.5, 0.5] }] },
+          ],
+        });
+        expect(partsOf(model)).toEqual([
+          "The writer attached the image `frame.png`. Its link is [[frame.png]]. The regions the writer selected, " +
+            "@red_car, @region_2, are drawn on it, each named under its box:",
+          "marked @red_car @region_2 1568",
+          "@red_car, cut from it at full resolution:",
+          "crop 0.5 0.5 0.25 0.25",
+          "@region_2, cut from it at full resolution:",
+          "crop 0 0 0.1 0.1",
+          'The image "photo.png" the writer added to this chat: The regions the writer selected, @red_car_2, are ' +
+            "drawn on it, each named under its box:",
+          "marked @red_car_2 1568",
+          "@red_car_2, cut from it at full resolution:",
+          "crop 0.2 0.2 0.5 0.5",
+        ]);
+      } finally {
+        installImageProcessor(createSharpImageProcessor());
+      }
+    });
+
+    it("hands the model the picture as it is, its regions in words, when it can't be worked on", async () => {
+      installImageProcessor({ ...fakeProcessor, crop: async () => Promise.reject(new Error("no library")) });
+      try {
+        await writeFile(path.join(spaceRoot, "frame.png"), PNG);
+        const model = scripted([{ text: "Seen." }]);
+        await runChatOn(model, spaceRoot, { view: "none" }, [], "what is @car", {
+          attached: [{ path: "frame.png", regions: [{ label: "Car", box: [0.5, 0.5, 0.25, 0.25] }] }],
+        });
+        const parts = partsOf(model);
+        expect(parts[0]).toBe(
+          "The writer attached the image `frame.png`. Its link is [[frame.png]]. The writer selected regions on " +
+            "it: @car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, height] in fractions of the picture's " +
+            "width and height from its top left corner.",
+        );
+        expect(parts).toHaveLength(2);
+      } finally {
+        installImageProcessor(createSharpImageProcessor());
+      }
     });
 
     it("hands over no private document, and says what a chat no longer keeps", async () => {

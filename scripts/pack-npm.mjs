@@ -54,7 +54,10 @@ await build({
   // Vite stays out: only `pragma dev` loads it, from a clone. In a single
   // file its import would run first and fail every command, so splitting
   // keeps it in the dev server's own chunk.
-  external: ["vite"],
+  //
+  // sharp stays out too: it loads a build of its own for each platform, which
+  // no bundle can hold, so the package depends on it instead.
+  external: ["vite", "sharp"],
   splitting: true,
   // Bundled CommonJS dependencies call require() for Node's own modules,
   // which an ES module doesn't define.
@@ -77,6 +80,7 @@ const packageJson = {
   type: "module",
   bin: { pragma: "dist/cli/pragma.mjs" },
   engines: manifest.engines,
+  dependencies: { sharp: manifest.dependencies.sharp },
   files: [...new Set(["dist", ...SHIPPED.map((file) => file.split("/")[0])])],
   publishConfig: { access: "public" },
 };

@@ -38,6 +38,7 @@ import {
   type ProviderLanguageModel,
   resolveModel,
 } from "../protocol/modelProvider.ts";
+import { regionMentions } from "../protocol/pictureRegions.ts";
 import {
   formatRootedPath,
   isLibraryPath,
@@ -64,7 +65,7 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
-import { attachedText } from "./chatLog.ts";
+import { attachedText, REGION_BOXES, regionsInWords } from "./chatLog.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
@@ -75,6 +76,7 @@ import {
   readSkillForCopilot,
   skillsSection,
 } from "./copilotSkills.ts";
+import { imageProcessor, type NamedBox, type Picture } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
@@ -2056,7 +2058,29 @@ export async function runChatOn(
   const added: string[] = [];
   const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
   const readTool = readerTools.find((each) => each.name === "read_space_file");
-  for (const each of attached) {
+  const mentions = regionMentions(attached.map((each) => each.regions));
+  const regionWords = regionsInWords(attached);
+  for (const [at, each] of attached.entries()) {
+    const addImage = async (caption: string, image: Picture) => {
+      const regions = each.regions ?? [];
+      if (regions.length === 0) return addedImages.push({ caption, ...image });
+      const named = regions.map((region, place) => ({ name: `@${mentions[at][place]}`, box: region.box }));
+      const marked = await markedRegions(image, named).catch(() => undefined);
+      if (!marked) {
+        addedImages.push({
+          caption: `${caption} The writer selected regions on it: ${regionWords[at]}.${REGION_BOXES}`,
+          ...image,
+        });
+        return;
+      }
+      const names = named.map((region) => region.name).join(", ");
+      addedImages.push({
+        caption: `${caption} The regions the writer selected, ${names}, are drawn on it, each named under its box:`,
+        ...marked.copy,
+      });
+      for (const [place, crop] of marked.crops.entries())
+        addedImages.push({ caption: `${named[place].name}, cut from it at full resolution:`, ...crop });
+    };
     if ("file" in each) {
       const name = `"${each.file}"`;
       if (isChatTextFile(each.file)) {
@@ -2074,7 +2098,9 @@ export async function runChatOn(
         continue;
       }
       if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
-      addedImages.push({ caption: `The image ${name} the writer added to this chat:`, ...image });
+      const picture = rasterPicture(each.file, image);
+      if (picture) await addImage(`The image ${name} the writer added to this chat:`, picture);
+      else addedImages.push({ caption: `The image ${name} the writer added to this chat:`, ...image });
       continue;
     }
     const link = itsLink(linkTo, each.path, each.folder);
@@ -2088,7 +2114,7 @@ export async function runChatOn(
         continue;
       }
       if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
-      addedImages.push({ caption: `The writer attached the image \`${each.path}\`.${link}`, ...image });
+      await addImage(`The writer attached the image \`${each.path}\`.${link}`, image);
     } else if (readTool) {
       const heading = `The writer attached \`${each.path}\`.${link}`;
       added.push(attachedText(heading, await readTool.run({ path: each.path })));
@@ -2359,4 +2385,25 @@ export async function runChatOn(
     usedSkills: usedSkills.length > 0 ? usedSkills : undefined,
     unanswered,
   };
+}
+
+// The longest side of the copy a picture's regions are drawn on: about as
+// much of a picture as a model takes in, so the copy costs no more than the
+// picture would.
+const MARKED_LONGEST = 1568;
+
+// A picture with its regions drawn and named on a copy, and each region cut
+// from it whole. Rejects when the picture can't be worked on.
+async function markedRegions(picture: Picture, named: readonly NamedBox[]) {
+  const processor = imageProcessor();
+  const copy = await processor.markBoxes(picture, named, MARKED_LONGEST);
+  const crops = await Promise.all(named.map((region) => processor.crop(picture, region.box)));
+  return { copy, crops };
+}
+
+// A file the chat keeps, as a picture an image processor takes: one a raster
+// image's name says it is.
+function rasterPicture(name: string, image: { data: Uint8Array }): Picture | undefined {
+  const mediaType = rasterImageMediaTypeForPath(name);
+  return mediaType && { mediaType, data: image.data };
 }

@@ -16,6 +16,7 @@ import {
   type PreviewFile,
   servedPreviewSources,
 } from "../filePreview.ts";
+import type { RegionEditing } from "../lib/regionLayer.ts";
 
 export interface StagePreviewDeps
   extends Pick<FilePreviewDeps, "loadFile" | "formats" | "contextMenu" | "dialog" | "openPath"> {
@@ -30,16 +31,20 @@ export interface StagePreviewDeps
   context(): string;
 }
 
+/** The regions the preview may edit on the file at an index of the list it
+ * was shown with, if any. */
+export type RegionsAt = (index: number) => RegionEditing | undefined;
+
 export interface StagePreview {
   /** Shows `paths[index]` over the editor, the arrows stepping through
    * `paths`, each a root's entry, seen in `context`. */
-  showFiles(paths: readonly string[], index: number, context?: string): void;
+  showFiles(paths: readonly string[], index: number, context?: string, regions?: RegionsAt): void;
   /** Shows `images[index]` over the editor, the arrows stepping through
    * `images`, all of one chat. */
-  showChatImages(images: readonly ChatImageRef[], index: number, context?: string): void;
+  showChatImages(images: readonly ChatImageRef[], index: number, context?: string, regions?: RegionsAt): void;
   /** Shows `pictures[index]` over the editor, the arrows stepping through
    * `pictures`, each still on this computer. */
-  showPictures(pictures: readonly LocalPicture[], index: number, context?: string): void;
+  showPictures(pictures: readonly LocalPicture[], index: number, context?: string, regions?: RegionsAt): void;
 }
 
 /** A picture still on this computer: its file's name, and the address the
@@ -53,6 +58,7 @@ type Source = "files" | "chat" | "pictures";
 
 export function createStagePreview(deps: StagePreviewDeps): StagePreview {
   const lists: Record<Source, readonly PreviewFile[]> = { files: [], chat: [], pictures: [] };
+  const regionsOf: Partial<Record<Source, RegionsAt>> = {};
   let chat = "";
   // Each local picture's address, by the path its list gives it: its place
   // there before its name, as two pasted pictures can share a name, and the
@@ -117,6 +123,7 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
       context: () => context,
       count: () => lists[source].length,
       fileAt: (index) => lists[source][index],
+      regions: (index) => regionsOf[source]?.(index),
       shown: () => box.focus({ preventScroll: true }),
       refocus: () => {
         if (back?.isConnected && back !== document.body) back.focus({ preventScroll: true });
@@ -145,8 +152,15 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
     return preview;
   }
 
-  function show(source: Source, list: readonly PreviewFile[], index: number, seenIn: string): void {
+  function show(
+    source: Source,
+    list: readonly PreviewFile[],
+    index: number,
+    seenIn: string,
+    regions: RegionsAt | undefined,
+  ): void {
     lists[source] = list;
+    regionsOf[source] = regions;
     context = seenIn;
     const active = document.activeElement;
     back = active instanceof HTMLElement ? active : undefined;
@@ -158,31 +172,33 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
   }
 
   return {
-    showFiles(paths, index, seenIn = deps.context()) {
+    showFiles(paths, index, seenIn = deps.context(), regions) {
       show(
         "files",
         paths.map((path) => ({ path, name: basenameOf(path) })),
         index,
         seenIn,
+        regions,
       );
     },
-    showChatImages(images, index, seenIn = deps.context()) {
+    showChatImages(images, index, seenIn = deps.context(), regions) {
       chat = images[0]?.chat ?? "";
       show(
         "chat",
         images.map((image) => ({ path: image.name, name: image.name })),
         index,
         seenIn,
+        regions,
       );
     },
-    showPictures(pictures, index, seenIn = deps.context()) {
+    showPictures(pictures, index, seenIn = deps.context(), regions) {
       pictureUrls.clear();
       const files = pictures.map((picture, at) => {
         const path = `${at}/${picture.name}`;
         pictureUrls.set(path, picture.url);
         return { path, name: picture.name };
       });
-      show("pictures", files, index, seenIn);
+      show("pictures", files, index, seenIn, regions);
     },
   };
 }

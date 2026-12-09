@@ -20,6 +20,11 @@ publish:
   # it's pinned here — an accidental `release`/`prerelease` would ship builds the
   # moment CI finishes.
   releaseType: draft
+# sharp loads its platform's build from files on disk, which an asar archive
+# can't hand it.
+asarUnpack:
+  - "**/node_modules/sharp/**/*"
+  - "**/node_modules/@img/**/*"
 # The npm package lists the same run-time files in scripts/pack-npm.mjs: a
 # file the app reads goes in both lists.
 files:
@@ -55,6 +60,11 @@ mac:
   # Universal: Apple Silicon and Intel in one app. Both halves package the
   # same node_modules, so a prebuilt native module that `files` lets through
   # lands in both as one arch, and the merge fails.
+  #
+  # sharp is let through: release.yml adds its Intel build beside the Apple
+  # Silicon one, so both halves hold both, the same files, kept whole here,
+  # and sharp loads the one for the Mac it runs on.
+  x64ArchFiles: "**/node_modules/@img/**"
   target:
     - target: dmg
       arch: universal

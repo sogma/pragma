@@ -50,6 +50,7 @@ import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
 import { randomId } from "../lib/randomId.ts";
+import type { RegionEditing } from "../lib/regionLayer.ts";
 import { attachSkillSuggestions } from "../lib/skillSuggestions.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
 import { startJuggle } from "../lib/typingJuggle.ts";
@@ -214,8 +215,9 @@ export function wireChat(deps: ChatDeps): Chat {
   input.before(attachedChips, attachedNote);
   // Every image the chat shows, made or attached, each once in the order it
   // first shows, for the arrows to step through. Each picture is seen in the
-  // chat's scope, whatever tab is focused.
-  const openChatImage = (image: ChatImageRef) => {
+  // chat's scope, whatever tab is focused. The one going with the turn, when
+  // opened from its chip, takes its regions there.
+  const openChatImage = (image: ChatImageRef, regions?: RegionEditing) => {
     const shown = messages.querySelectorAll<HTMLElement>(".chat-image, .chat-attached.sent .chat-attached-image");
     const names = [...new Set([...shown].map((each) => each.dataset.image ?? ""))];
     if (!names.includes(image.name)) names.splice(0, names.length, image.name);
@@ -223,12 +225,13 @@ export function wireChat(deps: ChatDeps): Chat {
       names.map((name) => ({ chat: image.chat, name })),
       names.indexOf(image.name),
       showing.scope,
+      (index) => (names[index] === image.name ? regions : undefined),
     );
   };
   const openAttached: AttachmentOpen = {
     chatImage: openChatImage,
-    entry: (path) => deps.stagePreview.showFiles([path], 0, showing.scope),
-    pictures: (pictures, index) => deps.stagePreview.showPictures(pictures, index, showing.scope),
+    entry: (path, regions) => deps.stagePreview.showFiles([path], 0, showing.scope, () => regions),
+    pictures: (pictures, index, regions) => deps.stagePreview.showPictures(pictures, index, showing.scope, regions),
     library: openLibraryProperties,
   };
   const attachments = wireComposerAttachments(
@@ -238,6 +241,7 @@ export function wireChat(deps: ChatDeps): Chat {
     attachedNote,
     () => showing.chat,
     openAttached,
+    () => form.getBoundingClientRect(),
   );
 
   // A library's chat whose copilot may not see that library: the composer

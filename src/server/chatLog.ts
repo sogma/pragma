@@ -18,7 +18,9 @@ import { isChatCardRows, isChatSentence } from "../protocol/api.ts";
 import { CHAT_ATTACHMENTS_MAX, isChatTextFile } from "../protocol/chatFiles.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
+import { isPictureRegions, regionMentions } from "../protocol/pictureRegions.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
+import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 
 /** One line of a chat's log. `at` is when it happened, in milliseconds since
  * the epoch. A card's latest words replace its earlier ones where the card
@@ -84,16 +86,37 @@ export function isChatImageReferences(value: unknown): value is ChatImageReferen
 }
 
 /** Whether `value` lists what a turn carries: each an entry by its path, a
- * folder said so, or a file the chat keeps by its name. */
+ * folder said so, or a file the chat keeps by its name. Only a picture
+ * carries regions. */
 export function isChatAttachments(value: unknown): value is ChatAttachment[] {
   if (!Array.isArray(value) || value.length > CHAT_ATTACHMENTS_MAX) return false;
   return value.every((attached: unknown) => {
     if (!isRecord(attached)) return false;
-    const { path, folder, file } = attached;
+    const { path, folder, file, regions } = attached;
+    const named = typeof file === "string" ? file : path;
+    if (regions !== undefined) {
+      const picture = folder === undefined && typeof named === "string" && rasterImageMediaTypeForPath(named);
+      if (!picture || !isPictureRegions(regions)) return false;
+    }
     if (typeof file === "string") return path === undefined && folder === undefined && file !== "";
     return typeof path === "string" && (folder === undefined || folder === true);
   });
 }
+
+/** The regions a turn's pictures carry, each `@<mention>` with its box, as
+ * the model is told of them in words. */
+export function regionsInWords(attached: readonly ChatAttachment[]): string[] {
+  const mentions = regionMentions(attached.map((each) => each.regions));
+  return attached.map((each, at) =>
+    (each.regions ?? [])
+      .map((region, place) => `@${mentions[at][place]} [${region.box.map((value) => value.toFixed(3)).join(", ")}]`)
+      .join(", "),
+  );
+}
+
+/** How the model is told to read a region's box in words. */
+export const REGION_BOXES =
+  " Each box is [x, y, width, height] in fractions of the picture's width and height from its top left corner.";
 
 /** The most of an added file's text a turn hands the model. */
 export const ATTACHED_TEXT_CHARS = 100_000;
@@ -385,21 +408,24 @@ function madeFrom(
 }
 
 // What a turn carried, as the model reads it on a later turn: an entry by its
-// path, to read again for what it holds now; an added image by its name; an
-// added text file whole again, since nothing else can read it.
+// path, to read again for what it holds now; an added image by its name, with
+// the regions selected on it; an added text file whole again, since nothing
+// else can read it.
 function attachedLater(
   attached: readonly ChatAttachment[],
   linkTo: (rootedPath: string) => string | undefined,
   fileText: (name: string) => string | undefined,
 ): string[] {
-  return attached.map((each) => {
+  const regions = regionsInWords(attached);
+  return attached.map((each, at) => {
+    const selected = regions[at] ? ` The writer selected regions on it: ${regions[at]}.${REGION_BOXES}` : "";
     if ("path" in each) {
       const link = linkTo(each.path);
       const what = each.folder ? "the folder" : "";
-      return `(The writer attached ${what}${what && " "}\`${each.path}\`.${link ? ` Its link is ${link}.` : ""})`;
+      return `(The writer attached ${what}${what && " "}\`${each.path}\`.${link ? ` Its link is ${link}.` : ""}${selected})`;
     }
     if (!isChatTextFile(each.file)) {
-      return `(The writer added the image "${each.file}" to this chat. It's kept with this chat, not in the space.)`;
+      return `(The writer added the image "${each.file}" to this chat. It's kept with this chat, not in the space.${selected})`;
     }
     const text = fileText(each.file);
     return text === undefined

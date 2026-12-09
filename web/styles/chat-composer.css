@@ -81,6 +81,17 @@
   cursor: pointer;
 }
 
+/* How many regions a picture carries, in the boxes' own colors. */
+.chat-attached-regions {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--control-radius);
+  background: var(--highlight-bg);
+  color: var(--highlight-fg);
+  font-weight: 600;
+  line-height: 18px;
+}
+
 .chat-attached-name {
   overflow: hidden;
   text-overflow: ellipsis;

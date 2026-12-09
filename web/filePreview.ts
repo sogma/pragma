@@ -59,6 +59,7 @@ import { type OpenPlace, openPlaceOf } from "./lib/openPlace.ts";
 import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
 import { createPictureLayers, type PictureLayers } from "./lib/pictureLayers.ts";
 import { frameZoom, shownPercent } from "./lib/pictureZoom.ts";
+import { createRegionLayer, type RegionEditing, type RegionLayer } from "./lib/regionLayer.ts";
 import { describeLoaded, readSvgStandInSize } from "./lib/svgSize.ts";
 import { toggleGuides } from "./lib/videoGuides.ts";
 import { toggleLook } from "./lib/videoLut.ts";
@@ -288,6 +289,9 @@ export interface FilePreviewDeps extends PreviewSources {
   /** The Info tab's section, kept on the file shown while the preview is
    * open, for a pane with no selection of its own to show there. */
   details?: SelectedSection;
+  /** The regions selected on the picture at `index`, when it carries any
+   * the preview may edit: one going with an unsent copilot turn. */
+  regions?(index: number): RegionEditing | undefined;
   /** For pictures kept outside every root, as a chat keeps its images, named
    * by their names: what a drag of one carries. They have no ⋮, whose menu
    * acts on a path. Left out, each file is a root's entry. */
@@ -344,6 +348,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   let previewGuides: GuidesSwitch | undefined;
   let previewMore: MoreOptionsButton | undefined;
   let previewLayers: PictureLayers | undefined;
+  let previewRegions: RegionLayer | undefined;
   // Opens the shown still's or clip's ⋮ menu at a point.
   let previewMenuAt: ((at: { x: number; y: number }) => void) | undefined;
 
@@ -388,6 +393,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     previewMenuAt = undefined;
     previewLayers?.dispose();
     previewLayers = undefined;
+    previewRegions?.dispose();
+    previewRegions = undefined;
     for (const video of previewStage.querySelectorAll("video")) {
       video.pause();
       video.removeAttribute("src");
@@ -431,14 +438,18 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     if (!shown) throw new Error(`no preview at ${index}`);
     view.bind(deps.context());
     const learn = describe(shown.file);
-    return isPageKind(shown.kind) ? pagePreview(shown.file, shown.kind) : mediaPreview(shown.file, shown.kind, learn);
+    if (isPageKind(shown.kind)) return pagePreview(shown.file, shown.kind);
+    return mediaPreview(shown.file, shown.kind, learn, deps.regions?.(index));
   }
 
-  function stillBar(file: PreviewFile): HTMLElement[] {
+  // A still's name, then the Select switch of one whose regions it edits,
+  // then its ⋮.
+  function stillBar(file: PreviewFile, select?: HTMLElement): HTMLElement[] {
     const [name] = hudCells(1);
     name.className = "media-hud-name";
     name.textContent = file.name;
-    return deps.outsideRoots ? [name] : [name, fileMoreOptions(file.path, MEDIA_MENU)];
+    const controls = [select, deps.outsideRoots ? undefined : fileMoreOptions(file.path, MEDIA_MENU)];
+    return [name, ...controls.filter((control) => control !== undefined)];
   }
 
   // A clip's bottom bar: what its header says of its picture at the left,
@@ -480,14 +491,18 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   //
   // The decoded media has the last word on its size, and on whether bars fit.
   // A clip's header stands in, in the Info section, for one never decoded.
-  function mediaPreview(file: PreviewFile, kind: PreviewKind, learn: Learn): HTMLElement {
+  function mediaPreview(file: PreviewFile, kind: PreviewKind, learn: Learn, regions?: RegionEditing): HTMLElement {
     const isVideo = kind === "video";
     const rasterType = rasterImageMediaTypeForPath(file.path);
+    previewRegions =
+      !isVideo && rasterType && regions
+        ? createRegionLayer(regions, () => deps.host.focus({ preventScroll: true }))
+        : undefined;
     const [dimensions, scale] = hudCells(2);
     previewLook = isVideo || rasterType ? lookBadge(view.look, previewBadgeMenus.looks) : undefined;
     previewGuides = guidesSwitch(view.guides, previewBadgeMenus.guides);
     const top = [dimensions, hudBadges(previewGuides.element, previewLook?.element), scale];
-    const hud = hudRoot(top, isVideo ? clipBar(file, learn) : stillBar(file));
+    const hud = hudRoot(top, isVideo ? clipBar(file, learn) : stillBar(file, previewRegions?.toggle));
     const fill = (width = 0, height = 0) => {
       if (width <= 0 || height <= 0) return;
       dimensions.textContent = formatDimensions(width, height, "");
@@ -546,6 +561,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     // Its bars lie in bands of the mat (media-bands.css).
     const frame = mediaFrame(media, hud, "file-preview-frame has-bands has-mat");
     if (layers) frame.append(layers.element);
+    if (previewRegions) frame.append(previewRegions.element);
     if (media instanceof HTMLVideoElement) {
       previewPlayer = createVideoPlayer(media, {
         layout: "pill",
@@ -561,7 +577,12 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     }
     const zoom =
       media instanceof HTMLImageElement
-        ? frameZoom(frame, media, () => fitPreview(), layers ? [layers.element] : [])
+        ? frameZoom(
+            frame,
+            media,
+            () => fitPreview(),
+            [layers?.element, previewRegions?.element].filter((rider) => rider !== undefined),
+          )
         : undefined;
     const outside = deps.outsideRoots;
     if (media instanceof HTMLImageElement && outside) {
@@ -723,6 +744,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       else if (key === "Enter" && deps.openInPlace) deps.openInPlace(index);
       else if ((key === "d" || key === "D") && previewLook) toggleLook(view.look);
       else if ((key === "g" || key === "G") && (previewPlayer || previewLayers)) toggleGuides(view.guides);
+      else if (previewRegions?.key(key)) return true;
       else return scrollPage(key);
       return true;
     },

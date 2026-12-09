@@ -13,6 +13,7 @@ import type { FlowAction } from "./flowActions.ts";
 import type { AffixMode, FrameKind } from "./flowNodes.ts";
 import type { SortChoice, SortValue } from "./folderSort.ts";
 import type { FolderLayout } from "./localSort.ts";
+import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
 import type { SetupNeed } from "./setupNeed.ts";
@@ -2791,8 +2792,11 @@ export interface ChatRequestBody {
 }
 
 /** Something the writer adds to a turn: an entry of the space or a library,
- * by its rooted path, or a file the chat keeps, by its name there. */
-export type ChatAttachment = { path: string; folder?: true } | { file: string };
+ * by its rooted path, or a file the chat keeps, by its name there. A picture
+ * carries the regions the writer selected on it, if any. */
+export type ChatAttachment =
+  | { path: string; folder?: true; regions?: PictureRegion[] }
+  | { file: string; regions?: PictureRegion[] };
 
 /** POST /api/chats/files?id=&name=: the name the chat keeps the file under,
  * its own stepped around one taken. */

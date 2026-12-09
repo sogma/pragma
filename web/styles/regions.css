@@ -1,0 +1,200 @@
+/* The regions selected on a picture going with a copilot turn
+   (web/lib/regionLayer.ts), in the picture's own box as its guides are, and
+   drawn in the highlight's lime, as the model's copy draws them. It shares
+   the frame's one cell with the picture; contain: size keeps it from sizing
+   that cell.
+
+   Off, only the regions take a press, so the picture keeps its clicks, its
+   drag and the hover that shows its bars. */
+.region-layer {
+  position: relative;
+  contain: size;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.region-layer.is-selecting {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+/* The bars stay up while Select is on, so it can be turned off, and while
+   the pointer is on a region, which takes the hover off the picture. */
+.media-frame:has(> .region-layer:is(.is-selecting, :hover)) > .media-hud {
+  --hud-shown: 1;
+}
+
+.region-box,
+.region-draft {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.region-box {
+  border: 2px solid var(--highlight-bg);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 45%),
+    inset 0 0 0 1px rgb(0 0 0 / 45%);
+  pointer-events: auto;
+  cursor: move;
+}
+
+.region-draft {
+  border: 2px dashed var(--highlight-bg);
+  background: rgb(255 255 255 / 6%);
+  pointer-events: none;
+}
+
+.region-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid rgb(0 0 0 / 80%);
+  background: white;
+}
+
+.region-handle-nw {
+  top: -6px;
+  left: -6px;
+  cursor: nwse-resize;
+}
+
+.region-handle-ne {
+  top: -6px;
+  right: -6px;
+  cursor: nesw-resize;
+}
+
+.region-handle-sw {
+  bottom: -6px;
+  left: -6px;
+  cursor: nesw-resize;
+}
+
+.region-handle-se {
+  right: -6px;
+  bottom: -6px;
+  cursor: nwse-resize;
+}
+
+/* A label above the box's top left corner, its × above the top right; both
+   inside the box's top edge where the picture leaves no room above it. */
+.region-label,
+.region-remove {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  height: 20px;
+}
+
+.region-label {
+  left: -2px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--control-radius);
+  background: var(--highlight-bg);
+  color: var(--highlight-fg);
+  cursor: text;
+}
+
+.region-label input {
+  min-width: 1ch;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--small-font-size);
+  font-weight: 700;
+}
+
+.region-label input::placeholder {
+  color: inherit;
+  opacity: 1;
+}
+
+.region-remove {
+  right: -2px;
+  width: 20px;
+  border-radius: 50%;
+  background: var(--media-hud-bg);
+  color: var(--highlight-bg);
+}
+
+.region-remove::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-x) center / contain no-repeat;
+}
+
+.region-box:not(.is-selected) :is(.region-handle, .region-remove) {
+  display: none;
+}
+
+.region-box.labels-inside :is(.region-label, .region-remove) {
+  top: 2px;
+  bottom: auto;
+}
+
+.region-box.labels-inside .region-label {
+  left: 2px;
+}
+
+.region-box.labels-inside .region-remove {
+  right: 2px;
+}
+
+/* Select, just before the ⋮ and drawn as it is: muted while off, as the
+   guides switch is, and on a tint while on. */
+.media-hud-select {
+  align-self: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -5px 0 -5px auto;
+  border-radius: var(--box-radius);
+  color: color-mix(in srgb, var(--media-hud-fg) 50%, transparent);
+  pointer-events: auto;
+}
+
+.media-hud-select::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  mask: var(--icon-square-dashed) center / contain no-repeat;
+}
+
+.media-hud-select:is(:hover, [aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--media-hud-fg) 16%, transparent);
+  color: var(--media-hud-fg);
+}
+
+/* The prompt's `@` list: a look at each region, its mention whole, and its
+   picture's name cut short at the list's width. */
+.context-menu.region-suggestions {
+  max-width: 360px;
+}
+
+.region-suggestion-thumb {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--control-radius);
+  background-repeat: no-repeat;
+}
+
+.region-suggestion-mention {
+  flex: none;
+}
+
+.region-suggestions .context-menu-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

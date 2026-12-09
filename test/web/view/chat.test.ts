@@ -436,6 +436,71 @@ describe("what a turn carries", () => {
       expect(document.querySelector("#pane-host .media-hud-more")).not.toBeNull();
     });
 
+    // A picture going with the turn takes regions over it, which its chip
+    // counts and the prompt names by @.
+    describe("its regions", () => {
+      const boxes = () => document.querySelectorAll("#pane-host .region-box");
+      const label = () => document.querySelector<HTMLInputElement>("#pane-host .region-label input");
+      const count = (within = "#chat-form") => document.querySelector(`${within} .chat-attached-regions`)?.textContent;
+      const enter = () =>
+        input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      function openWithARegion(): void {
+        dropOnComposer({ path: "renders/dawn.png" });
+        chipNamed("renders/dawn.png")?.click();
+        press("s");
+      }
+
+      it("draws a first region as Select turns on, counted on the chip and sent with the turn", async () => {
+        dropOnComposer({ path: "renders/dawn.png" });
+        chipNamed("renders/dawn.png")?.click();
+        const select = document.querySelector("#pane-host .media-hud-select");
+        expect(select?.getAttribute("aria-pressed")).toBe("false");
+        expect(boxes()).toHaveLength(0);
+
+        press("s");
+        expect(select?.getAttribute("aria-pressed")).toBe("true");
+        expect(boxes()).toHaveLength(1);
+        expect(label()?.placeholder).toBe("1");
+        expect(count()).toBe("1 region");
+
+        type("is @region_1 a car?");
+        enter();
+        await vi.waitFor(() => expect(input().disabled).toBe(false));
+        expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({
+          message: "is @region_1 a car?",
+          attached: [{ path: "renders/dawn.png", regions: [{ box: [0.35, 0.3, 0.3, 0.4] }] }],
+        });
+        expect(count("#chat-messages .chat-attached.sent")).toBe("1 region");
+      });
+
+      it("rewrites the prompt's mentions as a region is named, and drops the @ of one removed", () => {
+        openWithARegion();
+        type("is @region_1 a car? Not @region_10");
+        const field = label() as HTMLInputElement;
+        field.value = "Red car";
+        field.dispatchEvent(new Event("input"));
+        expect(input().value).toBe("is @red_car a car? Not @region_10");
+
+        press("Delete");
+        expect(boxes()).toHaveLength(0);
+        expect(count()).toBeUndefined();
+        expect(input().value).toBe("is red_car a car? Not @region_10");
+      });
+
+      it("lists the regions after an @ in the prompt and writes the one picked", () => {
+        openWithARegion();
+        type("look at @reg");
+        const rows = [...document.querySelectorAll(".region-suggestions [role=option]")];
+        expect(rows.map((row) => row.querySelector(".region-suggestion-mention")?.textContent)).toEqual(["@region_1"]);
+        enter();
+        expect(input().value).toBe("look at @region_1 ");
+        expect(postChat).not.toHaveBeenCalled();
+
+        type("mail me@reg");
+        expect(document.querySelector(".region-suggestions [role=option]")).toBeNull();
+      });
+    });
+
     it("shows a picture in the chat's scope, whatever tab is focused", () => {
       const stagePreview = { showFiles: vi.fn(), showChatImages: vi.fn(), showPictures: vi.fn() };
       setup("suggesting", { stagePreview });
@@ -445,9 +510,14 @@ describe("what a turn carries", () => {
       look("renders", "cast", "renders");
 
       chipNamed("fox.png")?.click();
-      expect(stagePreview.showPictures).toHaveBeenCalledWith([{ name: "fox.png", url: "blob:fox.png" }], 0, "cast");
+      expect(stagePreview.showPictures).toHaveBeenCalledWith(
+        [{ name: "fox.png", url: "blob:fox.png" }],
+        0,
+        "cast",
+        expect.any(Function),
+      );
       chipNamed("renders/dawn.png")?.click();
-      expect(stagePreview.showFiles).toHaveBeenCalledWith(["renders/dawn.png"], 0, "cast");
+      expect(stagePreview.showFiles).toHaveBeenCalledWith(["renders/dawn.png"], 0, "cast", expect.any(Function));
     });
   });
 });

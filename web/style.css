@@ -57,6 +57,7 @@
 @import "./styles/media-hud-badges.css" layer(components);
 @import "./styles/video-player.css" layer(components);
 @import "./styles/media-bands.css" layer(components);
+@import "./styles/regions.css" layer(components);
 @import "./styles/video-volume.css" layer(components);
 @import "./styles/video-guides.css" layer(components);
 @import "./styles/video-lut.css" layer(components);

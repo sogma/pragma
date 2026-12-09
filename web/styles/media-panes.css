@@ -227,9 +227,10 @@
 
 /* A fact that hasn't arrived, or that the header didn't give, is an empty
    cell: dropped, so the facts around it still spread evenly rather than
-   leaving a double gap. A ⋮ draws its glyph from no content of its own, and
-   the details before one stay, empty, to keep it at the right. */
-.media-hud-bar > :empty:not(.media-hud-more, .media-hud-details) {
+   leaving a double gap. A ⋮ or the Select toggle draws its glyph from no
+   content of its own, and the details before a ⋮ stay, empty, to keep it at
+   the right. */
+.media-hud-bar > :empty:not(.media-hud-more, .media-hud-select, .media-hud-details) {
   display: none;
 }
 

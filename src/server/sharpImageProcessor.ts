@@ -1,0 +1,114 @@
+// The image processor on sharp, the one module that imports an image library
+// (imageProcessor.ts). sharp loads on first use, not at start, so a platform
+// it has no build for still starts: each call rejects, and its caller sends
+// the picture as it is.
+import type { RegionBox } from "../protocol/pictureRegions.ts";
+import type { RasterImageMediaType } from "../protocol/types.ts";
+import type { ImageProcessor, NamedBox, Picture } from "./imageProcessor.ts";
+
+type Sharp = typeof import("sharp").default;
+
+// The boxes take the lime the app draws them in (--highlight-bg), with
+// near-black text on their labels and a dark edge that holds on a light
+// picture.
+const BOX = "#e3ff39";
+const INK = "#1c1c1a";
+const EDGE = "rgba(0, 0, 0, 0.55)";
+
+export function createSharpImageProcessor(): ImageProcessor {
+  let loading: Promise<Sharp> | undefined;
+  const load = () => {
+    loading ??= import("sharp").then((module) => module.default);
+    return loading;
+  };
+
+  // Its pixels as shown: orientation applied, the first frame of one that
+  // moves, and broken data refused rather than drawn.
+  async function open(picture: Picture) {
+    const sharp = await load();
+    const image = sharp(picture.data, { autoOrient: true, failOn: "error" });
+    const { autoOrient } = await image.metadata();
+    return { image, width: autoOrient.width, height: autoOrient.height };
+  }
+
+  return {
+    async crop(picture, box) {
+      const { image, width, height } = await open(picture);
+      const area = pixels(box, width, height);
+      return encode(image.extract(area), picture.mediaType);
+    },
+
+    async markBoxes(picture, boxes, longest) {
+      const sharp = await load();
+      const { image } = await open(picture);
+      const { data, info } = await image
+        .resize({ width: longest, height: longest, fit: "inside", withoutEnlargement: true })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const overlay = Buffer.from(boxesSvg(boxes, info.width, info.height));
+      const marked = sharp(data, {
+        raw: { width: info.width, height: info.height, channels: info.channels },
+      }).composite([{ input: overlay }]);
+      return encode(marked, picture.mediaType);
+    },
+  };
+}
+
+// A box in whole pixels, at least one each way and inside the picture.
+function pixels(box: RegionBox, width: number, height: number) {
+  const left = Math.min(width - 1, Math.round(box[0] * width));
+  const top = Math.min(height - 1, Math.round(box[1] * height));
+  return {
+    left,
+    top,
+    width: Math.max(1, Math.min(width - left, Math.round(box[2] * width))),
+    height: Math.max(1, Math.min(height - top, Math.round(box[3] * height))),
+  };
+}
+
+// A photo stays a JPEG; anything else becomes a PNG, which keeps clear parts
+// clear, a GIF's included.
+async function encode(image: import("sharp").Sharp, from: RasterImageMediaType): Promise<Picture> {
+  if (from === "image/jpeg") return { mediaType: "image/jpeg", data: await image.jpeg({ quality: 90 }).toBuffer() };
+  if (from === "image/webp") return { mediaType: "image/webp", data: await image.webp({ quality: 90 }).toBuffer() };
+  return { mediaType: "image/png", data: await image.png().toBuffer() };
+}
+
+// How wide a mention's characters are, in ems of the widest bold sans-serif
+// the label may fall back on. The text is measured here, not by the font, so
+// a label's box holds its widest likely spelling.
+const NARROW = new Set("fijlrt_");
+const WIDE = new Set("mw@");
+const textWidth = (text: string) =>
+  [...text].reduce((sum, char) => sum + (WIDE.has(char) ? 1.05 : NARROW.has(char) ? 0.5 : 0.72), 0);
+
+const escapeXml = (text: string) => text.replace(/[<>&"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+// Each box drawn on a picture `width` by `height`, its name on a label under
+// its bottom left corner, or above its top one, or inside along its bottom,
+// whichever first fits. Sizes follow the picture's longer side.
+function boxesSvg(boxes: readonly NamedBox[], width: number, height: number): string {
+  const unit = Math.max(width, height);
+  const stroke = Math.max(2, Math.round(unit / 400));
+  const font = Math.max(12, Math.round(unit / 56));
+  const padding = Math.round(font * 0.35);
+  const tall = font + 2 * padding;
+  const gap = stroke * 2;
+  const shapes = boxes.map(({ name, box }) => {
+    const { left, top, width: wide, height: high } = pixels(box, width, height);
+    const label = escapeXml(name);
+    const long = Math.ceil(textWidth(name) * font) + 2 * padding;
+    const x = Math.max(0, Math.min(width - long, left));
+    const below = top + high + gap;
+    const above = top - gap - tall;
+    const y = below + tall <= height ? below : above >= 0 ? above : Math.max(0, top + high - tall - stroke);
+    return [
+      `<rect x="${left}" y="${top}" width="${wide}" height="${high}" fill="none" stroke="${EDGE}" stroke-width="${stroke + 2}"/>`,
+      `<rect x="${left}" y="${top}" width="${wide}" height="${high}" fill="none" stroke="${BOX}" stroke-width="${stroke}"/>`,
+      `<rect x="${x}" y="${y}" width="${long}" height="${tall}" rx="${padding}" fill="${BOX}"/>`,
+      `<text x="${x + padding}" y="${y + padding + font * 0.82}" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-weight="700" font-size="${font}" fill="${INK}">${label}</text>`,
+    ].join("");
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shapes.join("")}</svg>`;
+}

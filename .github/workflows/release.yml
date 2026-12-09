@@ -71,6 +71,16 @@ jobs:
 
       - run: npm ci
 
+      # npm installs sharp's build for the runner's own chip alone; the
+      # universal Mac app carries the Intel one too (electron-builder.yml).
+      - name: Add sharp's Intel build
+        if: runner.os == 'macOS'
+        run: |
+          wanted() { node -p "require('./node_modules/sharp/package.json').optionalDependencies['$1']"; }
+          npm install --no-save --force \
+            "@img/sharp-darwin-x64@$(wanted @img/sharp-darwin-x64)" \
+            "@img/sharp-libvips-darwin-x64@$(wanted @img/sharp-libvips-darwin-x64)"
+
       # electron-builder finds the draft release by tag and uploads the installer
       # + latest*.yml to it (publish.releaseType: draft in electron-builder.yml).
       - name: Package and upload

@@ -745,7 +745,8 @@ describe("a chat's added files", () => {
     const root = space();
     await keepChatFile(root, A, "photo.png", bytes("png"));
     await keepChatFile(root, A, "scene.md", bytes("INT. KITCHEN"));
-    const attached = [{ path: "cast", folder: true as const }, { file: "photo.png" }, { file: "scene.md" }];
+    const regions = [{ label: "Red car", box: [0.5, 0.5, 0.25, 0.25] as const }];
+    const attached = [{ path: "cast", folder: true as const }, { file: "photo.png", regions }, { file: "scene.md" }];
     let first: ChatTurnLog | undefined;
     await runChatTurn(
       root,
@@ -769,7 +770,9 @@ describe("a chat's added files", () => {
       [
         "use these",
         "(The writer attached the folder `cast`. Its link is [[cast]].)",
-        '(The writer added the image "photo.png" to this chat. It\'s kept with this chat, not in the space.)',
+        '(The writer added the image "photo.png" to this chat. It\'s kept with this chat, not in the space. ' +
+          "The writer selected regions on it: @red_car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, " +
+          "height] in fractions of the picture's width and height from its top left corner.)",
         'The file "scene.md" the writer added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
       ].join("\n\n"),
     );
@@ -789,6 +792,21 @@ describe("a chat's added files", () => {
       expect(isChatAttachments(wrong)).toBe(false);
     }
     expect(isChatAttachments(Array.from({ length: 21 }, () => ({ path: "a.md" })))).toBe(false);
+    const regions = [{ label: "Car", box: [0.1, 0.2, 0.3, 0.4] }];
+    expect(
+      isChatAttachments([
+        { path: "frame.png", regions },
+        { file: "photo.jpg", regions },
+      ]),
+    ).toBe(true);
+    for (const wrong of [
+      [{ path: "scene.md", regions }],
+      [{ path: "stills", folder: true, regions }],
+      [{ file: "notes.txt", regions }],
+      [{ path: "frame.png", regions: [{ box: [0.5, 0, 0.6, 1] }] }],
+    ]) {
+      expect(isChatAttachments(wrong)).toBe(false);
+    }
     const line = JSON.stringify({ type: "asked", at: 1, text: "hi", attached: [{ nope: 1 }] });
     expect(parseChatLog(line)).toEqual([{ type: "asked", at: 1, text: "hi" }]);
   });

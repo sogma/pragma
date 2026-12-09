@@ -1,0 +1,63 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import sharp from "sharp";
+import { describe, expect, it } from "vitest";
+import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
+
+const processor = createSharpImageProcessor();
+const sizeOf = async (data: Uint8Array) => {
+  const { width, height } = await sharp(data).metadata();
+  return [width, height];
+};
+const still = (format: "jpeg" | "png") =>
+  sharp({ create: { width: 1600, height: 900, channels: 3, background: "#1b2440" } })
+    [format]()
+    .toBuffer();
+
+describe("the image processor on sharp", () => {
+  it("cuts a region at full resolution, in the picture's own format", async () => {
+    const crop = await processor.crop({ mediaType: "image/jpeg", data: await still("jpeg") }, [0.55, 0.62, 0.25, 0.18]);
+    expect(crop.mediaType).toBe("image/jpeg");
+    expect(await sizeOf(crop.data)).toEqual([400, 162]);
+  });
+
+  it("measures a region on the picture as it shows, its orientation applied", async () => {
+    // Stored wide, shown tall: orientation 6 turns it a quarter clockwise.
+    const turned = await sharp(await still("jpeg"))
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const crop = await processor.crop({ mediaType: "image/jpeg", data: turned }, [0, 0, 0.5, 1]);
+    expect(await sizeOf(crop.data)).toEqual([450, 1600]);
+  });
+
+  it("draws the boxes on a copy no longer than asked, and never enlarges one", async () => {
+    const boxes = [{ name: "@red_car", box: [0.55, 0.62, 0.25, 0.18] as const }];
+    const png = { mediaType: "image/png" as const, data: await still("png") };
+    const marked = await processor.markBoxes(png, boxes, 800);
+    expect(marked.mediaType).toBe("image/png");
+    expect(await sizeOf(marked.data)).toEqual([800, 450]);
+    expect(await sizeOf((await processor.markBoxes(png, boxes, 4000)).data)).toEqual([1600, 900]);
+  });
+
+  it("rejects what isn't a picture", async () => {
+    await expect(
+      processor.crop({ mediaType: "image/png", data: new TextEncoder().encode("not a png") }, [0, 0, 1, 1]),
+    ).rejects.toThrow();
+  });
+});
+
+// Only the default implementation names an image library: every feature goes
+// through the installed interface (docs/architecture.md).
+describe("ratchet: image library", () => {
+  it("is imported by the sharp image processor alone", () => {
+    const root = path.join(import.meta.dirname, "../..");
+    const importers = ["src", "bin", "electron", "web"].flatMap((dir) =>
+      readdirSync(path.join(root, dir), { recursive: true, encoding: "utf8" })
+        .filter((file) => /\.(ts|mts|js|mjs)$/.test(file))
+        .map((file) => path.join(dir, file))
+        .filter((file) => /from "sharp"|import\("sharp"\)/.test(readFileSync(path.join(root, file), "utf8"))),
+    );
+    expect(importers).toEqual([path.join("src", "server", "sharpImageProcessor.ts")]);
+  });
+});
