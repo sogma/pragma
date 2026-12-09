@@ -70,6 +70,7 @@ import {
 import { changePresets, onPresetsChanged, presetFoldersOf, presets } from "../../core/presets.ts";
 import * as spaceTree from "../../core/spaceTree.ts";
 import { onWritten } from "../../core/written.ts";
+import { menuEntryOf } from "../../lib/copyPath.ts";
 import { countText, el, iconButton, must, renderTreeIcon } from "../../lib/dom.ts";
 import { createDragHold } from "../../lib/dragHold.ts";
 import { Emitter } from "../../lib/emitter.ts";
@@ -1276,15 +1277,12 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     },
   });
   // Where a file or folder named elsewhere sits in the tree: a tab's, a
-  // site's or a preset folder's, as `{ file }` or `{ folder }`. A library's
+  // preview's, a gallery tile's, a site's or a preset folder's. A library's
   // entry is the Libraries view's to reveal, and one the tree doesn't list
   // has no row to bring up.
   const revealedEntry = (arg: unknown): string | undefined => {
-    if (typeof arg !== "object" || arg === null) return undefined;
-    const path = "file" in arg ? arg.file : "folder" in arg ? arg.folder : undefined;
-    return typeof path === "string" && !isLibraryPath(path) && spaceTree.findEntry(path) !== undefined
-      ? path
-      : undefined;
+    const path = menuEntryOf(arg)?.path;
+    return path !== undefined && !isLibraryPath(path) && spaceTree.findEntry(path) !== undefined ? path : undefined;
   };
   commands.register({
     id: "space.reveal",

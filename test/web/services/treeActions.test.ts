@@ -934,6 +934,25 @@ describe("a key on a library's tab", () => {
   });
 });
 
+describe("Reveal on a tile's menu", () => {
+  // The Space and Libraries views register these; stand-ins here.
+  it("offers Reveal in space and Reveal in library on a gallery tile, never on a tree row", () => {
+    const { commands, menus } = harness();
+    commands.register({ id: "space.reveal", label: "Reveal in space", run: () => undefined });
+    commands.register({ id: "library.show", label: "Reveal in library", run: () => undefined });
+    const reveals = (target: TreeTarget) =>
+      menus
+        .resolve("tree", emptyContext, target)
+        .map((item) => item.command)
+        .filter((command) => command === "space.reveal" || command === "library.show");
+    const naming = {} as NonNullable<TreeTarget["naming"]>;
+    expect(reveals({ node: file("notes/a.md"), naming })).toEqual(["space.reveal", "library.show"]);
+    expect(reveals({ node: folder("notes"), naming })).toEqual(["space.reveal", "library.show"]);
+    expect(reveals({ node: file("notes/a.md") })).toEqual([]);
+    expect(reveals({ node: folder("notes") })).toEqual([]);
+  });
+});
+
 describe("the clicks and keys a row's menu names", () => {
   it("names the middle button for a new tab on a tree row, Mod+click too on a tile, and Alt+click only on a row", () => {
     const { commands, menus } = harness();

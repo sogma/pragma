@@ -14,7 +14,7 @@ import type { NamingSurface } from "../../web/lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "../../web/lib/linksPopover.ts";
 import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
 import { ROW_CARD_MENU } from "../../web/rowCard.ts";
-import type { CommandContext } from "../../web/services/commands.ts";
+import type { CommandContext, CommandRegistry } from "../../web/services/commands.ts";
 import type { DialogService } from "../../web/services/dialog.ts";
 import type { EditorPane, PaneGroup } from "../../web/services/editorPanes.ts";
 import { COMMAND_PALETTE, type ResolvedMenuItem } from "../../web/services/menus.ts";
@@ -785,16 +785,25 @@ describe("editor area", () => {
     await vi.waitFor(() => expect(paths(workspace.groups()[0].tabs)).toEqual(["a.md", "b.md"]));
   });
 
-  // The Bookmarks view registers the bookmark commands; a stand-in here.
-  it("offers a clip's or still's Open, Open in new tab and Open to the side, its Guides and Looks, then its Bookmark", async () => {
-    const { tabs, workspace, area, commands, menus } = await setup();
-    await tabs.openEntry("a.md");
+  // The Bookmarks, Space and Libraries views register the bookmark and
+  // reveal commands; stand-ins here, a space file's.
+  const fileCommands = (commands: CommandRegistry) => {
     commands.register({
       id: "bookmarks.add",
       label: "Bookmark",
       when: (_, arg) => typeof arg === "object" && arg !== null && "bookmark" in arg,
       run: vi.fn(),
     });
+    const reveal = vi.fn();
+    commands.register({ id: "space.reveal", label: "Reveal in space", run: reveal });
+    commands.register({ id: "library.show", label: "Reveal in library", when: () => false, run: vi.fn() });
+    return reveal;
+  };
+
+  it("offers a clip's or still's Open, Open in new tab and Open to the side, its Guides and Looks, then its Bookmark and Reveal", async () => {
+    const { tabs, workspace, area, commands, menus } = await setup();
+    await tabs.openEntry("a.md");
+    const reveal = fileCommands(commands);
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
     const items = menus.resolve(MEDIA_MENU, context, { file: "b.mp4", bookmark: "b.mp4" });
     expect(items.map((item) => [item.label, item.group])).toEqual([
@@ -803,8 +812,11 @@ describe("editor area", () => {
       ["Open to the side", "open"],
       ["Guides", "guides"],
       ["Looks", "guides"],
-      ["Bookmark", "bookmark"],
+      ["Bookmark", "file"],
+      ["Reveal in space", "file"],
     ]);
+    await commands.run("space.reveal", context, items.at(-1)?.arg);
+    expect(reveal).toHaveBeenCalledWith(context, expect.objectContaining({ file: "b.mp4" }));
     // A vector image has no pixels to grade.
     const vector = menus.resolve(MEDIA_MENU, context, { file: "logo.svg", bookmark: "logo.svg" });
     expect(vector.map((item) => item.label)).toEqual([
@@ -813,6 +825,7 @@ describe("editor area", () => {
       "Open to the side",
       "Guides",
       "Bookmark",
+      "Reveal in space",
     ]);
     // Nor does a Flow's clip, which shows no look.
     const flowClip = menus.resolve(MEDIA_MENU, context, { file: "b.mp4", bookmark: "b.mp4", looks: false });
@@ -822,13 +835,15 @@ describe("editor area", () => {
       "Open to the side",
       "Guides",
       "Bookmark",
+      "Reveal in space",
     ]);
     // A player with a frame on screen offers to save it, under Looks with no line between.
     const playing = menus.resolve(MEDIA_MENU, context, { file: "b.mp4", bookmark: "b.mp4", frame: vi.fn() });
-    expect(playing.map((item) => [item.label, item.group]).slice(-3)).toEqual([
+    expect(playing.map((item) => [item.label, item.group]).slice(-4)).toEqual([
       ["Looks", "guides"],
       ["Save frame…", "guides"],
-      ["Bookmark", "bookmark"],
+      ["Bookmark", "file"],
+      ["Reveal in space", "file"],
     ]);
   });
 
@@ -852,22 +867,18 @@ describe("editor area", () => {
     expect(resolved({ kind: "empty" }, "b.mp4").slice(0, 2)).toEqual(["Open", "Open in new tab"]);
   });
 
-  it("offers a previewed page's Open, Open in new tab and Open to the side, then its Bookmark", async () => {
+  it("offers a previewed page's Open, Open in new tab and Open to the side, then its Bookmark and Reveal", async () => {
     const { tabs, workspace, area, commands, menus } = await setup();
     await tabs.openEntry("a.md");
-    commands.register({
-      id: "bookmarks.add",
-      label: "Bookmark",
-      when: (_, arg) => typeof arg === "object" && arg !== null && "bookmark" in arg,
-      run: vi.fn(),
-    });
+    fileCommands(commands);
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
     const target = { file: "b.md", bookmark: "b.md" };
     expect(menus.resolve(PREVIEW_PAGE_MENU, context, target).map((item) => [item.label, item.group])).toEqual([
       ["Open", "open"],
       ["Open in new tab", "open"],
       ["Open to the side", "open"],
-      ["Bookmark", "bookmark"],
+      ["Bookmark", "file"],
+      ["Reveal in space", "file"],
     ]);
 
     await commands.run("editor.openInNewTab", context, target);

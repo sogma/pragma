@@ -790,6 +790,13 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: CLEAR_CHIP, group: "clear" },
   ]);
   deps.menus.register(PREVIEW_OPEN_MENU, opens);
+  // A shown file's bookmark and where it sits, in the tab menu's order.
+  const previewedFileItems: MenuItem[] = [
+    { command: "bookmarks.add", group: "file" },
+    { command: "bookmarks.edit", group: "file" },
+    { command: "space.reveal", group: "file" },
+    { command: "library.show", group: "file" },
+  ];
   // In the file's own tab, Open and Open in new tab would leave it where it
   // is, as a group holds one tab per file, so they hide there. Open to the
   // side still shows it in the other group.
@@ -801,16 +808,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     guidesMenuItem(),
     lutsMenuItem(),
     saveFrameMenuItem({ dialog: deps.dialog }),
-    { command: "bookmarks.add", group: "bookmark" },
-    { command: "bookmarks.edit", group: "bookmark" },
+    ...previewedFileItems,
   ]);
   deps.menus.register(TRASH_MEDIA_MENU, [guidesMenuItem(), lutsMenuItem()]);
   deps.menus.register(PREVIEW_PAGE_MENU, [
     { command: "editor.open", group: "open" },
     { command: "editor.openInNewTab", group: "open" },
     { command: "editor.openToSide", group: "open" },
-    { command: "bookmarks.add", group: "bookmark" },
-    { command: "bookmarks.edit", group: "bookmark" },
+    ...previewedFileItems,
   ]);
   deps.menus.register(GRAPH_NODE_MENU, linkOpens);
   // A click already opens the folder in place, so the menu holds the other

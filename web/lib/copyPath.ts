@@ -26,15 +26,16 @@ export const COPY_SYSTEM_PATH = "path.copySystemPath";
 export const COPY_PRAGMA_URL = "path.copyPragmaUrl";
 const PATH_CHIP_MENU = "pathChip";
 
-/** The entry a menu's argument names, as Copy path copies it: `{ file }` or
- * `{ folder }` (a chip, a tab, a Bookmarks row), or a tree row's `{ node }`,
- * its path rooted. Undefined for a tree's empty area, which hides the items. */
+/** The path of the entry a menu's argument names, as Copy path copies it. */
 export function copiedPathOf(arg: unknown): string | undefined {
-  return copiedEntryOf(arg)?.path;
+  return menuEntryOf(arg)?.path;
 }
 
-/** The same entry, and whether it is a folder, which its link marks. */
-export function copiedEntryOf(arg: unknown): { path: string; folder: boolean } | undefined {
+/** The entry a menu's argument names, and whether it is a folder: `{ file }`
+ * or `{ folder }` (a chip, a tab, a Bookmarks row), or a tree row's or a
+ * gallery tile's `{ node }`, its path rooted. Undefined for a tree's empty
+ * area, which hides the items. */
+export function menuEntryOf(arg: unknown): { path: string; folder: boolean } | undefined {
   if (typeof arg !== "object" || arg === null) return undefined;
   const named =
     "file" in arg
@@ -123,11 +124,11 @@ export function installCopyPath(deps: CopyPathDeps): Disposable {
         label: "Copy as Pragma URL",
         // No Pragma link opens a skill's file.
         when: (_, arg) => {
-          const path = copiedEntryOf(arg)?.path;
+          const path = menuEntryOf(arg)?.path;
           return path !== undefined && !isSkillAddress(path);
         },
         run: async (_, arg) => {
-          const entry = copiedEntryOf(arg);
+          const entry = menuEntryOf(arg);
           const space = entry === undefined ? undefined : await spaceName().catch(() => undefined);
           if (entry !== undefined && space !== undefined) await copy(formatPragmaUrl({ space, ...entry }));
         },

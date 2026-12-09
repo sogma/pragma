@@ -788,6 +788,9 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "gallery.openFolder", group: "view", when: isDirectory },
     { command: "gallery.openFolderInNewTab", group: "view", clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "view", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+    // A tile's entry has a row to bring up; a row is already in view.
+    { command: "space.reveal", group: "view", when: (_, arg) => onTile(arg) },
+    { command: "library.show", group: "view", when: (_, arg) => onTile(arg) },
     {
       command: "tree.zoomIn",
       group: "view",

@@ -36,6 +36,7 @@ import { setLibraryPermissions } from "../../core/libraries.ts";
 import { carriesChatImage, desktopFiles } from "../../core/paths.ts";
 import { onWritten, writesNotified } from "../../core/written.ts";
 import { buildAccordionRow, setRowExpanded } from "../../lib/accordion.ts";
+import { menuEntryOf } from "../../lib/copyPath.ts";
 import { renderTreeLoading } from "../../lib/dom.ts";
 import { flash } from "../../lib/flash.ts";
 import { createInlineError } from "../../lib/inlineError.ts";
@@ -915,18 +916,17 @@ function isLibraryRow(arg: unknown): arg is Extract<ListItemTarget, { kind: "lib
   return typeof arg === "object" && arg !== null && (arg as { kind?: unknown }).kind === "library";
 }
 
-// The library entry a menu's `{ file }` or `{ folder }` names, a folder's
-// top or anything inside it: a tab's file or folder, a status bar path's
-// folder, or a preset folder.
+// The library entry a menu's argument names, a folder's top or anything
+// inside it: a tab's file or folder, a preview's file, a gallery tile's
+// entry, a status bar path's folder, or a preset folder.
 function libraryEntryOf(
   arg: unknown,
 ): { root: { library: string }; path: string; type: "file" | "directory" } | undefined {
-  if (typeof arg !== "object" || arg === null) return undefined;
-  const named = "file" in arg ? arg.file : "folder" in arg ? arg.folder : undefined;
-  if (typeof named !== "string") return undefined;
+  const named = menuEntryOf(arg);
+  if (named === undefined) return undefined;
   try {
-    const { root, path } = parseRootedPath(named);
-    return isLibraryRoot(root) ? { root, path, type: "file" in arg ? "file" : "directory" } : undefined;
+    const { root, path } = parseRootedPath(named.path);
+    return isLibraryRoot(root) ? { root, path, type: named.folder ? "directory" : "file" } : undefined;
   } catch {
     return undefined;
   }

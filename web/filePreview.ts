@@ -254,7 +254,7 @@ export function createSelectedSection(reads: SelectedReads): SelectedSection {
 }
 
 /** A previewed page's More options, given `{ file, bookmark }`: the ways to
- * open the file, then its bookmark. */
+ * open the file, then its bookmark and where it sits. */
 export const PREVIEW_PAGE_MENU = "preview.page";
 
 export interface FilePreviewDeps extends PreviewSources {
