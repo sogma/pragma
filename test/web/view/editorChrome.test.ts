@@ -169,11 +169,11 @@ const note: Tab = { kind: "document", path: "note.md", documentType: "note" };
 const flow: Tab = { kind: "flow", path: "a.flow.html" };
 
 describe("editorChrome modes", () => {
-  it("a table's menu offers Design as a checkbox beside Layout, unchecked to start", () => {
+  it("a table's menu offers Design as a checkbox below Layout, unchecked to start", () => {
     const { toolbar, readingToggle } = setup(table);
     expect(toolbar().map((entry) => [entry.label, entry.checked, entry.disabled])).toEqual([
-      ["Design mode", false, false],
       ["Layout", undefined, undefined],
+      ["Design mode", false, false],
     ]);
     expect(readingToggle.hidden).toBe(false);
   });
