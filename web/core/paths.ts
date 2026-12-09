@@ -32,7 +32,7 @@ import {
 } from "../../src/protocol/types.ts";
 import { countText } from "../lib/dom.ts";
 import type { PendingCreate } from "../lib/inlineEdit.ts";
-import { type SpaceTreeNode, type Tab, tabPath } from "./apiClient.ts";
+import { downloadFileUrl, type SpaceTreeNode, type Tab, tabPath } from "./apiClient.ts";
 import { documentLockOf } from "./documentLocks.ts";
 import { isWritableRoot, libraryName } from "./libraries.ts";
 
@@ -491,9 +491,16 @@ export interface ChatImageRef {
  * image's own name instead of one taken from its address. */
 export function writeChatImageDrag(transfer: DataTransfer, image: ChatImageRef, url: string): void {
   transfer.setData(CHAT_IMAGE_DRAG_TYPE, JSON.stringify(image));
-  const mediaType = rasterImageMediaTypeForPath(image.name);
-  if (mediaType) transfer.setData("DownloadURL", `${mediaType}:${image.name}:${new URL(url, document.baseURI).href}`);
+  if (rasterImageMediaTypeForPath(image.name)) writeDownloadDrag(transfer, image.name, url);
   transfer.effectAllowed = "copy";
+}
+
+// A file on a drag for a drop outside the window, which saves the bytes at
+// `url` under `name`. The browser splits the value at its first two colons,
+// into type, name and address, so a colon in the name would cut it short.
+function writeDownloadDrag(transfer: DataTransfer, name: string, url: string): void {
+  const type = fileMediaTypeForPath(name) ?? "application/octet-stream";
+  transfer.setData("DownloadURL", `${type}:${name.replaceAll(":", "-")}:${new URL(url, document.baseURI).href}`);
 }
 
 /** What a target that takes paths says to a chat's image dropped on it. */
@@ -581,11 +588,24 @@ export function noteDragInFlight(rootedPath: string | undefined): void {
 
 /** Puts an entry on a drag as its tree row does: its rooted path as text,
  * its type beside it, and the path for targets deciding during `dragover`.
- * Whatever starts the drag clears that on `dragend`. */
-export function writeEntryDrag(transfer: DataTransfer, rootedPath: string, type: "file" | "directory"): void {
+ * Whatever starts the drag clears that on `dragend`.
+ *
+ * True when the file goes too, for a drop outside the window, which saves a
+ * copy: whatever starts the drag then allows "copy" beside any move. A path
+ * the file routes can't name, a user skill's, carries no file. */
+export function writeEntryDrag(transfer: DataTransfer, rootedPath: string, type: "file" | "directory"): boolean {
   transfer.setData("text/plain", rootedPath);
   transfer.setData(DRAGGED_ENTRY_TYPE, type);
   noteDragInFlight(rootedPath);
+  if (type !== "file") return false;
+  let rooted: RootedPath;
+  try {
+    rooted = parseRootedPath(rootedPath);
+  } catch {
+    return false;
+  }
+  writeDownloadDrag(transfer, basenameOf(rooted.path), downloadFileUrl(rootedPath));
+  return true;
 }
 
 /** Makes each drag `source` starts carry the entry `entryAt` finds for it,

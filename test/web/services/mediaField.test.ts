@@ -151,6 +151,10 @@ describe("createMediaField", () => {
     expect([...fireDrag(img, "dragstart")]).toEqual([
       ["text/plain", "projects/demo/cover.png"],
       [DRAGGED_ENTRY_TYPE, "file"],
+      [
+        "DownloadURL",
+        `image/png:cover.png:${new URL("/api/file/download?path=projects%2Fdemo%2Fcover.png", document.baseURI).href}`,
+      ],
     ]);
   });
 

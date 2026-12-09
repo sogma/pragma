@@ -597,6 +597,10 @@ describe("imagePane", () => {
     expect([...fireDrag(img, "dragstart")]).toEqual([
       ["text/plain", "art/cover.png"],
       [DRAGGED_ENTRY_TYPE, "file"],
+      [
+        "DownloadURL",
+        `image/png:cover.png:${new URL("/api/file/download?path=art%2Fcover.png", document.baseURI).href}`,
+      ],
     ]);
 
     img.dispatchEvent(new MouseEvent("click", { clientX: 400, clientY: 300 }));

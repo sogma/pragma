@@ -2005,6 +2005,31 @@ describe("API contract — libraries", () => {
     expect(head.status).toBe(404);
   });
 
+  // What a drag out of the window saves: any file, a document's text among
+  // them, and never as a page this origin would run.
+  it("serves any file's bytes for a download, in a library or the space, and refuses a folder", async () => {
+    const script = "<script>fetch('/api/space/tree')</script>";
+    await writeFile(path.join(testServer.spaceRoot, "page.html"), script);
+    const download = (target: string) =>
+      fetch(`${testServer.baseUrl}/api/file/download?path=${encodeURIComponent(target)}`);
+
+    const page = await download("page.html");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toBe("application/octet-stream");
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(page.headers.get("content-security-policy")).toBe("sandbox");
+    expect(await page.text()).toBe(script);
+
+    const image = await download("lib:lib/stills/frame.png");
+    expect(image.headers.get("content-length")).toBe(String(imageBytes.length));
+    expect(Buffer.from(await image.arrayBuffer()).equals(imageBytes)).toBe(true);
+    expect(await (await download("lib:lib/note.md")).text()).toBe("original\n");
+
+    expect((await download("lib:lib/stills")).status).toBe(400);
+    expect((await download("gone.md")).status).toBe(404);
+    expect((await download("lib:lib/../../etc/passwd")).status).toBe(400);
+  });
+
   it("hashes any file's whole bytes, in a library or the space, and refuses a folder", async () => {
     for (const [target, bytes] of [
       ["lib:lib/takes/take.mp4", videoBytes],

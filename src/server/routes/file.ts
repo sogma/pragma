@@ -238,6 +238,24 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
     return serveRawFile(c, filePath);
   });
 
+  // Any file's bytes, for a drag that drops the file outside the window. Sent
+  // as opaque bytes, never under the file's own type: a document served as
+  // text/html from this origin would run as a page with the API in reach.
+  app.get("/api/file/download", async (c) => {
+    const relativePath = c.req.query("path");
+    if (!relativePath) return c.text("Missing path query parameter", 400);
+
+    const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
+    const stats = await stat(filePath);
+    if (!stats.isFile()) return c.text("A folder has no bytes to download", 400);
+    return c.body(Readable.toWeb(createReadStream(filePath)) as ReadableStream, 200, {
+      "content-type": "application/octet-stream",
+      "content-length": String(stats.size),
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox",
+    });
+  });
+
   // A media file's thumbnail, from the host's cache. GET answers the one made
   // from the file as it is now, or a 404 naming the file's version; PUT
   // stores one a client rendered from the version it names, with what it

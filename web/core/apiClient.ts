@@ -1341,6 +1341,11 @@ export function rawFileUrl(path: string): string {
   return `/api/file/raw?path=${encodeURIComponent(path)}`;
 }
 
+// Any file's bytes, for a drop outside the window to save.
+export function downloadFileUrl(path: string): string {
+  return `/api/file/download?path=${encodeURIComponent(path)}`;
+}
+
 // The path a raw-bytes address names, resolved against this page, or
 // undefined for any other address. Comparing origins is the caller's.
 export function rawFilePath(url: URL): string | undefined {

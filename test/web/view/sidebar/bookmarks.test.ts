@@ -779,19 +779,25 @@ describe("dragging a row", () => {
     expect(rows()).toHaveLength(3);
   });
 
-  // What a note, a Flow or a field reads off a tree row's drag.
+  // What a note, a Flow or a field reads off a tree row's drag, and what a
+  // drop outside the window saves.
   it("carries its entry as the tree row's drag does", async () => {
     const { rows, settle } = await setup({ bookmarks: [file("lib:refs/cat.png"), folder("projects")] });
     settle();
-    expect(Object.fromEntries(drag("dragstart", rows()[0]).data)).toEqual({
+    const allowed = (event: Event) => (event as DragEvent).dataTransfer?.effectAllowed;
+    const carried = drag("dragstart", rows()[0]);
+    expect(allowed(carried)).toBe("copyMove");
+    expect(Object.fromEntries(carried.data)).toEqual({
       "application/x-pragma-bookmark": "lib:refs/cat.png",
       "text/plain": "lib:refs/cat.png",
       [DRAGGED_ENTRY_TYPE]: "file",
+      DownloadURL: `image/png:cat.png:${new URL("/api/file/download?path=lib%3Arefs%2Fcat.png", document.baseURI).href}`,
     });
     expect(draggedPathInFlight()).toEqual({ root: { library: "refs" }, path: "cat.png" });
     document.dispatchEvent(new Event("dragend"));
     expect(draggedPathInFlight()).toBeUndefined();
-    expect(drag("dragstart", rows()[1]).data.get(DRAGGED_ENTRY_TYPE)).toBe("directory");
+    const folderDrag = drag("dragstart", rows()[1]);
+    expect([folderDrag.data.get(DRAGGED_ENTRY_TYPE), allowed(folderDrag)]).toEqual(["directory", "move"]);
     document.dispatchEvent(new Event("dragend"));
   });
 

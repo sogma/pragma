@@ -622,6 +622,7 @@ describe("a previewed still's drag", () => {
     expect([...fireDrag(img, "dragstart")]).toEqual([
       ["text/plain", "stills/a.png"],
       [DRAGGED_ENTRY_TYPE, "file"],
+      ["DownloadURL", `image/png:a.png:${new URL("/api/file/download?path=stills%2Fa.png", document.baseURI).href}`],
     ]);
   });
 });

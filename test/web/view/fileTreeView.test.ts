@@ -423,11 +423,21 @@ describe("createTreeView — drag source", () => {
     return drawTree([node], "", ctx).querySelector(".node-label") as HTMLElement;
   }
 
-  it("puts a space row's own path on the drag, and calls it a move", () => {
+  const download = (path: string) =>
+    `text/markdown:note.md:${new URL(`/api/file/download?path=${encodeURIComponent(path)}`, document.baseURI).href}`;
+
+  it("puts a space row's own path on the drag, and calls it a move, or a copy for a drop outside the window", () => {
     const label = labelOf(baseCtx());
     expect(label.draggable).toBe(true);
     const dataTransfer = dispatchDrag(label, "dragstart");
     expect(dataTransfer.data.get("text/plain")).toBe("note.md");
+    expect(dataTransfer.data.get("DownloadURL")).toBe(download("note.md"));
+    expect(dataTransfer.effectAllowed).toBe("copyMove");
+  });
+
+  it("calls a folder's drag a move alone, with nothing for a drop outside the window", () => {
+    const dataTransfer = dispatchDrag(labelOf(baseCtx(), DIR), "dragstart");
+    expect(dataTransfer.data.has("DownloadURL")).toBe(false);
     expect(dataTransfer.effectAllowed).toBe("move");
   });
 
@@ -438,6 +448,7 @@ describe("createTreeView — drag source", () => {
     // The rooted spelling, not the library-relative path the node carries:
     // bare, it would name a space file that was never there.
     expect(dataTransfer.data.get("text/plain")).toBe("lib:footage/note.md");
+    expect(dataTransfer.data.get("DownloadURL")).toBe(download("lib:footage/note.md"));
     expect(dataTransfer.effectAllowed).toBe("copy");
   });
 

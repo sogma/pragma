@@ -637,12 +637,14 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
       dragged = own;
       const transfer = event.dataTransfer;
       if (!transfer) return;
+      let outside = false;
       if ("path" in own) {
         transfer.setData(BOOKMARK_DRAG_TYPE, own.path);
         const type = locateBookmark(own.path)?.type;
-        if (type !== undefined) writeEntryDrag(transfer, own.path, type);
+        if (type !== undefined) outside = writeEntryDrag(transfer, own.path, type);
       } else transfer.setData(BOOKMARK_DRAG_TYPE, JSON.stringify(own.group));
-      transfer.effectAllowed = "move";
+      // A file's drag allows the copy a drop outside the window saves.
+      transfer.effectAllowed = outside ? "copyMove" : "move";
     });
     label.addEventListener("dragover", (event) => {
       if (!ourDrag(event)) return;

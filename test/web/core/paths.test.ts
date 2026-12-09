@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { FolderEntry } from "../../../src/protocol/api.ts";
 import { basenameOf, dirnameOf } from "../../../src/protocol/rootedPath.ts";
@@ -24,6 +25,7 @@ import {
   isReadOnlyTab,
   mediaTabKind,
   nodeFileType,
+  noteDragInFlight,
   opensFromTrash,
   pageKind,
   pathHint,
@@ -38,6 +40,7 @@ import {
   treeTakesDrag,
   treeTotalsLabel,
   wireEntryDrag,
+  writeEntryDrag,
 } from "../../../web/core/paths.ts";
 import { fakeDrag, fireDrag } from "../support/drag.ts";
 
@@ -440,6 +443,40 @@ describe("the files a drag brings from the desktop", () => {
   });
 });
 
+const absolute = (url: string) => new URL(url, document.baseURI).href;
+
+// What a drop outside the window, on the desktop or in another app, saves.
+describe("an entry's drag out of the window", () => {
+  const written = (path: string, type: "file" | "directory") => {
+    const { event, written } = fakeDrag("dragstart");
+    const outside = writeEntryDrag(event.dataTransfer as DataTransfer, path, type);
+    return { outside, download: written.get("DownloadURL") };
+  };
+
+  it("carries any file, named and typed as it is, wherever its root", () => {
+    expect(written("notes/plan.md", "file")).toEqual({
+      outside: true,
+      download: `text/markdown:plan.md:${absolute("/api/file/download?path=notes%2Fplan.md")}`,
+    });
+    expect(written("lib:refs/pack/model.blend", "file")).toEqual({
+      outside: true,
+      download: `application/octet-stream:model.blend:${absolute("/api/file/download?path=lib%3Arefs%2Fpack%2Fmodel.blend")}`,
+    });
+  });
+
+  it("keeps a colon out of the name, where it would end the name early", () => {
+    expect(written("takes/12:30 take.mp4", "file").download).toBe(
+      `video/mp4:12-30 take.mp4:${absolute("/api/file/download?path=takes%2F12%3A30%20take.mp4")}`,
+    );
+  });
+
+  it("carries no folder, and no file the file routes can't name", () => {
+    expect(written("notes", "directory")).toEqual({ outside: false, download: undefined });
+    expect(written("user:.agents/skills/tidy/SKILL.md", "file")).toEqual({ outside: false, download: undefined });
+    noteDragInFlight(undefined);
+  });
+});
+
 describe("wireEntryDrag", () => {
   // Only its listeners are under test, so any event target stands in.
   const wired = (entry: Pick<FolderEntry, "path" | "type"> | undefined) => {
@@ -453,6 +490,7 @@ describe("wireEntryDrag", () => {
     expect([...fireDrag(source, "dragstart")]).toEqual([
       ["text/plain", "stills/a.png"],
       [DRAGGED_ENTRY_TYPE, "file"],
+      ["DownloadURL", `image/png:a.png:${absolute("/api/file/download?path=stills%2Fa.png")}`],
     ]);
     expect(draggedPathInFlight()?.path).toBe("stills/a.png");
     fireDrag(source, "dragend");

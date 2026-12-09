@@ -1196,14 +1196,16 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     const together = selectedWith(row);
     dragging = new Set((together ?? [row]).map((each) => each.rootedPath));
     // Something has to be set, or a browser never starts the drag.
+    let outside = false;
     if (ctx.confinedDrags) event.dataTransfer?.setData(CONFINED_DRAG_TYPE, row.node.type);
     else if (together) event.dataTransfer?.setData(SELECTION_DRAG_TYPE, String(together.length));
-    else if (event.dataTransfer) writeEntryDrag(event.dataTransfer, row.rootedPath, row.node.type);
+    else if (event.dataTransfer) outside = writeEntryDrag(event.dataTransfer, row.rootedPath, row.node.type);
     if (together) showCount(event, together.length);
-    // "move" is what a within-space drag does. A read-only tree can only
-    // ever be copied out of, and saying so is what stops the OS cursor
-    // promising a move that will never happen.
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = ctx.readOnly ? "copy" : "move";
+    // "move" is what a within-space drag does, and a file's drag allows the
+    // copy a drop outside the window saves. A read-only tree can only ever
+    // be copied out of, and saying so is what stops the OS cursor promising
+    // a move that will never happen.
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = ctx.readOnly ? "copy" : outside ? "copyMove" : "move";
     label.addEventListener("dragend", endDrag, { once: true });
     ctx.onDragStart((together ?? [row]).map(handed));
   });
