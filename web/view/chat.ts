@@ -39,7 +39,7 @@ import {
 } from "../core/apiClient.ts";
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
-import { type ChatImageRef, folderTitle, linkedEntry } from "../core/paths.ts";
+import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
 import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
@@ -593,8 +593,8 @@ export function wireChat(deps: ChatDeps): Chat {
       const name = el("span", "chat-allowed-name", words);
       if (gone) {
         name.classList.add("is-gone");
-        name.dataset.tooltip = `${folder} is gone, so this covers nothing until it's back`;
-      } else if (folder) name.dataset.tooltip = folder;
+        name.dataset.tooltip = `${pathTitle(folder)} is gone, so this covers nothing until it's back`;
+      } else if (folder) name.dataset.tooltip = pathTitle(folder);
       const remove = iconButton(
         "chat-allowed-remove",
         `Take back ${words}`,

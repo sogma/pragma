@@ -1044,10 +1044,13 @@ describe("the folders a chat may change besides its own", () => {
   it("shows a kept chat's, one whose folder is gone struck through", async () => {
     const latest = {
       ...kept("a", "Act two", "projects/a"),
-      allowed: [{ folder: "projects/kai" }, { folder: "", gone: true as const }],
+      allowed: [{ folder: "projects/kai" }, { folder: "", gone: true as const }, { folder: "lib:footage/day1" }],
     };
     vi.mocked(fetchChats).mockResolvedValue([latest]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
+    setLibraryPermissions([
+      { id: "footage", label: "Footage", access: "read-write", path: "/f", missing: false, copilot: "read-write" },
+    ]);
     setup();
     look("projects/a", "projects/a");
 
@@ -1055,8 +1058,15 @@ describe("the folders a chat may change besides its own", () => {
       expect(allowedNames()).toEqual([
         ["kai", false],
         ["the whole space", true],
+        ["day1", false],
       ]),
     );
+    const names = [...document.querySelectorAll<HTMLElement>(".chat-allowed-name")];
+    expect(names.map((name) => name.dataset.tooltip)).toEqual([
+      "projects/kai",
+      "Space is gone, so this covers nothing until it's back",
+      "Footage: day1",
+    ]);
   });
 });
 

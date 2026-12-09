@@ -127,6 +127,13 @@ export function isWithin(folder: string, path: string): boolean {
   return folder === "" || path === folder || path.startsWith(`${folder}/`);
 }
 
+/** The same for addresses, which name their root: the space's top, "",
+ * holds no library's entry, so letting a chat change the whole space never
+ * lets it into a library. */
+export function isWithinAddress(folder: string, address: string): boolean {
+  return folder === "" ? !isLibraryPath(address) : isWithin(folder, address);
+}
+
 /** Whether `input` is a legal library id, by the same pattern `lib:<id>/…`
  * is parsed with above. Exported so that whatever *mints* an id checks it
  * against the grammar that will have to parse it: an id this module would

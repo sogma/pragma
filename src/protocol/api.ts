@@ -1913,9 +1913,10 @@ export interface ChatDeleteRequestBody {
   id: string;
 }
 
-/** POST /api/chats/allow: lets a chat change a folder of the space besides
- * its own, or with `allow: false` takes that back. Answers the chat's
- * allowances as they stand after. */
+/** POST /api/chats/allow: lets a chat change a folder besides its own, in
+ * the space or a library whose Copilot setting is Read & write, or with
+ * `allow: false` takes that back. Answers the chat's allowances as they
+ * stand after. */
 export interface ChatAllowRequestBody {
   id: string;
   folder: string;

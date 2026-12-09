@@ -21,7 +21,7 @@ import type {
 import { fileStemFor } from "../protocol/entryName.ts";
 import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { referenceMentions } from "../protocol/referenceMentions.ts";
-import { isLibraryPath, isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
+import { isLibraryRoot, parseRootedPath, type RootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
 import { setupNeedOf } from "../protocol/setupNeed.ts";
 import {
@@ -393,8 +393,8 @@ export async function deleteChat(spaceRoot: string, chat: string): Promise<void>
   if (spaceId !== undefined) await chatStore().remove(spaceId, chat);
 }
 
-/** Lets a chat change a folder of the space besides its own, or takes that
- * back. Answers its allowances after, undefined when there is no such chat. */
+/** Lets a chat change a folder besides its own, in the space or a library
+ * the copilot may change, or takes that back. Answers its allowances after, undefined when there is no such chat. */
 export async function allowInChat(
   spaceRoot: string,
   { id: chat, folder, allow }: ChatAllowRequestBody,
@@ -407,8 +407,16 @@ export async function allowInChat(
   // Kept as the disk spells it, so a take-back and a move find it again.
   let named = folder;
   if (allow) {
-    if (isLibraryPath(folder)) throw new PathAccessError(400, "Only a folder of the space can be allowed.");
     const resolved = resolveHeldPath(spaceRoot, folder, "write");
+    const { root } = resolved.rooted;
+    // A library's Copilot setting caps every chat, so a folder in one the
+    // copilot may only read, or may not see, is never allowed.
+    if (
+      isLibraryRoot(root) &&
+      readLibraries(spaceRoot).find((each) => each.id === root.library)?.copilot !== "read-write"
+    ) {
+      throw new PathAccessError(403, "This library's Copilot setting, in its Properties, isn't Read & write.");
+    }
     named = formatWithinRoot(resolved, resolved.filePath);
     if (!there(named)) throw new PathAccessError(404, "No such folder");
   }

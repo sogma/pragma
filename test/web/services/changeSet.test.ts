@@ -1023,6 +1023,26 @@ describe("a change outside the chat's context", () => {
     alert.mockRestore();
   });
 
+  it("never takes a library's change with the whole space", async () => {
+    const LIBRARY: TurnChange = {
+      kind: "edit",
+      path: "lib:footage/day1/notes.md",
+      before: "d\n",
+      newContent: "D\n",
+      revision: "r1",
+      outside: "lib:footage",
+    };
+    const { set, deps } = setup([OUTSIDE[3], LIBRARY], "editing");
+    await set.start();
+    expect(allowButton(set, LIBRARY.path)?.textContent).toBe("Let this chat change footage");
+    allowButton(set, "notes.md")?.click();
+    await vi.waitFor(() => expect(head(set)).toBe("1 of 2 changes decided."));
+    expect(deps.allow).toHaveBeenCalledWith("");
+    expect(putFile).toHaveBeenCalledTimes(1);
+    expect(putFile).toHaveBeenLastCalledWith("notes.md", "N\n", "r1", { source: "copilot" });
+    expect(outsideLine(set, LIBRARY.path)).not.toBeNull();
+  });
+
   it("leaves the line once the writer decides the change on its own", async () => {
     const { set, deps } = setup([OUTSIDE[3]], "suggesting");
     await set.start();

@@ -7,6 +7,7 @@ import {
   hasPathScheme,
   isLibraryPath,
   isLibraryRoot,
+  isWithinAddress,
   parseRootedPath,
   type RootedPath,
 } from "../../src/protocol/rootedPath.ts";
@@ -143,6 +144,19 @@ describe("rooted paths", () => {
       expect(isLibraryPath("notes/a.md")).toBe(false);
       expect(isLibraryPath("foo:bar/baz.md")).toBe(false);
       expect(isLibraryPath("lib:Footage/x.png")).toBe(false); // not a legal id
+    });
+  });
+
+  describe("isWithinAddress", () => {
+    it("holds no library's entry in the space's top, and a library's own in its folders", () => {
+      expect(isWithinAddress("", "notes/a.md")).toBe(true);
+      expect(isWithinAddress("", "")).toBe(true);
+      expect(isWithinAddress("", "lib:footage/a.png")).toBe(false);
+      expect(isWithinAddress("", "lib:footage")).toBe(false);
+      expect(isWithinAddress("lib:footage", "lib:footage/stills/a.png")).toBe(true);
+      expect(isWithinAddress("lib:footage/stills", "lib:footage/a.png")).toBe(false);
+      expect(isWithinAddress("lib:foot", "lib:footage/a.png")).toBe(false);
+      expect(isWithinAddress("notes", "lib:footage/notes/a.md")).toBe(false);
     });
   });
 

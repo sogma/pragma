@@ -427,17 +427,48 @@ describe("a chat's allowances", () => {
     expect((await listChats(root))[0].allowed).toBeUndefined();
   });
 
-  it("allows a folder of the space alone, and only for a chat there is", async () => {
+  it("allows a folder there is, and only for a chat there is", async () => {
     const root = space();
     await scoped(root, "projects/a");
     await runChatTurn(root, { chat: A, scope: "projects/a", message: "one" }, answering("ok"), { title: untitled });
     await expect(allowInChat(root, { id: A, folder: "gone", allow: true })).rejects.toMatchObject({ status: 404 });
     await expect(allowInChat(root, { id: A, folder: "lib:footage/x", allow: true })).rejects.toMatchObject({
-      status: 400,
+      status: 404,
     });
     await expect(allowInChat(root, { id: A, folder: "../outside", allow: true })).rejects.toThrow();
     expect(await allowInChat(root, { id: B, folder: "projects", allow: true })).toBeUndefined();
     expect(await allowInChat(root, { id: A, folder: "", allow: true })).toEqual([{ folder: "" }]);
+  });
+
+  it("allows a library's folder only while the library's Copilot setting is Read & write", async () => {
+    const root = space();
+    const folder = tempDir("pragma-chats-footage-");
+    await mkdir(path.join(folder, "Day1"));
+    await writeFile(
+      path.join(root, "_libraries.json"),
+      JSON.stringify({ libraries: [{ id: "footage", label: "Footage" }] }),
+    );
+    const locate = (location: { access: "read-write" | "read-only"; copilot?: "read-write" | "read-only" }) => {
+      const config = loadGlobalConfig();
+      const id = idOf(root);
+      const entry = config.spaces?.[id];
+      if (!entry) throw new Error("not registered");
+      const libraries = { footage: { path: folder, ...location } };
+      saveGlobalConfig({ ...config, spaces: { ...config.spaces, [id]: { ...entry, libraries } } });
+    };
+    await runChatTurn(root, { chat: A, scope: "", message: "one" }, answering("ok"), { title: untitled });
+    const allow = (at: string) => allowInChat(root, { id: A, folder: at, allow: true });
+
+    locate({ access: "read-write" });
+    await expect(allow("lib:footage/day1")).rejects.toMatchObject({ status: 403 });
+    locate({ access: "read-write", copilot: "read-only" });
+    await expect(allow("lib:footage/day1")).rejects.toMatchObject({ status: 403 });
+    locate({ access: "read-only", copilot: "read-write" });
+    await expect(allow("lib:footage/day1")).rejects.toMatchObject({ status: 403 });
+
+    locate({ access: "read-write", copilot: "read-write" });
+    expect(await allow("lib:footage/day1")).toEqual([{ folder: "lib:footage/Day1" }]);
+    expect(await allow("lib:footage")).toEqual([{ folder: "lib:footage/Day1" }, { folder: "lib:footage" }]);
   });
 
   it("follows its folder's move, and covers nothing while the folder is gone", async () => {

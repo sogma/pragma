@@ -2305,7 +2305,7 @@ describe("runChatOn", () => {
       await writeFile(path.join(library, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
     });
 
-    it("in a chat of its own, proposes inside that chat's folder, and in the space only as a change that waits", async () => {
+    it("in a chat of its own, proposes inside that chat's folder, and past it only as a change that waits", async () => {
       give("read-write");
       await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
       const model = scripted([
@@ -2330,10 +2330,11 @@ describe("runChatOn", () => {
 
       expect(result.changes).toMatchObject([
         { kind: "create", name: "b.md" },
+        { kind: "create", name: "c.md", outside: "lib:footage" },
         { kind: "edit", path: "outline.md", outside: "" },
       ]);
       expect(result.changes?.[0].outside).toBeUndefined();
-      expect(toolOutput(model, 2)).toContain("`lib:footage/c.md` is outside this chat's scope `lib:footage/day 1`");
+      expect(toolOutput(model, 2)).toContain("It's outside what this chat may change, in the scope `lib:footage`");
       expect(toolOutput(model, 4)).toContain("It's outside what this chat may change, in the space's own scope");
     });
 
@@ -2447,7 +2448,7 @@ describe("runChatOn", () => {
       expect(system).toContain("document, which you can read with read_current_document.");
     });
 
-    it("proposes an edit to an open note in a library it may change, by its address", async () => {
+    it("edits an open note in a library it may change once the writer allowed it there, by its address", async () => {
       give("read-write");
       const model = scripted([
         { toolCall: { name: "read_current_document", input: {} } },
@@ -2455,7 +2456,7 @@ describe("runChatOn", () => {
         { text: "Changed." },
       ]);
 
-      const result = await runChatOn(model, spaceRoot, openNote(), [], "say it's wide");
+      const result = await runChatOn(model, spaceRoot, openNote(), [], "say it's wide", { allowed: ["lib:footage"] });
 
       expect(result.changes).toMatchObject([
         {
@@ -2465,6 +2466,19 @@ describe("runChatOn", () => {
           newContent: "# Day one\nThe wide tunnel shot.\n",
         },
       ]);
+      expect(result.changes?.[0].outside).toBeUndefined();
+    });
+
+    it("keeps edit_current_document from an open note in a library the writer hasn't allowed", async () => {
+      give("read-write");
+      const model = scripted([{ text: "ok" }]);
+
+      await runChatOn(model, spaceRoot, openNote(), [], "hi", { mode: "editing" });
+
+      expect(offeredTools(model)).not.toContain("edit_current_document");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+        "It's outside what this chat may change, so edit_current_document isn't offered",
+      );
     });
 
     it("proposes a change or a new file in a library only where it may change one", async () => {
@@ -2490,14 +2504,14 @@ describe("runChatOn", () => {
       give("read-write");
       const edited = await run(read, { name: "propose_edit_file", input: edit });
       expect(edited.result.changes).toMatchObject([
-        { kind: "edit", path: NOTE, before: "# Day one\nThe tunnel shot.\n" },
+        { kind: "edit", path: NOTE, before: "# Day one\nThe tunnel shot.\n", outside: "lib:footage" },
       ]);
       const created = await run({
         name: "propose_create_document",
         input: { parentPath: "lib:footage/day 1", name: "plan.md", type: "file", content: "# Plan\n" },
       });
       expect(created.result.changes).toMatchObject([
-        { kind: "create", parentPath: "lib:footage/day 1", name: "plan.md" },
+        { kind: "create", parentPath: "lib:footage/day 1", name: "plan.md", outside: "lib:footage" },
       ]);
       const flow = await run({
         name: "propose_create_document",
@@ -2507,20 +2521,89 @@ describe("runChatOn", () => {
       expect(flow.result.changes).toBeUndefined();
     });
 
-    it("changes a library it may change from a folder's chat too", async () => {
+    it("leaves a change in a library for the writer, in Editing too, in the scope it falls in", async () => {
       give("read-write");
+      await writeFile(path.join(library, "day 1", "AGENTS.md"), '---\npragma: ""\n---\n\nDay rules.\n', "utf8");
+      const model = scripted([
+        { toolCall: { name: "read_space_file", input: { path: NOTE } } },
+        { toolCall: { name: "propose_edit_file", input: { path: NOTE, newContent: "# Day one\n" } } },
+        {
+          toolCall: {
+            name: "propose_create_document",
+            input: { parentPath: "lib:footage", name: "a.md", type: "file" },
+          },
+        },
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { mode: "editing" });
+
+      expect(result.changes).toMatchObject([
+        { kind: "edit", path: NOTE, outside: "lib:footage/day 1" },
+        { kind: "create", name: "a.md", outside: "lib:footage" },
+      ]);
+      expect(toolOutput(model, 2)).toContain(
+        "It's outside what this chat may change, in the scope `lib:footage/day 1`, so it waits for the writer, in Editing too",
+      );
+      expect(toolOutput(model, 2)).toContain("Day rules.");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+        "A change in a library past this chat's own folder waits for the writer, in Editing too",
+      );
+    });
+
+    it("writes in a library folder the writer allowed, never through the whole space's allowance", async () => {
+      give("read-write");
+      const model = scripted([
+        {
+          toolCall: {
+            name: "propose_create_document",
+            input: { parentPath: "lib:footage", name: "a.md", type: "file" },
+          },
+        },
+        {
+          toolCall: {
+            name: "propose_create_document",
+            input: { parentPath: "lib:footage/day 1", name: "b.md", type: "file" },
+          },
+        },
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", {
+        scope: "projects",
+        allowed: ["", "lib:footage/day 1"],
+        mode: "editing",
+      });
+
+      expect(result.changes).toMatchObject([
+        { kind: "create", name: "a.md", outside: "lib:footage" },
+        { kind: "create", name: "b.md" },
+      ]);
+      expect(result.changes?.[1].outside).toBeUndefined();
+      expect(toolOutput(model, 2)).toBe("Created `lib:footage/day 1/b.md`; the writer can undo it.");
+      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
+        "You can create and change files inside it. The writer let this chat change anything in the space, and " +
+          "files in `lib:footage/day 1`.",
+      );
+    });
+
+    it("holds an allowance in a library to that library's Copilot setting", async () => {
+      give("read-only");
       const model = scripted([
         { toolCall: { name: "read_space_file", input: { path: NOTE } } },
         { toolCall: { name: "propose_edit_file", input: { path: NOTE, newContent: "# Day one\n" } } },
         { text: "ok" },
       ]);
 
-      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", { scope: "projects" });
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "go", {
+        scope: "projects",
+        allowed: ["lib:footage"],
+        mode: "editing",
+      });
 
-      expect(result.changes).toMatchObject([{ kind: "edit", path: NOTE }]);
-      expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "You can create and change files inside it and in a library you may change.",
-      );
+      expect(result.changes).toBeUndefined();
+      expect(toolOutput(model, 2)).toContain('The library "Footage" lets you read it, not change it');
+      expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("`lib:footage` too");
     });
   });
 

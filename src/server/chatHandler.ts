@@ -38,8 +38,14 @@ import {
   type ProviderLanguageModel,
   resolveModel,
 } from "../protocol/modelProvider.ts";
-import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
-import { enclosingScopes, type ScopeFolders, scopeOf } from "../protocol/scopes.ts";
+import {
+  formatRootedPath,
+  isLibraryPath,
+  isLibraryRoot,
+  isWithinAddress,
+  parseRootedPath,
+} from "../protocol/rootedPath.ts";
+import { enclosingScopes, rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { readSkillHead, SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
@@ -699,7 +705,9 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
     "Folders the space declares besides its own, each named by its address. Read one you may see with the " +
       "tools that read the space, passing its address, `lib:<id>/`, or a path inside it." +
       (writable
-        ? " propose_create_document and propose_edit_file take a library's paths where you may change it."
+        ? " propose_create_document and propose_edit_file take a library's paths where you may change it. A " +
+          "change in a library past this chat's own folder waits for the writer, in Editing too, unless they've " +
+          "let this chat change that folder: propose it all the same, and say in your reply that it waits."
         : ""),
     "",
     ...lines,
@@ -1019,7 +1027,7 @@ export async function runChatOn(
     effort,
     mode = "suggesting",
     scope = "",
-    allowed = [],
+    allowed: allowances = [],
     beside: shownBeside,
     selected,
     chatImages,
@@ -1059,26 +1067,20 @@ export async function runChatOn(
     return access === "space" || access === "read-write";
   };
   // A chat changes what its scope's folder holds, a scope inside it
-  // included, and what the folders the writer let it change hold. A library
-  // also answers to its own Copilot setting, which is all a space chat's
-  // change there answers to.
+  // included, and what the folders the writer let it change hold. A
+  // library's Copilot setting caps every chat, an allowance there included.
   const libraryChat = isLibraryPath(scope);
   if (libraryChat && copilotAccessOf(libraries, scope) === "none") {
     throw new Error("The copilot can't see this library: its Copilot setting, in its Properties, is None.");
   }
-  const inScope = (address: string) => {
-    const inSpace = copilotAccessOf(libraries, address) === "space";
-    return (
-      (!libraryChat && !inSpace) ||
-      isWithin(addressKey(scope), addressKey(address)) ||
-      (inSpace && allowed.some((folder) => isWithin(addressKey(folder), addressKey(address))))
-    );
-  };
-  // A change in the space past those folders is staged anyway, marked with
-  // the scope it falls in: it waits for the writer, who alone may allow it.
-  const spaceScopes = scopesOnDisk(spaceRoot);
+  const allowed = allowances.filter(mayChange);
+  const inScope = (address: string) =>
+    [scope, ...allowed].some((folder) => isWithinAddress(addressKey(folder), addressKey(address)));
+  // A change past those folders is staged anyway, in the space or a library
+  // it may change, marked with the scope it falls in: it waits for the
+  // writer, who alone may allow it.
   const outsideOf = (address: string): string | undefined =>
-    copilotAccessOf(libraries, address) === "space" && !inScope(address) ? scopeOf(spaceScopes, address) : undefined;
+    mayChange(address) && !inScope(address) ? rootedScopeOf(rootScopesOnDisk(spaceRoot, address), address) : undefined;
   // What the panes on screen hold: a Flow or Table takes a change there,
   // but in Viewing.
   const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
@@ -1188,7 +1190,7 @@ export async function runChatOn(
   // copilot may only read keeps them to reading.
   // Any chat may propose a change to a skill, which waits all the same.
   const openOutsideScope =
-    changes && openAddress !== undefined && !inScope(openAddress) && !isSpaceSkillAddress(openAddress);
+    changes && openAddress !== undefined && outsideOf(openAddress) !== undefined && !isSpaceSkillAddress(openAddress);
   const changesOpen = changes && openAddress !== undefined && mayChange(openAddress) && !openOutsideScope;
   if (context.view === "document" && !openDocumentIsPrivate) {
     const filePath = context.filePath;
@@ -1503,10 +1505,6 @@ export async function runChatOn(
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
     "describe the change for the writer to make instead.";
-  // Said to a change outside the chat's scope.
-  const outsideScope = (address: string, done: string) =>
-    `Nothing was ${done}: \`${address}\` is outside this chat's scope \`${scope}\`. ` +
-    "Tell the writer they can ask for it in the space's own chat.";
   const insideScope = scope === "" ? "" : "; one outside what this chat may change waits for the writer";
   // Where a path leads, as the create route resolves it: what the scope
   // check measures, so no spelling of `..` or a separator passes for a path
@@ -1656,7 +1654,6 @@ export async function runChatOn(
       const parentPath = input.parentPath === "." ? "" : input.parentPath;
       const target = path.posix.join(parentPath, name);
       const lands = path.posix.join(resolvedAddress(parentPath) ?? parentPath, name);
-      if (access !== "space" && !inScope(lands)) return outsideScope(target, editing ? "created" : "proposed");
       const outside = outsideOf(lands);
       const where = await createProblem(parentPath, name, input.type);
       if (where) return `Nothing was ${editing ? "created" : "proposed"}: ${where}`;
@@ -1913,7 +1910,6 @@ export async function runChatOn(
           : `There's no file at ${input.path} in the space.`;
       }
       const { resolved, relative } = target;
-      if (access !== "space" && !inScope(relative)) return outsideScope(relative, editing ? "changed" : "proposed");
       const outside = outsideOf(relative);
       if (access !== "space" && (isFlowFile(relative) || isAppletFile(relative))) {
         return "Pragma doesn't open a library's Flows or Applets, so it doesn't change them from chat either.";
@@ -2142,13 +2138,10 @@ export async function runChatOn(
         : "You are a writing collaborator embedded in a text editor, scoped to a single open " +
           (!changesOpen
             ? "document, which you can read with read_current_document." +
-              (!openOutsideScope
-                ? ""
-                : openAddress !== undefined && outsideOf(openAddress) !== undefined
-                  ? " It's outside what this chat may change, so edit_current_document isn't offered: propose a " +
-                    "change to it with propose_edit_file, and it waits for the writer."
-                  : ` It's outside this chat's scope \`${scope}\`, so you can't change it: describe any change ` +
-                    "for the writer to make, or tell them they can ask for it in the space's own chat.")
+              (openOutsideScope
+                ? " It's outside what this chat may change, so edit_current_document isn't offered: propose a " +
+                  "change to it with propose_edit_file, and it waits for the writer."
+                : "")
             : editing
               ? "document. Call read_current_document before editing so your changes build on the latest " +
                 "text, and use edit_current_document to make the changes the writer asks for: they're " +
@@ -2176,15 +2169,20 @@ export async function runChatOn(
           "look at files in the space when answering needs more than what's already given to you " +
           "below (read_space_file reads text only, never a raster image, video, or PDF).";
 
-  const allowedNames = allowed.map((folder) => `\`${folder}\``);
-  const allowedWords = allowed.includes("")
-    ? "The writer let this chat change anything in the space. "
+  // The whole space's allowance holds every other folder of the space, and
+  // no library's.
+  const wholeSpace = allowed.includes("");
+  const allowedNames = allowed
+    .filter((folder) => (wholeSpace ? isLibraryPath(folder) : true))
+    .map((folder) => `\`${folder}\``);
+  const allowedList =
+    allowedNames.length <= 1
+      ? (allowedNames[0] ?? "")
+      : `${allowedNames.slice(0, -1).join(", ")} and ${allowedNames[allowedNames.length - 1]}`;
+  const allowedWords = wholeSpace
+    ? `The writer let this chat change anything in the space${allowedNames.length > 0 ? `, and files in ${allowedList}` : ""}. `
     : allowedNames.length > 0
-      ? `The writer let this chat change files in ${
-          allowedNames.length === 1
-            ? allowedNames[0]
-            : `${allowedNames.slice(0, -1).join(", ")} and ${allowedNames[allowedNames.length - 1]}`
-        } too. `
+      ? `The writer let this chat change files in ${allowedList} too. `
       : "";
   const systemCreation = !changes
     ? ""
@@ -2204,7 +2202,7 @@ export async function runChatOn(
         : ` This chat belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
           (libraryChat && !mayChange(scope)
             ? "Its library lets you read its files but not change them. "
-            : `You can create and change files inside it${writesLibraries && !libraryChat ? " and in a library you may change" : ""}. `) +
+            : "You can create and change files inside it. ") +
           allowedWords +
           "You may read the whole space." +
           (allowed.includes("")

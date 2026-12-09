@@ -14,7 +14,7 @@ import type {
   TurnChange,
 } from "../../src/protocol/api.ts";
 import { type WaitReason, waitReasons } from "../../src/protocol/copilotRules.ts";
-import { isWithin } from "../../src/protocol/rootedPath.ts";
+import { isWithinAddress } from "../../src/protocol/rootedPath.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
   postCreateEntry,
@@ -266,7 +266,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     const taken: Row[] = [];
     for (const each of rows) {
       const outside = asks(each);
-      if (outside === undefined || !isWithin(folder, outside)) continue;
+      if (outside === undefined || !isWithinAddress(folder, outside)) continue;
       for (const one of [each, ...closure(each, needsOf, decides)]) if (!taken.includes(one)) taken.push(one);
     }
     return taken;
