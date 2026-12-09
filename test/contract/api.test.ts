@@ -2676,6 +2676,9 @@ describe("API contract — libraries", () => {
     expect(await systemPath("lib:lib/takes/take.mp4")).toBe(path.join(libraryRoot, "takes", "take.mp4"));
     expect(await systemPath("lib:lib/takes")).toBe(path.join(libraryRoot, "takes"));
     expect(await systemPath("gone/missing.md")).toBe(path.join(testServer.spaceRoot, "gone", "missing.md"));
+    const skill = path.join(testServer.spaceRoot, ".agents", "skills", "review");
+    expect(await systemPath(".agents/skills/review")).toBe(skill);
+    expect(await systemPath(".agents/skills/review/run.py")).toBe(path.join(skill, "run.py"));
 
     expect((await fetch(`${testServer.baseUrl}/api/file/system-path`)).status).toBe(400);
     expect(await systemPath("lib:nope/a.md")).toBe(404);

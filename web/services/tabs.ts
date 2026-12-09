@@ -202,8 +202,8 @@ export interface Tabs {
   openFolderToSide(dirPath: string): Promise<void>;
   /** A skill's file, by its address, in the focused group as a
    * tree click opens a file, or its tab already open focused. `place`
-   * "tab" opens it in a new tab after the current one. */
-  openSkill(address: string, place?: "tab"): Promise<void>;
+   * opens it in a new tab after the current one, or in the group beside. */
+  openSkill(address: string, place?: OpenPlace): Promise<void>;
   /** A file at the top of the trash, by its name there, in the focused group
    * as a tree click opens a file, or its tab there focused. */
   openTrashed(name: string): Promise<void>;
@@ -1285,6 +1285,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     openFolderToSide,
 
     openSkill: (address, place) => {
+      if (place === "side") return openToSide(address);
       const group = workspace.focusedGroup();
       return openSkillIn(group, address, undefined, place === "tab" && activeTabOf(group).kind !== "empty");
     },

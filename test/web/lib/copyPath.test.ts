@@ -168,6 +168,15 @@ describe("Copy path in an entry's menu", () => {
     installed.dispose();
   });
 
+  it("copies a user skill's file from the home folder", async () => {
+    const { commands, items, installed } = setup();
+    const [fromHome] = items({ folder: "user:.agents/skills/outline" })[0].submenu ?? [];
+    expect(fromHome.label).toBe("from home folder");
+    await commands.run(COPY_PATH, context, fromHome.arg);
+    expect(clipboard.writeText).toHaveBeenLastCalledWith("~/.agents/skills/outline");
+    installed.dispose();
+  });
+
   it("copies nothing from the system root when the server refuses the path", async () => {
     const systemPath = vi.fn(async (_path: string): Promise<string> => Promise.reject(new Error("No library")));
     const { commands, installed } = setup(systemPath);

@@ -530,6 +530,22 @@ describe("a skill's file", () => {
     expect(right.tabs).toEqual([{ kind: "empty" }]);
   });
 
+  it("opens in the group beside when asked, and from there focuses its tab rather than opening it twice", async () => {
+    const { tabs, workspace } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openSkill(SKILL, "side");
+    const [left, right] = workspace.groups();
+    expect(left.tabs).toMatchObject([{ kind: "document", path: "a.md" }]);
+    expect(right.tabs).toMatchObject([{ kind: "skill", address: SKILL }]);
+    expect(workspace.focusedGroup()).toBe(right);
+
+    tabs.focusGroup(left.id);
+    await tabs.openSkill(SKILL, "side");
+    expect(workspace.groups()).toHaveLength(2);
+    expect(right.tabs).toHaveLength(1);
+    expect(workspace.focusedGroup()).toBe(right);
+  });
+
   it("is a copy the change ask follows, read again when chosen over, and emptied when gone", async () => {
     const { tabs, workspace, log } = await setup();
     await tabs.openSkill(SKILL);

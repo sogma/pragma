@@ -11,7 +11,13 @@ import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+import {
+  AGENTS_FOLDER,
+  formatSkillAddress,
+  parseSkillAddress,
+  SKILLS_FOLDER,
+  type SkillAddress,
+} from "../protocol/agentsAddress.ts";
 import type { SkillEntry, SkillFileEntry, TrashEntry } from "../protocol/api.ts";
 import { entryNameKey, illegalEntryNameReason, isHiddenName } from "../protocol/entryName.ts";
 import { editFrontmatter, readFrontmatter } from "../protocol/frontmatter.ts";
@@ -202,26 +208,37 @@ function refuseLink(spaceRoot: string, absolute: string): void {
   if (linked !== undefined) throw new SkillRequestError(`${linked} is a link, which Pragma doesn't follow`);
 }
 
-/** Where on disk the skill file `address` names is, for a tab to read and,
- * unless it is a user skill's, to save: a Markdown file, reached through no
- * link and no hidden name. */
-export function skillFilePath(spaceRoot: string, address: string, access: "read" | "write" = "read"): string {
-  let parsed: ReturnType<typeof parseSkillAddress>;
+function parsedSkillAddress(address: string): SkillAddress {
   try {
-    parsed = parseSkillAddress(address);
+    return parseSkillAddress(address);
   } catch (error) {
     throw new SkillRequestError(error instanceof Error ? error.message : String(error));
   }
-  const { skill, path: inside, user } = parsed;
-  if (!isMarkdownFile(inside)) throw new SkillRequestError("Only a skill's Markdown files open in a tab");
-  if (user && access === "write") throw new SkillRequestError("A user skill is only read in Pragma", 403);
+}
+
+function entryOnDisk(spaceRoot: string, address: string, { skill, path: inside, user }: SkillAddress): string {
   const dir = user ? userSkillsFolder() : skillsDir(spaceRoot);
   if (dir === undefined) throw new SkillRequestError("User skills are off in Settings", 404);
-  const filePath = path.join(dir, skill, ...inside.split("/"));
+  const entryPath = path.join(dir, skill, ...inside.split("/"));
   // The link first: the hidden check reads names on disk, through a link.
-  refuseLink(user ? path.join(dir, skill) : spaceRoot, filePath);
-  if (hiddenBelow(dir, filePath)) throw new SkillRequestError(`"${address}" names a hidden entry`);
-  return filePath;
+  refuseLink(user ? path.join(dir, skill) : spaceRoot, entryPath);
+  if (hiddenBelow(dir, entryPath)) throw new SkillRequestError(`"${address}" names a hidden entry`);
+  return entryPath;
+}
+
+/** Where on disk the skill, or the file in it, that `address` names is,
+ * there or not: reached through no link and no hidden name. */
+export function skillEntryPath(spaceRoot: string, address: string): string {
+  return entryOnDisk(spaceRoot, address, parsedSkillAddress(address));
+}
+
+/** The same for a skill file a tab reads and, unless it is a user skill's,
+ * saves: a Markdown file. */
+export function skillFilePath(spaceRoot: string, address: string, access: "read" | "write" = "read"): string {
+  const parsed = parsedSkillAddress(address);
+  if (!isMarkdownFile(parsed.path)) throw new SkillRequestError("Only a skill's Markdown files open in a tab");
+  if (parsed.user && access === "write") throw new SkillRequestError("A user skill is only read in Pragma", 403);
+  return entryOnDisk(spaceRoot, address, parsed);
 }
 
 /** Why `description` can't describe a skill, or undefined when it can. */

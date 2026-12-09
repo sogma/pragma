@@ -209,4 +209,19 @@ describe("shownTarget", () => {
     mkdirSync(path.join(space, "drafts"));
     expect(await shownTarget(space, "drafts")).toMatchObject({ file: path.join(space, "drafts") });
   });
+
+  it("finds a space skill's folder or any file in it, never a hidden one or one through a link", async () => {
+    const review = path.dirname(file(".agents/skills/review/SKILL.md"));
+    file(".agents/skills/review/run.py");
+    file(".agents/skills/review/.cache");
+    expect(await shownTarget(space, ".agents/skills/review")).toMatchObject({ file: review });
+    expect(await shownTarget(space, ".agents/skills/review/run.py")).toMatchObject({
+      file: path.join(review, "run.py"),
+    });
+    expect("refusal" in (await shownTarget(space, ".agents/skills/review/.cache"))).toBe(true);
+    expect("refusal" in (await shownTarget(space, ".agents/skills/gone"))).toBe(true);
+    expect("refusal" in (await shownTarget(space, ".agents/other"))).toBe(true);
+    symlinkSync(review, path.join(space, ".agents", "skills", "linked"));
+    expect("refusal" in (await shownTarget(space, ".agents/skills/linked/SKILL.md"))).toBe(true);
+  });
 });

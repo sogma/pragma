@@ -67,7 +67,7 @@ import { parseByteRange } from "../rangeRequest.ts";
 import { resolveToolkits } from "../resolveToolkits.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { saveDocument } from "../saveDocument.ts";
-import { skillFilePath } from "../skills.ts";
+import { skillEntryPath } from "../skills.ts";
 import { classesHolding, classLinkedFiles } from "../spaceClasses.ts";
 import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
 import {
@@ -448,7 +448,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
     const relativePath = c.req.query("path");
     if (!relativePath) return c.text("Missing path query parameter", 400);
     const filePath = isSkillAddress(relativePath)
-      ? skillFilePath(spaceRoot, relativePath)
+      ? skillEntryPath(spaceRoot, relativePath)
       : resolveRootedPath(spaceRoot, relativePath, "read").filePath;
     return c.json<SystemPathResponse>({ systemPath: filePath });
   });

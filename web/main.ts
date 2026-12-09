@@ -284,7 +284,6 @@ async function main(): Promise<void> {
         contextMenu,
         moveToTrash: files.moveToTrash,
         flushPendingSave,
-        commands,
       }),
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),

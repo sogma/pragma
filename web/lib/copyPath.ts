@@ -9,7 +9,12 @@
 // other path label boxed in running text gets this one. A standalone label
 // is a value, not a chip, and gets none.
 
-import { isSkillAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
+import {
+  isSkillAddress,
+  isUserSkillAddress,
+  parseSkillAddress,
+  skillFolderPath,
+} from "../../src/protocol/agentsAddress.ts";
 import { formatPragmaUrl } from "../../src/protocol/pragmaUrl.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import type { CommandRegistry } from "../services/commands.ts";
@@ -55,14 +60,16 @@ export function copyPathItem(options: { group?: string; arg?: unknown } = {}): M
   // carries `arg` itself.
   const rows: MenuItem[] = [
     { command: COPY_PRAGMA_URL, arg, label: "as Pragma URL" },
-    {
-      command: COPY_PATH,
-      arg,
-      label: (_, entry) => (isLibraryPath(copiedPathOf(entry) ?? "") ? "from library folder" : "from space folder"),
-    },
+    { command: COPY_PATH, arg, label: (_, entry) => `from ${folderCopiedFrom(copiedPathOf(entry) ?? "")}` },
     { command: COPY_SYSTEM_PATH, arg, label: "from system root" },
   ];
   return { label: "Copy path", group, arg, submenu: rows };
+}
+
+// A user skill's path is copied from `~`.
+function folderCopiedFrom(path: string): string {
+  if (isLibraryPath(path)) return "library folder";
+  return isUserSkillAddress(path) ? "home folder" : "space folder";
 }
 
 // A refused clipboard is swallowed, as the copy buttons do.

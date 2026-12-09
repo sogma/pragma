@@ -11,7 +11,7 @@
 //
 // While Settings turns on the user's own skills, they follow in a User group,
 // the space's under Space. Pragma only reads them: their rows rename and
-// delete nothing, and their menu sends them to their folder to be edited.
+// delete nothing, and their menus send them to their folder to be edited.
 
 import { formatSkillAddress, isSpaceSkillAddress } from "../../../src/protocol/agentsAddress.ts";
 import type { SkillEntry, SkillsResponse, TrashEntry } from "../../../src/protocol/api.ts";
@@ -52,13 +52,22 @@ import {
 } from "../../core/paths.ts";
 import { onWritten } from "../../core/written.ts";
 import { bytesToBase64 } from "../../lib/base64.ts";
+import { copyPathItem } from "../../lib/copyPath.ts";
 import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
 import { type DroppedFolder, droppedFolders } from "../../lib/droppedFolders.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
+import {
+  listenForOpens,
+  NEW_TAB_CLICKS,
+  NEW_TAB_KEYS,
+  type OpenPlace,
+  openPlaceOf,
+  SIDE_CLICKS,
+  SIDE_KEYS,
+} from "../../lib/openPlace.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
-import type { CommandRegistry } from "../../services/commands.ts";
 import type { DialogService } from "../../services/dialog.ts";
-import type { ContextMenuService } from "../../services/menus.ts";
+import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
 import { describeUnsaved, type SaveQueueState } from "../../services/saveQueue.ts";
 import type { Setting } from "../../services/settings.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
@@ -78,8 +87,6 @@ export interface SkillsSectionDeps {
   /** Writes anything still queued, resolving to the queue's state when
    * something is still unwritten. */
   flushPendingSave(): Promise<SaveQueueState | undefined>;
-  /** Asked whether the desktop app's show-in-folder command is there. */
-  commands: Pick<CommandRegistry, "get">;
 }
 
 export interface SkillsSection {
@@ -138,6 +145,24 @@ function wantedName(head: string, folder: string): string {
   const { data } = readFrontmatter(head);
   const named = typeof data.name === "string" ? data.name.trim() : "";
   return named && !skillNameProblem(named) ? named : folder;
+}
+
+// A file's row, which a click or Enter opens where it asks, as the menu's
+// hints name: Mod or the middle button a new tab, Mod+Alt the side. Space
+// opens in place, as a button's does.
+function openable(label: HTMLElement, open: (place?: OpenPlace) => void): void {
+  label.tabIndex = 0;
+  label.setAttribute("role", "button");
+  listenForOpens(
+    label,
+    () => label,
+    (_, place) => open(place),
+  );
+  label.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    open(event.key === "Enter" ? openPlaceOf(event) : undefined);
+  });
 }
 
 const PRIVATE = "Private: kept from every model";
@@ -270,14 +295,17 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     ];
     if (marks.length > 0) label.append(markRow(marks));
     actionable(label, () => toggle(address));
-    label.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      const items = user ? userRowActions(address) : rowActions(skill.folder);
-      if (items.length > 0) deps.contextMenu.open({ items, at: { x: event.clientX, y: event.clientY } });
-    });
+    onMenu(label, () => (user ? folderActions(address) : rowActions(skill.folder, address)));
     row.append(label);
     if (isOpen) row.append(fileList(skill, user));
     return row;
+  }
+
+  function onMenu(label: HTMLElement, items: () => MenuItem[]): void {
+    label.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      deps.contextMenu.open({ items: items(), at: { x: event.clientX, y: event.clientY } });
+    });
   }
 
   // A Markdown file opens in a tab, locked for a user skill's; any other is
@@ -291,7 +319,9 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       label.append(renderTreeIcon({ glyph: type }, fileTypeLabel(type)), el("span", "node-name", file.path));
       if (file.private) label.append(markRow([mark("private", PRIVATE)]));
       const address = formatSkillAddress(skill.folder, file.path, user);
-      if (isMarkdownFile(file.path)) actionable(label, () => void deps.tabs().openSkill(address));
+      const opens = isMarkdownFile(file.path);
+      if (opens) openable(label, (place) => void deps.tabs().openSkill(address, place));
+      onMenu(label, () => fileActions(address, opens, user));
       label.dataset.address = address;
       // The key the open tab's highlight marks rows by, a skill tab's address.
       label.dataset.path = address;
@@ -341,17 +371,35 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   }
   const actions = [createSectionAction("New skill", "plus", newSkill)];
 
-  function rowActions(folder: string) {
+  function rowActions(folder: string, address: string): MenuItem[] {
     return [
-      { label: "Rename…", run: () => startRenaming(folder) },
+      { label: "Rename…", group: "rename", run: () => startRenaming(folder) },
+      ...folderActions(address),
       { label: removalLabel(deps.moveToTrash.get()), group: "delete", danger: true, run: () => confirmDelete(folder) },
     ];
   }
 
-  // The browser has no way to a folder, so there a user skill's row has no
-  // menu at all.
-  function userRowActions(address: string) {
-    return deps.commands.get(SHOW_IN_FOLDER) ? [{ command: SHOW_IN_FOLDER, arg: { folder: address } }] : [];
+  // Only the desktop app has Show in folder; elsewhere the menu drops it.
+  function folderActions(address: string): MenuItem[] {
+    return [
+      { command: SHOW_IN_FOLDER, arg: { folder: address }, group: "file" },
+      copyPathItem({ group: "file", arg: { folder: address } }),
+    ];
+  }
+
+  // After the ways to open it, what the file's tab offers: a space skill's
+  // history, a user skill's folder. A file no tab opens keeps no history.
+  function fileActions(address: string, opens: boolean, user: boolean): MenuItem[] {
+    const file = { file: address };
+    const items: MenuItem[] = opens
+      ? [
+          { command: "editor.openInNewTab", arg: file, group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
+          { command: "editor.openToSide", arg: file, group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+        ]
+      : [];
+    if (user) items.push({ command: SHOW_IN_FOLDER, arg: file, group: "file" });
+    else if (opens) items.push({ command: "history.reveal", arg: file, group: "file" });
+    return [...items, copyPathItem({ group: "file", arg: file })];
   }
 
   function startRenaming(folder: string): void {

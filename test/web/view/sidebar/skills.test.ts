@@ -4,7 +4,6 @@ import type { SkillEntry, SkillsResponse } from "../../../../src/protocol/api.ts
 
 let answer: SkillsResponse;
 let failing = false;
-let desktop = true;
 
 // What the section follows, as the change ask would tell it.
 let followed: { readAt: () => string | undefined; onChanged: () => void } | undefined;
@@ -102,10 +101,6 @@ function section() {
   let trash = true;
   const flushPendingSave = vi.fn(async (): Promise<SaveQueueState | undefined> => undefined);
   const setCount = vi.fn();
-  // The desktop app registers show-in-folder; the browser doesn't.
-  const commands = {
-    get: (id: string) => (desktop && id === "file.showInFolder" ? ({ id } as never) : undefined),
-  };
   const skills = createSkillsSection({
     spaceTrust: () => ({ askForOpenSpace: trustSpace }),
     dialog: () => dialog,
@@ -113,7 +108,6 @@ function section() {
     contextMenu,
     moveToTrash: { get: () => trash },
     flushPendingSave,
-    commands,
   });
   skills.showCountIn(setCount);
   const body = skills.body;
@@ -151,7 +145,13 @@ const run = (items: MenuItem[], label: string) => {
   const item = items.find((each) => (typeof each.label === "string" ? each.label : "") === label);
   return item?.run?.({} as never, undefined);
 };
-const labelsOf = (items: MenuItem[]) => items.map((item) => item.label);
+// A command's item is named by its command, which the menu labels.
+const labelsOf = (items: MenuItem[]) => items.map((item) => item.label ?? item.command);
+const argsOf = (items: MenuItem[]) => items.map((item) => item.arg);
+const fileRow = (body: HTMLElement, path: string) =>
+  [...body.querySelectorAll<HTMLElement>(".skill-file > .node-label")].find(
+    (label) => label.querySelector(".node-name")?.textContent === path,
+  );
 
 const outline: SkillEntry = {
   folder: "outline",
@@ -165,7 +165,6 @@ const outline: SkillEntry = {
 describe("the user's own skills in the section", () => {
   beforeEach(() => {
     failing = false;
-    desktop = true;
     answer = { version: "v1", trusted: true, skills: [review], user: [outline, { ...review, description: "Mine." }] };
   });
 
@@ -223,18 +222,31 @@ describe("the user's own skills in the section", () => {
     rows()[2].click();
     expect(rows().map((row) => row.getAttribute("aria-expanded"))).toEqual(["false", "false", "true"]);
     body.querySelector<HTMLElement>(".skill-file > .node-label")?.click();
-    expect(openSkill).toHaveBeenLastCalledWith("user:.agents/skills/review/SKILL.md");
+    expect(openSkill).toHaveBeenLastCalledWith("user:.agents/skills/review/SKILL.md", undefined);
   });
 
   // Pragma only reads them: the folder is where one is edited.
-  it("rename and delete nothing, their menu showing the folder in the desktop app only", async () => {
-    const { rows, menu, contextMenu } = section();
+  it("rename and delete nothing, their menu showing the folder and copying its path", async () => {
+    const { rows, menu } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
-    expect(menu(rows()[1])).toEqual([{ command: "file.showInFolder", arg: { folder: "user:.agents/skills/outline" } }]);
-    desktop = false;
-    contextMenu.open.mockClear();
-    rows()[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    expect(contextMenu.open).not.toHaveBeenCalled();
+    const items = menu(rows()[1]);
+    expect(labelsOf(items)).toEqual(["file.showInFolder", "Copy path"]);
+    expect(argsOf(items)).toEqual([
+      { folder: "user:.agents/skills/outline" },
+      { folder: "user:.agents/skills/outline" },
+    ]);
+  });
+
+  it("offer a file's ways to open, then its folder in place of its history, and only those two for a script", async () => {
+    answer = { ...answer, user: [{ ...outline, files: [{ path: "SKILL.md" }, { path: "run.py" }] }] };
+    const { body, rows, menu } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    rows()[1].click();
+    const skillFile = { file: "user:.agents/skills/outline/SKILL.md" };
+    const items = menu(fileRow(body, "SKILL.md") as HTMLElement);
+    expect(labelsOf(items)).toEqual(["editor.openInNewTab", "editor.openToSide", "file.showInFolder", "Copy path"]);
+    expect(argsOf(items)).toEqual([skillFile, skillFile, skillFile, skillFile]);
+    expect(labelsOf(menu(fileRow(body, "run.py") as HTMLElement))).toEqual(["file.showInFolder", "Copy path"]);
   });
 });
 
@@ -293,15 +305,50 @@ describe("the Skills section", () => {
     const { body, rows, openSkill } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     rows()[0].click();
-    const file = (path: string) =>
-      [...body.querySelectorAll<HTMLElement>(".skill-file > .node-label")].find(
-        (label) => label.querySelector(".node-name")?.textContent === path,
-      );
+    const file = (path: string) => fileRow(body, path);
     file("references/pacing.md")?.click();
-    expect(openSkill).toHaveBeenLastCalledWith(".agents/skills/review/references/pacing.md");
+    expect(openSkill).toHaveBeenLastCalledWith(".agents/skills/review/references/pacing.md", undefined);
     file("run.py")?.click();
     expect(openSkill).toHaveBeenCalledTimes(1);
     expect(file("run.py")?.getAttribute("role")).toBeNull();
+  });
+
+  it("opens a Markdown file in a new tab or beside, as the click or the Enter asks", async () => {
+    const { body, rows, openSkill } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    rows()[0].click();
+    const label = fileRow(body, "SKILL.md") as HTMLElement;
+    const opened = () => openSkill.mock.calls.at(-1) as unknown[];
+    label.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    expect(opened()).toEqual([".agents/skills/review/SKILL.md", "tab"]);
+    label.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, altKey: true }));
+    expect(opened()[1]).toBe("side");
+    label.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(opened()[1]).toBe("tab");
+    label.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, altKey: true }));
+    expect(opened()[1]).toBe("side");
+    label.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(opened()[1]).toBeUndefined();
+    label.dispatchEvent(new KeyboardEvent("keydown", { key: " ", ctrlKey: true }));
+    expect(opened()[1]).toBeUndefined();
+    expect(openSkill).toHaveBeenCalledTimes(6);
+  });
+
+  it("offers a Markdown file's ways to open, its history and its path, and only its path for a script", async () => {
+    answer = { version: "v1", trusted: true, skills: [{ ...review, files: [...review.files, { path: "run.py" }] }] };
+    const { body, rows, menu } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    rows()[0].click();
+    const items = menu(fileRow(body, "references/pacing.md") as HTMLElement);
+    expect(labelsOf(items)).toEqual(["editor.openInNewTab", "editor.openToSide", "history.reveal", "Copy path"]);
+    expect(argsOf(items)).toEqual(Array(4).fill({ file: ".agents/skills/review/references/pacing.md" }));
+    expect(items.slice(0, 2)).toMatchObject([
+      { clicks: ["Mod+Click", "Middle-click"], keys: ["Mod+Enter"] },
+      { clicks: ["Mod+Alt+Click"], keys: ["Mod+Alt+Enter"] },
+    ]);
+    const script = menu(fileRow(body, "run.py") as HTMLElement);
+    expect(labelsOf(script)).toEqual(["Copy path"]);
+    expect(argsOf(script)).toEqual([{ file: ".agents/skills/review/run.py" }]);
   });
 
   it("marks a skill file's row while its tab shows, as the open tab's highlight says", async () => {
@@ -348,7 +395,11 @@ describe("the Skills section", () => {
     const { rows, menu, tabs, flushPendingSave } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     const items = menu(rows()[0]);
-    expect(labelsOf(items)).toEqual(["Rename…", "Move to trash"]);
+    expect(labelsOf(items)).toEqual(["Rename…", "file.showInFolder", "Copy path", "Move to trash"]);
+    expect(argsOf(items).slice(1, 3)).toEqual([
+      { folder: ".agents/skills/review" },
+      { folder: ".agents/skills/review" },
+    ]);
     run(items, "Rename…");
     const input = rows()[0].querySelector("input");
     expect(input?.value).toBe("review");
@@ -397,7 +448,7 @@ describe("the Skills section", () => {
 
     setTrash(false);
     const items = menu(rows()[0]);
-    expect(labelsOf(items)).toEqual(["Rename…", "Delete"]);
+    expect(labelsOf(items)).toEqual(["Rename…", "file.showInFolder", "Copy path", "Delete"]);
     run(items, "Delete");
     expect(confirm()).toMatchObject({ title: 'Delete "review" skill', confirmLabel: "Delete", danger: true });
     await confirm()?.action?.();
