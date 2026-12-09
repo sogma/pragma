@@ -4,6 +4,12 @@ import path from "node:path";
 import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
 import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers, spaceTrust } from "../config/loadConfig.ts";
+import {
+  formatSkillAddress,
+  isSkillAddress,
+  isSpaceSkillAddress,
+  parseSkillAddress,
+} from "../protocol/agentsAddress.ts";
 import type {
   ChatAttachment,
   ChatImageReference,
@@ -33,7 +39,7 @@ import {
 import { formatRootedPath, isLibraryPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import { enclosingScopes, type ScopeFolders } from "../protocol/scopes.ts";
 import { formatSelectedRange } from "../protocol/selectedRange.ts";
-import { skillsNamedIn } from "../protocol/skills.ts";
+import { readSkillHead, SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
   type FlowEdgeInstance,
@@ -41,6 +47,7 @@ import {
   imageMediaTypeForPath,
   isAppletFile,
   isFlowFile,
+  isMarkdownFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
   rowWithId,
@@ -1339,6 +1346,16 @@ export async function runChatOn(
   // Registered here alone, never on the shared reader, which the look and
   // the agent API take whole.
   const skills = await copilotSkills(spaceRoot, spaceTrust(loadGlobalConfig(), spaceRoot) === true);
+  // A space skill's file read whole is what an edit to it is based on, as a
+  // space file read whole is; a user skill is only read in Pragma.
+  const keepSkillRead = (
+    { folder, user }: CopilotSkill,
+    file: string | undefined,
+    whole: { content: string; revision: string } | undefined,
+  ) => {
+    if (whole && !user) wholeReads.set(addressKey(formatSkillAddress(folder, file ?? SKILL_FILE)), whole);
+  };
+  const changesSkills = changes && skills.some((each) => !each.user);
   const usedSkills: string[] = [];
   const skillTools: ToolSet = {};
   if (skills.length > 0) {
@@ -1357,6 +1374,7 @@ export async function runChatOn(
         if (!listed) return `There's no skill "${skill}".`;
         const answer = await readSkillForCopilot(spaceRoot, listed, file, CHAT_ANSWER_LIMIT);
         if (answer.read && !usedSkills.includes(skill)) usedSkills.push(skill);
+        keepSkillRead(listed, file, answer.whole);
         return answer.text;
       },
     });
@@ -1370,10 +1388,12 @@ export async function runChatOn(
   );
   for (const folder of named) {
     const listed = skills.find((each) => each.folder === folder);
-    const answer = listed && (await readSkillForCopilot(spaceRoot, listed, undefined, CHAT_ANSWER_LIMIT));
-    if (!answer?.read) continue;
+    if (!listed) continue;
+    const answer = await readSkillForCopilot(spaceRoot, listed, undefined, CHAT_ANSWER_LIMIT);
+    if (!answer.read) continue;
     usedSkills.push(folder);
     namedReads.push(answer.text);
+    keepSkillRead(listed, undefined, answer.whole);
   }
 
   const linkTo = linksFrom(spaceRoot);
@@ -1501,6 +1521,12 @@ export async function runChatOn(
       content: z.string().optional().describe("Initial file contents. Omit for an empty file or a directory."),
     }),
     execute: async (input) => {
+      if (changesSkills && isSpaceSkillAddress(`${input.parentPath.trim().replace(/\/+$/, "")}/`)) {
+        return (
+          `Nothing was ${editing ? "created" : "proposed"}: from chat you can change a skill's Markdown files, ` +
+          "but not add a skill or a file to one. Describe what to add for the writer to make."
+        );
+      }
       const access = copilotAccessOf(libraries, input.parentPath);
       if (access === "none") return `There's no folder at ${input.parentPath} in the space.`;
       if (access === "read-only") return readOnlyLibrary(input.parentPath);
@@ -1576,15 +1602,62 @@ export async function runChatOn(
     return undefined;
   }
 
+  // A skill's file changes only by a proposal the writer accepts, from any
+  // chat, since a skill is the whole space's; only its Markdown files do, so
+  // a script keeps what it is.
+  const proposeSkillEdit = (written: string, newContent: string): string => {
+    const done = editing ? "changed" : "proposed";
+    const absent = `There's no file at ${written} in the space.`;
+    let parsed: ReturnType<typeof parseSkillAddress>;
+    try {
+      parsed = parseSkillAddress(written.trim());
+    } catch {
+      return absent;
+    }
+    if (parsed.user) return "A user skill is only read in Pragma: describe the change for the writer to make.";
+    if (!skills.some((each) => !each.user && each.folder === parsed.skill)) return absent;
+    const address = formatSkillAddress(parsed.skill, parsed.path);
+    if (!isMarkdownFile(parsed.path)) {
+      return `Nothing was ${done}: only a skill's Markdown files change from chat. Describe this change for the writer to make.`;
+    }
+    const read = wholeReads.get(addressKey(address));
+    if (!read) {
+      return `Nothing was ${done}: read \`${address}\` whole first, with read_skill, so your edit is based on all of it.`;
+    }
+    // Only what the edit breaks: a skill the writer left wanting stays theirs.
+    const was = parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, read.content).problems : [];
+    const breaks =
+      parsed.path === SKILL_FILE
+        ? readSkillHead(parsed.skill, newContent).problems.filter((problem) => !was.includes(problem))
+        : [];
+    if (breaks.length > 0) {
+      return [
+        `Nothing was ${done}: this leaves the skill's ${SKILL_FILE} with problems. Fix them, then propose it again.`,
+        ...breaks.map((problem) => `- ${problem}`),
+      ].join("\n");
+    }
+    const replaced = staged.stage({
+      kind: "edit",
+      path: address,
+      before: read.content,
+      newContent,
+      revision: read.revision,
+    });
+    return (
+      `Proposed the edit to \`${address}\`.${waitsWhy}` +
+      (replaced ? " It takes the place of your earlier edit to that file." : "")
+    );
+  };
+
   // The edit counterpart to propose_create_document, for a file that ISN'T
   // the open document, and only ever a proposal: the client draws it over the
   // file when the other group shows it, else as a card whose Apply, or in
   // Editing the reply's arrival, writes it through the PUT an ordinary save
   // uses, on the revision the model's whole read found.
   //
-  // That read is the only base, and it goes through the shared space reader,
-  // so a `visibility: private` .md or an image, which the reader refuses,
-  // never reaches a diff.
+  // That read is the only base, through the shared space reader or, for a
+  // skill's file, read_skill: both refuse a `visibility: private` .md or an
+  // image, so neither reaches a diff.
   const proposeEditFileTool = tool({
     description:
       (editing
@@ -1602,6 +1675,10 @@ export async function runChatOn(
       "file replaces the earlier edit, and an edit to a file you're creating this turn changes what it's " +
       "created with. A Flow, Table, Class or Applet is checked first: if this answers with problems, " +
       `nothing was ${editing ? "changed" : "proposed"}, so fix them and call it again. ` +
+      (changesSkills
+        ? "To change one of your skills, read its file whole with read_skill and give its path, " +
+          "`.agents/skills/<skill>/<file>`: only a skill's Markdown files change from chat. "
+        : "") +
       (editing
         ? "Once you've made every change, say what you changed."
         : "Once you've proposed every change, explain what you're proposing. Never tell the writer a " +
@@ -1611,11 +1688,13 @@ export async function runChatOn(
         .string()
         .describe(
           `${libraryChat ? "`lib:<id>/…`" : "Space-relative"} path of the existing file to edit${insideScope}` +
-            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : ""),
+            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : "") +
+            (changesSkills ? ", or `.agents/skills/<skill>/<file>` for a skill's" : ""),
         ),
       newContent: z.string().describe("The complete new text of the file"),
     }),
     execute: async (input) => {
+      if (isSkillAddress(input.path.trim())) return proposeSkillEdit(input.path, input.newContent);
       const access = copilotAccessOf(libraries, input.path);
       if (access === "none") return `There's no file at ${input.path} in the space.`;
       if (access === "read-only") return readOnlyLibrary(input.path);
@@ -1897,7 +1976,8 @@ export async function runChatOn(
             ? "Its library lets you read its files but not change them"
             : `You can create and change files only inside it${writesLibraries && !libraryChat ? " and in a library you may change" : ""}`) +
           ", though you may read the whole space. For a change anywhere else, tell the writer they can ask " +
-          "for it in the space's own chat.");
+          "for it in the space's own chat." +
+          (changesSkills ? " A change to one of your skills is the exception: any chat may propose one." : ""));
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =

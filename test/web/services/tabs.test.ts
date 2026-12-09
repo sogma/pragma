@@ -507,6 +507,18 @@ describe("a skill's file", () => {
     expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["document", "skill", "skill"]);
   });
 
+  // The change card opens a copilot's change to a skill by its path.
+  it("opens in its own kind of tab when asked for by path, reading no file", async () => {
+    const { tabs, workspace, deps } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openEntryBeside(SKILL);
+    expect(workspace.focusedGroup().tabs).toMatchObject([
+      { kind: "document", path: "a.md" },
+      { kind: "skill", address: SKILL },
+    ]);
+    expect(deps.loadFile).toHaveBeenCalledTimes(1);
+  });
+
   it("shows in one group at a time: a split leaves it, and an open from the other group focuses it", async () => {
     const { tabs, workspace } = await setup();
     await tabs.openSkill(SKILL);

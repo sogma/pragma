@@ -9,6 +9,7 @@ import {
   readSkillForCopilot,
   skillsSection,
 } from "../../src/server/copilotSkills.ts";
+import { revisionOf } from "../../src/server/spaceFiles.ts";
 import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
@@ -154,19 +155,22 @@ describe("read_skill's answer", () => {
     expect(answer.text).not.toContain("kept.md");
   });
 
-  it("is one of its files, by the path its list gives", async () => {
+  // The whole file is what an edit to it is based on.
+  it("is one of its files, by the path its list gives, with the whole of it as read", async () => {
     const answer = await readSkillForCopilot(space, spaceSkill("review"), "references/pacing.md", 20_000);
     expect(answer).toEqual({
       text: "`references/pacing.md` from the skill `review`:\n\nPacing notes.\n",
       read: true,
+      whole: { content: "Pacing notes.\n", revision: revisionOf("Pacing notes.\n") },
     });
   });
 
-  it("is cut short at the limit", async () => {
+  it("is cut short at the limit, and then no edit is based on it", async () => {
     put(".agents/skills/review/references/long.md", "z".repeat(500));
-    const { text } = await readSkillForCopilot(space, spaceSkill("review"), "references/long.md", 100);
-    expect(text).toContain(`${"z".repeat(100)}\n\n[Cut short at the copilot's size limit.]`);
-    expect(text).not.toContain("z".repeat(101));
+    const answer = await readSkillForCopilot(space, spaceSkill("review"), "references/long.md", 100);
+    expect(answer.text).toContain(`${"z".repeat(100)}\n\n[Cut short at the copilot's size limit.]`);
+    expect(answer.text).not.toContain("z".repeat(101));
+    expect(answer.whole).toBeUndefined();
   });
 
   it.each([

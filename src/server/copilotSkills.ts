@@ -15,6 +15,7 @@ import { isPrivateContent } from "../protocol/privacy.ts";
 import { isReadableSkill, isShadowedUserSkill, SKILL_FILE } from "../protocol/skills.ts";
 import { linkBelow } from "./entryOnDisk.ts";
 import { listSkills } from "./skills.ts";
+import { revisionOf } from "./spaceFiles.ts";
 import { userSkillsFolder } from "./userSkills.ts";
 
 /** A skill the copilot is told of, by its folder's name, and whether it is
@@ -51,8 +52,8 @@ export async function copilotSkills(spaceRoot: string, trusted: boolean): Promis
 export function skillsSection(skills: readonly CopilotSkill[], limit: number): string {
   const intro =
     "You have these skills: instructions for a kind of task, each with files of its own. When the " +
-    "writer asks for something a skill is for, read it with read_skill and follow it. You can read a " +
-    "skill but not change it, and its scripts can't run here: use its instructions and reference files.";
+    "writer asks for something a skill is for, read it with read_skill and follow it. Its scripts can't " +
+    "run here: use its instructions and reference files.";
   const described = skills.map(({ folder, description }) =>
     description === undefined ? `- \`${folder}\`` : `- \`${folder}\`: ${cut(description)}`,
   );
@@ -78,13 +79,14 @@ function cut(text: string): string {
 }
 
 /** What read_skill answers: the file, cut at `limit`, or why it can't be
- * read. `read` says whether the skill was read, for the chat to show. */
+ * read. `read` says whether the skill was read, for the chat to show, and
+ * `whole` is the file as read when none of it was cut, for an edit to it. */
 export async function readSkillForCopilot(
   spaceRoot: string,
   { folder, user }: CopilotSkill,
   file: string | undefined,
   limit: number,
-): Promise<{ text: string; read: boolean }> {
+): Promise<{ text: string; read: boolean; whole?: { content: string; revision: string } }> {
   const refused = (text: string) => ({ text, read: false });
   const privateSkill = `The skill "${folder}" is private, so it can't be read here.`;
   const listed = await listSkills(spaceRoot);
@@ -110,21 +112,25 @@ export async function readSkillForCopilot(
   if (linkBelow(user ? path.join(dir, folder) : spaceRoot, absolute) !== undefined) {
     return refused(`The skill "${folder}" has no file "${wanted}".`);
   }
-  let content: string;
+  let bytes: Buffer;
   try {
-    content = await readFile(absolute, "utf8");
+    bytes = await readFile(absolute);
   } catch {
     return refused(`"${wanted}" in the skill "${folder}" couldn't be read.`);
   }
+  const content = bytes.toString("utf8");
   // Read again since it was listed, so a file made private since is too.
   if (isPrivateContent(wanted, content)) return refused(wanted === SKILL_FILE ? privateSkill : kept);
   if (content.includes("\u0000")) return refused(`"${wanted}" in the skill "${folder}" isn't text.`);
-  const shown =
-    content.length <= limit ? content : `${content.slice(0, limit)}\n\n[Cut short at the copilot's size limit.]`;
-  if (file !== undefined) return { text: `\`${wanted}\` from the skill \`${folder}\`:\n\n${shown}`, read: true };
+  const cut = content.length > limit;
+  const shown = cut ? `${content.slice(0, limit)}\n\n[Cut short at the copilot's size limit.]` : content;
+  const whole = cut ? {} : { whole: { content, revision: revisionOf(bytes) } };
+  if (file !== undefined) {
+    return { text: `\`${wanted}\` from the skill \`${folder}\`:\n\n${shown}`, read: true, ...whole };
+  }
   const others = skill.files.filter((each) => each.path !== SKILL_FILE && !each.private).map((each) => each.path);
   const list = others.length
     ? `\n\nIts other files, each read by passing its path as \`file\`:\n${others.map((each) => `- ${each}`).join("\n")}`
     : "";
-  return { text: `The skill \`${folder}\`:\n\n${shown}${list}`, read: true };
+  return { text: `The skill \`${folder}\`:\n\n${shown}${list}`, read: true, ...whole };
 }

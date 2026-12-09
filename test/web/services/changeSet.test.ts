@@ -581,6 +581,26 @@ describe("a turn's changes in Editing", () => {
     expect(button(set, "outline.md", "undo")).not.toBeNull();
   });
 
+  // The save goes by the skill's address, which the skills' own route takes.
+  it("holds a change to a skill's file for the writer, and Accept saves it by its address", async () => {
+    const skill: TurnChange = {
+      kind: "edit",
+      path: ".agents/skills/review/SKILL.md",
+      before: "Steps.\n",
+      newContent: "More steps.\n",
+      revision: "r2",
+    };
+    const { set } = setup([skill], "editing");
+    await set.start();
+    expect(putFile).not.toHaveBeenCalled();
+    expect(head(set)).toBe("Accept this change?");
+
+    button(set, skill.path, "apply")?.click();
+    await vi.waitFor(() =>
+      expect(putFile).toHaveBeenLastCalledWith(skill.path, "More steps.\n", "r2", { source: "copilot" }),
+    );
+  });
+
   it("draws an AGENTS.md open in the editor over it, to decide there, instead of applying it", async () => {
     const propose = vi.fn<ProposalSurface["propose"]>(() => 1);
     const { set } = setup([RULES], "editing", { propose });

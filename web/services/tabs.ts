@@ -654,7 +654,10 @@ export function createTabs(deps: TabsDeps): Tabs {
     // Before the race token, so it never cancels an open still loading.
     if (!hasKnownKind(filePath)) return deps.openElsewhere(filePath, from);
     try {
-      await openKnownIn(group, filePath, beside, arrival, view);
+      // A skill's file opens in its own kind of tab whoever asks: the general
+      // file routes refuse a hidden entry.
+      if (isSkillAddress(filePath)) await openSkillIn(group, filePath, arrival, beside);
+      else await openKnownIn(group, filePath, beside, arrival, view);
     } catch (error: unknown) {
       deps.notify(error instanceof Error ? error.message : `Failed to open "${filePath}".`);
     }
