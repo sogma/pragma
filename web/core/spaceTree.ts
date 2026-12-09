@@ -216,6 +216,15 @@ export function listedAsGone(rootedPath: string): boolean {
   return matchEntries(path, "any", indexesOf(currentPaths).paths.names).length === 0;
 }
 
+/** Whether its root's listing says the folder `folder` opens no scope now,
+ * gone or its AGENTS.md changed. Never while that listing isn't loaded, or
+ * the space's may lack a write noted since its read went out. */
+export function listedAsNoScope(folder: string): boolean {
+  const listing = listingOf(folder);
+  if (!listing || (listing === currentPaths && listedThrough !== writesNotified())) return false;
+  return scopeOfEntry(folder) !== folder;
+}
+
 function findChildrenIn(tree: SpaceTreeNode[], dirPath: string): SpaceTreeNode[] | undefined {
   if (dirPath === "") return tree;
   for (const node of tree) {

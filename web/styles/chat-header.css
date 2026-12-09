@@ -14,8 +14,8 @@
   padding: 0 6px 0 8px;
 }
 
-/* The scope's own margin, not the buttons', takes the free space, so the
-   switch sits at the right beside them. */
+/* The scope's own margin, not the buttons', takes the free space the
+   switch leaves, so the buttons sit at the right. */
 .chat-scope {
   min-width: 0;
   min-height: var(--chat-header-row);
@@ -41,14 +41,35 @@
   border-radius: var(--pill-radius);
 }
 
-/* Half the header at most: a long name here gives way before the name of
-   the chat that is showing. */
+/* The room the row has left, the switch at its end, so the switch never
+   wraps the row nor squeezes the chat's own name: its name ends in an
+   ellipsis as the room runs out. */
+.chat-scope-switch-room {
+  flex: 1 1 0;
+  min-width: calc(1em + 16px);
+  display: flex;
+  justify-content: flex-end;
+  container: chat-switch / inline-size;
+}
+
+.chat-scope-switch-room:has(> [hidden]) {
+  display: none;
+}
+
 .chat-scope-switch {
   min-width: 0;
-  max-width: 50%;
+  max-width: 100%;
   gap: 4px;
   padding: 0 8px 0 6px;
   font: inherit;
+}
+
+/* Room for a few letters at most: the arrow alone, the tooltip saying
+   where it goes. */
+@container chat-switch (width < 72px) {
+  .chat-scope-switch-name {
+    display: none;
+  }
 }
 
 .chat-scope-switch-icon {

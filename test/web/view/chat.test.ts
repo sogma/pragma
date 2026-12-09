@@ -741,26 +741,61 @@ const newChatButton = () => document.querySelector(".chat-new") as HTMLButtonEle
 const chatSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].chat;
 
 describe("a chat per scope", () => {
-  it("keeps a scope's chat while it is on screen, and follows the focused tab once it leaves", async () => {
+  it("keeps an empty chat while its scope is on screen, and follows the focused tab once it leaves", () => {
     expect(scopeName()).toBe("Space");
     look("projects/a", "projects/a");
     expect(scopeName()).toBe("a");
-    await say("about a");
 
     look("projects/b", "projects/a", "projects/b");
     expect(scopeName()).toBe("a");
-    expect(transcript()).toEqual(["about a", "Noted."]);
     expect(switchButton().hidden).toBe(false);
     expect(switchButton().textContent).toBe("b");
     expect(switchButton().getAttribute("aria-label")).toBe("Switch to b");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("b");
+    expect(switchButton().hidden).toBe(true);
+  });
+
+  it("keeps a chat the writer sent from wherever the tabs go, the switch offering the focused tab's", async () => {
+    look("projects/a", "projects/a");
+    await say("about a");
+
+    look("projects/b", "projects/b");
+    expect(scopeName()).toBe("a");
+    expect(transcript()).toEqual(["about a", "Noted."]);
+    expect(switchButton().hidden).toBe(false);
+    expect(switchButton().getAttribute("aria-label")).toBe("Switch to b");
+
+    switchButton().click();
+    expect(scopeName()).toBe("b");
     expect(transcript()).toEqual([]);
     expect(switchButton().hidden).toBe(true);
 
+    // The empty chat follows the tabs back to the one held.
     look("projects/a", "projects/a");
+    expect(scopeName()).toBe("a");
     expect(transcript()).toEqual(["about a", "Noted."]);
+  });
+
+  it("keeps a chat picked from the Chats list wherever the tabs go, and lets one reopened on its own follow", async () => {
+    const latest = kept("a", "Act two", "projects/a");
+    vi.mocked(fetchChats).mockResolvedValue([latest]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
+    const deps = setup();
+    look("projects/a", "projects/a");
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    look("projects/b", "projects/b");
+    expect(scopeName()).toBe("b");
+
+    look("projects/a", "projects/a");
+    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+    await items.find((item) => item.label === "Act two")?.run?.({} as never, undefined);
+    look("projects/b", "projects/b");
+    expect(scopeName()).toBe("a");
+    expect(transcript()).toEqual(["hi"]);
   });
 
   it("has the chips name the model of the scope whose chat shows", () => {
@@ -785,8 +820,10 @@ describe("a chat per scope", () => {
     look("projects/a", "projects/a");
     await say("about a");
     look("projects/b", "projects/b");
+    switchButton().click();
     await say("about b");
     look("projects/a", "projects/a");
+    switchButton().click();
     await say("more on a");
 
     const sent = vi.mocked(postChat).mock.calls.map(([, turn]) => turn);
@@ -851,6 +888,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["about a"]);
 
     look("projects/b", "projects/b");
+    switchButton().click();
     expect(dots().hidden).toBe(true);
     look("projects/a", "projects/a");
     expect(dots().hidden).toBe(false);
@@ -883,6 +921,7 @@ describe("a chat per scope", () => {
     press({});
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
     look("projects/b", "projects/b");
+    switchButton().click();
     reply({ reply: "Tightened.", changes: [{ kind: "edit", ...edit }] });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(transcript()).toEqual([]);
@@ -1070,6 +1109,15 @@ describe("a kept chat", () => {
     await say("about a");
     const id = chatSent(0) ?? "";
     vi.mocked(fetchChats).mockResolvedValue([{ ...kept("a", "about a"), id, formerScope: "projects/a" }]);
+    // The listing says the folder opens no scope now.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json(String(url).startsWith("/api/space/paths") ? { files: [], folders: [], scopes: [] } : []),
+      ),
+    );
+    await refreshSpaceTree();
+    vi.unstubAllGlobals();
 
     // The folder's tab closed with it; the space's chat reads the list again.
     look("", "");

@@ -40,7 +40,7 @@ import {
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
-import { entryIconAt, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
+import { entryIconAt, listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
@@ -172,6 +172,9 @@ interface Thread {
   // A scope's first chat this session, which gives way to the scope's latest
   // kept chat unless something lands in it first.
   reopens: boolean;
+  // Whether the writer sent from it or picked it, so it stays whatever the
+  // tabs show.
+  held: boolean;
   // Its turns' change cards, whose open tabs learn when the chat is deleted.
   readonly changeSets: ChangeSet[];
   // The folders the writer let it change besides its own, as the host last
@@ -192,6 +195,7 @@ function newThread(scope: string, reopens = false): Thread {
     scrollTop: 0,
     kept: Promise.resolve(),
     reopens,
+    held: false,
     changeSets: [],
     allowed: [],
   };
@@ -283,6 +287,8 @@ export function wireChat(deps: ChatDeps): Chat {
   const switchName = document.createElement("span");
   switchName.className = "chat-scope-switch-name";
   switchButton.append(switchIcon, switchName);
+  const switchRoom = el("span", "chat-scope-switch-room");
+  switchRoom.append(switchButton);
   const chatsButton = document.createElement("button");
   chatsButton.type = "button";
   chatsButton.className = "icon-button chat-list";
@@ -301,7 +307,7 @@ export function wireChat(deps: ChatDeps): Chat {
   newChatButton.append(newChatIcon);
   // A line under the rest, while the chat may change folders besides its own.
   const allowedLine = el("div", "chat-allowed");
-  header.append(scopeLabel, switchButton, chatsButton, newChatButton, allowedLine);
+  header.append(scopeLabel, switchRoom, chatsButton, newChatButton, allowedLine);
 
   // An empty chat's list of the scope's latest chats, under the transcript.
   const recent = document.createElement("div");
@@ -409,6 +415,7 @@ export function wireChat(deps: ChatDeps): Chat {
       scrollTop: Number.MAX_SAFE_INTEGER,
       kept: Promise.resolve(),
       reopens: false,
+      held: false,
       changeSets: [],
       allowed: chat.allowed ?? [],
     };
@@ -434,10 +441,13 @@ export function wireChat(deps: ChatDeps): Chat {
     if (open) {
       if (threads.get(open.scope) === open) threads.delete(open.scope);
       open.scope = chat.scope;
+      open.held = true;
       return show(open);
     }
     try {
-      show(restored(await fetchChat(chat.id)));
+      const picked = restored(await fetchChat(chat.id));
+      picked.held = true;
+      show(picked);
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Couldn't open the chat.");
     }
@@ -581,7 +591,10 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function follow(): void {
     const { scopes } = deps.screen();
-    const next = chatScopeFor(showing.scope, scopes);
+    // One held on a folder that opens no scope now gives way: the host
+    // lists it in the scope holding that folder.
+    const held = showing.held && !listedAsNoScope(showing.scope);
+    const next = chatScopeFor(showing.scope, scopes, held);
     elsewhere = switchScopeFor(next, scopes);
     if (next === showing.scope) renderHeader();
     else show(threadOf(next));
@@ -935,6 +948,7 @@ export function wireChat(deps: ChatDeps): Chat {
     input.value = "";
     attachments.clear();
     thread.reopens = false;
+    thread.held = true;
     append(thread, userMessage(thread.chat, text, attached));
 
     // The dots go as soon as either branch below has something real to show

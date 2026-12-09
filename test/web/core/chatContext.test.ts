@@ -229,15 +229,19 @@ describe("chatScreen", () => {
 
 describe("chatScopeFor", () => {
   it("keeps the chat showing while its scope is on screen, whichever group has focus", () => {
-    expect(chatScopeFor("a", { focused: "b", shown: ["a", "b"] })).toBe("a");
+    expect(chatScopeFor("a", { focused: "b", shown: ["a", "b"] }, false)).toBe("a");
   });
 
   it("follows the focused tab once the chat's scope has left the screen", () => {
-    expect(chatScopeFor("a", { focused: "b", shown: ["b"] })).toBe("b");
+    expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, false)).toBe("b");
+  });
+
+  it("keeps a chat the writer held wherever the tabs go", () => {
+    expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, true)).toBe("a");
   });
 
   it("keeps the chat showing while the focused tab sits in no scope", () => {
-    expect(chatScopeFor("a", { focused: undefined, shown: [] })).toBe("a");
+    expect(chatScopeFor("a", { focused: undefined, shown: [] }, false)).toBe("a");
   });
 });
 

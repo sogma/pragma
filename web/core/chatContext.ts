@@ -96,11 +96,13 @@ export function chatScreen(
   return { focused, beside, scopes };
 }
 
-/** Which scope's chat shows next. The one showing stays while its scope is
- * on screen, so moving between groups never swaps the conversation; once it
- * has left, the chat follows the focused tab. A tab in no scope moves none. */
-export function chatScopeFor(showing: string, { focused, shown }: ScopesOnScreen): string {
-  return shown.includes(showing) ? showing : (focused ?? showing);
+/** Which scope's chat shows next. One the writer `held`, by sending from it
+ * or picking it, stays wherever the tabs go, so a conversation never leaves
+ * on its own. Any other stays while its scope is on screen, so moving
+ * between groups never swaps it, then follows the focused tab. A tab in no
+ * scope moves none. */
+export function chatScopeFor(showing: string, { focused, shown }: ScopesOnScreen, held: boolean): string {
+  return held || shown.includes(showing) ? showing : (focused ?? showing);
 }
 
 /** The scope the chat's switch offers: the focused tab's while it is another,

@@ -446,6 +446,30 @@ describe("listedAsGone", () => {
   });
 });
 
+// Whether a chat held on a folder gives way: only once the listing says the
+// folder opens no scope.
+describe("listedAsNoScope", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("says nothing before the first read, nor of a library not loaded", async () => {
+    const spaceTree = await freshSpaceTree();
+    expect(spaceTree.listedAsNoScope("projects")).toBe(false);
+    expect(spaceTree.listedAsNoScope("lib:footage/day1")).toBe(false);
+  });
+
+  it("names a folder that opens no scope, the space's top never", async () => {
+    const spaceTree = await freshSpaceTree();
+    vi.stubGlobal("fetch", serve(SAMPLE_TREE, listingOf(SAMPLE_TREE, { scopes: ["projects"] })));
+    await spaceTree.refresh();
+    expect(spaceTree.listedAsNoScope("projects")).toBe(false);
+    expect(spaceTree.listedAsNoScope("")).toBe(false);
+    expect(spaceTree.listedAsNoScope("projects/nested")).toBe(true);
+    expect(spaceTree.listedAsNoScope("gone")).toBe(true);
+  });
+});
+
 // Whether a view need read the space again for the window's writes: not once
 // a read has started since them, landed or not.
 describe("listingCovers", () => {
