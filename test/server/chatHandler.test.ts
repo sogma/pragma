@@ -1664,7 +1664,7 @@ describe("runChatOn", () => {
       });
 
       const refusals: [object, string][] = [
-        [{ path: "elsewhere.png" }, "`elsewhere.png` isn't an image the writer has on screen."],
+        [{ path: "elsewhere.png" }, "`elsewhere.png` isn't an image the writer has on screen or added to this chat."],
         [{ chatImage: "gone 1.png" }, 'This chat keeps no image named "gone 1.png".'],
         [{ path: "frame.png", chatImage: "red fox 1.png" }, "Give each reference either `path` or `chatImage`."],
       ];
@@ -1677,6 +1677,23 @@ describe("runChatOn", () => {
         expect(turn.proposedImage).toBeUndefined();
         expect(JSON.stringify(refused.doStreamCalls[1].prompt.at(-1))).toContain(message.replaceAll('"', '\\"'));
       }
+    });
+
+    it("passes a picture the writer added to the chat on an earlier turn, no longer on screen", async () => {
+      await writeFile(path.join(spaceRoot, "costume.png"), PNG);
+      const model = scripted([
+        {
+          toolCall: {
+            name: "propose_image",
+            input: { prompt: "@image_1 worn", references: [{ path: "costume.png" }] },
+          },
+        },
+        { text: "Here." },
+      ]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make it", {
+        addedPictures: ["costume.png"],
+      });
+      expect(result.proposedImage?.references).toEqual([{ path: "costume.png", pin: 1 }]);
     });
 
     it("looks at an image the chat keeps by its name, offered only once the chat keeps one", async () => {
@@ -2382,6 +2399,28 @@ describe("runChatOn", () => {
       await writeFile(path.join(library, "day 1", "notes.md"), "# Day one\nThe tunnel shot.\n");
       await writeFile(path.join(library, "day 1", "tunnel-wide.png"), PNG);
       await writeFile(path.join(library, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
+    });
+
+    it("passes a picture added to the chat from it as a card's reference while the copilot may see it", async () => {
+      const picture = "lib:footage/day 1/tunnel-wide.png";
+      const propose = () =>
+        scripted([
+          {
+            toolCall: { name: "propose_image", input: { prompt: "@image_1 at dusk", references: [{ path: picture }] } },
+          },
+          { text: "Here." },
+        ]);
+      give("read-only");
+      const seen = await runChatOn(propose(), spaceRoot, { view: "none" }, [], "make it", { addedPictures: [picture] });
+      expect(seen.proposedImage?.references).toEqual([{ path: picture, pin: 1 }]);
+
+      give("none");
+      const shut = propose();
+      const refused = await runChatOn(shut, spaceRoot, { view: "none" }, [], "make it", { addedPictures: [picture] });
+      expect(refused.proposedImage).toBeUndefined();
+      expect(JSON.stringify(shut.doStreamCalls[1].prompt.at(-1))).toContain(
+        "isn't an image the writer has on screen or added to this chat.",
+      );
     });
 
     it("in a chat of its own, proposes inside that chat's folder, and past it only as a change that waits", async () => {

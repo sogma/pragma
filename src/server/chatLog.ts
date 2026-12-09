@@ -402,6 +402,19 @@ export function chatTextFileNames(events: readonly ChatEvent[]): string[] {
   return addedFiles(events).filter(isChatTextFile);
 }
 
+/** The pictures added to the chat from the space or a library, by rooted
+ * path, each once, in the order they came. */
+export function chatAddedPictures(events: readonly ChatEvent[]): string[] {
+  const paths = events.flatMap((event) =>
+    event.type === "asked"
+      ? (event.attached ?? []).flatMap((each) =>
+          "path" in each && !each.folder && rasterImageMediaTypeForPath(each.path) ? [each.path] : [],
+        )
+      : [],
+  );
+  return [...new Set(paths)];
+}
+
 // The references an image was made from, as the note on it names them: by
 // the pin its prompt names, each with its path and link, or its name in the
 // chat.

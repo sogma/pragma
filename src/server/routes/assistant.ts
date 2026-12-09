@@ -235,7 +235,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       const result = await runChatTurn(
         spaceRoot,
         { ...body, attached },
-        ({ history, images, fileText, scope, allowed }) =>
+        ({ history, images, addedPictures, fileText, scope, allowed }) =>
           runChat(spaceRoot, context, history, body.message, model, {
             effort,
             mode: body.mode,
@@ -244,6 +244,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
             beside: beside.view === "none" ? undefined : beside,
             selected,
             chatImages: images,
+            addedPictures,
             attached,
             fileText,
             contextSources,

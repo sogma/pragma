@@ -27,6 +27,7 @@ import { setupNeedOf } from "../protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import {
   type ChatEvent,
+  chatAddedPictures,
   chatAllowances,
   chatEntries,
   chatImageNames,
@@ -170,13 +171,14 @@ export interface ChatImages {
 }
 
 /** What a turn is handed: the conversation as the model reads it, the
- * chat's images, the text of each text file added to it, the folder whose
- * chat it is and the folders it was let change besides, those still there,
- * as its log records them rather than as the turn names them, so a client
- * can't widen what a chat may change. */
+ * chat's images and the pictures added to it, the text of each text file
+ * added, the folder whose chat it is and the folders it was let change
+ * besides, those still there, as its log records them rather than as the
+ * turn names them, so a client can't widen what a chat may change. */
 export interface ChatTurnLog {
   history: ChatMessage[];
   images: ChatImages;
+  addedPictures: string[];
   fileText(name: string): string | undefined;
   scope: string;
   allowed: string[];
@@ -224,6 +226,7 @@ export async function runChatTurn(
       response = await run({
         history: modelHistory(events, linkTo, fileText),
         images,
+        addedPictures: chatAddedPictures([...events, asked]),
         fileText,
         scope: chatScope([...events, ...started]),
         allowed: chatAllowances(events).filter(folderThere(spaceRoot)),

@@ -1628,6 +1628,23 @@ describe("an image card", () => {
     expect(note()).toBe("");
   });
 
+  it("says before Generate when the prompt names an image the card doesn't hold", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({
+      reply: "Add them on the card.",
+      proposedImage: { prompt: "@image_2 worn by @image_1" },
+    });
+    await sendTurn();
+    const note = () => lastCard()?.querySelector(".chat-image-note")?.textContent;
+    expect(note()).toBe("The prompt names @image_1 and @image_2, but this card has no images for them.");
+    dropOnCard({ path: "art/owl.png" });
+    expect(note()).toBe("The prompt names @image_2, but this card has no image for it.");
+    const field = promptField();
+    if (!field) throw new Error("no prompt");
+    field.value = "@image_1 at dusk";
+    field.dispatchEvent(new Event("input"));
+    expect(note()).toBe("");
+  });
+
   it("keeps the references once the writer doesn't generate", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();

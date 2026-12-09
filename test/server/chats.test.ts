@@ -798,6 +798,27 @@ describe("a chat's added files", () => {
     );
   });
 
+  it("hands a turn the pictures added to the chat from the space or a library, on any turn, each once", async () => {
+    const root = space();
+    await keepChatFile(root, A, "photo.png", bytes("png"));
+    const first = [{ path: "cast/lina.png" }, { path: "cast", folder: true as const }, { path: "notes.md" }];
+    await runChatTurn(root, { chat: A, scope: "", message: "these", attached: first }, async () => ({ reply: "Ok." }), {
+      title: untitled,
+    });
+    let added: string[] = [];
+    const second = [{ path: "lib:stills/coat.png" }, { path: "cast/lina.png" }, { file: "photo.png" }];
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "and these", attached: second },
+      async (log) => {
+        added = log.addedPictures;
+        return { reply: "Ok." };
+      },
+      { title: untitled },
+    );
+    expect(added).toEqual(["cast/lina.png", "lib:stills/coat.png"]);
+  });
+
   it("cuts a long file's text where the limit falls, and says so", () => {
     const text = "x".repeat(ATTACHED_TEXT_CHARS + 5);
     expect(attachedText("A file:", text)).toBe(

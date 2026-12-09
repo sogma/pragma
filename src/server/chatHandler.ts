@@ -943,9 +943,9 @@ export interface ExternalTools {
 
 /** How one turn runs: the model's effort, what the copilot may change
  * (absent is "suggesting"), the folder whose chat it is (absent is the
- * space's) and the folders the writer let it change besides, what the
- * other editor group shows, the file the focused pane points at, the chat's
- * images, what the writer added and the text of each text file added. */
+ * space's) and the folders the writer let it change besides, what the other
+ * editor group shows, the file the focused pane points at, the chat's images
+ * and added pictures, what this turn adds and the text of each text file. */
 export interface ChatTurn {
   effort?: EffortLevel;
   mode?: ChatMode;
@@ -954,6 +954,7 @@ export interface ChatTurn {
   beside?: EditorContext;
   selected?: SelectedFile;
   chatImages?: ChatImages;
+  addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
   fileText?: (name: string) => string | undefined;
 }
@@ -1033,6 +1034,7 @@ export async function runChatOn(
     beside: shownBeside,
     selected,
     chatImages,
+    addedPictures = [],
     attached = [],
     fileText = () => undefined,
     contextSources,
@@ -1987,8 +1989,21 @@ export async function runChatOn(
   });
 
   // A reference the copilot names is one it could look at: an image on the
-  // writer's screen, or one made in this chat. The writer adds others on the
-  // card, where every reference shows before anything is sent.
+  // writer's screen, one this chat keeps, or one the writer added to the
+  // chat on any turn, unless its library has since shut the copilot out.
+  // The writer adds others on the card, where every reference shows before
+  // anything is sent.
+  const addedPicture = (filePath: string): { path: string } | undefined => {
+    for (const each of addedPictures) {
+      if (copilotAccessOf(libraries, each) === "none") continue;
+      try {
+        if (resolveRootedPath(spaceRoot, each, "read").filePath === filePath) return { path: each };
+      } catch {
+        // A picture whose library is gone or closed is no longer there to send.
+      }
+    }
+    return undefined;
+  };
   const referenceable = (reference: { path?: string; chatImage?: string }): { path: string } | { image: string } => {
     if (reference.chatImage !== undefined && reference.path === undefined) {
       if (!chatImageNames.includes(reference.chatImage)) {
@@ -2000,8 +2015,9 @@ export async function runChatOn(
       throw new Error("Give each reference either `path` or `chatImage`.");
     }
     const { filePath } = resolveRootedPath(spaceRoot, reference.path, "read");
-    const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
-    if (!shown) throw new Error(`\`${reference.path}\` isn't an image the writer has on screen.`);
+    const shown =
+      onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath) ?? addedPicture(filePath);
+    if (!shown) throw new Error(`\`${reference.path}\` isn't an image the writer has on screen or added to this chat.`);
     return { path: shown.path };
   };
 
@@ -2015,9 +2031,10 @@ export async function runChatOn(
       "ratio and decide whether to generate it. The image is kept with this chat, not in the space, until " +
       "the writer saves a copy. Call it at most once per turn, then say in your reply what the image is " +
       "meant to show. Never say an image was made until the writer has generated it. To make it from " +
-      "images the writer has on screen or ones generated in this chat, a new take on one or a mix of " +
-      "several, pass them as `references`; the prompt names the first as @image_1, the second as " +
-      "@image_2 and so on. The writer can remove references on the card and add others.",
+      "images the writer has on screen, added to this chat or generated in it, a new take on one or a " +
+      "mix of several, pass them as `references`; the prompt names the first as @image_1, the second as " +
+      "@image_2 and so on, whatever the writer's message called them. The writer can remove references " +
+      "on the card and add others.",
     inputSchema: z.object({
       prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
       aspectRatio: z
@@ -2027,8 +2044,14 @@ export async function runChatOn(
       references: z
         .array(
           z.object({
-            path: z.string().optional().describe("An image the writer has on screen, by its path as named above"),
-            chatImage: z.string().optional().describe("An image generated in this chat, by its name"),
+            path: z
+              .string()
+              .optional()
+              .describe("An image the writer has on screen or added to this chat, by its path as named above"),
+            chatImage: z
+              .string()
+              .optional()
+              .describe("An image this chat keeps, generated in it or added from the computer, by its name"),
           }),
         )
         .max(IMAGE_REFERENCES_MAX)

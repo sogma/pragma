@@ -14,6 +14,7 @@ import type {
 } from "../../src/protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../../src/protocol/aspectRatio.ts";
 import { IMAGE_REFERENCES_MAX } from "../../src/protocol/flowNodes.ts";
+import { mentionedPins } from "../../src/protocol/referenceMentions.ts";
 import { formatRootedPath } from "../../src/protocol/rootedPath.ts";
 import { type SetupNeed, setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../../src/protocol/types.ts";
@@ -143,6 +144,20 @@ function overLimit(model: ReturnType<ImageModelPick["takes"]>, pins: readonly nu
   if (limit === 0) return `${model.model} takes no reference images, so none will be sent.`;
   const leftOut = pins.slice(limit).map(mention).join(", ");
   return `${model.model} takes ${countText(limit, "reference image")}, so ${leftOut} won't be sent.`;
+}
+
+// The words a card shows when its prompt names a reference it doesn't hold,
+// which Generate would be refused for.
+function unheld(prompt: string, pins: readonly number[]): string {
+  const missing = mentionedPins(prompt, "image")
+    .filter((pin) => !pins.includes(pin))
+    .sort((a, b) => a - b)
+    .map(mention);
+  if (missing.length === 0) return "";
+  const named = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`;
+  return missing.length === 1
+    ? `The prompt names ${named}, but this card has no image for it.`
+    : `The prompt names ${named}, but this card has no images for them.`;
 }
 
 export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
@@ -291,15 +306,13 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     const options = part("chat-image-options");
     options.append(model.button, ratioButton);
     const note = part("chat-image-note");
-    const references = referenceRow(place, image.references ?? [], () => noteLimit());
-    const noteLimit = () => {
-      note.textContent = overLimit(
-        model.takes(),
-        references.held().map((reference) => reference.pin),
-      );
+    const references = referenceRow(place, image.references ?? [], () => updateNote());
+    const updateNote = () => {
+      const pins = references.held().map((reference) => reference.pin);
+      note.textContent = [unheld(prompt.value, pins), overLimit(model.takes(), pins)].filter(Boolean).join(" ");
     };
-    model.onChange(noteLimit);
-    noteLimit();
+    model.onChange(updateNote);
+    updateNote();
     const made = part("chat-image-tiles");
     const actions = part("chat-confirm-actions");
     const generate = button("Generate");
@@ -320,7 +333,10 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       problem = createInlineError({ message, need });
       actions.before(problem);
     };
-    prompt.addEventListener("input", sync);
+    prompt.addEventListener("input", () => {
+      sync();
+      updateNote();
+    });
 
     decline.addEventListener("click", () => {
       closed = true;
