@@ -569,6 +569,65 @@ describe("the gallery pane", () => {
     );
   });
 
+  // A note draws as a page of its opening, with the first picture it embeds
+  // across the top: the host's thumbnail where it holds one, else one made
+  // here, and an SVG as itself. A note with neither keeps its icon.
+  it("draws a note as a page of its opening under its first picture", async () => {
+    const picture = (path: string, version: string, thumbnail: boolean) => ({ path, version, thumbnail });
+    const { pane, deps } = setup([
+      file("plan.md", { excerpt: "Open on the storm.\nThen the house." }),
+      file("cast.md", { excerpt: "The lead.", notePicture: picture("lib:footage/pics/lina.png", "3-9", true) }),
+      file("board.md", { notePicture: picture("lib:footage/new.png", "4-1", false) }),
+      file("logo.md", { notePicture: picture("lib:footage/mark.svg", "5-1", false) }),
+      file("empty.md"),
+    ]);
+    await open(pane);
+    await settle();
+
+    const pageOf = (name: string) => tileNamed(pane, name).querySelector<HTMLElement>(".gallery-tile-page");
+    const pictureOf = (name: string) => pageOf(name)?.querySelector<HTMLImageElement>(".gallery-tile-page-picture");
+    const plan = tileNamed(pane, "plan");
+    expect(plan.classList.contains("has-page")).toBe(true);
+    expect([...plan.querySelectorAll(".gallery-tile-page-text p")].map((line) => line.textContent)).toEqual([
+      "Open on the storm.",
+      "Then the house.",
+    ]);
+    expect(pictureOf("plan")).toBeNull();
+
+    expect(pictureOf("cast")?.getAttribute("src")).toBe("/thumb?path=lib:footage/pics/lina.png&v=3-9");
+    expect(pageOf("cast")?.querySelector(".gallery-tile-page-text")?.textContent).toBe("The lead.");
+    expect(deps.renderer.render).toHaveBeenCalledWith({ path: "lib:footage/new.png", version: "4-1", kind: "image" });
+    expect(pictureOf("board")?.getAttribute("src")).toBe("blob:made");
+    expect(pictureOf("board")?.draggable).toBe(false);
+    expect(pictureOf("logo")?.getAttribute("src")).toBe("/raw?path=lib:footage/mark.svg");
+
+    const empty = tileNamed(pane, "empty");
+    expect(empty.classList.contains("has-page")).toBe(false);
+    expect(empty.querySelector(".gallery-tile-page")).toBeNull();
+  });
+
+  // A picture that can't be shown leaves the page its text, and a note with
+  // no text its icon.
+  it("drops a note's picture that can't be shown", async () => {
+    const failing = renderer(() => Promise.reject(new Error("Can't decode this picture")));
+    const notePicture = { path: "lib:footage/broken.png", version: "1-1", thumbnail: false };
+    const { pane } = setup(
+      [file("cast.md", { excerpt: "The lead.", notePicture }), file("board.md", { notePicture })],
+      {
+        renderer: failing,
+      },
+    );
+    await open(pane);
+    await settle();
+
+    const cast = tileNamed(pane, "cast");
+    expect(cast.querySelector(".gallery-tile-page-picture")).toBeNull();
+    expect(cast.querySelector(".gallery-tile-page-text")?.textContent).toBe("The lead.");
+    const board = tileNamed(pane, "board");
+    expect(board.querySelector(".gallery-tile-page")).toBeNull();
+    expect(board.classList.contains("has-page")).toBe(false);
+  });
+
   // A clip the browser can't decode gets its facts from the host instead,
   // which fill its bars; a picture, or a clip listed with its facts, asks nothing.
   it("asks the host for a clip's header facts when its thumbnail can't be made", async () => {
@@ -1285,6 +1344,27 @@ describe("the gallery pane", () => {
     pane.refresh();
     await settle();
     expect(tileNamed(pane, "b")).not.toBe(before);
+  });
+
+  // A note's picture can change with the note itself untouched.
+  it("redraws on a refresh that finds a note's picture changed", async () => {
+    const note = (version: string) =>
+      file("cast.md", { notePicture: { path: "lib:footage/lina.png", version, thumbnail: true } });
+    const listFolder = vi.fn(async () => ({ entries: [note("1-1")], order: BY_NAME }));
+    const { pane } = setup([], { listFolder });
+    await open(pane);
+    const before = tileNamed(pane, "cast");
+    pane.refresh();
+    await settle();
+    expect(tileNamed(pane, "cast")).toBe(before);
+
+    listFolder.mockResolvedValueOnce({ entries: [note("2-1")], order: BY_NAME });
+    pane.refresh();
+    await settle();
+    expect(tileNamed(pane, "cast")).not.toBe(before);
+    expect(tileNamed(pane, "cast").querySelector("img")?.getAttribute("src")).toBe(
+      "/thumb?path=lib:footage/lina.png&v=2-1",
+    );
   });
 
   it("clears a failed listing's message once the folder lists", async () => {

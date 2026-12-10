@@ -79,6 +79,7 @@ import {
 } from "../layout.ts";
 import { isAccess, isCopilotAccess, libraryRows, readLibraries } from "../libraries.ts";
 import { folderSortState, saveFlowAppMode, saveFolderLayout, saveLocalSort, saveTableLayout } from "../localSorts.ts";
+import { notePicture } from "../notePicture.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { listSites } from "../sites.ts";
 import { skillFilePath } from "../skills.ts";
@@ -449,7 +450,11 @@ export function mountSpaceRoutes(
           const thumbnailed = type === "file" && thumbnailKindForPath(name) !== undefined;
           const facts = thumbnailed ? await thumbnails.facts({ root: resolved.rootDir, file, version }) : undefined;
           const description = cards ? entryDescription(resolved.filePath, name, type) : undefined;
-          const excerpt = cards && !description ? entryExcerpt(resolved.filePath, name, type) : undefined;
+          const excerpt = description ? undefined : entryExcerpt(resolved.filePath, name, type);
+          const picture =
+            cards || type !== "file"
+              ? undefined
+              : await notePicture(spaceRoot, formatWithinRoot(resolved, file), file, thumbnails);
           const listed = facts && {
             width: facts.width,
             height: facts.height,
@@ -468,6 +473,7 @@ export function mountSpaceRoutes(
             ...listed,
             ...(description ? { description } : {}),
             ...(excerpt ? { excerpt } : {}),
+            ...(picture ? { notePicture: picture } : {}),
           };
         }),
       );

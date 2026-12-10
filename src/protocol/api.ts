@@ -379,11 +379,22 @@ export interface FolderEntry {
   clip?: ClipDetails;
   picture?: PictureDetails;
   // Its description (docs/protocol.md's Descriptions), for its card: listed
-  // only while the folder shows cards, so a tile listing parses no file.
+  // only while the folder shows cards.
   description?: string;
-  // A note's opening, for its card where it has no description: plain text,
-  // a line per paragraph, heading or list item. Listed likewise.
+  // A note's opening, for its tile, and for its card where it has no
+  // description: plain text, a line per paragraph, heading or list item.
   excerpt?: string;
+  // A note's first picture, for its tile: listed only while the folder
+  // shows tiles.
+  notePicture?: NotePicture;
+}
+
+/** A picture file a note embeds, with what its tile needs to show it: the
+ * version its thumbnail is kept under, and whether the host holds one. */
+export interface NotePicture {
+  path: string;
+  version: string;
+  thumbnail: boolean;
 }
 
 // `entries` come in the order shown: the folder's own, or this install's

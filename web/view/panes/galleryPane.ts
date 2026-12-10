@@ -97,7 +97,12 @@ import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/
 import type { Setting } from "../../services/settings.ts";
 import * as settings from "../../services/settings.ts";
 import type { OpenSource, Tabs } from "../../services/tabs.ts";
-import { createThumbnailRenderer, type ThumbnailJob, type ThumbnailRenderer } from "../../services/thumbnails.ts";
+import {
+  createThumbnailRenderer,
+  type RenderedThumbnail,
+  type ThumbnailJob,
+  type ThumbnailRenderer,
+} from "../../services/thumbnails.ts";
 import type { TreeActions, TreeTarget } from "../../services/treeActions.ts";
 
 // The narrowest a tile may get; the columns that fit are then widened to
@@ -123,9 +128,15 @@ const GALLERY_LAYOUTS: readonly { id: string; label: string; group: string }[] =
   { id: "cards", label: "Cards", group: "cards" },
 ];
 
-/** The same entries in the same order, each at the same version. */
+/** The same entries in the same order, each at the same version, and each
+ * note showing the same picture at the same version. */
 function sameListing(a: readonly FolderEntry[], b: readonly FolderEntry[]): boolean {
-  return a.length === b.length && a.every((entry, i) => entry.path === b[i].path && entry.version === b[i].version);
+  const samePicture = (x: FolderEntry, y: FolderEntry) =>
+    x.notePicture?.path === y.notePicture?.path && x.notePicture?.version === y.notePicture?.version;
+  return (
+    a.length === b.length &&
+    a.every((entry, i) => entry.path === b[i].path && entry.version === b[i].version && samePicture(entry, b[i]))
+  );
 }
 
 const GAP = 12;
@@ -197,6 +208,46 @@ function tileFrame(icon: EntryIcon): HTMLElement {
   setEntryIcon(glyph, { ...icon, glyph: icon.glyph ?? "file" });
   frame.append(glyph);
   return frame;
+}
+
+/** What a tile shows a thumbnail of: its own file, or a picture its note
+ * embeds. */
+interface ThumbnailSource {
+  path: string;
+  version: string;
+  kind: "image" | "svg" | "video";
+  thumbnail: boolean;
+}
+
+interface ThumbnailOutcome {
+  made?(rendered: RenderedThumbnail): void;
+  failed(kind: "image" | "video"): void;
+}
+
+/** A note's tile: a page with the first picture it embeds across the top,
+ * where it has one, over its opening. */
+function notePage(entry: FolderEntry): { page: HTMLElement; picture?: HTMLImageElement } {
+  const page = document.createElement("div");
+  page.className = "gallery-tile-page";
+  let picture: HTMLImageElement | undefined;
+  if (entry.notePicture) {
+    picture = document.createElement("img");
+    picture.className = "gallery-tile-page-picture";
+    picture.alt = "";
+    picture.decoding = "async";
+    page.append(picture);
+  }
+  if (entry.excerpt) {
+    const text = document.createElement("div");
+    text.className = "gallery-tile-page-text";
+    for (const line of entry.excerpt.split("\n")) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = line;
+      text.append(paragraph);
+    }
+    page.append(text);
+  }
+  return { page, picture };
 }
 
 interface CardText {
@@ -515,34 +566,58 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     let disposed = false;
     let image: HTMLImageElement | undefined;
     let hud: ThumbnailHud | undefined;
-    if (kind === "image" || kind === "svg" || kind === "video") {
-      const img = document.createElement("img");
+    // Made here when the host has none for this version — or had one the
+    // listing promised and has since lost — shown at once, and handed to
+    // the host by the renderer for every later visit.
+    const showThumbnail = (img: HTMLImageElement, source: ThumbnailSource, on: ThumbnailOutcome) => {
       image = img;
-      img.className = "gallery-tile-thumb";
-      img.alt = "";
-      img.decoding = "async";
       // A thumbnail's bytes would pass for the file's in an app outside
       // Pragma, so the tile drags as its entry alone.
       img.draggable = false;
-      img.addEventListener("load", () => tile.classList.add("has-thumbnail"));
-      // Made here when the host has none for this version — or had one the
-      // listing promised and has since lost — shown at once, and handed to
-      // the host by the renderer for every later visit.
       const make = (thumbnailKind: "image" | "video") => {
         if (job || disposed) return;
-        job = deps.renderer.render({ path: entry.path, version: entry.version, kind: thumbnailKind });
+        job = deps.renderer.render({ path: source.path, version: source.version, kind: thumbnailKind });
         job.result.then(
-          ({ image: blob, width, height, duration }) => {
+          (rendered) => {
+            on.made?.(rendered);
+            if (disposed) return;
+            made = URL.createObjectURL(rendered.image);
+            img.src = made;
+          },
+          () => on.failed(thumbnailKind),
+        );
+      };
+      const thumbnailKind = source.kind;
+      if (thumbnailKind === "svg") {
+        img.addEventListener("error", () => on.failed("image"), { once: true });
+        img.src = deps.rawFileUrl(source.path);
+      } else if (!source.thumbnail) make(thumbnailKind);
+      else {
+        img.addEventListener("error", () => make(thumbnailKind), { once: true });
+        // The version rides along so a file changed in this session gets a
+        // new URL, never the image the page already holds for the old one.
+        img.src = `${deps.thumbnailUrl(source.path)}&v=${encodeURIComponent(source.version)}`;
+      }
+    };
+    if (kind === "image" || kind === "svg" || kind === "video") {
+      const img = document.createElement("img");
+      img.className = "gallery-tile-thumb";
+      img.alt = "";
+      img.decoding = "async";
+      img.addEventListener("load", () => tile.classList.add("has-thumbnail"));
+      showThumbnail(
+        img,
+        { ...entry, kind },
+        {
+          made({ width, height, duration }) {
             // Kept on the entry, so the tile drawn for it after a scroll, and
             // the Info tab, know what this one learned.
             Object.assign(entry, { width, height, ...(duration === undefined ? {} : { duration }) });
             if (disposed) return;
             hud?.fill(entry);
             if (selected !== undefined && entries[selected] === entry) renderDetails();
-            made = URL.createObjectURL(blob);
-            img.src = made;
           },
-          () => {
+          failed(thumbnailKind) {
             tile.classList.add("no-thumbnail");
             // A clip the browser can't decode gets its facts from its header
             // instead, kept by the host for the folder's next listing.
@@ -557,17 +632,31 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
               () => undefined,
             );
           },
-        );
-      };
-      if (kind === "svg") img.src = deps.rawFileUrl(entry.path);
-      else if (!entry.thumbnail) make(kind);
-      else {
-        img.addEventListener("error", () => make(kind), { once: true });
-        // The version rides along so a file changed in this session gets a
-        // new URL, never the image the page already holds for the old one.
-        img.src = `${deps.thumbnailUrl(entry.path)}&v=${encodeURIComponent(entry.version)}`;
-      }
+        },
+      );
       frame.append(img);
+    }
+    if (kind === "note" && (entry.excerpt || entry.notePicture)) {
+      const { page, picture } = notePage(entry);
+      frame.append(page);
+      tile.classList.add("has-page");
+      const shown = entry.notePicture;
+      if (picture && shown) {
+        const pictureKind = previewKind(shown.path) === "svg" ? "svg" : "image";
+        // A picture that can't be shown leaves the page its text.
+        showThumbnail(
+          picture,
+          { ...shown, kind: pictureKind },
+          {
+            failed() {
+              picture.remove();
+              if (entry.excerpt) return;
+              page.remove();
+              tile.classList.remove("has-page");
+            },
+          },
+        );
+      }
     }
     if (kind === "video") {
       const badge = document.createElement("span");

@@ -2233,9 +2233,16 @@ describe("API contract — libraries", () => {
     await writeFile(path.join(carded, "notes.md"), "# Notes\n\nThe door was **never** locked.\n", "utf8");
     await writeFile(path.join(carded, "still.png"), imageBytes);
     try {
+      // Tiles show a note's opening, described or not, and no description.
       const tiles = await list("carded");
       expect(tiles.layout).toBeUndefined();
-      expect(tiles.entries.some((entry) => entry.description !== undefined || entry.excerpt !== undefined)).toBe(false);
+      expect(tiles.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
+        ["act", undefined, undefined],
+        ["lina.md", undefined, "She asks."],
+        ["notes.md", undefined, "The door was never locked."],
+        ["open.fountain", undefined, undefined],
+        ["still.png", undefined, undefined],
+      ]);
 
       expect((await lay("carded", "cards")).status).toBe(204);
       const cards = await list("carded");
@@ -2270,6 +2277,63 @@ describe("API contract — libraries", () => {
       expect((await lay("../etc", "cards")).ok).toBe(false);
     } finally {
       await rm(carded, { recursive: true, force: true });
+    }
+  });
+
+  // A note's tile shows the first picture it embeds that is a picture file
+  // there, read as its links read a path, with the version its thumbnail is
+  // kept under and whether the host holds one. Cards show none.
+  it("lists a note's first embedded picture for its tile", async () => {
+    const list = async () =>
+      (
+        (await (
+          await fetch(`${testServer.baseUrl}/api/space/folder?path=${encodeURIComponent("pictured")}`)
+        ).json()) as FolderListingResponse
+      ).entries;
+    const pictured = path.join(testServer.spaceRoot, "pictured");
+    await mkdir(path.join(pictured, "pics"), { recursive: true });
+    await writeFile(path.join(pictured, "pics", "still.png"), imageBytes);
+    await writeFile(path.join(pictured, "plan.md"), "# Plan\n\nNo pictures here.\n", "utf8");
+    // A web picture, a missing file and a note pass over to the picture,
+    // spelled in another case.
+    await writeFile(
+      path.join(pictured, "cast.md"),
+      "# Cast\n\n![web](https://example.com/a.png)\n![gone](missing.png)\n![doc](plan.md)\n![lead](<pics/Still.png>)\n",
+      "utf8",
+    );
+    try {
+      const entries = await list();
+      const cast = entries.find((entry) => entry.name === "cast.md");
+      expect(cast?.notePicture).toEqual({
+        path: "pictured/pics/still.png",
+        version: expect.any(String),
+        thumbnail: false,
+      });
+      expect(entries.find((entry) => entry.name === "plan.md")?.notePicture).toBeUndefined();
+
+      const version = cast?.notePicture?.version ?? "";
+      const stored = await fetch(
+        `${testServer.baseUrl}/api/file/thumbnail?path=${encodeURIComponent("pictured/pics/still.png")}&version=${encodeURIComponent(version)}&width=1&height=1`,
+        { method: "PUT", body: new Uint8Array(webpHeader(1, 1)) },
+      );
+      expect(stored.status).toBe(204);
+      expect((await list()).find((entry) => entry.name === "cast.md")?.notePicture?.thumbnail).toBe(true);
+
+      const laid = await fetch(`${testServer.baseUrl}/api/space/folder-layout`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dir: "pictured", layout: "cards" }),
+      });
+      expect(laid.status).toBe(204);
+      expect((await list()).some((entry) => entry.notePicture !== undefined)).toBe(false);
+      const reset = await fetch(`${testServer.baseUrl}/api/space/folder-layout`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dir: "pictured", layout: "tiles" }),
+      });
+      expect(reset.status).toBe(204);
+    } finally {
+      await rm(pictured, { recursive: true, force: true });
     }
   });
 

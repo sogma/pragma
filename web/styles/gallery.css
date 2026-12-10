@@ -180,3 +180,47 @@
 .gallery-tile-field:focus {
   outline: none;
 }
+
+/* A note's tile: a portrait page, its first picture cropped across the top
+   and its opening under it, fading out at the foot rather than ending on a
+   cut line. Its text follows the editor's size, as the note's own does. */
+.gallery-tile.has-page .gallery-tile-icon {
+  display: none;
+}
+
+.gallery-tile-page {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: calc(100% - 16px);
+  aspect-ratio: 8.5 / 11;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+  background: var(--bg-primary);
+  mask-image: linear-gradient(#000 72%, transparent 98%);
+}
+
+/* Cropped above the middle: a portrait, the usual first picture of a
+   character note, keeps its face. */
+.gallery-tile-page-picture {
+  flex: none;
+  width: 100%;
+  height: 60%;
+  object-fit: cover;
+  object-position: 50% 30%;
+  background: var(--bg-secondary);
+}
+
+.gallery-tile-page-text {
+  padding: 10px 11px;
+  color: var(--text-secondary);
+  font-family: var(--font-text);
+  font-size: calc(var(--editor-font-size) * 10 / 16);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.gallery-tile-page-text p {
+  margin: 0 0 0.6em;
+}
