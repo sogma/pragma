@@ -209,7 +209,7 @@ describe("creating", () => {
     const field = drawn.actions.editing();
     if (!field.pendingCreate) throw new Error("no name field");
     field.onCreateSubmit(field.pendingCreate, "New");
-    await vi.waitFor(() => expect(drawn.deps.openBeside).toHaveBeenCalledWith("notes/New"));
+    await vi.waitFor(() => expect(drawn.deps.openBeside).toHaveBeenCalledWith("notes/New", true));
     expect(drawn.tree.refresh).toHaveBeenCalled();
 
     const hidden = harness({ hasRow: () => false });
@@ -219,6 +219,12 @@ describe("creating", () => {
     unseen.onCreateSubmit(unseen.pendingCreate, "New");
     await vi.waitFor(() => expect(hidden.tree.refresh).toHaveBeenCalled());
     expect(hidden.deps.openBeside).not.toHaveBeenCalled();
+  });
+
+  it("opens a file the copilot made without taking it to Edit mode", async () => {
+    const { actions, deps } = harness();
+    await actions.revealCreated({ path: "notes/Made.md", type: "file" });
+    expect(deps.openBeside).toHaveBeenCalledWith("notes/Made.md", false);
   });
 
   it("creates from a zoomed tree's empty space in the folder it lists at its top", () => {
@@ -785,7 +791,7 @@ describe("a library's tree", () => {
     const { pendingCreate, onCreateSubmit } = actions.editing(one);
     if (!pendingCreate) throw new Error("no name field");
     onCreateSubmit(pendingCreate, "Part 1: Intro");
-    await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("lib:one/notes/Part 1 - Intro.md"));
+    await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("lib:one/notes/Part 1 - Intro.md", true));
     expect(postCreateEntry).toHaveBeenCalledWith("lib:one/notes", "Part 1 - Intro.md", "file", "# Part 1: Intro\n");
   });
 
@@ -817,7 +823,7 @@ describe("a library's tree", () => {
       expect.any(Function),
     );
     naming.create.mock.calls[0][1]("take");
-    await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("lib:one/far/take"));
+    await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("lib:one/far/take", true));
   });
 
   // The setting is the server's and can change while a confirmation is open:

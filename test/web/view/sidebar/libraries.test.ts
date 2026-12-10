@@ -57,7 +57,7 @@ type TestDeps = LibrariesViewDeps & {
   // for, the opens, and the registry their commands sit in.
   move: Mock<MoveCall>;
   open: Mock<(path: string) => Promise<void>>;
-  openBeside: Mock<(path: string) => Promise<void>>;
+  openBeside: Mock<(path: string, edit?: boolean) => Promise<void>>;
   treeCommands: ReturnType<typeof createCommands>;
   drawn: Set<string>;
 };
@@ -75,7 +75,7 @@ function deps(overrides: Partial<LibrariesViewDeps> = {}): TestDeps {
     return [];
   });
   const open = vi.fn(async (_path: string) => undefined);
-  const openBeside = vi.fn(async (_path: string) => undefined);
+  const openBeside = vi.fn(async (_path: string, _edit?: boolean) => undefined);
   const treeActions = createTreeActions({
     commands: treeCommands,
     menus: createMenus(treeCommands),
@@ -1514,7 +1514,7 @@ describe("a writable library's tree", () => {
     if (!pendingCreate) throw new Error("no name field");
 
     contextOf(d).onCreateSubmit(pendingCreate, "  take  ");
-    await vi.waitFor(() => expect(d.openBeside).toHaveBeenCalledWith("lib:one/notes/take"));
+    await vi.waitFor(() => expect(d.openBeside).toHaveBeenCalledWith("lib:one/notes/take", true));
     expect(postCreateEntry).toHaveBeenCalledWith("lib:one/notes", "take", "file", undefined);
     // The tree is re-read rather than patched, so what shows is what the
     // filesystem answered.
@@ -1595,7 +1595,7 @@ describe("a writable library's tree", () => {
       naming,
     });
     naming.create.mock.calls[0][1]("take");
-    await vi.waitFor(() => expect(d.openBeside).toHaveBeenCalledWith("lib:one/notes/take"));
+    await vi.waitFor(() => expect(d.openBeside).toHaveBeenCalledWith("lib:one/notes/take", true));
     expect(postCreateEntry).toHaveBeenCalledWith("lib:one/notes", "take", "file", undefined);
     expect(d.onChanged).toHaveBeenCalledTimes(1);
   });

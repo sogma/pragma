@@ -134,6 +134,9 @@ export interface EditorArea {
    * unless something already holds it or the document is read: typing into
    * an editor hidden under reading view would change text out of sight. */
   focusDocumentIfIdle(): void;
+  /** Puts the focused group in Edit mode and the keyboard in its document,
+   * as the reading toggle does. A read-only tab stays read. */
+  editFocused(): void;
   /** Says what an action taken outside the editor did, in the focused
    * group's status bar, where nothing else on screen shows it. */
   announce(text: string): void;
@@ -1248,6 +1251,13 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       const pane = focusedDocumentPane();
       const idle = document.activeElement === null || document.activeElement === document.body;
       if (idle && pane && !pane.isReading()) pane.view.focus();
+    },
+    editFocused() {
+      const group = workspace.focusedGroup();
+      if (isReadOnlyTab(workspace.activeTabOf(group))) return;
+      const { chrome } = partsFor(group);
+      if (chrome.isReadingView()) chrome.setMode("edit");
+      focusedDocumentPane()?.view.focus();
     },
     announce(text) {
       partsFor(workspace.focusedGroup()).statusbar.announce(text);

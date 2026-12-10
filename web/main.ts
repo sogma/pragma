@@ -288,7 +288,7 @@ async function main(): Promise<void> {
       settingWords: (kind) => formats.scopeSettings(kind),
       editProperties: (path, edit) => documents.editProperties(path, edit),
       open: (path, options) => tabs.openEntry(path, options),
-      openBeside: (path) => tabs.openEntryBeside(path),
+      openBeside: (path, edit) => tabs.openEntryBeside(path).then(() => (edit ? editorArea.editFocused() : undefined)),
       openDirectory: (dir, place) => void tabs.openFolder(dir, place),
       move: (moves, refreshTree, failed) => moveSpaceEntries(moves, { ...entryMoveDeps(), refreshTree }, failed),
       announce: (text) => editorArea.announce(text),

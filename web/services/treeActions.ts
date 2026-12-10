@@ -125,8 +125,9 @@ export interface TreeActionsDeps {
   moveToTrash: Pick<Setting<boolean>, "get">;
   open(path: string, options?: PlacedOpenOptions): Promise<void>;
   /** Where a file just made opens: a new tab after the current one, so the
-   * file the writer was in stays open (docs/architecture.md, Files and views). */
-  openBeside(path: string): Promise<void>;
+   * file the writer was in stays open (docs/architecture.md, Files and views).
+   * `edit` opens it in Edit mode with the keyboard in it. */
+  openBeside(path: string, edit?: boolean): Promise<void>;
   /** The whole move of each entry, as one action — the server rename, and
    * every tab and model displaced by it. Resolves once `refreshTree` has
    * run, to each move's response, or undefined for one that didn't move.
@@ -345,13 +346,19 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   }
 
   // `shown` says whether the writer can see where the new file landed: the
-  // tree drew a row for it, or another surface drew the name field.
-  async function revealCreated(created: CreateEntryResponse, shown?: (path: string) => boolean): Promise<void> {
+  // tree drew a row for it, or another surface drew the name field. Only the
+  // writer's own create opens in Edit mode: one the copilot made leaves the
+  // keyboard in the chat.
+  async function revealCreated(
+    created: CreateEntryResponse,
+    edit: boolean,
+    shown?: (path: string) => boolean,
+  ): Promise<void> {
     const host = hostFor(created.path);
     if (!host) return;
     await host.refresh();
     if (created.type !== "file") return;
-    if (shown ? shown(created.path) : host.hasRow(created.path)) void deps.openBeside(created.path);
+    if (shown ? shown(created.path) : host.hasRow(created.path)) void deps.openBeside(created.path, edit);
   }
 
   // A name typed on another surface drew no row: the file shows wherever the
@@ -401,14 +408,14 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         await hostFor(parentPath)?.refresh();
         // A folder opens at its README, the one file every folder template has.
         const opened = created.type === "file" ? created.path : `${created.path}/README.md`;
-        if (shown(created.path)) void deps.openBeside(opened);
+        if (shown(created.path)) void deps.openBeside(opened, true);
         return;
       }
       const seeded = type === "file" ? seedForKind(kind, name) : { fileName: name, content: undefined };
       const { fileName } = seeded;
       const content = type === "file" && kind === "class" ? await classSeed(parentPath) : seeded.content;
       const created = await postCreateEntry(parentPath, fileName, type, content);
-      await revealCreated(created, shown);
+      await revealCreated(created, true, shown);
     } catch (error) {
       const kindLabel = template ? template.label : (kind ?? (type === "file" ? "note" : "folder"));
       window.alert(error instanceof Error ? error.message : `Failed to create ${kindLabel}.`);
@@ -1003,7 +1010,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     editing,
     startCreate,
     startRename,
-    revealCreated,
+    revealCreated: (created) => revealCreated(created, false),
     confirmDelete,
     trash,
     acceptDrag,
