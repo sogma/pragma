@@ -155,12 +155,17 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
 // What a turn carries, each entry as it stands on disk, a folder said so by
 // the disk rather than the client; or why one can't go. An entry the copilot
 // may not see, a hidden one included, is refused as one that isn't there.
+//
+// Each is rebuilt, so a field left out here never reaches the copilot: a
+// picture's regions are copied across, and a folder named like a picture
+// drops them.
 function attachedEntries(spaceRoot: string, given: readonly ChatAttachment[]): ChatAttachment[] | string {
   const entries: ChatAttachment[] = [];
   for (const each of given) {
+    const selected = each.regions ? { regions: each.regions } : {};
     if ("file" in each) {
       if (!isChatFileName(each.file)) return `"${each.file}" isn't a file a chat keeps.`;
-      entries.push({ file: each.file });
+      entries.push({ file: each.file, ...selected });
       continue;
     }
     const missing = `"${each.path}" can't be added: it isn't there.`;
@@ -169,7 +174,7 @@ function attachedEntries(spaceRoot: string, given: readonly ChatAttachment[]): C
       const { filePath, rooted } = resolveRootedPath(spaceRoot, each.path, "read");
       const facts = isHiddenPath(rooted.path) ? undefined : statSync(filePath, { throwIfNoEntry: false });
       if (!facts) return missing;
-      entries.push({ path: formatRootedPath(rooted), ...(facts.isDirectory() && { folder: true as const }) });
+      entries.push({ path: formatRootedPath(rooted), ...(facts.isDirectory() ? { folder: true as const } : selected) });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof PathAccessError) return missing;
       throw error;

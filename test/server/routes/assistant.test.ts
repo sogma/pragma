@@ -3,8 +3,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatLogResponse } from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
+import { type ImageProcessor, installImageProcessor } from "../../../src/server/imageProcessor.ts";
 import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
+import { createSharpImageProcessor } from "../../../src/server/sharpImageProcessor.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
 
@@ -216,6 +219,67 @@ describe("the chat route", () => {
     ]);
     for (const [param, libraryPath, named] of views) {
       expect(await promptFor(param, libraryPath), param).toContain(named);
+    }
+  });
+
+  // The route rebuilds each attachment, so the handler's own tests can't
+  // see a field it drops.
+  it("carries a picture's regions to the model and the chat's log, and drops a folder's", async () => {
+    const named = (text: string) => ({ mediaType: "image/png" as const, data: new TextEncoder().encode(text) });
+    const fakeProcessor: ImageProcessor = {
+      crop: async (_picture, box) => named(`crop ${box.join(" ")}`),
+      markBoxes: async (_picture, boxes) => named(`marked ${boxes.map((each) => each.name).join(" ")}`),
+      convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
+    };
+    installImageProcessor(fakeProcessor);
+    try {
+      writeFileSync(path.join(spaceRoot, "frame.png"), "frame");
+      mkdirSync(path.join(spaceRoot, "stills.png"));
+      const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+      const chat = newChat();
+      const upload = await app.request(`/api/chats/files?id=${chat}&name=photo.png`, { method: "POST", body: "photo" });
+      expect(upload.status).toBe(200);
+      const { name: photo } = (await upload.json()) as { name: string };
+      const car = [{ label: "Car", box: [0.5, 0.5, 0.25, 0.25] }];
+      const sign = [{ label: "Sign", box: [0.1, 0.2, 0.3, 0.4] }];
+      const model = answering("ok");
+      resolvedTo.model = model;
+
+      const res = await app.request("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          chat,
+          scope: "",
+          message: "what are @car and @sign?",
+          model: "mock/model",
+          attached: [
+            { path: "frame.png", regions: car },
+            { file: photo, regions: sign },
+            { path: "stills.png", regions: car },
+          ],
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const parts = (model.doStreamCalls[0].prompt.at(-1)?.content ?? []) as Array<{
+        text?: string;
+        data?: { data: Uint8Array };
+      }>;
+      const read = parts.slice(1).map((part) => part.text ?? new TextDecoder().decode(part.data?.data));
+      expect(read).toContain("marked @car");
+      expect(read).toContain("crop 0.5 0.5 0.25 0.25");
+      expect(read).toContain("marked @sign");
+      expect(read).toContain("crop 0.1 0.2 0.3 0.4");
+      const log = (await (await app.request(`/api/chats/open?id=${chat}`)).json()) as ChatLogResponse;
+      const asked = log.entries.find((entry) => entry.kind === "asked");
+      expect(asked?.kind === "asked" && asked.attached).toEqual([
+        { path: "frame.png", regions: car },
+        { file: photo, regions: sign },
+        { path: "stills.png", folder: true },
+      ]);
+    } finally {
+      installImageProcessor(createSharpImageProcessor());
     }
   });
 });
