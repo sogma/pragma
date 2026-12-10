@@ -57,7 +57,13 @@ export function screenplayFormat(deps: ScreenplayFormatDeps): TextFormat {
     settings: screenplaySettings(font, zoom, deps.contextMenu),
     scopeSettings: {
       title: "Screenplay",
-      keys: { world: { label: "World", description: "Names in a screenplay link to the notes in this folder." } },
+      keys: {
+        world: {
+          label: "World",
+          description:
+            "Story elements in a screenplay automatically link to the files of the same name in this folder.",
+        },
+      },
     },
   };
 }

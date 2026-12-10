@@ -30,7 +30,12 @@ vi.mock("../../../web/core/libraries.ts", () => ({
 
 const SCREENPLAY: ScopeSettingWords = {
   title: "Screenplay",
-  keys: { world: { label: "World", description: "Names in a screenplay link to the notes in this folder." } },
+  keys: {
+    world: {
+      label: "World",
+      description: "Story elements in a screenplay automatically link to the files of the same name in this folder.",
+    },
+  },
 };
 const words = (kind: string) => (kind === "screenplay" ? SCREENPLAY : undefined);
 
@@ -117,7 +122,9 @@ describe("the Context dialog's groups", () => {
     const [group] = contextSettingsGroups("film", "", words, control);
     const row = group?.querySelector<HTMLElement>(".field-row");
     expect(row?.dataset.setting).toBe("screenplay.world");
-    expect(texts(group, ".field-row-description")).toEqual(["Names in a screenplay link to the notes in this folder."]);
+    expect(texts(group, ".field-row-description")).toEqual([
+      "Story elements in a screenplay automatically link to the files of the same name in this folder.",
+    ]);
     expect(row?.querySelector(".field-row-control button")).not.toBeNull();
     expect(control).toHaveBeenCalledWith(expect.objectContaining({ setting: WORLD_SETTING, label: "World" }));
   });
