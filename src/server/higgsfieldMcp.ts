@@ -14,6 +14,7 @@ import type {
 import { extensionForMediaType, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../protocol/types.ts";
 import {
   type DeclaredVideoInputs,
+  imageJobSettings,
   jobSettings,
   offeredSettings,
   type ProviderVideoModel,
@@ -364,6 +365,7 @@ export function higgsfieldImageModel(
 interface ImageSettings {
   prompt?: string;
   aspectRatio?: string;
+  resolution?: string;
   seed?: number;
 }
 
@@ -376,6 +378,7 @@ function imageParams(modelId: string, options: ImageSettings, placed: Array<{ va
     // plan's credits never do.
     use_unlim: false,
     ...(options.aspectRatio ? { aspect_ratio: wholeRatio(options.aspectRatio) } : {}),
+    ...(options.resolution ? { resolution: options.resolution } : {}),
     ...(options.seed !== undefined ? { seed: options.seed } : {}),
     ...(placed.length ? { medias: placed } : {}),
   };
@@ -398,22 +401,31 @@ export function higgsfieldImageJobs(
         const uploads = request.references.map(
           (reference): Upload => ({ mediaType: reference.mediaType, data: reference.data, role: "image" }),
         );
+        // A size the model doesn't list is left out and said so, as a
+        // video's is: sent, it could refuse the job. Names don't compare as
+        // a clip's do, so none stands in for another.
+        const asked = request.resolution;
+        const listed = asked ? (await session.details(client, modelId)).resolutions : [];
+        const resolution = asked && listed.includes(asked) ? asked : undefined;
         const { submitted, sent, credits } = await session.submit(
           client,
           "generate_image",
-          (placed) => imageParams(modelId, request, placed),
+          (placed) => imageParams(modelId, { ...request, resolution }, placed),
           uploads,
           undefined,
         );
         const id = session.jobId(submitted);
         const { changed, decided } = session.adjustments(submitted, sent);
+        const used = session.used(submitted, sent);
         return {
           operation: { jobId: id },
-          warnings: changed,
+          warnings: [
+            ...(asked && !resolution ? [`resolution: ${modelId} makes no ${asked} image, so it was left out`] : []),
+            ...changed,
+          ],
           notes: decided,
           ...(credits !== undefined ? { quote: { amount: credits, unit: "credits" } } : {}),
-          // The ratio alone: an image model's 2K is no video size.
-          settings: jobSettings({ aspectRatio: session.used(submitted, sent).aspect_ratio }),
+          settings: imageJobSettings(used.aspect_ratio, used.resolution),
         };
       } finally {
         await client.close().catch(() => {});
@@ -728,8 +740,9 @@ export function wholeRatio(ratio: string): string {
 export interface ModelChoice {
   id: string;
   label: string;
-  // What a video model's catalog entry declares it takes, the sizes it
-  // lists, and the settings it offers beyond a node's own inputs.
+  // What a video model's catalog entry declares it takes, the sizes any
+  // model lists, and the settings a video model offers beyond a node's own
+  // inputs.
   takes?: DeclaredVideoInputs;
   resolutions?: string[];
   settings?: ModelSetting[];
@@ -769,13 +782,8 @@ export async function higgsfieldModels(server: ResolvedMcpServer, type: "image" 
       .map((entry) => ({
         id: String(entry.id),
         label: typeof entry.name === "string" ? entry.name : String(entry.id),
-        ...(type === "video"
-          ? {
-              takes: declaredFromRoles(rolesOf(entry)),
-              resolutions: resolutionsOf(entry),
-              settings: catalogSettings(entry),
-            }
-          : {}),
+        resolutions: resolutionsOf(entry),
+        ...(type === "video" ? { takes: declaredFromRoles(rolesOf(entry)), settings: catalogSettings(entry) } : {}),
       }));
   } finally {
     await client.close().catch(() => {});

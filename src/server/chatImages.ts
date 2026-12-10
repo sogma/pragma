@@ -6,8 +6,9 @@
 import { randomBytes } from "node:crypto";
 import type { ChatImageReference, ChatImageRequestBody, ChatImageResponse } from "../protocol/api.ts";
 import { callImageModel, type ImageResult } from "../protocol/imageGeneration.ts";
+import { isImageResolution } from "../protocol/imageResolution.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
-import { jobSettings } from "../protocol/videoGeneration.ts";
+import { imageJobSettings } from "../protocol/videoGeneration.ts";
 import { chatStore } from "./chatStore.ts";
 import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId } from "./chats.ts";
 import { type JobOutcome, type JobRunner, jobRunner } from "./jobRunner.ts";
@@ -78,13 +79,16 @@ async function readReferences(
 /** Makes one image from a chat's card and keeps it with the chat. */
 export async function makeChatImage(
   spaceRoot: string,
-  { id: chat, card, prompt: asked, model: ref, aspectRatio, references: given = [] }: ChatImageRequestBody,
+  { id: chat, card, prompt: asked, model: ref, aspectRatio, resolution, references: given = [] }: ChatImageRequestBody,
   signal?: AbortSignal,
   { resolve = resolveImageModel, runner = jobRunner(), jobs = jobStore() }: ChatImageSeams = {},
 ): Promise<ChatImageResponse> {
   const spaceId = registeredSpaceId(spaceRoot);
   // Asked before anything is paid for.
   if ((await chatStore().read(spaceId, chat)) === undefined) throw new ChatImageError("No such chat", 404);
+  if (resolution !== undefined && !isImageResolution(resolution)) {
+    throw new ChatImageError(`Resolution "${resolution}" isn't a size name, such as 2k`, 400);
+  }
   let resolved: ResolvedImageModel;
   try {
     resolved = resolve(ref);
@@ -125,10 +129,10 @@ export async function makeChatImage(
           prefix: "",
           model,
           summary: jobSummary(asked),
-          settings: jobSettings({ aspectRatio }),
+          settings: imageJobSettings(aspectRatio, resolution),
           chat: { id: chat, card, prompt: asked, ...(madeFrom.length && { references: madeFrom }) },
         },
-        () => maker.start({ prompt, references, aspectRatio: ratio }),
+        () => maker.start({ prompt, references, aspectRatio: ratio, resolution }),
       ));
     } catch (error) {
       failed(error, 502);
@@ -155,7 +159,7 @@ export async function makeChatImage(
 
   let result: ImageResult;
   try {
-    result = await callImageModel(resolved.model, { prompt, references, aspectRatio: ratio, signal });
+    result = await callImageModel(resolved.model, { prompt, references, aspectRatio: ratio, resolution, signal });
   } catch (error) {
     failed(error, 502);
   }

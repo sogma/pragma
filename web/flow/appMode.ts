@@ -445,7 +445,22 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     wrap.appendChild(label);
 
     if (widget.type === "select") {
-      const picker = createSelectPicker(deps.contextMenu, widget, currentValue(), (value) => {
+      // An image's sizes are the picked model's, as on its card.
+      const sizes =
+        port.id === "resolution" &&
+        FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.some((each) => each.type === "imageModel")
+          ? {
+              ...widget,
+              options: [
+                "",
+                ...(deps.modelFields.resolutions(
+                  "image",
+                  typeof node.config.model === "string" ? node.config.model : "",
+                ) ?? []),
+              ],
+            }
+          : widget;
+      const picker = createSelectPicker(deps.contextMenu, sizes, currentValue(), (value) => {
         node.config[port.id] = value;
         persistAppModeEdit(node.id);
       });

@@ -1425,6 +1425,28 @@ describe("a Generate Video card's model settings", () => {
     const { cards } = setup();
     expect(cards.build(node("generateImage")).querySelector(".flow-model-settings")).toBeNull();
   });
+
+  it("offers a Generate Image the picked model's sizes by their own names, the model's own first", () => {
+    const { cards, modelFields, opened } = setup();
+    const flowNode = node("generateImage", { model: "higgsfield/flux_2", resolution: "4k" });
+    const card = cards.build(flowNode);
+    const picker = () =>
+      [...card.querySelectorAll<HTMLElement>(".flow-port-row")]
+        .find((row) => row.querySelector(".flow-port-label")?.textContent === "resolution")
+        ?.querySelector("button.flow-picker") as HTMLButtonElement;
+    modelFields.resolutionLists.set("higgsfield/flux_2", ["1k", "2k"]);
+    for (const field of modelFields.fields) field.onRedraw?.();
+    picker().click();
+    const items = opened.at(-1)?.items ?? [];
+    expect(items.map((item) => [item.label, item.detail])).toEqual([
+      ["Default", undefined],
+      ["1k", undefined],
+      ["2k", undefined],
+      ["4k", "left out"],
+    ]);
+    items[2].run?.({} as never, undefined);
+    expect(flowNode.config.resolution).toBe("2k");
+  });
 });
 
 describe("a select widget on the card", () => {

@@ -1673,6 +1673,49 @@ describe("an image card", () => {
     expect(note()).toBe("");
   });
 
+  it("offers the sizes the model picked lists, its own first, and sends the one picked", async () => {
+    const picker = imagePicker("higgsfield/flux_2", false, { model: "FLUX.2", images: 1, resolutions: ["1k", "2k"] });
+    const deps = setup("suggesting", {
+      chatPick: {
+        request: () => ({ model: "", effort: "high", mode: "suggesting" }),
+        follow: () => {},
+        imageModel: () => picker,
+        nameImageModel,
+      },
+    });
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    const chip = () =>
+      [...(lastCard()?.querySelectorAll<HTMLButtonElement>(".chat-image-chip") ?? [])].find((each) =>
+        each.getAttribute("aria-label")?.startsWith("Resolution"),
+      );
+    expect(chip()?.getAttribute("aria-label")).toBe("Resolution: Default size");
+    chip()?.click();
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+    expect(items.map((item) => item.label)).toEqual(["Default size", "1k", "2k"]);
+    items[2].run?.({} as never, undefined);
+    expect(chip()?.getAttribute("aria-label")).toBe("Resolution: 2k");
+
+    // A model without that size takes the chip back to its own; one listing
+    // none has no chip.
+    picker.taking({ model: "Nano Banana 2 Lite", images: 1, resolutions: ["1k"] });
+    expect(chip()?.getAttribute("aria-label")).toBe("Resolution: Default size");
+    picker.taking({ model: "Soul 2", images: 1, resolutions: [] });
+    expect(chip()?.hidden).toBe(true);
+
+    picker.taking({ model: "FLUX.2", images: 1, resolutions: ["1k", "2k"] });
+    chip()?.click();
+    const again = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+    again[1].run?.({} as never, undefined);
+    vi.mocked(postChatImage).mockResolvedValueOnce({
+      image: { name: "fox 1.png", model: "higgsfield/flux_2", prompt: "p" },
+      warnings: [],
+    });
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(postChatImage).toHaveBeenCalled());
+    expect(vi.mocked(postChatImage).mock.lastCall?.[0]).toMatchObject({ resolution: "1k" });
+  });
+
   it("holds an empty slot for each image the prompt names that the card doesn't have, filled by a drop on it", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Add them on the card.",

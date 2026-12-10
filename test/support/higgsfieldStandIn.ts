@@ -50,9 +50,11 @@ export interface HiggsfieldStandIn {
   videoRoles?: string[];
   // Entries a test adds to the recorded video model list.
   extraVideoModels?: Array<Record<string, unknown>>;
-  // The resolutions it lists, the same way; empty for a model with no
-  // resolution setting.
-  videoResolutions?: string[];
+  // The image model list's entries; none when unset.
+  imageModels?: Array<Record<string, unknown>>;
+  // The resolutions a model's catalog entry lists, the same way; empty for
+  // a model with no resolution setting.
+  resolutions?: string[];
   // The `mode` options it lists; none when unset.
   videoModes?: string[];
   // A job id the server refuses to name, as one from another account.
@@ -87,6 +89,10 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
       return fixture("confirm");
     }
     if (name === "models_explore") {
+      if (args.action === "list" && args.type === "image") {
+        const items = standIn.imageModels ?? [];
+        return { content: [{ type: "text", text: `${items.length} image models.` }], structuredContent: { items } };
+      }
       if (args.action === "list") {
         const result = fixture("models-list-video");
         (result.structuredContent as { items: unknown[] }).items.push(...(standIn.extraVideoModels ?? []));
@@ -99,7 +105,7 @@ export async function startHiggsfieldStandIn(): Promise<HiggsfieldStandIn> {
         parameters: Array<{ name: string; required?: string; type?: string; options?: unknown[] }>;
       };
       if (standIn.videoRoles) entry.medias[0].roles = standIn.videoRoles;
-      const listed = standIn.videoResolutions;
+      const listed = standIn.resolutions;
       if (listed) {
         entry.parameters = entry.parameters.flatMap((parameter) =>
           parameter.name !== "resolution" ? [parameter] : listed.length ? [{ ...parameter, options: listed }] : [],

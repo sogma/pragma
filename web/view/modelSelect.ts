@@ -161,7 +161,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       takes: () => {
         const ref = settings.chatImageModel.get() || modelLists.defaultOf("image");
         const option = listOf("image").models.find((model) => model.id === ref);
-        return option && { model: option.model, images: option.references?.image };
+        return option && { model: option.model, images: option.references?.image, resolutions: option.resolutions };
       },
       onChange: (listener) => imageListeners.set(button, listener),
       needsPick: () =>

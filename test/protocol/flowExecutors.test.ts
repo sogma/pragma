@@ -1714,7 +1714,7 @@ describe("the Generate Image node", () => {
     const report = vi.fn();
     const spent = vi.fn();
     const outputs = await NODE_EXECUTORS.generateImage(
-      imageNode({ model: "higgsfield/soul_2", aspect_ratio: "16:10", seed: "7", prefix: "typed" }),
+      imageNode({ model: "higgsfield/soul_2", aspect_ratio: "16:10", resolution: "2k", seed: "7", prefix: "typed" }),
       {
         ...prompt,
         image_2: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
@@ -1750,6 +1750,7 @@ describe("the Generate Image node", () => {
         references: [{ pin: 2, mediaType: "image/png", data: PNG_BASE64 }],
         model: "higgsfield/soul_2",
         aspectRatio: "16:10",
+        resolution: "2k",
         seed: "7",
         // A wired prefix wins over the widget's, as on every widget input.
         prefix: "shot-12",
@@ -1768,6 +1769,7 @@ describe("the Generate Image node", () => {
           take: 1,
           seed: 7,
           aspect_ratio: "16:10",
+          resolution: "2k",
           reused: false,
           cost: 0.12,
           cost_unit: "credits",
@@ -2047,13 +2049,16 @@ describe("the Generate Image node", () => {
     expect(spendEntry({ ...image, reused: true })[0]).toBe("IMAGE");
   });
 
-  it("refuses to run without its folder, a prompt, a readable ratio, or the grant", async () => {
+  it("refuses to run without its folder, a prompt, a readable ratio and size, or the grant", async () => {
     await expect(NODE_EXECUTORS.generateImage(imageNode({ outputFolderPath: "" }), prompt, context())).rejects.toThrow(
       "Drag the folder for results onto this node",
     );
     await expect(NODE_EXECUTORS.generateImage(imageNode(), {}, context())).rejects.toThrow("no prompt connected");
     await expect(NODE_EXECUTORS.generateImage(imageNode({ aspect_ratio: "wide" }), prompt, context())).rejects.toThrow(
       "isn't width:height",
+    );
+    await expect(NODE_EXECUTORS.generateImage(imageNode({ resolution: "2k; rm" }), prompt, context())).rejects.toThrow(
+      `Resolution "2k; rm" isn't a size name, such as 2k`,
     );
     await expect(
       NODE_EXECUTORS.generateImage(imageNode(), prompt, context({ ensureCapability: vi.fn(async () => false) })),
@@ -2323,6 +2328,7 @@ describe("a Generate node's details", () => {
         take: 3,
         seed: null,
         aspect_ratio: "1:1",
+        resolution: null,
         reused: true,
         cost: null,
         cost_unit: null,

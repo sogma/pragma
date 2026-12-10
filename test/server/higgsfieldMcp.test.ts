@@ -393,7 +393,7 @@ describe("higgsfieldVideoModel", () => {
   });
 
   it("sends the nearest resolution the model lists, by its own name, and says when it isn't the size asked", async () => {
-    standIn.videoResolutions = ["512", "768", "1080"];
+    standIn.resolutions = ["512", "768", "1080"];
     const snapped = await startVideoJob(videoModel("minimax_hailuo"), {
       prompt: "the cup turns",
       resolution: "1280x720",
@@ -410,7 +410,7 @@ describe("higgsfieldVideoModel", () => {
 
   // Kling 3.0 has a mode instead and Veo 3.1 a quality; neither is a size.
   it("leaves out a resolution for a model that lists none, and says so", async () => {
-    standIn.videoResolutions = [];
+    standIn.resolutions = [];
     const job = await startVideoJob(videoModel("kling3_0"), { prompt: "the cup turns", resolution: "1920x1080" });
     expect(job.warnings).toEqual(["resolution: kling3_0 takes none, so it was left out"]);
     expect(standIn.generateCalls[0]).not.toHaveProperty("resolution");
@@ -534,6 +534,31 @@ describe("higgsfieldImageJobs", () => {
     expect(await jobs.check({})).toEqual({ status: "failed", error: "This job names no Higgsfield job id." });
   });
 
+  it("sends a size the model lists by its own name, and says what it made", async () => {
+    standIn.resolutions = ["1k", "2k", "4k"];
+    standIn.adjustments = { "params.quality": { requested: "(unset)", used: "high", reason: "default for model" } };
+    const jobs = higgsfieldImageJobs(server, "nano_banana_2", { mediaCache: memoryCache() });
+    const started = await jobs.start({ prompt: "a red cup", references: [], aspectRatio: "1:1", resolution: "2k" });
+    expect(standIn.generateCalls[0]).toMatchObject({ model: "nano_banana_2", resolution: "2k" });
+    expect(started.warnings).toEqual([]);
+    expect(started.settings).toEqual({ aspectRatio: "1:1", resolution: "2k" });
+  });
+
+  // Sizes are names that don't compare as a clip's do, so none stands in.
+  it("leaves out a size the model doesn't list, and says so", async () => {
+    standIn.resolutions = ["1k"];
+    const jobs = higgsfieldImageJobs(server, "nano_banana_2_lite", { mediaCache: memoryCache() });
+    const started = await jobs.start({ prompt: "a red cup", references: [], resolution: "4k" });
+    expect(standIn.generateCalls[0]).not.toHaveProperty("resolution");
+    expect(started.warnings).toEqual(["resolution: nano_banana_2_lite makes no 4k image, so it was left out"]);
+  });
+
+  it("reads no catalog entry when no size is asked", async () => {
+    const jobs = higgsfieldImageJobs(server, "soul_2", { mediaCache: memoryCache() });
+    await jobs.start({ prompt: "a red cup", references: [] });
+    expect(standIn.explores).toBe(0);
+  });
+
   // A result's type is read from its file name as a space file's is, so the
   // file it is saved as keeps its own format.
   it("takes a GIF result for a GIF", async () => {
@@ -570,6 +595,22 @@ describe("higgsfieldModels", () => {
           },
         ],
       },
+    ]);
+  });
+
+  it("lists each image model with the sizes it names", async () => {
+    standIn.imageModels = [
+      {
+        id: "flux_2",
+        name: "FLUX.2",
+        output_type: "image",
+        parameters: [{ name: "resolution", type: "string", options: ["1k", "2k"], default: "1k" }],
+      },
+      { id: "soul_2", name: "Soul 2", output_type: "image", parameters: [] },
+    ];
+    expect(await higgsfieldModels(server, "image")).toEqual([
+      { id: "flux_2", label: "FLUX.2", resolutions: ["1k", "2k"] },
+      { id: "soul_2", label: "Soul 2", resolutions: [] },
     ]);
   });
 

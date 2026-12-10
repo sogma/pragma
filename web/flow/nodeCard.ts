@@ -1054,7 +1054,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (
       widget.type === "select" &&
       port.id === "resolution" &&
-      FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.some((each) => each.type === "videoModel")
+      FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.some(
+        (each) => each.type === "videoModel" || each.type === "imageModel",
+      )
     ) {
       control = createResolutionControl(node, widget, currentValue);
     } else if (widget.type === "select") {
@@ -1720,32 +1722,40 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return row;
   }
 
-  // A Generate Video's resolution: the node's sizes and the picked model's
-  // own, each one the model doesn't list named with the size it sends
-  // instead. Drawn again as the model or its list changes.
+  // A Generate node's resolution, drawn again as the model or its list
+  // changes. A video's: the node's sizes and the picked model's own, each
+  // one the model doesn't list named with the size it sends instead. An
+  // image's: blank for the model's own, then the names it lists, which
+  // don't compare as a clip's do, so one it lacks is said to be left out.
   function createResolutionControl(
     node: FlowNodeInstance,
     widget: FlowNodeInputWidget,
     current: () => string,
   ): HTMLButtonElement {
+    const image = FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.some((each) => each.type === "imageModel");
     const build = () => {
       const picked = pickedModel(node);
       const listed = picked && deps.modelFields.resolutions(picked.kind, picked.ref);
+      const pick = (value: string) => {
+        node.config.resolution = value;
+        persistGraph();
+      };
+      if (image) {
+        const lacks = (value: string) => (value && listed && !listed.includes(value) ? "left out" : undefined);
+        return createSelectPicker(
+          deps.contextMenu,
+          { ...widget, options: ["", ...(listed ?? [])] },
+          current(),
+          pick,
+          lacks,
+        );
+      }
       const options = offeredResolutions(widget.options ?? [], listed);
       const sends = (value: string) => {
         const sent = listed && sentResolution(value, listed);
         return sent === undefined ? undefined : sent ? `sends ${sent}` : "takes no size";
       };
-      return createSelectPicker(
-        deps.contextMenu,
-        { ...widget, options },
-        current(),
-        (value) => {
-          node.config.resolution = value;
-          persistGraph();
-        },
-        sends,
-      );
+      return createSelectPicker(deps.contextMenu, { ...widget, options }, current(), pick, sends);
     };
     let button = build();
     resolutionRefreshers.set(node.id, () => {

@@ -59,6 +59,7 @@ import {
   VIDEO_REFERENCES_MAX,
 } from "./flowNodes.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
+import { isImageResolution } from "./imageResolution.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
 import { embedPromptImages } from "./promptImages.ts";
@@ -569,6 +570,10 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
     throw new Error(`Aspect ratio "${aspectRatio}" isn't width:height, such as 16:9`);
   }
+  const resolution = resolveTextInput(inputs, node, "resolution", context).trim();
+  if (resolution && !isImageResolution(resolution)) {
+    throw new Error(`Resolution "${resolution}" isn't a size name, such as 2k`);
+  }
   const { references, brought } = imageReferences(inputs);
   checkMentions(prompt, "image", references, brought);
   const newTake = context.regenerating === node.id;
@@ -588,6 +593,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
     references,
     model,
     aspectRatio: aspectRatio || undefined,
+    resolution: resolution || undefined,
     seed: configString(node, "seed").trim() || undefined,
     ...(newTake ? { newTake } : { take }),
     prefix: resolveTextInput(inputs, node, "prefix", context).trim() || undefined,
@@ -622,6 +628,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
         take: result.take,
         seed: seedForTake(request.seed, result.take) ?? null,
         aspect_ratio: aspectRatio || null,
+        resolution: resolution || null,
         reused: result.reused,
         cost: result.cost?.amount ?? null,
         cost_unit: result.cost?.unit ?? null,

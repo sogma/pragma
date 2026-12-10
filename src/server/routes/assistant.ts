@@ -266,13 +266,15 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
   // A card's Generate: waits for the image, which a closed window's request
   // stops waiting for, never making.
   app.post("/api/chats/images", async (c) => {
-    const { id, card, prompt, model, aspectRatio, references } = (await c.req.json()) as Incoming<ChatImageRequestBody>;
+    const { id, card, prompt, model, aspectRatio, resolution, references } =
+      (await c.req.json()) as Incoming<ChatImageRequestBody>;
     if (!isChatId(id) || typeof card !== "string" || !card) return c.text("An image names its chat and card.", 400);
     if (typeof prompt !== "string" || !prompt.trim()) return c.text("An image needs a prompt.", 400);
     if (model !== undefined && typeof model !== "string") return c.text("model must be a string", 400);
     if (aspectRatio !== undefined && !IMAGE_ASPECT_RATIOS.some((ratio) => ratio === aspectRatio)) {
       return c.text(`Unknown aspect ratio "${String(aspectRatio)}".`, 400);
     }
+    if (resolution !== undefined && typeof resolution !== "string") return c.text("resolution must be a string", 400);
     if (references !== undefined && !isChatImageReferences(references)) {
       return c.text("Each reference is a path or a chat's image, under a pin of its own.", 400);
     }
@@ -285,6 +287,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
           prompt: prompt.trim(),
           model,
           aspectRatio: aspectRatio as string | undefined,
+          ...(resolution && { resolution }),
           ...(references?.length && { references }),
         },
         c.req.raw.signal,

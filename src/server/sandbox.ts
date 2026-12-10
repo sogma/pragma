@@ -52,6 +52,7 @@ import {
   wiredPathAccess,
 } from "../protocol/flowNodes.ts";
 import { callImageModel } from "../protocol/imageGeneration.ts";
+import { isImageResolution } from "../protocol/imageResolution.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { stampTableDates } from "../protocol/metadata.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
@@ -103,7 +104,7 @@ import {
   type TableShape,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
-import { type DeclaredVideoInputs, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
+import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
@@ -1144,6 +1145,9 @@ export async function startSandboxGenerateImage(
   runner: JobRunner = jobRunner(),
 ): Promise<StartedImage> {
   const { folderPath, folder, rooted } = await resultsFolder(spaceRoot, doc, body.folder, "generateImage");
+  if (body.resolution !== undefined && !isImageResolution(body.resolution)) {
+    throw new SandboxRequestError(400, `Resolution "${body.resolution}" isn't a size name, such as 2k`);
+  }
 
   let resolved: ResolvedImageModel;
   try {
@@ -1168,12 +1172,16 @@ export async function startSandboxGenerateImage(
         references: references.map((reference) => createHash("sha256").update(reference.data).digest("hex")),
         aspectRatio: body.aspectRatio ?? "",
         seed: body.seed ?? "",
+        // Keyed only when asked, so an image asked at the model's own size
+        // keeps the name it was saved under and a Run still finds it.
+        ...(body.resolution ? { resolution: body.resolution } : {}),
       }),
     )
     .digest("hex");
   const digest = key.slice(0, 12);
   const start = resultStart(body.prefix, body.prefixTyped, IMAGE_NAME_EXTENSION);
   const aspectRatio = body.aspectRatio as `${number}:${number}` | undefined;
+  const resolution = body.resolution;
   const jobs = resolved.jobs;
 
   // One request for these inputs at a time: two at once would both pay for
@@ -1221,10 +1229,10 @@ export async function startSandboxGenerateImage(
           prefix: start.typed,
           model,
           summary: jobSummary(body.prompt),
-          settings: jobSettings({ aspectRatio: body.aspectRatio }),
+          settings: imageJobSettings(body.aspectRatio, resolution),
         },
         async () => {
-          const started = await jobs.start({ prompt, references, aspectRatio, seed });
+          const started = await jobs.start({ prompt, references, aspectRatio, resolution, seed });
           return { ...started, warnings: [...warnings, ...started.warnings] };
         },
       );
@@ -1233,7 +1241,7 @@ export async function startSandboxGenerateImage(
 
     let result: Awaited<ReturnType<typeof callImageModel>>;
     try {
-      result = await callImageModel(resolved.model, { prompt, references, aspectRatio, seed, signal });
+      result = await callImageModel(resolved.model, { prompt, references, aspectRatio, resolution, seed, signal });
     } catch (error) {
       throw new SandboxRequestError(502, error instanceof Error ? error.message : String(error));
     }

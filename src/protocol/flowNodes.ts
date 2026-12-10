@@ -259,7 +259,17 @@ function detailsPort(fields: readonly string[]): FlowPort {
 }
 
 const TEXT_DETAILS = ["model", "effort"] as const;
-const IMAGE_DETAILS = ["model", "take", "seed", "aspect_ratio", "reused", "cost", "cost_unit", "path"] as const;
+const IMAGE_DETAILS = [
+  "model",
+  "take",
+  "seed",
+  "aspect_ratio",
+  "resolution",
+  "reused",
+  "cost",
+  "cost_unit",
+  "path",
+] as const;
 const VIDEO_DETAILS = [
   "model",
   "take",
@@ -952,6 +962,7 @@ const generateImage = withPathInput(
       ...imageReferencePorts(),
       textPort("model"),
       textPort("aspect_ratio"),
+      textPort("resolution", "A size the model lists, such as 2k. Blank for its own."),
       textPort("prefix", "The start of the result's file name. Never a path, so it stays in the folder."),
     ],
     outputs: [
@@ -982,6 +993,8 @@ const generateImage = withPathInput(
     inputWidgets: [
       { portId: "model", type: "imageModel" },
       { portId: "aspect_ratio", type: "select", options: IMAGE_ASPECT_RATIOS, defaultValue: "1:1" },
+      // Blank is the model's own size; the card offers the picked model's.
+      { portId: "resolution", type: "select", options: [""], defaultValue: "" },
       { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
     ],
     capabilityFor: (config) => {

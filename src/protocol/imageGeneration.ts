@@ -22,6 +22,9 @@ export interface ImageRequest {
   prompt: string;
   references: Array<{ mediaType: string; data: Uint8Array }>;
   aspectRatio?: `${number}:${number}`;
+  // A size in the model's own name, as its list gives it (`2k`). Only a
+  // provider that makes each image as a job reads one.
+  resolution?: string;
   seed?: number;
   signal?: AbortSignal;
 }
@@ -53,7 +56,10 @@ export async function callImageModel(model: ProviderImageModel, request: ImageRe
   return {
     mediaType: result.image.mediaType,
     data: result.image.uint8Array,
-    warnings: result.warnings.map(describeWarning),
+    warnings: [
+      ...(request.resolution ? [`resolution: ${model.modelId} takes no size, so it made its own`] : []),
+      ...result.warnings.map(describeWarning),
+    ],
     notes: Object.values(result.providerMetadata ?? {}).flatMap((record) => imagesOf(record).flatMap(notesOf)),
     providerMetadata: result.providerMetadata,
     cost: costOf(result.providerMetadata),

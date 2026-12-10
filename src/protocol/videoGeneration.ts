@@ -3,6 +3,7 @@ import type { GenerationCost, JobSettings, ModelSetting, ModelSettingValue } fro
 import { isAspectRatio } from "./aspectRatio.ts";
 import type { FrameKind } from "./flowNodes.ts";
 import { describeWarning, notesOf } from "./imageGeneration.ts";
+import { isImageResolution } from "./imageResolution.ts";
 import { resolutionName, resolutionShortSide } from "./videoResolution.ts";
 
 /**
@@ -127,6 +128,16 @@ export function jobSettings(raw: unknown): JobSettings {
     ...(typeof aspectRatio === "string" && isAspectRatio(aspectRatio) ? { aspectRatio } : {}),
     ...(side ? { resolution: resolutionName(side) } : {}),
     ...(typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? { duration: seconds } : {}),
+  };
+}
+
+/** An image job's settings: its ratio, read as a clip's is, and its size as
+ * the model names it. An image model's 2k is a long side, no video size, so
+ * it is never read as one. */
+export function imageJobSettings(aspectRatio: unknown, resolution: unknown): JobSettings {
+  return {
+    ...jobSettings({ aspectRatio }),
+    ...(typeof resolution === "string" && isImageResolution(resolution) ? { resolution } : {}),
   };
 }
 

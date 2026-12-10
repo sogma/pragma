@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
@@ -171,6 +172,39 @@ describe("performSandboxGenerateImage", () => {
       [path.basename(first.path), path.basename(second.path)].sort(),
     );
     expect(calls[1].seed).toBe(42);
+  });
+
+  // A Flow saved before sizes keeps finding its images: a size only enters
+  // the digest once one is asked.
+  it("names an image at the model's own size as before, and one at an asked size apart", async () => {
+    await grantCapability(space, flow.subject, "generateImage:space:art");
+    const own = await performSandboxGenerateImage(space, flow, body(), undefined, resolve);
+    const digest = createHash("sha256")
+      .update(
+        JSON.stringify({
+          model: "test/m",
+          prompt: "A neon city at dusk, rain on the glass",
+          references: [],
+          aspectRatio: "16:10",
+          seed: "",
+        }),
+      )
+      .digest("hex")
+      .slice(0, 12);
+    expect(own.path).toBe(`art/_${digest}_0001.png`);
+
+    const sized = await performSandboxGenerateImage(space, flow, body({ resolution: "2k" }), undefined, resolve);
+    expect(sized).toMatchObject({ reused: false });
+    expect(sized.path).not.toBe(own.path);
+    // A model the SDK calls takes no size name, so it says it made its own.
+    expect(sized.warnings).toContainEqual(expect.stringMatching(/^resolution: .+ takes no size, so it made its own$/));
+  });
+
+  it("refuses a size that isn't a size name, before calling the model", async () => {
+    await grantCapability(space, flow.subject, "generateImage:space:art");
+    const asked = performSandboxGenerateImage(space, flow, body({ resolution: "2k/../x" }), undefined, resolve);
+    expect(await statusOf(asked)).toBe(400);
+    expect(calls).toHaveLength(0);
   });
 
   // Take N sends the node's seed plus N - 1, so a model that follows a seed
@@ -516,6 +550,22 @@ describe("an image a provider makes as a job", () => {
     const again = await performSandboxGenerateImage(space, flow, body(), undefined, resolveJobs, runner);
     expect(again).toMatchObject({ reused: true });
     expect(starts).toHaveLength(1);
+  });
+
+  it("sends an asked size to the job, whose record keeps what the provider says it used", async () => {
+    await grantCapability(space, flow.subject, "generateImage:space:art");
+    const { starts, resolveJobs, runner, records } = jobProvider(() => false);
+    const started = await startSandboxGenerateImage(
+      space,
+      flow,
+      body({ resolution: "2k" }),
+      undefined,
+      resolveJobs,
+      runner,
+    );
+    if ("found" in started) throw new Error("expected a job");
+    expect(starts).toEqual([expect.objectContaining({ resolution: "2k" })]);
+    expect([...records.values()][0]?.settings).toEqual({ aspectRatio: "3:2" });
   });
 
   it("records the id the start was sent with on its job", async () => {

@@ -1285,8 +1285,8 @@ export interface GroupedModelOption extends ModelOption {
   effortLevels?: EffortLevel[];
   references?: ReferenceCounts;
   frames?: FrameKind[];
-  // A video model's sizes in its catalog's own names; empty for one that
-  // takes no size.
+  // A model's sizes in its catalog's own names; empty for one that takes no
+  // size.
   resolutions?: string[];
   settings?: ModelSetting[];
 }
@@ -1936,6 +1936,7 @@ export interface ChatImageRequestBody {
   prompt: string;
   model?: string;
   aspectRatio?: string;
+  resolution?: string;
   references?: ChatImageReference[];
 }
 
@@ -2524,6 +2525,9 @@ export interface GenerateImageRequestBody extends JobStartRequestBody {
   references: ReferenceImagePayload[];
   model?: string;
   aspectRatio?: string;
+  // A size in the model's own name, as its list gives it; absent for the
+  // model's own.
+  resolution?: string;
   seed?: string;
   take?: string;
   newTake?: boolean;

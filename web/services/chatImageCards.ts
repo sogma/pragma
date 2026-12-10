@@ -47,9 +47,10 @@ export interface ImageModelPick {
   /** Whether a Generate must wait for a pick: the list has models, and
    * neither a pick nor a default names one. */
   needsPick(): boolean;
-  /** The model a Generate goes to, by its name, and how many reference
-   * images it takes, undefined where unknown; undefined with no model. */
-  takes(): { model: string; images: number | undefined } | undefined;
+  /** The model a Generate goes to, by its name, how many reference images
+   * it takes, undefined where unknown, and the sizes it lists, by their own
+   * names; undefined with no model. */
+  takes(): { model: string; images: number | undefined; resolutions?: readonly string[] } | undefined;
   /** Calls `listener` as the pick, or the models it's among, change. */
   onChange(listener: () => void): void;
 }
@@ -328,8 +329,29 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       pick: () => {},
     });
     ratio.show(image.aspectRatio ?? "1:1");
+    // The sizes the picked model lists, its own first; no chip for a model
+    // that lists none, and a pick the next model lacks goes back to its own.
+    let size = "";
+    const sizeChip = () => {
+      const listed = model.takes()?.resolutions ?? [];
+      if (!listed.includes(size)) size = "";
+      const chip = document.createElement("button");
+      chip.className = "flat-button chat-image-chip";
+      chip.hidden = listed.length === 0;
+      const choices = [{ value: "", label: "Default size" }, ...listed.map((value) => ({ value, label: value }))];
+      const picker = wireChoicePicker(chip, choices, {
+        role: "Resolution",
+        contextMenu: deps.contextMenu,
+        pick: (value) => {
+          size = value;
+        },
+      });
+      picker.show(size);
+      return chip;
+    };
+    let sizeButton = sizeChip();
     const options = part("chat-image-options");
-    options.append(model.button, ratioButton);
+    options.append(model.button, ratioButton, sizeButton);
     const note = part("chat-image-note");
     const references = referenceRow(
       place,
@@ -343,7 +365,12 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         references.held().map((reference) => reference.pin),
       );
     };
-    model.onChange(updateNote);
+    model.onChange(() => {
+      updateNote();
+      const next = sizeChip();
+      sizeButton.replaceWith(next);
+      sizeButton = next;
+    });
     updateNote();
     const made = part("chat-image-tiles");
     const actions = part("chat-confirm-actions");
@@ -451,6 +478,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
             prompt: prompt.value.trim(),
             ...(model.ref() && { model: model.ref() }),
             aspectRatio: ratio.value,
+            ...(size && { resolution: size }),
             ...(references.held().length && { references: references.held() }),
           });
         } catch (error) {

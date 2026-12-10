@@ -293,6 +293,7 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
         references: readReferences(request.references),
         model: typeof request.model === "string" ? request.model : undefined,
         aspectRatio: typeof request.aspectRatio === "string" ? request.aspectRatio : undefined,
+        resolution: typeof request.resolution === "string" ? request.resolution : undefined,
         seed: typeof request.seed === "string" ? request.seed : undefined,
         take: typeof request.take === "string" ? request.take : undefined,
         newTake: request.newTake === true || undefined,

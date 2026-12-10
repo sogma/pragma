@@ -1005,6 +1005,7 @@ describe("pickers", () => {
       "take",
       "seed",
       "aspect_ratio",
+      "resolution",
       "reused",
       "cost",
       "cost_unit",

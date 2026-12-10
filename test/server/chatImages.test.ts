@@ -140,6 +140,17 @@ describe("makeChatImage", () => {
     expect(readdirSync(space)).toEqual([]);
   });
 
+  it("sends the card's size to a job model, and refuses one that isn't a size name before anything is paid for", async () => {
+    const { starts, seams } = jobProvider(made);
+    await makeChatImage(space, { ...request, resolution: "2k" }, undefined, seams);
+    expect(starts).toEqual([{ prompt: request.prompt, references: [], aspectRatio: "16:9", resolution: "2k" }]);
+    expect(await refusal(makeChatImage(space, { ...request, resolution: "2 k" }, undefined, seams))).toEqual([
+      400,
+      `Resolution "2 k" isn't a size name, such as 2k`,
+    ]);
+    expect(starts).toHaveLength(1);
+  });
+
   it("says why a job ended without its image", async () => {
     const { records, seams } = jobProvider(async () => ({ status: "failed", error: "Content flagged." }));
     expect(await refusal(makeChatImage(space, request, undefined, seams))).toEqual([502, "Content flagged."]);

@@ -139,6 +139,16 @@ describe("appMode", () => {
     expect(deps.persistGraph).toHaveBeenCalledTimes(1);
   });
 
+  it("offers a Generate Image's resolution as the sizes its model lists, the model's own first", () => {
+    const generated = node("generateImage", { model: "higgsfield/flux_2" }, ["resolution"]);
+    const modelFields = fakeModelFields();
+    modelFields.resolutionLists.set("higgsfield/flux_2", ["1k", "2k"]);
+    const { appMode, elements, opened } = setup([generated], { modelFields });
+    appMode.setActive(true);
+    (elements.appModePane.querySelector(".flow-config-field button.picker") as HTMLButtonElement).click();
+    expect((opened[0].items ?? []).map((item) => item.label)).toEqual(["Default", "1k", "2k"]);
+  });
+
   it("describes an exposed input over its field, and no output", () => {
     // `path` names the output: App mode matches an exposed id to an output first.
     const resolve = node("resolvePath", { base: "notes/" }, ["base", "path"]);
