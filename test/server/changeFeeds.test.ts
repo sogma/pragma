@@ -1,7 +1,7 @@
 import { mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createLocalChangeFeeds } from "../../src/server/changeFeeds.ts";
+import { type ChangeFeeds, createLocalChangeFeeds, type LocalChangeFeedOptions } from "../../src/server/changeFeeds.ts";
 import { tempDir } from "../support/isolation.ts";
 
 // Real folders and real timers: what is under test is whether a change on
@@ -49,6 +49,88 @@ describe.each([
     await new Promise((resolve) => setTimeout(resolve, 200));
     await writeFile(path.join(root, ".git", "index"), "x", "utf8");
     expect(await changesFrom(() => feeds.version(root), first, 400)).toBe(false);
+  });
+});
+
+// A save that renames a new file over the old one, as Pragma's own saves do,
+// is a change every time, not only the first; so is anything in a folder
+// made, moved in or removed after the watch began.
+describe("a watched tree", () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function watched(options: LocalChangeFeedOptions = {}): Promise<ChangeFeeds> {
+    const feeds = createLocalChangeFeeds({ poll: false, ...options });
+    feeds.version(root);
+    await pause(200);
+    return feeds;
+  }
+
+  // Waits out a change's later events too, so the next change starts from a
+  // version nothing earlier still moves.
+  async function seen(feeds: ChangeFeeds, change: () => Promise<unknown>, within?: number): Promise<boolean> {
+    const before = feeds.version(root);
+    await change();
+    const moved = await changesFrom(() => feeds.version(root), before, within);
+    await pause(150);
+    return moved;
+  }
+
+  async function replace(file: string, text: string): Promise<void> {
+    const temp = path.join(path.dirname(file), `.${path.basename(file)}.tmp`);
+    await writeFile(temp, text, "utf8");
+    await rename(temp, file);
+  }
+
+  it("moves its version at every save of a file, whether the save replaces it or writes into it", async () => {
+    const file = path.join(root, "notes", "a.md");
+    await writeFile(file, "0", "utf8");
+    const feeds = await watched();
+    for (const text of ["1", "2", "3"]) expect(await seen(feeds, () => replace(file, text))).toBe(true);
+    for (const text of ["4", "5"]) expect(await seen(feeds, () => writeFile(file, text, "utf8"))).toBe(true);
+  });
+
+  it("follows the folders made after it began", async () => {
+    const feeds = await watched();
+    const deep = path.join(root, "drafts", "one", "two");
+    expect(await seen(feeds, () => mkdir(deep, { recursive: true }))).toBe(true);
+    expect(await seen(feeds, () => writeFile(path.join(deep, "a.md"), "", "utf8"))).toBe(true);
+  });
+
+  it("follows a folder moved in, and lets go of one moved out", async () => {
+    const outside = tempDir("pragma-outside-");
+    await mkdir(path.join(outside, "moved", "inner"), { recursive: true });
+    await writeFile(path.join(outside, "moved", "inner", "a.md"), "0", "utf8");
+    const feeds = await watched();
+    expect(await seen(feeds, () => rename(path.join(outside, "moved"), path.join(root, "moved")))).toBe(true);
+    expect(await seen(feeds, () => writeFile(path.join(root, "moved", "inner", "a.md"), "1", "utf8"))).toBe(true);
+    expect(await seen(feeds, () => rename(path.join(root, "moved"), path.join(outside, "back")))).toBe(true);
+    const writeOutside = () => writeFile(path.join(outside, "back", "inner", "a.md"), "2", "utf8");
+    expect(await seen(feeds, writeOutside, 400)).toBe(false);
+  });
+
+  // Polling hears no write into a file, so the last one here shows the
+  // folders are still watched.
+  it("keeps watching when folders come and go faster than it can watch them", async () => {
+    const file = path.join(root, "notes", "a.md");
+    await writeFile(file, "0", "utf8");
+    const feeds = await watched();
+    await Promise.all(
+      Array.from({ length: 20 }, async (_, index) => {
+        const folder = path.join(root, `brief-${index}`);
+        await mkdir(path.join(folder, "inner"), { recursive: true });
+        await rm(folder, { recursive: true });
+      }),
+    );
+    await pause(200);
+    expect(await seen(feeds, () => writeFile(file, "1", "utf8"))).toBe(true);
+  });
+
+  it("falls back to polling when its root is replaced, and follows the new one", async () => {
+    const feeds = await watched({ pollMs: 50 });
+    await rm(root, { recursive: true });
+    await mkdir(root);
+    await pause(300);
+    expect(await seen(feeds, () => writeFile(path.join(root, "new.md"), "", "utf8"))).toBe(true);
   });
 });
 
