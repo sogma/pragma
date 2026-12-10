@@ -157,7 +157,7 @@ describe("Copy path in an entry's menu", () => {
     installed.dispose();
   });
 
-  it("wears no icons unless asked, and then its folder's mark", () => {
+  it("wears no icons unless asked, and then its folder's shape", () => {
     const { menus, items, installed } = setup();
     menus.register("iconed", [copyPathItem({ group: "copy", icons: true })]);
     const icons = (item: ResolvedMenuItem) => [item.icon, item.glyph, item.entryIcon?.glyph];
@@ -171,11 +171,11 @@ describe("Copy path in an entry's menu", () => {
     const inSpace = iconed({ node: { type: "directory", path: "projects" } });
     expect([inSpace, ...(inSpace.submenu ?? [])].map(icons)).toEqual([
       [true, "var(--icon-copy)", undefined],
-      [true, undefined, "space"],
+      [true, "var(--icon-space)", undefined],
       [true, "var(--icon-hard-drive)", undefined],
     ]);
     const inLibrary = iconed({ root: { library: "personas" }, node: { type: "file", path: "lib:personas/a.png" } });
-    expect(inLibrary.submenu?.[0].entryIcon).toEqual({ glyph: "library" });
+    expect(inLibrary.submenu?.[0].glyph).toBe("var(--icon-library)");
     installed.dispose();
   });
 

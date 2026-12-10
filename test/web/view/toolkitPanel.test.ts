@@ -4,7 +4,7 @@ import type { TextToolkitInfo } from "../../../src/protocol/api.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import type { ToolkitInvocation, ToolkitRow, ToolkitRun } from "../../../web/flow/toolkitAction.ts";
 import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
-import type { ContextMenuService, MenuItem, MenuOpenOptions } from "../../../web/services/menus.ts";
+import type { ContextMenuService, MenuOpenOptions } from "../../../web/services/menus.ts";
 import { createToolkitPanel, TOOLKIT_FILE_MENU } from "../../../web/view/toolkitPanel.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 
@@ -254,8 +254,7 @@ describe("createToolkitPanel", () => {
     const options = menuOpen.mock.calls[0][0];
     expect(options.at).toEqual({ x: 10, y: 20 });
     const rows = options.items ?? [];
-    const glyph = (row: MenuItem) => (typeof row.entryIcon === "function" ? undefined : row.entryIcon?.glyph);
-    expect(rows.map((row) => [row.label, row.icon && glyph(row), row.rightClickMenu])).toEqual([
+    expect(rows.map((row) => [row.label, row.icon && row.entryIcon?.glyph, row.rightClickMenu])).toEqual([
       ["rewrite", "flow", { menu: TOOLKIT_FILE_MENU, arg: { file: "tools/rewrite.flow.html" } }],
       ["lyrics", "class", { menu: TOOLKIT_FILE_MENU, arg: { file: "songs/tools/lyrics.class.html" } }],
     ]);

@@ -47,10 +47,10 @@ export interface MenuItem {
   // An icon slot before the label, styled through `className` and `data`.
   icon?: boolean;
   // The entry the icon slot draws, as every surface draws that entry.
-  entryIcon?: EntryIcon | ((context: CommandContext, arg: unknown) => EntryIcon | undefined);
+  entryIcon?: EntryIcon;
   // The glyph the icon slot draws for a row that stands for no entry, a
   // token from styles/icons.css: `var(--icon-…)`.
-  glyph?: string;
+  glyph?: string | ((context: CommandContext, arg: unknown) => string | undefined);
   // Trailing muted text: a value, a hint.
   detail?: string;
   // A second line under the label: what picking the row means.
@@ -301,7 +301,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
       if (submenu && submenu.length === 0) continue;
       const tiles = typeof item.tiles === "function" ? item.tiles(context, arg) : item.tiles;
       if (tiles && tiles.length === 0) continue;
-      const entryIcon = typeof item.entryIcon === "function" ? item.entryIcon(context, arg) : item.entryIcon;
+      const glyph = typeof item.glyph === "function" ? item.glyph(context, arg) : item.glyph;
       const label =
         typeof item.label === "function"
           ? item.label(context, arg)
@@ -319,9 +319,9 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         toggle: item.toggle,
         disabled: inapplicable || (item.disabled ? item.disabled(context, arg) : undefined),
         className: item.className,
-        icon: item.icon ?? (entryIcon !== undefined || item.glyph !== undefined),
-        entryIcon,
-        glyph: item.glyph,
+        icon: item.icon ?? (item.entryIcon !== undefined || glyph !== undefined),
+        entryIcon: item.entryIcon,
+        glyph,
         detail: item.detail,
         description: item.description,
         tooltip: item.tooltip,

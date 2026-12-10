@@ -820,15 +820,13 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     {
       command: "space.reveal",
       group: "view",
-      className: SLOT_SIZED,
-      entryIcon: { glyph: "space" },
+      glyph: "var(--icon-space)",
       when: (_, arg) => onTile(arg),
     },
     {
       command: "library.show",
       group: "view",
-      className: SLOT_SIZED,
-      entryIcon: { glyph: "library" },
+      glyph: "var(--icon-library)",
       when: (_, arg) => onTile(arg),
     },
     {

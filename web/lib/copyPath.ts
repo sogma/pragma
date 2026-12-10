@@ -17,11 +17,9 @@ import {
 } from "../../src/protocol/agentsAddress.ts";
 import { formatPragmaUrl } from "../../src/protocol/pragmaUrl.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
-import type { EntryIcon } from "../core/paths.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import { type Disposable, DisposableStore, listen } from "./disposable.ts";
-import { SLOT_SIZED } from "./dom.ts";
 
 export const COPY_PATH = "path.copy";
 export const COPY_SYSTEM_PATH = "path.copySystemPath";
@@ -68,20 +66,17 @@ export function copyPathItem(options: { group?: string; arg?: unknown; icons?: b
       command: COPY_PATH,
       arg,
       label: (_, entry) => `from ${folderCopiedFrom(copiedPathOf(entry) ?? "")}`,
-      ...(icons && {
-        className: SLOT_SIZED,
-        entryIcon: (_: unknown, entry: unknown) => folderIcon(copiedPathOf(entry) ?? ""),
-      }),
+      ...(icons && { glyph: (_: unknown, entry: unknown) => folderGlyph(copiedPathOf(entry) ?? "") }),
     },
     { command: COPY_SYSTEM_PATH, arg, label: "from system root", ...(icons && { glyph: "var(--icon-hard-drive)" }) },
   ];
   return { label: "Copy path", group, arg, submenu: rows, ...(icons && { glyph: "var(--icon-copy)" }) };
 }
 
-// The folder a path is copied from, wearing its mark as a source does.
-function folderIcon(path: string): EntryIcon {
-  if (isLibraryPath(path)) return { glyph: "library" };
-  return { glyph: isUserSkillAddress(path) ? "folder" : "space" };
+// The folder a path is copied from, in its source's shape.
+function folderGlyph(path: string): string {
+  if (isLibraryPath(path)) return "var(--icon-library)";
+  return isUserSkillAddress(path) ? "var(--icon-folder)" : "var(--icon-space)";
 }
 
 // A user skill's path is copied from `~`.
