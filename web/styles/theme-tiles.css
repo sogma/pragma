@@ -2,7 +2,7 @@
    app drawn in that theme under the current color scheme. */
 .theme-tiles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, 136px);
   gap: 14px 12px;
 }
 
