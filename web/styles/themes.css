@@ -10,23 +10,11 @@
    selectors in a part are as heavy as tokens.css's dark block, which this
    file follows in the cascade. */
 
-/* Stronger text, lines and accent, and the primary blue under white for
-   selected text and the menu row under the keys: 4.1:1, short of the 4.5:1
-   text needs, a deliberate pick of the brighter blue over the hover one.
-   Light keeps its backgrounds: a darker hover grey would take the palette
-   under 3:1. */
+/* The primary blue under white for selected text and the menu row under
+   the keys: 4.1:1, short of the 4.5:1 text needs, a deliberate pick of the
+   brighter blue over the hover one. Every other colour stays the scheme's. */
 html[data-theme="light"][data-color-theme="high-contrast"],
 html[data-theme="light"] [data-color-theme="high-contrast"] {
-  --border-color: #8f8f8f;
-  --border-muted: #b8b8b8;
-  --border-input: #767676;
-  --text-primary: #000;
-  --text-secondary: #262626;
-  --text-muted: #555;
-  --text-faint: #8a8a8a;
-  --color-accent: #0b3fbf;
-  --bg-card: color-mix(in srgb, var(--bg-primary), var(--text-primary) 5%);
-  --border-card: color-mix(in srgb, var(--bg-card), var(--text-primary) 22%);
   --selection-bg: var(--color-primary);
   --selection-ink: var(--text-on-primary);
   --menu-cursor-bg: var(--color-primary);
@@ -36,21 +24,6 @@ html[data-theme="light"] [data-color-theme="high-contrast"] {
 
 html[data-theme="dark"][data-color-theme="high-contrast"],
 html[data-theme="dark"] [data-color-theme="high-contrast"] {
-  --bg-primary: #000;
-  --bg-secondary: #0b0b0b;
-  --bg-hover: #262626;
-  --bg-selected: #383838;
-  --bg-inset: #050505;
-  --border-color: #707070;
-  --border-muted: #4d4d4d;
-  --border-input: #8a8a8a;
-  --text-primary: #fff;
-  --text-secondary: #dcdcdc;
-  --text-muted: #b0b0b0;
-  --text-faint: #7a7a7a;
-  --color-accent: #8cc0ff;
-  --bg-card: color-mix(in srgb, var(--bg-primary), var(--text-primary) 9%);
-  --border-card: color-mix(in srgb, var(--bg-card), var(--text-primary) 30%);
   --selection-bg: var(--color-primary);
   --selection-ink: var(--text-on-primary);
   --menu-cursor-bg: var(--color-primary);
