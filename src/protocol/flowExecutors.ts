@@ -237,6 +237,11 @@ export interface NodeExecutionContext {
   /** The first-use grant prompt, called before touching anything
    * capability-gated. Only UX: server-side enforcement is what gates. */
   ensureCapability: (capability: FlowCapabilityDeclaration) => Promise<boolean>;
+  /** Asks once, in one prompt, for every scope a generation's context at
+   * `address` would send from that the Flow may not yet: true once all are
+   * allowed. Absent where no one is present, and then the host sends only
+   * from scopes allowed already. */
+  ensureContext?: (address: string) => Promise<boolean>;
   /** The Table column a node's wired path comes straight from, which a run
    * sets for that node alone: the node asks for the column's grant, covering
    * every file the column names, in place of the file's. */
@@ -1170,9 +1175,10 @@ async function generationRequest(
   };
 }
 
-/** The address a generation's `context` pin brings, once the scope it sits
- * in is granted; undefined while nothing is wired into it. A connected "" is
- * no path, and a library has no scope to send from. */
+/** The address a generation's `context` pin brings, once the scopes it
+ * sends from are granted; undefined while nothing is wired into it. A
+ * connected "" is no path, and a library's file has no context to send.
+ * With no one present to ask, only the path's own scope must be granted. */
 async function wiredContext(
   node: FlowNodeInstance,
   inputs: Record<string, PortValue>,
@@ -1185,10 +1191,17 @@ async function wiredContext(
   if (!text) throw new Error(`${node.type} node has a context wired that carries no path`);
   const rooted = resolveDeclaredPath(dirnameOf(context.flowPath), text);
   if (isLibraryRoot(rooted.root)) throw new Error(`"${text}" is in a library, which has no context to send`);
+  const address = formatDeclaredPath(rooted);
+  if (context.ensureContext) {
+    if (!(await context.ensureContext(address))) {
+      throw new Error(`Permission denied to send the context of "${formatRootPath(rooted)}"`);
+    }
+    return address;
+  }
   const scope = { root: "space" as const, path: scopeOf(await context.scopes(""), rooted.path) };
   const granted = await context.ensureCapability({ type: "sendContext", path: formatDeclaredPath(scope) });
   if (!granted) throw new Error(`Permission denied to send files from "${formatRootPath(scope, true)}"`);
-  return formatDeclaredPath(rooted);
+  return address;
 }
 
 // The indicator is lit for the call alone. A call the run stopped isn't

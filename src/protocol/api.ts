@@ -2502,6 +2502,17 @@ export type SandboxGenerateObjectsRequestBody = SandboxRequestBody & GenerateObj
 
 export type SandboxGenerateRequestBody = SandboxRequestBody & GenerateRequestBody;
 
+// POST /api/sandbox/context-scopes: the scopes a generation's `context` at
+// that address would send from, as each folder's address, the path's own
+// first, for a run to ask for those not yet allowed before it generates.
+export interface SandboxContextScopesRequestBody extends SandboxRequestBody {
+  context: string;
+}
+
+export interface ContextScopesResponse {
+  scopes: string[];
+}
+
 // A reference image as a Generate node sends it, with the pin it came in
 // on, `image_<pin>`, which the prompt's mentions name.
 export interface ReferenceImagePayload extends PickedImagePayload {

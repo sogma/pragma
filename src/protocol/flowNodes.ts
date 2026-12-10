@@ -2169,7 +2169,7 @@ function isWiredAccess(use: PathUse): use is WiredAccess {
  * names a hidden entry. Each path is its own key, so a grant for one file
  * says nothing about another.
  *
- * A context's path is its scope's folder, which is always in the space. */
+ * A context's path is a scope's folder, the space's or a library's. */
 export function wiredCapability(
   access: ReadonlySet<WiredPin>,
   kind: WiredPin,
@@ -2178,7 +2178,7 @@ export function wiredCapability(
   if (!access.has(kind) || !isDeclaredAddress(path)) return undefined;
   const rooted = parseRootedPath(path);
   if (isHiddenPath(rooted.path)) return undefined;
-  if (kind === "context") return rooted.root === "space" ? { type: "sendContext", path } : undefined;
+  if (kind === "context") return { type: "sendContext", path };
   if (kind === "write") return { type: "writeDocument", path };
   if (kind === "read") return { type: "readFile", path };
   return { type: kind, path };

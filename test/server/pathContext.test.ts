@@ -2,9 +2,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ContextMessage } from "../../src/protocol/types.ts";
-import { CONTEXT_FILE_LIMIT, createPictureBudget, placeContext, readContext } from "../../src/server/pathContext.ts";
+import {
+  CONTEXT_FILE_LIMIT,
+  type ContextAllows,
+  contextScopes,
+  createPictureBudget,
+  placeContext,
+  readContext,
+} from "../../src/server/pathContext.ts";
 import { listRootPaths } from "../../src/server/tree.ts";
-import { tempDir } from "../support/isolation.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
+import { giveSpaceLibraries } from "../support/libraries.ts";
 
 // Conformance tests for docs/protocol.md's Context of a path, against a space
 // on disk: what goes, in which order, and what is left out or cut.
@@ -14,6 +22,7 @@ const WORLD_SCOPE = "---\npragma:\n  screenplay:\n    world: world/\n---\n\n";
 const SCENE = "projects/forbidden/story/screenplay/Sequence 1/130 Awakening.fountain";
 
 let space: string;
+let configDir: string;
 
 function write(relative: string, content: string): void {
   const file = path.join(space, ...relative.split("/"));
@@ -25,11 +34,11 @@ function write(relative: string, content: string): void {
 const said = (messages: readonly ContextMessage[], level: ContextMessage["level"]) =>
   messages.filter((message) => message.level === level).map((message) => message.text);
 
-async function contextOf(relative: string) {
+async function contextOf(relative: string, allows?: ContextAllows) {
   const listing = await listRootPaths(space);
   const place = placeContext(listing, relative);
   if (!place) throw new Error(`nothing at ${relative}`);
-  const read = await readContext(space, listing, place);
+  const read = await readContext(space, listing, place, { allows });
   return {
     scope: place.scope,
     files: read.files.map((file) => file.path),
@@ -40,6 +49,8 @@ async function contextOf(relative: string) {
 }
 
 beforeEach(() => {
+  // A context looks up the space's libraries, in the config.
+  configDir = isolateConfig();
   space = tempDir("pragma-context-");
   write("AGENTS.md", "# Space rules\n");
   write("top.md", "# Top\n");
@@ -102,7 +113,9 @@ describe("the context of a note", () => {
       "/projects/forbidden/story/README.md",
       "/projects/forbidden/story/world/characters/Lina.md",
     ]);
-    expect(warnings).toEqual(["Left out /projects/forbidden/loglines.md: it's outside /projects/forbidden/story/."]);
+    expect(warnings).toEqual([
+      "Left out /projects/forbidden/loglines.md: it's in /projects/forbidden/, which this Flow isn't allowed to send from.",
+    ]);
   });
 
   it("sends nothing a private note names, since what it names tells what it holds", async () => {
@@ -193,7 +206,7 @@ describe("the pictures a context's files show", () => {
     const listing = await listRootPaths(space);
     const place = placeContext(listing, relative);
     if (!place) throw new Error(`nothing at ${relative}`);
-    const read = await readContext(space, listing, place, createPictureBudget(firstPin));
+    const read = await readContext(space, listing, place, { pictures: createPictureBudget(firstPin) });
     return { read, warnings: said(read.messages, "warn") };
   }
 
@@ -227,9 +240,94 @@ describe("the pictures a context's files show", () => {
     ]);
     expect(warnings).toEqual(
       expect.arrayContaining([
-        "Left out /top.png: it's outside /projects/forbidden/story/.",
+        "Left out /top.png: it's in /, which this Flow isn't allowed to send from.",
         "Left out /projects/forbidden/story/world/characters/c.png: a call sends at most 2 pictures.",
       ]),
     );
+  });
+});
+
+describe("what a context sends from other scopes", () => {
+  const NOTE = "projects/forbidden/story/notes/costume.md";
+  const LINA = "projects/forbidden/story/world/characters/Lina.md";
+  let library: string;
+
+  function writeIn(root: string, relative: string, content: string): void {
+    const file = path.join(root, ...relative.split("/"));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
+
+  beforeEach(() => {
+    library = tempDir("pragma-context-library-");
+    giveSpaceLibraries(configDir, space, [{ id: "refs", label: "Refs", path: library, access: "read-only" }]);
+    writeIn(library, "cast/Lina.md", "# Lina in the library\n\n![Lina](Lina.png)\n");
+    writeIn(library, "cast/Lina.png", "library picture");
+    writeIn(library, "boards/AGENTS.md", `${SCOPE}# boards\n`);
+    writeIn(library, "boards/storm.png", "storm");
+    write(LINA, '# Lina\n\n<img src="lib:refs/boards/storm.png" width="300">\n');
+    write(
+      NOTE,
+      "[Lina](../world/characters/Lina.md), [in the library](lib:refs/cast/Lina.md), [loglines](../../loglines.md)\n",
+    );
+  });
+
+  const pictures = (read: Awaited<ReturnType<typeof contextOf>>["read"]) =>
+    read.files.flatMap((file) => (file.pictures ?? []).map(({ path, note }) => ({ path, note })));
+
+  it("leaves out what the path names in another scope, naming the folder to allow", async () => {
+    const { files, warnings, read } = await contextOf(NOTE);
+    expect(files).toEqual(["/projects/forbidden/story/AGENTS.md", "/projects/forbidden/story/README.md", `/${LINA}`]);
+    expect(pictures(read)).toEqual([]);
+    expect(warnings).toEqual([
+      "Left out lib:refs/cast/Lina.md: it's in lib:refs/, which this Flow isn't allowed to send from.",
+      "Left out /projects/forbidden/loglines.md: it's in /projects/forbidden/, which this Flow isn't allowed to send from.",
+      "Left out lib:refs/boards/storm.png: it's in lib:refs/boards/, which this Flow isn't allowed to send from.",
+    ]);
+  });
+
+  it("sends a note and a picture from each scope the Flow may send from, a library's included", async () => {
+    const allowed = new Set(["lib:refs", "space:projects/forbidden"]);
+    const { files, warnings, read } = await contextOf(NOTE, (scope) => allowed.has(scope));
+    expect(files).toEqual([
+      "/projects/forbidden/story/AGENTS.md",
+      "/projects/forbidden/story/README.md",
+      `/${LINA}`,
+      "lib:refs/cast/Lina.md",
+      "/projects/forbidden/loglines.md",
+    ]);
+    expect(pictures(read)).toEqual([{ path: "lib:refs/cast/Lina.png", note: "lib:refs/cast/Lina.md" }]);
+    const [sent] = read.files.flatMap((file) => file.pictures ?? []);
+    expect(Buffer.from(sent.data, "base64").toString()).toBe("library picture");
+    expect(warnings).toEqual([
+      "Left out lib:refs/boards/storm.png: it's in lib:refs/boards/, which this Flow isn't allowed to send from.",
+    ]);
+  });
+
+  it("keeps its own scope's AGENTS.md and README to the scope's folder, whatever else it may send from", async () => {
+    write("projects/forbidden/README.md", "# Forbidden\n");
+    write("projects/forbidden/pre-prod/AGENTS.md", `${SCOPE}# pre-prod\n`);
+    write("projects/forbidden/pre-prod/costume/Lina.md", "[Lina](../../story/world/characters/Lina.md)\n");
+    const { files, warnings } = await contextOf("projects/forbidden/pre-prod/costume/Lina.md", () => true);
+    expect(files).toEqual(["/projects/forbidden/pre-prod/AGENTS.md", `/${LINA}`]);
+    expect(warnings).toEqual(["Left out /projects/forbidden/README.md: it's outside /projects/forbidden/pre-prod/."]);
+  });
+
+  it("names every scope the context would send from, its own first, never a hidden one, for a run to ask for", async () => {
+    writeIn(library, ".drafts/AGENTS.md", `${SCOPE}# drafts\n`);
+    writeIn(library, ".drafts/Lina.md", "# Hidden\n");
+    write(
+      NOTE,
+      "[Lina](../world/characters/Lina.md), [in the library](lib:refs/cast/Lina.md), [loglines](../../loglines.md), [draft](lib:refs/.drafts/Lina.md)\n",
+    );
+    const listing = await listRootPaths(space);
+    const place = placeContext(listing, NOTE);
+    if (!place) throw new Error(`nothing at ${NOTE}`);
+    expect(await contextScopes(space, listing, place)).toEqual([
+      "space:projects/forbidden/story",
+      "lib:refs/boards",
+      "lib:refs",
+      "space:projects/forbidden",
+    ]);
   });
 });

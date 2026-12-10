@@ -10,12 +10,14 @@ import { LOOK_REACH } from "../../src/server/contextLook.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import {
   declaresCapability,
+  performSandboxContextScopes,
   performSandboxGenerate,
   performSandboxGenerateOptions,
   readSandboxDocument,
   SandboxRequestError,
 } from "../../src/server/sandbox.ts";
-import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
+import { giveSpaceLibraries } from "../support/libraries.ts";
 
 // The model call itself is stubbed: what's checked is which files reach it,
 // and that nothing does before the scope they come from is allowed.
@@ -44,12 +46,15 @@ function flow(wired: boolean): string {
 }
 
 let space: string;
+let configDir: string;
 
-function write(relative: string, content: string): void {
-  const file = path.join(space, ...relative.split("/"));
+function writeIn(root: string, relative: string, content: string): void {
+  const file = path.join(root, ...relative.split("/"));
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, content);
 }
+
+const write = (relative: string, content: string) => writeIn(space, relative, content);
 
 async function statusOf(promise: Promise<unknown>): Promise<number | undefined> {
   try {
@@ -61,7 +66,7 @@ async function statusOf(promise: Promise<unknown>): Promise<number | undefined> 
 }
 
 beforeEach(() => {
-  isolateConfig();
+  configDir = isolateConfig();
   space = tempSpace("pragma-sandbox-context-");
   write("tools/wired.flow.html", flow(true));
   write("tools/unwired.flow.html", flow(false));
@@ -116,12 +121,13 @@ describe("a generation's images", () => {
 });
 
 describe("a generation's context", () => {
-  it("may be asked for, per scope, only while the Flow wires its context pin", async () => {
+  it("may be asked for, per scope, the space's or a library's, only while the Flow wires its context pin", async () => {
     const wired = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     const unwired = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");
     expect(declaresCapability(wired, "sendContext:space:projects/story")).toBe(true);
     expect(declaresCapability(unwired, "sendContext:space:projects/story")).toBe(false);
-    expect(declaresCapability(wired, "sendContext:lib:footage/x")).toBe(false);
+    expect(declaresCapability(wired, "sendContext:lib:footage/x")).toBe(true);
+    expect(declaresCapability(unwired, "sendContext:lib:footage/x")).toBe(false);
   });
 
   it("sends nothing until both the generation and the scope are allowed, then sends the scope's files", async () => {
@@ -286,5 +292,62 @@ describe("a generation's context", () => {
     const result = await performSandboxGenerate(space, doc, { instruction: "Go." });
     expect(vi.mocked(runGenerate).mock.calls[0][2]).toBeUndefined();
     expect(result).toEqual({ reply: "Shot 1", model: "m" });
+  });
+});
+
+describe("a generation's context from other scopes", () => {
+  const NOTE = "space:projects/story/notes/costume.md";
+  const HOME = ["/projects/story/AGENTS.md", "/projects/story/README.md"];
+
+  beforeEach(() => {
+    const library = tempDir("pragma-sandbox-library-");
+    giveSpaceLibraries(configDir, space, [{ id: "refs", label: "Refs", path: library, access: "read-only" }]);
+    writeIn(library, "cast/Mara.md", "# Mara\n\n![Mara](Mara.png)\n");
+    writeIn(library, "cast/Mara.png", "picture");
+    write("projects/story/notes/costume.md", "[Mara](lib:refs/cast/Mara.md)\n");
+  });
+
+  it("sends a library's note, and the picture it shows, only once the Flow may send from the library", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
+    const body = { instruction: "Dress her.", context: NOTE };
+
+    const before = await performSandboxGenerate(space, doc, body);
+    expect(before.context?.files).toEqual(HOME);
+    expect(before.context?.messages).toEqual([
+      {
+        level: "warn",
+        text: "Left out lib:refs/cast/Mara.md: it's in lib:refs/, which this Flow isn't allowed to send from.",
+      },
+    ]);
+
+    await grantCapability(space, doc.subject, "sendContext:lib:refs");
+    const after = await performSandboxGenerate(space, doc, body);
+    expect(after.context?.files).toEqual([...HOME, "lib:refs/cast/Mara.md"]);
+    expect(after.context?.pictures).toEqual(["lib:refs/cast/Mara.png"]);
+    expect(after.context?.messages).toEqual([]);
+  });
+
+  it("names the scopes it would send from, the path's own first, to a Flow that may generate", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    expect(await statusOf(performSandboxContextScopes(space, doc, NOTE))).toBe(403);
+    await grantCapability(space, doc.subject, "generateText");
+    expect(await performSandboxContextScopes(space, doc, NOTE)).toEqual({
+      scopes: ["space:projects/story", "lib:refs"],
+    });
+    expect(runGenerate).not.toHaveBeenCalled();
+  });
+
+  it("names none for a Flow that wires no context, a path that names nothing, or a library's", async () => {
+    const unwired = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");
+    await grantCapability(space, unwired.subject, "generateText");
+    expect(await statusOf(performSandboxContextScopes(space, unwired, NOTE))).toBe(400);
+
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    expect(await statusOf(performSandboxContextScopes(space, doc, "space:projects/story/gone.md"))).toBe(404);
+    expect(await statusOf(performSandboxContextScopes(space, doc, "lib:refs/cast/Mara.md"))).toBe(400);
+    expect(await statusOf(performSandboxContextScopes(space, doc, 7))).toBe(400);
   });
 });

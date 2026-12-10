@@ -254,6 +254,13 @@ export async function runToolkitAction(
     flowPath: file.path,
     pickedImages: new Map(),
     ensureCapability: async (capability) => deps.broker.ensure(brokerCapability(capability, file.path), subject),
+    ensureCapabilities: async (needs) =>
+      (
+        await deps.broker.ensureAll(
+          needs.map((need) => brokerCapability(need, file.path)),
+          subject,
+        )
+      ).allowed,
     beginLlmActivity: (model) => deps.modelConsole.beginLlmActivity(model),
     endLlmActivity: (model) => deps.modelConsole.endLlmActivity(model),
     signal,

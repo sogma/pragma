@@ -14,6 +14,7 @@ import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import {
   type AddRowResponse,
   type ClipFacts,
+  type ContextScopesResponse,
   EFFORT_LEVELS,
   type GenerateImageRequestBody,
   type GenerateImageResponse,
@@ -27,6 +28,7 @@ import {
   type GenerateVideoResponse,
   isEffortLevel,
   type ReferenceImagePayload,
+  type RootPathsResponse,
   type SandboxKind,
   type SandboxReadResult,
   type SandboxUpdateRowRequestBody,
@@ -117,7 +119,15 @@ import { type JobOutcome, type JobRunner, jobRunner, type NewJob } from "./jobRu
 import { type JobRecord, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
 import { type ModelSupport, modelSupport, supportWith } from "./modelSupport.ts";
-import { createPictureBudget, type PictureBudget, placeContext, readContext } from "./pathContext.ts";
+import {
+  type ContextAllows,
+  type ContextPlace,
+  contextScopes,
+  createPictureBudget,
+  type PictureBudget,
+  placeContext,
+  readContext,
+} from "./pathContext.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
@@ -816,17 +826,15 @@ interface RequestContext {
   pictures: PictureBudget;
 }
 
-/** The files a generation request's `context` starts from, once the scope
- * its path sits in is granted, and the look further in that scope's folder.
- * Undefined for a request without one. The scope is worked out here, never
- * taken from the request, so a grant covers only its folder. */
-async function requestContext(
+/** Where a request's `context` path leads, and the grant for the scope it
+ * sits in, which the Flow may hold only while it wires a context pin. The
+ * scope is worked out here, never taken from the request, so a grant covers
+ * only its folder. */
+async function placeRequested(
   spaceRoot: string,
   doc: SandboxDocument,
-  body: GenerateRequestBody,
-): Promise<RequestContext | undefined> {
-  const address: unknown = body.context;
-  if (address === undefined) return undefined;
+  address: unknown,
+): Promise<{ listing: RootPathsResponse; place: ContextPlace; key: string }> {
   if (typeof address !== "string" || !address.trim()) throw new SandboxRequestError(400, "context must be a path");
   const target = resolveDeclared(doc, address);
   if (isLibraryRoot(target.root)) {
@@ -837,11 +845,31 @@ async function requestContext(
   if (!place) throw new SandboxRequestError(404, noFileAt(formatRootPath(target)));
   const capability = wiredCapability(doc.wired, "context", formatDeclaredPath({ root: "space", path: place.scope }));
   if (!capability) throw new SandboxRequestError(400, `${doc.label} has no context pin with a wire`);
-  await requireGranted(spaceRoot, doc, flowCapabilityKey(capability));
+  return { listing, place, key: flowCapabilityKey(capability) };
+}
+
+/** The files a generation request's `context` starts from, once the scope
+ * its path sits in is granted, and the look further in that scope's folder.
+ * Undefined for a request without one. A file or picture from another
+ * scope goes only while the Flow holds that scope's grant: with no one
+ * present to ask, the rest is left out and said. */
+async function requestContext(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  body: GenerateRequestBody,
+): Promise<RequestContext | undefined> {
+  if (body.context === undefined) return undefined;
+  const { listing, place, key } = await placeRequested(spaceRoot, doc, body.context);
+  await requireGranted(spaceRoot, doc, key);
+  const granted = new Set(await grantedCapabilities(spaceRoot, doc.subject));
+  const allows: ContextAllows = (scope) => {
+    const capability = wiredCapability(doc.wired, "context", scope);
+    return capability !== undefined && granted.has(flowCapabilityKey(capability));
+  };
   // A context's pictures are labeled past every image pin the node sent.
   const sentPins = Object.keys(body.images ?? {}).map((key) => Number(/^image_(\d+)$/.exec(key)?.[1] ?? 0));
   const pictures = createPictureBudget(Math.max(0, ...sentPins) + 1);
-  const { files, messages } = await readContext(spaceRoot, listing, place, pictures);
+  const { files, messages } = await readContext(spaceRoot, listing, place, { pictures, allows });
   const shown = formatRootPath({ root: "space", path: place.path }, place.type === "directory");
   // The look reaches as far as the level the generation will run at.
   const look = await lookFurther(
@@ -849,9 +877,22 @@ async function requestContext(
     listing,
     place,
     files.map((file) => file.path),
-    { effort: generationEffort(body.model, body.effort), pictures },
+    { effort: generationEffort(body.model, body.effort), pictures, allows },
   );
   return { shown, files, messages, look, pictures };
+}
+
+/** Every scope a generation's `context` would send from, its path's own
+ * first, so a run can ask for those not yet allowed, in one prompt, before
+ * its call. Answered only to a Flow that may generate. */
+export async function performSandboxContextScopes(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  context: unknown,
+): Promise<ContextScopesResponse> {
+  await requireGenerate(spaceRoot, doc);
+  const { listing, place } = await placeRequested(spaceRoot, doc, context);
+  return { scopes: await contextScopes(spaceRoot, listing, place) };
 }
 
 // A model that takes no tools answers from the starting files alone, and the

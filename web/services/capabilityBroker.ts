@@ -7,7 +7,7 @@
 // and open dialog belong to that surface, never to a global active document.
 
 import { localDay, localDayAfter, parseLocalDay } from "../../src/protocol/localDay.ts";
-import { basenameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
+import { basenameOf, isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { ColumnShown } from "../../src/protocol/types.ts";
 import type { SandboxKind } from "../core/apiClient.ts";
 import { type EntryIcon, folderTitle, stripExtension, treePath } from "../core/paths.ts";
@@ -80,6 +80,13 @@ const shown = (path: string | undefined): string | undefined => (path === undefi
 const rootTitle = (path: string | undefined): string | undefined =>
   path !== undefined && treePath(path) === "" ? folderTitle(path) : undefined;
 
+// The Permissions panel's target is text where a prompt draws a chip, so a
+// library's root is named there too, never by its `lib:` id.
+const rowTarget = (path: string | undefined): string | undefined =>
+  path !== undefined && isLibraryPath(path) && parseRootedPath(path).path === ""
+    ? folderTitle(path)
+    : (rootTitle(path) ?? shown(path));
+
 // What each capability asks for, in the writer's terms: the words after
 // "Grant <Flow> permission to". A path it names goes on the line below. A
 // kind adds its vocabulary here, not a prompt of its own.
@@ -102,7 +109,7 @@ const PROMPT_ACTIONS: Record<string, string> = {
 const GENERATION_NOTE =
   "Each generation consumes AI credits. Images are sent to the model provider for processing. Each provider handles them according to its own data retention and privacy policies.";
 const CONTEXT_NOTE =
-  "Each run sends the model provider this folder's AGENTS.md, the README nearest the connected document, the notes that document names and the pictures those notes show. The model may also search the folder and read any other file in it, with its pictures. Private files are never sent.";
+  "Each run may send the model provider files from here: the notes the connected document names and the pictures shown in what it sends. For a document inside, it also sends the AGENTS.md, the README nearest the document and any other file the model searches and reads here. Private files are never sent.";
 const PROMPT_NOTES: Record<string, string> = {
   generateImage: GENERATION_NOTE,
   generateVideo: GENERATION_NOTE,
@@ -440,7 +447,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
       row.append(
         rowText(
           readsLibrary(capability) ? "Read from a library" : (ROW_ACTIONS[capability.type] ?? capability.type),
-          rootTitle(capability.path) ?? shown(capability.path),
+          rowTarget(capability.path),
           capability.description,
         ),
       );

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { localDayAfter, parseLocalDay } from "../../../src/protocol/localDay.ts";
+import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import {
   type BrokerSubject,
   capabilityPrompt,
@@ -142,10 +143,20 @@ describe("capabilityPrompt", () => {
     }).message;
     expect(lines(sentence)).toBe("Grant Shots permission to send files to an AI model from:\nprojects/story");
     expect(rest).toEqual([
-      "Each run sends the model provider this folder's AGENTS.md, the README nearest the connected document, the notes that document names and the pictures those notes show. The model may also search the folder and read any other file in it, with its pictures. Private files are never sent.",
+      "Each run may send the model provider files from here: the notes the connected document names and the pictures shown in what it sends. For a document inside, it also sends the AGENTS.md, the README nearest the document and any other file the model searches and reads here. Private files are never sent.",
     ]);
     const [root] = capabilityPrompt(flow("Shots"), { key: "k", type: "sendContext", path: "space:" }).message;
     expect(lines(root)).toBe("Grant Shots permission to send files to an AI model from:\nSpace");
+  });
+
+  it("asks to send files from a library's scope as from any other folder, never as a read", () => {
+    const [sentence] = capabilityPrompt(flow("Shots"), {
+      key: "k",
+      type: "sendContext",
+      path: "lib:refs/cast",
+    }).message;
+    expect(lines(sentence)).toMatch(/^Grant Shots permission to send files to an AI model from:\n/);
+    expect(lines(sentence)).not.toContain("read from a library");
   });
 });
 
@@ -259,6 +270,17 @@ describe("ensure", () => {
 });
 
 describe("showPermissions", () => {
+  it("names a root by its name, a library's included, never by its address", () => {
+    setLibraryPermissions([{ id: "refs", label: "Refs", access: "read-only", missing: false, copilot: "none" }]);
+    onTestFinished(() => setLibraryPermissions([]));
+    const { broker, host } = setup();
+    const scope = (path: string) => ({ key: `sendContext:${path}`, type: "sendContext", path });
+    broker.mount(subjectOf({ capabilities: () => [scope("space:"), scope("lib:refs"), scope("lib:refs/cast")] }), host);
+    broker.showPermissions();
+    const targets = [...(panel() as HTMLElement).querySelectorAll(".permission-target")].map((t) => t.textContent);
+    expect(targets).toEqual(["Space", "Refs", "lib:refs/cast"]);
+  });
+
   it("lists every declared capability, revokes a granted one, and shows a failed revoke inline", async () => {
     const { broker, deps, host } = setup();
     const subject = subjectOf({ grantedCapabilities: new Set(["readFile:n.md"]) });

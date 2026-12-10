@@ -7,7 +7,7 @@ import { type ContextLook, LOOK_REACH, lookFurther, refusesTools } from "../../s
 import { CONTEXT_FILE_LIMIT, placeContext, readContext } from "../../src/server/pathContext.ts";
 
 import { listRootPaths } from "../../src/server/tree.ts";
-import { tempDir } from "../support/isolation.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 // Conformance tests for docs/protocol.md's Context of a path, past its
 // starting files: what the model's tools let it see, in the scope's folder
@@ -53,6 +53,8 @@ async function call(look: ContextLook, name: string, input: object): Promise<str
 }
 
 beforeEach(() => {
+  // A context looks up the space's libraries, in the config.
+  isolateConfig();
   space = tempDir("pragma-look-");
   clock = 0;
   write("AGENTS.md", "# Space rules\n");

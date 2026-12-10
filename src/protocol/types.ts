@@ -1176,11 +1176,11 @@ export interface FlowReadCurrentDocumentCapability {
   type: "readCurrentDocument";
 }
 
-/** Asks to let a generation's model search the scope a wired path sits in,
- * named by its folder's address, and send it the files of that folder its
- * context holds or it reads, with the pictures they show. Never derived
- * from config: a `context` pin's wire is what asks, per scope
- * (docs/protocol.md, Context of a path). */
+/** Asks to let a generation send files from one scope's folder, the space's
+ * or a library's, named by its address: for a wired path inside it, what its
+ * context holds and its model reads there; for one elsewhere, what that path
+ * names from there and the pictures shown from it. Never derived from
+ * config: a `context` pin's wire asks (docs/protocol.md, Context of a path). */
 export interface FlowSendContextCapability {
   type: "sendContext";
   path: string;

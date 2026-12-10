@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import type {
   AddRowResponse,
+  ContextScopesResponse,
   GenerateImageRequestBody,
   GenerateImageRouteResponse,
   GenerateObjectsRequestBody,
@@ -39,6 +40,7 @@ import {
   declaresCapability,
   performSandboxAddRow,
   performSandboxAddToNote,
+  performSandboxContextScopes,
   performSandboxGenerate,
   performSandboxGenerateObjects,
   performSandboxGenerateOptions,
@@ -344,6 +346,10 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
     await jobRunner().watched([started.job.id]);
     return c.json<GenerateVideoRouteResponse>({ job: started.job.id, take: started.take, resumed: started.resumed });
   });
+
+  sandboxRoute("context-scopes", async (c, body, doc) =>
+    c.json<ContextScopesResponse>(await performSandboxContextScopes(spaceRoot, doc, body.context)),
+  );
 
   sandboxRoute(
     "generate-options",

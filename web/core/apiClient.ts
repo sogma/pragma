@@ -38,6 +38,7 @@ import type {
   ClipHeaderResponse,
   ContextPicksRequestBody,
   ContextPicksResponse,
+  ContextScopesResponse,
   CopilotAccess,
   CreateApiTokenRequestBody,
   CreateApiTokenResponse,
@@ -139,6 +140,7 @@ import type {
   RootPathsResponse,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
+  SandboxContextScopesRequestBody,
   SandboxGenerateImageRequestBody,
   SandboxGenerateObjectsRequestBody,
   SandboxGenerateOptionsRequestBody,
@@ -1576,6 +1578,22 @@ export async function sandboxGenerate(
     method: "POST",
     body: { kind, path, ...body } satisfies SandboxGenerateRequestBody,
     fallback: "Generate failed",
+    signal,
+  });
+}
+
+// What a generation's context would send from, asked before the call so a
+// run can ask its person once for every scope not yet allowed.
+export async function sandboxContextScopes(
+  kind: SandboxKind,
+  path: string,
+  context: string,
+  signal?: AbortSignal,
+): Promise<ContextScopesResponse> {
+  return request<ContextScopesResponse>("/api/sandbox/context-scopes", {
+    method: "POST",
+    body: { kind, path, context } satisfies SandboxContextScopesRequestBody,
+    fallback: "Couldn't read what the context would send",
     signal,
   });
 }

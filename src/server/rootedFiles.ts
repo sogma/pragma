@@ -6,7 +6,7 @@
 import { type Dirent, existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { entryNameKey, illegalEntryNameReason } from "../protocol/entryName.ts";
-import { type FolderNames, matchEntries } from "../protocol/pathIndex.ts";
+import { type FolderNames, matchEntries, type PathIndex } from "../protocol/pathIndex.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -81,6 +81,13 @@ function namesOnDisk(rootDir: string): FolderNames {
       .filter((entry) => entryNameKey(entry.name) === key)
       .map((entry) => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }));
   };
+}
+
+/** A root's entries as a path index matches them, read a folder at a time
+ * from the disk: a path into a large library finds its entry without a walk
+ * of the whole library. */
+export function pathIndexOnDisk(rootDir: string): PathIndex {
+  return { names: namesOnDisk(rootDir) };
 }
 
 /** A writer's form of the check above, and a lenient reader's inside its

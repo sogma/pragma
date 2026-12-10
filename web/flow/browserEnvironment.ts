@@ -18,10 +18,12 @@ import {
   type TextGeneration,
 } from "../../src/protocol/flowExecutors.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
 import {
   fetchFileRaw,
   sandboxAddRow,
   sandboxAddToNote,
+  sandboxContextScopes,
   sandboxGenerate,
   sandboxGenerateImage,
   sandboxGenerateObjects,
@@ -205,14 +207,23 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
  * executor needs from the browser itself comes from here, so the canvas never
  * restates it. */
 export function createFlowContext(
-  flow: Omit<NodeExecutionContext, "sandbox" | "decodeImageDimensions" | "scopes" | "clock" | "generated"> & {
+  flow: Omit<
+    NodeExecutionContext,
+    "sandbox" | "decodeImageDimensions" | "scopes" | "clock" | "generated" | "ensureContext"
+  > & {
     jobStarting?: JobStarting;
     generations: GenerationRecord;
+    // Several grants in one prompt, true once all are allowed.
+    ensureCapabilities: (needs: readonly FlowCapabilityDeclaration[]) => Promise<boolean>;
   },
 ): NodeExecutionContext {
-  const { jobStarting, generations, ...context } = flow;
+  const { jobStarting, generations, ensureCapabilities, ...context } = flow;
   return {
     ...context,
+    ensureContext: async (address) => {
+      const { scopes } = await sandboxContextScopes("flow", context.flowPath, address, context.signal);
+      return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));
+    },
     generated: (nodeId, generation) => recordGeneration(generations, nodeId, generation),
     sandbox: jobStarting
       ? {

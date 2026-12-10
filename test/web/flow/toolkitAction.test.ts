@@ -99,11 +99,17 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
   return { view, deps, broker, file, run, invocation };
 }
 
-// The host's one answer to every generate call in the test.
-function answer(status: number, body: unknown): void {
+// The host's one answer to every call in the test, but a route's own from `routes`.
+function answer(status: number, body: unknown, routes: Record<string, unknown> = {}): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })),
+    vi.fn(
+      async (url: string) =>
+        new Response(JSON.stringify(url in routes ? routes[url] : body), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+    ),
   );
 }
 
@@ -284,9 +290,13 @@ describe("runToolkitAction", () => {
         { level: "warn", text: "Left out /secret.md: it's private." },
       ],
     };
-    answer(200, { reply: "Shot 1", model: "m", context: sent });
+    answer(
+      200,
+      { reply: "Shot 1", model: "m", context: sent },
+      { "/api/sandbox/context-scopes": { scopes: ["space:"] } },
+    );
     try {
-      const { deps, file, run } = setup();
+      const { deps, broker, file, run } = setup();
       deps.loadFile.mockResolvedValueOnce({
         ...file,
         graph: {
@@ -306,6 +316,8 @@ describe("runToolkitAction", () => {
       });
 
       expect(await run("ask")).toEqual({ lines: ["Shot 1"], warnings: ["Left out /secret.md: it's private."] });
+      const asked = vi.mocked(broker.ensureAll).mock.calls.map(([needs]) => needs.map((need) => need.key));
+      expect(asked).toContainEqual(["sendContext:space:"]);
       expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("Prefix · Generate Text (AI) on draft.md", {
         failed: false,
         model: "m",

@@ -47,6 +47,7 @@ describe("the browser's flow environment", () => {
         flowPath: "f.flow.html",
         pickedImages: new Map(),
         ensureCapability: async () => true,
+        ensureCapabilities: async () => true,
         beginLlmActivity: () => {},
         endLlmActivity: () => {},
         generations: unrecorded,
@@ -104,6 +105,7 @@ describe("the browser's flow environment", () => {
         flowPath: "f.flow.html",
         pickedImages: new Map(),
         ensureCapability: async () => true,
+        ensureCapabilities: async () => true,
         beginLlmActivity: () => {},
         endLlmActivity: () => {},
         generations: unrecorded,
@@ -143,6 +145,7 @@ describe("the browser's flow environment", () => {
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
+      ensureCapabilities: async () => true,
       beginLlmActivity: () => {},
       endLlmActivity: () => {},
       generations: unrecorded,
@@ -178,6 +181,7 @@ describe("the browser's flow environment", () => {
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
+      ensureCapabilities: async () => true,
       beginLlmActivity: () => {},
       endLlmActivity: () => {},
       generations: unrecorded,
@@ -195,6 +199,41 @@ describe("the browser's flow environment", () => {
     const [unset, options] = sentBodies(fetchMock);
     expect(unset).toEqual({ kind: "flow", path: "f.flow.html", instruction: "hi", values: {}, images: {} });
     expect(options).toMatchObject({ model: "openai/gpt-5", numOptions: 3 });
+  });
+
+  it("asks, in one prompt, for every scope the server says a context would send from", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ scopes: ["space:story", "lib:refs"] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const ensureCapabilities = vi.fn(async () => false);
+    const { ensureContext } = createFlowContext({
+      flowPath: "tools/f.flow.html",
+      pickedImages: new Map(),
+      ensureCapability: async () => true,
+      ensureCapabilities,
+      beginLlmActivity: () => {},
+      endLlmActivity: () => {},
+      generations: unrecorded,
+    });
+
+    expect(await ensureContext?.("space:story/scene.fountain")).toBe(false);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sandbox/context-scopes");
+    expect(sentBodies(fetchMock)).toEqual([
+      { kind: "flow", path: "tools/f.flow.html", context: "space:story/scene.fountain" },
+    ]);
+    expect(ensureCapabilities.mock.calls).toEqual([
+      [
+        [
+          { type: "sendContext", path: "space:story" },
+          { type: "sendContext", path: "lib:refs" },
+        ],
+      ],
+    ]);
   });
 
   // A run's files are in the space before its listing hears of them, so
@@ -227,6 +266,7 @@ describe("the browser's flow environment", () => {
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
+      ensureCapabilities: async () => true,
       beginLlmActivity: () => {},
       endLlmActivity: () => {},
       generations: unrecorded,
@@ -247,6 +287,7 @@ describe("a run's record of its text generations", () => {
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
+      ensureCapabilities: async () => true,
       beginLlmActivity: () => {},
       endLlmActivity: () => {},
       generations,

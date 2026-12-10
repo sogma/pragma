@@ -327,6 +327,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         flowPath: flow.file.path,
         pickedImages: new Map(deps.pickedImages),
         ensureCapability: deps.ensureCapability,
+        ensureCapabilities: async (needs) => (await deps.ensureCapabilities(needs)).allowed,
         beginLlmActivity: (model) => deps.modelConsole.beginLlmActivity(model),
         endLlmActivity: (model) => deps.modelConsole.endLlmActivity(model),
         report: (id, lines) => reports.set(id, lines),

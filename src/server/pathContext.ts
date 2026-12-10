@@ -1,7 +1,8 @@
 // docs/protocol.md's Context of a path: the files a generation's `context`
 // pin sends with its call. Every read goes through the space's privacy
-// doorway, and nothing outside the folder of the scope the path sits in is
-// sent, since that folder is what the person allowed.
+// doorway. Outside the folder of the scope the path sits in, only what the
+// path names and the pictures sent files show may go, and only from a scope
+// the person allowed: each scope's folder is what a person allows.
 import path from "node:path";
 import type { RootPathsResponse } from "../protocol/api.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -17,10 +18,13 @@ import {
 import { formatRootPath } from "../protocol/relativeReference.ts";
 import {
   dirnameOf,
+  formatDeclaredPath,
   formatRootedPath,
+  isLibraryRoot,
   isWithin,
   type PathRoot,
   parseRootedPath,
+  type RootedPath,
   sameRoot,
 } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
@@ -33,9 +37,11 @@ import {
   rasterImageMediaTypeForPath,
 } from "../protocol/types.ts";
 import { createWorldIndex, resolveWorldName, worldFilesNamed, worldFolder } from "../protocol/worldNames.ts";
+import { readLibraries } from "./libraries.ts";
 import { headingsPast, type MarkdownOutline, type MarkdownSection, outlineOf } from "./markdownSections.ts";
-import { readRasterImage, readSpaceFile } from "./spaceFiles.ts";
-import { isPrivateFile } from "./tree.ts";
+import { pathIndexOnDisk } from "./rootedFiles.ts";
+import { readRasterImage, readRootedFile, readSpaceFile } from "./spaceFiles.ts";
+import { isPrivateFile, scopesOnDisk } from "./tree.ts";
 
 /** One file's longest share of a context, in characters, and the whole's. A
  * model on the writer's own machine may have a few thousand tokens in all. */
@@ -80,6 +86,56 @@ export interface ContextRead {
 export const fromRoot = (spacePath: string, folder = false) =>
   formatRootPath({ root: "space", path: spacePath }, folder);
 
+/** Whether a context may send from a scope other than its path's, named by
+ * the address of that scope's folder (`space:a/b`, `lib:<id>/c`). */
+export type ContextAllows = (scope: string) => boolean;
+
+/** How far a context goes: its path's scope's folder, and the other scopes
+ * its files may come from. */
+export interface ContextBounds {
+  scope: string;
+  allows: ContextAllows;
+}
+
+const NOTHING_ELSE: ContextAllows = () => false;
+
+// A context's path as it was shown, back to the entry it names.
+const shownEntry = (shown: string): RootedPath =>
+  shown.startsWith("/") ? { root: "space", path: shown.slice(1) } : parseRootedPath(shown);
+
+/** Where a context's paths lead: the space by its listing, and each library
+ * this host has located by its folders on disk, so finding a file never
+ * walks a whole library. */
+interface ContextRoots {
+  index(root: PathRoot): PathIndex | undefined;
+  folderOf(root: PathRoot): string;
+  // The address of the folder of the scope an entry sits in.
+  scopeOf(entry: RootedPath): string;
+}
+
+function contextRoots(spaceRoot: string, listing: RootPathsResponse): ContextRoots {
+  const space = createPathIndex(listing);
+  const spaceScopes = new Set(listing.scopes);
+  const libraries = new Map(readLibraries(spaceRoot).map((library) => [library.id, library.path]));
+  const folderOf = (root: PathRoot) => (isLibraryRoot(root) ? (libraries.get(root.library) ?? "") : spaceRoot);
+  return {
+    index: (root) =>
+      !isLibraryRoot(root) ? space : libraries.has(root.library) ? pathIndexOnDisk(folderOf(root)) : undefined,
+    folderOf,
+    scopeOf: (entry) => {
+      const scopes = isLibraryRoot(entry.root) ? scopesOnDisk(folderOf(entry.root)) : spaceScopes;
+      return formatDeclaredPath({ root: entry.root, path: scopeOf(scopes, entry.path) });
+    },
+  };
+}
+
+// An entry inside the folder of the path's own scope, which its grant covers.
+const atHome = (scope: string, entry: RootedPath) => entry.root === "space" && isWithin(scope, entry.path);
+
+// Says which folder to allow for what stayed out.
+const notAllowed = (shown: string, scope: string) =>
+  `Left out ${shown}: it's in ${formatRootPath(parseRootedPath(scope), true)}, which this Flow isn't allowed to send from.`;
+
 /** Where `spacePath` leads in the space's listing, and its scope; undefined
  * when it names nothing there. */
 export function placeContext(listing: RootPathsResponse, spacePath: string): ContextPlace | undefined {
@@ -88,46 +144,96 @@ export function placeContext(listing: RootPathsResponse, spacePath: string): Con
 }
 
 /** The context of the entry at `place`, in the order it goes: its scope's
- * AGENTS.md, its project's README, then each note or screenplay it names, in
- * the order it first names them. Never the entry itself, never a file twice,
- * and within each file's and the whole's size limit. */
+ * AGENTS.md, its project's README, then each note or screenplay it names, as
+ * it first names them, each with the pictures it shows. Never the entry
+ * itself, never a file twice, and within the size limits. What it names, and
+ * those pictures, may come from another scope only where `allows` says. */
 export async function readContext(
   spaceRoot: string,
   listing: RootPathsResponse,
   place: ContextPlace,
-  pictures = createPictureBudget(1),
+  {
+    pictures = createPictureBudget(1),
+    allows = NOTHING_ELSE,
+  }: { pictures?: PictureBudget; allows?: ContextAllows } = {},
+): Promise<ContextRead> {
+  const roots = contextRoots(spaceRoot, listing);
+  const { files, messages } = await contextFiles(spaceRoot, listing, roots, place, allows);
+  const warn = (text: string) => messages.push({ level: "warn", text });
+  return {
+    files: await attachPictures(spaceRoot, roots, { scope: place.scope, allows }, files, pictures, warn),
+    messages,
+  };
+}
+
+/** Every scope the context of `place` would send from, as the address of its
+ * folder, the path's own first: what a run asks for before its call, worked
+ * out as if each were allowed. Only what the run starts from counts, since
+ * a model can't wait on a person while it looks. */
+export async function contextScopes(spaceRoot: string, listing: RootPathsResponse, place: ContextPlace) {
+  const roots = contextRoots(spaceRoot, listing);
+  const scopes = new Set([formatDeclaredPath({ root: "space", path: place.scope })]);
+  const { files } = await contextFiles(spaceRoot, listing, roots, place, () => true);
+  for (const entry of files.flatMap((file) => [shownEntry(file.path), ...picturesShown(roots, file)])) {
+    if (!atHome(place.scope, entry)) scopes.add(roots.scopeOf(entry));
+  }
+  return [...scopes];
+}
+
+// The files of a context, read, cut and held to its size, before any picture
+// they show.
+async function contextFiles(
+  spaceRoot: string,
+  listing: RootPathsResponse,
+  roots: ContextRoots,
+  place: ContextPlace,
+  allows: ContextAllows,
 ): Promise<ContextRead> {
   const paths = createPathIndex(listing);
   const names = createNameIndex(listing.files);
   const project = projectFolder(names, place.type === "directory" ? place.path : dirnameOf(place.path));
   const messages: ContextMessage[] = [];
   const warn = (text: string) => messages.push({ level: "warn", text });
+  // The scope's own files go only from its folder; what the path names may
+  // come from another scope.
+  const own = (found?: string) => found && { entry: { root: "space" as const, path: found }, named: false };
   const candidates = [
-    findEntry(paths, place.scope ? `${place.scope}/AGENTS.md` : "AGENTS.md", "file")?.path,
-    project === undefined ? undefined : findEntry(paths, `${project}/README.md`, "file")?.path,
-    ...(await namedFiles(spaceRoot, listing, paths, place, warn)),
+    own(findEntry(paths, place.scope ? `${place.scope}/AGENTS.md` : "AGENTS.md", "file")?.path),
+    own(project === undefined ? undefined : findEntry(paths, `${project}/README.md`, "file")?.path),
+    ...(await namedFiles(spaceRoot, listing, roots, place, warn)).map((entry) => ({ entry, named: true })),
   ];
 
   const files: ContextFile[] = [];
-  const seen = new Set([place.path]);
+  const seen = new Set([formatDeclaredPath({ root: "space", path: place.path })]);
   let room = CONTEXT_LIMIT;
   for (const candidate of candidates) {
-    if (candidate === undefined || seen.has(candidate)) continue;
-    seen.add(candidate);
-    const shown = fromRoot(candidate);
-    if (!isWithin(place.scope, candidate)) {
-      warn(`Left out ${shown}: it's outside ${fromRoot(place.scope, true)}.`);
-      continue;
+    if (!candidate) continue;
+    const { entry, named } = candidate;
+    const address = formatDeclaredPath(entry);
+    if (seen.has(address)) continue;
+    seen.add(address);
+    const shown = formatRootPath(entry);
+    if (!atHome(place.scope, entry)) {
+      if (!named) {
+        warn(`Left out ${shown}: it's outside ${fromRoot(place.scope, true)}.`);
+        continue;
+      }
+      const scope = roots.scopeOf(entry);
+      if (!allows(scope)) {
+        warn(notAllowed(shown, scope));
+        continue;
+      }
     }
     let content: string;
     try {
-      content = await readSpaceFile(spaceRoot, candidate);
+      content = await readRootedFile(spaceRoot, address);
     } catch {
-      if (await isPrivateFile(path.join(spaceRoot, ...candidate.split("/")))) warn(`Left out ${shown}: it's private.`);
+      const onDisk = path.join(roots.folderOf(entry.root), ...entry.path.split("/"));
+      if (await isPrivateFile(onDisk)) warn(`Left out ${shown}: it's private.`);
       continue;
     }
     if (content.length > CONTEXT_FILE_LIMIT) {
-      const outline = isMarkdownFile(candidate) ? outlineOf(content) : undefined;
+      const outline = isMarkdownFile(entry.path) ? outlineOf(content) : undefined;
       content = cut(content, CONTEXT_FILE_LIMIT) + cutMark(outline);
       messages.push({
         level: "info",
@@ -141,37 +247,56 @@ export async function readContext(
     room -= content.length;
     files.push({ path: shown, content });
   }
-  return { files: await withPictures(spaceRoot, listing, place.scope, files, pictures, warn), messages };
+  return { files, messages };
 }
 
 /** `files`, each with the pictures its sent text embeds, read for the model
- * under the call's budget: raster images inside the scope's folder, each
- * once. A picture left out is said, as a file is. */
+ * under the call's budget: raster images from the scope's folder or one
+ * `allows` lets it send from, each once. A picture left out is said, as a file is. */
 export async function withPictures(
   spaceRoot: string,
   listing: RootPathsResponse,
-  scope: string,
+  bounds: ContextBounds,
   files: readonly ContextFile[],
   budget: PictureBudget,
   warn: (text: string) => void,
 ): Promise<ContextFile[]> {
-  const paths = createPathIndex(listing);
+  return attachPictures(spaceRoot, contextRoots(spaceRoot, listing), bounds, files, budget, warn);
+}
+
+/** The raster pictures a context file's text embeds, as entries: a library
+ * note's from its own library, a space note's from the space or a library. */
+function picturesShown(roots: ContextRoots, file: ContextFile): RootedPath[] {
+  const note = shownEntry(file.path);
+  if (!isMarkdownFile(note.path)) return [];
+  const docDir = formatRootedPath({ root: note.root, path: dirnameOf(note.path) });
+  const index = (root: PathRoot) =>
+    note.root === "space" || sameRoot(root, note.root) ? roots.index(root) : undefined;
+  return findMarkdownReferences(file.content).flatMap((reference) => {
+    if (!reference.isImage) return [];
+    const found = resolveWrittenPath(docDir, reference.raw, "markdown", index);
+    const entry = found?.type === "file" ? parseRootedPath(found.path) : undefined;
+    return entry && rasterImageMediaTypeForPath(entry.path) ? [entry] : [];
+  });
+}
+
+async function attachPictures(
+  spaceRoot: string,
+  roots: ContextRoots,
+  { scope, allows }: ContextBounds,
+  files: readonly ContextFile[],
+  budget: PictureBudget,
+  warn: (text: string) => void,
+): Promise<ContextFile[]> {
   const most = Math.min(PICTURES_MAX, IMAGE_REFERENCES_MAX - budget.firstPin + 1);
   const withEach: ContextFile[] = [];
   for (const file of files) {
-    const notePath = file.path.replace(/^\//, "");
     const shows: ContextPicture[] = [];
-    for (const reference of isMarkdownFile(notePath) ? findMarkdownReferences(file.content) : []) {
-      if (!reference.isImage) continue;
-      const found = resolveWrittenPath(dirnameOf(notePath), reference.raw, "markdown", (root) =>
-        root === "space" ? paths : undefined,
-      );
-      const picturePath = found?.type === "file" ? parseRootedPath(found.path).path : undefined;
-      if (picturePath === undefined || !rasterImageMediaTypeForPath(picturePath)) continue;
-      const shown = fromRoot(picturePath);
+    for (const entry of picturesShown(roots, file)) {
+      const shown = formatRootPath(entry);
       if (budget.sent.some((picture) => picture.path === shown)) continue;
-      if (!isWithin(scope, picturePath)) {
-        warn(`Left out ${shown}: it's outside ${fromRoot(scope, true)}.`);
+      if (!atHome(scope, entry) && !allows(roots.scopeOf(entry))) {
+        warn(notAllowed(shown, roots.scopeOf(entry)));
         continue;
       }
       if (budget.sent.length >= most) {
@@ -180,7 +305,7 @@ export async function withPictures(
       }
       let image: Awaited<ReturnType<typeof readRasterImage>>;
       try {
-        image = await readRasterImage(spaceRoot, picturePath);
+        image = await readRasterImage(spaceRoot, formatDeclaredPath(entry));
       } catch {
         continue;
       }
@@ -209,14 +334,15 @@ export async function withPictures(
 }
 
 // Read through the doorway, so a private note's links stay unread too:
-// which files it names says something of what it holds.
+// which files it names says something of what it holds. A screenplay's world
+// is in the space; a note's links may lead into a library too.
 async function namedFiles(
   spaceRoot: string,
   listing: RootPathsResponse,
-  paths: PathIndex,
+  roots: ContextRoots,
   place: ContextPlace,
   warn: (text: string) => void,
-): Promise<string[]> {
+): Promise<RootedPath[]> {
   if (place.type !== "file" || (!isFountainFile(place.path) && !isMarkdownFile(place.path))) return [];
   let source: string;
   try {
@@ -225,7 +351,15 @@ async function namedFiles(
     warn(`Left out what ${fromRoot(place.path)} names: it's private.`);
     return [];
   }
-  return filesNamedBy(listing, paths, place.path, source);
+  if (isFountainFile(place.path)) {
+    const world = filesNamedBy(listing, createPathIndex(listing), place.path, source);
+    return world.map((path) => ({ root: "space", path }));
+  }
+  return noteLinks(source).flatMap((link) => {
+    const found = resolveWrittenPath(dirnameOf(place.path), link.raw, link.form, roots.index);
+    const entry = found?.type === "file" ? parseRootedPath(found.path) : undefined;
+    return entry && (isMarkdownFile(entry.path) || isFountainFile(entry.path)) ? [entry] : [];
+  });
 }
 
 /** The notes and screenplays the document at `filePath` names in `source`,

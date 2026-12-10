@@ -696,14 +696,19 @@ describe("a path wired into a generation's context", () => {
     expect([...wiredPathAccess(generations({ ...contextEdge, target: "options" }))]).toEqual(["context"]);
   });
 
-  it("asks for a scope's folder in the space, never one in a library", () => {
+  it("asks for a scope's folder, the space's or a library's, by its address in its one spelling", () => {
     const access = new Set(["context" as const]);
     expect(wiredCapability(access, "context", "space:projects/story")).toEqual({
       type: "sendContext",
       path: "space:projects/story",
     });
     expect(wiredCapability(access, "context", "space:")).toEqual({ type: "sendContext", path: "space:" });
-    expect(wiredCapability(access, "context", "lib:footage/takes")).toBeUndefined();
+    expect(wiredCapability(access, "context", "lib:footage/takes")).toEqual({
+      type: "sendContext",
+      path: "lib:footage/takes",
+    });
+    expect(wiredCapability(access, "context", "lib:footage")).toEqual({ type: "sendContext", path: "lib:footage" });
+    expect(wiredCapability(access, "context", "lib:footage/")).toBeUndefined();
     expect(wiredCapability(new Set(["read" as const]), "context", "space:projects/story")).toBeUndefined();
     expect(wiredCapabilityOfKey(access, "sendContext:space:projects/story")).toEqual({
       type: "sendContext",
@@ -797,6 +802,27 @@ describe("a path wired into a generation's context", () => {
     await expect(
       NODE_EXECUTORS.generateText(node("generateText"), { prompt: text("Go."), context: text(scene) }, run),
     ).rejects.toThrow('Permission denied to send files from "/projects/forbidden/story/"');
+    expect(run.sandbox.generate).not.toHaveBeenCalled();
+  });
+
+  it("asks once for every scope the context sends from where someone can answer, in place of its own scope", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const ensureContext = vi.fn(async () => true);
+    const run = context({ ensureCapability, ensureContext, scopes });
+    run.sandbox.generate = vi.fn(async () => ({ reply: "Shot 1", model: "m" }));
+
+    await NODE_EXECUTORS.generateText(node("generateText"), { prompt: text("Go."), context: text(scene) }, run);
+
+    expect(ensureContext.mock.calls).toEqual([["space:projects/forbidden/story/screenplay/scene.fountain"]]);
+    expect(asked(ensureCapability)).toEqual([{ type: "generateText" }]);
+    expect(run.sandbox.generate).toHaveBeenCalled();
+  });
+
+  it("stops the run, naming the path, when that one ask is denied", async () => {
+    const run = context({ ensureContext: vi.fn(async () => false), scopes });
+    await expect(
+      NODE_EXECUTORS.generateText(node("generateText"), { prompt: text("Go."), context: text(scene) }, run),
+    ).rejects.toThrow(`Permission denied to send the context of "${scene}"`);
     expect(run.sandbox.generate).not.toHaveBeenCalled();
   });
 });

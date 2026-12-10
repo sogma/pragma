@@ -8,6 +8,7 @@ import type { EffortLevel, RootPathsResponse } from "../protocol/api.ts";
 import type { GenerationLook } from "../protocol/dispatchAction.ts";
 import {
   CONTEXT_FILE_LIMIT,
+  type ContextAllows,
   type ContextPlace,
   createPictureBudget,
   fromRoot,
@@ -49,7 +50,8 @@ const shownCount = (count: number) => count.toLocaleString("en-US");
 /** The tools for a look from `place`, and the trace they fill. `sent` holds
  * the files the run starts with, as a context shows them, which a read
  * answers as already given; `effort` is the level the generation runs at.
- * The files it reads bring their pictures, under the call's `pictures`. */
+ * The files it reads bring their pictures, under the call's `pictures`,
+ * from the scope's folder or one `allows` lets it send from. */
 export async function lookFurther(
   spaceRoot: string,
   listing: RootPathsResponse,
@@ -59,7 +61,8 @@ export async function lookFurther(
     effort,
     now = Date.now,
     pictures = createPictureBudget(1),
-  }: { effort?: EffortLevel; now?: () => number; pictures?: PictureBudget } = {},
+    allows = () => false,
+  }: { effort?: EffortLevel; now?: () => number; pictures?: PictureBudget; allows?: ContextAllows } = {},
 ): Promise<ContextLook> {
   const reach = LOOK_REACH[effort ?? "medium"];
   const scope = place.scope;
@@ -146,7 +149,7 @@ export async function lookFurther(
   const warn = (text: string) => reader.trace.messages.push({ level: "warn", text });
   return {
     tools: { set, guidance, mustStop },
-    found: () => withPictures(spaceRoot, listing, scope, reader.taken(), pictures, warn),
+    found: () => withPictures(spaceRoot, listing, { scope, allows }, reader.taken(), pictures, warn),
     trace: reader.trace,
   };
 }
