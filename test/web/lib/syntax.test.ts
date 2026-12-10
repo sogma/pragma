@@ -110,7 +110,7 @@ describe("the syntax stylesheet", () => {
   const read = (name: string) => `\n${readFileSync(path.join(stylesDir, name), "utf8")}`;
   const tokens = read("tokens.css");
   const block = (opening: string) => {
-    const start = tokens.indexOf(`\n${opening} {\n`);
+    const start = tokens.indexOf(`\n${opening},\n`);
     return tokens.slice(start, tokens.indexOf("\n}", start));
   };
   const used = spans([MARKUP, SELECTORS, DECLARATIONS, ATTRIBUTES, SCRIPT].join("\n")).map(([, classes]) => classes);

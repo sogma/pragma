@@ -34,7 +34,7 @@
   border: none;
   border-radius: var(--control-radius);
   background: none;
-  color: inherit;
+  color: var(--row-ink, inherit);
   text-align: start;
   white-space: nowrap;
   cursor: pointer;
@@ -42,30 +42,23 @@
 
 /* The row under the pointer, or under the keys in a list they move through;
    there the pointer moves the keys' highlight rather than filling a second
-   row. Grey, everything on it keeping its own colour. The selector must
-   outrank the checked row's rule, or that row's tint would replace the fill.
+   row. The selector must outrank the checked row's rule, or that row's tint
+   would replace the fill.
 
-   Under Bright selection the fill is blue instead, and everything on the row
-   paints in --row-ink, or --row-ink-faint for a faint part, over its own
-   colour. The checked row's accent gives way to it too.
-
-   White on --color-primary is 4.1:1, short of the 4.5:1 text needs: a
-   deliberate pick of the brighter blue over --color-primary-hover, which
-   passes. */
+   Its fill and ink are the theme's (tokens.css). Given an ink, everything
+   on the row paints in --row-ink, or --row-ink-faint for a faint part, over
+   its own colour. The row's colour reads it where that colour is set (the
+   rules above and below), never here: without an ink, a colour set here
+   would replace the checked row's accent. */
 .context-menu button:not(:disabled, .danger, .context-menu-tile):is(.highlighted, :hover:not(:has(> .highlighted) > *)),
 .context-menu-item.has-submenu:is(
   :hover,
   :has(> .context-submenu > .context-menu-search:focus),
   :has(> .context-submenu .context-menu-tiles-range-input:focus)
 ) {
-  background: var(--bg-menu-hover);
-
-  html.bright-selection & {
-    --row-ink: var(--text-on-primary);
-    --row-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
-    background: var(--color-primary);
-    color: var(--text-on-primary);
-  }
+  --row-ink: var(--menu-cursor-ink);
+  --row-ink-faint: var(--menu-cursor-ink-faint);
+  background: var(--menu-cursor-bg);
 }
 
 .context-menu button:disabled {
@@ -94,6 +87,7 @@
   min-height: 25px;
   padding: 3px 8px;
   border-radius: var(--control-radius);
+  color: var(--row-ink, inherit);
   cursor: default;
   white-space: nowrap;
 }
@@ -200,7 +194,7 @@
    short of 4.5:1 as text on the menu in both themes. */
 .context-menu button[aria-checked="true"]:not(:disabled, .context-menu-tile) {
   background: var(--bg-menu-checked);
-  color: var(--color-accent);
+  color: var(--row-ink, var(--color-accent));
 }
 
 /* A trailing value has already taken the row's free space: a second auto

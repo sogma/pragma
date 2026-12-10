@@ -23,8 +23,8 @@
 /* One row looks picked, as in a menu (context-menu.css): the keyboard's,
    which the pointer moves rather than filling a row of its own. The folder
    the setting holds wears a checked menu row's accent, which the keyboard's
-   fill covers; under Bright selection that fill is blue, and the row's
-   chevron, icon and Open button paint in its white ink. */
+   fill covers. Fill and ink are the theme's: given an ink, the row's name,
+   chevron, icon and Open button paint in it. */
 .tree-picker-tree .node-label:hover {
   background: none;
 }
@@ -35,18 +35,23 @@
 }
 
 .tree-picker-tree .node-label.cursor {
-  background: var(--bg-menu-hover);
+  --row-ink: var(--menu-cursor-ink);
+  background: var(--menu-cursor-bg);
+}
 
-  html.bright-selection & {
-    --row-ink: var(--text-on-primary);
-    background: var(--color-primary);
-    color: var(--text-on-primary);
-  }
+/* On the name, a step below the label, so with no ink it inherits the
+   label's own colour, the accent included. */
+.tree-picker-tree .node-label.cursor > .node-name {
+  color: var(--row-ink, inherit);
 }
 
 /* Its guides sit beside the label, out of reach of its ink. */
-html.bright-selection .tree-picker-tree .tree-row:has(> .node-label.cursor) > .tree-guides > span {
-  border-color: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
+.tree-picker-tree .tree-row:has(> .node-label.cursor) > .tree-guides > span {
+  border-color: var(--menu-cursor-ink-faint, var(--indent-guide));
+
+  &.active {
+    border-color: var(--menu-cursor-ink-faint, var(--indent-guide-active));
+  }
 }
 
 .tree-picker-tree .directory > .node-label::before {

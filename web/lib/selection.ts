@@ -18,9 +18,3 @@ export const selectedTextMark = Prec.highest(
     ),
   ),
 );
-
-/** Settings → Editor → Bright selection, as a class on the root, which
- * selection.css and context-menu.css key their colours on. */
-export function applyBrightSelection(on: boolean): void {
-  document.documentElement.classList.toggle("bright-selection", on);
-}

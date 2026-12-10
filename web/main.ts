@@ -30,7 +30,6 @@ import { createGraphTab } from "./graph/graphView.ts";
 import { ignoreStrayFileDrops, must } from "./lib/dom.ts";
 import { registerFlyoutEscape } from "./lib/flyout.ts";
 import { createListItemMenuButton } from "./lib/listItemMenu.ts";
-import { applyBrightSelection } from "./lib/selection.ts";
 import { spellcheckFields } from "./lib/spellcheck.ts";
 import { bindToggle } from "./lib/toggleRow.ts";
 import { installTooltips } from "./lib/tooltip.ts";
@@ -67,6 +66,7 @@ import { mountAnimatedMark } from "./view/animatedMark.ts";
 import { wireApiPanel } from "./view/apiPanel.ts";
 import { wireAssistantPanel } from "./view/assistantPanel.ts";
 import { wireChat } from "./view/chat.ts";
+import { wireColorThemeControl } from "./view/colorTheme.ts";
 import { wireConsoleMenu } from "./view/consoleMenu.ts";
 import { wireConsoleResize } from "./view/consoleResize.ts";
 import { createContextMenu } from "./view/contextMenu.ts";
@@ -448,7 +448,6 @@ async function main(): Promise<void> {
   });
   bindFormatSwitches();
   bindToggle(must<HTMLButtonElement>("#setting-spellcheck"), settings.spellcheck, { apply: spellcheckFields });
-  bindToggle(must<HTMLElement>("#setting-bright-selection"), settings.brightSelection, { apply: applyBrightSelection });
   bindToggle(must<HTMLButtonElement>("#setting-stats"), settings.showStats);
   bindToggle(settingConsole, settings.showConsole, {
     apply: (show) => {
@@ -489,6 +488,7 @@ async function main(): Promise<void> {
   });
   const refreshPublishersPanel = wirePublishersPanel(settingsBody, { ...subpages, contextMenu });
   const refreshSharingPanel = wireSharingPanel(settingsBody, subpages);
+  wireColorThemeControl(settingsBody, settings.colorTheme, subpages);
   const refreshMcpServersPanel = wireMcpServersPanel(settingsBody, {
     ...subpages,
     onServersChanged: () => void modelLists.refresh(),

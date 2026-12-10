@@ -2,7 +2,7 @@
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyBrightSelection, selectedTextMark } from "../../../web/lib/selection.ts";
+import { selectedTextMark } from "../../../web/lib/selection.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 
 polyfillRangeRects();
@@ -53,16 +53,5 @@ describe("selectedTextMark", () => {
     expect(code.map((span) => span.textContent)).toEqual(["code"]);
     expect(marked(editor)).toEqual(["in ", "co"]);
     expect(code[0].querySelector(".cm-selected-text")?.textContent).toBe("co");
-  });
-});
-
-describe("applyBrightSelection", () => {
-  afterEach(() => document.documentElement.classList.remove("bright-selection"));
-
-  it("marks the root while it is on", () => {
-    applyBrightSelection(true);
-    expect(document.documentElement.classList.contains("bright-selection")).toBe(true);
-    applyBrightSelection(false);
-    expect(document.documentElement.classList.contains("bright-selection")).toBe(false);
   });
 });

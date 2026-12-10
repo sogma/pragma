@@ -1,4 +1,6 @@
-:root {
+/* Any element carrying data-color-theme is a scope of these tokens (themes.css). */
+:root,
+[data-color-theme] {
   /* The OS-native font stack, led by Windows's Segoe UI re-split to centre
      its capitals (fonts.css). The bundled faces are for readouts laid over
      media and for screenplays, not for the interface. */
@@ -25,9 +27,8 @@
   /* An applet's source, which the Code page's Font writes on :root. */
   --font-code: var(--font-monospace);
 
-  /* The one accent colour. Every active/selected surface but the ones
-     --bg-selected names reads it from here, so a theme overrides these two
-     lines and nothing else. */
+  /* The one accent colour: every active or selected surface but the ones
+     --bg-selected names reads it from here. */
   --color-accent: #1d4ed8;
   /* The moving part of a switch, white in both themes: it reads against the
      track's colour rather than following the page's surface. */
@@ -94,10 +95,8 @@
   --kind-flow: var(--pragma-cyan);
   --kind-applet: var(--pragma-green);
 
-  /* Surfaces, text, and borders — every color elsewhere in this file should
-     come from one of these rather than a literal, so the `[data-theme=
-     "dark"]` block below is the entire dark theme in one place instead of
-     scattered overrides per component. */
+  /* Surfaces, text, and borders. Colors elsewhere come from these, not a
+     literal, so the dark block below is the whole dark theme in one place. */
   --bg-primary: #fff;
   --bg-secondary: #f6f6f6;
   --bg-hover: #f0f0f0;
@@ -142,6 +141,13 @@
   /* Mixed the same way: a menu's slider row under the keys, its checked row. */
   --bg-menu-hover: color-mix(in srgb, var(--bg-secondary), var(--text-primary) 7%);
   --bg-menu-checked: color-mix(in srgb, var(--bg-secondary), var(--color-accent) 10%);
+  /* Selected text, and the menu row under the keys or pointer: a fill, and
+     an ink a theme may paint all on it in; unset keeps their own colours. */
+  --selection-bg: var(--bg-selected);
+  --selection-ink: initial;
+  --menu-cursor-bg: var(--bg-menu-hover);
+  --menu-cursor-ink: initial;
+  --menu-cursor-ink-faint: initial;
   /* A tooltip's fill, inverted against the page: the text colour here, and
      a step lighter in the dark theme, whose text grey reads dim as a fill. */
   --tooltip-bg: var(--text-primary);
@@ -306,7 +312,8 @@
 /* The dark theme: one block redefining every token above, never per-component
    overrides. data-theme is set on <html> by an inline script in index.html's
    <head>, so the light defaults never flash first. */
-html[data-theme="dark"] {
+html[data-theme="dark"],
+html[data-theme="dark"] [data-color-theme] {
   --color-accent: #66a8f6;
   --color-accent-bg: rgba(102, 168, 246, 0.18);
   --color-accent-bg-faint: rgba(102, 168, 246, 0.12);

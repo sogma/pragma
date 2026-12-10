@@ -420,7 +420,10 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   const aside = el("div", "editor-pdf-aside");
   aside.append(pageCard.host, find.host);
   const themeWatch = new MutationObserver(() => command({ type: "theme", ...theme() }));
-  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  themeWatch.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme", "data-color-theme"],
+  });
 
   function onNotice(data: FrameRequest): void {
     switch (data.type) {

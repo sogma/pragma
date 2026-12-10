@@ -11,6 +11,7 @@
 @import "./styles/reset.css" layer(base);
 @import "./styles/fonts.css" layer(base);
 @import "./styles/tokens.css" layer(base);
+@import "./styles/themes.css" layer(base);
 @import "./styles/scale.css" layer(base);
 @import "./styles/icons.css" layer(base);
 @import "./styles/card.css" layer(primitives);
@@ -153,6 +154,7 @@
 @import "./styles/tooltip.css" layer(primitives);
 @import "./styles/settings-forms.css" layer(components);
 @import "./styles/settings-pages.css" layer(components);
+@import "./styles/theme-tiles.css" layer(components);
 @import "./styles/shortcuts.css" layer(components);
 @import "./styles/folder-context.css" layer(components);
 @import "./styles/library-properties.css" layer(components);

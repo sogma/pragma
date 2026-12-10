@@ -6,7 +6,7 @@ import { windowBackground } from "../../electron/windowBackground.ts";
 const css = `\n${readFileSync(new URL("../../web/styles/tokens.css", import.meta.url), "utf8")}`;
 
 function token(block: string, name: string): string | undefined {
-  const start = css.indexOf(`\n${block} {\n`);
+  const start = css.indexOf(`\n${block},\n`);
   const body = css.slice(start, css.indexOf("\n}", start));
   return new RegExp(`^\\s*${name}:\\s*([^;]+);`, "m").exec(body)?.[1]?.trim();
 }

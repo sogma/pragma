@@ -1,19 +1,8 @@
 /* Selected text: the layer CodeMirror draws beneath an editor's text, the
-   mark on the selected text itself (lib/selection.ts), and with Bright
-   selection on, a document's reading view and title. Unlayered, as
-   codemirror.css is: the layer's rule must beat CodeMirror's injected
-   stylesheet. */
-:root {
-  --selection-bg: var(--bg-selected);
-  --selection-fg: currentcolor;
-  --selection-bright-bg: var(--color-primary);
-  --selection-bright-fg: var(--text-on-primary);
-}
-
-html.bright-selection {
-  --selection-bg: var(--selection-bright-bg);
-  --selection-fg: var(--selection-bright-fg);
-}
+   mark on the selected text itself (lib/selection.ts), and a document's
+   reading view and title, all in the theme's selection tokens (tokens.css).
+   Unlayered, as codemirror.css is: the layer's rule must beat CodeMirror's
+   injected stylesheet. */
 
 /* One fill, focused or not: CodeMirror's own theme greys an unfocused
    selection and tints a focused one. */
@@ -26,10 +15,13 @@ html.bright-selection {
    see-through one would paint the text twice.
 
    Through .cm-content, to outrank the formats' rules that colour every
-   descendant of a mark (`#editor .cm-shown-syntax *`). */
+   descendant of a mark (`#editor .cm-shown-syntax *`).
+
+   --selection-fg is a format's own colour for its selected text, set where
+   the theme's ink or the text's own would be wrong (formatting.css). */
 #editor .cm-content .cm-selected-text {
   background: var(--selection-bg);
-  color: var(--selection-fg);
+  color: var(--selection-fg, var(--selection-ink, currentcolor));
 }
 
 /* Find's matches, a proposal's removed text and a reveal keep their own
@@ -40,10 +32,10 @@ html.bright-selection {
 }
 
 /* Reading view and a title draw the browser's own selection, which already
-   paints over a code span's fill; Bright selection colours it too. */
-html.bright-selection .editor-reading-content::selection,
-html.bright-selection .editor-reading-content ::selection,
-html.bright-selection :is(.editor-document-pane, .note-page) .editor-title-input::selection {
+   paints over a code span's fill. */
+.editor-reading-content::selection,
+.editor-reading-content ::selection,
+:is(.editor-document-pane, .note-page) .editor-title-input::selection {
   background: var(--selection-bg);
-  color: var(--selection-fg);
+  color: var(--selection-ink, currentcolor);
 }

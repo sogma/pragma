@@ -135,7 +135,7 @@ describe("injectAppletNodeRuntime", () => {
 const tokensCss = `\n${readFileSync(new URL("../../../web/styles/tokens.css", import.meta.url), "utf8")}`;
 
 function tokenBlock(opening: string): Map<string, string> {
-  const start = tokensCss.indexOf(`\n${opening} {\n`);
+  const start = tokensCss.indexOf(`\n${opening},\n`);
   const body = tokensCss.slice(start, tokensCss.indexOf("\n}", start));
   return new Map([...body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]));
 }

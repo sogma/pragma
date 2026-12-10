@@ -1,8 +1,8 @@
 // The window's own minimize, maximize and close. Electron draws them over the
 // header's far end on Windows and Linux (electron/main.ts) and the header
 // keeps their room; this tells Electron the colours and height to draw them
-// in, again whenever the theme or the zoom changes. macOS keeps its traffic
-// lights, and a browser tab has no window to control.
+// in, again whenever the color scheme, the theme or the zoom changes. macOS
+// keeps its traffic lights, and a browser tab has no window to control.
 import type { PragmaElectronBridge } from "../core/apiClient.ts";
 import { must } from "../lib/dom.ts";
 import { pixelToken } from "../lib/panelResize.ts";
@@ -24,6 +24,8 @@ export function wireWindowControls(bridge: WindowBridge | undefined, zoom: Setti
       height: Math.floor((pixelToken("--header-height") - 1) * (zoom.get() / 100)),
     });
   zoom.subscribe(report);
-  // Every colour token keys off it (theme.ts).
-  new MutationObserver(report).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  // Every colour token keys off them (theme.ts, colorTheme.ts).
+  new MutationObserver(report).observe(document.documentElement, {
+    attributeFilter: ["data-theme", "data-color-theme"],
+  });
 }

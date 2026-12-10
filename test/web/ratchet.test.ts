@@ -32,9 +32,9 @@ function lineCount(relativePath: string): number {
   return (content.match(/\n/g) ?? []).length;
 }
 
-// Design tokens: a color literal belongs in `:root` or the dark-theme
-// token block of web/styles/tokens.css, never on a component rule. The rules
-// that still carry one are counted here; the count only goes down.
+// Design tokens: a color literal belongs in a token block, web/styles/
+// tokens.css's or a theme's in themes.css, never on a component rule. The
+// rules that still carry one are counted here; the count only goes down.
 const HEX_OUTSIDE_TOKEN_BLOCKS_CEILING = 2;
 
 // The same for a text size or a corner radius written in pixels, where a
@@ -81,7 +81,11 @@ const COMBINATOR_TEXT: Record<string, string> = {
 // Vite's browser targets need one, in dev and the build alike, so a copy in
 // a stylesheet only duplicates its output.
 const BUILD_PREFIXED = /-webkit-(mask|appearance)\b/;
-const TOKEN_BLOCK_SELECTORS = new Set([":root", 'html[data-theme="dark"]']);
+// A token block's last selector: tokens.css's light and dark blocks, and a
+// theme's parts in themes.css, each also scoping an element that carries
+// data-color-theme.
+const TOKEN_BLOCK_SELECTOR =
+  /^(:root|html\[data-theme="dark"\])$|^(html\[data-theme="(light|dark)"\] )?\[data-color-theme(="[\w-]+")?\]$/;
 // Every glyph is a token in this one file, at one stroke weight; a rule
 // carrying its own copy of an SVG, or a heavier copy for a small control, is
 // how one surface's glyph drifts from another's.
@@ -118,7 +122,7 @@ function literalsOutsideTokenBlocks(css: string, literal: RegExp): string[] {
   let inTokens = false;
   noComments.split("\n").forEach((line, index) => {
     const trimmed = line.trim();
-    if (depth === 0 && trimmed.endsWith("{") && TOKEN_BLOCK_SELECTORS.has(trimmed.slice(0, -1).trim())) inTokens = true;
+    if (depth === 0 && trimmed.endsWith("{") && TOKEN_BLOCK_SELECTOR.test(trimmed.slice(0, -1).trim())) inTokens = true;
     if (!inTokens) {
       for (const match of line.matchAll(literal)) found.push(`${index + 1}: ${match[0]}`);
     }

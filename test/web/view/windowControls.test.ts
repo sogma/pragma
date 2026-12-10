@@ -29,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   document.documentElement.removeAttribute("style");
   document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-color-theme");
 });
 
 describe("the window's own controls", () => {
@@ -44,7 +45,7 @@ describe("the window's own controls", () => {
     });
   });
 
-  it("follow the zoom and the theme as they change", async () => {
+  it("follow the zoom, the color scheme and the theme as they change", async () => {
     const desktop = bridge("linux");
     const zoom = zoomSetting(100);
     wireWindowControls(desktop, zoom);
@@ -56,6 +57,13 @@ describe("the window's own controls", () => {
     await Promise.resolve();
     expect(desktop.styleWindowControls).toHaveBeenLastCalledWith(
       expect.objectContaining({ foreground: "rgb(134, 134, 134)", height: 78 }),
+    );
+
+    room().style.color = "rgb(255, 255, 255)";
+    document.documentElement.setAttribute("data-color-theme", "high-contrast");
+    await Promise.resolve();
+    expect(desktop.styleWindowControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({ foreground: "rgb(255, 255, 255)" }),
     );
   });
 

@@ -23,6 +23,9 @@
          inline, blocking script. Kept in sync with the `pragma:theme` key in
          web/services/settings.ts and its resolution in web/view/theme.ts.
 
+         data-color-theme, the theme over the color scheme, is set here for
+         the same reason, from `pragma:color-theme` (web/view/colorTheme.ts).
+
          The desktop window's zoom (`pragma:zoom`) is set here for the same
          reason: applied later, the window paints at 100% and then jumps.
 
@@ -34,6 +37,7 @@
         const theme = localStorage.getItem("pragma:theme");
         const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        document.documentElement.setAttribute("data-color-theme", localStorage.getItem("pragma:color-theme") ?? "default");
       }
       {
         const zoom = Number(localStorage.getItem("pragma:zoom"));
@@ -366,6 +370,14 @@
                       </div>
                       <button id="setting-theme" type="button" class="form-input settings-select"></button>
                     </div>
+                    <button id="setting-color-theme" type="button" class="list-item settings-open-row">
+                      <span class="settings-list-row-meta">
+                        <span class="settings-row-name">Theme</span>
+                        <span class="settings-row-sub">Colors for Light and Dark.</span>
+                      </span>
+                      <span id="setting-color-theme-value" class="settings-open-row-value"></span>
+                      <span class="settings-open-row-chevron" aria-hidden="true"></span>
+                    </button>
                     <div id="setting-interface-font" hidden></div>
                     <div id="setting-zoom-row" hidden></div>
                   </div>
@@ -450,21 +462,6 @@
                           aria-label="Font size"
                         />
                       </div>
-                    </div>
-                    <div class="field-row">
-                      <div class="field-row-text">
-                        <div class="field-row-title">Bright selection</div>
-                        <div class="field-row-description">Make selected text and the highlighted menu item easy to spot with a high-contrast color.</div>
-                      </div>
-                      <button
-                        id="setting-bright-selection"
-                        type="button"
-                        class="toggle-switch"
-                        role="switch"
-                        aria-checked="false"
-                      >
-                        <span class="toggle-knob"></span>
-                      </button>
                     </div>
                     <div class="field-row">
                       <div class="field-row-text">
@@ -1148,6 +1145,19 @@
                     <button id="api-token-create" type="submit" class="btn primary">Create</button>
                   </div>
                 </form>
+              </section>
+              <section class="settings-subpage" data-settings-subpage="color-theme" data-settings-parent="appearance" hidden>
+                <div class="settings-subpage-head">
+                  <button type="button" class="flat-button section-label settings-subpage-back" aria-label="Back to Appearance">
+                    <span class="settings-subpage-back-icon" aria-hidden="true"></span>
+                    Appearance
+                  </button>
+                  <h3 class="settings-subpage-title">Theme</h3>
+                </div>
+                <div class="theme-tiles-group">
+                  <div id="color-theme-tiles" class="theme-tiles"></div>
+                  <p class="settings-group-note">A theme sets colors for both Light and Dark. Color scheme picks which one you see.</p>
+                </div>
               </section>
               <section class="settings-subpage" data-settings-subpage="added-words" data-settings-parent="editor" hidden>
                 <div class="settings-subpage-head">

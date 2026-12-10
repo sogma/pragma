@@ -4,21 +4,40 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // tokens.css promises every palette colour clears 3:1 against the surfaces
-// it sits on, in both themes; the logo's own hexes don't, on the light ones.
+// it sits on, in both color schemes and under every theme (themes.css); the
+// logo's own hexes don't, on the light ones.
 const stylesDir = fileURLToPath(new URL("../../web/styles", import.meta.url));
 // Led by a newline, so a block that opens the file is found like any other.
 const css = `\n${readFileSync(path.join(stylesDir, "tokens.css"), "utf8")}`;
+const themesCss = `\n${readFileSync(path.join(stylesDir, "themes.css"), "utf8")}`;
 const SURFACES = ["--bg-primary", "--bg-secondary", "--bg-hover"];
 const PALETTE = ["green", "cyan", "blue", "yellow", "orange", "red", "crimson"];
+const THEMES = [...new Set([...themesCss.matchAll(/data-color-theme="([\w-]+)"/g)].map(([, name]) => name))];
 
-function tokenBlock(opening: string): Map<string, string> {
-  const start = css.indexOf(`\n${opening} {\n`);
-  const body = css.slice(start, css.indexOf("\n}", start));
+function tokenBlock(opening: string, source = css): Map<string, string> {
+  const start = source.indexOf(`\n${opening},\n`);
+  if (start === -1) throw new Error(`no token block opens with ${opening}`);
+  const body = source.slice(start, source.indexOf("\n}", start));
   return new Map([...body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]));
 }
 
 const light = tokenBlock(":root");
-const themes = { light, dark: new Map([...light, ...tokenBlock('html[data-theme="dark"]')]) };
+const dark = new Map([...light, ...tokenBlock('html[data-theme="dark"]')]);
+// A theme may leave out either part.
+function part(scheme: string, theme: string): Map<string, string> {
+  const opening = `html[data-theme="${scheme}"][data-color-theme="${theme}"]`;
+  return themesCss.includes(`\n${opening},\n`) ? tokenBlock(opening, themesCss) : new Map();
+}
+const themes: Record<string, Map<string, string>> = {
+  light,
+  dark,
+  ...Object.fromEntries(
+    THEMES.flatMap((theme) => [
+      [`${theme} light`, new Map([...light, ...part("light", theme)])],
+      [`${theme} dark`, new Map([...dark, ...part("dark", theme)])],
+    ]),
+  ),
+};
 
 function hexOf(tokens: Map<string, string>, name: string): string {
   const value = tokens.get(name);

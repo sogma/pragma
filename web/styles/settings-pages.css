@@ -320,6 +320,17 @@
   background-color: var(--text-muted);
 }
 
+/* An open row that names its value before the chevron, which then has no
+   free space left to take. */
+.settings-open-row-value {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+}
+
+.settings-open-row-value + .settings-open-row-chevron {
+  margin-inline-start: 0;
+}
+
 /* The plus takes a provider mark's width, so Add lines up with the names. */
 .settings-add-row {
   gap: 10px;

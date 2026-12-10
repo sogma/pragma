@@ -47,11 +47,6 @@ export const hideFormatSyntax = createBooleanSetting("pragma:hide-format-syntax"
 // screenplay, and text fields keep the browser's own checking. Off stops both.
 export const spellcheck = createBooleanSetting("pragma:spellcheck", (stored) => stored !== "false");
 
-// Off by default, leaving an editor's selected text the grey of a tree's open
-// file. On, an editor's, reading view's and a title's is lime with dark text
-// in both themes.
-export const brightSelection = createBooleanSetting("pragma:bright-selection", (stored) => stored === "true");
-
 // On by default: a menu row whose action a click or a key also does names
 // it in a hint beside it. Read as each menu opens.
 export const menuHints = createBooleanSetting("pragma:menu-hints", (stored) => stored !== "false");
@@ -265,6 +260,17 @@ export const theme: Setting<Theme> = {
   },
   subscribe: (listener) => themeEmitter.subscribe(listener),
 };
+
+// The theme over the color scheme, an overlay in web/styles/themes.css;
+// "default" adds none, and is what an absent or unknown stored value reads
+// as. index.html's inline script sets the attribute from the key before
+// first paint.
+export const COLOR_THEMES = ["default", "high-contrast"] as const;
+export type ColorTheme = (typeof COLOR_THEMES)[number];
+export function parseColorTheme(stored: string | null): ColorTheme {
+  return COLOR_THEMES.find((name) => name === stored) ?? "default";
+}
+export const colorTheme = createSetting("pragma:color-theme", parseColorTheme);
 
 /** A zoom as a percentage, picked from its own steps: the desktop window's,
  * or a module's own, such as a screenplay's page zoom. A stored value off

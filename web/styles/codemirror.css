@@ -293,17 +293,11 @@ html[data-theme="dark"] #editor .cm-cursor {
 }
 
 /* The keys' row, which the pointer moves (lib/completionPointer.ts) rather
-   than filling a row of its own: a menu's fill (context-menu.css), blue with
-   white ink under Bright selection. */
+   than filling a row of its own: a menu's fill and ink (context-menu.css). */
 #editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
-  background: var(--bg-menu-hover);
-  color: var(--text-primary);
-}
-
-html.bright-selection #editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
-  --row-ink: var(--text-on-primary);
-  background: var(--color-primary);
-  color: var(--text-on-primary);
+  --row-ink: var(--menu-cursor-ink);
+  background: var(--menu-cursor-bg);
+  color: var(--row-ink, var(--text-primary));
 }
 
 #editor .cm-completionIcon {

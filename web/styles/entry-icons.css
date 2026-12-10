@@ -7,8 +7,8 @@
    A plain file names no glyph, and most surfaces leave it bare; one that
    must show something, a tile or a card, names file. Pragma's own formats
    keep a hue of their own; other files are secondary text, a folder muted.
-   On a menu row Bright selection fills blue, each paints in the row's
-   --row-ink instead, the kinds drawn in the logo's colours too.
+   On a menu row a theme gives an ink, each paints in the row's --row-ink
+   instead, the kinds drawn in the logo's colours too.
 
    A primitive placed after context-menu.css: a Quick Open row's icon is that
    file's slot, whose fallback square and size must lose to an entry's at

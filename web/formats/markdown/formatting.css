@@ -148,12 +148,11 @@
   color: var(--highlight-fg);
 }
 
-/* Under the grey selection, which paints over the highlight's fill, selected
-   text takes the theme's colour back: the highlight's dark text is lost on
-   the dark theme's grey. Not under Bright selection, whose own dark text
-   this would replace. */
-html:not(.bright-selection) #editor .cm-md-highlight {
-  --selection-fg: var(--text-primary);
+/* The selection paints over the highlight's fill, so selected text takes
+   the theme's ink, or with none the theme's text colour: the highlight's
+   dark text is lost on the dark theme's grey. */
+#editor .cm-md-highlight {
+  --selection-fg: var(--selection-ink, var(--text-primary));
 }
 
 /* Rendered code's chip (prose.css), so code looks the same written and
@@ -224,12 +223,12 @@ html:not(.bright-selection) #editor .cm-md-highlight {
   width: 0.35em;
   height: 0.35em;
   border-radius: 50%;
-  background: var(--md-bullet-color, var(--text-primary));
+  background: var(--md-bullet-ink, var(--md-bullet-color, var(--text-primary)));
   transform: translate(-50%, -50%);
 }
 
 #editor .cm-md-bullet-circle::after {
-  border: 1px solid var(--md-bullet-color, var(--text-primary));
+  border: 1px solid var(--md-bullet-ink, var(--md-bullet-color, var(--text-primary)));
   background: none;
 }
 
@@ -354,12 +353,13 @@ html:not(.bright-selection) #editor .cm-md-highlight {
 }
 
 /* A see-through character stays so when selected: the selection's text
-   colour (selection.css) would show it. A selected bullet is drawn in Bright
-   selection's text colour instead, as the text beside it is. */
+   colour (selection.css) would show it. A selected bullet is drawn in the
+   theme's selection ink instead, where it has one, as the text beside it
+   is; unset, the bullet keeps its colour. */
 #editor :is(.cm-md-bullet, .cm-md-quote-mark, .cm-line.cm-md-hr) {
   --selection-fg: transparent;
 }
 
-html.bright-selection #editor .cm-md-bullet:has(.cm-selected-text) {
-  --md-bullet-color: var(--selection-bright-fg);
+#editor .cm-md-bullet:has(.cm-selected-text) {
+  --md-bullet-ink: var(--selection-ink);
 }

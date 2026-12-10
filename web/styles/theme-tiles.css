@@ -1,0 +1,140 @@
+/* Settings → Appearance → Theme: a tile per theme, each a miniature of the
+   app drawn in that theme under the current color scheme. */
+.theme-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 12px;
+}
+
+.theme-tiles-group .settings-group-note {
+  margin: 14px 2px 0;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The ring marks the picked tile, and under the keys the focused one; the
+   check tells the two apart. */
+.theme-tile:focus-visible {
+  outline: none;
+}
+
+/* The tile's own token scope (themes.css): every colour inside it is its
+   theme's, whatever theme the window wears. */
+.theme-tile-preview {
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--panel-radius);
+  box-shadow: 0 0 0 1px var(--border-card);
+  background: var(--bg-primary);
+}
+
+.theme-tile:hover .theme-tile-preview {
+  box-shadow: 0 0 0 1px var(--text-faint);
+}
+
+.theme-tile:is([aria-pressed="true"], :focus-visible) .theme-tile-preview {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.theme-tile-side,
+.theme-tile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theme-tile-side {
+  padding: 9px 6px;
+  border-inline-end: 1px solid var(--border-muted);
+  background: var(--bg-secondary);
+}
+
+.theme-tile-main {
+  padding: 10px;
+}
+
+.theme-tile-bar {
+  flex: none;
+  height: 4px;
+  border-radius: var(--control-radius);
+  background: var(--text-muted);
+}
+
+.theme-tile-side > .theme-tile-bar {
+  background: var(--text-faint);
+}
+
+/* The open file's row in the sidebar. */
+.theme-tile-side > .theme-tile-bar.is-current {
+  height: 9px;
+  margin-inline: -3px;
+  background: var(--bg-selected);
+}
+
+.theme-tile-bar.is-heading {
+  width: 58%;
+  height: 6px;
+  margin-bottom: 2px;
+  background: var(--text-primary);
+}
+
+.theme-tile-bar.is-link {
+  background: var(--color-accent);
+}
+
+.theme-tile-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Selected words: the theme's fill, and its ink, or the text's colour where
+   it gives none. */
+.theme-tile-selection {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 10px;
+  padding-inline: 3px;
+  background: var(--selection-bg);
+}
+
+.theme-tile-selection > .theme-tile-bar {
+  height: 3px;
+  background: var(--selection-ink, var(--text-muted));
+}
+
+.theme-tile-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 2px;
+}
+
+.theme-tile-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-inline-start: auto;
+  background-color: var(--color-accent);
+  mask: var(--icon-check) center / contain no-repeat;
+  visibility: hidden;
+}
+
+.theme-tile[aria-pressed="true"] .theme-tile-check {
+  visibility: visible;
+}
