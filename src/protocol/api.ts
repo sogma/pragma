@@ -381,8 +381,10 @@ export interface FolderEntry {
   // Its description (docs/protocol.md's Descriptions), for its card: listed
   // only while the folder shows cards.
   description?: string;
-  // A note's opening, for its tile, and for its card where it has no
-  // description: plain text, a line per paragraph, heading or list item.
+  // A document's opening. A note's, for its tile and for its card where it
+  // has no description: plain text, a line per paragraph, heading or list
+  // item. A screenplay's, for its tile: Fountain from the top of the
+  // script, without what Fountain never prints.
   excerpt?: string;
   // A note's first picture, for its tile: listed only while the folder
   // shows tiles.

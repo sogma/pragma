@@ -1,0 +1,61 @@
+/* A screenplay's gallery tile (tile.ts beside this file): its opening laid
+   out as the printed page is, at the tile's text size. The indents are
+   shares of the page's width, the printed page's own, so a cue still sits
+   toward the middle of a page twenty characters wide. The dialogue column
+   runs wider than print's, or it would hold two words a line. */
+.screenplay-tile {
+  font-family: var(--font-screenplay);
+  line-height: var(--screenplay-tile-line-height, 1.2);
+}
+
+/* The font picked under Settings → Editor → Formats → Screenplay, keyed as
+   fountain.css keys the editor's, each at its own line height. */
+.screenplay-tile[data-screenplay-font="courier-prime-sans"] {
+  --font-screenplay: "Courier Prime Sans", var(--font-monospace);
+}
+
+.screenplay-tile[data-screenplay-font="system"] {
+  --font-screenplay: var(--font-monospace);
+  --screenplay-tile-line-height: 1.4;
+}
+
+.screenplay-tile[data-screenplay-font="named"] {
+  --font-screenplay: var(--screenplay-font-family), var(--font-monospace);
+  --screenplay-tile-line-height: 1.4;
+}
+
+/* Two classes, to outrank the page's own paragraph spacing. A blank line
+   above an element is the gap before it, as on the page. */
+.screenplay-tile .screenplay-tile-line {
+  margin: 0;
+}
+
+.screenplay-tile .screenplay-tile-line.is-after-blank {
+  margin-top: 0.9em;
+}
+
+.screenplay-tile .is-heading {
+  font-weight: bold;
+  text-transform: uppercase;
+}
+
+.screenplay-tile .is-cue {
+  padding-left: 37%;
+}
+
+.screenplay-tile .is-parenthetical {
+  padding: 0 20% 0 27%;
+}
+
+.screenplay-tile .is-dialogue {
+  padding: 0 12% 0 17%;
+}
+
+.screenplay-tile .is-transition {
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.screenplay-tile .is-centered {
+  text-align: center;
+}

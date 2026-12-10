@@ -134,6 +134,10 @@ export interface TextFormat {
   // `data-space-path` for the pane to open. Absent, reading view locks the
   // editor instead.
   renderReading?(model: DocumentModel): ReadingPage;
+  // A gallery tile's text: the document's opening as the host lists it,
+  // laid out as this format lays out a page. Absent, the tile draws each of
+  // the opening's lines as a paragraph.
+  tileText?(opening: string): HTMLElement;
   // Whether an image dropped or pasted in is embedded, as Markdown's `![]()`.
   readonly embedsImages: boolean;
   // The link a tree row dropped into the text writes when it isn't an image;

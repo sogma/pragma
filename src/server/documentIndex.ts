@@ -21,7 +21,7 @@ import { entryNameKey } from "../protocol/entryName.ts";
 import { opensFrontmatter, readFrontmatterYaml, splitFrontmatter } from "../protocol/frontmatter.ts";
 import { leadingCommentsEnd } from "../protocol/markdownComments.ts";
 import { noteLinksAndTags } from "../protocol/markdownLinks.ts";
-import { noteExcerpt, splitNoteTitle } from "../protocol/markdownTitle.ts";
+import { splitNoteTitle } from "../protocol/markdownTitle.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
 import { createPathIndex, findEntry, type PathIndex, resolveWrittenPath } from "../protocol/pathIndex.ts";
 import { type PathForm, readWrittenPath } from "../protocol/relativeReference.ts";
@@ -100,9 +100,9 @@ export interface DocumentIndex {
   /** A Table's head, with no title or metadata for a file that can't be
    * read or isn't a Table. */
   tableHead(file: string): TableHead;
-  /** A note's opening as plain text, read from its head. One path is always
-   * asked with the same `maxChars`. */
-  noteExcerpt(file: string, maxChars: number): string | undefined;
+  /** A document's opening as `read` takes it from the file's head. One path
+   * is always read by the same `read`, since its kind comes from its name. */
+  excerpt(file: string, read: (head: string) => string | undefined): string | undefined;
   /** A file's description as `describe` reads it from the file's text
    * (docs/protocol.md's Descriptions). One path is always read by the same
    * `describe`, since its kind comes from its name. */
@@ -213,7 +213,8 @@ function readFrontmatterBlock(absolutePath: string): { data: Record<string, unkn
 
 // The head of a note: its frontmatter block, the comments it opens with, and
 // enough after them to hold a leading heading, which no title runs past, and
-// the opening a card shows.
+// the opening a card or tile shows; a screenplay's head is its first 4096
+// characters, its title page included.
 const HEAD_CHARS = 4096;
 
 function readHeadText(absolutePath: string): string {
@@ -479,10 +480,10 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       entry.tableHead ??= attempt(() => tableHeadIn(readFileSync(file, "utf8")));
       return entry.tableHead.value ?? { title: undefined, metadata: [] };
     },
-    noteExcerpt(file, maxChars) {
+    excerpt(file, read) {
       const entry = entryFor(file);
       if (!entry) return undefined;
-      entry.excerpt ??= attempt(() => noteExcerpt(readHeadText(file), maxChars));
+      entry.excerpt ??= attempt(() => read(readHeadText(file)));
       return entry.excerpt.value;
     },
     description(file, describe) {

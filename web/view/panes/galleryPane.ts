@@ -24,7 +24,7 @@ import {
   parseRootedPath,
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
-import { hasKnownKind } from "../../../src/protocol/types.ts";
+import { documentTypeFor, hasKnownKind } from "../../../src/protocol/types.ts";
 import {
   type ClipFactsResponse,
   type ClipHeaderResponse,
@@ -224,9 +224,13 @@ interface ThumbnailOutcome {
   failed(kind: "image" | "video"): void;
 }
 
-/** A note's tile: a page with the first picture it embeds across the top,
- * where it has one, over its opening. */
-function notePage(entry: FolderEntry): { page: HTMLElement; picture?: HTMLImageElement } {
+/** A document's tile: a page with the first picture its note embeds across
+ * the top, where it has one, over its opening, which `tileText` lays out
+ * where its format lays out a page. */
+function documentPage(
+  entry: FolderEntry,
+  tileText: ((opening: string) => HTMLElement) | undefined,
+): { page: HTMLElement; picture?: HTMLImageElement } {
   const page = document.createElement("div");
   page.className = "gallery-tile-page";
   let picture: HTMLImageElement | undefined;
@@ -240,10 +244,13 @@ function notePage(entry: FolderEntry): { page: HTMLElement; picture?: HTMLImageE
   if (entry.excerpt) {
     const text = document.createElement("div");
     text.className = "gallery-tile-page-text";
-    for (const line of entry.excerpt.split("\n")) {
-      const paragraph = document.createElement("p");
-      paragraph.textContent = line;
-      text.append(paragraph);
+    if (tileText) text.append(tileText(entry.excerpt));
+    else {
+      for (const line of entry.excerpt.split("\n")) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = line;
+        text.append(paragraph);
+      }
     }
     page.append(text);
   }
@@ -636,8 +643,9 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       );
       frame.append(img);
     }
-    if (kind === "note" && (entry.excerpt || entry.notePicture)) {
-      const { page, picture } = notePage(entry);
+    if (entry.excerpt || entry.notePicture) {
+      const format = deps.formats.get(documentTypeFor(entry.path));
+      const { page, picture } = documentPage(entry, format.tileText?.bind(format));
       frame.append(page);
       tile.classList.add("has-page");
       const shown = entry.notePicture;

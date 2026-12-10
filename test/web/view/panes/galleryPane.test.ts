@@ -606,6 +606,36 @@ describe("the gallery pane", () => {
     expect(empty.querySelector(".gallery-tile-page")).toBeNull();
   });
 
+  // A document whose format lays out a page has its opening laid out so:
+  // the format draws the text, the gallery the page around it.
+  it("lays a document's opening out as its format draws a page", async () => {
+    const formats = createFormats();
+    formats.register("screenplay", {
+      extensions: () => [],
+      links: () => ({ found: [], missing: [] }),
+      embedsImages: false,
+      tileText(opening) {
+        const text = document.createElement("div");
+        text.className = "laid-out";
+        text.textContent = opening.toUpperCase();
+        return text;
+      },
+    });
+    const { pane } = setup(
+      [file("110 Pier.fountain", { excerpt: "ext. pier - dawn" }), file("plan.md", { excerpt: "Open." })],
+      {
+        formats,
+      },
+    );
+    await open(pane);
+
+    const scene = tileNamed(pane, "110 Pier");
+    expect(scene.classList.contains("has-page")).toBe(true);
+    expect(scene.querySelector(".gallery-tile-page-text .laid-out")?.textContent).toBe("EXT. PIER - DAWN");
+    expect(tileNamed(pane, "plan").querySelector(".laid-out")).toBeNull();
+    expect(tileNamed(pane, "plan").querySelector(".gallery-tile-page-text p")?.textContent).toBe("Open.");
+  });
+
   // A picture that can't be shown leaves the page its text, and a note with
   // no text its icon.
   it("drops a note's picture that can't be shown", async () => {

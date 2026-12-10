@@ -1,8 +1,8 @@
-// Fountain, the format a screenplay is written in: its page in the editor,
-// drawn formatted while edited and as written in Source mode, its Format
-// column's actions and typing keys, the names it links to its project's world,
-// a reading view that keeps the locked editor with what Fountain never prints
-// hidden, its font and its page zoom. Everything a screenplay needs is here.
+// Fountain, the format a screenplay is written in, and everything it needs:
+// its page in the editor, drawn formatted while edited and as written in
+// Source mode, its Format column's actions and typing keys, the names it links
+// to its project's world, a reading view that keeps the locked editor with what
+// Fountain never prints hidden, its gallery tile, its font and its page zoom.
 import { zoomMenu, zoomMenuItems } from "../../lib/zoomPicker.ts";
 import type { TextFormat } from "../../services/formats.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
@@ -17,6 +17,7 @@ import {
   screenplayZoom,
   screenplayZoomProperty,
 } from "./settings.ts";
+import { screenplayTileText } from "./tile.ts";
 import { screenplayTyping } from "./typing.ts";
 
 export interface ScreenplayFormatDeps {
@@ -52,6 +53,7 @@ export function screenplayFormat(deps: ScreenplayFormatDeps): TextFormat {
       const resolve = deps.worldNames(model.path);
       return { found: resolve ? screenplayWorldLinks(state, resolve) : [], missing: [] };
     },
+    tileText: (opening) => screenplayTileText(opening, font.get()),
     embedsImages: false,
     spaceChanged: (view) => view.dispatch({ effects: worldNamesChanged.of(null) }),
     settings: screenplaySettings(font, zoom, deps.contextMenu),

@@ -1,14 +1,16 @@
-// What a gallery card says of an entry: its description, by
-// docs/protocol.md's Descriptions, or a note's opening where it has none.
-// Every kind that has one keeps it in its own file, and a folder's is its
-// README's. A folder's `_structure.json` holds only its order, so a
-// description is never read from it.
+// What a gallery card or tile says of an entry: its description, by
+// docs/protocol.md's Descriptions, or a document's opening. Every kind that
+// has one keeps it in its own file, and a folder's is its README's. A
+// folder's `_structure.json` holds only its order, so a description is never
+// read from it.
 import path from "node:path";
 import { parseAppletFile } from "../protocol/appletFile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
+import { fountainOpening } from "../protocol/fountainOpening.ts";
 import { fountainDescription } from "../protocol/fountainSynopsis.ts";
 import { frontmatterDescription } from "../protocol/frontmatter.ts";
+import { noteExcerpt } from "../protocol/markdownTitle.ts";
 import { metadataText } from "../protocol/metadata.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
@@ -46,9 +48,20 @@ export function entryDescription(dir: string, name: string, type: "file" | "dire
 // any less and a wide card's excerpt ends early.
 const EXCERPT_CHARS = 1000;
 
-/** A note's opening, for its card where it has no description; undefined
- * for any other entry. */
-export function entryExcerpt(dir: string, name: string, type: "file" | "directory"): string | undefined {
-  if (type !== "file" || !isMarkdownFile(name)) return undefined;
-  return documentIndex().noteExcerpt(path.join(dir, name), EXCERPT_CHARS);
+/** A document's opening: a note's, for its tile and for its card where it
+ * has no description, and a screenplay's, for its tile only, since every
+ * scene's card shows its synopsis. Undefined for any other entry. */
+export function entryExcerpt(
+  dir: string,
+  name: string,
+  type: "file" | "directory",
+  cards: boolean,
+): string | undefined {
+  if (type !== "file") return undefined;
+  const file = path.join(dir, name);
+  if (isMarkdownFile(name)) return documentIndex().excerpt(file, (head) => noteExcerpt(head, EXCERPT_CHARS));
+  if (isFountainFile(name) && !cards) {
+    return documentIndex().excerpt(file, (head) => fountainOpening(head, EXCERPT_CHARS));
+  }
+  return undefined;
 }

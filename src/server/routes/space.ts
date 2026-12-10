@@ -450,7 +450,7 @@ export function mountSpaceRoutes(
           const thumbnailed = type === "file" && thumbnailKindForPath(name) !== undefined;
           const facts = thumbnailed ? await thumbnails.facts({ root: resolved.rootDir, file, version }) : undefined;
           const description = cards ? entryDescription(resolved.filePath, name, type) : undefined;
-          const excerpt = description ? undefined : entryExcerpt(resolved.filePath, name, type);
+          const excerpt = description ? undefined : entryExcerpt(resolved.filePath, name, type, cards);
           const picture =
             cards || type !== "file"
               ? undefined

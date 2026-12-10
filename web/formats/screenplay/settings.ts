@@ -53,15 +53,19 @@ export const screenplayFont = createSetting("pragma:screenplay-font", parseScree
 export const SCREENPLAY_ZOOM_LEVELS: readonly number[] = [80, 90, 100, 110, 120, 130, 140, 150];
 export const screenplayZoom = createZoomSetting("pragma:screenplay-zoom", SCREENPLAY_ZOOM_LEVELS);
 
+/** Sets `element` in the font `value` names, as fountain.css and tile.css
+ * key it. */
+export function wearScreenplayFont(element: HTMLElement, value: ScreenplayFont): void {
+  const builtIn = BUILT_IN.some((choice) => choice.value === value);
+  element.dataset.screenplayFont = builtIn ? value : "named";
+  if (builtIn) element.style.removeProperty("--screenplay-font-family");
+  else element.style.setProperty("--screenplay-font-family", cssFamily(value));
+}
+
 /** Keeps every open screenplay editor wearing the font picked. */
 export function screenplayFontAttribute(font: Setting<ScreenplayFont>): Extension {
   return ViewPlugin.define((view) => {
-    const unsubscribe = font.subscribe((value) => {
-      const builtIn = BUILT_IN.some((choice) => choice.value === value);
-      view.dom.dataset.screenplayFont = builtIn ? value : "named";
-      if (builtIn) view.dom.style.removeProperty("--screenplay-font-family");
-      else view.dom.style.setProperty("--screenplay-font-family", cssFamily(value));
-    });
+    const unsubscribe = font.subscribe((value) => wearScreenplayFont(view.dom, value));
     return {
       destroy() {
         unsubscribe();
