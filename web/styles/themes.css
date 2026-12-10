@@ -62,18 +62,19 @@ html[data-theme="dark"] [data-color-theme="hyper"] {
   --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
 }
 
-/* Pale yellow in Light and deep plum in Dark: surfaces, text, lines and
-   accent all change. Selection and the menu row take royal blue under white
-   in Light and cyan under the page's plum in Dark, the row's faint text at
-   60% of its ink. In Light four palette colours step darker, only as far as
-   3:1 on the yellow surfaces takes them (tokens.css). */
+/* Near-black glass with dim cyan lines in Dark, amber for the accent and
+   the menu row and phosphor green for selected text, both under dark ink.
+   Light keeps a pale yellow page with the same orange, darkened to read on
+   it, and teal selection under white. In Light four palette colours step
+   darker, only as far as 3:1 on the yellow surfaces takes them (tokens.css). */
 html[data-theme="light"][data-color-theme="cyber"],
 html[data-theme="light"] [data-color-theme="cyber"] {
-  --color-accent: #c20f4e;
-  --color-accent-bg: #f6d7c8;
-  --color-accent-bg-faint: #fdefd6;
-  --color-primary: #d4145a;
-  --color-primary-hover: #b81050;
+  --color-accent: #ac5b01;
+  --color-accent-bg: #f3e2bd;
+  --color-accent-bg-faint: #fcf2d3;
+  --color-primary: #e06f00;
+  --color-primary-hover: #f08000;
+  --text-on-primary: #101c26;
   --pragma-green: #05953e;
   --pragma-cyan: #0a8f98;
   --pragma-yellow: #a37b00;
@@ -86,55 +87,57 @@ html[data-theme="light"] [data-color-theme="cyber"] {
   --border-color: #ead27a;
   --border-muted: #f5e3a0;
   --border-input: #dcc266;
-  --text-highlight: #14051a;
-  --text-primary: #2a0f2e;
-  --text-secondary: #563058;
-  --text-muted: #8f6b84;
+  --text-highlight: #000;
+  --text-primary: #101c26;
+  --text-secondary: #34495a;
+  --text-muted: #6b7b86;
   --text-faint: #cbb27f;
   --indent-guide: #ecd47c;
-  --annotation-bg: #fbd9d0;
-  --annotation-fg: #9e1048;
+  --annotation-bg: #cdeee8;
+  --annotation-fg: #00646b;
   --find-match-bg: #9fe6fb;
   --run-button-bg: #f5e2a0;
   --run-button-bg-hover: #eed78a;
-  --selection-editor-bg: #2b3fd6;
+  --selection-editor-bg: #007a83;
   --selection-editor-ink: #fff;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--selection-editor-ink);
-  --menu-cursor-bg: var(--selection-editor-bg);
-  --menu-cursor-ink: var(--selection-editor-ink);
-  --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
+  --menu-cursor-bg: var(--color-primary);
+  --menu-cursor-ink: var(--text-on-primary);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 60%, transparent);
 }
 
 html[data-theme="dark"][data-color-theme="cyber"],
 html[data-theme="dark"] [data-color-theme="cyber"] {
-  --color-accent: #ff4f9a;
-  --color-accent-bg: rgba(255, 79, 154, 0.18);
-  --color-accent-bg-faint: rgba(255, 79, 154, 0.12);
-  --color-primary: #e0186c;
-  --color-primary-hover: #c8105e;
-  --bg-primary: #1b0a1f;
-  --bg-secondary: #240f2a;
-  --bg-hover: #3a1942;
-  --bg-selected: #45204d;
-  --bg-inset: #200d25;
-  --border-color: #45204d;
-  --border-muted: #351739;
-  --border-input: #45204d;
+  --color-accent: #ffa31a;
+  --color-accent-bg: rgba(255, 163, 26, 0.16);
+  --color-accent-bg-faint: rgba(255, 163, 26, 0.1);
+  --color-primary: #ffa31a;
+  --color-primary-hover: #ffb547;
+  --text-on-primary: #05080e;
+  --bg-primary: #05080e;
+  --bg-secondary: #0a1019;
+  --bg-hover: #10202e;
+  --bg-selected: #15293a;
+  --bg-inset: #070c14;
+  --border-color: #163a50;
+  --border-muted: #102a3a;
+  --border-input: #1b4762;
   --text-highlight: #fff;
-  --text-primary: #ecd3e8;
-  --text-secondary: #c9a8c5;
-  --text-muted: #9c7a99;
-  --text-faint: #714f73;
-  --indent-guide: #522a5a;
-  --tooltip-bg: #f2dcef;
-  --run-button-bg: #3a1942;
-  --run-button-bg-hover: #45204d;
-  --selection-editor-bg: #4fd6f5;
-  --selection-editor-ink: #1b0a1f;
+  --text-primary: #d4e9f5;
+  --text-secondary: #a3c2d6;
+  --text-muted: #6f92a8;
+  --text-faint: #3f5c70;
+  --indent-guide: #1a3c52;
+  --tooltip-bg: #d4e9f5;
+  --run-button-bg: #10202e;
+  --run-button-bg-hover: #15293a;
+  --shadow-panel: 0 0 10px rgba(63, 200, 255, 0.7);
+  --selection-editor-bg: #3dff7a;
+  --selection-editor-ink: #05080e;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--selection-editor-ink);
-  --menu-cursor-bg: var(--selection-editor-bg);
-  --menu-cursor-ink: var(--selection-editor-ink);
-  --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
+  --menu-cursor-bg: var(--color-primary);
+  --menu-cursor-ink: var(--text-on-primary);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 60%, transparent);
 }
