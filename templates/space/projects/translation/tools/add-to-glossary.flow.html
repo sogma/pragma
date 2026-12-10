@@ -3,7 +3,179 @@
 <head>
   <meta charset="utf-8">
   <title>Add to glossary</title>
-  <script type="application/json" data-role="graph">{"nodes":[{"id":"button-1","type":"button","position":{"x":0,"y":260},"config":{},"label":"Add answers to the glossary","comment":"Adds a row to the glossary for each selected query, and marks it In glossary. Select only answered queries.","color":"#f3701f"},{"id":"loadNote-1","type":"loadNote","position":{"x":1880,"y":-100},"config":{"notePath":"../style-guide.md"},"label":"Client style guide"},{"id":"text-1","type":"text","typeVersion":"1.0","position":{"x":460,"y":-375},"config":{"text":"A client answered a translator's question about a passage of their brochure. Name the English term in the passage that the answer settles, as a glossary would list it: as the passage writes it, in lowercase unless it is a name. Reply with only the term.\n\nPassage:\n{{passage}}\n\nQuestion:\n{{question}}\n\nAnswer:\n{{answer}}"},"size":{"width":420,"height":230},"label":"Term prompt"},{"id":"forEach-1","type":"forEach","position":{"x":320,"y":480},"config":{}},{"id":"getField-1","type":"getField","position":{"x":625,"y":480},"config":{"field1Key":"passage","field2Key":"question","field3Key":"answer","fieldSlots":[2,3]},"label":"The query"},{"id":"templateVariables-1","type":"templateVariables","position":{"x":950,"y":210},"config":{"var1Name":"passage","var2Name":"question","var3Name":"answer","varSlots":[2,3]},"label":"Term prompt for this query"},{"id":"prompt-1","type":"prompt","typeVersion":"1.0","position":{"x":1260,"y":210},"config":{}},{"id":"generateText-1","type":"generateText","position":{"x":1570,"y":210},"config":{},"label":"Term"},{"id":"updateRow-1","type":"updateRow","position":{"x":3430,"y":210},"config":{"tablePath":"../queries.table.html","columns":[{"id":"passage","type":"text","label":"Passage"},{"id":"question","type":"text","label":"Question"},{"id":"answer","type":"text","label":"Answer"},{"id":"status","type":"select","label":"Status","options":["Open","Answered","In glossary"]},{"id":"document","type":"path","label":"Document"},{"id":"asked","type":"timestamp","label":"Asked","default":"now"},{"id":"added_to","type":"path","label":"Added to"}],"values":{"status":"In glossary"}},"label":"Mark it In glossary"},{"id":"forEachEnd-1","type":"forEachEnd","position":{"x":3750,"y":480},"config":{"forEach":"forEach-1"}},{"id":"text-2","type":"text","typeVersion":"1.0","position":{"x":1720,"y":-440},"config":{"text":"A client answered a translator's question about a passage of their brochure. Give the translation of the term below that the answer settles, in the target language and locale of the client's style guide, as a glossary would list it. Reply with only the translation.\n\nStyle guide:\n{{guide}}\n\nTerm:\n{{term}}\n\nPassage:\n{{passage}}\n\nQuestion:\n{{question}}\n\nAnswer:\n{{answer}}"},"label":"Translation prompt","size":{"width":420,"height":260}},{"id":"templateVariables-2","type":"templateVariables","typeVersion":"1.0","position":{"x":2190,"y":210},"config":{"var1Name":"guide","var2Name":"term","var3Name":"passage","var4Name":"question","var5Name":"answer","varSlots":[2,3,4,5]},"label":"Translation prompt for this query"},{"id":"prompt-2","type":"prompt","typeVersion":"1.0","position":{"x":2500,"y":210},"config":{}},{"id":"generateText-2","type":"generateText","typeVersion":"1.0","position":{"x":2810,"y":210},"config":{},"label":"Translation"},{"id":"addRow-1","type":"addRow","typeVersion":"2.0","position":{"x":3120,"y":210},"config":{"tablePath":"../glossary.table.html","columns":[{"id":"source","type":"text","label":"English"},{"id":"translation","type":"text","label":"Translation"},{"id":"avoid","type":"text","label":"Avoid"},{"id":"note","type":"text","label":"Note"}]},"label":"Add to the glossary"}],"edges":[{"id":"e-button-1-selected_rows-forEach-1-list","source":"button-1","sourcePort":"selected_rows","target":"forEach-1","targetPort":"list"},{"id":"e-forEach-1-item-getField-1-object","source":"forEach-1","sourcePort":"item","target":"getField-1","targetPort":"object"},{"id":"e-text-1-text-templateVariables-1-source","source":"text-1","sourcePort":"text","target":"templateVariables-1","targetPort":"source"},{"id":"e-templateVariables-1-text-prompt-1-text","source":"templateVariables-1","sourcePort":"text","target":"prompt-1","targetPort":"text"},{"id":"e-prompt-1-prompt-generateText-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateText-1","targetPort":"prompt"},{"id":"e-forEach-1-item-updateRow-1-row","source":"forEach-1","sourcePort":"item","target":"updateRow-1","targetPort":"row"},{"id":"e-button-1-path-updateRow-1-path","source":"button-1","sourcePort":"path","target":"updateRow-1","targetPort":"path"},{"id":"e-getField-1-field_1-templateVariables-1-var_1","source":"getField-1","sourcePort":"field_1","target":"templateVariables-1","targetPort":"var_1"},{"id":"e-getField-1-field_2-templateVariables-1-var_2","source":"getField-1","sourcePort":"field_2","target":"templateVariables-1","targetPort":"var_2"},{"id":"e-getField-1-field_3-templateVariables-1-var_3","source":"getField-1","sourcePort":"field_3","target":"templateVariables-1","targetPort":"var_3"},{"id":"e-text-2-text-templateVariables-2-source","source":"text-2","sourcePort":"text","target":"templateVariables-2","targetPort":"source"},{"id":"e-loadNote-1-body-templateVariables-2-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-2","targetPort":"var_1"},{"id":"e-generateText-1-text-templateVariables-2-var_2","source":"generateText-1","sourcePort":"text","target":"templateVariables-2","targetPort":"var_2"},{"id":"e-getField-1-field_1-templateVariables-2-var_3","source":"getField-1","sourcePort":"field_1","target":"templateVariables-2","targetPort":"var_3"},{"id":"e-getField-1-field_2-templateVariables-2-var_4","source":"getField-1","sourcePort":"field_2","target":"templateVariables-2","targetPort":"var_4"},{"id":"e-getField-1-field_3-templateVariables-2-var_5","source":"getField-1","sourcePort":"field_3","target":"templateVariables-2","targetPort":"var_5"},{"id":"e-templateVariables-2-text-prompt-2-text","source":"templateVariables-2","sourcePort":"text","target":"prompt-2","targetPort":"text"},{"id":"e-prompt-2-prompt-generateText-2-prompt","source":"prompt-2","sourcePort":"prompt","target":"generateText-2","targetPort":"prompt"},{"id":"e-generateText-1-text-addRow-1-source","source":"generateText-1","sourcePort":"text","target":"addRow-1","targetPort":"source"},{"id":"e-generateText-2-text-addRow-1-translation","source":"generateText-2","sourcePort":"text","target":"addRow-1","targetPort":"translation"},{"id":"e-getField-1-field_3-addRow-1-note","source":"getField-1","sourcePort":"field_3","target":"addRow-1","targetPort":"note"},{"id":"e-addRow-1-path-updateRow-1-added_to","source":"addRow-1","sourcePort":"path","target":"updateRow-1","targetPort":"added_to"}],"viewport":{"x":35,"y":158,"zoom":0.33}}</script>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "button-1",
+    "type": "button",
+    "position": {"x":0,"y":260},
+    "config": {},
+    "label": "Add answers to the glossary",
+    "comment": "Adds a row to the glossary for each selected query, and marks it In glossary. Select only answered queries.",
+    "color": "#f3701f"
+  },
+  {
+    "id": "loadNote-1",
+    "type": "loadNote",
+    "position": {"x":1880,"y":-100},
+    "config": {
+      "notePath": "../style-guide.md"
+    },
+    "label": "Client style guide"
+  },
+  {
+    "id": "text-1",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":460,"y":-375},
+    "config": {
+      "text": "A client answered a translator's question about a passage of their brochure. Name the English term in the passage that the answer settles, as a glossary would list it: as the passage writes it, in lowercase unless it is a name. Reply with only the term.\n\nPassage:\n{{passage}}\n\nQuestion:\n{{question}}\n\nAnswer:\n{{answer}}"
+    },
+    "size": {"width":420,"height":230},
+    "label": "Term prompt"
+  },
+  {
+    "id": "forEach-1",
+    "type": "forEach",
+    "position": {"x":320,"y":480},
+    "config": {}
+  },
+  {
+    "id": "getField-1",
+    "type": "getField",
+    "position": {"x":625,"y":480},
+    "config": {
+      "field1Key": "passage",
+      "field2Key": "question",
+      "field3Key": "answer",
+      "fieldSlots": [2,3]
+    },
+    "label": "The query"
+  },
+  {
+    "id": "templateVariables-1",
+    "type": "templateVariables",
+    "position": {"x":950,"y":210},
+    "config": {
+      "var1Name": "passage",
+      "var2Name": "question",
+      "var3Name": "answer",
+      "varSlots": [2,3]
+    },
+    "label": "Term prompt for this query"
+  },
+  {
+    "id": "prompt-1",
+    "type": "prompt",
+    "typeVersion": "1.0",
+    "position": {"x":1260,"y":210},
+    "config": {}
+  },
+  {
+    "id": "generateText-1",
+    "type": "generateText",
+    "position": {"x":1570,"y":210},
+    "config": {},
+    "label": "Term"
+  },
+  {
+    "id": "updateRow-1",
+    "type": "updateRow",
+    "position": {"x":3430,"y":210},
+    "config": {
+      "tablePath": "../queries.table.html",
+      "columns": [{"id":"passage","type":"text","label":"Passage"},{"id":"question","type":"text","label":"Question"},{"id":"answer","type":"text","label":"Answer"},{"id":"status","type":"select","label":"Status","options":["Open","Answered","In glossary"]},{"id":"document","type":"path","label":"Document"},{"id":"asked","type":"timestamp","label":"Asked","default":"now"},{"id":"added_to","type":"path","label":"Added to"}],
+      "values": {"status":"In glossary"}
+    },
+    "label": "Mark it In glossary"
+  },
+  {
+    "id": "forEachEnd-1",
+    "type": "forEachEnd",
+    "position": {"x":3750,"y":480},
+    "config": {
+      "forEach": "forEach-1"
+    }
+  },
+  {
+    "id": "text-2",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":1720,"y":-440},
+    "config": {
+      "text": "A client answered a translator's question about a passage of their brochure. Give the translation of the term below that the answer settles, in the target language and locale of the client's style guide, as a glossary would list it. Reply with only the translation.\n\nStyle guide:\n{{guide}}\n\nTerm:\n{{term}}\n\nPassage:\n{{passage}}\n\nQuestion:\n{{question}}\n\nAnswer:\n{{answer}}"
+    },
+    "size": {"width":420,"height":260},
+    "label": "Translation prompt"
+  },
+  {
+    "id": "templateVariables-2",
+    "type": "templateVariables",
+    "typeVersion": "1.0",
+    "position": {"x":2190,"y":210},
+    "config": {
+      "var1Name": "guide",
+      "var2Name": "term",
+      "var3Name": "passage",
+      "var4Name": "question",
+      "var5Name": "answer",
+      "varSlots": [2,3,4,5]
+    },
+    "label": "Translation prompt for this query"
+  },
+  {
+    "id": "prompt-2",
+    "type": "prompt",
+    "typeVersion": "1.0",
+    "position": {"x":2500,"y":210},
+    "config": {}
+  },
+  {
+    "id": "generateText-2",
+    "type": "generateText",
+    "typeVersion": "1.0",
+    "position": {"x":2810,"y":210},
+    "config": {},
+    "label": "Translation"
+  },
+  {
+    "id": "addRow-1",
+    "type": "addRow",
+    "typeVersion": "2.0",
+    "position": {"x":3120,"y":210},
+    "config": {
+      "tablePath": "../glossary.table.html",
+      "columns": [{"id":"source","type":"text","label":"English"},{"id":"translation","type":"text","label":"Translation"},{"id":"avoid","type":"text","label":"Avoid"},{"id":"note","type":"text","label":"Note"}]
+    },
+    "label": "Add to the glossary"
+  }
+],
+"edges": [
+  {"id":"e-button-1-selected_rows-forEach-1-list","source":"button-1","sourcePort":"selected_rows","target":"forEach-1","targetPort":"list"},
+  {"id":"e-forEach-1-item-getField-1-object","source":"forEach-1","sourcePort":"item","target":"getField-1","targetPort":"object"},
+  {"id":"e-text-1-text-templateVariables-1-source","source":"text-1","sourcePort":"text","target":"templateVariables-1","targetPort":"source"},
+  {"id":"e-templateVariables-1-text-prompt-1-text","source":"templateVariables-1","sourcePort":"text","target":"prompt-1","targetPort":"text"},
+  {"id":"e-prompt-1-prompt-generateText-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateText-1","targetPort":"prompt"},
+  {"id":"e-forEach-1-item-updateRow-1-row","source":"forEach-1","sourcePort":"item","target":"updateRow-1","targetPort":"row"},
+  {"id":"e-button-1-path-updateRow-1-path","source":"button-1","sourcePort":"path","target":"updateRow-1","targetPort":"path"},
+  {"id":"e-getField-1-field_1-templateVariables-1-var_1","source":"getField-1","sourcePort":"field_1","target":"templateVariables-1","targetPort":"var_1"},
+  {"id":"e-getField-1-field_2-templateVariables-1-var_2","source":"getField-1","sourcePort":"field_2","target":"templateVariables-1","targetPort":"var_2"},
+  {"id":"e-getField-1-field_3-templateVariables-1-var_3","source":"getField-1","sourcePort":"field_3","target":"templateVariables-1","targetPort":"var_3"},
+  {"id":"e-text-2-text-templateVariables-2-source","source":"text-2","sourcePort":"text","target":"templateVariables-2","targetPort":"source"},
+  {"id":"e-loadNote-1-body-templateVariables-2-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-2","targetPort":"var_1"},
+  {"id":"e-generateText-1-text-templateVariables-2-var_2","source":"generateText-1","sourcePort":"text","target":"templateVariables-2","targetPort":"var_2"},
+  {"id":"e-getField-1-field_1-templateVariables-2-var_3","source":"getField-1","sourcePort":"field_1","target":"templateVariables-2","targetPort":"var_3"},
+  {"id":"e-getField-1-field_2-templateVariables-2-var_4","source":"getField-1","sourcePort":"field_2","target":"templateVariables-2","targetPort":"var_4"},
+  {"id":"e-getField-1-field_3-templateVariables-2-var_5","source":"getField-1","sourcePort":"field_3","target":"templateVariables-2","targetPort":"var_5"},
+  {"id":"e-templateVariables-2-text-prompt-2-text","source":"templateVariables-2","sourcePort":"text","target":"prompt-2","targetPort":"text"},
+  {"id":"e-prompt-2-prompt-generateText-2-prompt","source":"prompt-2","sourcePort":"prompt","target":"generateText-2","targetPort":"prompt"},
+  {"id":"e-generateText-1-text-addRow-1-source","source":"generateText-1","sourcePort":"text","target":"addRow-1","targetPort":"source"},
+  {"id":"e-generateText-2-text-addRow-1-translation","source":"generateText-2","sourcePort":"text","target":"addRow-1","targetPort":"translation"},
+  {"id":"e-getField-1-field_3-addRow-1-note","source":"getField-1","sourcePort":"field_3","target":"addRow-1","targetPort":"note"},
+  {"id":"e-addRow-1-path-updateRow-1-added_to","source":"addRow-1","sourcePort":"path","target":"updateRow-1","targetPort":"added_to"}
+],
+"viewport": {"x":35,"y":158,"zoom":0.33}
+}</script>
 </head>
 <body>
 

@@ -345,7 +345,7 @@ describe("adding a row", () => {
     const fresh = await rowFlow();
     writeFileSync(
       path.join(space, "projects", "rows.flow.html"),
-      ROW_FLOW.replace('"tablePath":"beside.table.html"', '"tablePath":"other.table.html"'),
+      ROW_FLOW.replace('"tablePath": "beside.table.html"', '"tablePath": "other.table.html"'),
     );
     const changed = await rowFlow();
     expect(changed.subject.contentHash).not.toBe(fresh.subject.contentHash);
@@ -552,7 +552,7 @@ describe("updating a row", () => {
     const other = '{"id":"v","type":"updateRow","position":{"x":0,"y":0},"config":{"tablePath":"other.table.html"}}';
     writeFileSync(
       path.join(space, "projects", "shots.flow.html"),
-      SHOT_FLOW.replace('"nodes":[', `"nodes":[${other},`),
+      SHOT_FLOW.replace('"nodes": [', `"nodes": [${other},`),
     );
     const changed = await shotFlow();
     expect(changed.subject.contentHash).not.toBe(fresh.subject.contentHash);

@@ -816,7 +816,15 @@ A run follows [Execution and authority](#execution-and-authority); a toolkit but
 <head>
   <meta charset="utf-8">
   <title>Character sheet</title>
-  <script type="application/json" data-role="graph">{"nodes":[...],"edges":[...],"viewport":{"x":0,"y":0,"zoom":1}}</script>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  ...
+],
+"edges": [
+  ...
+],
+"viewport": {"x":0,"y":0,"zoom":1}
+}</script>
 </head>
 <body>
 
@@ -831,7 +839,7 @@ A run follows [Execution and authority](#execution-and-authority); a toolkit but
 - **`<html data-format>`** must be `"flow"`, or the file reads as an empty graph — read-only, as is one whose graph block isn't valid JSON (see [Format versions and safe writes](#format-versions-and-safe-writes)). A missing or blank file, or a blank graph block, reads as an empty graph and opens editable. **`data-format-version`** is the format version.
 - **`<head><title>`** is the Flow's display name — the only place it is stored.
 - **`<dl data-role="metadata">`** is the Flow's [metadata](#metadata). No `created`/`modified` counterpart.
-- **`data-role="graph"`** — the graph, in Pragma's own canonical shape, never a graph library's. Serialization is deterministic and byte-stable for unchanged content; node and edge order is array order.
+- **`data-role="graph"`** — the graph, in Pragma's own canonical shape, never a graph library's. Serialization is deterministic and byte-stable for unchanged content; node and edge order is array order. A writer puts each node field, each config setting and each edge on its own line, with positions and sizes in whole canvas units and the viewport's zoom to two decimals; a reader accepts the graph in any JSON layout.
 
 A Flow has **no manifest and no `capabilities` field**: it carries no script of its own, and its [capabilities](#capabilities-and-grants) are derived from its graph.
 

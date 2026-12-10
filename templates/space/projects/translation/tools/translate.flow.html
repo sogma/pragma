@@ -3,7 +3,282 @@
 <head>
   <meta charset="utf-8">
   <title>Translate</title>
-  <script type="application/json" data-role="graph">{"nodes":[{"id":"button-1","type":"button","position":{"x":-420,"y":40},"config":{"requireSelection":"true"},"label":"Translate","comment":"Translates the selection as the style guide directs, with the glossary's terms and the memory's approved wording.","color":"#0189d2"},{"id":"button-2","type":"button","position":{"x":-420,"y":680},"config":{"requireSelection":"true"},"label":"Alternatives","comment":"Offers five versions of the selection, from close to free, to step through and keep one.","color":"#9751d7"},{"id":"text-1","type":"text","typeVersion":"1.0","position":{"x":134.15676591942855,"y":-92.36555375410256},"config":{"text":"Translate the passage below as the client's style guide directs: into its target language and locale, in its voice and following its conventions. Wherever the glossary lists a term, use its Translation, never one under Avoid. Where the passage repeats or closely matches an English passage in the translation memory, reuse that approved wording and change only what differs. Keep the passage's meaning, tone and formatting, and add nothing. Reply with only the translation.\n\nStyle guide:\n{{guide}}\n\nGlossary, one term per line: English | Translation | Avoid | Note\n{{glossary}}\nTranslation memory:\n{{memory}}\nPassage:\n{{passage}}"},"size":{"width":420,"height":260},"label":"Translation prompt"},{"id":"templateVariables-1","type":"templateVariables","position":{"x":900,"y":40},"config":{"var1Name":"guide","var2Name":"passage","varSlots":[2,3,4],"var3Name":"glossary","var4Name":"memory"}},{"id":"prompt-1","type":"prompt","typeVersion":"1.0","position":{"x":1200,"y":40},"config":{}},{"id":"generateText-1","type":"generateText","position":{"x":1500,"y":40},"config":{}},{"id":"replaceSelection-1","type":"replaceSelection","position":{"x":1800,"y":40},"config":{}},{"id":"currentDocument-1","type":"currentDocument","position":{"x":-36.53145882482785,"y":223.11985922739564},"config":{}},{"id":"resolvePath-1","type":"resolvePath","position":{"x":285.69279431990475,"y":431.87557119695606},"config":{"path":"style-guide.md"},"label":"Beside the document"},{"id":"loadNote-1","type":"loadNote","position":{"x":600,"y":330},"config":{},"label":"Style guide"},{"id":"text-2","type":"text","typeVersion":"1.0","position":{"x":-1.7525488901795256,"y":647.9170474646373},"config":{"text":"Translate the passage below as the client's style guide directs, in different versions running from the closest to the source to the freest. Make each one natural, idiomatic copy a native copywriter would sign off on, in the guide's target language and locale, voice and conventions, with the glossary's Translation for each term it lists and none under Avoid. Where the translation memory holds a close match, the closest version reuses its approved wording.\n\nStyle guide:\n{{guide}}\n\nGlossary, one term per line: English | Translation | Avoid | Note\n{{glossary}}\nTranslation memory:\n{{memory}}\nPassage:\n{{passage}}"},"size":{"width":420,"height":260},"label":"Alternatives prompt"},{"id":"templateVariables-2","type":"templateVariables","position":{"x":900,"y":680},"config":{"var1Name":"guide","var2Name":"passage","varSlots":[2,3,4],"var3Name":"glossary","var4Name":"memory"}},{"id":"prompt-2","type":"prompt","typeVersion":"1.0","position":{"x":1200,"y":680},"config":{}},{"id":"generateOptions-1","type":"generateOptions","position":{"x":1500,"y":680},"config":{"count":"5"}},{"id":"replaceSelection-2","type":"replaceSelection","position":{"x":1800,"y":680},"config":{}},{"id":"resolvePath-2","type":"resolvePath","typeVersion":"1.0","position":{"x":285,"y":1060},"config":{"path":"glossary.table.html"},"label":"Glossary beside the document"},{"id":"resolvePath-3","type":"resolvePath","typeVersion":"1.0","position":{"x":285,"y":1460},"config":{"path":"memory.table.html"},"label":"Memory beside the document"},{"id":"loadTableRows-1","type":"loadTableRows","typeVersion":"1.0","position":{"x":600,"y":1060},"config":{},"label":"Glossary"},{"id":"text-3","type":"text","typeVersion":"1.0","position":{"x":600,"y":1260},"config":{"text":"{{source}} | {{translation}} | {{avoid}} | {{note}}\n"},"label":"Glossary line","size":{"width":320,"height":130}},{"id":"forEach-1","type":"forEach","typeVersion":"1.0","position":{"x":930,"y":1060},"config":{}},{"id":"templateVariables-3","type":"templateVariables","typeVersion":"1.0","position":{"x":1230,"y":1100},"config":{}},{"id":"forEachEnd-1","type":"forEachEnd","typeVersion":"1.0","position":{"x":1530,"y":1060},"config":{"forEach":"forEach-1","value1Name":"glossary","value1Collect":"join"}},{"id":"loadTableRows-2","type":"loadTableRows","typeVersion":"1.0","position":{"x":600,"y":1460},"config":{},"label":"Translation memory"},{"id":"text-4","type":"text","typeVersion":"1.0","position":{"x":600,"y":1660},"config":{"text":"\nEnglish: {{source}}\nTranslation: {{translation}}\n"},"label":"Memory entry","size":{"width":320,"height":130}},{"id":"forEach-2","type":"forEach","typeVersion":"1.0","position":{"x":930,"y":1460},"config":{}},{"id":"templateVariables-4","type":"templateVariables","typeVersion":"1.0","position":{"x":1230,"y":1500},"config":{}},{"id":"forEachEnd-2","type":"forEachEnd","typeVersion":"1.0","position":{"x":1530,"y":1460},"config":{"forEach":"forEach-2","value1Name":"memory","value1Collect":"join"}}],"edges":[{"id":"e-currentDocument-1-path-resolvePath-1-base","source":"currentDocument-1","sourcePort":"path","target":"resolvePath-1","targetPort":"base"},{"id":"e-resolvePath-1-path-loadNote-1-path","source":"resolvePath-1","sourcePort":"path","target":"loadNote-1","targetPort":"path"},{"id":"e-text-1-text-templateVariables-1-source","source":"text-1","sourcePort":"text","target":"templateVariables-1","targetPort":"source"},{"id":"e-loadNote-1-body-templateVariables-1-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-1","targetPort":"var_1"},{"id":"e-button-1-selection-templateVariables-1-var_2","source":"button-1","sourcePort":"selection","target":"templateVariables-1","targetPort":"var_2"},{"id":"e-templateVariables-1-text-prompt-1-text","source":"templateVariables-1","sourcePort":"text","target":"prompt-1","targetPort":"text"},{"id":"e-prompt-1-prompt-generateText-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateText-1","targetPort":"prompt"},{"id":"e-generateText-1-text-replaceSelection-1-text","source":"generateText-1","sourcePort":"text","target":"replaceSelection-1","targetPort":"text"},{"id":"e-text-2-text-templateVariables-2-source","source":"text-2","sourcePort":"text","target":"templateVariables-2","targetPort":"source"},{"id":"e-loadNote-1-body-templateVariables-2-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-2","targetPort":"var_1"},{"id":"e-button-2-selection-templateVariables-2-var_2","source":"button-2","sourcePort":"selection","target":"templateVariables-2","targetPort":"var_2"},{"id":"e-templateVariables-2-text-prompt-2-text","source":"templateVariables-2","sourcePort":"text","target":"prompt-2","targetPort":"text"},{"id":"e-prompt-2-prompt-generateOptions-1-prompt","source":"prompt-2","sourcePort":"prompt","target":"generateOptions-1","targetPort":"prompt"},{"id":"e-generateOptions-1-options-replaceSelection-2-options","source":"generateOptions-1","sourcePort":"options","target":"replaceSelection-2","targetPort":"options"},{"id":"e-loadTableRows-1-rows-forEach-1-list","source":"loadTableRows-1","sourcePort":"rows","target":"forEach-1","targetPort":"list"},{"id":"e-forEach-1-item-templateVariables-3-object","source":"forEach-1","sourcePort":"item","target":"templateVariables-3","targetPort":"object"},{"id":"e-text-3-text-templateVariables-3-source","source":"text-3","sourcePort":"text","target":"templateVariables-3","targetPort":"source"},{"id":"e-templateVariables-3-text-forEachEnd-1-value_1","source":"templateVariables-3","sourcePort":"text","target":"forEachEnd-1","targetPort":"value_1"},{"id":"e-loadTableRows-2-rows-forEach-2-list","source":"loadTableRows-2","sourcePort":"rows","target":"forEach-2","targetPort":"list"},{"id":"e-forEach-2-item-templateVariables-4-object","source":"forEach-2","sourcePort":"item","target":"templateVariables-4","targetPort":"object"},{"id":"e-text-4-text-templateVariables-4-source","source":"text-4","sourcePort":"text","target":"templateVariables-4","targetPort":"source"},{"id":"e-templateVariables-4-text-forEachEnd-2-value_1","source":"templateVariables-4","sourcePort":"text","target":"forEachEnd-2","targetPort":"value_1"},{"id":"e-currentDocument-1-path-resolvePath-2-base","source":"currentDocument-1","sourcePort":"path","target":"resolvePath-2","targetPort":"base"},{"id":"e-resolvePath-2-path-loadTableRows-1-path","source":"resolvePath-2","sourcePort":"path","target":"loadTableRows-1","targetPort":"path"},{"id":"e-currentDocument-1-path-resolvePath-3-base","source":"currentDocument-1","sourcePort":"path","target":"resolvePath-3","targetPort":"base"},{"id":"e-resolvePath-3-path-loadTableRows-2-path","source":"resolvePath-3","sourcePort":"path","target":"loadTableRows-2","targetPort":"path"},{"id":"e-forEachEnd-1-list_1-templateVariables-1-var_3","source":"forEachEnd-1","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_3"},{"id":"e-forEachEnd-1-list_1-templateVariables-2-var_3","source":"forEachEnd-1","sourcePort":"list_1","target":"templateVariables-2","targetPort":"var_3"},{"id":"e-forEachEnd-2-list_1-templateVariables-1-var_4","source":"forEachEnd-2","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_4"},{"id":"e-forEachEnd-2-list_1-templateVariables-2-var_4","source":"forEachEnd-2","sourcePort":"list_1","target":"templateVariables-2","targetPort":"var_4"}],"viewport":{"x":196,"y":70,"zoom":0.42},"appModeActive":false}</script>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "button-1",
+    "type": "button",
+    "position": {"x":-420,"y":40},
+    "config": {
+      "requireSelection": "true"
+    },
+    "label": "Translate",
+    "comment": "Translates the selection as the style guide directs, with the glossary's terms and the memory's approved wording.",
+    "color": "#0189d2"
+  },
+  {
+    "id": "button-2",
+    "type": "button",
+    "position": {"x":-420,"y":680},
+    "config": {
+      "requireSelection": "true"
+    },
+    "label": "Alternatives",
+    "comment": "Offers five versions of the selection, from close to free, to step through and keep one.",
+    "color": "#9751d7"
+  },
+  {
+    "id": "text-1",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":134,"y":-92},
+    "config": {
+      "text": "Translate the passage below as the client's style guide directs: into its target language and locale, in its voice and following its conventions. Wherever the glossary lists a term, use its Translation, never one under Avoid. Where the passage repeats or closely matches an English passage in the translation memory, reuse that approved wording and change only what differs. Keep the passage's meaning, tone and formatting, and add nothing. Reply with only the translation.\n\nStyle guide:\n{{guide}}\n\nGlossary, one term per line: English | Translation | Avoid | Note\n{{glossary}}\nTranslation memory:\n{{memory}}\nPassage:\n{{passage}}"
+    },
+    "size": {"width":420,"height":260},
+    "label": "Translation prompt"
+  },
+  {
+    "id": "templateVariables-1",
+    "type": "templateVariables",
+    "position": {"x":900,"y":40},
+    "config": {
+      "var1Name": "guide",
+      "var2Name": "passage",
+      "varSlots": [2,3,4],
+      "var3Name": "glossary",
+      "var4Name": "memory"
+    }
+  },
+  {
+    "id": "prompt-1",
+    "type": "prompt",
+    "typeVersion": "1.0",
+    "position": {"x":1200,"y":40},
+    "config": {}
+  },
+  {
+    "id": "generateText-1",
+    "type": "generateText",
+    "position": {"x":1500,"y":40},
+    "config": {}
+  },
+  {
+    "id": "replaceSelection-1",
+    "type": "replaceSelection",
+    "position": {"x":1800,"y":40},
+    "config": {}
+  },
+  {
+    "id": "currentDocument-1",
+    "type": "currentDocument",
+    "position": {"x":-37,"y":223},
+    "config": {}
+  },
+  {
+    "id": "resolvePath-1",
+    "type": "resolvePath",
+    "position": {"x":286,"y":432},
+    "config": {
+      "path": "style-guide.md"
+    },
+    "label": "Beside the document"
+  },
+  {
+    "id": "loadNote-1",
+    "type": "loadNote",
+    "position": {"x":600,"y":330},
+    "config": {},
+    "label": "Style guide"
+  },
+  {
+    "id": "text-2",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":-2,"y":648},
+    "config": {
+      "text": "Translate the passage below as the client's style guide directs, in different versions running from the closest to the source to the freest. Make each one natural, idiomatic copy a native copywriter would sign off on, in the guide's target language and locale, voice and conventions, with the glossary's Translation for each term it lists and none under Avoid. Where the translation memory holds a close match, the closest version reuses its approved wording.\n\nStyle guide:\n{{guide}}\n\nGlossary, one term per line: English | Translation | Avoid | Note\n{{glossary}}\nTranslation memory:\n{{memory}}\nPassage:\n{{passage}}"
+    },
+    "size": {"width":420,"height":260},
+    "label": "Alternatives prompt"
+  },
+  {
+    "id": "templateVariables-2",
+    "type": "templateVariables",
+    "position": {"x":900,"y":680},
+    "config": {
+      "var1Name": "guide",
+      "var2Name": "passage",
+      "varSlots": [2,3,4],
+      "var3Name": "glossary",
+      "var4Name": "memory"
+    }
+  },
+  {
+    "id": "prompt-2",
+    "type": "prompt",
+    "typeVersion": "1.0",
+    "position": {"x":1200,"y":680},
+    "config": {}
+  },
+  {
+    "id": "generateOptions-1",
+    "type": "generateOptions",
+    "position": {"x":1500,"y":680},
+    "config": {
+      "count": "5"
+    }
+  },
+  {
+    "id": "replaceSelection-2",
+    "type": "replaceSelection",
+    "position": {"x":1800,"y":680},
+    "config": {}
+  },
+  {
+    "id": "resolvePath-2",
+    "type": "resolvePath",
+    "typeVersion": "1.0",
+    "position": {"x":285,"y":1060},
+    "config": {
+      "path": "glossary.table.html"
+    },
+    "label": "Glossary beside the document"
+  },
+  {
+    "id": "resolvePath-3",
+    "type": "resolvePath",
+    "typeVersion": "1.0",
+    "position": {"x":285,"y":1460},
+    "config": {
+      "path": "memory.table.html"
+    },
+    "label": "Memory beside the document"
+  },
+  {
+    "id": "loadTableRows-1",
+    "type": "loadTableRows",
+    "typeVersion": "1.0",
+    "position": {"x":600,"y":1060},
+    "config": {},
+    "label": "Glossary"
+  },
+  {
+    "id": "text-3",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":600,"y":1260},
+    "config": {
+      "text": "{{source}} | {{translation}} | {{avoid}} | {{note}}\n"
+    },
+    "size": {"width":320,"height":130},
+    "label": "Glossary line"
+  },
+  {
+    "id": "forEach-1",
+    "type": "forEach",
+    "typeVersion": "1.0",
+    "position": {"x":930,"y":1060},
+    "config": {}
+  },
+  {
+    "id": "templateVariables-3",
+    "type": "templateVariables",
+    "typeVersion": "1.0",
+    "position": {"x":1230,"y":1100},
+    "config": {}
+  },
+  {
+    "id": "forEachEnd-1",
+    "type": "forEachEnd",
+    "typeVersion": "1.0",
+    "position": {"x":1530,"y":1060},
+    "config": {
+      "forEach": "forEach-1",
+      "value1Name": "glossary",
+      "value1Collect": "join"
+    }
+  },
+  {
+    "id": "loadTableRows-2",
+    "type": "loadTableRows",
+    "typeVersion": "1.0",
+    "position": {"x":600,"y":1460},
+    "config": {},
+    "label": "Translation memory"
+  },
+  {
+    "id": "text-4",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":600,"y":1660},
+    "config": {
+      "text": "\nEnglish: {{source}}\nTranslation: {{translation}}\n"
+    },
+    "size": {"width":320,"height":130},
+    "label": "Memory entry"
+  },
+  {
+    "id": "forEach-2",
+    "type": "forEach",
+    "typeVersion": "1.0",
+    "position": {"x":930,"y":1460},
+    "config": {}
+  },
+  {
+    "id": "templateVariables-4",
+    "type": "templateVariables",
+    "typeVersion": "1.0",
+    "position": {"x":1230,"y":1500},
+    "config": {}
+  },
+  {
+    "id": "forEachEnd-2",
+    "type": "forEachEnd",
+    "typeVersion": "1.0",
+    "position": {"x":1530,"y":1460},
+    "config": {
+      "forEach": "forEach-2",
+      "value1Name": "memory",
+      "value1Collect": "join"
+    }
+  }
+],
+"edges": [
+  {"id":"e-currentDocument-1-path-resolvePath-1-base","source":"currentDocument-1","sourcePort":"path","target":"resolvePath-1","targetPort":"base"},
+  {"id":"e-resolvePath-1-path-loadNote-1-path","source":"resolvePath-1","sourcePort":"path","target":"loadNote-1","targetPort":"path"},
+  {"id":"e-text-1-text-templateVariables-1-source","source":"text-1","sourcePort":"text","target":"templateVariables-1","targetPort":"source"},
+  {"id":"e-loadNote-1-body-templateVariables-1-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-1","targetPort":"var_1"},
+  {"id":"e-button-1-selection-templateVariables-1-var_2","source":"button-1","sourcePort":"selection","target":"templateVariables-1","targetPort":"var_2"},
+  {"id":"e-templateVariables-1-text-prompt-1-text","source":"templateVariables-1","sourcePort":"text","target":"prompt-1","targetPort":"text"},
+  {"id":"e-prompt-1-prompt-generateText-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateText-1","targetPort":"prompt"},
+  {"id":"e-generateText-1-text-replaceSelection-1-text","source":"generateText-1","sourcePort":"text","target":"replaceSelection-1","targetPort":"text"},
+  {"id":"e-text-2-text-templateVariables-2-source","source":"text-2","sourcePort":"text","target":"templateVariables-2","targetPort":"source"},
+  {"id":"e-loadNote-1-body-templateVariables-2-var_1","source":"loadNote-1","sourcePort":"body","target":"templateVariables-2","targetPort":"var_1"},
+  {"id":"e-button-2-selection-templateVariables-2-var_2","source":"button-2","sourcePort":"selection","target":"templateVariables-2","targetPort":"var_2"},
+  {"id":"e-templateVariables-2-text-prompt-2-text","source":"templateVariables-2","sourcePort":"text","target":"prompt-2","targetPort":"text"},
+  {"id":"e-prompt-2-prompt-generateOptions-1-prompt","source":"prompt-2","sourcePort":"prompt","target":"generateOptions-1","targetPort":"prompt"},
+  {"id":"e-generateOptions-1-options-replaceSelection-2-options","source":"generateOptions-1","sourcePort":"options","target":"replaceSelection-2","targetPort":"options"},
+  {"id":"e-loadTableRows-1-rows-forEach-1-list","source":"loadTableRows-1","sourcePort":"rows","target":"forEach-1","targetPort":"list"},
+  {"id":"e-forEach-1-item-templateVariables-3-object","source":"forEach-1","sourcePort":"item","target":"templateVariables-3","targetPort":"object"},
+  {"id":"e-text-3-text-templateVariables-3-source","source":"text-3","sourcePort":"text","target":"templateVariables-3","targetPort":"source"},
+  {"id":"e-templateVariables-3-text-forEachEnd-1-value_1","source":"templateVariables-3","sourcePort":"text","target":"forEachEnd-1","targetPort":"value_1"},
+  {"id":"e-loadTableRows-2-rows-forEach-2-list","source":"loadTableRows-2","sourcePort":"rows","target":"forEach-2","targetPort":"list"},
+  {"id":"e-forEach-2-item-templateVariables-4-object","source":"forEach-2","sourcePort":"item","target":"templateVariables-4","targetPort":"object"},
+  {"id":"e-text-4-text-templateVariables-4-source","source":"text-4","sourcePort":"text","target":"templateVariables-4","targetPort":"source"},
+  {"id":"e-templateVariables-4-text-forEachEnd-2-value_1","source":"templateVariables-4","sourcePort":"text","target":"forEachEnd-2","targetPort":"value_1"},
+  {"id":"e-currentDocument-1-path-resolvePath-2-base","source":"currentDocument-1","sourcePort":"path","target":"resolvePath-2","targetPort":"base"},
+  {"id":"e-resolvePath-2-path-loadTableRows-1-path","source":"resolvePath-2","sourcePort":"path","target":"loadTableRows-1","targetPort":"path"},
+  {"id":"e-currentDocument-1-path-resolvePath-3-base","source":"currentDocument-1","sourcePort":"path","target":"resolvePath-3","targetPort":"base"},
+  {"id":"e-resolvePath-3-path-loadTableRows-2-path","source":"resolvePath-3","sourcePort":"path","target":"loadTableRows-2","targetPort":"path"},
+  {"id":"e-forEachEnd-1-list_1-templateVariables-1-var_3","source":"forEachEnd-1","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_3"},
+  {"id":"e-forEachEnd-1-list_1-templateVariables-2-var_3","source":"forEachEnd-1","sourcePort":"list_1","target":"templateVariables-2","targetPort":"var_3"},
+  {"id":"e-forEachEnd-2-list_1-templateVariables-1-var_4","source":"forEachEnd-2","sourcePort":"list_1","target":"templateVariables-1","targetPort":"var_4"},
+  {"id":"e-forEachEnd-2-list_1-templateVariables-2-var_4","source":"forEachEnd-2","sourcePort":"list_1","target":"templateVariables-2","targetPort":"var_4"}
+],
+"viewport": {"x":196,"y":70,"zoom":0.42},
+"appModeActive": false
+}</script>
 </head>
 <body>
 

@@ -3,7 +3,66 @@
 <head>
   <meta charset="utf-8">
   <title>Add to memory</title>
-  <script type="application/json" data-role="graph">{"nodes":[{"id":"button-1","type":"button","typeVersion":"2.0","position":{"x":0,"y":260},"config":{},"label":"Add to memory","comment":"Adds each selected passage and its translation to the translation memory. Select only approved passages.","color":"#0db14c"},{"id":"forEach-1","type":"forEach","typeVersion":"1.0","position":{"x":320,"y":480},"config":{}},{"id":"getField-1","type":"getField","typeVersion":"1.0","position":{"x":625,"y":480},"config":{"field1Key":"source","field2Key":"translation","fieldSlots":[2]},"label":"The passage"},{"id":"addRow-1","type":"addRow","typeVersion":"2.0","position":{"x":950,"y":400},"config":{"tablePath":"../memory.table.html","columns":[{"id":"source","type":"text","label":"English"},{"id":"translation","type":"text","label":"Translation"},{"id":"added","type":"timestamp","label":"Added","default":"now"}]},"label":"Add to the memory"},{"id":"forEachEnd-1","type":"forEachEnd","typeVersion":"1.0","position":{"x":1270,"y":480},"config":{"forEach":"forEach-1"}}],"edges":[{"id":"e-button-1-selected_rows-forEach-1-list","source":"button-1","sourcePort":"selected_rows","target":"forEach-1","targetPort":"list"},{"id":"e-forEach-1-item-getField-1-object","source":"forEach-1","sourcePort":"item","target":"getField-1","targetPort":"object"},{"id":"e-getField-1-field_1-addRow-1-source","source":"getField-1","sourcePort":"field_1","target":"addRow-1","targetPort":"source"},{"id":"e-getField-1-field_2-addRow-1-translation","source":"getField-1","sourcePort":"field_2","target":"addRow-1","targetPort":"translation"}],"viewport":{"x":35,"y":158,"zoom":0.6}}</script>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "button-1",
+    "type": "button",
+    "typeVersion": "2.0",
+    "position": {"x":0,"y":260},
+    "config": {},
+    "label": "Add to memory",
+    "comment": "Adds each selected passage and its translation to the translation memory. Select only approved passages.",
+    "color": "#0db14c"
+  },
+  {
+    "id": "forEach-1",
+    "type": "forEach",
+    "typeVersion": "1.0",
+    "position": {"x":320,"y":480},
+    "config": {}
+  },
+  {
+    "id": "getField-1",
+    "type": "getField",
+    "typeVersion": "1.0",
+    "position": {"x":625,"y":480},
+    "config": {
+      "field1Key": "source",
+      "field2Key": "translation",
+      "fieldSlots": [2]
+    },
+    "label": "The passage"
+  },
+  {
+    "id": "addRow-1",
+    "type": "addRow",
+    "typeVersion": "2.0",
+    "position": {"x":950,"y":400},
+    "config": {
+      "tablePath": "../memory.table.html",
+      "columns": [{"id":"source","type":"text","label":"English"},{"id":"translation","type":"text","label":"Translation"},{"id":"added","type":"timestamp","label":"Added","default":"now"}]
+    },
+    "label": "Add to the memory"
+  },
+  {
+    "id": "forEachEnd-1",
+    "type": "forEachEnd",
+    "typeVersion": "1.0",
+    "position": {"x":1270,"y":480},
+    "config": {
+      "forEach": "forEach-1"
+    }
+  }
+],
+"edges": [
+  {"id":"e-button-1-selected_rows-forEach-1-list","source":"button-1","sourcePort":"selected_rows","target":"forEach-1","targetPort":"list"},
+  {"id":"e-forEach-1-item-getField-1-object","source":"forEach-1","sourcePort":"item","target":"getField-1","targetPort":"object"},
+  {"id":"e-getField-1-field_1-addRow-1-source","source":"getField-1","sourcePort":"field_1","target":"addRow-1","targetPort":"source"},
+  {"id":"e-getField-1-field_2-addRow-1-translation","source":"getField-1","sourcePort":"field_2","target":"addRow-1","targetPort":"translation"}
+],
+"viewport": {"x":35,"y":158,"zoom":0.6}
+}</script>
 </head>
 <body>
 

@@ -5,7 +5,7 @@
 // unless Remove or Undo took it out. A save that doesn't was composed from a
 // graph that lost nodes some other way, and writing it would delete them from
 // the file, so it is refused and the canvas says so.
-import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { roundFlowGeometry, serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../core/apiClient.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
@@ -66,6 +66,10 @@ export function createFlowSaves(deps: FlowSavesDeps): FlowSaves {
       return undefined;
     }
     kept = present;
+    // The live graph is rounded as the file is. A change merged into it
+    // later compares against what the file holds, and would read every
+    // node dragged since as changed.
+    roundFlowGeometry(graph);
     return serializeFlowFile({ version, name, metadata, graph });
   }
 

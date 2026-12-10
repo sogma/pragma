@@ -37,7 +37,7 @@ describe(".flow.html round-tripping", () => {
             typeVersion: "1.0",
             position: { x: 40, y: 60 },
             config: { text: 'Special chars: <tag> & "quotes" and a literal </script> too' },
-            size: { width: 320.5, height: 180 },
+            size: { width: 320, height: 180 },
             label: "Custom label",
             comment: "One line for the node's users.",
             color: "#0b6e99",
@@ -90,6 +90,75 @@ describe(".flow.html round-tripping", () => {
       expect(node?.collapsed).toBeUndefined();
       expect(node?.typeVersion).toBeUndefined();
     });
+  });
+
+  it("writes one node field, one config setting and one wire to a line", () => {
+    const html = serializeFlowFile({
+      version: "1.0",
+      graph: {
+        nodes: [
+          { id: "n1", type: "prompt", position: { x: 40, y: 60 }, config: { text: "Hi", seed: 2 }, label: "Ask" },
+          { id: "n2", type: "showText", position: { x: 400, y: 60 }, config: {} },
+        ],
+        edges: [{ id: "e1", source: "n1", sourcePort: "text", target: "n2", targetPort: "text" }],
+        viewport: { x: 10, y: 20, zoom: 0.75 },
+      },
+    });
+    const block = html.slice(html.indexOf('data-role="graph">') + 18, html.indexOf("</script>"));
+    expect(block).toBe(
+      [
+        "{",
+        '"nodes": [',
+        "  {",
+        '    "id": "n1",',
+        '    "type": "prompt",',
+        '    "position": {"x":40,"y":60},',
+        '    "config": {',
+        '      "text": "Hi",',
+        '      "seed": 2',
+        "    },",
+        '    "label": "Ask"',
+        "  },",
+        "  {",
+        '    "id": "n2",',
+        '    "type": "showText",',
+        '    "position": {"x":400,"y":60},',
+        '    "config": {}',
+        "  }",
+        "],",
+        '"edges": [',
+        '  {"id":"e1","source":"n1","sourcePort":"text","target":"n2","targetPort":"text"}',
+        "],",
+        '"viewport": {"x":10,"y":20,"zoom":0.75}',
+        "}",
+      ].join("\n"),
+    );
+    expect(serializeFlowFile({ version: "1.0", graph: { nodes: [], edges: [] } })).toContain(
+      '{\n"nodes": [],\n"edges": []\n}',
+    );
+  });
+
+  it("writes positions and sizes whole, and the viewport's zoom to hundredths, leaving the graph given alone", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        {
+          id: "n1",
+          type: "comment",
+          position: { x: -96.769, y: 629.5 },
+          size: { width: 320.4, height: 180 },
+          config: { x: 0.5 },
+        },
+      ],
+      edges: [],
+      viewport: { x: 196.6, y: 45.2, zoom: 0.7834955 },
+    };
+    const reparsed = parseFlowFile(serializeFlowFile({ version: "1.0", graph }));
+    expect(reparsed?.graph.nodes[0]?.position).toEqual({ x: -97, y: 630 });
+    expect(reparsed?.graph.nodes[0]?.size).toEqual({ width: 320, height: 180 });
+    expect(reparsed?.graph.nodes[0]?.config).toEqual({ x: 0.5 });
+    expect(reparsed?.graph.viewport).toEqual({ x: 197, y: 45, zoom: 0.78 });
+    expect(graph.nodes[0]?.position).toEqual({ x: -96.769, y: 629.5 });
+    expect(graph.viewport?.zoom).toBe(0.7834955);
   });
 
   it("escapes a literal </script> in config text so it round-trips intact", async () => {

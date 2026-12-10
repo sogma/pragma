@@ -10,6 +10,7 @@ import {
   type Viewport,
   XYPanZoom,
 } from "@xyflow/system";
+import { roundedViewport } from "../../src/protocol/flowHtml.ts";
 import { FLOW_MAX_ZOOM, FLOW_MIN_ZOOM } from "./canvasZoom.ts";
 import type { FlowElements } from "./flowElements.ts";
 
@@ -105,9 +106,12 @@ export function createCanvasView(elements: FlowElements, onMove: (viewport: View
       // previous flow left it, and report that jump as this one's place.
       panZoom.syncViewport(shown);
     },
+    // At the precision a file keeps a view, or a view just made the default
+    // would read as differing from it once saved.
     differsFrom(viewport) {
-      const { x, y, zoom } = viewport ?? ORIGIN;
-      return transform[0] !== x || transform[1] !== y || transform[2] !== zoom;
+      const { x, y, zoom } = roundedViewport(viewport ?? ORIGIN);
+      const shown = roundedViewport({ x: transform[0], y: transform[1], zoom: transform[2] });
+      return shown.x !== x || shown.y !== y || shown.zoom !== zoom;
     },
   };
 }
