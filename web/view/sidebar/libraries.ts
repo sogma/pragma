@@ -23,6 +23,7 @@ import {
   type CopilotAccess,
   deleteLibrary,
   fetchLibraryFolder,
+  fetchLibraryTree,
   type LibraryEntry,
   type LibraryOffer,
   postLibraryAccess,
@@ -33,7 +34,7 @@ import {
   type SpaceTreeNode,
 } from "../../core/apiClient.ts";
 import { setLibraryPermissions } from "../../core/libraries.ts";
-import { carriesChatImage, desktopFiles } from "../../core/paths.ts";
+import { carriesChatImage, desktopFiles, flattenTreeFilePaths } from "../../core/paths.ts";
 import { onWritten, writesNotified } from "../../core/written.ts";
 import { buildAccordionRow, setRowExpanded } from "../../lib/accordion.ts";
 import { menuEntryOf } from "../../lib/copyPath.ts";
@@ -78,6 +79,9 @@ export interface LibrariesViewDeps {
   // listed a folder at a time as its folders open, so how big it is, or how
   // slow its drive, never decides how fast it opens.
   fetchLibraryFolder: (id: string, dir: string) => Promise<{ entries: SpaceTreeNode[]; changes?: string }>;
+  // Everything inside one folder, for a delete confirmation's count of the
+  // files it takes.
+  fetchLibraryTree: (id: string, dir: string) => Promise<SpaceTreeNode[]>;
   // Drops the whole tree the library's documents resolve links against,
   // once a write may have changed it (web/core/spaceTree.ts).
   forgetLibraryTree: (id: string) => void;
@@ -406,6 +410,13 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
     bringIntoView: (path) => revealEntry(path, false),
     expand: (path) => deps.collapsed.expand(path),
     listsWhole: false,
+    // Asked for at each count, never read from the listings: a gallery can
+    // show a folder this panel never opened.
+    countFiles: async (folder) => {
+      const { root, path: within } = parseRootedPath(folder);
+      if (!isLibraryRoot(root)) throw new Error(`Not a library folder: ${folder}`);
+      return flattenTreeFilePaths(await deps.fetchLibraryTree(root.library, within)).length;
+    },
     trashName: "the .trash folder inside this library",
   };
   deps.treeActions.attach(isLibraryRoot, host);
@@ -835,6 +846,7 @@ export interface LibrariesPanelDeps
       | "openTreeMenu"
       | "notify"
       | "fetchLibraryFolder"
+      | "fetchLibraryTree"
       | "followLibrary"
       | "onWritten"
       | "writesNotified"
@@ -881,6 +893,7 @@ export function createLibrariesPanel(deps: LibrariesPanelDeps): LibrariesView {
     // resolve against: that cache has to hold the whole library, and a
     // listing is one folder of it.
     fetchLibraryFolder,
+    fetchLibraryTree,
     followLibrary: spaceChanges.followLibrary,
     onWritten,
     writesNotified,

@@ -99,6 +99,7 @@ function deps(overrides: Partial<LibrariesViewDeps> = {}): TestDeps {
     fetchLibraries: vi.fn(async () => ({ libraries: [library("one"), library("two")] })),
     // Every folder lists the same entries unless a test says otherwise.
     fetchLibraryFolder: vi.fn(async () => ({ entries: tree, changes: "1.0" })),
+    fetchLibraryTree: vi.fn(async () => tree),
     forgetLibraryTree: vi.fn(),
     onChanged: vi.fn(),
     followLibrary: vi.fn(() => vi.fn()),
@@ -730,6 +731,30 @@ describe("createLibrariesView", () => {
     await attach.mock.calls[0][1].refresh();
     expect(fetchLibraryFolder.mock.calls.map(([, dir]) => dir).sort()).toEqual(["", "shots", "shots/day1"]);
     expect(d.forgetLibraryTree).toHaveBeenCalledWith("one");
+  });
+
+  // A gallery can show a library folder this panel never opened, so the
+  // count asks for the folder's whole subtree, not the listings.
+  it("counts a folder's files for its delete confirmation from the folder's whole subtree", async () => {
+    const fetchLibraryTree = vi.fn(
+      async () =>
+        [
+          { name: "a.png", path: "shots/a.png", type: "file" },
+          {
+            name: "day1",
+            path: "shots/day1",
+            type: "directory",
+            children: [{ name: "b.png", path: "shots/day1/b.png", type: "file" }],
+          },
+        ] as SpaceTreeNode[],
+    );
+    const d = deps({ fetchLibraryTree });
+    const attach = vi.spyOn(d.treeActions, "attach");
+    await shown(d);
+    const host = attach.mock.calls[0][1];
+    expect(await host.countFiles?.("lib:two/shots")).toBe(2);
+    expect(fetchLibraryTree).toHaveBeenCalledWith("two", "shots");
+    expect(d.fetchLibraryFolder).not.toHaveBeenCalledWith("two", "shots");
   });
 
   it("says it is loading while a slow library has listed nothing yet", async () => {

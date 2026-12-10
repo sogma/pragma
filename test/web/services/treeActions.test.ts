@@ -736,6 +736,41 @@ describe("a library's tree", () => {
     expect(confirm.mock.calls[2][0]).toMatchObject({ warning: "Everything inside it will be deleted." });
   });
 
+  it("counts what a library folder holds as the space's tree does", async () => {
+    const held: Record<string, number> = { "lib:one/notes": 3, "lib:one/batch": 0 };
+    const countFiles = vi.fn(async (folder: string) => held[folder]);
+    const { actions, confirm, trash } = harness({}, { library: { countFiles } });
+    await actions.confirmDelete([libraryNotes]);
+    expect(countFiles).toHaveBeenCalledWith("lib:one/notes");
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      message: "This folder will be moved to the .trash folder inside this library.",
+      warning:
+        "This folder is not empty. If you continue, the 3 files inside this folder will be moved to the .trash folder inside this library too.",
+    });
+
+    await actions.confirmDelete([folder("lib:one/batch")]);
+    expect(confirm.mock.calls[1][0].warning).toBeUndefined();
+
+    await actions.confirmDelete([libraryNote, libraryNotes, folder("lib:one/batch")]);
+    expect(confirm.mock.calls[2][0].warning).toBe(
+      "The folders among them hold 3 files, which will be moved to the .trash folder inside this library too.",
+    );
+
+    trash.on = false;
+    await actions.confirmDelete([libraryNotes]);
+    expect(confirm.mock.calls[3][0].warning).toBe(
+      "This folder is not empty. If you continue, the 3 files inside this folder will be deleted.",
+    );
+  });
+
+  it("says what a library folder holds without a count when counting fails, and still asks", async () => {
+    const countFiles = vi.fn(async () => Promise.reject(new Error("offline")));
+    const { actions, confirm } = harness({}, { library: { countFiles } });
+    await actions.confirmDelete([libraryNotes]);
+    expect(confirm.mock.calls[0][0].warning).toBe("Everything inside it will be moved too.");
+    expect(postDeleteEntry).toHaveBeenCalledWith("lib:one/notes", true);
+  });
+
   it("deletes several from the Delete key, naming them and the library's trash", async () => {
     const { actions, confirm, deps } = harness();
     actions.editing(one).onDelete?.([file("lib:one/notes/a.md"), folder("lib:one/batch")]);

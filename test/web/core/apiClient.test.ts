@@ -5,6 +5,7 @@ import {
   ApiError,
   fetchFile,
   fetchLibraryFolder,
+  fetchLibraryTree,
   fetchSiteSettings,
   fetchTree,
   postChat,
@@ -112,6 +113,26 @@ describe("fetchLibraryFolder", () => {
     const listing = await fetchLibraryFolder("footage", "shots");
     expect(fetchMock.mock.calls[0][0]).toBe("/api/space/libraries/footage/tree?depth=1&dir=shots");
     expect(listing).toEqual({ entries: [{ name: "a.png", path: "shots/a.png", type: "file" }], changes: "2.7" });
+  });
+});
+
+describe("fetchLibraryTree", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn(async () => new Response("[]", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks for the whole library, or with a folder everything inside it", async () => {
+    await fetchLibraryTree("footage");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/space/libraries/footage/tree");
+    await fetchLibraryTree("footage", "shots/day 1");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/space/libraries/footage/tree?dir=shots%2Fday+1");
   });
 });
 

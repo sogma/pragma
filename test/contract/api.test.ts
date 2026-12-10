@@ -1745,6 +1745,22 @@ describe("API contract — libraries", () => {
     expect(top.find((node) => node.name === "stills")).toEqual({ name: "stills", path: "stills", type: "directory" });
   });
 
+  // What a library folder's delete confirmation counts its files from.
+  it("lists everything inside one folder with no depth, paths still from the library's root", async () => {
+    const day = path.join(libraryRoot, "stills", "day1");
+    await mkdir(day, { recursive: true });
+    try {
+      await writeFile(path.join(day, "late.png"), imageBytes);
+      const response = await fetch(`${testServer.baseUrl}/api/space/libraries/lib/tree?dir=stills`);
+      expect(((await response.json()) as SpaceTreeNode[]).map(({ path, children }) => ({ path, children }))).toEqual([
+        { path: "stills/day1", children: [expect.objectContaining({ path: "stills/day1/late.png" })] },
+        { path: "stills/frame.png", children: undefined },
+      ]);
+    } finally {
+      await rm(day, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a folder outside the library, under a dot, or not there", async () => {
     const status = async (dir: string) =>
       (await fetch(`${testServer.baseUrl}/api/space/libraries/lib/tree?depth=1&dir=${encodeURIComponent(dir)}`)).status;

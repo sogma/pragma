@@ -576,8 +576,11 @@ export async function fetchFolderRows(dir: string): Promise<ClassRow[]> {
   return body.rows;
 }
 
-export async function fetchLibraryTree(id: string): Promise<SpaceTreeNode[]> {
-  return request<SpaceTreeNode[]>(`/api/space/libraries/${encodeURIComponent(id)}/tree`, {
+/** A library's whole tree, or with `dir` everything inside one of its
+ * folders, its paths still relative to the library's root. */
+export async function fetchLibraryTree(id: string, dir = ""): Promise<SpaceTreeNode[]> {
+  const query = dir ? `?${new URLSearchParams({ dir })}` : "";
+  return request<SpaceTreeNode[]>(`/api/space/libraries/${encodeURIComponent(id)}/tree${query}`, {
     fallback: "Failed to load library",
   });
 }

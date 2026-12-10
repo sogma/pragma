@@ -105,6 +105,9 @@ export interface TreeHost {
    * counted and an entry the listing lacks isn't there. A tree listed a
    * folder at a time can say neither. */
   listsWhole: boolean;
+  /** How many files a folder holds, everything inside counted, for a tree
+   * that doesn't list whole: what its delete confirmation counts. */
+  countFiles?(folder: string): Promise<number>;
   /** Where a trashed entry goes, as the delete confirmation says it. */
   trashName: string;
   /** A drop only this tree takes: true once it has taken it. */
@@ -923,12 +926,35 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     return { links, owner };
   }
 
+  // How many files the folders among `nodes` hold; undefined when the tree
+  // can't count them.
+  async function filesInside(host: TreeHost, nodes: readonly SpaceTreeNode[]): Promise<number | undefined> {
+    const folders = nodes.filter((node) => node.type === "directory");
+    if (host.listsWhole) {
+      return folders.reduce((sum, folder) => sum + flattenTreeFilePaths(folder.children ?? []).length, 0);
+    }
+    const { countFiles } = host;
+    if (!countFiles) return folders.length === 0 ? 0 : undefined;
+    try {
+      const counts = await Promise.all(folders.map((folder) => countFiles(folder.path)));
+      return counts.reduce((sum, count) => sum + count, 0);
+    } catch {
+      return undefined;
+    }
+  }
+
   // What removing `nodes` asks before they go, the same from the delete
-  // dialog and from chat's Undo. A tree listed a folder at a time can't count
-  // a folder's files, so it says what goes without a number.
-  function removalPrompt(host: TreeHost, nodes: readonly SpaceTreeNode[], trash: boolean, also: RemovalWarnings) {
+  // dialog and from chat's Undo. With `files` uncounted, it says what goes
+  // without a number.
+  function removalPrompt(
+    host: TreeHost,
+    nodes: readonly SpaceTreeNode[],
+    trash: boolean,
+    also: RemovalWarnings,
+    files: number | undefined,
+  ) {
     const [node] = nodes;
-    const { trashName, listsWhole } = host;
+    const { trashName } = host;
     const count = `${nodes.length.toLocaleString()} Items`;
     let message: string;
     const warnings: string[] = [];
@@ -938,25 +964,23 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         ? `These ${count.toLowerCase()} will be moved to ${trashName}: ${names}.`
         : `This permanently deletes these ${count.toLowerCase()}: ${names}. This cannot be undone.`;
       const folders = nodes.filter((each) => each.type === "directory");
-      const fileCount = folders.reduce((sum, folder) => sum + flattenTreeFilePaths(folder.children ?? []).length, 0);
-      if (listsWhole && fileCount > 0) {
+      if (files !== undefined && files > 0) {
         const holds = folders.length === 1 ? "The folder among them holds" : "The folders among them hold";
-        const files = countText(fileCount, "file");
-        warnings.push(`${holds} ${files}, which will be ${trash ? `moved to ${trashName}` : "deleted"} too.`);
-      } else if (!listsWhole && folders.length > 0) {
+        const counted = countText(files, "file");
+        warnings.push(`${holds} ${counted}, which will be ${trash ? `moved to ${trashName}` : "deleted"} too.`);
+      } else if (files === undefined && folders.length > 0) {
         const inside = folders.length === 1 ? "the folder" : "the folders";
         warnings.push(`Everything inside ${inside} among them will be ${trash ? "moved" : "deleted"} too.`);
       }
     } else if (node.type === "directory") {
-      const fileCount = flattenTreeFilePaths(node.children ?? []).length;
       message = trash ? `This folder will be moved to ${trashName}.` : "Are you sure you want to delete this folder?";
-      if (!listsWhole) {
+      if (files === undefined) {
         warnings.push(trash ? "Everything inside it will be moved too." : "Everything inside it will be deleted.");
-      } else if (fileCount > 0) {
+      } else if (files > 0) {
         warnings.push(
           trash
-            ? `This folder is not empty. If you continue, the ${countText(fileCount, "file")} inside this folder will be moved to ${trashName} too.`
-            : `This folder is not empty. If you continue, the ${countText(fileCount, "file")} inside this folder will be deleted.`,
+            ? `This folder is not empty. If you continue, the ${countText(files, "file")} inside this folder will be moved to ${trashName} too.`
+            : `This folder is not empty. If you continue, the ${countText(files, "file")} inside this folder will be deleted.`,
         );
       }
     } else {
@@ -970,19 +994,19 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     return { ...removalDialog(target, trash), message, warning: warnings.join(" ") || undefined };
   }
 
-  // Async only because of the links and published-document pre-checks.
+  // Async only because of the links, published-document and file-count pre-checks.
   async function confirmDelete(nodes: readonly SpaceTreeNode[], dialogHost?: HTMLElement): Promise<void> {
     if (nodes.length === 0) return;
     const host = hostFor(nodes[0].path);
     if (!host) return;
     const token = ++deleteConfirmToken;
     const trash = deps.moveToTrash.get();
-    const also = await removalWarnings(host, nodes, trash);
+    const [also, files] = await Promise.all([removalWarnings(host, nodes, trash), filesInside(host, nodes)]);
     if (token !== deleteConfirmToken) return; // a newer delete request has since started
 
     let pendingUnpublish = 0;
     let failed: string[] = [];
-    const prompt = removalPrompt(host, nodes, trash, also);
+    const prompt = removalPrompt(host, nodes, trash, also, files);
     const deleted = await deps.dialog().confirm({
       ...prompt,
       host: dialogHost,
@@ -1026,8 +1050,9 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     const node = host?.findEntry(path);
     if (host && node) {
       const also = await removalWarnings(host, [node], true);
-      if ((also.links || also.owner) && !(await deps.dialog().confirm(removalPrompt(host, [node], true, also)))) {
-        return undefined;
+      if (also.links || also.owner) {
+        const prompt = removalPrompt(host, [node], true, also, await filesInside(host, [node]));
+        if (!(await deps.dialog().confirm(prompt))) return undefined;
       }
     }
     const result = await postDeleteEntry(path, true);
