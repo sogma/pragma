@@ -104,8 +104,7 @@
      past --bg-hover, and short of --indent-guide. */
   --bg-selected: #e9e9e9;
   --bg-inset: #fafafa;
-  /* A control lifted off a grey track: a segmented control's chosen
-     segment. */
+  /* A control lifted off a grey track, such as a chosen segment. */
   --bg-raised: var(--bg-primary);
   --border-color: #ddd;
   --border-muted: #eee;
@@ -114,9 +113,8 @@
      alias, so it follows the accent into the dark theme; the accent clears
      the 3:1 on --bg-primary a focus indicator needs in both. */
   --border-focus: var(--color-accent);
-  /* One step above --text-primary on this ramp: the brightened glyph of an
-     active rail icon, which at --text-primary was the same colour the hover
-     state already paints and so read as no state change at all. */
+  /* One step above --text-primary: an active rail icon's glyph, which at
+     --text-primary would match its hover and read as no change at all. */
   --text-highlight: #000;
   --text-primary: #1c1c1a;
   /* Long running text beside the document, like the chat: a dense narrow
@@ -141,10 +139,13 @@
   /* Mixed the same way: a menu's slider row under the keys, its checked row. */
   --bg-menu-hover: color-mix(in srgb, var(--bg-secondary), var(--text-primary) 7%);
   --bg-menu-checked: color-mix(in srgb, var(--bg-secondary), var(--color-accent) 10%);
-  /* Selected text, and the menu row under the keys or pointer: a fill, and
-     an ink a theme may paint all on it in; unset keeps their own colours. */
-  --selection-bg: var(--bg-selected);
-  --selection-ink: initial;
+  /* Selected text, in a document (editor) and elsewhere (interface), and
+     the menu row under the keys or pointer: a fill, and an ink a theme may
+     paint on it. Unset keeps their own colours, the browser's for interface. */
+  --selection-editor-bg: var(--bg-selected);
+  --selection-editor-ink: initial;
+  --selection-interface-bg: initial;
+  --selection-interface-ink: initial;
   --menu-cursor-bg: var(--bg-menu-hover);
   --menu-cursor-ink: initial;
   --menu-cursor-ink-faint: initial;
@@ -389,8 +390,7 @@ html[data-theme="dark"] [data-color-theme] {
   --shadow-menu: 0 2px 8px rgba(0, 0, 0, 0.4);
   --shadow-panel: 0px 0px 10px rgba(250, 255, 255, 0.75);
   --dialog-backdrop: rgba(0, 0, 0, 0.7);
-  /* A drop shadow alone barely shows on a dark surface — the top inset
-     highlight is what reads as "raised" here. */
+  /* On a dark surface only the top inset highlight reads as "raised". */
   --shadow-button: 0 1px 1px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --shadow-input: inset 0 4px 7px rgba(0, 0, 0, 0.42);
   --frost-header-shadow: 0.25;

@@ -110,12 +110,12 @@
   gap: 3px;
   height: 10px;
   padding-inline: 3px;
-  background: var(--selection-bg);
+  background: var(--selection-editor-bg);
 }
 
 .theme-tile-selection > .theme-tile-bar {
   height: 3px;
-  background: var(--selection-ink, var(--text-muted));
+  background: var(--selection-editor-ink, var(--text-muted));
 }
 
 .theme-tile-name {

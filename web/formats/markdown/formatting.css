@@ -152,7 +152,7 @@
    the theme's ink, or with none the theme's text colour: the highlight's
    dark text is lost on the dark theme's grey. */
 #editor .cm-md-highlight {
-  --selection-fg: var(--selection-ink, var(--text-primary));
+  --selection-fg: var(--selection-editor-ink, var(--text-primary));
 }
 
 /* Rendered code's chip (prose.css), so code looks the same written and
@@ -361,5 +361,5 @@
 }
 
 #editor .cm-md-bullet:has(.cm-selected-text) {
-  --md-bullet-ink: var(--selection-ink);
+  --md-bullet-ink: var(--selection-editor-ink);
 }

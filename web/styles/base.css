@@ -34,6 +34,15 @@ textarea,
   user-select: text;
 }
 
+/* Selected text outside a document, in the theme's interface selection
+   tokens; unset, each reverts to the browser's own. A document's text takes
+   the editor's (selection.css), and CodeMirror draws its own, so text inside
+   one stays out: the ink would show a format's see-through characters. */
+:not(.cm-content *)::selection {
+  background: var(--selection-interface-bg, revert);
+  color: var(--selection-interface-ink, revert);
+}
+
 /* Form controls don't inherit font-size in any UA stylesheet, so without this
    the body size wouldn't reach them. CodeMirror's content isn't a form
    control and keeps sizing from --editor-font-size. */

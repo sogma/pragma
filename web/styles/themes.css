@@ -10,13 +10,16 @@
    selectors in a part are as heavy as tokens.css's dark block, which this
    file follows in the cascade. */
 
-/* The primary blue under white for selected text and the menu row under
-   the keys: 4.1:1, short of the 4.5:1 text needs, a deliberate pick of the
-   brighter blue over the hover one. Every other colour stays the scheme's. */
+/* The primary blue under white for selected text, in the editor and the
+   interface alike, and the menu row under the keys: 4.1:1, short of the
+   4.5:1 text needs, a deliberate pick of the brighter blue over the hover
+   one. Every other colour stays the scheme's. */
 html[data-theme="light"][data-color-theme="high-contrast"],
 html[data-theme="light"] [data-color-theme="high-contrast"] {
-  --selection-bg: var(--color-primary);
-  --selection-ink: var(--text-on-primary);
+  --selection-editor-bg: var(--color-primary);
+  --selection-editor-ink: var(--text-on-primary);
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
   --menu-cursor-bg: var(--color-primary);
   --menu-cursor-ink: var(--text-on-primary);
   --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
@@ -24,8 +27,10 @@ html[data-theme="light"] [data-color-theme="high-contrast"] {
 
 html[data-theme="dark"][data-color-theme="high-contrast"],
 html[data-theme="dark"] [data-color-theme="high-contrast"] {
-  --selection-bg: var(--color-primary);
-  --selection-ink: var(--text-on-primary);
+  --selection-editor-bg: var(--color-primary);
+  --selection-editor-ink: var(--text-on-primary);
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
   --menu-cursor-bg: var(--color-primary);
   --menu-cursor-ink: var(--text-on-primary);
   --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);

@@ -1,13 +1,13 @@
-/* Selected text: the layer CodeMirror draws beneath an editor's text, the
-   mark on the selected text itself (lib/selection.ts), and a document's
-   reading view and title, all in the theme's selection tokens (tokens.css).
-   Unlayered, as codemirror.css is: the layer's rule must beat CodeMirror's
-   injected stylesheet. */
+/* Selected text in a document: the layer CodeMirror draws beneath an
+   editor's text, the mark on the selected text itself (lib/selection.ts),
+   and a document's reading view, title and locked preview, all in the
+   theme's editor selection tokens (tokens.css). Unlayered, as codemirror.css
+   is: the layer's rule must beat CodeMirror's injected stylesheet. */
 
 /* One fill, focused or not: CodeMirror's own theme greys an unfocused
    selection and tints a focused one. */
 #editor .cm-selectionBackground {
-  background: var(--selection-bg);
+  background: var(--selection-editor-bg);
 }
 
 /* The same fill on the selected text, which a fill a format draws on its
@@ -20,22 +20,23 @@
    --selection-fg is a format's own colour for its selected text, set where
    the theme's ink or the text's own would be wrong (formatting.css). */
 #editor .cm-content .cm-selected-text {
-  background: var(--selection-bg);
-  color: var(--selection-fg, var(--selection-ink, currentcolor));
+  background: var(--selection-editor-bg);
+  color: var(--selection-fg, var(--selection-editor-ink, currentcolor));
 }
 
 /* Find's matches, a proposal's removed text and a reveal keep their own
    look; a reveal selects what it flashes. */
 #editor .cm-content :is(.cm-searchMatch, .cm-proposal-delete, .flash) {
-  --selection-bg: transparent;
+  --selection-editor-bg: transparent;
   --selection-fg: currentcolor;
 }
 
-/* Reading view and a title draw the browser's own selection, which already
-   paints over a code span's fill. */
+/* Reading view, a title and a preview's locked editor draw the browser's own
+   selection, which already paints over a code span's fill. */
 .editor-reading-content::selection,
 .editor-reading-content ::selection,
-:is(.editor-document-pane, .note-page) .editor-title-input::selection {
-  background: var(--selection-bg);
-  color: var(--selection-ink, currentcolor);
+:is(.editor-document-pane, .note-page) .editor-title-input::selection,
+.preview-page .cm-content ::selection {
+  background: var(--selection-editor-bg);
+  color: var(--selection-editor-ink, currentcolor);
 }
