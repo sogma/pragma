@@ -229,6 +229,7 @@ describe("the chat route", () => {
     const fakeProcessor: ImageProcessor = {
       crop: async (_picture, box) => named(`crop ${box.join(" ")}`),
       markBoxes: async (_picture, boxes) => named(`marked ${boxes.map((each) => each.name).join(" ")}`),
+      fit: async (_picture, longest) => named(`fit ${longest}`),
       convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
     };
     installImageProcessor(fakeProcessor);

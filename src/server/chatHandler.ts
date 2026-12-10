@@ -76,7 +76,7 @@ import {
   readSkillForCopilot,
   skillsSection,
 } from "./copilotSkills.ts";
-import { imageProcessor, type NamedBox, type Picture } from "./imageProcessor.ts";
+import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
@@ -1326,7 +1326,7 @@ export async function runChatOn(
         const { filePath } = resolveRootedPath(spaceRoot, input.path, "read");
         const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
         if (!shown) throw new Error(`\`${input.path}\` isn't an image the writer has on screen.`);
-        const image = await readRasterImage(spaceRoot, shown.path);
+        const image = await pictureForModel(await readRasterImage(spaceRoot, shown.path));
         if (!lookedAt.includes(shown.path)) lookedAt.push(shown.path);
         if (!imagesInToolResults) {
           imagesForNextStep.push({ caption: `The image \`${shown.path}\` you asked to look at:`, ...image });
@@ -1417,8 +1417,9 @@ export async function runChatOn(
         name: z.enum(chatImageNames as [string, ...string[]]).describe("The image's name, as the chat's notes give it"),
       }),
       execute: async ({ name }) => {
-        const image = await kept.read(name);
-        if (!image) throw new Error(`This chat keeps no image named "${name}".`);
+        const keptImage = await kept.read(name);
+        if (!keptImage) throw new Error(`This chat keeps no image named "${name}".`);
+        const image = await pictureForModel(keptImage);
         if (!lookedAtChatImages.includes(name)) lookedAtChatImages.push(name);
         if (!imagesInToolResults) {
           imagesForNextStep.push({ caption: `The image "${name}" you asked to look at:`, ...image });
@@ -2098,25 +2099,24 @@ export async function runChatOn(
   const regionWords = regionsInWords(attached, mentions);
   for (const [at, each] of attached.entries()) {
     const inMessage = inTheMessage(mentions[at]);
-    const addImage = async (caption: string, image: Picture) => {
+    const addPicture = async (caption: string, picture: InlinePicture) =>
+      addedImages.push({ caption, ...(await pictureForModel(picture)) });
+    const addImage = async (caption: string, image: InlinePicture) => {
       const regions = each.regions ?? [];
-      if (regions.length === 0) return addedImages.push({ caption, ...image });
+      if (regions.length === 0) return addPicture(caption, image);
       const named = regions.map((region, place) => ({ name: `@${mentions[at]?.regions[place]}`, box: region.box }));
       const marked = await markedRegions(image, named).catch(() => undefined);
       if (!marked) {
-        addedImages.push({
-          caption: `${caption} The writer selected regions on it: ${regionWords[at]}.${REGION_BOXES}`,
-          ...image,
-        });
+        await addPicture(`${caption} The writer selected regions on it: ${regionWords[at]}.${REGION_BOXES}`, image);
         return;
       }
       const names = named.map((region) => region.name).join(", ");
-      addedImages.push({
-        caption: `${caption} The regions the writer selected, ${names}, are drawn on it, each named under its box:`,
-        ...marked.copy,
-      });
+      await addPicture(
+        `${caption} The regions the writer selected, ${names}, are drawn on it, each named under its box:`,
+        marked.copy,
+      );
       for (const [place, crop] of marked.crops.entries())
-        addedImages.push({ caption: `${named[place].name}, cut from it at full resolution:`, ...crop });
+        await addPicture(`${named[place].name}, cut from it at full resolution:`, crop);
     };
     if ("file" in each) {
       const name = `"${each.file}"`;

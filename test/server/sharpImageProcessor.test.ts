@@ -43,6 +43,21 @@ describe("the image processor on sharp", () => {
     expect(await sizeOf((await processor.markBoxes(png, boxes, 4000)).data)).toEqual([1600, 900]);
   });
 
+  it("fits a picture inside the longest side asked, in its own type, and never enlarges one", async () => {
+    const jpeg = await processor.fit({ mediaType: "image/jpeg", data: await still("jpeg") }, 800);
+    expect(jpeg.mediaType).toBe("image/jpeg");
+    expect(await sizeOf(jpeg.data)).toEqual([800, 450]);
+    const png = await processor.fit({ mediaType: "image/png", data: await still("png") }, 4000);
+    expect(png.mediaType).toBe("image/png");
+    expect(await sizeOf(png.data)).toEqual([1600, 900]);
+  });
+
+  it("fits an AVIF as a WebP, its orientation applied", async () => {
+    const webp = await processor.fit({ mediaType: "image/avif", data: await turnedAvif() }, 80);
+    expect(webp.mediaType).toBe("image/webp");
+    expect(await sizeOf(webp.data)).toEqual([45, 80]);
+  });
+
   it("converts an AVIF to the WebP asked for, as it shows and keeping its clear parts", async () => {
     const webp = await processor.convert({ mediaType: "image/avif", data: await turnedAvif() }, "image/webp");
     expect(webp.mediaType).toBe("image/webp");

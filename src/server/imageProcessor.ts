@@ -4,6 +4,8 @@
 // host with other image work installs its own before any is done.
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { type InlineImageMediaType, isInlineImageMediaType, type RasterImageMediaType } from "../protocol/types.ts";
+import { bytesReader } from "./headerReader.ts";
+import { readImageDimensions } from "./imageHeader.ts";
 import { createSharpImageProcessor } from "./sharpImageProcessor.ts";
 
 /** A picture's bytes and their media type. */
@@ -31,6 +33,9 @@ export interface ImageProcessor {
   /** A copy of the picture, its orientation applied and its longer side at
    * most `longest` pixels, with each box drawn and named under it. */
   markBoxes(picture: Picture, boxes: readonly NamedBox[], longest: number): Promise<InlinePicture>;
+  /** A copy of the picture, its orientation applied and its longer side at
+   * most `longest` pixels, in the type a crop of it is made in. */
+  fit(picture: Picture, longest: number): Promise<InlinePicture>;
   /** The picture encoded as `mediaType`, its orientation applied, the first
    * frame of one that moves. */
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
@@ -58,5 +63,29 @@ export async function inlinePicture(picture: Picture): Promise<InlinePicture> {
     return await imageProcessor().convert(picture, "image/webp");
   } catch (error) {
     throw new Error(`Couldn't convert this AVIF image to WebP: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+// The most of a picture any model reads: past this a model shrinks the
+// picture itself, so one shrunk to it shows a model all it would have seen.
+// Its bytes go as base64, a third more, so 5 MB stays under the 10 MB a
+// provider takes per image.
+const MODEL_LONGEST = 2576;
+const MODEL_BYTES = 5 * 1024 * 1024;
+
+/** A picture as the copilot sends it to a model to look at: as it is when its
+ * size and bytes are within what a model takes, otherwise shrunk to fit, and
+ * converted to WebP when that is still too many bytes. One that can't be
+ * worked on goes as it is. */
+export async function pictureForModel(picture: InlinePicture): Promise<InlinePicture> {
+  const size = await readImageDimensions(bytesReader(picture.data)).catch(() => undefined);
+  const tooLarge = size !== undefined && Math.max(size.width, size.height) > MODEL_LONGEST;
+  if (!tooLarge && picture.data.byteLength <= MODEL_BYTES) return picture;
+  try {
+    const fitted = tooLarge ? await imageProcessor().fit(picture, MODEL_LONGEST) : picture;
+    if (fitted.data.byteLength <= MODEL_BYTES) return fitted;
+    return await imageProcessor().convert(fitted, "image/webp");
+  } catch {
+    return picture;
   }
 }

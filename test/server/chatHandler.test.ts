@@ -118,6 +118,20 @@ const PNG = Buffer.from(
   "base64",
 );
 
+// A PNG's signature and header alone, naming a size no model reads whole: as
+// much as a header reader looks at.
+const largePng = (width: number, height: number) => {
+  const header = Buffer.alloc(33);
+  PNG.copy(header, 0, 0, 8);
+  header.writeUInt32BE(13, 8);
+  header.write("IHDR", 12, "latin1");
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  header[24] = 8;
+  header[25] = 2;
+  return header;
+};
+
 describe("runChatOn", () => {
   let spaceRoot: string;
   let notePath: string;
@@ -782,6 +796,38 @@ describe("runChatOn", () => {
         ],
       });
       expect(result.lookedAt).toEqual(["frame.png"]);
+    });
+
+    it("shows an image larger than any model reads, on screen or the chat's, shrunk to fit", async () => {
+      const fitted = new TextEncoder().encode("fit 2576");
+      installImageProcessor({
+        ...createSharpImageProcessor(),
+        fit: async () => ({ mediaType: "image/png", data: fitted }),
+      });
+      try {
+        const filePath = path.join(spaceRoot, "wide.png");
+        await writeFile(filePath, largePng(1000, 3000));
+        const model = scripted([
+          { toolCall: { name: "look_at_image", input: { path: "wide.png" } } },
+          { toolCall: { name: "look_at_chat_image", input: { name: "tall.png" } } },
+          { text: "Both tall." },
+        ]);
+        await runChatOn(model, spaceRoot, { view: "image", filePath, path: "wide.png" }, [], "what are they?", {
+          chatImages: {
+            names: ["tall.png"],
+            read: async () => ({ mediaType: "image/png" as const, data: largePng(1000, 3000) }),
+          },
+          imagesInToolResults: true,
+        });
+        const shown = (call: number) => {
+          const result = model.doStreamCalls[call].prompt.at(-1)?.content as Array<{ output: { value: unknown[] } }>;
+          return result[0].output.value[1];
+        };
+        expect(shown(1)).toMatchObject({ type: "file", data: { type: "data", data: fitted } });
+        expect(shown(2)).toMatchObject({ type: "file", data: { type: "data", data: fitted } });
+      } finally {
+        installImageProcessor(createSharpImageProcessor());
+      }
     });
 
     // OpenAI-compatible tool results carry text only.
@@ -1931,6 +1977,7 @@ describe("runChatOn", () => {
       crop: async (_picture, box) => named(`crop ${box.join(" ")}`),
       markBoxes: async (_picture, boxes, longest) =>
         named(`marked ${boxes.map((each) => each.name).join(" ")} ${longest}`),
+      fit: async (_picture, longest) => named(`fit ${longest}`),
       convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
     };
     const partsOf = (model: ReturnType<typeof scripted>) =>
@@ -1972,6 +2019,26 @@ describe("runChatOn", () => {
           "@red_car_2, cut from it at full resolution:",
           "crop 0.2 0.2 0.5 0.5",
         ]);
+      } finally {
+        installImageProcessor(createSharpImageProcessor());
+      }
+    });
+
+    it("hands the model a picture larger than any model reads shrunk to fit", async () => {
+      installImageProcessor(fakeProcessor);
+      try {
+        await writeFile(path.join(spaceRoot, "wide.png"), largePng(3000, 1000));
+        const kept = {
+          names: ["wide.png"],
+          read: async (name: string) =>
+            name === "wide.png" ? { mediaType: "image/png" as const, data: largePng(3000, 1000) } : undefined,
+        };
+        const model = scripted([{ text: "Seen." }]);
+        await runChatOn(model, spaceRoot, { view: "none" }, [], "what are these", {
+          chatImages: kept,
+          attached: [{ path: "wide.png" }, { file: "wide.png" }],
+        });
+        expect(partsOf(model).filter((part) => !part.startsWith("The "))).toEqual(["fit 2576", "fit 2576"]);
       } finally {
         installImageProcessor(createSharpImageProcessor());
       }
