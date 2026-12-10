@@ -62,7 +62,7 @@ import {
 } from "../core/paths.ts";
 import { isPresetPath } from "../core/presets.ts";
 import { copyPathItem } from "../lib/copyPath.ts";
-import { countText } from "../lib/dom.ts";
+import { countText, SLOT_SIZED } from "../lib/dom.ts";
 import { createDragHold } from "../lib/dragHold.ts";
 import type { CreateKind, NamingSurface, PendingCreate } from "../lib/inlineEdit.ts";
 import {
@@ -268,6 +268,13 @@ export const inSpace = (arg?: TreeTarget) => !isLibraryRoot(rootOf(arg));
 // A copy made in a preset folder would count as a preset, never as the
 // space's content.
 export const amongPresets = (arg?: TreeTarget) => isPresetPath(arg ? targetFolder(arg) : parentPathOf(null));
+
+// The tree menu's glyphs a folder's rows and a file's rows share.
+const TAB = "var(--icon-panel-top)";
+const SIDE = "var(--icon-columns)";
+const RENAME = "var(--icon-text-cursor)";
+const BOOKMARK = "var(--icon-bookmark)";
+const TRASH = "var(--icon-trash)";
 
 // New ▸ Table/Class/Flow's seed content. A table gets one starter "Name"
 // text column, written by the same serializer every real save uses. A
@@ -770,61 +777,84 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   const onTile = (arg: unknown) => (arg as TreeTarget | undefined)?.naming !== undefined;
   const newTabClicks = (_: CommandContext, arg: unknown) =>
     onTile(arg) ? NEW_TAB_CLICKS : NEW_TAB_CLICKS_WHERE_MOD_SELECTS;
+  // Every row wears an icon, so the labels keep one column whichever rows show.
   menus.register("tree", [
-    { command: "editor.openInNewTab", group: "open", clicks: newTabClicks, keys: NEW_TAB_KEYS },
-    { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
-    { command: "editor.editToSide", group: "open" },
+    { command: "editor.openInNewTab", group: "open", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
+    { command: "editor.openToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+    { command: "editor.editToSide", group: "open", glyph: "var(--icon-file-pen)" },
     // A file's Duplicate, Rename… and Bookmark sit after the ways to open it,
     // and a folder's Rename… and Bookmark after its own.
-    { command: "tree.duplicate", group: "bookmark" },
-    { command: "tree.rename", group: "bookmark", when: notFolderRow },
-    { command: "bookmarks.add", group: "bookmark", when: notFolderRow },
-    { command: "bookmarks.edit", group: "bookmark", when: notFolderRow },
-    { command: "tree.newNote", group: "create" },
-    { command: "tree.newFolder", group: "create" },
+    { command: "tree.duplicate", group: "bookmark", glyph: "var(--icon-copy-plus)" },
+    { command: "tree.rename", group: "bookmark", glyph: RENAME, when: notFolderRow },
+    { command: "bookmarks.add", group: "bookmark", glyph: BOOKMARK, when: notFolderRow },
+    { command: "bookmarks.edit", group: "bookmark", glyph: BOOKMARK, when: notFolderRow },
+    { command: "tree.newNote", group: "create", glyph: "var(--icon-file-plus)" },
+    { command: "tree.newFolder", group: "create", glyph: "var(--icon-folder-plus)" },
     {
       label: "New",
       group: "new",
+      glyph: "var(--icon-square-plus)",
       // No Applet here: an Applet is code, written or copied in, so there is
       // no empty one worth seeding.
       submenu: [
-        { command: "tree.newTable", label: "Table" },
-        { command: "tree.newFlow", label: "Flow" },
-        { command: "tree.newClass", label: "Class" },
+        { command: "tree.newTable", label: "Table", className: SLOT_SIZED, entryIcon: { glyph: "table" } },
+        { command: "tree.newFlow", label: "Flow", className: SLOT_SIZED, entryIcon: { glyph: "flow" } },
+        { command: "tree.newClass", label: "Class", className: SLOT_SIZED, entryIcon: { glyph: "class" } },
         {
           label: "Template",
           group: "template",
+          glyph: "var(--icon-template)",
           when: (context, arg) => seedsHere(context, arg as TreeTarget) && !amongPresets(arg as TreeTarget),
           search: (_, arg) =>
             presetSearch(deps.templateSources(), "Search templates", (row) => templateLeaf(row, arg as TreeTarget)),
           submenu: (_, arg) => presetMenuItems(deps.templateSources(), (row) => templateLeaf(row, arg as TreeTarget)),
         },
+        { command: "tree.newSite", label: "Site…", group: "site", className: SLOT_SIZED, entryIcon: { glyph: "site" } },
       ],
     },
-    { command: "tree.newSite", group: "site" },
-    { command: "site.settings", group: "site" },
-    { command: "gallery.openFolder", group: "view", when: isDirectory },
-    { command: "gallery.openFolderInNewTab", group: "view", clicks: newTabClicks, keys: NEW_TAB_KEYS },
-    { command: "gallery.openFolderToSide", group: "view", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+    { command: "site.settings", group: "site", className: SLOT_SIZED, entryIcon: { glyph: "site" } },
+    { command: "gallery.openFolder", group: "view", glyph: "var(--icon-square-arrow-out)", when: isDirectory },
+    { command: "gallery.openFolderInNewTab", group: "view", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
+    { command: "gallery.openFolderToSide", group: "view", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     // A tile's entry has a row to bring up; a row is already in view.
-    { command: "space.reveal", group: "view", when: (_, arg) => onTile(arg) },
-    { command: "library.show", group: "view", when: (_, arg) => onTile(arg) },
+    {
+      command: "space.reveal",
+      group: "view",
+      className: SLOT_SIZED,
+      entryIcon: { glyph: "space" },
+      when: (_, arg) => onTile(arg),
+    },
+    {
+      command: "library.show",
+      group: "view",
+      className: SLOT_SIZED,
+      entryIcon: { glyph: "library" },
+      when: (_, arg) => onTile(arg),
+    },
     {
       command: "tree.zoomIn",
       group: "view",
+      glyph: "var(--icon-focus)",
       clicks: (_, arg) => (onTile(arg) ? undefined : ["Alt+Click"]),
       // As set in Settings › Shortcuts, which may differ from the default.
       keys: (_, arg) => (onTile(arg) ? undefined : deps.keybindings.chordsFor("tree.zoomIn")),
     },
-    { command: "tree.rename", group: "folder-bookmark", when: isFolderRow },
-    { command: "bookmarks.add", group: "folder-bookmark", when: isFolderRow },
-    { command: "bookmarks.edit", group: "folder-bookmark", when: isFolderRow },
-    { command: "tree.context", group: "folder" },
-    { command: "search.inFolder", group: "folder", when: (_, arg) => inSpace(arg as TreeTarget) },
-    copyPathItem({ group: "copy" }),
+    { command: "tree.rename", group: "folder-bookmark", glyph: RENAME, when: isFolderRow },
+    { command: "bookmarks.add", group: "folder-bookmark", glyph: BOOKMARK, when: isFolderRow },
+    { command: "bookmarks.edit", group: "folder-bookmark", glyph: BOOKMARK, when: isFolderRow },
+    // A context is set in its AGENTS.md, so the row wears that file's mark.
+    { command: "tree.context", group: "folder", className: SLOT_SIZED, entryIcon: { glyph: "scope" } },
+    {
+      command: "search.inFolder",
+      group: "folder",
+      glyph: "var(--icon-search)",
+      when: (_, arg) => inSpace(arg as TreeTarget),
+    },
+    copyPathItem({ group: "copy", icons: true }),
     {
       command: "tree.delete",
       group: "delete",
+      glyph: TRASH,
       label: () => removalLabel(deps.moveToTrash.get()),
       danger: true,
     },
@@ -834,6 +864,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     {
       command: "tree.delete",
       group: "delete",
+      glyph: TRASH,
       label: (_, arg) => {
         const count = (arg as TreeTarget).selection?.length ?? 0;
         const items = countText(count, "Item");

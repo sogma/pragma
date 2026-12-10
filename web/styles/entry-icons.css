@@ -23,6 +23,13 @@
   mask: var(--entry-glyph) center / contain no-repeat;
 }
 
+/* In a menu whose other rows draw the icon slot's 16px glyphs, an entry's
+   icon takes that size too, or its label would start 2px left of theirs. */
+.context-menu .slot-sized > [data-entry-icon] {
+  width: 16px;
+  height: 16px;
+}
+
 [data-entry-icon="file"] {
   --entry-glyph: var(--icon-file);
 }

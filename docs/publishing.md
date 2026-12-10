@@ -41,7 +41,7 @@ Every call about a site — publishing a document under it, unpublishing one, re
 
 ## Creating a site
 
-Right-clicking a folder in the space tree offers **New Site** when at least one publisher has a key stored; the form asks which publisher to use when more than one does. Submitting a name (and optional domain) runs, in order:
+Right-clicking a folder in the space tree offers **New › Site…** when at least one publisher has a key stored; the form asks which publisher to use when more than one does. Submitting a name (and optional domain) runs, in order:
 
 1. Create the site on the service with a fresh idempotency key.
 2. Create the local folder, named by the **returned slug**, not the typed name.

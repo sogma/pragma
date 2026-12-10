@@ -53,6 +53,10 @@ export function setEntryIcon(element: HTMLElement, icon: EntryIcon): void {
   element.toggleAttribute("data-scope", icon.scope === true);
 }
 
+/** The class a menu row takes so its entry icon is drawn at the 16px of the
+ * glyphs beside it (entry-icons.css), every label on one edge. */
+export const SLOT_SIZED = "slot-sized";
+
 /** An entry's icon as an element of its own, for a surface that takes one. */
 export function createEntryIcon(icon: EntryIcon): HTMLSpanElement {
   const element = document.createElement("span");

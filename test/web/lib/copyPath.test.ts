@@ -10,7 +10,7 @@ import {
 import { createPathLabel } from "../../../web/lib/pathLabel.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
-import { createMenus } from "../../../web/services/menus.ts";
+import { createMenus, type ResolvedMenuItem } from "../../../web/services/menus.ts";
 import { type ContextMenu, createContextMenu } from "../../../web/view/contextMenu.ts";
 
 const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
@@ -154,6 +154,28 @@ describe("Copy path in an entry's menu", () => {
     expect(clipboard.writeText).toHaveBeenLastCalledWith("lib:personas/Lina/tester.png");
     await commands.run(COPY_SYSTEM_PATH, context, fromSystem.arg);
     expect(systemPath).toHaveBeenCalledWith("lib:personas/Lina/tester.png");
+    installed.dispose();
+  });
+
+  it("wears no icons unless asked, and then its folder's mark", () => {
+    const { menus, items, installed } = setup();
+    menus.register("iconed", [copyPathItem({ group: "copy", icons: true })]);
+    const icons = (item: ResolvedMenuItem) => [item.icon, item.glyph, item.entryIcon?.glyph];
+    const plain = items({ node: { type: "directory", path: "projects" } })[0];
+    expect([plain, ...(plain.submenu ?? [])].map(icons)).toEqual([
+      [false, undefined, undefined],
+      [false, undefined, undefined],
+      [false, undefined, undefined],
+    ]);
+    const iconed = (arg: unknown) => menus.resolve("iconed", context, arg)[0];
+    const inSpace = iconed({ node: { type: "directory", path: "projects" } });
+    expect([inSpace, ...(inSpace.submenu ?? [])].map(icons)).toEqual([
+      [true, "var(--icon-copy)", undefined],
+      [true, undefined, "space"],
+      [true, "var(--icon-hard-drive)", undefined],
+    ]);
+    const inLibrary = iconed({ root: { library: "personas" }, node: { type: "file", path: "lib:personas/a.png" } });
+    expect(inLibrary.submenu?.[0].entryIcon).toEqual({ glyph: "library" });
     installed.dispose();
   });
 

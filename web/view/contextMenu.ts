@@ -180,6 +180,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     if (item.icon) {
       const icon = el("span", "context-menu-icon");
       if (item.entryIcon) setEntryIcon(icon, item.entryIcon);
+      else if (item.glyph) icon.style.setProperty("--glyph", item.glyph);
       row.append(icon);
     }
     if (item.description === undefined) row.append(label(item));

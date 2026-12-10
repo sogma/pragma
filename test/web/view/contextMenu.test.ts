@@ -254,6 +254,24 @@ describe("contextMenu", () => {
     expect(menu()).toBeNull();
   });
 
+  it("draws a row's glyph in its icon slot, and an entry's icon as entries are drawn", () => {
+    const { contextMenu } = setup();
+    contextMenu.open({
+      at: { x: 0, y: 0 },
+      items: [
+        { label: "Search", glyph: "var(--icon-search)", run: () => undefined },
+        { label: "Table", entryIcon: { glyph: "table" }, run: () => undefined },
+        { label: "Plain", run: () => undefined },
+      ],
+    });
+    const [search, table, plain] = [...(menu() as HTMLElement).children] as HTMLElement[];
+    const slot = (row: HTMLElement) => row.querySelector<HTMLElement>(".context-menu-icon");
+    expect(slot(search)?.style.getPropertyValue("--glyph")).toBe("var(--icon-search)");
+    expect(slot(table)?.dataset.entryIcon).toBe("table");
+    expect(slot(table)?.style.getPropertyValue("--glyph")).toBe("");
+    expect(slot(plain)).toBeNull();
+  });
+
   it("a searchable menu filters to a flat list the keyboard can walk and pick from", async () => {
     const { contextMenu } = setup();
     const picked: string[] = [];

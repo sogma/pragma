@@ -14,11 +14,12 @@ import {
 } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
+import { COPY_PATH, COPY_SYSTEM_PATH } from "../../../web/lib/copyPath.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import type { ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { importDroppedFiles } from "../../../web/services/mediaImport.ts";
-import { createMenus } from "../../../web/services/menus.ts";
+import { createMenus, type ResolvedMenuItem } from "../../../web/services/menus.ts";
 import { createTreeActions, type TreeHost, type TreeTarget } from "../../../web/services/treeActions.ts";
 import { fakeDrag } from "../support/drag.ts";
 
@@ -995,6 +996,65 @@ describe("Reveal on a tile's menu", () => {
     expect(reveals({ node: folder("notes"), naming })).toEqual(["space.reveal", "library.show"]);
     expect(reveals({ node: file("notes/a.md") })).toEqual([]);
     expect(reveals({ node: folder("notes") })).toEqual([]);
+  });
+});
+
+describe("Icons on the tree's menu", () => {
+  // Other modules register these; stand-ins here, so every row resolves.
+  const elsewhere = [
+    "editor.openInNewTab",
+    "editor.openToSide",
+    "editor.editToSide",
+    "bookmarks.add",
+    "bookmarks.edit",
+    "tree.newSite",
+    "site.settings",
+    "gallery.openFolder",
+    "gallery.openFolderInNewTab",
+    "gallery.openFolderToSide",
+    "space.reveal",
+    "library.show",
+    "tree.zoomIn",
+    "tree.context",
+    "search.inFolder",
+    COPY_PATH,
+    COPY_SYSTEM_PATH,
+  ];
+  const rows = (items: ResolvedMenuItem[]): ResolvedMenuItem[] =>
+    items.flatMap((item) => [item, ...rows(item.submenu ?? [])]);
+
+  it("gives every row an icon, a folder's, a file's and a tile's, so the labels keep one column", () => {
+    const { commands, menus } = harness();
+    for (const id of elsewhere) commands.register({ id, label: id, run: () => undefined });
+    const naming = {} as NonNullable<TreeTarget["naming"]>;
+    for (const target of [
+      { node: folder("notes") },
+      { node: file("notes/a.md") },
+      { node: file("notes/a.md"), naming },
+    ]) {
+      const all = rows(menus.resolve("tree", emptyContext, target));
+      expect(all.length).toBeGreaterThan(8);
+      expect(all.filter((item) => !item.icon || !(item.glyph || item.entryIcon)).map((item) => item.label)).toEqual([]);
+    }
+    const [trash] = menus.resolve("tree-selection", emptyContext, {
+      node: file("notes/a.md"),
+      selection: [file("notes/a.md")],
+    });
+    expect(trash.glyph).toBe("var(--icon-trash)");
+  });
+});
+
+describe("New Site on a folder's menu", () => {
+  // The Space view registers it, behind its own publisher gate; a stand-in here.
+  it("sits last in New's flyout, set apart, and not on the menu itself", () => {
+    const { commands, menus } = harness();
+    commands.register({ id: "tree.newSite", label: "New Site…", run: () => undefined });
+    const items = menus.resolve("tree", emptyContext, { node: folder("notes") });
+    expect(items.map((item) => item.command)).not.toContain("tree.newSite");
+    const flyout = items.find((item) => item.label === "New")?.submenu ?? [];
+    const [before, site] = flyout.slice(-2);
+    expect(site).toMatchObject({ command: "tree.newSite", label: "Site…", group: "site" });
+    expect(before.group).not.toBe("site");
   });
 });
 

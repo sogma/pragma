@@ -17,9 +17,11 @@ import {
 } from "../../src/protocol/agentsAddress.ts";
 import { formatPragmaUrl } from "../../src/protocol/pragmaUrl.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
+import type { EntryIcon } from "../core/paths.ts";
 import type { CommandRegistry } from "../services/commands.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import { type Disposable, DisposableStore, listen } from "./disposable.ts";
+import { SLOT_SIZED } from "./dom.ts";
 
 export const COPY_PATH = "path.copy";
 export const COPY_SYSTEM_PATH = "path.copySystemPath";
@@ -54,17 +56,32 @@ function rowOf(arg: object): { path: string; folder: boolean } | undefined {
 }
 
 /** Copy path as an entry's menu holds it, in `group`. `arg` names the entry
- * for a menu whose own argument names something else, as a tab's does. */
-export function copyPathItem(options: { group?: string; arg?: unknown } = {}): MenuItem {
-  const { group, arg } = options;
+ * for a menu whose own argument names something else, as a tab's does.
+ * `icons` for a menu whose every row wears one. */
+export function copyPathItem(options: { group?: string; arg?: unknown; icons?: boolean } = {}): MenuItem {
+  const { group, arg, icons = false } = options;
   // A flyout's rows read the menu's argument, not the flyout's, so each
   // carries `arg` itself.
   const rows: MenuItem[] = [
-    { command: COPY_PRAGMA_URL, arg, label: "as Pragma URL" },
-    { command: COPY_PATH, arg, label: (_, entry) => `from ${folderCopiedFrom(copiedPathOf(entry) ?? "")}` },
-    { command: COPY_SYSTEM_PATH, arg, label: "from system root" },
+    { command: COPY_PRAGMA_URL, arg, label: "as Pragma URL", ...(icons && { glyph: "var(--icon-link)" }) },
+    {
+      command: COPY_PATH,
+      arg,
+      label: (_, entry) => `from ${folderCopiedFrom(copiedPathOf(entry) ?? "")}`,
+      ...(icons && {
+        className: SLOT_SIZED,
+        entryIcon: (_: unknown, entry: unknown) => folderIcon(copiedPathOf(entry) ?? ""),
+      }),
+    },
+    { command: COPY_SYSTEM_PATH, arg, label: "from system root", ...(icons && { glyph: "var(--icon-hard-drive)" }) },
   ];
-  return { label: "Copy path", group, arg, submenu: rows };
+  return { label: "Copy path", group, arg, submenu: rows, ...(icons && { glyph: "var(--icon-copy)" }) };
+}
+
+// The folder a path is copied from, wearing its mark as a source does.
+function folderIcon(path: string): EntryIcon {
+  if (isLibraryPath(path)) return { glyph: "library" };
+  return { glyph: isUserSkillAddress(path) ? "folder" : "space" };
 }
 
 // A user skill's path is copied from `~`.

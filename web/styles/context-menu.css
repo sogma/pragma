@@ -278,14 +278,15 @@
 }
 
 /* A row's icon slot. The flow node types and the tree's file kinds each key
-   their own glyph onto this class, so there is no second copy of an SVG.
-   background-color is the fallback for a type with no rule yet: a muted
-   square. */
+   their own glyph onto this class, and a row naming a glyph sets --glyph, so
+   there is no second copy of an SVG. background-color is the fallback for a
+   type with no rule yet: a muted square. */
 .context-menu-icon {
   width: 16px;
   height: 16px;
   flex: none;
   background-color: var(--row-ink, var(--text-muted));
+  mask-image: var(--glyph, none);
   mask-size: contain;
   mask-repeat: no-repeat;
   mask-position: center;
@@ -293,6 +294,10 @@
 
 .context-menu button:disabled .context-menu-icon {
   background-color: var(--text-faint);
+}
+
+.context-menu button.danger .context-menu-icon {
+  background-color: currentColor;
 }
 
 /* The text menu's glyphs (lib/textMenu.ts), keyed by action onto the icon
