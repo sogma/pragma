@@ -292,10 +292,18 @@ html[data-theme="dark"] #editor .cm-cursor {
   border-radius: var(--control-radius);
 }
 
-#editor .cm-tooltip-autocomplete > ul > li:hover,
+/* The keys' row, which the pointer moves (lib/completionPointer.ts) rather
+   than filling a row of its own: a menu's fill (context-menu.css), blue with
+   white ink under Bright selection. */
 #editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
-  background: var(--bg-hover);
+  background: var(--bg-menu-hover);
   color: var(--text-primary);
+}
+
+html.bright-selection #editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  --row-ink: var(--text-on-primary);
+  background: var(--color-primary);
+  color: var(--text-on-primary);
 }
 
 #editor .cm-completionIcon {
@@ -312,7 +320,7 @@ html[data-theme="dark"] #editor .cm-cursor {
   margin: 0;
   font-size: 0.85em;
   font-style: normal;
-  color: var(--text-muted);
+  color: var(--row-ink, var(--text-muted));
 }
 
 /* CodeMirror's own gutter stylesheet sets `.cm-gutter { display: flex

@@ -306,6 +306,23 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
     else toggle(row.node);
   });
 
+  // The pointer moves the keyboard's row, as in a menu, so the row that looks
+  // picked is the one Enter takes. Restyled, not redrawn: a redraw replaces
+  // the row under the pointer. Only a real move counts, never the list
+  // scrolling under a still pointer, which would take the row from the keys.
+  let pointerAt = "";
+  tree.addEventListener("pointermove", (event) => {
+    const at = `${event.clientX},${event.clientY}`;
+    if (at === pointerAt) return;
+    pointerAt = at;
+    const path = (event.target as Element).closest<HTMLElement>(".node-label")?.dataset.path;
+    if (path === undefined || path === cursor || !drawn.has(path)) return;
+    cursor = path;
+    for (const label of tree.querySelectorAll<HTMLElement>(".node-label")) {
+      label.classList.toggle("cursor", label.dataset.path === path);
+    }
+  });
+
   // A search puts the keyboard's row on its first find, not a folder kept
   // above one; clearing it keeps that row in view.
   search.addEventListener("input", () => {

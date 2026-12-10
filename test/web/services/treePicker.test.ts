@@ -58,6 +58,28 @@ describe("the tree picker over the space's folders", () => {
     expect(names()).toEqual(["presets", "LUT"]);
   });
 
+  it("moves the keyboard's row with a moving pointer, as a menu does", () => {
+    listing.top = [entry("a", []), entry("b", []), entry("c", [])];
+    const onPick = open();
+    const marked = () =>
+      rows()
+        .filter((each) => each.classList.contains("cursor"))
+        .map((each) => each.dataset.path);
+    const pointAt = (path: string, y: number) =>
+      row(path)?.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 5, clientY: y }));
+    expect(marked()).toEqual(["a"]);
+    const b = row("b");
+    pointAt("b", 30);
+    expect(marked()).toEqual(["b"]);
+    expect(row("b")).toBe(b);
+    // The keys move it on; the list scrolling under the still pointer doesn't take it back.
+    search().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    pointAt("a", 30);
+    expect(marked()).toEqual(["c"]);
+    search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onPick).toHaveBeenCalledWith("c");
+  });
+
   it("draws no Open button on its rows where no gallery opens", () => {
     listing.top = [entry("projects", [])];
     open();

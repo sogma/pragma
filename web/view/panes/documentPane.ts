@@ -123,6 +123,7 @@ import {
 import { FIND_KEYMAP, findOnPage, findPanel, openFindOnPage, openReplace } from "../../findPanel.ts";
 import { createFormatColumn } from "../../formatColumn.ts";
 import { activeLineHighlight } from "../../lib/activeLine.ts";
+import { completionFollowsPointer } from "../../lib/completionPointer.ts";
 import { type Disposable, DisposableStore, listen, toDisposable } from "../../lib/disposable.ts";
 import { createTitleBar, el } from "../../lib/dom.ts";
 import { editorFlash, flash, flashRange } from "../../lib/flash.ts";
@@ -846,6 +847,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       bracketMatching(),
       closeBrackets(),
       autocompletion(),
+      completionFollowsPointer,
       rectangularSelection(),
       crosshairCursor(),
       activeLineHighlight,

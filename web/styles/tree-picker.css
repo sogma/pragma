@@ -20,11 +20,47 @@
   cursor: pointer;
 }
 
-/* The keyboard's row while the search box keeps focus: the ring a list that
-   holds focus itself draws (utilities.css). */
+/* One row looks picked, as in a menu (context-menu.css): the keyboard's,
+   which the pointer moves rather than filling a row of its own. The folder
+   the setting holds wears a checked menu row's accent, which the keyboard's
+   fill covers; under Bright selection that fill is blue, and the row's
+   chevron, icon and Open button paint in its white ink. */
+.tree-picker-tree .node-label:hover {
+  background: none;
+}
+
+.tree-picker-tree .node-label.active {
+  background: var(--bg-menu-checked);
+  color: var(--color-accent);
+}
+
 .tree-picker-tree .node-label.cursor {
-  outline: 1px solid var(--text-faint);
-  outline-offset: -1px;
+  background: var(--bg-menu-hover);
+
+  html.bright-selection & {
+    --row-ink: var(--text-on-primary);
+    background: var(--color-primary);
+    color: var(--text-on-primary);
+  }
+}
+
+/* Its guides sit beside the label, out of reach of its ink. */
+html.bright-selection .tree-picker-tree .tree-row:has(> .node-label.cursor) > .tree-guides > span {
+  border-color: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
+}
+
+.tree-picker-tree .directory > .node-label::before {
+  background-color: var(--row-ink, var(--text-muted));
+}
+
+.tree-picker-tree .node-open {
+  color: var(--row-ink, var(--text-faint));
+}
+
+/* The tree's own lies over its hover grey, which the menu's fill is not. */
+.tree-picker-tree .node-open:hover {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  color: var(--row-ink, var(--text-primary));
 }
 
 /* A folder holding nothing the picker shows has nothing to open here, though
