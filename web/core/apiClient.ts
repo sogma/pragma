@@ -1782,6 +1782,14 @@ export function chatImageUrl(chat: string, name: string): string {
   return `/api/chats/images?id=${encodeURIComponent(chat)}&name=${encodeURIComponent(name)}`;
 }
 
+/** The size in bytes of an image a chat keeps, from its headers alone;
+ * undefined when the host doesn't say. */
+export async function chatImageSize(chat: string, name: string): Promise<number | undefined> {
+  const response = await fetch(chatImageUrl(chat, name), { method: "HEAD" });
+  const length = response.ok ? Number(response.headers.get("content-length")) : Number.NaN;
+  return Number.isFinite(length) && length > 0 ? length : undefined;
+}
+
 /** Copies an image a chat keeps into a folder, answering with the copy's
  * path. Without a `name`, the image's own steps around a taken one. */
 export async function postSaveChatImage(body: ChatImageSaveRequestBody): Promise<ChatImageSaveResponse> {

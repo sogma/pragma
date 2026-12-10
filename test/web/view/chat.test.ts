@@ -5,6 +5,7 @@ import { parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import { wikilinkFromRoot } from "../../../src/protocol/wikilink.ts";
 import {
+  chatImageSize,
   type FileResponse,
   fetchChat,
   fetchChats,
@@ -54,6 +55,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postChatImage: vi.fn(),
   postChatFile: vi.fn(),
   postSaveChatImage: vi.fn(),
+  chatImageSize: vi.fn(async () => 2_195_937),
 }));
 
 // The menus the chat registers, by id.
@@ -1781,6 +1783,31 @@ describe("an image card", () => {
     expect(picture.classList.contains("loaded")).toBe(true);
     picture.dispatchEvent(new Event("animationend"));
     expect([...picture.classList]).toEqual(["chat-image-picture"]);
+  });
+
+  it("lays a Table thumbnail's hover bars over an image once it loads, asking its size at the first hover", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox at dusk 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    const frame = tiles()[0].querySelector(".chat-image-frame") as HTMLElement;
+    const picture = frame.querySelector(".chat-image-picture") as HTMLImageElement;
+    expect(frame.querySelector(".thumbnail-hud")).toBeNull();
+
+    Object.defineProperty(picture, "naturalWidth", { value: 1536 });
+    Object.defineProperty(picture, "naturalHeight", { value: 2752 });
+    picture.dispatchEvent(new Event("load"));
+    expect(frame.classList.contains("is-sized")).toBe(true);
+    expect(frame.style.getPropertyValue("--chat-image-width")).toBe("1536px");
+    expect(frame.querySelector(".thumbnail-hud-dimensions")?.textContent).toBe("1536 × 2752 (9:16)");
+    expect(frame.querySelector(".thumbnail-hud-bar.is-bottom")?.textContent).toBe("");
+
+    frame.dispatchEvent(new Event("pointerenter"));
+    frame.dispatchEvent(new Event("pointerenter"));
+    await vi.waitFor(() => expect(frame.querySelector(".thumbnail-hud-bar.is-bottom")?.textContent).toBe("2.1 MB"));
+    expect(chatImageSize).toHaveBeenCalledTimes(1);
+    expect(chatImageSize).toHaveBeenCalledWith(chatSent(0), "a fox at dusk 1.png");
   });
 
   it("names the model under a fresh image, and leaves what it was made from to the card", async () => {

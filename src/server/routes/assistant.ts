@@ -317,7 +317,8 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
   });
 
   // A name is never reused within its chat, nor a chat's id, so a copy the
-  // browser keeps stays right.
+  // browser keeps stays right. Its length is said outright, so a HEAD, which
+  // answers through this route with no body, still gives an image's size.
   app.get("/api/chats/images", async (c) => {
     const id = c.req.query("id");
     const name = c.req.query("name");
@@ -325,6 +326,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
     if (!image) return c.text("No such image", 404);
     return c.body(new Uint8Array(image.data), 200, {
       "content-type": image.mediaType,
+      "content-length": String(image.data.length),
       "cache-control": "private, max-age=31536000, immutable",
       "content-security-policy": "sandbox",
     });

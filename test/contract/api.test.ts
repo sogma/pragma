@@ -3352,6 +3352,12 @@ describe("API contract — libraries", () => {
     expect(served.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
     expect(served.headers.get("content-security-policy")).toBe("sandbox");
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
+    // Its headers alone give its size, for the hover bars over it.
+    const headed = await fetch(
+      `${testServer.baseUrl}/api/chats/images?id=${chat}&name=${encodeURIComponent("a red fox 1.png")}`,
+      { method: "HEAD" },
+    );
+    expect([headed.status, headed.headers.get("content-length")]).toEqual([200, String(png.length)]);
 
     const saved = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "" });
     expect(await saved.json()).toEqual({ path: "a red fox 1.png" });

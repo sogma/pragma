@@ -18,7 +18,7 @@ import { mentionedPins } from "../../src/protocol/referenceMentions.ts";
 import { formatRootedPath } from "../../src/protocol/rootedPath.ts";
 import { type SetupNeed, setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../../src/protocol/types.ts";
-import { chatImageUrl, postChatImage, rawFileUrl } from "../core/apiClient.ts";
+import { chatImageSize, chatImageUrl, postChatImage, rawFileUrl } from "../core/apiClient.ts";
 import {
   type ChatImageRef,
   carriesChatImage,
@@ -32,6 +32,7 @@ import { pathNames } from "../core/spaceTree.ts";
 import { countText, iconButton } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
+import { type ThumbnailFacts, type ThumbnailHud, thumbnailHud } from "../lib/mediaHud.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import { startJuggle } from "../lib/typingJuggle.ts";
@@ -185,6 +186,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, picture.src);
     });
     picture.addEventListener("click", () => deps.open(ref));
+    const frame = pictureFrame(picture, ref);
     const caption = document.createElement("figcaption");
     caption.className = "chat-image-model";
     deps.nameModel(caption, image.model);
@@ -194,8 +196,50 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     const lists = copyLists.get(keyOf(ref)) ?? new Set();
     lists.add(new WeakRef(copies));
     copyLists.set(keyOf(ref), lists);
-    figure.append(picture, caption, ...warnings.map((warning) => part("chat-image-warning", warning)), copies);
+    figure.append(frame, caption, ...warnings.map((warning) => part("chat-image-warning", warning)), copies);
     return figure;
+  }
+
+  // The picture in a box of its own, which its hover bars share as a Table's
+  // thumbnail's do. The box takes the picture's shape once it has loaded: a
+  // box the bars measure can't take its width from what it holds. The file's
+  // size is asked for on the first hover that shows the bars.
+  function pictureFrame(picture: HTMLImageElement, ref: ChatImageRef): HTMLElement {
+    const frame = part("chat-image-frame");
+    frame.append(picture);
+    const facts: ThumbnailFacts = {};
+    let bars: ThumbnailHud | undefined;
+    let asked = false;
+    picture.addEventListener(
+      "load",
+      () => {
+        const { naturalWidth: width, naturalHeight: height } = picture;
+        if (!width || !height) return;
+        frame.style.setProperty("--chat-image-ratio", String(width / height));
+        frame.style.setProperty("--chat-image-width", `${width}px`);
+        frame.classList.add("is-sized");
+        Object.assign(facts, { width, height });
+        bars = thumbnailHud(frame);
+        bars.fill(facts);
+      },
+      { once: true },
+    );
+    frame.addEventListener("pointerenter", () => {
+      if (!bars?.shown()) return;
+      bars.measure();
+      if (asked) return;
+      asked = true;
+      const shown = bars;
+      chatImageSize(ref.chat, ref.name).then(
+        (size) => {
+          if (size === undefined) return;
+          facts.size = size;
+          shown.fill(facts);
+        },
+        () => undefined,
+      );
+    });
+    return frame;
   }
 
   function tiles(place: ImageCardPlace, images: readonly ChatImage[]): HTMLElement {
