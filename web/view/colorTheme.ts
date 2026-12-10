@@ -12,6 +12,7 @@ import { COLOR_THEMES, type ColorTheme, type Setting } from "../services/setting
 const NAMES: Record<ColorTheme, string> = {
   default: "Default",
   focus: "Focus",
+  hyper: "Hyper",
 };
 
 export interface ColorThemeControlDeps {

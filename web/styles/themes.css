@@ -35,3 +35,22 @@ html[data-theme="dark"] [data-color-theme="focus"] {
   --menu-cursor-ink: var(--text-on-primary);
   --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
 }
+
+/* A lime fill under dark text for selected text, in the editor and the
+   interface alike. The text is dark in both schemes: the dark scheme's own
+   is too light to read on the fill. The menu row keeps the scheme's. */
+html[data-theme="light"][data-color-theme="hyper"],
+html[data-theme="light"] [data-color-theme="hyper"] {
+  --selection-editor-bg: #d1fe17;
+  --selection-editor-ink: #1c1c1a;
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+}
+
+html[data-theme="dark"][data-color-theme="hyper"],
+html[data-theme="dark"] [data-color-theme="hyper"] {
+  --selection-editor-bg: #d1fe17;
+  --selection-editor-ink: #1c1c1a;
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+}
