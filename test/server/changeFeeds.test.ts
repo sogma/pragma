@@ -1,3 +1,4 @@
+import { mkdirSync, rmSync } from "node:fs";
 import { mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -125,9 +126,20 @@ describe("a watched tree", () => {
     expect(await seen(feeds, () => writeFile(file, "1", "utf8"))).toBe(true);
   });
 
-  it("falls back to polling when its root is replaced, and follows the new one", async () => {
+  // Removed and made again in one tick, the new root is back before the
+  // watch's event is handled, and can carry the old root's inode.
+  it("follows a new root made in the old one's place", async () => {
+    const feeds = await watched();
+    rmSync(root, { recursive: true });
+    mkdirSync(root);
+    await pause(300);
+    expect(await seen(feeds, () => writeFile(path.join(root, "new.md"), "", "utf8"))).toBe(true);
+  });
+
+  it("falls back to polling while its root is gone, and follows it when it is back", async () => {
     const feeds = await watched({ pollMs: 50 });
     await rm(root, { recursive: true });
+    await pause(300);
     await mkdir(root);
     await pause(300);
     expect(await seen(feeds, () => writeFile(path.join(root, "new.md"), "", "utf8"))).toBe(true);

@@ -80,7 +80,6 @@ const isGone = (error: unknown) => {
  * from then on. */
 function watchFolders(root: string, onChange: () => void): { close: () => void; failed: Promise<void> } {
   const watchers = new Map<string, FSWatcher>();
-  let rootIno: number | undefined;
   let closed = false;
   let markFailed = () => {};
   const failed = new Promise<void>((resolve) => {
@@ -130,32 +129,25 @@ function watchFolders(root: string, onChange: () => void): { close: () => void; 
   // into it before then went unheard.
   //
   // A watch reports its own folder moved or removed under that folder's name,
-  // as it would a child of that name: the root counts as gone unless it is
-  // still the folder watched, which a new one made in its place is not.
+  // as it would a child of that name. With no such child the root is watched
+  // afresh, never compared by inode: a folder made in its place can reuse the
+  // old one's, and the old watch hears nothing in it. A root still gone fails.
   async function settle(dir: string, name: string): Promise<void> {
     const entry = path.join(dir, name);
-    const isFolder = await lstat(entry).then(
-      (info) => info.isDirectory(),
-      () => false,
-    );
+    const info = await lstat(entry).catch(() => undefined);
     if (closed) return;
     drop(entry);
-    if (isFolder) {
+    if (info?.isDirectory()) {
       await add(entry);
       if (!closed) onChange();
-    } else if (dir === root && name === path.basename(root)) {
-      const ino = await lstat(root).then(
-        (info) => info.ino,
-        () => undefined,
-      );
-      if (ino !== rootIno) fail();
+    } else if (!info && dir === root && name === path.basename(root)) {
+      drop(root);
+      await add(root);
+      if (!closed) onChange();
     }
   }
 
-  void lstat(root).then((info) => {
-    rootIno = info.ino;
-    return add(root);
-  }, fail);
+  void add(root);
   return { close, failed };
 }
 
