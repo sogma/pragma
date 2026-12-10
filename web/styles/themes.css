@@ -37,14 +37,18 @@ html[data-theme="dark"] [data-color-theme="focus"] {
 }
 
 /* A lime fill under dark text for selected text, in the editor and the
-   interface alike. The text is dark in both schemes: the dark scheme's own
-   is too light to read on the fill. The menu row keeps the scheme's. */
+   interface alike, and the menu row under the keys. The text is dark in both
+   schemes: the dark scheme's own is too light to read on the fill. The row's
+   faint text keeps 60% of it, as 40% falls to 2.4:1 on the lime. */
 html[data-theme="light"][data-color-theme="hyper"],
 html[data-theme="light"] [data-color-theme="hyper"] {
   --selection-editor-bg: #d1fe17;
   --selection-editor-ink: #1c1c1a;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: var(--selection-editor-bg);
+  --menu-cursor-ink: var(--selection-editor-ink);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
 }
 
 html[data-theme="dark"][data-color-theme="hyper"],
@@ -53,4 +57,7 @@ html[data-theme="dark"] [data-color-theme="hyper"] {
   --selection-editor-ink: #1c1c1a;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: var(--selection-editor-bg);
+  --menu-cursor-ink: var(--selection-editor-ink);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
 }
