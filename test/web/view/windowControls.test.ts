@@ -60,7 +60,7 @@ describe("the window's own controls", () => {
     );
 
     room().style.color = "rgb(255, 255, 255)";
-    document.documentElement.setAttribute("data-color-theme", "high-contrast");
+    document.documentElement.setAttribute("data-color-theme", "focus");
     await Promise.resolve();
     expect(desktop.styleWindowControls).toHaveBeenLastCalledWith(
       expect.objectContaining({ foreground: "rgb(255, 255, 255)" }),

@@ -14,8 +14,8 @@
    interface alike, and the menu row under the keys: 4.1:1, short of the
    4.5:1 text needs, a deliberate pick of the brighter blue over the hover
    one. Every other colour stays the scheme's. */
-html[data-theme="light"][data-color-theme="high-contrast"],
-html[data-theme="light"] [data-color-theme="high-contrast"] {
+html[data-theme="light"][data-color-theme="focus"],
+html[data-theme="light"] [data-color-theme="focus"] {
   --selection-editor-bg: var(--color-primary);
   --selection-editor-ink: var(--text-on-primary);
   --selection-interface-bg: var(--selection-editor-bg);
@@ -25,8 +25,8 @@ html[data-theme="light"] [data-color-theme="high-contrast"] {
   --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
 }
 
-html[data-theme="dark"][data-color-theme="high-contrast"],
-html[data-theme="dark"] [data-color-theme="high-contrast"] {
+html[data-theme="dark"][data-color-theme="focus"],
+html[data-theme="dark"] [data-color-theme="focus"] {
   --selection-editor-bg: var(--color-primary);
   --selection-editor-ink: var(--text-on-primary);
   --selection-interface-bg: var(--selection-editor-bg);

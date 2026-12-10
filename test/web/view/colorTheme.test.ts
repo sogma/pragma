@@ -40,28 +40,28 @@ function setup(pick: ColorTheme) {
 
 describe("wireColorThemeControl", () => {
   it("shows the stored theme on the root, the row and its tile", () => {
-    const { tile, pressed, named, shown } = setup("high-contrast");
-    expect(shown()).toBe("high-contrast");
-    expect(named()).toBe("High contrast");
-    expect(pressed()).toEqual([tile("High contrast")]);
+    const { tile, pressed, named, shown } = setup("focus");
+    expect(shown()).toBe("focus");
+    expect(named()).toBe("Focus");
+    expect(pressed()).toEqual([tile("Focus")]);
   });
 
   it("puts a picked tile's theme on the root and keeps it", () => {
     const { colorTheme, tile, pressed, named, shown } = setup("default");
     expect(shown()).toBe("default");
-    tile("High contrast").click();
-    expect(colorTheme.get()).toBe("high-contrast");
-    expect(shown()).toBe("high-contrast");
-    expect(named()).toBe("High contrast");
+    tile("Focus").click();
+    expect(colorTheme.get()).toBe("focus");
+    expect(shown()).toBe("focus");
+    expect(named()).toBe("Focus");
     tile("Default").click();
     expect(shown()).toBe("default");
     expect(pressed()).toEqual([tile("Default")]);
   });
 
   it("draws each tile in its own theme, which the root's never reaches", () => {
-    const { tiles } = setup("high-contrast");
+    const { tiles } = setup("focus");
     const previews = tiles().map((button) => button.querySelector<HTMLElement>(".theme-tile-preview"));
-    expect(previews.map((preview) => preview?.dataset.colorTheme)).toEqual(["default", "high-contrast"]);
+    expect(previews.map((preview) => preview?.dataset.colorTheme)).toEqual(["default", "focus"]);
   });
 
   it("opens the Theme page from its row", () => {
@@ -75,7 +75,7 @@ describe("parseColorTheme", () => {
   it("reads an absent or unknown value as Default", () => {
     expect(parseColorTheme(null)).toBe("default");
     expect(parseColorTheme("midnight")).toBe("default");
-    expect(parseColorTheme("high-contrast")).toBe("high-contrast");
+    expect(parseColorTheme("focus")).toBe("focus");
   });
 });
 
@@ -85,7 +85,7 @@ describe("index.html's first-paint script", () => {
   const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
   const firstPaint = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
-  it.each([null, "default", "high-contrast"])("paints the stored theme %j as Settings sets it", (stored) => {
+  it.each([null, "default", "focus"])("paints the stored theme %j as Settings sets it", (stored) => {
     if (stored !== null) localStorage.setItem("pragma:color-theme", stored);
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     new Function(firstPaint)();
