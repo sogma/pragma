@@ -1740,23 +1740,18 @@ describe("an image card", () => {
     expect([...picture.classList]).toEqual(["chat-image-picture"]);
   });
 
-  it("names what an image was made from on its tile, last and under its model", async () => {
+  it("names the model under a fresh image, and leaves what it was made from to the card", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();
     vi.mocked(postChatImage).mockResolvedValueOnce({
       image: { ...made("by night 1.png").image, references: withReferences.proposedImage?.references },
       warnings: [],
     });
+    expect(cardButton("Generate")?.classList.contains("btn-generate")).toBe(true);
     cardButton("Generate")?.click();
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));
     expect(tiles()[0].querySelector(".chat-image-model")?.textContent).toBe("gemini/nano");
-    const row = tiles()[0].querySelector(".chat-image-made-from");
-    expect(tiles()[0].lastElementChild).toBe(row);
-    expect(row?.querySelector(".chat-paths-words")?.textContent).toBe("Made from:");
-    expect([...(row?.querySelectorAll(".chat-paths-list > *") ?? [])].map((name) => name.textContent)).toEqual([
-      "art/fox.png",
-      "a fox 1.png",
-    ]);
+    expect(tiles()[0].textContent).not.toContain("Made from");
   });
 
   it("shows a clicked image over the open tab, the arrows stepping through every image the chat shows", async () => {

@@ -66,7 +66,7 @@
 /* A fresh image: a white flash, then its colors come up as a print's do.
    It waits at the white, paused, until its pixels have loaded. */
 .chat-image-picture.developing {
-  animation: chat-image-develop 1.4s cubic-bezier(0.25, 0.6, 0.3, 1) both paused;
+  animation: chat-image-develop 2.4s cubic-bezier(0.25, 0.6, 0.3, 1) both paused;
 }
 
 .chat-image-picture.developing.loaded {
@@ -124,13 +124,6 @@
 .chat-image-ref-pin,
 .chat-image-note {
   color: var(--text-secondary);
-}
-
-/* What an image was made from, last on its tile and quieter than the rest:
-   the card above already shows its references. */
-.chat-image-made-from {
-  font-size: var(--small-font-size);
-  color: var(--text-muted);
 }
 
 /* The images the card's image is made from, each small, named under it by

@@ -121,22 +121,6 @@ function savedRow(paths: readonly string[]): HTMLElement {
   );
 }
 
-// What an image was made from, named as the chat names images.
-function madeFromRow(references: readonly ChatImageReference[]): HTMLElement {
-  const row = part("chat-image-made-from");
-  row.append(
-    labeledPaths(
-      "Made from:",
-      references.map((reference) =>
-        "image" in reference
-          ? chatImageName(reference.image)
-          : createPathLabel(reference.path, pathNames, { compact: true }),
-      ),
-    ),
-  );
-  return row;
-}
-
 const mention = (pin: number) => `@image_${pin}`;
 
 // A fresh image flashes white and develops to its colors. It holds at the
@@ -209,13 +193,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     const lists = copyLists.get(keyOf(ref)) ?? new Set();
     lists.add(new WeakRef(copies));
     copyLists.set(keyOf(ref), lists);
-    figure.append(
-      picture,
-      caption,
-      ...warnings.map((warning) => part("chat-image-warning", warning)),
-      copies,
-      ...(image.references?.length ? [madeFromRow(image.references)] : []),
-    );
+    figure.append(picture, caption, ...warnings.map((warning) => part("chat-image-warning", warning)), copies);
     return figure;
   }
 
@@ -369,7 +347,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     updateNote();
     const made = part("chat-image-tiles");
     const actions = part("chat-confirm-actions");
-    const generate = button("Generate");
+    const generate = button("Generate", "btn btn-generate");
     const decline = button("Skip");
     actions.append(generate, decline);
     el.append(label, prompt, references.el, options, note, made, actions);
