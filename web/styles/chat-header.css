@@ -80,11 +80,11 @@
   mask: var(--icon-arrow-right-left) center / contain no-repeat;
 }
 
+/* As wide as tall, so the pill closes to a circle. */
 .chat-list,
 .chat-new {
   flex: none;
-  width: auto;
-  padding: 0 8px;
+  width: 24px;
 }
 
 .chat-list-icon,
@@ -96,7 +96,7 @@
 }
 
 .chat-list-icon {
-  mask-image: var(--icon-messages);
+  mask-image: var(--icon-message);
 }
 
 /* A long title ends in an ellipsis rather than widening the menu past the
