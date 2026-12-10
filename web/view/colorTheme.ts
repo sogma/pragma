@@ -13,6 +13,7 @@ const NAMES: Record<ColorTheme, string> = {
   default: "Default",
   focus: "Focus",
   hyper: "Hyper",
+  cyber: "Cyber",
 };
 
 export interface ColorThemeControlDeps {

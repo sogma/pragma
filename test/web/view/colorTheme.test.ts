@@ -61,7 +61,7 @@ describe("wireColorThemeControl", () => {
   it("draws each tile in its own theme, which the root's never reaches", () => {
     const { tiles } = setup("focus");
     const previews = tiles().map((button) => button.querySelector<HTMLElement>(".theme-tile-preview"));
-    expect(previews.map((preview) => preview?.dataset.colorTheme)).toEqual(["default", "focus", "hyper"]);
+    expect(previews.map((preview) => preview?.dataset.colorTheme)).toEqual(["default", "focus", "hyper", "cyber"]);
   });
 
   it("opens the Theme page from its row", () => {
@@ -77,6 +77,7 @@ describe("parseColorTheme", () => {
     expect(parseColorTheme("midnight")).toBe("default");
     expect(parseColorTheme("focus")).toBe("focus");
     expect(parseColorTheme("hyper")).toBe("hyper");
+    expect(parseColorTheme("cyber")).toBe("cyber");
   });
 });
 
@@ -86,7 +87,7 @@ describe("index.html's first-paint script", () => {
   const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
   const firstPaint = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
-  it.each([null, "default", "focus", "hyper"])("paints the stored theme %j as Settings sets it", (stored) => {
+  it.each([null, "default", "focus", "hyper", "cyber"])("paints the stored theme %j as Settings sets it", (stored) => {
     if (stored !== null) localStorage.setItem("pragma:color-theme", stored);
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     new Function(firstPaint)();
