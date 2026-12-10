@@ -23,7 +23,7 @@ import type {
   TurnChange,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
-import { isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { isLibraryPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   type ChatMessage,
@@ -93,16 +93,6 @@ function galleryLookRow({ folder, images }: { folder: string; images: number }):
   return labeledPaths(count, [createPathLabel(folder, pathNames, { compact: true, type: "directory" })]);
 }
 
-// Where a chat falls in the Chats list, by the day it was last used.
-function chatAge(time: number, now = new Date()): string {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const day = 24 * 60 * 60 * 1000;
-  if (time >= today) return "Today";
-  if (time >= today - day) return "Yesterday";
-  if (time >= today - 6 * day) return "Last 7 days";
-  return "Older";
-}
-
 // How many of the scope's chats an empty chat lists before Show all.
 const RECENT_CHATS = 5;
 
@@ -146,8 +136,9 @@ export interface ChatDeps {
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
-  /** Runs a library's Properties, from a chat its copilot may not see. */
-  commands: Pick<CommandRegistry, "run">;
+  /** Runs a library's Properties, from a chat its copilot may not see, and
+   * reveals a context's folder from the Chats list. */
+  commands: Pick<CommandRegistry, "run" | "isEnabled">;
   commandContext(): CommandContext;
 }
 
@@ -181,6 +172,17 @@ interface Thread {
   // The folders the writer let it change besides its own, as the host last
   // said.
   allowed: ChatAllowance[];
+}
+
+// Each context by its folder's name, or by its path where two share one.
+function contextNames(scopes: readonly string[]): Map<string, string> {
+  const titles = scopes.map((scope) => folderTitle(scope));
+  return new Map(
+    scopes.map((scope, at) => [
+      scope,
+      titles.filter((title) => title === titles[at]).length > 1 ? pathTitle(scope) : titles[at],
+    ]),
+  );
 }
 
 // What a chat placed here from a folder gone since says of where it began.
@@ -461,12 +463,14 @@ export function wireChat(deps: ChatDeps): Chat {
       if (threads.get(open.scope) === open) threads.delete(open.scope);
       open.scope = chat.scope;
       open.held = true;
-      return show(open);
+      show(open);
+      return follow();
     }
     try {
       const picked = restored(await fetchChat(chat.id));
       picked.held = true;
       show(picked);
+      follow();
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Couldn't open the chat.");
     }
@@ -520,27 +524,57 @@ export function wireChat(deps: ChatDeps): Chat {
     }
   }
 
-  // The scope's kept chats by the day each was last used, the one showing
-  // checked, each row's right-click its own menu.
+  // A context's folder, revealed by the command its folder's own menu
+  // offers: in the space's tree, or a library's in the Libraries view. The
+  // space's root has no row to reveal, so its name reveals nothing.
+  function revealer(scope: string): (() => void) | undefined {
+    const command = isLibraryPath(scope) ? "library.show" : "space.reveal";
+    const arg = { folder: scope };
+    if (!deps.commands.isEnabled(command, deps.commandContext(), arg)) return undefined;
+    return () => void deps.commands.run(command, deps.commandContext(), arg);
+  }
+
+  // Every context's kept chats under its name, its path on hover where that
+  // says more, the showing chat's context first, then the others by their
+  // latest chat; the one showing checked, each row's right-click its own
+  // menu. A search matches a chat's title or its context's name.
+  //
+  // A context's name reveals its folder, but not among a search's results,
+  // which the highlight starts at the top of: Enter there opens the first
+  // matching chat.
   function chatRows(query: string): MenuItem[] {
     const typed = query.trim().toLowerCase();
+    const scopes = [showing.scope];
+    for (const chat of chats ?? []) if (!scopes.includes(chat.scope)) scopes.push(chat.scope);
+    const names = contextNames(scopes);
     const rows: MenuItem[] = [];
-    let age: string | undefined;
-    for (const chat of scopeChats(showing.scope)) {
-      if (typed && !chat.title.toLowerCase().includes(typed)) continue;
-      const group = chatAge(chat.updated);
-      if (group !== age) rows.push({ label: group, group });
-      age = group;
+    for (const scope of scopes) {
+      const name = names.get(scope) ?? "";
+      const named = typed !== "" && name.toLowerCase().includes(typed);
+      const listed = scopeChats(scope).filter((chat) => named || chat.title.toLowerCase().includes(typed));
+      if (listed.length === 0) continue;
+      const path = pathTitle(scope);
       rows.push({
-        label: chat.title,
-        group,
-        detail: [chat.formerScope === undefined ? "" : cameFrom(chat.formerScope), shortWhen(chat.updated)]
-          .filter(Boolean)
-          .join(" · "),
-        checked: () => showing.chat === chat.id,
-        run: () => openKept(chat),
-        rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },
+        label: name,
+        group: scope,
+        icon: true,
+        entryIcon: entryIconAt(scope, "directory"),
+        tooltip: path === name ? undefined : path,
+        className: "chat-list-context",
+        run: typed === "" ? revealer(scope) : undefined,
       });
+      for (const chat of listed) {
+        rows.push({
+          label: chat.title,
+          group: scope,
+          detail: [chat.formerScope === undefined ? "" : cameFrom(chat.formerScope), shortWhen(chat.updated)]
+            .filter(Boolean)
+            .join(" · "),
+          checked: () => showing.chat === chat.id,
+          run: () => openKept(chat),
+          rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },
+        });
+      }
     }
     return rows;
   }

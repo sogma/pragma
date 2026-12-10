@@ -109,3 +109,19 @@
 .chat-list-menu .context-menu-detail {
   flex: none;
 }
+
+/* A context's name, which reveals its folder, looks at rest like the
+   headings it sits among, and under the pointer or the keys takes a
+   button's quiet hover in place of a choice's fill, its icon back in its
+   own colors. */
+.chat-list-menu button.chat-list-context {
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.chat-list-menu button.chat-list-context:is(.highlighted, :hover:not(:has(> .highlighted) > *)) {
+  --row-ink: initial;
+  --row-ink-faint: initial;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

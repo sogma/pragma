@@ -162,7 +162,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       openPath: vi.fn(),
     }),
     spaceTrust: { askForOpenSpace: vi.fn(async () => {}) },
-    commands: { run: vi.fn(async () => true) },
+    commands: { run: vi.fn(async () => true), isEnabled: () => true },
     commandContext: () => ({ tab: { kind: "empty" }, pane: undefined }),
     ...overrides,
   };
@@ -311,7 +311,7 @@ describe("what a turn carries", () => {
 
   it("names the library the copilot can't see, beside the way to its Properties", () => {
     const run = vi.fn(async () => true);
-    setup("suggesting", { commands: { run } });
+    setup("suggesting", { commands: { run, isEnabled: () => true } });
     const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
     setLibraryPermissions([{ ...footage, copilot: "none" }]);
     dropOnComposer({ path: "lib:footage/day1/take_ 2 long generated name.png" });
@@ -595,7 +595,7 @@ describe("a library's chat", () => {
 
   it("gives way to a line and the library's Properties while its copilot can't see the library", async () => {
     const run = vi.fn(async () => true);
-    setup("suggesting", { commands: { run } });
+    setup("suggesting", { commands: { run, isEnabled: () => true } });
     setLibraryPermissions([{ ...footage, copilot: "none" }]);
     screen = { focused: { view: "none" }, scopes: { focused: "lib:footage/day1", shown: ["lib:footage/day1"] } };
     chat.follow();
@@ -1201,25 +1201,79 @@ describe("a kept chat", () => {
     expect(recentRows()).toEqual([]);
   });
 
-  it("lists the scope's chats by day under the Chats button, the open one checked", async () => {
+  it("lists every context's chats under its name, its path on hover, a click revealing it, the showing chat's first, the open one checked", async () => {
     const today = kept("a", "Act two");
     vi.mocked(fetchChats).mockResolvedValue([
+      kept("n", "Notes", "notes"),
       today,
       kept("b", "Act one", "", 1),
-      kept("c", "Notes", "notes"),
+      kept("m", "Mara's notes", "projects/mara/notes"),
       kept("d", "Pitch", "", 40),
+      kept("s", "Shot list", "projects/shoot", 41),
     ]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
-    const deps = setup();
+    // As the reveal commands are: the space's root has no row to reveal.
+    const run = vi.fn(async () => true);
+    const isEnabled = (_id: string, _context: unknown, arg?: unknown) => (arg as { folder: string }).folder !== "";
+    const deps = setup("suggesting", { commands: { run, isEnabled } });
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
 
     document.querySelector<HTMLButtonElement>(".chat-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
-    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
-    expect(items.map((item) => item.label)).toEqual(["Today", "Act two", "Yesterday", "Act one", "Older", "Pitch"]);
+    const options = vi.mocked(deps.contextMenu.open).mock.lastCall?.[0];
+    const items = (options?.items ?? []) as MenuItem[];
+    expect(items.map((item) => item.label)).toEqual([
+      "Space",
+      "Act two",
+      "Act one",
+      "Pitch",
+      "notes",
+      "Notes",
+      "projects/mara/notes",
+      "Mara's notes",
+      "shoot",
+      "Shot list",
+    ]);
+    const headings = items.filter((item) => item.className === "chat-list-context");
+    expect(headings.map((item) => item.label)).toEqual(["Space", "notes", "projects/mara/notes", "shoot"]);
+    expect(headings.every((item) => item.icon && item.entryIcon !== undefined)).toBe(true);
+    // Only where the path says more than the heading does.
+    expect(headings.map((item) => item.tooltip)).toEqual([undefined, undefined, undefined, "projects/shoot"]);
+    // A context's name reveals its folder, but the space's root has none.
+    expect(headings[0]?.run).toBeUndefined();
+    await headings[3]?.run?.({} as never, undefined);
+    expect(run).toHaveBeenCalledWith("space.reveal", expect.anything(), { folder: "projects/shoot" });
     const checked = items.filter((item) => item.checked?.({} as never, undefined)).map((item) => item.label);
     expect(checked).toEqual(["Act two"]);
     expect(items[1]?.rightClickMenu).toEqual({ menu: CHAT_ROW_MENU, arg: today });
+
+    // A search matches a title, or a context's name with all its chats.
+    const search = options?.search as { filter(typed: string): MenuItem[] };
+    expect(search.filter("act").map((item) => item.label)).toEqual(["Space", "Act two", "Act one"]);
+    expect(search.filter("mara").map((item) => item.label)).toEqual(["projects/mara/notes", "Mara's notes"]);
+    // Among a search's results it is a plain heading, so Enter opens the
+    // first match.
+    expect(search.filter("mara")[0]?.run).toBeUndefined();
+  });
+
+  it("opens another context's chat there, offering the way back to the focused tab's", async () => {
+    const other = kept("n", "Notes", "notes");
+    vi.mocked(fetchChats).mockResolvedValue([other]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "about notes" }] });
+    const deps = setup();
+    look("projects/a", "projects/a");
+
+    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+    await items.find((item) => item.label === "Notes")?.run?.({} as never, undefined);
+    await vi.waitFor(() => expect(transcript()).toEqual(["about notes"]));
+    expect(scopeName()).toBe("notes");
+    expect(switchButton().hidden).toBe(false);
+    expect(switchButton().getAttribute("aria-label")).toBe("Switch to a");
+
+    look("projects/b", "projects/b");
+    expect(scopeName()).toBe("notes");
   });
 
   it("lists a chat from a folder gone since with the scope's own, saying where it began, and never reopens it", async () => {

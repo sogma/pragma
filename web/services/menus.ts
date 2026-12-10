@@ -52,8 +52,8 @@ export interface MenuItem {
   detail?: string;
   // A second line under the label: what picking the row means.
   description?: string;
-  // What picking the row means, shown on hover instead, for a list too long
-  // to give every row a second line.
+  // What picking the row means, or a heading's whole name, shown on hover
+  // instead, for a list too long to give every row a second line.
   tooltip?: string;
   // The clicks and keys that do what the row does on the surface the menu
   // was opened from, as chords ("Mod+Alt+Click", "Mod+Enter") or words
