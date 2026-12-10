@@ -20,7 +20,6 @@ import type {
   FileTypeSettings,
   FlowAppModeRequestBody,
   FolderEntry,
-  FolderLayoutRequestBody,
   FolderListingResponse,
   FrameFolderRequestBody,
   FrameFolderResponse,
@@ -49,7 +48,15 @@ import type {
   TableColumnIdResponse,
   TableLayoutRequestBody,
 } from "../../protocol/api.ts";
-import { CHANGES_HEADER, isCardMode, isEffortLevel, readTabPlace, readTabViewport } from "../../protocol/api.ts";
+import {
+  CHANGES_HEADER,
+  GALLERY_LAYOUTS,
+  isCardMode,
+  isEffortLevel,
+  isGalleryLayout,
+  readTabPlace,
+  readTabViewport,
+} from "../../protocol/api.ts";
 import { columnIdOf } from "../../protocol/columnId.ts";
 import { parseFlowFile } from "../../protocol/flowFile.ts";
 import { parseSortChoice } from "../../protocol/folderSort.ts";
@@ -78,7 +85,7 @@ import {
   writeLayoutGroups,
 } from "../layout.ts";
 import { isAccess, isCopilotAccess, libraryRows, readLibraries } from "../libraries.ts";
-import { folderSortState, saveFlowAppMode, saveFolderLayout, saveLocalSort, saveTableLayout } from "../localSorts.ts";
+import { folderSortState, saveFlowAppMode, saveLocalSort, saveTableLayout } from "../localSorts.ts";
 import { notePicture } from "../notePicture.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { listSites } from "../sites.ts";
@@ -442,7 +449,6 @@ export function mountSpaceRoutes(
       const sorts = await readLocalSorts(spaceRoot);
       const stored = sorts[formatWithinRoot(resolved, resolved.filePath)];
       const state = await folderSortState(resolved.filePath, treeRoot, stored, listing);
-      const cards = stored?.layout === "cards";
       const entries = await Promise.all(
         state.shown.map(async ({ name, type, stats }): Promise<FolderEntry> => {
           const file = path.join(resolved.filePath, name);
@@ -450,11 +456,11 @@ export function mountSpaceRoutes(
           const thumbnailed = type === "file" && thumbnailKindForPath(name) !== undefined;
           const facts = thumbnailed ? await thumbnails.facts({ root: resolved.rootDir, file, version }) : undefined;
           const description = entryDescription(resolved.filePath, name, type);
-          const excerpt = cards && description ? undefined : entryExcerpt(resolved.filePath, name, type);
+          const excerpt = entryExcerpt(resolved.filePath, name, type);
           const picture =
-            cards || type !== "file"
-              ? undefined
-              : await notePicture(spaceRoot, formatWithinRoot(resolved, file), file, thumbnails);
+            type === "file"
+              ? await notePicture(spaceRoot, formatWithinRoot(resolved, file), file, thumbnails)
+              : undefined;
           const listed = facts && {
             width: facts.width,
             height: facts.height,
@@ -478,7 +484,7 @@ export function mountSpaceRoutes(
         }),
       );
       const order = { default: state.fallback, ...(state.local ? { local: state.local } : {}) };
-      return c.json<FolderListingResponse>({ entries, order, ...(cards ? { layout: "cards" } : {}) });
+      return c.json<FolderListingResponse>({ entries, order });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return c.text("Not a folder", 400);
       throw error;
@@ -731,20 +737,6 @@ export function mountSpaceRoutes(
     return c.body(null, 204);
   });
 
-  // How a gallery draws one folder on this install, kept beside its sort:
-  // host state, so a read-only library's folder takes one too.
-  app.all("/api/space/folder-layout", async (c) => {
-    if (c.req.method !== "POST") return c.body(null, 405);
-
-    const body = (await c.req.json()) as Incoming<FolderLayoutRequestBody>;
-    if (typeof body.dir !== "string") return c.text("dir must be a folder path", 400);
-    if (body.layout !== "tiles" && body.layout !== "cards") return c.text('layout must be "tiles" or "cards"', 400);
-    const resolved = resolveRootedPath(spaceRoot, body.dir, "read");
-    if (!(await stat(resolved.filePath)).isDirectory()) return c.text("Not a folder", 400);
-    await saveFolderLayout(spaceRoot, formatWithinRoot(resolved, resolved.filePath), body.layout);
-    return c.body(null, 204);
-  });
-
   // How a Table draws its rows on this install, the same host state, so a
   // read-only library's Table takes one too. The file is read only for the
   // layout it names itself, which keeps nothing.
@@ -823,8 +815,8 @@ export function mountSpaceRoutes(
   });
 
   // The guides and look a context's media show on this install, its row
-  // cards' mode, the model and effort its chats run on, and a change to any
-  // of them. The guides and look are kept as the client sent them, which
+  // cards' mode, its galleries' layout, the model and effort its chats run
+  // on, and a change to any of them. The guides and look are kept as the client sent them, which
   // reads what it doesn't know as none; the cap keeps a stray body out of the
   // layout.
   app.all("/api/space/context-picks", async (c) => {
@@ -834,7 +826,7 @@ export function mountSpaceRoutes(
       const context = await readContext(spaceRoot, asked);
       const view: ContextPicksResponse =
         context === undefined
-          ? { guides: null, look: null, cardMode: null, chatModel: null, chatEffort: null }
+          ? { guides: null, look: null, cardMode: null, galleryLayout: null, chatModel: null, chatEffort: null }
           : await contextPicksFor(spaceRoot, context);
       return c.json<ContextPicksResponse>(view);
     }
@@ -844,9 +836,11 @@ export function mountSpaceRoutes(
     const body = (await c.req.json()) as Incoming<ContextPicksRequestBody>;
     const context = await readContext(spaceRoot, body.context);
     if (context === undefined) return c.text(CONTEXT_REFUSAL, 400);
-    const { guides, look, cardMode, chatModel, chatEffort } = body;
+    const { guides, look, cardMode, galleryLayout, chatModel, chatEffort } = body;
     if (!isViewValue(guides) || !isViewValue(look)) return c.text("guides and look must be small objects", 400);
     if (cardMode !== undefined && !isCardMode(cardMode)) return c.text('cardMode must be "read" or "edit"', 400);
+    if (galleryLayout !== undefined && !isGalleryLayout(galleryLayout))
+      return c.text(`galleryLayout must be one of ${GALLERY_LAYOUTS.join(", ")}`, 400);
     if (chatModel !== undefined && !(typeof chatModel === "string" && chatModel.length <= MODEL_REF_LIMIT))
       return c.text("chatModel must be a model ref or blank", 400);
     if (chatEffort !== undefined && chatEffort !== "" && !isEffortLevel(chatEffort))
@@ -855,6 +849,7 @@ export function mountSpaceRoutes(
       ...(guides === undefined ? {} : { guides }),
       ...(look === undefined ? {} : { look }),
       ...(cardMode === undefined ? {} : { cardMode }),
+      ...(galleryLayout === undefined ? {} : { galleryLayout }),
       ...(chatModel === undefined ? {} : { chatModel }),
       ...(chatEffort === undefined ? {} : { chatEffort }),
     });

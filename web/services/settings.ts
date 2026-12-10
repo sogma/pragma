@@ -109,11 +109,6 @@ export function createSetting<T extends string>(key: string, parse: (stored: str
 export const sidebarView = createStringSetting("pragma:sidebar-view");
 export const sidebarLibrary = createStringSetting("pragma:sidebar-library");
 
-// How large a gallery draws its tiles, per browser like the sidebar's place:
-// how one device likes to look at folders. Their order is the folder's own,
-// or its Sort by on this install.
-export const galleryTileSize = createStringSetting("pragma:gallery-tile-size");
-
 export const assistantHidden = createBooleanSetting("pragma:assistant-hidden", (stored) => stored === "true");
 
 // The assistant inspector's selected tab ("" means the default) and whether

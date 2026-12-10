@@ -1,10 +1,9 @@
 // Each folder's sort on this install (src/protocol/localSort.ts), applied to
 // its gallery alone. Never to what a folder keeps, nor to the tree, a Class
-// or what a model or agent reads: those list the folder's own order. Its
-// layout, tiles or cards, is kept in the same record. A Table's layout is
-// kept beside them and follows its file the same way.
+// or what a model or agent reads: those list the folder's own order. A
+// Table's layout is kept beside them and follows its file the same way.
 import { NAME_ORDER, type SortChoice, sameSortChoice } from "../protocol/folderSort.ts";
-import type { FolderLayout, LocalSort } from "../protocol/localSort.ts";
+import type { LocalSort } from "../protocol/localSort.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import type { TableLayout } from "../protocol/types.ts";
 import { orderByFolder, orderEntries } from "./folderOrder.ts";
@@ -87,18 +86,8 @@ export async function saveLocalSort(
     next = next.sort.by === "manual" || !next.arrangement ? {} : { arrangement: next.arrangement };
   }
   await updateLocalSorts(spaceRoot, (sorts) => {
-    const { [key]: previous, ...rest } = sorts;
-    return withRecord(rest, key, { ...next, ...(previous?.layout ? { layout: previous.layout } : {}) });
-  });
-}
-
-/** Sets how a gallery draws `key`'s folder here. Every folder starts as
- * tiles, so tiles keeps nothing. */
-export async function saveFolderLayout(spaceRoot: string, key: string, layout: FolderLayout): Promise<void> {
-  await updateLocalSorts(spaceRoot, (sorts) => {
-    const { [key]: previous, ...rest } = sorts;
-    const { layout: _layout, ...others } = previous ?? {};
-    return withRecord(rest, key, layout === "cards" ? { ...others, layout } : others);
+    const { [key]: _previous, ...rest } = sorts;
+    return withRecord(rest, key, next);
   });
 }
 
@@ -131,7 +120,7 @@ export async function saveFlowAppMode(spaceRoot: string, key: string, appMode: b
 
 // `rest` with `key`'s record, unless the record keeps nothing.
 function withRecord(rest: Record<string, LocalSort>, key: string, record: LocalSort): Record<string, LocalSort> {
-  return record.sort || record.arrangement || record.layout ? { ...rest, [key]: record } : rest;
+  return record.sort || record.arrangement ? { ...rest, [key]: record } : rest;
 }
 
 /** The rooted path of the folder holding `rooted`, and its name there. */

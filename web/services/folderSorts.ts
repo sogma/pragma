@@ -1,18 +1,10 @@
 // Changing how a gallery lists a folder on this install, and making that the
-// folder's own order, through the gallery toolbar's Sort by menu; arranging
-// the folder's own order, as a drag in the tree does; and how a gallery lays
-// it out. Whatever draws a folder hears of a change here and lists it again.
+// folder's own order, through the gallery toolbar's Sort by menu; and
+// arranging the folder's own order, as a drag in the tree does. Whatever
+// draws a folder hears of a change here and lists it again.
 import type { SortChoice, SortKind, SortOrder } from "../../src/protocol/folderSort.ts";
-import type { FolderLayout } from "../../src/protocol/localSort.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
-import {
-  type FolderOrder,
-  fetchSortKeys,
-  postFolderLayout,
-  postLocalSort,
-  postSetOrder,
-  postSetSort,
-} from "../core/apiClient.ts";
+import { type FolderOrder, fetchSortKeys, postLocalSort, postSetOrder, postSetSort } from "../core/apiClient.ts";
 import { shownSort } from "../core/folderOrder.ts";
 import type { DialogService } from "./dialog.ts";
 import type { MenuItem } from "./menus.ts";
@@ -46,15 +38,6 @@ export async function setLocalSort(path: string, sort: SortChoice | null, arrang
 export async function setOwnArrangement(path: string, names: string[]): Promise<void> {
   try {
     await postSetOrder(path, names);
-  } finally {
-    changed(path);
-  }
-}
-
-/** Lays the folder at `path` out as `layout` in every gallery here. */
-export async function setFolderLayout(path: string, layout: FolderLayout): Promise<void> {
-  try {
-    await postFolderLayout(path, layout);
   } finally {
     changed(path);
   }

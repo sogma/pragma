@@ -89,7 +89,7 @@ describe("the context picks route", () => {
     });
   const guides = { shown: true, frames: ["2.39"], protection: 0.07 };
   const look = { lut: "panchromatic", on: true };
-  const none = { guides: null, look: null, cardMode: null, chatModel: null, chatEffort: null };
+  const none = { guides: null, look: null, cardMode: null, galleryLayout: null, chatModel: null, chatEffort: null };
 
   it("answers none for a context never picked for, and keeps each pick apart", async () => {
     const root = space();
@@ -138,6 +138,27 @@ describe("the context picks route", () => {
     expect(await readContextPicks(root)).toEqual({ a: { guides, cardMode: "edit" } });
     expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
     expect(await read(root, "film")).toEqual({ ...none, guides, cardMode: "edit" });
+  });
+
+  // Every gallery seen in a context draws its one layout, a library's apart
+  // from the space's.
+  it("keeps a context's gallery layout beside its other picks, and refuses one that is no layout", async () => {
+    const root = space();
+    locate(root, "footage");
+    const pick = (context: string, galleryLayout: unknown) =>
+      post(root, "/api/space/context-picks", { context, galleryLayout });
+    expect((await pick("a", "cards")).status).toBe(204);
+    expect((await post(root, "/api/space/context-picks", { context: "a", look })).status).toBe(204);
+    expect((await pick("lib:footage", "tiles-large")).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ ...none, look, galleryLayout: "cards" });
+    expect(await read(root, "lib:footage")).toEqual({ ...none, galleryLayout: "tiles-large" });
+    expect(await read(root, "")).toEqual(none);
+    for (const value of ["tiles", "large", "list", null, 3]) {
+      expect((await pick("a", value)).status, String(value)).toBe(400);
+    }
+    expect((await pick("a", "tiles-small")).status).toBe(204);
+    expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
+    expect(await read(root, "film")).toEqual({ ...none, look, galleryLayout: "tiles-small" });
   });
 
   it("keeps a context's picks through a rename of its folder, and forgets them with a delete", async () => {

@@ -2227,21 +2227,14 @@ describe("API contract — libraries", () => {
     }
   });
 
-  // A folder's layout is host state beside its sort, in any root. Its
-  // listing carries each entry's description in either layout. While it
-  // shows cards, the listing says so, and a document's opening stands in
-  // only where it has no description.
-  it("lists a folder as cards, with what each entry says of itself, once this install picks cards", async () => {
+  // A listing is the same whatever a gallery draws: each entry's
+  // description, for a card or a tile's tooltip, and a note's or a
+  // screenplay's opening, for a tile or a card with no description.
+  it("lists what each entry says of itself, described or not", async () => {
     const list = async (target: string) =>
       (await (
         await fetch(`${testServer.baseUrl}/api/space/folder?path=${encodeURIComponent(target)}`)
       ).json()) as FolderListingResponse;
-    const lay = (dir: string, layout: unknown) =>
-      fetch(`${testServer.baseUrl}/api/space/folder-layout`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dir, layout }),
-      });
     const carded = path.join(testServer.spaceRoot, "carded");
     await mkdir(path.join(carded, "act"), { recursive: true });
     await writeFile(path.join(carded, "act", "README.md"), "---\ndescription: The first act.\n---\n", "utf8");
@@ -2251,11 +2244,9 @@ describe("API contract — libraries", () => {
     await writeFile(path.join(carded, "notes.md"), "# Notes\n\nThe door was **never** locked.\n", "utf8");
     await writeFile(path.join(carded, "still.png"), imageBytes);
     try {
-      // A tile shows a note's or a screenplay's opening, described or not,
-      // and its tooltip the description.
-      const tiles = await list("carded");
-      expect(tiles.layout).toBeUndefined();
-      expect(tiles.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
+      const listed = await list("carded");
+      expect(Object.keys(listed).sort()).toEqual(["entries", "order"]);
+      expect(listed.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
         ["act", "The first act.", undefined],
         ["bare.fountain", undefined, "INT. HALL - NIGHT"],
         ["lina.md", "The lead.", "She asks\\."],
@@ -2263,39 +2254,6 @@ describe("API contract — libraries", () => {
         ["open.fountain", "A door opens.", "INT. ROOM - DAY"],
         ["still.png", undefined, undefined],
       ]);
-
-      expect((await lay("carded", "cards")).status).toBe(204);
-      const cards = await list("carded");
-      expect(cards.layout).toBe("cards");
-      expect(cards.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
-        ["act", "The first act.", undefined],
-        ["bare.fountain", undefined, "INT. HALL - NIGHT"],
-        ["lina.md", "The lead.", undefined],
-        ["notes.md", undefined, "The door was **never** locked\\."],
-        ["open.fountain", "A door opens.", undefined],
-        ["still.png", undefined, undefined],
-      ]);
-
-      // A sort picked here keeps the folder's layout.
-      const sorted = await fetch(`${testServer.baseUrl}/api/space/local-sort`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dir: "carded", sort: { by: "name", order: "desc" } }),
-      });
-      expect(sorted.status).toBe(204);
-      expect((await list("carded")).layout).toBe("cards");
-
-      expect((await lay("carded", "tiles")).status).toBe(204);
-      expect((await list("carded")).layout).toBeUndefined();
-
-      expect((await lay("lib:lib/stills", "cards")).status).toBe(204);
-      expect((await list("lib:lib/stills")).layout).toBe("cards");
-      expect((await lay("lib:lib/stills", "tiles")).status).toBe(204);
-
-      expect((await lay("carded", "list")).status).toBe(400);
-      expect((await lay("carded/open.fountain", "cards")).status).toBe(400);
-      expect((await lay("nowhere", "cards")).status).toBe(404);
-      expect((await lay("../etc", "cards")).ok).toBe(false);
     } finally {
       await rm(carded, { recursive: true, force: true });
     }
@@ -2303,7 +2261,7 @@ describe("API contract — libraries", () => {
 
   // A note's tile shows the first picture it embeds that is a picture file
   // there, read as its links read a path, with the version its thumbnail is
-  // kept under and whether the host holds one. Cards show none.
+  // kept under and whether the host holds one.
   it("lists a note's first embedded picture for its tile", async () => {
     const list = async () =>
       (
@@ -2339,20 +2297,6 @@ describe("API contract — libraries", () => {
       );
       expect(stored.status).toBe(204);
       expect((await list()).find((entry) => entry.name === "cast.md")?.notePicture?.thumbnail).toBe(true);
-
-      const laid = await fetch(`${testServer.baseUrl}/api/space/folder-layout`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dir: "pictured", layout: "cards" }),
-      });
-      expect(laid.status).toBe(204);
-      expect((await list()).some((entry) => entry.notePicture !== undefined)).toBe(false);
-      const reset = await fetch(`${testServer.baseUrl}/api/space/folder-layout`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dir: "pictured", layout: "tiles" }),
-      });
-      expect(reset.status).toBe(204);
     } finally {
       await rm(pictured, { recursive: true, force: true });
     }

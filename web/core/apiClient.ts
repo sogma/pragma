@@ -63,7 +63,6 @@ import type {
   FileSha256Response,
   FileTypeSettings,
   FlowAppModeRequestBody,
-  FolderLayoutRequestBody,
   FolderListingResponse,
   FrameFolderRequestBody,
   FrameFolderResponse,
@@ -1138,14 +1137,6 @@ export async function postLocalSort(
     method: "POST",
     body: { dir, sort, arrangement } satisfies LocalSortRequestBody,
     fallback: "Changing the sort failed",
-  });
-}
-
-export async function postFolderLayout(dir: string, layout: FolderLayoutRequestBody["layout"]): Promise<void> {
-  await requestVoid("/api/space/folder-layout", {
-    method: "POST",
-    body: { dir, layout } satisfies FolderLayoutRequestBody,
-    fallback: "Changing the layout failed",
   });
 }
 

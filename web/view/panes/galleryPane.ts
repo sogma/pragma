@@ -13,7 +13,7 @@
 // arranges while that is manual order. A drop on the gallery or a folder
 // tile does what one on that folder's tree row does: entries from the tree
 // or another gallery move in, files from outside Pragma are copied in.
-import type { FolderLayout } from "../../../src/protocol/localSort.ts";
+import { type GalleryLayout, isGalleryLayout } from "../../../src/protocol/api.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -87,10 +87,10 @@ import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
 import { saveChatImageCopy } from "../../services/chatImageCopies.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
-import { contextView } from "../../services/contextPicks.ts";
+import { type ContextGalleryLayout, contextGalleryLayout, contextView } from "../../services/contextPicks.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
-import { type SortByTarget, setFolderLayout, setLocalSort, sortByItems } from "../../services/folderSorts.ts";
+import { type SortByTarget, setLocalSort, sortByItems } from "../../services/folderSorts.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import { type DroppedImportResult, describeImportProblems, importDroppedFiles } from "../../services/mediaImport.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/menus.ts";
@@ -105,26 +105,25 @@ import {
 } from "../../services/thumbnails.ts";
 import type { TreeActions, TreeTarget } from "../../services/treeActions.ts";
 
-// The narrowest a tile may get; the columns that fit are then widened to
-// fill the row, so a resize never leaves a ragged gap at the right.
-export const GALLERY_TILE_SIZES = [
-  { id: "small", label: "Small", width: 112 },
-  { id: "medium", label: "Medium", width: 168 },
-  { id: "large", label: "Large", width: 248 },
-] as const;
-export type GalleryTileSize = (typeof GALLERY_TILE_SIZES)[number]["id"];
-
-export function parseGalleryTileSize(stored: string): GalleryTileSize {
-  return GALLERY_TILE_SIZES.find((size) => size.id === stored)?.id ?? "medium";
-}
+// The narrowest a tile may get at each size; the columns that fit are then
+// widened to fill the row, so a resize never leaves a ragged gap at the right.
+const TILE_WIDTHS: Record<Exclude<GalleryLayout, "cards">, number> = {
+  "tiles-small": 112,
+  "tiles-medium": 168,
+  "tiles-large": 248,
+};
 
 // The narrowest a card may get, widened to fill the row as tiles are.
 const CARD_WIDTH = 286;
 
-/** The Layout menu's entries: a tile size, one setting every folder shares,
- * or cards, which the folder keeps. */
-const GALLERY_LAYOUTS: readonly { id: string; label: string; group: string }[] = [
-  ...GALLERY_TILE_SIZES.map(({ id, label }) => ({ id: `tiles-${id}`, label: `${label} tiles`, group: "tiles" })),
+// What a context shows until a layout is picked there.
+const DEFAULT_LAYOUT: GalleryLayout = "tiles-medium";
+
+/** The Layout menu's entries, one pick for every gallery seen in a context. */
+const LAYOUT_MENU: readonly { id: GalleryLayout; label: string; group: string }[] = [
+  { id: "tiles-small", label: "Small tiles", group: "tiles" },
+  { id: "tiles-medium", label: "Medium tiles", group: "tiles" },
+  { id: "tiles-large", label: "Large tiles", group: "tiles" },
   { id: "cards", label: "Cards", group: "cards" },
 ];
 
@@ -352,10 +351,9 @@ export interface GalleryPaneDeps {
   /** Each context's guides and look; a previewed still or clip shows the
    * ones of the context the gallery's tab is seen in. */
   views: (context: string) => ContextView;
-  tileSize: Pick<Setting<string>, "get" | "set" | "subscribe">;
-  /** Lays the folder out as tiles or cards on this install; every gallery
-   * showing it lists it again. */
-  setLayout(path: string, layout: FolderLayout): Promise<void>;
+  /** Each context's layout, which every gallery seen in it draws: this one
+   * draws the one of the context its tab is seen in. */
+  layouts: (context: string) => ContextGalleryLayout;
   /** Copies files dropped from outside Pragma into `dir`, as a tree drop
    * does, with its progress dialog. */
   importFiles(files: readonly File[], dir: string): Promise<DroppedImportResult>;
@@ -425,7 +423,9 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   let entries: FolderEntry[] = [];
   let selected: number | undefined;
   let layout: GridLayout | undefined;
-  let folderLayout: FolderLayout = "tiles";
+  // The layout the tiles are drawn in, which follows the context's pick.
+  let shownLayout: GalleryLayout = DEFAULT_LAYOUT;
+  let stopLayout: (() => void) | undefined;
   let loadToken = 0;
   const tiles = new Map<number, TileView>();
   // Where each folder was left, for the session: stepping into another
@@ -494,7 +494,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     const row = Math.floor(index / layout.columns);
     tile.style.width = `${layout.tile}px`;
     tile.style.transform = `translate(${PADDING + column * (layout.tile + GAP)}px, ${PADDING + row * layout.rowHeight}px)`;
-    if (folderLayout === "cards") tile.style.height = `${layout.rowHeight - GAP}px`;
+    if (shownLayout === "cards") tile.style.height = `${layout.rowHeight - GAP}px`;
     else tile.style.setProperty("--gallery-tile-size", `${layout.tile}px`);
   }
 
@@ -511,7 +511,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   function buildSlotTile(pending: PendingCreate, input: HTMLInputElement, index: number): TileView {
     const icon: EntryIcon = { glyph: pending.type === "directory" ? "folder" : pendingFileType(pending) };
     let tile: HTMLElement;
-    if (folderLayout === "cards") tile = cardElement(icon, input, undefined);
+    if (shownLayout === "cards") tile = cardElement(icon, input, undefined);
     else {
       tile = document.createElement("div");
       tile.className = "gallery-tile";
@@ -739,7 +739,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       const tile =
         asked?.kind === "create" && entry === asked.slot && field
           ? buildSlotTile(asked.pending, field.input, index)
-          : folderLayout === "cards"
+          : shownLayout === "cards"
             ? buildCard(entry, index)
             : buildTile(entry, index);
       placeTile(tile.element, index);
@@ -753,14 +753,13 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   // first row goes back to the very top, title and all.
   function relayout(): void {
     if (folderPath === undefined || scroller.clientWidth === 0) return;
-    const size = GALLERY_TILE_SIZES.find(({ id }) => id === parseGalleryTileSize(deps.tileSize.get()));
     const before = layout;
     const anchor = before ? Math.round(Math.max(0, gridScroll()) / before.rowHeight) * before.columns : 0;
     const width = scroller.clientWidth;
     layout =
-      folderLayout === "cards"
+      shownLayout === "cards"
         ? gridLayout(width, entries.length, CARD_WIDTH, cardHeight(gridLayout(width, entries.length, CARD_WIDTH).tile))
-        : gridLayout(width, entries.length, size?.width ?? 168);
+        : gridLayout(width, entries.length, TILE_WIDTHS[shownLayout]);
     canvas.style.height = `${layout.height}px`;
     if (before && (before.columns !== layout.columns || before.tile !== layout.tile)) {
       const row = Math.floor(anchor / layout.columns);
@@ -929,8 +928,10 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     const refocus = document.activeElement === shown.input;
     asked = undefined;
     field = undefined;
-    if (ask.kind === "create" || redrawWanted) rebuild();
-    else {
+    if (ask.kind === "create" || redrawWanted) {
+      shownLayout = pickedLayout();
+      rebuild();
+    } else {
       const index = entries.findIndex((entry) => entry.path === ask.path);
       const tile = tiles.get(index)?.element;
       if (tile?.contains(shown.input)) {
@@ -1212,7 +1213,6 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   // Each fires once on subscribe, before any folder is shown; relayout and
   // rebuild do nothing until one is.
   const unsubscribe = [
-    deps.tileSize.subscribe(() => relayout()),
     deps.showExtensions.subscribe(() => {
       if (field) redrawWanted = true;
       else {
@@ -1222,8 +1222,27 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     }),
   ];
 
-  /** Lists the folder and draws it. A fresh open lands where this session
-   * last left the folder; a refresh stays where it is. */
+  const pickedLayout = (): GalleryLayout => deps.layouts(context).layout.get() ?? DEFAULT_LAYOUT;
+
+  // A pick here or in another gallery of the context. Tiles and cards are
+  // different elements, so a switch between them redraws, once a name being
+  // typed is in; before the first listing, that listing draws in it.
+  function showLayout(next: GalleryLayout): void {
+    if (next === shownLayout) return;
+    const redraw = (next === "cards") !== (shownLayout === "cards");
+    if (order !== undefined && redraw && field) {
+      redrawWanted = true;
+      return;
+    }
+    shownLayout = next;
+    if (order === undefined) return;
+    if (redraw) rebuild();
+    else relayout();
+  }
+
+  /** Lists the folder and draws it, in its context's layout once that is
+   * read. A fresh open lands where this session last left the folder; a
+   * refresh stays where it is. */
   async function load(keepPlace: boolean): Promise<void> {
     if (folderPath === undefined) return;
     const path = folderPath;
@@ -1231,7 +1250,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     if (!keepPlace) showStatus("Loading…");
     let listing: FolderListingResponse;
     try {
-      listing = await deps.listFolder(path);
+      [listing] = await Promise.all([deps.listFolder(path), deps.layouts(context).read]);
     } catch (error) {
       if (token !== loadToken) return;
       listed = [];
@@ -1248,8 +1267,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       return;
     }
     order = listing.order;
-    const relaid = (listing.layout ?? "tiles") !== folderLayout;
-    folderLayout = listing.layout ?? "tiles";
+    const relaid = pickedLayout() !== shownLayout;
+    shownLayout = pickedLayout();
     // A refresh runs on every window focus and space change. One that finds
     // the folder unchanged keeps its tiles, or every thumbnail redraws. An
     // empty listing still redraws, to clear a failed load's message.
@@ -1288,7 +1307,9 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     entries = [];
     selected = undefined;
     layout = undefined;
-    folderLayout = "tiles";
+    stopLayout?.();
+    stopLayout = undefined;
+    shownLayout = DEFAULT_LAYOUT;
     details.show(undefined);
   }
 
@@ -1301,6 +1322,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       clearInput();
       folderPath = tab.path;
       context = scopeOfTab(tab) ?? "";
+      stopLayout = deps.layouts(context).layout.subscribe((picked) => showLayout(picked ?? DEFAULT_LAYOUT));
       canvas.style.height = "0";
       deps.onRendered();
       await load(false);
@@ -1326,22 +1348,11 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       const { root } = parseRootedPath(folderPath);
       return { ...(isLibraryRoot(root) ? { root } : {}), node: null, top: folderPath, naming };
     },
-    // A tile size is one setting for every folder; picking one also lays
-    // this folder out as tiles.
     layout: {
-      current: () => (folderLayout === "cards" ? "cards" : `tiles-${parseGalleryTileSize(deps.tileSize.get())}`),
-      available: () => GALLERY_LAYOUTS,
+      current: pickedLayout,
+      available: () => LAYOUT_MENU,
       set(id) {
-        const path = folderPath;
-        if (path === undefined) return;
-        const size = GALLERY_TILE_SIZES.find((option) => `tiles-${option.id}` === id);
-        if (size) deps.tileSize.set(size.id);
-        const next: FolderLayout = id === "cards" ? "cards" : "tiles";
-        if (next === folderLayout) return;
-        deps.setLayout(path, next).then(
-          () => load(true),
-          (error: unknown) => window.alert(error instanceof Error ? error.message : "Failed to change the layout."),
-        );
+        if (folderPath !== undefined && isGalleryLayout(id)) deps.layouts(context).layout.set(id);
       },
     },
     hasTransient: () => preview.shownIndex() !== undefined,
@@ -1522,8 +1533,7 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     videoLoop: settings.videoLoop,
     videoVolume: settings.videoVolume,
     views: contextView,
-    tileSize: settings.galleryTileSize,
-    setLayout: setFolderLayout,
+    layouts: contextGalleryLayout,
     saveChatImage: saveChatImageCopy,
     draggedPaths: () => wiring.treeActions.draggedPaths(),
     moveDropped: (event, folder) => wiring.treeActions.dropInto(event, folder),

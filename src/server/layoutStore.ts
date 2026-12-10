@@ -1,7 +1,7 @@
 // Each space's remembered layout on this install: open tabs, folded, sorted
 // and zoomed-into folders, folded bookmark groups, each Table's layout, which
-// Flows show App mode, and each context's frame folder, guides, look and card
-// mode. Host state, kept by the space's id and never inside the space
+// Flows show App mode, and each context's frame folder, guides, look, card
+// mode and gallery layout. Host state, kept by the space's id and never inside the space
 // (docs/architecture.md, Space identity and state ownership).
 import { rm } from "node:fs/promises";
 import {
@@ -11,7 +11,15 @@ import {
   writeHostStateFile,
 } from "../config/hostStateFile.ts";
 import { globalLayoutPath } from "../config/loadConfig.ts";
-import { type CardMode, type EffortLevel, isCardMode, isEffortLevel, type LayoutGroup } from "../protocol/api.ts";
+import {
+  type CardMode,
+  type EffortLevel,
+  type GalleryLayout,
+  isCardMode,
+  isEffortLevel,
+  isGalleryLayout,
+  type LayoutGroup,
+} from "../protocol/api.ts";
 import { type LocalSort, parseLocalSort } from "../protocol/localSort.ts";
 import { isTableLayout, type TableLayout } from "../protocol/types.ts";
 
@@ -30,12 +38,14 @@ export interface SavedGroups {
 type MapChange<T> = (current: Record<string, T>) => Record<string, T> | undefined;
 
 /** What a context keeps. Its guides and look are as the client sent them:
- * it reads what it doesn't know as none. Its card mode and its chats' model
- * and effort are read here, a blank model or effort being the default's. */
+ * it reads what it doesn't know as none. Its card mode, gallery layout and
+ * its chats' model and effort are read here, a blank model or effort being
+ * the default's. */
 export interface ContextPicks {
   guides?: unknown;
   look?: unknown;
   cardMode?: CardMode;
+  galleryLayout?: GalleryLayout;
   chatModel?: string;
   chatEffort?: EffortLevel | "";
 }
@@ -146,11 +156,12 @@ function contextPicksOf(file: LayoutFile): Record<string, ContextPicks> {
   if (!isMap(file.contextPicks)) return picks;
   for (const [context, kept] of Object.entries(file.contextPicks)) {
     if (!isMap(kept)) continue;
-    const { guides, look, cardMode, chatModel, chatEffort } = kept;
+    const { guides, look, cardMode, galleryLayout, chatModel, chatEffort } = kept;
     picks[context] = {
       ...(guides === undefined ? {} : { guides }),
       ...(look === undefined ? {} : { look }),
       ...(isCardMode(cardMode) ? { cardMode } : {}),
+      ...(isGalleryLayout(galleryLayout) ? { galleryLayout } : {}),
       ...(typeof chatModel === "string" ? { chatModel } : {}),
       ...(chatEffort === "" || isEffortLevel(chatEffort) ? { chatEffort } : {}),
     };

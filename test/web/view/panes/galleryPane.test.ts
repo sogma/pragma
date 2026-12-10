@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GalleryLayout } from "../../../../src/protocol/api.ts";
 import type {
   FileResponse,
   FolderEntry,
@@ -19,6 +20,7 @@ import { PREVIEW_PAGE_MENU } from "../../../../web/filePreview.ts";
 import type { NamingSurface } from "../../../../web/lib/inlineEdit.ts";
 import { PAGE_PREVIEW_SCALE, pageZoom } from "../../../../web/notePreview.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
+import type { ContextGalleryLayout } from "../../../../web/services/contextPicks.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import { setLocalSort } from "../../../../web/services/folderSorts.ts";
 import { createFormats } from "../../../../web/services/formats.ts";
@@ -36,7 +38,6 @@ import {
   gridLayout,
   isGalleryPane,
   parentFolder,
-  parseGalleryTileSize,
   visibleRange,
 } from "../../../../web/view/panes/galleryPane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
@@ -95,6 +96,23 @@ function setting<T>(initial: T) {
       listener(value);
       return () => listeners.delete(listener);
     },
+  };
+}
+
+// Each context's gallery layout, every one starting at `initial`, each read
+// at once unless `read` says when.
+function contextLayouts(
+  initial?: GalleryLayout,
+  read: Promise<void> = Promise.resolve(),
+): (context: string) => ContextGalleryLayout {
+  const kept = new Map<string, ContextGalleryLayout>();
+  return (context) => {
+    let picks = kept.get(context);
+    if (!picks) {
+      picks = { layout: setting<GalleryLayout | undefined>(initial), read };
+      kept.set(context, picks);
+    }
+    return picks;
   };
 }
 
@@ -185,8 +203,7 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     videoLoop: setting(false),
     videoVolume: setting({ level: 1, muted: false }),
     views: memoryViews().views,
-    tileSize: setting("medium"),
-    setLayout: vi.fn(async () => undefined),
+    layouts: contextLayouts(),
     importFiles: vi.fn(async () => ({ imported: [], refused: [], failed: [], cancelled: false })),
     saveChatImage: vi.fn(async () => "lib:footage/copy.png"),
     draggedPaths: () => undefined,
@@ -237,11 +254,6 @@ afterEach(() => {
 });
 
 describe("layout", () => {
-  it("reads an unknown stored tile size as the default", () => {
-    expect(parseGalleryTileSize("huge")).toBe("medium");
-    expect(parseGalleryTileSize("large")).toBe("large");
-  });
-
   // The columns that fit at the narrowest tile are widened to fill the row.
   it("fits whole columns and widens them to the row", () => {
     const layout = gridLayout(600, 10, 168);
@@ -462,12 +474,14 @@ describe("what a right-click opens", () => {
 // A folder's cards: the same grid and the same tiles' handling, an index card
 // in place of each square.
 describe("cards", () => {
-  const cardsOf = (entries: FolderEntry[]) =>
-    vi.fn(async () => ({ entries, order: BY_NAME, layout: "cards" as const }));
+  const cardsOf = (entries: FolderEntry[]) => ({
+    listFolder: vi.fn(async () => ({ entries, order: BY_NAME })),
+    layouts: contextLayouts("cards"),
+  });
 
   it("draws a folder that shows cards as cards, each name over its description", async () => {
     const listing = [file("a.png"), file("Cold Open.fountain", { description: "A squall tears the shutters off." })];
-    const { pane, deps } = setup([], { listFolder: cardsOf(listing) });
+    const { pane, deps } = setup([], cardsOf(listing));
     await open(pane);
     expect(tiles(pane).map((tile) => tile.classList.contains("is-card"))).toEqual([true, true]);
     expect(tiles(pane).map((tile) => tile.querySelector(".gallery-card-description")?.textContent)).toEqual([
@@ -486,7 +500,7 @@ describe("cards", () => {
       file("Cold Open.fountain", { description: "A squall tears the shutters off." }),
       file("Plan.md", { excerpt: "Open on the storm.\nThen the house." }),
     ];
-    const { pane } = setup([], { listFolder: cardsOf(listing) });
+    const { pane } = setup([], cardsOf(listing));
     await open(pane);
     const texts = tiles(pane).map((tile) => tile.querySelector(".gallery-card-description"));
     expect(texts.map((text) => text?.textContent)).toEqual([
@@ -511,7 +525,7 @@ describe("cards", () => {
       file("Cold Open.fountain", { description: "A squall.", excerpt: "@ARLO" }),
       file("plan.md", { excerpt: "@ home." }),
     ];
-    const { pane } = setup([], { listFolder: cardsOf(listing), formats });
+    const { pane } = setup([], { ...cardsOf(listing), formats });
     await open(pane);
     expect(tiles(pane).map((tile) => tile.querySelector(".gallery-card-description")?.textContent)).toEqual([
       "LINA\nHello.",
@@ -522,7 +536,7 @@ describe("cards", () => {
   });
 
   it("names a card on the card, in its head", async () => {
-    const { pane, deps } = setup([], { listFolder: cardsOf([file("Cold Open.fountain")]) });
+    const { pane, deps } = setup([], cardsOf([file("Cold Open.fountain")]));
     await open(pane);
     const submit = vi.fn();
     namingOf(pane, deps, "Cold Open").rename("lib:footage/Cold Open.fountain", submit);
@@ -534,9 +548,8 @@ describe("cards", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it("offers each tile size and cards as the folder's layout, checking the one it shows", async () => {
-    const tileSize = setting("large");
-    const { pane } = setup([file("a.png")], { tileSize });
+  it("offers each tile size and cards as its context's layout, checking the one it shows", async () => {
+    const { pane } = setup([file("a.png")]);
     await open(pane);
     expect(pane.layout?.available().map(({ label, group }) => [label, group])).toEqual([
       ["Small tiles", "tiles"],
@@ -544,31 +557,80 @@ describe("cards", () => {
       ["Large tiles", "tiles"],
       ["Cards", "cards"],
     ]);
-    expect(pane.layout?.current()).toBe("tiles-large");
+    // A context never picked for shows medium tiles.
+    expect(pane.layout?.current()).toBe("tiles-medium");
 
-    const cards = setup([], { listFolder: cardsOf([file("a.png")]), tileSize });
+    const large = setup([file("a.png")], { layouts: contextLayouts("tiles-large") });
+    await open(large.pane);
+    expect(large.pane.layout?.current()).toBe("tiles-large");
+    const canvas = large.pane.element.querySelector(".gallery-canvas") as HTMLElement;
+    expect(Number.parseInt(canvas.style.height, 10)).toBe(gridLayout(600, 1, 248).height);
+
+    const cards = setup([], cardsOf([file("a.png")]));
     await open(cards.pane);
     expect(cards.pane.layout?.current()).toBe("cards");
   });
 
-  it("keeps cards with the folder and lists it again, and a tile size sets every folder's", async () => {
-    const tileSize = setting("medium");
-    const listFolder = cardsOf([file("a.png")]);
-    const { pane, deps } = setup([], { listFolder, tileSize });
-    await open(pane);
+  // One pick draws every gallery seen in the context, with no new listing;
+  // a gallery seen in another context keeps its own.
+  it("draws the layout picked in its context in every gallery seen there, and no other context's", async () => {
+    const layouts = contextLayouts();
+    const here = setup([file("a.png")], { layouts });
+    const inside = setup([file("b.png")], { layouts });
+    const elsewhere = setup([file("c.png")], { layouts });
+    await open(here.pane, "lib:footage");
+    await open(inside.pane, "lib:footage/day 1");
+    await open(elsewhere.pane, "lib:stills");
+    const isCards = (pane: GalleryPane) => tiles(pane).every((tile) => tile.classList.contains("is-card"));
 
-    pane.layout?.set("tiles-small");
-    expect(tileSize.get()).toBe("small");
-    expect(deps.setLayout).toHaveBeenCalledWith("lib:footage", "tiles");
-    listFolder.mockResolvedValue({ entries: [file("a.png")], order: BY_NAME } as never);
+    here.pane.layout?.set("cards");
+    expect(layouts("lib:footage").layout.get()).toBe("cards");
+    expect([isCards(here.pane), isCards(inside.pane), isCards(elsewhere.pane)]).toEqual([true, true, false]);
+    expect(inside.pane.layout?.current()).toBe("cards");
+    expect(elsewhere.pane.layout?.current()).toBe("tiles-medium");
+
+    inside.pane.layout?.set("tiles-small");
+    expect([isCards(here.pane), isCards(inside.pane)]).toEqual([false, false]);
+    const canvas = here.pane.element.querySelector(".gallery-canvas") as HTMLElement;
+    expect(Number.parseInt(canvas.style.height, 10)).toBe(gridLayout(600, 1, 112).height);
+    expect(here.deps.listFolder).toHaveBeenCalledTimes(1);
+    expect(inside.deps.listFolder).toHaveBeenCalledTimes(1);
+
+    here.pane.layout?.set("rows");
+    expect(here.pane.layout?.current()).toBe("tiles-small");
+  });
+
+  // Drawn in the default first, a context of cards would flash its tiles.
+  it("draws nothing until its context's layout is read", async () => {
+    let landed = () => {};
+    const read = new Promise<void>((resolve) => {
+      landed = resolve;
+    });
+    const layouts = contextLayouts(undefined, read);
+    const { pane, deps } = setup([file("a.png")], { layouts });
+    const opened = open(pane);
     await settle();
-    expect(tiles(pane).some((tile) => tile.classList.contains("is-card"))).toBe(false);
+    expect(tiles(pane)).toHaveLength(0);
 
-    vi.mocked(deps.setLayout).mockClear();
-    pane.layout?.set("tiles-large");
-    expect(deps.setLayout).not.toHaveBeenCalled();
-    pane.layout?.set("cards");
-    expect(deps.setLayout).toHaveBeenCalledWith("lib:footage", "cards");
+    layouts("lib:footage").layout.set("cards");
+    landed();
+    await opened;
+    expect(tiles(pane).map((tile) => tile.classList.contains("is-card"))).toEqual([true]);
+    expect(deps.renderer.render).not.toHaveBeenCalled();
+  });
+
+  it("switches between tiles and cards only once a name being typed is in", async () => {
+    const layouts = contextLayouts();
+    const { pane, deps } = setup([file("a.png")], { layouts });
+    await open(pane);
+    const submit = vi.fn();
+    namingOf(pane, deps, "a").rename("lib:footage/a.png", submit);
+
+    layouts("lib:footage").layout.set("cards");
+    expect(fieldOf(pane)).not.toBeNull();
+    expect(tiles(pane).some((tile) => tile.classList.contains("is-card"))).toBe(false);
+    press(fieldOf(pane) as HTMLElement, "Escape");
+    expect(tiles(pane).map((tile) => tile.classList.contains("is-card"))).toEqual([true]);
   });
 });
 

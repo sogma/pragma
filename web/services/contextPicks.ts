@@ -1,9 +1,15 @@
-// Each context's guides, look, row card mode and chat model on this install:
-// read from the server the first time something seen in that context shows,
-// and kept there on every change. Every surface seen in one context shares
-// them, so a pick in one shows in all of them while another context's stay
-// as they were. A context never picked for shows none.
-import { type CardMode, isCardMode, isEffortLevel } from "../../src/protocol/api.ts";
+// Each context's guides, look, row card mode, gallery layout and chat model
+// on this install: read from the server the first time something seen in
+// that context shows, and kept there on every change. Every surface seen in
+// one context shares them, so a pick in one shows in all of them while
+// another context's stay as they were. A context never picked for shows none.
+import {
+  type CardMode,
+  type GalleryLayout,
+  isCardMode,
+  isEffortLevel,
+  isGalleryLayout,
+} from "../../src/protocol/api.ts";
 import { fetchContextPicks, postContextPicks } from "../core/apiClient.ts";
 import type { ContextView } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -15,7 +21,16 @@ import type { Setting } from "./settings.ts";
 interface Kept {
   view: ContextView;
   cardMode: Setting<CardMode | undefined>;
+  gallery: ContextGalleryLayout;
   chat: ContextChatModel;
+}
+
+/** The layout every gallery seen in a context draws, undefined until one is
+ * picked there; `read` settles once the server's answer has landed or
+ * failed, so a gallery can wait to draw in the right one. */
+export interface ContextGalleryLayout {
+  layout: Setting<GalleryLayout | undefined>;
+  read: Promise<void>;
 }
 
 /** The model `context`'s chats run on, a "<providerId>/<model>" ref, and the
@@ -38,6 +53,10 @@ export function contextCardMode(context: string): Setting<CardMode | undefined> 
   return keptFor(context).cardMode;
 }
 
+export function contextGalleryLayout(context: string): ContextGalleryLayout {
+  return keptFor(context).gallery;
+}
+
 export function contextChatModel(context: string): ContextChatModel {
   return keptFor(context).chat;
 }
@@ -57,15 +76,19 @@ function read(context: string): Kept {
   const cardMode = keptOnServer<CardMode | undefined>(undefined, (value) =>
     postContextPicks({ context, cardMode: value }),
   );
+  const galleryLayout = keptOnServer<GalleryLayout | undefined>(undefined, (value) =>
+    postContextPicks({ context, galleryLayout: value }),
+  );
   const chatModel = keptOnServer("", (value) => postContextPicks({ context, chatModel: value }));
   const chatEffort = keptOnServer("", (value) =>
     postContextPicks({ context, chatEffort: isEffortLevel(value) ? value : "" }),
   );
-  void fetchContextPicks(context).then(
+  const answered = fetchContextPicks(context).then(
     (answer) => {
       guides.arrived(readGuides(answer.guides));
       look.arrived(readLook(answer.look));
       cardMode.arrived(isCardMode(answer.cardMode) ? answer.cardMode : undefined);
+      galleryLayout.arrived(isGalleryLayout(answer.galleryLayout) ? answer.galleryLayout : undefined);
       chatModel.arrived(answer.chatModel ?? "");
       chatEffort.arrived(answer.chatEffort ?? "");
     },
@@ -74,6 +97,7 @@ function read(context: string): Kept {
   return {
     view: { guides: guides.setting, look: createLookChoice(look.setting) },
     cardMode: cardMode.setting,
+    gallery: { layout: galleryLayout.setting, read: answered },
     chat: { model: chatModel.setting, effort: chatEffort.setting },
   };
 }

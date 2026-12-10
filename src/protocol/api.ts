@@ -12,7 +12,6 @@ import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
 import type { AffixMode, FrameKind } from "./flowNodes.ts";
 import type { SortChoice, SortValue } from "./folderSort.ts";
-import type { FolderLayout } from "./localSort.ts";
 import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
@@ -386,8 +385,7 @@ export interface FolderEntry {
   // heading or list item, with its bold and italic and no other mark. A
   // screenplay's is Fountain from the top, without what Fountain never prints.
   excerpt?: string;
-  // A note's first picture, for its tile: listed only while the folder
-  // shows tiles.
+  // A note's first picture, for its tile.
   notePicture?: NotePicture;
 }
 
@@ -400,12 +398,10 @@ export interface NotePicture {
 }
 
 // `entries` come in the order shown: the folder's own, or this install's
-// sort while it shows the folder another way. `layout` is absent while the
-// folder shows tiles.
+// sort while it shows the folder another way.
 export interface FolderListingResponse {
   entries: FolderEntry[];
   order: FolderOrder;
-  layout?: "cards";
 }
 
 export interface FolderOrder {
@@ -2276,13 +2272,6 @@ export interface LocalSortRequestBody {
   arrangement?: string[] | null;
 }
 
-// POST /api/space/folder-layout: how a gallery draws one folder, in any
-// root, on this install.
-export interface FolderLayoutRequestBody {
-  dir: string;
-  layout: FolderLayout;
-}
-
 // POST /api/space/table-layout: how one Table draws its rows, in any root,
 // on this install. Its file's own layout keeps nothing.
 export interface TableLayoutRequestBody {
@@ -2335,14 +2324,25 @@ export function isCardMode(value: unknown): value is CardMode {
   return CARD_MODES.includes(value as CardMode);
 }
 
+// How every gallery seen in a context draws its folder: tiles of a size, or
+// cards that carry each entry's description.
+export const GALLERY_LAYOUTS = ["tiles-small", "tiles-medium", "tiles-large", "cards"] as const;
+export type GalleryLayout = (typeof GALLERY_LAYOUTS)[number];
+
+export function isGalleryLayout(value: unknown): value is GalleryLayout {
+  return GALLERY_LAYOUTS.includes(value as GalleryLayout);
+}
+
 // GET /api/space/context-picks?context=: the guides and look this install
-// keeps for a context's media, its row cards' mode, and the model and effort
-// its chats run on, each null where none was kept. The guides and look are
-// the client's own shapes, which it reads as none where it doesn't know them.
+// keeps for a context's media, its row cards' mode, its galleries' layout,
+// and the model and effort its chats run on, each null where none was kept.
+// The guides and look are the client's own shapes, which it reads as none
+// where it doesn't know them.
 export interface ContextPicksResponse {
   guides: unknown;
   look: unknown;
   cardMode: CardMode | null;
+  galleryLayout: GalleryLayout | null;
   chatModel: string | null;
   chatEffort: EffortLevel | "" | null;
 }
@@ -2354,6 +2354,7 @@ export interface ContextPicksRequestBody {
   guides?: unknown;
   look?: unknown;
   cardMode?: CardMode;
+  galleryLayout?: GalleryLayout;
   chatModel?: string;
   chatEffort?: EffortLevel | "";
 }

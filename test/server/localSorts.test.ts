@@ -22,7 +22,6 @@ import {
   movedByPath,
   movedLocalSorts,
   saveFlowAppMode,
-  saveFolderLayout,
   saveLocalSort,
   saveTableLayout,
 } from "../../src/server/localSorts.ts";
@@ -208,17 +207,6 @@ describe("a folder's sort on this install", () => {
     expect(names((await state()).shown)).toEqual(arrangement);
   });
 
-  it("keeps a folder's cards beside its sort, and nothing for tiles", async () => {
-    await saveFolderLayout(root, "scenes", "cards");
-    expect((await readLocalSorts(root)).scenes).toEqual({ layout: "cards" });
-    await save({ sort: { by: "name", order: "desc" } });
-    expect((await readLocalSorts(root)).scenes).toEqual({ sort: { by: "name", order: "desc" }, layout: "cards" });
-    await save({ sort: { by: "name", order: "asc" } });
-    expect((await readLocalSorts(root)).scenes).toEqual({ layout: "cards" });
-    await saveFolderLayout(root, "scenes", "tiles");
-    expect(await readLocalSorts(root)).toEqual({});
-  });
-
   it("names a folder's place in a library by its rooted path", async () => {
     await saveLocalSort(root, "lib:footage", scenes, "library", { sort: { by: "size", order: "desc" } });
     expect(await readLocalSorts(root)).toEqual({ "lib:footage": { sort: { by: "size", order: "desc" } } });
@@ -238,11 +226,11 @@ describe("a folder's sort on this install", () => {
   });
 
   it("keeps a Table's layout beside the folders' sorts, and nothing for its file's own", async () => {
-    await saveFolderLayout(root, "scenes", "cards");
+    await save({ sort: { by: "name", order: "desc" } });
     await saveTableLayout(root, "scenes/shots.table.html", "cards", "list");
     await saveTableLayout(root, "board.table.html", "list", "cards");
     expect(await readTableLayouts(root)).toEqual({ "scenes/shots.table.html": "cards", "board.table.html": "list" });
-    expect(await readLocalSorts(root)).toEqual({ scenes: { layout: "cards" } });
+    expect(await readLocalSorts(root)).toEqual({ scenes: { sort: { by: "name", order: "desc" } } });
 
     await saveTableLayout(root, "scenes/shots.table.html", "list", "list");
     await saveTableLayout(root, "board.table.html", "cards", "cards");

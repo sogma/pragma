@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextPicksRequestBody, ContextPicksResponse } from "../../../src/protocol/api.ts";
 import { NO_GUIDES } from "../../../web/lib/videoGuides.ts";
 import { NO_LOOK } from "../../../web/lib/videoLut.ts";
-import { contextCardMode, contextChatModel, contextView } from "../../../web/services/contextPicks.ts";
+import {
+  contextCardMode,
+  contextChatModel,
+  contextGalleryLayout,
+  contextView,
+} from "../../../web/services/contextPicks.ts";
 
 // The server's side, answered by hand: each context's read, and each change
 // sent, which lands when released.
@@ -27,7 +32,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
 }));
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const NO_CHAT = { chatModel: null, chatEffort: null };
+const NO_CHAT = { galleryLayout: null, chatModel: null, chatEffort: null };
 
 // Each test asks for contexts of its own: the pairs live for the session.
 describe("each context's guides and look", () => {
@@ -142,6 +147,41 @@ describe("each context's card mode", () => {
   });
 });
 
+describe("each context's gallery layout", () => {
+  it("comes with the context's read, none until one is picked, and is sent for its own context", async () => {
+    const gallery = contextGalleryLayout("gallery");
+    expect(contextGalleryLayout("gallery")).toBe(gallery);
+    expect(api.reads.filter((context) => context === "gallery")).toHaveLength(1);
+    expect(gallery.layout.get()).toBeUndefined();
+    let read = false;
+    void gallery.read.then(() => {
+      read = true;
+    });
+    await settle();
+    expect(read).toBe(false);
+
+    api.answer.get("gallery")?.({ guides: null, look: null, cardMode: null, ...NO_CHAT, galleryLayout: "cards" });
+    await settle();
+    expect([read, gallery.layout.get()]).toEqual([true, "cards"]);
+    gallery.layout.set("tiles-large");
+    expect(api.sent.at(-1)).toEqual({ context: "gallery", galleryLayout: "tiles-large" });
+    expect(contextGalleryLayout("other gallery").layout.get()).toBeUndefined();
+  });
+
+  it("reads as none where what the server keeps is no layout", async () => {
+    const gallery = contextGalleryLayout("odd gallery");
+    api.answer.get("odd gallery")?.({
+      guides: null,
+      look: null,
+      cardMode: null,
+      ...NO_CHAT,
+      galleryLayout: "tiles" as "cards",
+    });
+    await gallery.read;
+    expect(gallery.layout.get()).toBeUndefined();
+  });
+});
+
 describe("each context's chat model", () => {
   it("comes with the context's read, blank where none was kept, and sends only the field picked", async () => {
     const chat = contextChatModel("chat");
@@ -153,6 +193,7 @@ describe("each context's chat model", () => {
       guides: null,
       look: null,
       cardMode: null,
+      galleryLayout: null,
       chatModel: "lmstudio/qwen/q",
       chatEffort: "high",
     });
