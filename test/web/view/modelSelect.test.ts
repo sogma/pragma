@@ -530,6 +530,14 @@ describe("wireModelPickers", () => {
     expect(second.ref()).toBe("higgsfield/soul_2");
   });
 
+  it("names a made image's model by its provider and its own name, again once the list arrives", async () => {
+    const { chatPick, modelLists } = wire("", "");
+    const caption = document.createElement("figcaption");
+    chatPick.nameImageModel(caption, "higgsfield/soul_2");
+    await modelLists.refresh();
+    expect(caption.textContent).toBe("Higgsfield · Soul 2");
+  });
+
   it("tells an image card how many references the model it names takes, and when that changes", async () => {
     const { chatPick, modelLists, settings } = wire("", "");
     const pick = chatPick.imageModel();

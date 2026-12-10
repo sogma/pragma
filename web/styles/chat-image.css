@@ -63,7 +63,34 @@
   cursor: zoom-in;
 }
 
-.chat-image-name {
+/* A fresh image: a white flash, then its colors come up as a print's do.
+   It waits at the white, paused, until its pixels have loaded. */
+.chat-image-picture.developing {
+  animation: chat-image-develop 1.4s cubic-bezier(0.25, 0.6, 0.3, 1) both paused;
+}
+
+.chat-image-picture.developing.loaded {
+  animation-play-state: running;
+}
+
+@keyframes chat-image-develop {
+  0% {
+    opacity: 0;
+    filter: contrast(0) brightness(2) saturate(0);
+  }
+
+  7% {
+    opacity: 1;
+    filter: contrast(0) brightness(2) saturate(0);
+  }
+
+  100% {
+    opacity: 1;
+    filter: contrast(1) brightness(1) saturate(1);
+  }
+}
+
+.chat-image-model {
   overflow: hidden;
   text-align: center;
   text-overflow: ellipsis;
@@ -75,8 +102,10 @@
 }
 
 /* Where an image being made lands, in its asked shape within the picture's
-   own bounds. */
+   own bounds, the juggling dots (typing-juggle.css) at its middle. */
 .chat-image-pending {
+  display: grid;
+  place-items: center;
   align-self: center;
   width: min(100%, calc(360px * var(--chat-image-ratio)));
   aspect-ratio: var(--chat-image-ratio);
@@ -89,13 +118,19 @@
   justify-content: center;
 }
 
-.chat-image-name,
+.chat-image-model,
 .chat-image-warning,
-.chat-image-made-from,
 .chat-image-copies,
 .chat-image-ref-pin,
 .chat-image-note {
   color: var(--text-secondary);
+}
+
+/* What an image was made from, last on its tile and quieter than the rest:
+   the card above already shows its references. */
+.chat-image-made-from {
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
 }
 
 /* The images the card's image is made from, each small, named under it by
@@ -125,6 +160,28 @@
   object-fit: cover;
   border-radius: var(--control-radius);
   background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  cursor: zoom-in;
+}
+
+/* A mention the card holds no image for: an empty square where its image
+   goes, which a drop fills. */
+.chat-image-ref-hollow {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 4px;
+  border: 1px dashed var(--border-input);
+  border-radius: var(--control-radius);
+  font-size: var(--small-font-size);
+  line-height: 1.2;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.chat-image-ref-slot.drag-over .chat-image-ref-hollow {
+  border-color: var(--color-accent);
+  background: var(--color-accent-bg-faint);
 }
 
 .chat-image-ref-caption {

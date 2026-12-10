@@ -34,7 +34,7 @@ import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
-import { sweep } from "../lib/sweep.ts";
+import { startJuggle } from "../lib/typingJuggle.ts";
 import { onChatImageCopied } from "./chatImageCopies.ts";
 import type { ContextMenuService } from "./menus.ts";
 
@@ -56,11 +56,16 @@ export interface ImageModelPick {
 
 export interface ChatImageCardsDeps {
   imageModel(): ImageModelPick;
+  /** Writes a made image's model, by its ref, into `el`. */
+  nameModel(el: HTMLElement, ref: string): void;
   contextMenu: ContextMenuService;
   /** A card's words as they show. */
   drawn(sentence: ChatSentence): (string | Node)[];
   /** A click on an image: shows it where there is room for it. */
   open(image: ChatImageRef): void;
+  /** A click on a reference from the space or a library: shows
+   * `paths[index]` as files show, the arrows stepping through `paths`. */
+  openFiles(paths: readonly string[], index: number): void;
 }
 
 /** Where a card stands: its chat, and the scope it was asked in. */
@@ -74,8 +79,6 @@ export interface ImageCardPlace {
 export interface ProposedImageCard extends ImageCardPlace {
   card: string;
   keep(text: ChatSentence, note?: string): void;
-  /** Marks an image on its way from the card, until the returned done. */
-  making(): () => void;
 }
 
 export interface ChatImageCards {
@@ -136,6 +139,21 @@ function madeFromRow(references: readonly ChatImageReference[]): HTMLElement {
 
 const mention = (pin: number) => `@image_${pin}`;
 
+// A fresh image flashes white and develops to its colors. It holds at the
+// white until its pixels are there, so the start never plays over an empty
+// box nor shows the finished picture for a frame. A tile drawn again, a
+// reopened chat's, comes in as it is.
+function develop(tile: HTMLElement): void {
+  const picture = tile.querySelector<HTMLImageElement>(".chat-image-picture");
+  if (!picture) return;
+  const done = () => picture.classList.remove("developing", "loaded");
+  picture.classList.add("developing");
+  picture.addEventListener("animationend", done, { once: true });
+  picture.addEventListener("error", done, { once: true });
+  if (picture.complete && picture.naturalWidth > 0) picture.classList.add("loaded");
+  else picture.addEventListener("load", () => picture.classList.add("loaded"), { once: true });
+}
+
 // The words a card shows when the model it goes to takes fewer references
 // than the card has: those past its count are left out, as the host leaves
 // them out. Nothing when the count is unknown.
@@ -145,20 +163,6 @@ function overLimit(model: ReturnType<ImageModelPick["takes"]>, pins: readonly nu
   if (limit === 0) return `${model.model} takes no reference images, so none will be sent.`;
   const leftOut = pins.slice(limit).map(mention).join(", ");
   return `${model.model} takes ${countText(limit, "reference image")}, so ${leftOut} won't be sent.`;
-}
-
-// The words a card shows when its prompt names a reference it doesn't hold,
-// which Generate would be refused for.
-function unheld(prompt: string, pins: readonly number[]): string {
-  const missing = mentionedPins(prompt, "image")
-    .filter((pin) => !pins.includes(pin))
-    .sort((a, b) => a - b)
-    .map(mention);
-  if (missing.length === 0) return "";
-  const named = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`;
-  return missing.length === 1
-    ? `The prompt names ${named}, but this card has no image for it.`
-    : `The prompt names ${named}, but this card has no images for them.`;
 }
 
 export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
@@ -197,8 +201,8 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     });
     picture.addEventListener("click", () => deps.open(ref));
     const caption = document.createElement("figcaption");
-    caption.className = "chat-image-name";
-    caption.textContent = image.name;
+    caption.className = "chat-image-model";
+    deps.nameModel(caption, image.model);
     const copies = part("chat-image-copies");
     savedPaths.set(copies, [...(image.saved ?? [])]);
     if (image.saved?.length) copies.append(savedRow(image.saved));
@@ -208,9 +212,9 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     figure.append(
       picture,
       caption,
-      ...(image.references?.length ? [madeFromRow(image.references)] : []),
       ...warnings.map((warning) => part("chat-image-warning", warning)),
       copies,
+      ...(image.references?.length ? [madeFromRow(image.references)] : []),
     );
     return figure;
   }
@@ -221,23 +225,34 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     return list;
   }
 
-  // Where an image being made will land, in the shape asked for. The chat's
-  // dots juggle for it, not anything in here.
-  function pending(aspectRatio: string): HTMLElement {
+  // Where an image being made will land, in the shape asked for, the chat's
+  // juggling dots in red, green and blue at its middle until it does.
+  function pending(aspectRatio: string): { el: HTMLElement; stop(): void } {
     const [width, height] = aspectRatio.split(":").map(Number);
     const el = part("chat-image-pending");
     el.style.setProperty("--chat-image-ratio", String(width / height));
-    return el;
+    const dots = part("typing-juggle making-image");
+    dots.append(...[0, 1, 2].map(() => document.createElement("span")));
+    el.append(dots);
+    return { el, stop: startJuggle(dots) };
   }
 
   // A card's references, each a thumbnail named by the mention its prompt
-  // uses. No pin is handed out twice on a card, so a prompt still naming a
-  // removed reference is refused rather than sent with another image.
-  function referenceRow(place: ImageCardPlace, given: readonly ChatImageReference[], changed: () => void) {
+  // uses, in pin order, with an empty slot for each mention the card holds no
+  // image for. A drop on a slot takes its pin; a drop elsewhere takes one
+  // never used on the card, so a prompt still naming a removed reference is
+  // refused rather than sent with another image.
+  function referenceRow(
+    place: ImageCardPlace,
+    given: readonly ChatImageReference[],
+    prompt: () => string,
+    changed: () => void,
+  ) {
     const row = part("chat-image-refs");
-    const held: ChatImageReference[] = [];
+    const held: { reference: ChatImageReference; box: HTMLElement }[] = [];
     let next = 1;
-    const draw = (reference: ChatImageReference) => {
+    let open = true;
+    const draw = (reference: ChatImageReference): HTMLElement => {
       const named = "image" in reference ? reference.image : reference.path;
       const box = part("chat-image-ref");
       box.dataset.tooltip = named;
@@ -246,48 +261,82 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       picture.src = "image" in reference ? chatImageUrl(place.chat, reference.image) : rawFileUrl(reference.path);
       picture.alt = named;
       picture.draggable = false;
+      picture.addEventListener("click", () => {
+        if ("image" in reference) return deps.open({ chat: place.chat, name: reference.image });
+        const paths = held
+          .map((each) => each.reference)
+          .sort((a, b) => a.pin - b.pin)
+          .flatMap((each) => ("path" in each ? [each.path] : []));
+        deps.openFiles(paths, paths.indexOf(reference.path));
+      });
       const remove = iconButton("chat-image-ref-remove", `Remove ${mention(reference.pin)}`);
       remove.addEventListener("click", () => {
-        held.splice(held.indexOf(reference), 1);
-        box.remove();
+        held.splice(
+          held.findIndex((each) => each.reference === reference),
+          1,
+        );
+        render();
         changed();
       });
       const caption = part("chat-image-ref-caption");
       caption.append(part("chat-image-ref-pin", mention(reference.pin)), remove);
       box.append(picture, caption);
-      row.append(box);
+      return box;
+    };
+    const slot = (pin: number): HTMLElement => {
+      const box = part("chat-image-ref chat-image-ref-slot");
+      box.dataset.pin = String(pin);
+      const caption = part("chat-image-ref-caption");
+      caption.append(part("chat-image-ref-pin", mention(pin)));
+      box.append(part("chat-image-ref-hollow", "Drop an image"), caption);
+      return box;
+    };
+    const render = () => {
+      const pins = held.map(({ reference }) => reference.pin);
+      const missing = open ? mentionedPins(prompt(), "image").filter((pin) => !pins.includes(pin)) : [];
+      const boxes = [
+        ...held.map(({ reference, box }) => ({ pin: reference.pin, box })),
+        ...missing.map((pin) => ({ pin, box: slot(pin) })),
+      ];
+      row.replaceChildren(...boxes.sort((a, b) => a.pin - b.pin).map(({ box }) => box));
     };
     for (const reference of given) {
-      held.push(reference);
+      held.push({ reference, box: draw(reference) });
       next = Math.max(next, reference.pin + 1);
-      draw(reference);
     }
+    render();
     return {
       el: row,
-      held: () => [...held],
+      held: () => held.map(({ reference }) => reference),
+      /** Redraws the slots for the prompt as it now reads. */
+      render,
       /** False when the card has handed out every pin a prompt can name. */
-      add(reference: { path: string } | { image: string }): boolean {
+      add(reference: { path: string } | { image: string }, pin?: number): boolean {
         const same = (other: ChatImageReference) =>
           "image" in reference
             ? "image" in other && other.image === reference.image
             : "path" in other && other.path === reference.path;
-        if (held.some(same)) return true;
-        if (next > IMAGE_REFERENCES_MAX) return false;
-        const numbered = { ...reference, pin: next++ };
-        held.push(numbered);
-        draw(numbered);
+        if (held.some((each) => same(each.reference))) return true;
+        const at = pin ?? next;
+        if (at > IMAGE_REFERENCES_MAX) return false;
+        next = Math.max(next, at + 1);
+        const numbered = { ...reference, pin: at };
+        held.push({ reference: numbered, box: draw(numbered) });
+        render();
         changed();
         return true;
       },
       lock: () => {
+        open = false;
         for (const remove of row.querySelectorAll(".chat-image-ref-remove")) remove.remove();
+        render();
       },
     };
   }
 
   function proposed(place: ProposedImageCard, image: ProposedImage): HTMLElement {
     const el = part("card chat-message confirm chat-image-card");
-    const label = part("", "Generate an image?");
+    const label = part("", "Generate image");
     const prompt = document.createElement("textarea");
     prompt.className = "form-input chat-image-prompt";
     prompt.value = image.prompt;
@@ -304,10 +353,17 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     const options = part("chat-image-options");
     options.append(model.button, ratioButton);
     const note = part("chat-image-note");
-    const references = referenceRow(place, image.references ?? [], () => updateNote());
+    const references = referenceRow(
+      place,
+      image.references ?? [],
+      () => prompt.value,
+      () => updateNote(),
+    );
     const updateNote = () => {
-      const pins = references.held().map((reference) => reference.pin);
-      note.textContent = [unheld(prompt.value, pins), overLimit(model.takes(), pins)].filter(Boolean).join(" ");
+      note.textContent = overLimit(
+        model.takes(),
+        references.held().map((reference) => reference.pin),
+      );
     };
     model.onChange(updateNote);
     updateNote();
@@ -333,7 +389,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     };
     prompt.addEventListener("input", () => {
       sync();
-      updateNote();
+      references.render();
     });
 
     decline.addEventListener("click", () => {
@@ -361,18 +417,28 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         rasterImageMediaTypeForPath(formatRootedPath(dragged)) !== undefined
       );
     };
+    const slotUnder = (event: DragEvent) =>
+      event.target instanceof Element ? event.target.closest<HTMLElement>(".chat-image-ref-slot") : null;
+    const markSlot = (under: HTMLElement | null) => {
+      for (const each of el.querySelectorAll(".chat-image-ref-slot"))
+        each.classList.toggle("drag-over", each === under);
+    };
     el.addEventListener("dragover", (event) => {
       if (!takesDrag(event)) return;
       // The effect stays the drag's own: a tree row allows a move alone, and
       // any other would refuse the drop.
       event.preventDefault();
       el.classList.add("drag-over");
+      markSlot(slotUnder(event));
     });
     el.addEventListener("dragleave", (event) => {
-      if (!el.contains(event.relatedTarget as Node | null)) el.classList.remove("drag-over");
+      if (el.contains(event.relatedTarget as Node | null)) return;
+      el.classList.remove("drag-over");
+      markSlot(null);
     });
     el.addEventListener("drop", (event) => {
       el.classList.remove("drag-over");
+      markSlot(null);
       if (!takesDrag(event)) return;
       // Kept from the prompt too, which would take the path as text.
       event.preventDefault();
@@ -383,7 +449,8 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       if (ours && ours.chat !== place.chat)
         return fail("An image from another chat goes in once it's saved to a folder.");
       const reference = ours ? { image: ours.name } : path && rasterImageMediaTypeForPath(path) ? { path } : undefined;
-      if (reference && !references.add(reference)) {
+      const slot = slotUnder(event);
+      if (reference && !references.add(reference, slot ? Number(slot.dataset.pin) : undefined)) {
         fail(`A card takes up to ${IMAGE_REFERENCES_MAX} reference images.`);
       }
     });
@@ -396,12 +463,8 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         generate.textContent = "Generating…";
         sync();
         const waiting = pending(ratio.value);
-        const landed = place.making();
-        made.append(waiting);
-        // The buttons too, so a card at the chat's end leaves the room under
-        // it to the chat's dots rather than juggling over Generating….
-        waiting.scrollIntoView({ block: "nearest" });
-        actions.scrollIntoView({ block: "nearest" });
+        made.append(waiting.el);
+        waiting.el.scrollIntoView({ block: "nearest" });
         let result: ChatImageResponse;
         try {
           result = await postChatImage({
@@ -416,8 +479,8 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
           fail(error instanceof Error ? error.message : "Failed to generate the image.", setupNeedOf(error));
           return;
         } finally {
-          landed();
-          waiting.remove();
+          waiting.stop();
+          waiting.el.remove();
           busy = false;
           generate.textContent = count > 0 ? "Generate again" : "Generate";
           sync();
@@ -430,7 +493,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         decline.remove();
         const box = tile(place, result.image, result.warnings);
         made.append(box);
-        sweep(box);
+        develop(box);
         // In view as it lands, and again once its picture's height is known.
         const reveal = () => box.scrollIntoView({ block: "nearest" });
         reveal();

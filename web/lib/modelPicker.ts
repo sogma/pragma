@@ -115,6 +115,16 @@ export function modelNameOf(ref: string, list: ModelList | undefined): string {
   return list?.models.find((entry) => entry.id === ref)?.model ?? ref.slice(ref.indexOf("/") + 1);
 }
 
+/** A model by its provider's label and its own name, "Provider · Model":
+ * the ref's provider id stands in for a provider the list doesn't name. */
+export function providerAndModelOf(ref: string, list: ModelList | undefined): string {
+  const slash = ref.indexOf("/");
+  const id = list?.models.find((entry) => entry.id === ref)?.provider ?? (slash > 0 ? ref.slice(0, slash) : "");
+  const provider = list?.providers.find((each) => each.id === id)?.label ?? id;
+  const model = modelNameOf(ref, list);
+  return provider ? `${provider} · ${model}` : model;
+}
+
 export interface PickerText {
   // Its accessible name, ahead of the model's: "Chat model".
   role: string;

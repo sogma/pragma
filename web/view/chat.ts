@@ -113,7 +113,7 @@ const GLIDE: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0
 export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
    * the scope whose model they name, and the picker of an image card's model. */
-  chatPick: Pick<ChatPick, "request" | "follow" | "imageModel">;
+  chatPick: Pick<ChatPick, "request" | "follow" | "imageModel" | "nameImageModel">;
   /** What the writer sees: what the next turn is about, and which scope's
    * chat shows. */
   screen(): ChatScreen;
@@ -319,9 +319,11 @@ export function wireChat(deps: ChatDeps): Chat {
 
   const imageCards = createChatImageCards({
     imageModel: deps.chatPick.imageModel,
+    nameModel: deps.chatPick.nameImageModel,
     contextMenu: deps.contextMenu,
     drawn,
     open: openChatImage,
+    openFiles: (paths, index) => deps.stagePreview.showFiles(paths, index, showing.scope),
   });
 
   // The chat each scope shows, and every chat shown this session by id, so
@@ -337,14 +339,9 @@ export function wireChat(deps: ChatDeps): Chat {
   let elsewhere: string | undefined;
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
-  // The chat whose reply is on its way, and the chats with an image on its
-  // way from a card, by id, with how many. The dots lie outside every
-  // transcript, so they show only while such a chat does; they juggle while
-  // either waits anywhere, so a reply handing over to an image never restarts
-  // them.
-  let waiting: Thread | undefined;
-  const making = new Map<string, number>();
-  let juggle: (() => void) | undefined;
+  // The chat whose reply is on its way, and its dots' juggle. The dots lie
+  // outside every transcript, so they show only while that chat does.
+  let waiting: { thread: Thread; stop: () => void } | undefined;
   messages.replaceChildren(showing.transcript, recent);
   renderHeader();
   void readChats();
@@ -594,31 +591,8 @@ export function wireChat(deps: ChatDeps): Chat {
     { label: "Delete…", group: "remove", danger: true, run: (_, arg) => deleteKept(chatOf(arg)) },
   ]);
 
-  // A reply's dots win over an image's in the same chat: the reply lands
-  // first, and the image's red, green and blue come back after it.
   function syncTyping(): void {
-    const replying = waiting === showing;
-    const imaging = making.has(showing.chat);
-    typing.hidden = !replying && !imaging;
-    typing.classList.toggle("making-image", imaging && !replying);
-    const busy = waiting !== undefined || making.size > 0;
-    if (busy && !juggle) juggle = startJuggle(typing);
-    if (!busy && juggle) {
-      juggle();
-      juggle = undefined;
-    }
-  }
-
-  // Counts an image on its way from a card in `chat` until the returned done.
-  function imageOnItsWay(chat: string): () => void {
-    making.set(chat, (making.get(chat) ?? 0) + 1);
-    syncTyping();
-    return () => {
-      const left = (making.get(chat) ?? 1) - 1;
-      if (left > 0) making.set(chat, left);
-      else making.delete(chat);
-      syncTyping();
-    };
+    typing.hidden = waiting?.thread !== showing;
   }
 
   function follow(): void {
@@ -874,13 +848,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
     const card = randomId();
-    const place = {
-      chat: thread.chat,
-      scope: thread.scope,
-      card,
-      keep: cardKeeper(thread, card),
-      making: () => imageOnItsWay(thread.chat),
-    };
+    const place = { chat: thread.chat, scope: thread.scope, card, keep: cardKeeper(thread, card) };
     append(thread, imageCards.proposed(place, image));
   }
 
@@ -950,11 +918,12 @@ export function wireChat(deps: ChatDeps): Chat {
   // where its text will start, so waiting reads as "the assistant is about
   // to answer" rather than a stalled UI.
   function startWaiting(thread: Thread): void {
-    waiting = thread;
+    waiting = { thread, stop: startJuggle(typing) };
     syncTyping();
   }
 
   function stopWaiting(): void {
+    waiting?.stop();
     waiting = undefined;
     syncTyping();
   }

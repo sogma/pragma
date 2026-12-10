@@ -15,6 +15,7 @@ import {
   type ModelKind,
   type ModelList,
   NONE_LABEL,
+  providerAndModelOf,
   renderModelPicker,
   toggleModelMenu,
 } from "../lib/modelPicker.ts";
@@ -52,6 +53,9 @@ export interface ChatPick {
   /** A new picker for an image card's model. Every card's names the one
    * pick, the last made on any card, blank to follow the default. */
   imageModel(): ImageModelPick;
+  /** Writes image model `ref` into `el` by its provider and its own name,
+   * again as the lists change. */
+  nameImageModel(el: HTMLElement, ref: string): void;
 }
 
 // Settings' defaults: each one's button, what it is called, and what its menu
@@ -114,8 +118,16 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const chatEffortLevel = () => effortFor(scoped.effort.get(), chatLevels());
 
   // Every image card's picker names the one pick, so each is redrawn as it
-  // changes; one gone with its chat is let go.
+  // changes; one gone with its chat is let go. So is each made image's
+  // model, named once the list that names it arrives.
   const imageButtons = new Set<WeakRef<HTMLButtonElement>>();
+  const modelNames = new Set<WeakRef<HTMLElement>>();
+  const namedRefs = new WeakMap<HTMLElement, string>();
+  function nameImageModel(el: HTMLElement, ref: string): void {
+    namedRefs.set(el, ref);
+    modelNames.add(new WeakRef(el));
+    el.textContent = providerAndModelOf(ref, modelLists.get("image"));
+  }
   const imageListeners = new WeakMap<HTMLButtonElement, () => void>();
   function renderImagePicker(button: HTMLButtonElement): void {
     const stored = settings.chatImageModel.get();
@@ -182,6 +194,15 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       }
       renderImagePicker(button);
       imageListeners.get(button)?.();
+    }
+    for (const held of modelNames) {
+      const el = held.deref();
+      const ref = el && namedRefs.get(el);
+      if (!el || ref === undefined) {
+        modelNames.delete(held);
+        continue;
+      }
+      el.textContent = providerAndModelOf(ref, modelLists.get("image"));
     }
   }
 
@@ -279,5 +300,6 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     }),
     follow: (scope) => scoped.show(scope),
     imageModel,
+    nameImageModel,
   };
 }

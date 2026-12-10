@@ -1694,6 +1694,20 @@ describe("runChatOn", () => {
         addedPictures: ["costume.png"],
       });
       expect(result.proposedImage?.references).toEqual([{ path: "costume.png", pin: 1 }]);
+      const offered = model.doStreamCalls[0].tools?.find((each) => each.name === "propose_image");
+      expect(offered && "description" in offered ? offered.description : "").toContain(
+        "The pictures the writer added to this chat, to pass by `path` exactly as written: `costume.png`.",
+      );
+
+      const misnamed = scripted([
+        { toolCall: { name: "propose_image", input: { prompt: "x", references: [{ path: "costum.png" }] } } },
+        { text: "Sorry." },
+      ]);
+      await runChatOn(misnamed, spaceRoot, { view: "none" }, [], "make it", { addedPictures: ["costume.png"] });
+      expect(JSON.stringify(misnamed.doStreamCalls[1].prompt.at(-1))).toContain(
+        "`costum.png` isn't an image the writer has on screen or added to this chat. " +
+          "Pass one of these exactly as written: `costume.png`.",
+      );
     });
 
     it("looks at an image the chat keeps by its name, offered only once the chat keeps one", async () => {

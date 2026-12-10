@@ -6,6 +6,7 @@ import {
   type ModelMenu,
   modelMenuItems,
   modelNameOf,
+  providerAndModelOf,
   renderModelPicker,
   toggleModelMenu,
 } from "../../../web/lib/modelPicker.ts";
@@ -133,6 +134,15 @@ describe("modelNameOf", () => {
     expect(modelNameOf("higgsfield/seedance_2_5", listed)).toBe("Seedance 2.5");
     expect(modelNameOf("higgsfield/kling3_0", listed)).toBe("kling3_0");
     expect(modelNameOf("lmstudio/qwen/q", undefined)).toBe("qwen/q");
+  });
+});
+
+describe("providerAndModelOf", () => {
+  it("names a model by its provider's label and its own name, else by the ref's parts", () => {
+    expect(providerAndModelOf("anthropic/claude-sonnet-5", list)).toBe("Anthropic · claude-sonnet-5");
+    expect(providerAndModelOf("higgsfield/nano_banana_3", undefined)).toBe("higgsfield · nano_banana_3");
+    expect(providerAndModelOf("lmstudio/qwen/q", list)).toBe("LM Studio · qwen/q");
+    expect(providerAndModelOf("bare", undefined)).toBe("bare");
   });
 });
 

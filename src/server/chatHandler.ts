@@ -1993,9 +1993,12 @@ export async function runChatOn(
   // chat on any turn, unless its library has since shut the copilot out.
   // The writer adds others on the card, where every reference shows before
   // anything is sent.
+  const addedPaths = addedPictures.filter((each) => copilotAccessOf(libraries, each) !== "none");
+  // Named to the copilot as written, so it copies a path rather than
+  // retyping a long name.
+  const pathList = (paths: readonly string[]) => paths.map((each) => `\`${each}\``).join(", ");
   const addedPicture = (filePath: string): { path: string } | undefined => {
-    for (const each of addedPictures) {
-      if (copilotAccessOf(libraries, each) === "none") continue;
+    for (const each of addedPaths) {
       try {
         if (resolveRootedPath(spaceRoot, each, "read").filePath === filePath) return { path: each };
       } catch {
@@ -2017,7 +2020,14 @@ export async function runChatOn(
     const { filePath } = resolveRootedPath(spaceRoot, reference.path, "read");
     const shown =
       onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath) ?? addedPicture(filePath);
-    if (!shown) throw new Error(`\`${reference.path}\` isn't an image the writer has on screen or added to this chat.`);
+    if (!shown) {
+      const passable = [...new Set([...onScreenImages.map((view) => view.path), ...addedPaths])];
+      throw new Error(
+        `\`${reference.path}\` isn't an image the writer has on screen or added to this chat.` +
+          (passable.length ? ` Pass one of these exactly as written: ${pathList(passable)}.` : "") +
+          (gallery ? " Any image in the gallery the writer is viewing counts as on screen." : ""),
+      );
+    }
     return { path: shown.path };
   };
 
@@ -2034,7 +2044,10 @@ export async function runChatOn(
       "images the writer has on screen, added to this chat or generated in it, a new take on one or a " +
       "mix of several, pass them as `references`; the prompt names the first as @image_1, the second as " +
       "@image_2 and so on, whatever the writer's message called them. The writer can remove references " +
-      "on the card and add others.",
+      "on the card and add others." +
+      (addedPaths.length
+        ? ` The pictures the writer added to this chat, to pass by \`path\` exactly as written: ${pathList(addedPaths)}.`
+        : ""),
     inputSchema: z.object({
       prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
       aspectRatio: z
