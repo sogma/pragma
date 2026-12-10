@@ -42,11 +42,12 @@
 
 /* The row under the pointer, or under the keys in a list they move through;
    there the pointer moves the keys' highlight rather than filling a second
-   row.
+   row. Grey, everything on it keeping its own colour. The selector must
+   outrank the checked row's rule, or that row's tint would replace the fill.
 
-   Everything on a filled row paints in --row-ink, or --row-ink-faint for a
-   faint part, over its own colour. The selector must outrank the checked
-   row's rule, or that row's tint and accent would replace the fill.
+   Under Bright selection the fill is blue instead, and everything on the row
+   paints in --row-ink, or --row-ink-faint for a faint part, over its own
+   colour. The checked row's accent gives way to it too.
 
    White on --color-primary is 4.1:1, short of the 4.5:1 text needs: a
    deliberate pick of the brighter blue over --color-primary-hover, which
@@ -57,10 +58,14 @@
   :has(> .context-submenu > .context-menu-search:focus),
   :has(> .context-submenu .context-menu-tiles-range-input:focus)
 ) {
-  --row-ink: var(--text-on-primary);
-  --row-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
-  background: var(--color-primary);
-  color: var(--text-on-primary);
+  background: var(--bg-menu-hover);
+
+  html.bright-selection & {
+    --row-ink: var(--text-on-primary);
+    --row-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
+    background: var(--color-primary);
+    color: var(--text-on-primary);
+  }
 }
 
 .context-menu button:disabled {

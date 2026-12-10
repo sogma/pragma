@@ -7,8 +7,8 @@
    A plain file names no glyph, and most surfaces leave it bare; one that
    must show something, a tile or a card, names file. Pragma's own formats
    keep a hue of their own; other files are secondary text, a folder muted.
-   On a menu's filled row each paints in the row's --row-ink instead,
-   except the kinds drawn in the logo's colours.
+   On a menu row Bright selection fills blue, each paints in the row's
+   --row-ink instead, the kinds drawn in the logo's colours too.
 
    A primitive placed after context-menu.css: a Quick Open row's icon is that
    file's slot, whose fallback square and size must lose to an entry's at
@@ -87,10 +87,11 @@
   --entry-glyph: var(--icon-mark-pragma);
 }
 
-/* An AGENTS.md that opens a scope wears Pragma's mark: an image, not a mask. */
+/* An AGENTS.md that opens a scope wears Pragma's mark in the logo's colours:
+   the mark's own picture, under its shape as the mask. */
 [data-entry-icon="scope"] {
-  background: var(--icon-mark-pragma) center / contain no-repeat;
-  mask: none;
+  --entry-glyph: var(--icon-mark-pragma);
+  background: var(--row-ink, var(--icon-mark-pragma) center / contain no-repeat);
 }
 
 [data-entry-icon="json"] {
@@ -103,9 +104,8 @@
   --entry-glyph: var(--icon-braces);
   --braces-warm: linear-gradient(var(--pragma-crimson) 12.5%, var(--pragma-orange), var(--pragma-yellow) 87.5%);
   --braces-cool: linear-gradient(var(--pragma-green) 12.5%, var(--pragma-cyan), var(--pragma-blue) 87.5%);
-  background:
-    var(--braces-warm) left / 50% 100% no-repeat,
-    var(--braces-cool) right / 50% 100% no-repeat;
+  --braces: var(--braces-warm) left / 50% 100% no-repeat, var(--braces-cool) right / 50% 100% no-repeat;
+  background: var(--row-ink, var(--braces));
 }
 
 [data-entry-icon="folder"] {
@@ -116,7 +116,7 @@
 /* The folder a scope opens over wears the logo's colours, as its AGENTS.md's
    mark does. */
 [data-entry-icon="folder"][data-scope] {
-  background: var(--scope-ring);
+  background: var(--row-ink, var(--scope-ring));
 }
 
 /* A site root's globe, whether or not it opens a scope. Simplified, since the

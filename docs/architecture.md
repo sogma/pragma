@@ -285,11 +285,11 @@ Publishers have separate configuration and credentials. Publishing is a native h
 
 Colors, text sizes, radii and stacking order use shared tokens. Dark mode redefines tokens in one block; the theme resolves before first paint. New surfaces introduce no color literals. Semantic levels and value types retain their colors across surfaces; type colors are not user data.
 
-Three blues by role: `--color-accent`, per theme, marks selection and on-states, except a tree's open file and selected rows, which wear the grey `--bg-selected`; `--color-primary` fills a toolbar action and the menu row under the pointer or keys, and `--color-badge` a count, both one value in both themes. A default button, the one main action of a dialog or form, is never blue: it wears the text colors inverted. A message takes its level's color: an error `--color-danger`, a warning `--color-warning`, a confirmation `--color-success`, a notice `--color-accent`.
+Three blues by role: `--color-accent`, per theme, marks selection and on-states, except a tree's open file and selected rows, which wear the grey `--bg-selected`; `--color-primary` fills a toolbar action and, under Bright selection, the menu row under the pointer or keys, and `--color-badge` a count, both one value in both themes. A default button, the one main action of a dialog or form, is never blue: it wears the text colors inverted. A message takes its level's color: an error `--color-danger`, a warning `--color-warning`, a confirmation `--color-success`, a notice `--color-accent`.
 
 Emphasis steps back in two named levels, *muted* then *faint*, and an accent's quieter form is its `-muted` token; a pale wash behind content is a *tint*, never a muted color. Pragma's logo palette, `--pragma-*`, clears 3:1 on the background tokens in each theme and is read only by stylesheets, through aliases such as a sidebar view's `--view-<id>`; a document never sees it.
 
-Styles use four cascade layers: `base`, `primitives`, `components`, `utilities`. Controls adopt primitive CSS classes; components express only differences. CodeMirror and screenplay editor styles stay unlayered to override CodeMirror's runtime styles.
+Styles use four cascade layers: `base`, `primitives`, `components`, `utilities`. Controls adopt primitive CSS classes; components express only differences. CodeMirror styles stay unlayered to override its runtime styles.
 
 UI and document text sizes are independent. Prose shares a text-column width across editing and reading views, excluding insets. Screenplays use page zoom and character/line geometry. UI text does not select; content opts in, and single-token values select whole.
 
