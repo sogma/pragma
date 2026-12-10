@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   type FileResponse,
   type HistoryVersion,
@@ -159,14 +159,18 @@ describe("restore", () => {
     ]);
   });
 
-  it("saves a document tab's place with the layout once a pane writes one", async () => {
+  it("saves a document tab's place with the layout a while after a pane writes one", async () => {
     const { tabs, workspace, deps } = await setup();
     await tabs.openEntry("a.md");
     vi.mocked(deps.saveGroups).mockClear();
     const tab = workspace.activeTab();
     if (tab.kind !== "document") throw new Error("a.md isn't open");
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     tab.place = { line: 3, caret: { line: 4, column: 0 } };
     tabs.placeChanged();
+    expect(deps.saveGroups).not.toHaveBeenCalled();
+    vi.runOnlyPendingTimers();
     expect(deps.saveGroups).toHaveBeenCalledExactlyOnceWith(
       [
         {
@@ -178,6 +182,39 @@ describe("restore", () => {
       ],
       0,
     );
+  });
+
+  // Typing settles the caret at every pause, and each save rewrites the
+  // whole layout on disk.
+  it("saves the places a pane writes in a row once, or with the next save of the tabs", async () => {
+    const { tabs, workspace, deps } = await setup();
+    await tabs.openEntry("a.md");
+    vi.mocked(deps.saveGroups).mockClear();
+    const tab = workspace.activeTab();
+    if (tab.kind !== "document") throw new Error("a.md isn't open");
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    for (const line of [1, 2, 3]) {
+      tab.place = { line, caret: { line, column: 0 } };
+      tabs.placeChanged();
+      vi.advanceTimersByTime(1000);
+    }
+    expect(deps.saveGroups).not.toHaveBeenCalled();
+    vi.runOnlyPendingTimers();
+    expect(deps.saveGroups).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.saveGroups).mock.lastCall?.[0][0].tabs).toEqual([
+      { kind: "document", path: "a.md", place: { line: 3, caret: { line: 3, column: 0 } } },
+    ]);
+
+    tab.place = { line: 7, caret: { line: 7, column: 0 } };
+    tabs.placeChanged();
+    tabs.setReadingView(GROUP, true);
+    await vi.waitFor(() => expect(deps.saveGroups).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(deps.saveGroups).mock.lastCall?.[0][0].tabs).toEqual([
+      { kind: "document", path: "a.md", place: { line: 7, caret: { line: 7, column: 0 } } },
+    ]);
+    vi.runOnlyPendingTimers();
+    expect(deps.saveGroups).toHaveBeenCalledTimes(2);
   });
 
   it("brings back a Flow's saved view, dropping one that doesn't read as a view", async () => {
@@ -208,8 +245,11 @@ describe("restore", () => {
     vi.mocked(deps.saveGroups).mockClear();
     const tab = workspace.activeTab();
     if (tab.kind !== "flow") throw new Error("a.flow.html isn't open");
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     tab.viewport = { x: 40, y: -20, zoom: 2 };
     tabs.placeChanged();
+    vi.runOnlyPendingTimers();
     expect(deps.saveGroups).toHaveBeenCalledExactlyOnceWith(
       [
         {

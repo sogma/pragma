@@ -301,6 +301,11 @@ export function inOneGroupOnly(tab: Tab): boolean {
 }
 
 const MAX_GROUPS = 2;
+// A pane writes its tab's place each time a scroll or the caret settles,
+// which while typing is every pause, and each save rewrites the whole layout
+// on disk: a place goes out at most this often, or sooner with any other
+// save of the tabs, which carries every place.
+const PLACE_SAVE_MS = 5_000;
 const MAX_RECENT = 50;
 
 export function createTabs(deps: TabsDeps): Tabs {
@@ -340,7 +345,10 @@ export function createTabs(deps: TabsDeps): Tabs {
   }
 
   // A failed save costs only what the next load restores.
+  let placeTimer: ReturnType<typeof setTimeout> | undefined;
   const saveGroups = savedInOrder(() => {
+    clearTimeout(placeTimer);
+    placeTimer = undefined;
     const groups = workspace.groups();
     const saved: LayoutGroup[] = groups.map((group) => ({
       tabs: group.tabs.map(toLayoutTab),
@@ -350,6 +358,10 @@ export function createTabs(deps: TabsDeps): Tabs {
     }));
     return deps.saveGroups(saved, groups.indexOf(workspace.focusedGroup()));
   });
+
+  function placeChanged(): void {
+    placeTimer ??= setTimeout(saveGroups, PLACE_SAVE_MS);
+  }
 
   // The one place every mutation of a list or an active index funnels
   // through to redraw the strips, so persisting here needs no call site of
@@ -1012,7 +1024,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     recentPaths: () => recent,
     focusGroup,
     listChanged,
-    placeChanged: saveGroups,
+    placeChanged,
 
     setReadingView(groupId, on) {
       const group = workspace.groupById(groupId);
