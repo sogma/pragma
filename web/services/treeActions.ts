@@ -13,6 +13,7 @@ import {
   formatRootedPath,
   isLibraryPath,
   isLibraryRoot,
+  isWithin,
   type PathRoot,
   parseRootedPath,
   sameRoot,
@@ -47,6 +48,7 @@ import {
   type ChatImageRef,
   DRAGGED_ENTRY_TYPE,
   desktopFiles,
+  draggedPathInFlight,
   droppedChatImage,
   flattenTreeFilePaths,
   isEntryDrop,
@@ -178,10 +180,14 @@ export interface TreeActions {
   trash(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** The empty area below the rows, which takes a drop into `folder`. */
   acceptDrag(event: DragEvent): void;
-  dropInto(event: DragEvent, folder: string): void;
+  /** Resolves once what the drop brought has landed. */
+  dropInto(event: DragEvent, folder: string): Promise<void>;
   /** What a drop outside the trees takes: the rows a tree's own drag holds,
    * else the entry another surface's drag names. */
   draggedEntries(event: DragEvent): SpaceTreeNode[] | undefined;
+  /** The rooted paths of those same entries, read during `dragover` and
+   * left for the drop to take. */
+  draggedPaths(): string[] | undefined;
 }
 
 // The argument is the row under the pointer — null for empty tree space. A
@@ -211,6 +217,12 @@ export function parentPathOf(node: SpaceTreeNode | null, root: PathRoot = "space
 }
 
 const rootOf = (arg?: TreeTarget): PathRoot => arg?.root ?? "space";
+
+// A folder never goes into itself or one below it, and such a drop is
+// refused whole, never moving the rest of what was dragged without it.
+function intoItself(dragged: readonly SpaceTreeNode[], folder: string): boolean {
+  return dragged.some((entry) => entry.type === "directory" && isWithin(entry.path, folder));
+}
 
 // Names in a removal's text, quoted as its title quotes one: the first
 // ten, then how many more.
@@ -545,6 +557,13 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     return dragged?.length ? dragged : undefined;
   }
 
+  function draggedPaths(): string[] | undefined {
+    const held = drag.peek();
+    if (held?.length) return held.map((node) => node.path);
+    const inFlight = draggedPathInFlight();
+    return inFlight ? [formatRootedPath(inFlight)] : undefined;
+  }
+
   function entryDragged(event: DragEvent): SpaceTreeNode[] | undefined {
     const named = isEntryDrop(event) ? readDraggedPath(event) : undefined;
     if (!named?.path) return undefined;
@@ -578,14 +597,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
 
     const dragged = draggedInto(event, root);
     if (!dragged || dragged.some((entry) => entry.path === node.path)) return;
-
-    // Refuse to drop a folder into itself or one of its own descendants,
-    // whichever zone got us to that destination: the whole drop, never the
-    // rest of what was dragged without it.
-    const intoItself = (entry: SpaceTreeNode) =>
-      entry.type === "directory" &&
-      (destinationParentPath === entry.path || destinationParentPath.startsWith(`${entry.path}/`));
-    if (dragged.some(intoItself)) return;
+    if (intoItself(dragged, destinationParentPath)) return;
 
     if (zone !== "into" && dragged.every((entry) => dirnameOf(entry.path) === destinationParentPath)) {
       host.reorder?.(dragged, node, zone);
@@ -603,24 +615,20 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     if (event.dataTransfer) event.dataTransfer.dropEffect = treeDropEffect(event);
   }
 
-  function dropInto(event: DragEvent, folder: string): void {
+  // Everything the drop carries is read before the first await: its data is
+  // gone once the drop's handlers return.
+  async function dropInto(event: DragEvent, folder: string): Promise<void> {
     event.preventDefault();
     const { root } = parseRootedPath(folder);
     const host = hostOf(root);
     if (!host) return;
     const files = desktopFiles(event);
-    if (files.length) {
-      void importDroppedFiles(host, files, folder);
-      return;
-    }
+    if (files.length) return importDroppedFiles(host, files, folder);
     const image = droppedChatImage(event);
-    if (image) {
-      void saveDroppedImage(host, image, folder);
-      return;
-    }
+    if (image) return saveDroppedImage(host, image, folder);
     if (host.takeDrop?.(event, folder)) return;
     const dragged = draggedInto(event, root);
-    if (dragged) void moveEntries(host, dragged, folder);
+    if (dragged && !intoItself(dragged, folder)) await moveEntries(host, dragged, folder);
   }
 
   // ---- the right-click menu ---------------------------------------------
@@ -1009,5 +1017,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     acceptDrag,
     dropInto,
     draggedEntries,
+    draggedPaths,
   };
 }

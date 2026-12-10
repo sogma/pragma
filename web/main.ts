@@ -697,7 +697,8 @@ async function main(): Promise<void> {
     }),
   );
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
-  editorPanes.register(galleryPane({ commands, menus, contextMenu, tabs: () => tabs, dialog: () => dialog, formats }));
+  const galleryWiring = { commands, menus, contextMenu, treeActions: space.treeActions, formats };
+  editorPanes.register(galleryPane({ ...galleryWiring, tabs: () => tabs, dialog: () => dialog }));
   editorPanes.register(emptyPane({ menus, commands }));
   editorPanes.register(appletPane({ loadFile: fetchFile, injectRuntime: injectAppletRuntime, saveQueue }));
   // The tab session (services/tabs.ts): each group's tabs, focus, opening,

@@ -16,5 +16,10 @@ export function createDragHold<T>() {
       dragged = undefined;
       return item;
     },
+    /** What `take` would give, left held: for a target deciding during
+     * `dragover`, before the drop takes it. */
+    peek(): T | undefined {
+      return dragged;
+    },
   };
 }

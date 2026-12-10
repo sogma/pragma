@@ -77,8 +77,7 @@
   box-shadow: 5px 0 0 -2px var(--color-accent);
 }
 
-/* A folder tile files from outside Pragma would be copied into: the tree's
-   drop-into look. */
+/* A folder tile a drop would land in: the tree's drop-into look. */
 .gallery-tile.drag-over .gallery-tile-frame {
   background: var(--color-accent-bg);
   outline: 1px dashed var(--color-accent);

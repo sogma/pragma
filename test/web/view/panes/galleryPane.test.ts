@@ -8,7 +8,12 @@ import type {
   TableFileResponse,
   TextFileResponse,
 } from "../../../../web/core/apiClient.ts";
-import { CHAT_IMAGE_DRAG_TYPE, noteDragInFlight } from "../../../../web/core/paths.ts";
+import {
+  CHAT_IMAGE_DRAG_TYPE,
+  DRAGGED_ENTRY_TYPE,
+  noteDragInFlight,
+  SELECTION_DRAG_TYPE,
+} from "../../../../web/core/paths.ts";
 import { refresh as refreshSpaceTree } from "../../../../web/core/spaceTree.ts";
 import { PREVIEW_PAGE_MENU } from "../../../../web/filePreview.ts";
 import type { NamingSurface } from "../../../../web/lib/inlineEdit.ts";
@@ -182,6 +187,8 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     setLayout: vi.fn(async () => undefined),
     importFiles: vi.fn(async () => ({ imported: [], refused: [], failed: [], cancelled: false })),
     saveChatImage: vi.fn(async () => "lib:footage/copy.png"),
+    draggedPaths: () => undefined,
+    moveDropped: vi.fn(async () => undefined),
     writable: () => true,
     onRendered: vi.fn(),
     reportReadout: vi.fn(),
@@ -303,6 +310,7 @@ describe("a folder's open commands", () => {
       commands,
       menus,
       contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn() },
       tabs: () => tabs,
       dialog: vi.fn(),
       formats: createFormats(),
@@ -353,6 +361,7 @@ describe("the toolbar's Sort by", () => {
       commands,
       menus,
       contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn() },
       tabs: () => tabs,
       dialog: vi.fn(),
       formats: createFormats(),
@@ -1441,6 +1450,103 @@ describe("the gallery pane", () => {
       expect(alert).toHaveBeenCalledWith(expect.stringContaining("notes.docx"));
       expect(pane.selectedFile?.()).toBeUndefined();
       alert.mockRestore();
+    });
+  });
+
+  describe("entries dragged in from the tree or another gallery", () => {
+    // Over a tile, `clientX` is measured from its left edge.
+    function entryDrag(type: string, clientX = 0, kind = DRAGGED_ENTRY_TYPE): DragEvent {
+      const { event } = fakeDrag(type, { data: { [kind]: "file" } });
+      Object.defineProperty(event, "clientX", { value: clientX });
+      return event;
+    }
+    function dropOn(target: HTMLElement, clientX = 0, kind = DRAGGED_ENTRY_TYPE) {
+      const over = entryDrag("dragover", clientX, kind);
+      target.dispatchEvent(over);
+      const lit = target.closest(".gallery-tile")?.classList.contains("drag-over") ?? false;
+      const drop = entryDrag("drop", clientX, kind);
+      target.dispatchEvent(drop);
+      return { over, lit, drop };
+    }
+
+    beforeEach(() => vi.mocked(setLocalSort).mockClear());
+
+    it("moves them into the folder and selects the first to land, opening nothing", async () => {
+      const listFolder = vi.fn(async () => ({ entries: [file("a.png")], order: BY_NAME }));
+      const draggedPaths = () => ["lib:footage/day 1/shot.png"];
+      const { pane, deps, scroller } = setup([], { listFolder, draggedPaths });
+      await open(pane);
+      listFolder.mockResolvedValue({ entries: [file("a.png"), file("shot.png")], order: BY_NAME });
+
+      const { over, drop } = dropOn(scroller);
+      expect(over.defaultPrevented).toBe(true);
+      expect(over.dataTransfer?.dropEffect).toBe("move");
+      expect(drop.defaultPrevented).toBe(true);
+      expect(deps.moveDropped).toHaveBeenCalledWith(drop, "lib:footage");
+      await settle();
+      expect(pane.selectedFile?.()).toEqual({ path: "lib:footage/shot.png", previewing: false });
+      expect(deps.openEntry).not.toHaveBeenCalled();
+    });
+
+    it("moves a tree's selection or a tile into a folder tile, lit while over it, and selects that tile", async () => {
+      const draggedPaths = () => ["lib:footage/a.png", "lib:footage/day 1/shot.png"];
+      const { pane, deps } = setup([folder("day 2"), file("a.png")], { draggedPaths });
+      await open(pane);
+      const { over, lit } = dropOn(tileNamed(pane, "day 2"), 0, SELECTION_DRAG_TYPE);
+      expect(over.dataTransfer?.dropEffect).toBe("move");
+      expect(lit).toBe(true);
+      expect(tileNamed(pane, "day 2").classList.contains("drag-over")).toBe(false);
+      expect(deps.moveDropped).toHaveBeenCalledWith(expect.anything(), "lib:footage/day 2");
+      await settle();
+      expect(pane.selectedFile?.()?.path).toBe("lib:footage/day 2");
+    });
+
+    it("refuses what a drop on the folder's tree row would refuse", async () => {
+      let dragged = ["notes/a.md"];
+      const { pane, deps, scroller } = setup([folder("day 2"), file("a.png")], { draggedPaths: () => dragged });
+      await open(pane);
+      const refused = (target: HTMLElement) => {
+        const { over, lit, drop } = dropOn(target);
+        return [over.dataTransfer?.dropEffect, lit, drop.defaultPrevented];
+      };
+      // Another root's entry, which would be a copy.
+      expect(refused(scroller)).toEqual(["none", false, false]);
+      // A folder into itself.
+      dragged = ["lib:footage/day 2"];
+      expect(refused(tileNamed(pane, "day 2"))).toEqual(["none", false, false]);
+      // An entry already in the folder.
+      dragged = ["lib:footage/a.png"];
+      expect(refused(scroller)).toEqual(["none", false, false]);
+      expect(deps.moveDropped).not.toHaveBeenCalled();
+
+      const readOnly = setup([folder("day 2")], {
+        draggedPaths: () => ["lib:footage/day 1/shot.png"],
+        writable: () => false,
+      });
+      await open(readOnly.pane);
+      expect(refused(tileNamed(readOnly.pane, "day 2"))).toEqual(["none", false, false]);
+      expect(readOnly.deps.moveDropped).not.toHaveBeenCalled();
+    });
+
+    it("in manual order, arranges from a folder tile's outer quarters and moves into its middle", async () => {
+      const listing = [file("a.png"), folder("day 2"), file("c.png")];
+      const { pane, deps } = setup(listing, {
+        listFolder: vi.fn(async () => ({ entries: listing, order: MANUAL })),
+        draggedPaths: () => ["lib:footage/a.png"],
+      });
+      await open(pane);
+      const day = tileNamed(pane, "day 2");
+      day.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+      noteDragInFlight("lib:footage/a.png");
+
+      day.dispatchEvent(entryDrag("dragover", 90));
+      expect([day.classList.contains("drop-after"), day.classList.contains("drag-over")]).toEqual([true, false]);
+      day.dispatchEvent(entryDrag("dragover", 50));
+      expect([day.classList.contains("drop-after"), day.classList.contains("drag-over")]).toEqual([false, true]);
+      day.dispatchEvent(entryDrag("drop", 50));
+      noteDragInFlight(undefined);
+      expect(deps.moveDropped).toHaveBeenCalledWith(expect.anything(), "lib:footage/day 2");
+      expect(setLocalSort).not.toHaveBeenCalled();
     });
   });
 

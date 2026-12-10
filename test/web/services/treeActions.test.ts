@@ -395,6 +395,40 @@ describe("dropping", () => {
     expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "a.md" }], expect.any(Function));
   });
 
+  // Another surface's drop into a folder, a gallery's, waits on the move.
+  it("resolves a drop into a folder once the move and the tree's refresh are done", async () => {
+    const { actions, tree } = harness();
+    actions.editing().onDragStart([note]);
+    await actions.dropInto(drop(), "other");
+    expect(tree.refresh).toHaveBeenCalled();
+  });
+
+  it("refuses a folder dropped into itself or below it there too, the whole drop", async () => {
+    const { actions, deps } = harness();
+    actions.editing().onDragStart([notes, file("other/c.md")]);
+    await actions.dropInto(drop(), "notes/inner");
+    expect(deps.move).not.toHaveBeenCalled();
+  });
+
+  it("reads the paths a drag carries without taking them from the drop", () => {
+    const { actions, deps } = harness();
+    expect(actions.draggedPaths()).toBeUndefined();
+    actions.editing().onDragStart([note, file("other/c.md")]);
+    expect(actions.draggedPaths()).toEqual(["notes/a.md", "other/c.md"]);
+    actions.dropInto(drop(), "");
+    expect(deps.move).toHaveBeenCalledWith(
+      [
+        { from: "notes/a.md", to: "a.md" },
+        { from: "other/c.md", to: "c.md" },
+      ],
+      expect.any(Function),
+    );
+    // A tile's drag, which no tree holds, is the entry in flight.
+    noteDragInFlight("lib:one/notes/a.md");
+    expect(actions.draggedPaths()).toEqual(["lib:one/notes/a.md"]);
+    noteDragInFlight(undefined);
+  });
+
   it("forgets a drag that ended without a drop", () => {
     const { actions, deps } = harness();
     actions.editing().onDragStart([note]);
