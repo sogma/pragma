@@ -186,6 +186,57 @@ test("unmarks the open file's row while a folder's gallery or a blank tab has fo
   await expect(pills).toHaveCount(before);
 });
 
+// The space around a gallery's tiles stands for the folder shown, so what its
+// menu makes lands there, named on a tile.
+test("creates a folder and a note from a right-click on a gallery's empty space", async ({ page, request }) => {
+  const folder = `gallery-${Date.now()}`;
+  const data = { parentPath: "", name: folder, type: "directory" };
+  expect((await request.post("/api/space/create", { data })).ok()).toBe(true);
+
+  // Opening the note unfolds its folder in the tree, and a fold stays for
+  // later tests, so the folder goes again: rows they look for stay drawn.
+  try {
+    await page.goto("/");
+    const pills = page.locator(".editor-group-tabs").first().locator(".editor-tab");
+    await (await treeRow(page, folder)).click({ button: "right" });
+    await page.locator(".context-menu button", { hasText: "Open in new tab" }).click();
+    const gallery = page.locator(".editor-gallery");
+    await expect(gallery).toContainText("Nothing in this folder to show.");
+
+    // Bottom right: clear of the tiles, which fill from the top left.
+    const scroller = gallery.locator(".gallery-scroll");
+    const rightClickEmpty = async () => {
+      const box = await scroller.boundingBox();
+      if (!box) throw new Error("the gallery has no box");
+      await scroller.click({ button: "right", position: { x: box.width - 30, y: box.height - 30 } });
+    };
+    await rightClickEmpty();
+    await page.locator(".context-menu button", { hasText: "New Folder" }).click();
+    const field = gallery.locator(".gallery-tile-field");
+    await expect(field).toBeFocused();
+    await field.fill("Shots");
+    await field.press("Enter");
+    await expect(gallery.locator(".gallery-tile-name", { hasText: "Shots" })).toBeVisible();
+
+    await rightClickEmpty();
+    await page.locator(".context-menu button", { hasText: "New Note" }).click();
+    await expect(field).toBeFocused();
+    await field.fill("Ideas");
+    await field.press("Enter");
+    await expect(pills.filter({ hasText: "Ideas" })).toHaveClass(/\bactive\b/);
+    expect((await request.get(`/api/file?path=${encodeURIComponent(`${folder}/Ideas.md`)}`)).ok()).toBe(true);
+
+    // Later tests restore this layout, so the tabs opened here go again.
+    for (const name of ["Ideas", folder]) {
+      await pills.filter({ hasText: name }).click();
+      await page.locator(".editor-tab.active .editor-tab-close").click();
+      await expect(pills.filter({ hasText: name })).toHaveCount(0);
+    }
+  } finally {
+    await request.post("/api/space/delete", { data: { path: folder, trash: false } });
+  }
+});
+
 // A trashed note opens from its Trash row to be read, the row marked while it
 // shows, and its tab follows it back into the space, where it edits again.
 test("previews a trashed note from its Trash row, then follows it out of the trash", async ({ page, request }) => {

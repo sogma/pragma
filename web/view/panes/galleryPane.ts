@@ -381,6 +381,9 @@ export interface GalleryPane extends EditorPane {
   refresh(): void;
   /** The folder shown, for its Sort by; undefined until it is listed. */
   sortTarget(): SortByTarget | undefined;
+  /** The tree's argument for the space around the tiles: what it makes
+   * lands in the folder shown, its name typed on a tile. */
+  createTarget(): TreeTarget | undefined;
 }
 
 export function isGalleryPane(pane: EditorPane): pane is GalleryPane {
@@ -888,6 +891,9 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     let index: number;
     if (ask.kind === "create") {
       if (ask.pending.parentPath !== folderPath) return;
+      // A tab's right-click offers the creates while a preview covers the
+      // tiles, which would hide the field.
+      if (preview.shownIndex() !== undefined) preview.close(false);
       field = nameField(ask.pending.initialName ?? "", createPlaceholder(ask.pending), (value) => value);
       rebuild();
       index = entries.indexOf(ask.slot);
@@ -1315,6 +1321,11 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
         dialogHost: deps.dialogHost,
       };
     },
+    createTarget() {
+      if (folderPath === undefined) return undefined;
+      const { root } = parseRootedPath(folderPath);
+      return { ...(isLibraryRoot(root) ? { root } : {}), node: null, top: folderPath, naming };
+    },
     // A tile size is one setting for every folder; picking one also lays
     // this folder out as tiles.
     layout: {
@@ -1380,8 +1391,9 @@ export interface GalleryWiring {
   commands: CommandRegistry;
   menus: MenuRegistry;
   contextMenu: ContextMenuService;
-  /** The trees' drop into a folder, which a drop on a gallery is. */
-  treeActions: Pick<TreeActions, "draggedPaths" | "dropInto">;
+  /** The trees' drop into a folder, which a drop on a gallery is, and their
+   * creates, which the toolbar's menu offers for the folder shown. */
+  treeActions: Pick<TreeActions, "draggedPaths" | "dropInto" | "createItems">;
   /** A getter: the tab session is built after the panes are registered. */
   tabs(): Pick<Tabs, "openEntry" | "openFolder" | "openFolderToSide" | "openSpacePath">;
   /** For Sort by's property picker. */
@@ -1467,7 +1479,13 @@ function registerGalleryCommands(wiring: GalleryWiring): void {
       return target ? sortByItems(target, wiring.dialog) : [];
     },
   };
-  menus.register("editor.toolbar", (context) => (context.tab.kind === "gallery" ? [sortBy] : []));
+  // A right-click on the space around the tiles opens this menu too, so the
+  // tree's creates lead it, made in the folder shown.
+  menus.register("editor.toolbar", (context) => {
+    if (context.tab.kind !== "gallery") return [];
+    const arg = context.pane && isGalleryPane(context.pane) ? context.pane.createTarget() : undefined;
+    return [...(arg ? wiring.treeActions.createItems({ arg }) : []), sortBy];
+  });
 }
 
 const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: [] } as const;

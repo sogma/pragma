@@ -50,6 +50,7 @@ import {
   desktopFiles,
   draggedPathInFlight,
   droppedChatImage,
+  type EntryGlyph,
   flattenTreeFilePaths,
   isEntryDrop,
   joinSpacePath,
@@ -192,6 +193,10 @@ export interface TreeActions {
   /** The rooted paths of those same entries, read during `dragover` and
    * left for the drop to take. */
   draggedPaths(): string[] | undefined;
+  /** The tree menu's New Note, New Folder and New rows. `arg` names where
+   * they make for a menu whose own argument names something else, as a
+   * gallery's ⋮ does. `icons` for a menu whose every row wears one. */
+  createItems(options?: { arg?: TreeTarget; icons?: boolean }): MenuItem[];
 }
 
 // The argument is the row under the pointer — null for empty tree space. A
@@ -207,7 +212,8 @@ export interface TreeActions {
 export type TreeTarget = {
   root?: PathRoot;
   node: SpaceTreeNode | null;
-  /** The folder a zoomed tree lists at its top, which its empty space stands for. */
+  /** The folder the empty space around the rows stands for: a zoomed tree's
+   * top, or the folder a gallery shows. */
   top?: string;
   naming?: NamingSurface;
   /** Set when that surface sits in an editor group: a dialog the command
@@ -780,6 +786,44 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   const onTile = (arg: unknown) => (arg as TreeTarget | undefined)?.naming !== undefined;
   const newTabClicks = (_: CommandContext, arg: unknown) =>
     onTile(arg) ? NEW_TAB_CLICKS : NEW_TAB_CLICKS_WHERE_MOD_SELECTS;
+  // A flyout's rows run with the menu's argument, not their parent row's, so
+  // `arg` rides on every row, the flyout's included.
+  function createItems(options: { arg?: TreeTarget; icons?: boolean } = {}): MenuItem[] {
+    const { arg, icons = false } = options;
+    const on = arg ? { arg } : {};
+    const glyph = (token: string) => (icons ? { glyph: token } : {});
+    const kind = (entry: EntryGlyph) => (icons ? { className: SLOT_SIZED, entryIcon: { glyph: entry } } : {});
+    return [
+      { command: "tree.newNote", group: "create", ...glyph("var(--icon-file-plus)"), ...on },
+      { command: "tree.newFolder", group: "create", ...glyph("var(--icon-folder-plus)"), ...on },
+      {
+        label: "New",
+        group: "new",
+        ...glyph("var(--icon-square-plus)"),
+        // No Applet here: an Applet is code, written or copied in, so there is
+        // no empty one worth seeding.
+        submenu: [
+          { command: "tree.newTable", label: "Table", ...kind("table"), ...on },
+          { command: "tree.newFlow", label: "Flow", ...kind("flow"), ...on },
+          { command: "tree.newClass", label: "Class", ...kind("class"), ...on },
+          {
+            label: "Template",
+            group: "template",
+            ...glyph("var(--icon-template)"),
+            ...on,
+            when: (context, target) => seedsHere(context, target as TreeTarget) && !amongPresets(target as TreeTarget),
+            search: (_, target) =>
+              presetSearch(deps.templateSources(), "Search templates", (row) =>
+                templateLeaf(row, target as TreeTarget),
+              ),
+            submenu: (_, target) =>
+              presetMenuItems(deps.templateSources(), (row) => templateLeaf(row, target as TreeTarget)),
+          },
+          { command: "tree.newSite", label: "Site…", group: "site", ...kind("site"), ...on },
+        ],
+      },
+    ];
+  }
   // Every row wears an icon, so the labels keep one column whichever rows show.
   menus.register("tree", [
     { command: "editor.openInNewTab", group: "open", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
@@ -791,30 +835,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "tree.rename", group: "bookmark", glyph: RENAME, when: notFolderRow },
     { command: "bookmarks.add", group: "bookmark", glyph: BOOKMARK, when: notFolderRow },
     { command: "bookmarks.edit", group: "bookmark", glyph: BOOKMARK, when: notFolderRow },
-    { command: "tree.newNote", group: "create", glyph: "var(--icon-file-plus)" },
-    { command: "tree.newFolder", group: "create", glyph: "var(--icon-folder-plus)" },
-    {
-      label: "New",
-      group: "new",
-      glyph: "var(--icon-square-plus)",
-      // No Applet here: an Applet is code, written or copied in, so there is
-      // no empty one worth seeding.
-      submenu: [
-        { command: "tree.newTable", label: "Table", className: SLOT_SIZED, entryIcon: { glyph: "table" } },
-        { command: "tree.newFlow", label: "Flow", className: SLOT_SIZED, entryIcon: { glyph: "flow" } },
-        { command: "tree.newClass", label: "Class", className: SLOT_SIZED, entryIcon: { glyph: "class" } },
-        {
-          label: "Template",
-          group: "template",
-          glyph: "var(--icon-template)",
-          when: (context, arg) => seedsHere(context, arg as TreeTarget) && !amongPresets(arg as TreeTarget),
-          search: (_, arg) =>
-            presetSearch(deps.templateSources(), "Search templates", (row) => templateLeaf(row, arg as TreeTarget)),
-          submenu: (_, arg) => presetMenuItems(deps.templateSources(), (row) => templateLeaf(row, arg as TreeTarget)),
-        },
-        { command: "tree.newSite", label: "Site…", group: "site", className: SLOT_SIZED, entryIcon: { glyph: "site" } },
-      ],
-    },
+    ...createItems({ icons: true }),
     { command: "site.settings", group: "site", className: SLOT_SIZED, entryIcon: { glyph: "site" } },
     { command: "gallery.openFolder", group: "view", glyph: "var(--icon-square-arrow-out)", when: isDirectory },
     { command: "gallery.openFolderInNewTab", group: "view", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
@@ -1075,5 +1096,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     dropInto,
     draggedEntries,
     draggedPaths,
+    createItems,
   };
 }

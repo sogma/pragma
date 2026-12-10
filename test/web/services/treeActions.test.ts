@@ -239,6 +239,28 @@ describe("creating", () => {
     expect(tree.bringIntoView).not.toHaveBeenCalled();
   });
 
+  // A gallery's ⋮ holds these rows with its own target, which no menu
+  // argument carries: the flyout's rows need it as much as New Note does.
+  it("offers the tree's creates for a folder another surface shows, each made there", async () => {
+    const { actions, commands, menus } = harness();
+    const naming = { rename: vi.fn(), create: vi.fn() };
+    const shown: TreeTarget = { node: null, top: "notes", naming };
+    const items = menus.resolveItems(actions.createItems({ arg: shown }), emptyContext);
+    expect(items.map((item) => item.label)).toEqual(["New Note", "New Folder", "New"]);
+    expect(items[2].submenu?.map((item) => item.label)).toEqual(["Table", "Flow", "Class"]);
+    const rows = [...items, ...(items[2].submenu ?? [])];
+    for (const item of rows.filter((row) => row.command)) expect(item.arg).toBe(shown);
+    // Bare among a menu's rows that wear none.
+    expect(rows.filter((row) => row.icon)).toEqual([]);
+
+    await commands.run("tree.newTable", emptyContext, items[2].submenu?.[0].arg);
+    expect(naming.create).toHaveBeenCalledWith(
+      { parentPath: "notes", type: "file", kind: "table" },
+      expect.any(Function),
+    );
+    expect(actions.editing().pendingCreate).toBeUndefined();
+  });
+
   it("creates in the focused file's folder when no row is named, bringing that folder into view", () => {
     const { commands, actions, tree } = harness();
     commands.run("tree.newNote", tabOn("notes/a.md"));
@@ -716,6 +738,22 @@ describe("a library's tree", () => {
 
     setLibraryPermissions([{ ...writable, access: "read-only" } as LibraryRow]);
     expect(labels(onRow(libraryNotes))).toEqual([]);
+  });
+
+  it("offers a library folder another surface shows only the creates its library takes", () => {
+    const { actions, menus } = harness();
+    const shown: TreeTarget = {
+      root: one,
+      node: null,
+      top: "lib:one/batch",
+      naming: { rename: vi.fn(), create: vi.fn() },
+    };
+    const labels = () =>
+      menus.resolveItems(actions.createItems({ arg: shown }), emptyContext).map((item) => item.label);
+    expect(labels()).toEqual(["New Note", "New Folder"]);
+
+    setLibraryPermissions([{ ...writable, access: "read-only" } as LibraryRow]);
+    expect(labels()).toEqual([]);
   });
 
   it("names the library's own trash, and what a folder holds without a count", async () => {

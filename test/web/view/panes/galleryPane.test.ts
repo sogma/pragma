@@ -24,6 +24,7 @@ import { setLocalSort } from "../../../../web/services/folderSorts.ts";
 import { createFormats } from "../../../../web/services/formats.ts";
 import { createMenus } from "../../../../web/services/menus.ts";
 import type { ThumbnailRenderer } from "../../../../web/services/thumbnails.ts";
+import type { TreeTarget } from "../../../../web/services/treeActions.ts";
 import { MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
 import {
   createGalleryPane,
@@ -311,7 +312,7 @@ describe("a folder's open commands", () => {
       commands,
       menus,
       contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
-      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn() },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn(), createItems: vi.fn(() => []) },
       tabs: () => tabs,
       dialog: vi.fn(),
       formats: createFormats(),
@@ -362,7 +363,7 @@ describe("the toolbar's Sort by", () => {
       commands,
       menus,
       contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
-      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn() },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn(), createItems: vi.fn(() => []) },
       tabs: () => tabs,
       dialog: vi.fn(),
       formats: createFormats(),
@@ -386,6 +387,33 @@ describe("the toolbar's Sort by", () => {
       ["Manual order", false, undefined, undefined],
       ["Property…", false, undefined, undefined],
     ]);
+  });
+});
+
+describe("the toolbar's creates", () => {
+  it("leads with the tree's creates for the folder shown, before Sort by", async () => {
+    const commands = createCommands();
+    const menus = createMenus(commands);
+    const createItems = vi.fn(({ arg }: { arg?: TreeTarget } = {}) => [{ label: "New Note", arg, run: vi.fn() }]);
+    galleryPane({
+      commands,
+      menus,
+      contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn(), createItems },
+      tabs: () => ({ openEntry: vi.fn(), openFolder: vi.fn(), openFolderToSide: vi.fn(), openSpacePath: vi.fn() }),
+      dialog: vi.fn(),
+      formats: createFormats(),
+    });
+    const { pane } = setup([file("a.png")]);
+    await open(pane);
+
+    const context: CommandContext = { tab: { kind: "gallery", path: "lib:footage" }, pane };
+    const items = menus.resolve("editor.toolbar", context);
+    expect(items.map((item) => item.label)).toEqual(["New Note", "Sort by"]);
+    expect(createItems).toHaveBeenCalledWith({ arg: pane.createTarget() });
+    expect(items[0].arg).toMatchObject({ node: null, top: "lib:footage" });
+
+    expect(menus.resolve("editor.toolbar", { tab: { kind: "empty" }, pane: undefined })).toEqual([]);
   });
 });
 
@@ -1817,6 +1845,26 @@ describe("the gallery pane", () => {
     naming.create({ parentPath: "lib:footage", type: "directory" }, submit);
     expect(fieldOf(pane)?.placeholder).toBe("Folder name");
     expect(fieldOf(pane)?.closest<HTMLElement>(".gallery-tile")?.dataset.index).toBe("0");
+  });
+
+  // What the toolbar's menu makes, which a right-click on the space around
+  // the tiles opens, lands in the folder shown and is named on its tile.
+  it("names a create from the space around the tiles in the folder shown, closing a preview", async () => {
+    const { pane } = setup([folder("day 1"), file("frame.png")]);
+    await open(pane);
+    tileNamed(pane, "frame").click();
+    const preview = pane.element.querySelector(".file-preview") as HTMLElement;
+    expect(preview.hidden).toBe(false);
+
+    const target = pane.createTarget();
+    expect(target).toEqual({ root: { library: "footage" }, node: null, top: "lib:footage", naming: expect.anything() });
+    target?.naming?.create({ parentPath: "lib:footage", type: "file", kind: "note" }, vi.fn());
+    expect(preview.hidden).toBe(true);
+    expect(fieldOf(pane)?.placeholder).toBe("Note name");
+    expect(document.activeElement).toBe(fieldOf(pane));
+
+    await open(pane, "scenes");
+    expect(pane.createTarget()).toEqual({ node: null, top: "scenes", naming: expect.anything() });
   });
 
   // As the tree opens a folder to show the row it adds there.
