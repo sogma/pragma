@@ -45,7 +45,13 @@ export interface StagePreview {
   /** Shows `pictures[index]` over the editor, the arrows stepping through
    * `pictures`, each still on this computer. */
   showPictures(pictures: readonly LocalPicture[], index: number, context?: string, regions?: RegionsAt): void;
+  /** Closes the preview if it shows `file`, saying whether it did. */
+  closeIfShowing(file: StageFile): boolean;
 }
+
+/** One thing the preview shows: a root's entry by its path, one of a chat's
+ * images, or a picture still on this computer by its address. */
+export type StageFile = { path: string } | ChatImageRef | { url: string };
 
 /** A picture still on this computer: its file's name, and the address the
  * browser shows it from. */
@@ -73,6 +79,7 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
   // source.
   const previews = new Map<Source, FilePreview>();
   let shown: FilePreview | undefined;
+  let shownSource: Source = "files";
 
   // Takes no press itself, so nothing is covered but by the backdrop; it
   // holds focus for the preview's keys. Fixed over what it covers, as the
@@ -167,6 +174,7 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
     const preview = previewOf(source);
     if (shown !== preview) shown?.close(false);
     shown = preview;
+    shownSource = source;
     place();
     preview.show(index);
   }
@@ -199,6 +207,19 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
         return { path, name: picture.name };
       });
       show("pictures", files, index, seenIn, regions);
+    },
+    closeIfShowing(asked) {
+      const index = shown?.shownIndex();
+      const file = index === undefined ? undefined : lists[shownSource][index];
+      if (!shown || !file) return false;
+      const showing =
+        "chat" in asked
+          ? shownSource === "chat" && chat === asked.chat && file.path === asked.name
+          : "url" in asked
+            ? shownSource === "pictures" && pictureUrls.get(file.path) === asked.url
+            : shownSource === "files" && file.path === asked.path;
+      if (showing) shown.close();
+      return showing;
     },
   };
 }

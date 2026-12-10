@@ -565,7 +565,12 @@ describe("what a turn carries", () => {
     });
 
     it("shows a picture in the chat's scope, whatever tab is focused", () => {
-      const stagePreview = { showFiles: vi.fn(), showChatImages: vi.fn(), showPictures: vi.fn() };
+      const stagePreview = {
+        showFiles: vi.fn(),
+        showChatImages: vi.fn(),
+        showPictures: vi.fn(),
+        closeIfShowing: vi.fn(() => false),
+      };
       setup("suggesting", { stagePreview });
       look("cast", "cast");
       dropOnComposer({ files: [new File(["fox"], "fox.png", { type: "image/png" })] });
@@ -1608,7 +1613,12 @@ describe("an image card", () => {
   });
 
   it("opens a reference's picture in the preview, a space's with the card's others, a chat's with the chat's", async () => {
-    const stagePreview = { showFiles: vi.fn(), showChatImages: vi.fn(), showPictures: vi.fn() };
+    const stagePreview = {
+      showFiles: vi.fn(),
+      showChatImages: vi.fn(),
+      showPictures: vi.fn(),
+      closeIfShowing: vi.fn(() => false),
+    };
     setup("suggesting", { stagePreview });
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();
@@ -1856,6 +1866,43 @@ describe("an image card", () => {
     press("Escape");
     expect(box?.querySelector<HTMLElement>(".file-preview")?.hidden).toBe(true);
     expect(document.activeElement).not.toBe(box);
+  });
+
+  it("closes the preview at a click on the image it shows, and shows another image clicked instead", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(withReferences);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 1.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 2.png"));
+    cardButton("Generate again")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(2));
+    const box = document.querySelector<HTMLElement>("#pane-host > .stage-preview");
+    // One view to each kind of file, a chat's images and a space's entries.
+    const shownView = () => box?.querySelector<HTMLElement>(".file-preview:not([hidden])");
+    const open = () => shownView() != null;
+    const shownName = () => shownView()?.querySelector(".media-hud-name")?.textContent;
+    const click = (at: number) => (tiles()[at].querySelector("img") as HTMLImageElement).click();
+
+    click(0);
+    expect([open(), shownName()]).toEqual([true, "by night 1.png"]);
+    click(1);
+    expect([open(), shownName()]).toEqual([true, "by night 2.png"]);
+    click(1);
+    expect(open()).toBe(false);
+    click(1);
+    expect([open(), shownName()]).toEqual([true, "by night 2.png"]);
+    // Stepped to another image, the preview closes at a click on that one.
+    box?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    click(0);
+    expect(open()).toBe(false);
+
+    // A card's reference from the space closes the same way.
+    const reference = () => lastCard()?.querySelector<HTMLImageElement>(".chat-image-ref-picture");
+    reference()?.click();
+    expect([open(), shownName()]).toEqual([true, "fox.png"]);
+    reference()?.click();
+    expect(open()).toBe(false);
   });
 
   it("reopens a card with its images and their copies, and nothing to generate", async () => {

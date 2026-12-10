@@ -66,6 +66,26 @@ describe("createStagePreview", () => {
     expect(shown()).toEqual([true, false]);
   });
 
+  it("closes at the ask only when it shows that very file, of its own kind", () => {
+    const { preview, shown } = setUp();
+    expect(preview.closeIfShowing({ path: "renders/dawn.png" })).toBe(false);
+
+    preview.showFiles(["renders/dawn.png", "renders/dusk.png"], 0);
+    expect(preview.closeIfShowing({ path: "renders/dusk.png" })).toBe(false);
+    expect(preview.closeIfShowing({ chat: "c1", name: "renders/dawn.png" })).toBe(false);
+    expect(preview.closeIfShowing({ path: "renders/dawn.png" })).toBe(true);
+    expect(shown()).toEqual([false]);
+
+    preview.showChatImages([{ chat: "c1", name: "fox.png" }], 0);
+    expect(preview.closeIfShowing({ chat: "c2", name: "fox.png" })).toBe(false);
+    expect(preview.closeIfShowing({ chat: "c1", name: "fox.png" })).toBe(true);
+
+    preview.showPictures([{ name: "a.png", url: "blob:a" }], 0);
+    expect(preview.closeIfShowing({ url: "blob:b" })).toBe(false);
+    expect(preview.closeIfShowing({ url: "blob:a" })).toBe(true);
+    expect(shown()).toEqual([false, false, false]);
+  });
+
   it("covers the tab strips and the groups as one box", () => {
     const { host, strips, preview, boxes } = setUp();
     const at = (left: number, top: number, width: number, height: number) => () =>

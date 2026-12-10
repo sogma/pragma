@@ -142,7 +142,7 @@ export interface ChatDeps {
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** Shows a chat's image over the open tab, at a size the chat has no
    * room for. */
-  stagePreview: Pick<StagePreview, "showFiles" | "showChatImages" | "showPictures">;
+  stagePreview: Pick<StagePreview, "showFiles" | "showChatImages" | "showPictures" | "closeIfShowing">;
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
@@ -217,11 +217,16 @@ export function wireChat(deps: ChatDeps): Chat {
   // first shows, for the arrows to step through. Each picture is seen in the
   // chat's scope, whatever tab is focused. The one going with the turn, when
   // opened from its chip, takes its regions there.
+  //
+  // The preview leaves the chat in view, so a click on what it already shows
+  // closes it, as Space does there; a click on anything else shows that.
+  const preview = deps.stagePreview;
   const openChatImage = (image: ChatImageRef, regions?: RegionEditing) => {
+    if (preview.closeIfShowing(image)) return;
     const shown = messages.querySelectorAll<HTMLElement>(".chat-image, .chat-attached.sent [data-image]");
     const names = [...new Set([...shown].map((each) => each.dataset.image ?? ""))];
     if (!names.includes(image.name)) names.splice(0, names.length, image.name);
-    deps.stagePreview.showChatImages(
+    preview.showChatImages(
       names.map((name) => ({ chat: image.chat, name })),
       names.indexOf(image.name),
       showing.scope,
@@ -230,8 +235,14 @@ export function wireChat(deps: ChatDeps): Chat {
   };
   const openAttached: AttachmentOpen = {
     chatImage: openChatImage,
-    entry: (path, regions) => deps.stagePreview.showFiles([path], 0, showing.scope, () => regions),
-    pictures: (pictures, index, regions) => deps.stagePreview.showPictures(pictures, index, showing.scope, regions),
+    entry: (path, regions) => {
+      if (!preview.closeIfShowing({ path })) preview.showFiles([path], 0, showing.scope, () => regions);
+    },
+    pictures: (pictures, index, regions) => {
+      if (!preview.closeIfShowing({ url: pictures[index]?.url ?? "" })) {
+        preview.showPictures(pictures, index, showing.scope, regions);
+      }
+    },
     library: openLibraryProperties,
   };
   const attachments = wireComposerAttachments(
@@ -323,7 +334,9 @@ export function wireChat(deps: ChatDeps): Chat {
     contextMenu: deps.contextMenu,
     drawn,
     open: openChatImage,
-    openFiles: (paths, index) => deps.stagePreview.showFiles(paths, index, showing.scope),
+    openFiles: (paths, index) => {
+      if (!preview.closeIfShowing({ path: paths[index] ?? "" })) preview.showFiles(paths, index, showing.scope);
+    },
   });
 
   // The chat each scope shows, and every chat shown this session by id, so
