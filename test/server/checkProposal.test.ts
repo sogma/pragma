@@ -123,14 +123,15 @@ describe("checkProposal", () => {
     });
   });
 
-  it("shows a Flow it fills nothing into as the model wrote it", async () => {
+  it("writes a Flow it fills nothing into as its editor would, whatever layout the model chose", async () => {
     const graph = { nodes: [node("p", "prompt", { text: "x" })], edges: [] };
     const proposal = flow({ nodes: [], edges: [] }).replace(
-      /<script type="application\/json" data-role="graph">.*<\/script>/,
-      `<script type="application/json" data-role="graph">${JSON.stringify(graph, null, 2)}</script>`,
+      /<script type="application\/json" data-role="graph">[\s\S]*?<\/script>/,
+      `<script type="application/json" data-role="graph">${JSON.stringify(graph)}</script>`,
     );
+    expect(proposal).toContain('"nodes":[{"id":"p"');
     expect(await checkProposal(space, "story.flow.html", proposal)).toEqual({
-      content: proposal,
+      content: flow(graph),
       problems: [],
       needs: [],
     });

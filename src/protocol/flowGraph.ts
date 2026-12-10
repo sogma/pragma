@@ -54,6 +54,28 @@ function readAppModeSize(value: unknown): AppModeSize | undefined {
   return { columns: candidate.columns, rows: candidate.rows };
 }
 
+// The order a node's fields are read in, and so written in. Without it a
+// field a toggle removes and sets again moves to the node's end, and back at
+// the first save after the Flow is opened again: a diff nobody made.
+export const NODE_FIELDS: readonly (keyof FlowNodeInstance)[] = [
+  "id",
+  "type",
+  "typeVersion",
+  "position",
+  "config",
+  "size",
+  "label",
+  "comment",
+  "color",
+  "collapsed",
+  "settingsFolded",
+  "unusedPinsHidden",
+  "mode",
+  "exposed",
+  "appModeOrder",
+  "appModeSize",
+];
+
 function readNodes(value: unknown): FlowNodeInstance[] {
   if (!Array.isArray(value)) return [];
   const nodes: FlowNodeInstance[] = [];

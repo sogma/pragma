@@ -99,9 +99,9 @@ async function checkKind(lookup: Lookup, relativePath: string, content: string, 
   return { content, problems: [] };
 }
 
-// A Flow the host fills in is written as its editor writes one. One it fills
-// nothing into is shown as the model wrote it, since writing it again would
-// only reorder its keys and put that noise in an edit's diff.
+// A Flow is written as its editor writes one, filled in or not: a model's own
+// layout would show an edit of one setting as a rewrite of the whole graph,
+// and the editor's next save would rewrite it again.
 async function checkFlow(lookup: Lookup, relativePath: string, content: string): Promise<Checked> {
   const file = parseFlowFile(content);
   if (!file) {
@@ -121,10 +121,9 @@ async function checkFlow(lookup: Lookup, relativePath: string, content: string):
   }
   problems.push(...(await pathProblems(lookup, flowDir, graph)), ...flowAuthoringProblems(graph));
 
-  const filled = JSON.stringify(graph) !== JSON.stringify(file.graph);
   const { version, name, metadata } = file;
   return {
-    content: filled ? serializeFlowFile({ version, name, metadata, graph }) : content,
+    content: serializeFlowFile({ version, name, metadata, graph }),
     problems: [...new Set(problems)],
   };
 }

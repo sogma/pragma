@@ -1,3 +1,4 @@
+import { NODE_FIELDS } from "./flowGraph.ts";
 import { metadataBlock } from "./tableHtml.ts";
 import type { FlowFile, FlowGraph, FlowNodeInstance } from "./types.ts";
 
@@ -56,19 +57,33 @@ const json = (value: unknown): string => JSON.stringify(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function fields(record: object, indent: string, write: (key: string, value: unknown) => string): string {
-  return Object.entries(record)
+type Entry = [key: string, value: unknown];
+
+function fields(entries: Entry[], indent: string, write: (key: string, value: unknown) => string): string {
+  return entries
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => `${indent}${json(key)}: ${write(key, value)}`)
     .join(",\n");
 }
 
+// Known fields in the reader's order, then any other in its own.
+function nodeEntries(node: FlowNodeInstance): Entry[] {
+  const known = new Set<string>(NODE_FIELDS);
+  return [
+    ...NODE_FIELDS.map((key): Entry => [key, node[key]]),
+    ...Object.entries(node).filter(([key]) => !known.has(key)),
+  ];
+}
+
 function nodeText(node: FlowNodeInstance): string {
   const config = (value: Record<string, unknown>) => {
-    const body = fields(value, "      ", (_key, setting) => json(setting));
+    const body = fields(Object.entries(value), "      ", (_key, setting) => json(setting));
     return body ? `{\n${body}\n    }` : "{}";
   };
-  return `{\n${fields(node, "    ", (key, value) => (key === "config" && isRecord(value) ? config(value) : json(value)))}\n  }`;
+  const body = fields(nodeEntries(node), "    ", (key, value) =>
+    key === "config" && isRecord(value) ? config(value) : json(value),
+  );
+  return `{\n${body}\n  }`;
 }
 
 // One node field, one config setting and one wire to a line, and any other
@@ -76,7 +91,7 @@ function nodeText(node: FlowNodeInstance): string {
 // shows and merges it line by line.
 function graphText(graph: FlowGraph): string {
   const list = (items: string[]) => (items.length === 0 ? "[]" : `[\n  ${items.join(",\n  ")}\n]`);
-  const body = fields(graph, "", (key, value) => {
+  const body = fields(Object.entries(graph), "", (key, value) => {
     if (key === "nodes" && Array.isArray(value)) return list(value.map(nodeText));
     if (key === "edges" && Array.isArray(value)) return list(value.map(json));
     return json(value);

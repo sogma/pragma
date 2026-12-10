@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { capabilityDigest, parseFlowFile, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { NODE_FIELDS } from "../../src/protocol/flowGraph.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
 import type { FlowFile, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -159,6 +160,24 @@ describe(".flow.html round-tripping", () => {
     expect(reparsed?.graph.viewport).toEqual({ x: 197, y: 45, zoom: 0.78 });
     expect(graph.nodes[0]?.position).toEqual({ x: -96.769, y: 629.5 });
     expect(graph.viewport?.zoom).toBe(0.7834955);
+  });
+
+  it("writes a node's fields in the order the reader gives them, any field it doesn't know after", () => {
+    const node = {
+      mode: "disabled",
+      config: { b: 1, a: 2 },
+      zeta: true,
+      label: "Late",
+      position: { x: 0, y: 0 },
+      type: "prompt",
+      id: "n1",
+    } as FlowNodeInstance;
+    const text = serializeFlowFile({ version: "1.0", graph: { nodes: [node], edges: [] } });
+    const keys = [...text.matchAll(/^ {4}"(\w+)":/gm)].map((match) => match[1]);
+    expect(keys).toEqual(["id", "type", "position", "config", "label", "mode", "zeta"]);
+    expect(text).toContain('"config": {\n      "b": 1,\n      "a": 2\n    }');
+    const read = parseFlowFile(text)?.graph.nodes[0];
+    expect(Object.keys(read ?? {})).toEqual(NODE_FIELDS);
   });
 
   it("escapes a literal </script> in config text so it round-trips intact", async () => {
