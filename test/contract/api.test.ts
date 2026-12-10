@@ -2211,9 +2211,10 @@ describe("API contract — libraries", () => {
     }
   });
 
-  // A folder's layout is host state beside its sort, in any root. While it
-  // shows cards, its listing says so and carries each entry's description,
-  // or a note's opening where it has none.
+  // A folder's layout is host state beside its sort, in any root. Its
+  // listing carries each entry's description in either layout. While it
+  // shows cards, the listing says so, and a document's opening stands in
+  // only where it has no description.
   it("lists a folder as cards, with what each entry says of itself, once this install picks cards", async () => {
     const list = async (target: string) =>
       (await (
@@ -2234,16 +2235,16 @@ describe("API contract — libraries", () => {
     await writeFile(path.join(carded, "notes.md"), "# Notes\n\nThe door was **never** locked.\n", "utf8");
     await writeFile(path.join(carded, "still.png"), imageBytes);
     try {
-      // Tiles show a note's or a screenplay's opening, described or not, and
-      // no description.
+      // A tile shows a note's or a screenplay's opening, described or not,
+      // and its tooltip the description.
       const tiles = await list("carded");
       expect(tiles.layout).toBeUndefined();
       expect(tiles.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
-        ["act", undefined, undefined],
+        ["act", "The first act.", undefined],
         ["bare.fountain", undefined, "INT. HALL - NIGHT"],
-        ["lina.md", undefined, "She asks."],
+        ["lina.md", "The lead.", "She asks."],
         ["notes.md", undefined, "The door was never locked."],
-        ["open.fountain", undefined, "INT. ROOM - DAY"],
+        ["open.fountain", "A door opens.", "INT. ROOM - DAY"],
         ["still.png", undefined, undefined],
       ]);
 
@@ -2252,8 +2253,7 @@ describe("API contract — libraries", () => {
       expect(cards.layout).toBe("cards");
       expect(cards.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
         ["act", "The first act.", undefined],
-        // A scene's card shows its synopsis or nothing, never its script.
-        ["bare.fountain", undefined, undefined],
+        ["bare.fountain", undefined, "INT. HALL - NIGHT"],
         ["lina.md", "The lead.", undefined],
         ["notes.md", undefined, "The door was never locked."],
         ["open.fountain", "A door opens.", undefined],

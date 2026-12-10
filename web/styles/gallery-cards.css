@@ -87,8 +87,8 @@
   overflow-wrap: anywhere;
 }
 
-/* A note's opening, standing in for a description it lacks, is a taste of
-   the note: fewer lines. */
+/* A document's opening, standing in for a description it lacks, is a taste
+   of it: fewer lines. */
 .gallery-card-description.is-excerpt {
   -webkit-line-clamp: 6;
   line-clamp: 6;

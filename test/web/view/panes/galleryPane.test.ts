@@ -468,6 +468,31 @@ describe("cards", () => {
     expect(texts.map((text) => text?.classList.contains("is-excerpt"))).toEqual([false, true]);
   });
 
+  // A card with no description shows its opening, and one with a
+  // description shows it on the card, its tooltip the name alone.
+  it("shows a document's opening in the plain lines its format makes of it", async () => {
+    const formats = createFormats();
+    formats.register("screenplay", {
+      extensions: () => [],
+      links: () => ({ found: [], missing: [] }),
+      embedsImages: false,
+      cardText: (opening) => opening.replace("@", ""),
+    });
+    const listing = [
+      file("110 Pier.fountain", { excerpt: "@LINA\nHello." }),
+      file("Cold Open.fountain", { description: "A squall.", excerpt: "@ARLO" }),
+      file("plan.md", { excerpt: "@ home." }),
+    ];
+    const { pane } = setup([], { listFolder: cardsOf(listing), formats });
+    await open(pane);
+    expect(tiles(pane).map((tile) => tile.querySelector(".gallery-card-description")?.textContent)).toEqual([
+      "LINA\nHello.",
+      "A squall.",
+      "@ home.",
+    ]);
+    expect(tileNamed(pane, "Cold Open").dataset.tooltip).toBe("Cold Open.fountain");
+  });
+
   it("names a card on the card, in its head", async () => {
     const { pane, deps } = setup([], { listFolder: cardsOf([file("Cold Open.fountain")]) });
     await open(pane);
@@ -634,6 +659,18 @@ describe("the gallery pane", () => {
     expect(scene.querySelector(".gallery-tile-page-text .laid-out")?.textContent).toBe("EXT. PIER - DAWN");
     expect(tileNamed(pane, "plan").querySelector(".laid-out")).toBeNull();
     expect(tileNamed(pane, "plan").querySelector(".gallery-tile-page-text p")?.textContent).toBe("Open.");
+  });
+
+  it("puts an entry's description under its name in its tile's tooltip", async () => {
+    const { pane } = setup([
+      file("110 Pier.fountain", { description: "Lina waits." }),
+      file("cues.txt"),
+      file("plan.md"),
+    ]);
+    await open(pane);
+    expect(tileNamed(pane, "110 Pier").dataset.tooltip).toBe("110 Pier.fountain\nLina waits.");
+    expect(tileNamed(pane, "cues.txt").dataset.tooltip).toBe("cues.txt\nPragma can't open this file");
+    expect(tileNamed(pane, "plan").dataset.tooltip).toBe("plan.md");
   });
 
   // A picture that can't be shown leaves the page its text, and a note with

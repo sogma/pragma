@@ -378,12 +378,12 @@ export interface FolderEntry {
   duration?: number;
   clip?: ClipDetails;
   picture?: PictureDetails;
-  // Its description (docs/protocol.md's Descriptions), for its card: listed
-  // only while the folder shows cards.
+  // Its description (docs/protocol.md's Descriptions), for its card or its
+  // tile's tooltip.
   description?: string;
-  // A document's opening. A note's, for its tile and for its card where it
-  // has no description: plain text, a line per paragraph, heading or list
-  // item. A screenplay's, for its tile: Fountain from the top of the
+  // A note's or a screenplay's opening, for its tile, and for its card where
+  // it has no description. A note's is plain text, a line per paragraph,
+  // heading or list item. A screenplay's is Fountain from the top of the
   // script, without what Fountain never prints.
   excerpt?: string;
   // A note's first picture, for its tile: listed only while the folder

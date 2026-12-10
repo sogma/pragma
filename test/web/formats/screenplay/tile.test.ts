@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { screenplayTileText } from "../../../../web/formats/screenplay/tile.ts";
+import { screenplayCardText, screenplayTileText } from "../../../../web/formats/screenplay/tile.ts";
 
 const lines = (text: HTMLElement) =>
   [...text.querySelectorAll<HTMLElement>(".screenplay-tile-line")].map((line) => [
@@ -45,5 +45,23 @@ describe("a screenplay's tile", () => {
     const named = screenplayTileText("INT. ROOM - DAY", "Iosevka");
     expect(named.dataset.screenplayFont).toBe("named");
     expect(named.style.getPropertyValue("--screenplay-font-family")).toContain("Iosevka");
+  });
+});
+
+describe("a screenplay's card", () => {
+  it("gives a line per printed line, without the marks that force an element or the blank lines", () => {
+    const opening = [
+      ".FLASHBACK #12A#",
+      "",
+      "Fog sits on the water.",
+      "",
+      "@McCLANE ^",
+      "You're early.",
+      "",
+      "> THE END <",
+    ];
+    expect(screenplayCardText(opening.join("\n"))).toBe(
+      "FLASHBACK\nFog sits on the water.\nMcCLANE\nYou're early.\nTHE END",
+    );
   });
 });

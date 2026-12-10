@@ -2,7 +2,7 @@
 // its page in the editor, drawn formatted while edited and as written in
 // Source mode, its Format column's actions and typing keys, the names it links
 // to its project's world, a reading view that keeps the locked editor with what
-// Fountain never prints hidden, its gallery tile, its font and its page zoom.
+// Fountain never prints hidden, its gallery tile and card, font and page zoom.
 import { zoomMenu, zoomMenuItems } from "../../lib/zoomPicker.ts";
 import type { TextFormat } from "../../services/formats.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
@@ -17,7 +17,7 @@ import {
   screenplayZoom,
   screenplayZoomProperty,
 } from "./settings.ts";
-import { screenplayTileText } from "./tile.ts";
+import { screenplayCardText, screenplayTileText } from "./tile.ts";
 import { screenplayTyping } from "./typing.ts";
 
 export interface ScreenplayFormatDeps {
@@ -54,6 +54,7 @@ export function screenplayFormat(deps: ScreenplayFormatDeps): TextFormat {
       return { found: resolve ? screenplayWorldLinks(state, resolve) : [], missing: [] };
     },
     tileText: (opening) => screenplayTileText(opening, font.get()),
+    cardText: screenplayCardText,
     embedsImages: false,
     spaceChanged: (view) => view.dispatch({ effects: worldNamesChanged.of(null) }),
     settings: screenplaySettings(font, zoom, deps.contextMenu),

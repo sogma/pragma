@@ -138,6 +138,9 @@ export interface TextFormat {
   // laid out as this format lays out a page. Absent, the tile draws each of
   // the opening's lines as a paragraph.
   tileText?(opening: string): HTMLElement;
+  // A gallery card's text where the document has no description: its
+  // opening as plain lines. Absent, the card shows the opening as listed.
+  cardText?(opening: string): string;
   // Whether an image dropped or pasted in is embedded, as Markdown's `![]()`.
   readonly embedsImages: boolean;
   // The link a tree row dropped into the text writes when it isn't an image;

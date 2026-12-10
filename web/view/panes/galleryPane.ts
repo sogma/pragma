@@ -188,9 +188,11 @@ const previewable = (entry: FolderEntry) => entry.type === "file" && previewKind
 
 const cantOpen = (entry: FolderEntry) => entry.type === "file" && !hasKnownKind(entry.name);
 
-// The tooltip a tile or card carries: its full name, and for a file Pragma
-// can't open, that it can't.
-const tileTooltip = (entry: FolderEntry) => (cantOpen(entry) ? `${entry.name}\n${CANT_OPEN}` : entry.name);
+// The tooltip a tile or card carries: its full name, a description under it
+// (a card shows its own instead), and for a file Pragma can't open, that it
+// can't.
+const tileTooltip = (entry: FolderEntry, description?: string) =>
+  [entry.name, description, cantOpen(entry) ? CANT_OPEN : undefined].filter(Boolean).join("\n");
 
 /** The folder above, in the same root; undefined at a root itself. */
 export function parentFolder(folderPath: string): string | undefined {
@@ -262,12 +264,15 @@ interface CardText {
   excerpt: boolean;
 }
 
-function cardText(entry: FolderEntry): CardText | undefined {
+/** A card's text: the entry's description, else a document's opening, which
+ * `cardText` turns into plain lines where its format does. */
+function cardText(entry: FolderEntry, plain: ((opening: string) => string) | undefined): CardText | undefined {
   if (entry.description) return { text: entry.description, excerpt: false };
-  return entry.excerpt ? { text: entry.excerpt, excerpt: true } : undefined;
+  if (!entry.excerpt) return undefined;
+  return { text: plain ? plain(entry.excerpt) : entry.excerpt, excerpt: true };
 }
 
-/** A card: the entry's icon and name over its description, or a note's
+/** A card: the entry's icon and name over its description, or a document's
  * opening where it has none. */
 function cardElement(icon: EntryIcon, name: HTMLElement, about: CardText | undefined): HTMLElement {
   const card = document.createElement("div");
@@ -513,9 +518,14 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     return { element: tile, dispose: () => tile.remove() };
   }
 
+  function aboutCard(entry: FolderEntry): CardText | undefined {
+    const format = entry.excerpt ? deps.formats.get(documentTypeFor(entry.path)) : undefined;
+    return cardText(entry, format?.cardText?.bind(format));
+  }
+
   function buildCard(entry: FolderEntry, index: number): TileView {
     const renaming = field && asked?.kind === "rename" && asked.path === entry.path ? field.input : undefined;
-    const card = cardElement(entryIconAt(entry.path, entry.type), renaming ?? nameLine(entry), cardText(entry));
+    const card = cardElement(entryIconAt(entry.path, entry.type), renaming ?? nameLine(entry), aboutCard(entry));
     card.classList.toggle("is-selected", index === selected);
     card.dataset.index = String(index);
     card.dataset.tooltip = tileTooltip(entry);
@@ -539,7 +549,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     canvas.append(probe);
     let height = 0;
     const seen = new Set<string>();
-    for (const about of entries.map(cardText)) {
+    for (const about of entries.map(aboutCard)) {
       const key = about ? `${about.excerpt}\n${about.text}` : "";
       if (seen.has(key)) continue;
       seen.add(key);
@@ -561,7 +571,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     tile.className = "gallery-tile";
     tile.classList.toggle("is-selected", index === selected);
     tile.dataset.index = String(index);
-    tile.dataset.tooltip = tileTooltip(entry);
+    tile.dataset.tooltip = tileTooltip(entry, entry.description);
     const renaming = field && asked?.kind === "rename" && asked.path === entry.path ? field.input : undefined;
     tile.draggable = renaming === undefined;
 

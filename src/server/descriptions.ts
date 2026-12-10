@@ -48,20 +48,12 @@ export function entryDescription(dir: string, name: string, type: "file" | "dire
 // any less and a wide card's excerpt ends early.
 const EXCERPT_CHARS = 1000;
 
-/** A document's opening: a note's, for its tile and for its card where it
- * has no description, and a screenplay's, for its tile only, since every
- * scene's card shows its synopsis. Undefined for any other entry. */
-export function entryExcerpt(
-  dir: string,
-  name: string,
-  type: "file" | "directory",
-  cards: boolean,
-): string | undefined {
+/** A note's or a screenplay's opening, for its tile, and for its card where
+ * it has no description. Undefined for any other entry. */
+export function entryExcerpt(dir: string, name: string, type: "file" | "directory"): string | undefined {
   if (type !== "file") return undefined;
   const file = path.join(dir, name);
   if (isMarkdownFile(name)) return documentIndex().excerpt(file, (head) => noteExcerpt(head, EXCERPT_CHARS));
-  if (isFountainFile(name) && !cards) {
-    return documentIndex().excerpt(file, (head) => fountainOpening(head, EXCERPT_CHARS));
-  }
+  if (isFountainFile(name)) return documentIndex().excerpt(file, (head) => fountainOpening(head, EXCERPT_CHARS));
   return undefined;
 }
