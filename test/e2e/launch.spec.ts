@@ -39,13 +39,17 @@ test("reopens a note where it was left, the keyboard in it at the caret", async 
   await group.locator(".cm-line", { hasText: new RegExp(`^${caretLine}$`) }).click();
   await page.keyboard.press("End");
 
-  // Written to the saved layout once the scroll and caret have settled.
+  // Written to the saved layout once the scroll and caret have settled, a
+  // place at most every five seconds.
   await expect
-    .poll(async () => {
-      const layout = await (await request.get("/api/space/layout")).json();
-      const tabs = layout.groups.flatMap((saved: { tabs: { path?: string; place?: unknown }[] }) => saved.tabs);
-      return tabs.find((tab: { path?: string }) => tab.path === name)?.place?.caret?.column;
-    })
+    .poll(
+      async () => {
+        const layout = await (await request.get("/api/space/layout")).json();
+        const tabs = layout.groups.flatMap((saved: { tabs: { path?: string; place?: unknown }[] }) => saved.tabs);
+        return tabs.find((tab: { path?: string }) => tab.path === name)?.place?.caret?.column;
+      },
+      { timeout: 10_000 },
+    )
     .toBe(caretLine.length);
 
   await page.reload();
