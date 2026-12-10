@@ -36,7 +36,53 @@ const COMPATIBLE = new Set([
   "Zlib",
 ]);
 
-const REVIEWED: Record<string, string> = {};
+// The libvips builds sharp loads, one package per platform. Each binary
+// carries libvips and the libraries built with it, which the package credits
+// nowhere, so their notices are kept in carried/libvips.txt.
+const LIBVIPS_BUILDS = [
+  "@img/sharp-libvips-darwin-arm64",
+  "@img/sharp-libvips-darwin-x64",
+  "@img/sharp-libvips-linux-arm",
+  "@img/sharp-libvips-linux-arm64",
+  "@img/sharp-libvips-linux-ppc64",
+  "@img/sharp-libvips-linux-riscv64",
+  "@img/sharp-libvips-linux-s390x",
+  "@img/sharp-libvips-linux-x64",
+  "@img/sharp-libvips-linuxmusl-arm64",
+  "@img/sharp-libvips-linuxmusl-x64",
+  "@img/sharp-wasm32",
+  "@img/sharp-win32-arm64",
+  "@img/sharp-win32-ia32",
+  "@img/sharp-win32-x64",
+];
+
+const REVIEWED: Record<string, string> = Object.fromEntries(
+  LIBVIPS_BUILDS.map((name) => [
+    name,
+    "Reviewed with sharp-libvips 1.3.5: every library built in is LGPL-2.0/2.1-or-later (taken as LGPL-3.0), LGPL-3.0-or-later, or permissive; cairo is taken under LGPL-2.1, its choice beside MPL-1.1.",
+  ]),
+);
+
+interface Carried {
+  /** Its notices, a file under the texts folder's carried/. */
+  file: string;
+  /** The standard texts those notices refer to. */
+  licences: string[];
+}
+
+// Code a package's binary carries that the package's own files don't credit.
+// The notices file holds one section per library, headed by the name the
+// package's versions.json gives it, and the build stops when the two lists
+// differ: a library added upstream ships only once its licence is reviewed.
+//
+// A heading that also names a version ("rsvg 2.63.4:") pins it: that section
+// lists what this version compiles in, so the build stops when it changes.
+const CARRIED: Record<string, Carried> = Object.fromEntries(
+  LIBVIPS_BUILDS.map((name) => [
+    name,
+    { file: "libvips.txt", licences: ["Apache-2.0", "FTL", "LGPL-2.1-only", "LGPL-3.0-or-later", "MPL-2.0"] },
+  ]),
+);
 
 const LICENCE_FILE = /^(licen[cs]e|copying)/i;
 const NOTICE_FILE = /^notice/i;
@@ -163,6 +209,37 @@ const readText = (file: string) => readFileSync(file, "utf8").replace(/\r\n?/g, 
 
 const licenceIds = (expression: string) => expression.split(/[\s()]+/).filter(Boolean);
 
+const LIBRARY_HEADING = new RegExp(`^${THIN_RULE}\\n([^:\\s]+)(?: ([^:\\s]+))?:`, "gm");
+
+interface CarriedSection {
+  title: string;
+  body: string;
+  /** Each library its notices cover, with the version a heading pins. */
+  libraries: Map<string, string | undefined>;
+  /** Each library's versions across the packages that carry it. */
+  versions: Map<string, Set<string>>;
+}
+
+function readCarried(textsDir: string, file: string): CarriedSection {
+  const text = readText(path.join(textsDir, "carried", file));
+  const [title = "", ...body] = text.split("\n");
+  const libraries = new Map([...text.matchAll(LIBRARY_HEADING)].map((match) => [match[1] ?? "", match[2]] as const));
+  return { title, body: body.join("\n"), libraries, versions: new Map() };
+}
+
+// The items as a sentence in lines no wider than the rules, never breaking
+// inside an item.
+function listLines(items: string[]): string[] {
+  const lines: string[] = [];
+  for (const [index, item] of items.entries()) {
+    const piece = `${item}${index < items.length - 1 ? "," : "."}`;
+    const last = lines.length - 1;
+    if (last >= 0 && (lines[last] ?? "").length + piece.length + 1 <= RULE.length) lines[last] += ` ${piece}`;
+    else lines.push(piece);
+  }
+  return lines;
+}
+
 /** The notices file for `packages`. Each entry is the package's own licence
  * and notice files. One that ships no licence file is covered by its
  * licence's standard text from `textsDir`, which the file appends once for
@@ -182,6 +259,8 @@ function noticesText(appRoot: string, packages: ShippedPackage[], textsDir: stri
   ];
   const named = new Set<string>();
   const uncovered: string[] = [];
+  const carried = new Map<string, CarriedSection>();
+  const unreviewed: string[] = [];
   for (const pkg of packages) {
     const folder = path.join(appRoot, pkg.dir);
     lines.push("", RULE, `${pkg.name} ${pkg.version}`, `Licence: ${pkg.licence || "none named"}`, THIN_RULE);
@@ -189,21 +268,49 @@ function noticesText(appRoot: string, packages: ShippedPackage[], textsDir: stri
     const licenceFiles = filesMatching(folder, LICENCE_FILE);
     for (const file of licenceFiles) lines.push("", readText(path.join(folder, file)));
     for (const file of filesMatching(folder, NOTICE_FILE)) lines.push("", readText(path.join(folder, file)));
-    if (licenceFiles.length > 0) continue;
-    if (!licenceIds(pkg.licence).some((id) => standard.has(id))) {
+    if (licenceFiles.length === 0 && !licenceIds(pkg.licence).some((id) => standard.has(id))) {
       uncovered.push(`${pkg.name}@${pkg.version} (${pkg.licence || "no licence named"})`);
-      continue;
+    } else if (licenceFiles.length === 0) {
+      lines.push(
+        "",
+        `This package ships no licence file. Its manifest names ${pkg.licence}${pkg.author ? ` and the author ${pkg.author}` : ""};`,
+        "the licence's text is under Licence texts below.",
+      );
     }
-    lines.push(
-      "",
-      `This package ships no licence file. Its manifest names ${pkg.licence}${pkg.author ? ` and the author ${pkg.author}` : ""};`,
-      "the licence's text is under Licence texts below.",
-    );
+    const carries = CARRIED[pkg.name];
+    if (!carries) continue;
+    const section = carried.get(carries.file) ?? readCarried(textsDir, carries.file);
+    carried.set(carries.file, section);
+    for (const id of carries.licences) named.add(id);
+    const versions = JSON.parse(readFileSync(path.join(folder, "versions.json"), "utf8")) as Record<string, string>;
+    const added = Object.keys(versions).filter((library) => !section.libraries.has(library));
+    const gone = [...section.libraries.keys()].filter((library) => !(library in versions));
+    const moved = [...section.libraries]
+      .filter(([library, pinned]) => pinned !== undefined && library in versions && versions[library] !== pinned)
+      .map(([library, pinned]) => `${library} ${versions[library]}, its notices list ${pinned}'s`);
+    if (added.length > 0) unreviewed.push(`${pkg.name}@${pkg.version} now carries ${added.join(", ")}`);
+    if (gone.length > 0) unreviewed.push(`${pkg.name}@${pkg.version} no longer carries ${gone.join(", ")}`);
+    if (moved.length > 0) unreviewed.push(`${pkg.name}@${pkg.version} carries ${moved.join("; ")}`);
+    for (const [library, version] of Object.entries(versions)) {
+      section.versions.set(library, (section.versions.get(library) ?? new Set()).add(version));
+    }
+    lines.push("", `Its binary carries code from other projects, whose notices are under "${section.title}" below.`);
   }
   if (uncovered.length > 0) {
     throw new Error(
       `These packages ship no licence file, and ${textsDir} holds no standard text for their licence:\n  ${uncovered.join("\n  ")}`,
     );
+  }
+  if (unreviewed.length > 0) {
+    throw new Error(
+      `The libraries these packages carry no longer match their notices in ${path.join(textsDir, "carried")}:\n  ${unreviewed.join("\n  ")}\nReview each added library's licence and add its section, remove the sections of those gone, and redo a pinned section for its library's new version.`,
+    );
+  }
+  for (const section of carried.values()) {
+    const [first = "", ...rest] = [...section.versions]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([library, found]) => `${library} ${[...found].sort().join(" and ")}`);
+    lines.push("", RULE, section.title, RULE, "", ...listLines([`Versions: ${first}`, ...rest]), section.body);
   }
   lines.push("", RULE, "Licence texts", RULE);
   for (const id of [...named].sort()) lines.push("", id, THIN_RULE, "", standard.get(id) ?? "");

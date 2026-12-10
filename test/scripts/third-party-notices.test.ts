@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { licenceAllowed, writeThirdPartyNotices } from "../../scripts/third-party-notices.ts";
@@ -93,6 +93,57 @@ describe("writeThirdPartyNotices", () => {
     expect(() => writeThirdPartyNotices(root, [], path.join(root, "notices.txt"), TEXTS)).toThrow(
       /old-lib@0\.1\.0: GPL-2\.0-only/,
     );
+  });
+
+  // Two libvips builds, as a Mac app holds, each listing the libraries it
+  // carries; the texts folder's notices cover aom, and vips pinned to 8.18.8.
+  function libvipsApp(versions: Record<string, string>): { root: string; texts: string } {
+    const libvips = (platform: string): FakePackage => ({
+      manifest: { name: `@img/sharp-libvips-${platform}`, version: "1.3.5", license: "LGPL-3.0-or-later" },
+      files: { "versions.json": JSON.stringify(versions) },
+    });
+    fakeApp({
+      "node_modules/@img/sharp-libvips-darwin-arm64": libvips("darwin-arm64"),
+      "node_modules/@img/sharp-libvips-darwin-x64": libvips("darwin-x64"),
+    });
+    const texts = path.join(root, "texts");
+    cpSync(TEXTS, texts, { recursive: true });
+    const rule = "-".repeat(72);
+    writeFileSync(
+      path.join(texts, "carried/libvips.txt"),
+      `Libraries built into libvips\n\nIntro.\n\n${rule}\naom: libaom\nAOM terms\n\n${rule}\nvips 8.18.8: libvips\nVips terms\n`,
+    );
+    return { root, texts };
+  }
+
+  it("credits the libraries a libvips build carries once, with their versions and licences", () => {
+    const { texts } = libvipsApp({ aom: "3.15.3", vips: "8.18.8" });
+    const out = path.join(root, "notices.txt");
+    writeThirdPartyNotices(root, [], out, texts);
+    const text = readFileSync(out, "utf8");
+
+    expect(text).toContain("@img/sharp-libvips-darwin-x64 1.3.5\nLicence: LGPL-3.0-or-later");
+    expect(text.match(/whose notices are under "Libraries built into libvips" below/g)).toHaveLength(2);
+    expect(text.match(/^Libraries built into libvips$/gm)).toHaveLength(1);
+    expect(text).toContain("Versions: aom 3.15.3, vips 8.18.8.\n\nIntro.");
+    expect(text).toContain("Vips terms");
+    const appendix = text.slice(text.indexOf("Licence texts"));
+    for (const id of ["Apache-2.0", "FTL", "LGPL-2.1-only", "LGPL-3.0-or-later", "MPL-2.0"])
+      expect(appendix).toContain(`\n${id}\n`);
+  });
+
+  it("stops when a libvips build carries a library its notices don't cover, or no longer one they do", () => {
+    const { texts } = libvipsApp({ aom: "3.15.3", jxl: "0.11.1" });
+    expect(() => writeThirdPartyNotices(root, [], path.join(root, "notices.txt"), texts)).toThrow(
+      /sharp-libvips-darwin-arm64@1\.3\.5 now carries jxl\n.*sharp-libvips-darwin-arm64@1\.3\.5 no longer carries vips/,
+    );
+  });
+
+  it("stops when a library whose notices are pinned to a version moves to another, and only then", () => {
+    const { texts } = libvipsApp({ aom: "3.16.0", vips: "8.19.0" });
+    const write = () => writeThirdPartyNotices(root, [], path.join(root, "notices.txt"), texts);
+    expect(write).toThrow(/sharp-libvips-darwin-arm64@1\.3\.5 carries vips 8\.19\.0, its notices list 8\.18\.8's/);
+    expect(write).not.toThrow(/aom/);
   });
 
   it("stops on a package with no licence file and no standard text for its licence", () => {
