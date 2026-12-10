@@ -110,6 +110,9 @@ export interface FormField {
   /** A control the caller draws, in place of a text field or dropdown; its
    * value is read when the form submits. */
   control?: { element: HTMLElement; value(): string };
+  /** Sits on the line of the field before it, to its right, as wide as its
+   * control needs; the first field on the line takes the rest. */
+  beside?: boolean;
 }
 
 export interface FormOptions extends ActionOptions {
@@ -120,6 +123,10 @@ export interface FormOptions extends ActionOptions {
   // A line above the fields.
   message?: string;
   fields: readonly FormField[];
+  // A line under the fields, above the buttons.
+  footnote?: string;
+  // A notice in the same place, boxed: something to know before going on.
+  notice?: string;
   submitLabel?: string;
   cancelLabel?: string;
   className?: string;
@@ -446,6 +453,19 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
         if (options.message) content.append(el("p", "dialog-message", options.message));
         const controls = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
         const drawn = new Map<string, () => string>();
+        let previous: HTMLElement | undefined;
+        const place = (wrapper: HTMLElement, field: FormField) => {
+          if (field.beside && previous) {
+            let line = previous.parentElement;
+            if (!line?.classList.contains("dialog-field-line")) {
+              line = el("div", "dialog-field-line");
+              previous.replaceWith(line);
+              line.append(previous);
+            }
+            line.append(wrapper);
+          } else content.append(wrapper);
+          previous = wrapper;
+        };
         for (const field of options.fields) {
           const wrapper = el("div", "dialog-field");
           const label = field.label ? el("label", "dialog-field-label", field.label) : undefined;
@@ -461,7 +481,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
             }
             drawn.set(field.id, field.control.value);
             wrapper.append(element);
-            content.append(wrapper);
+            place(wrapper, field);
             continue;
           }
           if (label) label.htmlFor = `dialog-field-${field.id}`;
@@ -513,8 +533,10 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
             control.setAttribute("aria-describedby", description.id);
             wrapper.append(description);
           }
-          content.append(wrapper);
+          place(wrapper, field);
         }
+        if (options.footnote) content.append(el("p", "dialog-message", options.footnote));
+        if (options.notice) content.append(el("div", "inline-notice", options.notice));
         const labels = { primary: options.submitLabel ?? "OK" };
         const parts = buildActions(options, labels.primary, false, () => handle.close());
         content.append(parts.error, parts.actions);

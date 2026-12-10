@@ -25,6 +25,11 @@
   z-index: var(--z-pane-overlay);
 }
 
+/* A narrow pane would cut a window-sized panel off at its edge. */
+.dialog-scoped > .dialog-panel {
+  max-width: calc(100% - 40px);
+}
+
 /* Padding and gap are variables because the service's header reads them to
    reach the panel's edges (settings.css, .dialog-header): a variant changes
    them here, never padding or gap directly. */
@@ -111,6 +116,18 @@
 .dialog-progress {
   width: 100%;
   margin: 8px 0 4px;
+}
+
+/* Fields that share a line: the first takes what the rest leave. */
+.dialog-field-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.dialog-field-line > .dialog-field:first-child {
+  flex: 1;
+  min-width: 0;
 }
 
 .dialog-field-label {

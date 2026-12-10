@@ -89,6 +89,9 @@ export interface SortByTarget {
   /** Whether it can keep an order of its own; a library folder can't, so it
    * is never offered Set as default. */
   keepsOrder: boolean;
+  /** The editor group the property picker opens over; the whole window
+   * without one. */
+  dialogHost?: HTMLElement;
 }
 
 // Each sort's direction when first picked: dates and sizes newest and
@@ -124,16 +127,23 @@ function failed(error: unknown): void {
 }
 
 async function pickProperty(target: SortByTarget, dialog: DialogService): Promise<void> {
-  // The field still takes a typed key when there is nothing to suggest.
-  const keys = await fetchSortKeys(target.path).catch(() => [] as string[]);
+  // The field still takes a typed key when there is nothing to suggest. A
+  // failed lookup says nothing about the folder, so only an answer of no
+  // keys says no note has one.
+  const keys = await fetchSortKeys(target.path).catch(() => undefined);
   await dialog.form({
+    host: target.dialogHost,
     title: `Sort "${target.name}" by property`,
+    ...(keys?.length === 0
+      ? { notice: "No note here has a property to sort by yet." }
+      : { footnote: "Orders notes by a property they share. Files without it go last." }),
     fields: [
-      { id: "property", label: "Property", value: keys[0] ?? "", placeholder: "date", suggestions: keys },
+      { id: "property", label: "Property", value: keys?.[0] ?? "", placeholder: "date", suggestions: keys },
       {
         id: "order",
         label: "Order",
         value: "asc",
+        beside: true,
         choices: [
           { value: "asc", label: "Ascending" },
           { value: "desc", label: "Descending" },

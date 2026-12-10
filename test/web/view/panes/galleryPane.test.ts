@@ -178,6 +178,7 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     openMenu: vi.fn(),
     contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
     dialog: createDialogService(),
+    dialogHost: document.body,
     showExtensions: setting(false),
     readableLineLength: setting(true),
     videoLoop: setting(false),

@@ -103,6 +103,7 @@ describe("the Sort by menu", () => {
     await run(sortByItems(target({ default: { by: "name", order: "asc" } }), dialog), "Property…");
     expect(fetchSortKeys).toHaveBeenCalledWith("scenes");
     expect(form.mock.lastCall?.[0].fields?.[0]).toMatchObject({ value: "date", suggestions: ["date", "title"] });
+    expect(form.mock.lastCall?.[0].footnote).toBe("Orders notes by a property they share. Files without it go last.");
     expect(postLocalSort).toHaveBeenLastCalledWith(
       "scenes",
       { by: "property", property: "title", order: "desc" },
@@ -113,6 +114,33 @@ describe("the Sort by menu", () => {
     await run(sortByItems(target({ default: own, local: { by: "name", order: "asc" } }), dialog), "Property: date");
     expect(postLocalSort).toHaveBeenLastCalledWith("scenes", own, undefined);
     expect(form).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when no note in the folder has a property, but not when the lookup fails", async () => {
+    const form = vi.fn<DialogService["form"]>(async () => null);
+    const dialog = () => ({ form }) as unknown as DialogService;
+    const folder = target({ default: { by: "name", order: "asc" } });
+    vi.mocked(fetchSortKeys).mockResolvedValueOnce([]);
+    await run(sortByItems(folder, dialog), "Property…");
+    expect(form.mock.lastCall?.[0]).toMatchObject({ notice: "No note here has a property to sort by yet." });
+    expect(form.mock.lastCall?.[0].footnote).toBeUndefined();
+
+    vi.mocked(fetchSortKeys).mockRejectedValueOnce(new Error("offline"));
+    await run(sortByItems(folder, dialog), "Property…");
+    expect(form.mock.lastCall?.[0].footnote).toBe("Orders notes by a property they share. Files without it go last.");
+    expect(form.mock.lastCall?.[0].notice).toBeUndefined();
+  });
+
+  it("opens the property picker over the folder's editor group, else over the window", async () => {
+    const form = vi.fn<DialogService["form"]>(async () => null);
+    const dialog = () => ({ form }) as unknown as DialogService;
+    const folder = target({ default: { by: "name", order: "asc" } });
+    await run(sortByItems(folder, dialog), "Property…");
+    expect(form.mock.lastCall?.[0].host).toBeUndefined();
+
+    const group = document.createElement("div");
+    await run(sortByItems({ ...folder, dialogHost: group }, dialog), "Property…");
+    expect(form.mock.lastCall?.[0].host).toBe(group);
   });
 });
 

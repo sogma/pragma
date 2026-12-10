@@ -1,4 +1,4 @@
-/* An error, a warning or a confirmation shown where it happened, with a bar
+/* An error, a warning, a notice or a confirmation shown where it happened, with a bar
    in its level's colour down its left edge, as a Console entry has.
    lib/inlineError.ts draws an error with a title or a setting's button.
 
@@ -7,6 +7,7 @@
    matches one of them. A surface sets only placement and size. */
 .inline-error,
 .inline-warning,
+.inline-notice,
 .inline-success {
   /* Named for a surface that must lay a solid colour under it. */
   --inline-error-fill: color-mix(in srgb, var(--text-primary) 5%, transparent);
@@ -28,6 +29,10 @@
 
 .inline-warning {
   border-left-color: var(--color-warning);
+}
+
+.inline-notice {
+  border-left-color: var(--color-accent);
 }
 
 .inline-success {

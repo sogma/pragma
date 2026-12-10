@@ -157,19 +157,19 @@
   font-size: var(--small-font-size);
 }
 
-/* A note's text lines up with the card's content. An inline error, warning
-   or confirmation in a note's place is a box, so it lines up with the card's
+/* A note's text lines up with the card's content. An inline error, warning,
+   notice or confirmation in a note's place is a box, so it lines up with the card's
    edges instead, and takes only placement: its type and colours are the
    primitive's, which this components layer would outrank. */
 .settings-group-note {
   margin: 6px var(--card-inset) 0;
 }
 
-.settings-group-note:is(.inline-error, .inline-warning, .inline-success) {
+.settings-group-note:is(.inline-error, .inline-warning, .inline-notice, .inline-success) {
   margin-inline: 0;
 }
 
-.settings-group-note:not(.inline-error, .inline-warning, .inline-success) {
+.settings-group-note:not(.inline-error, .inline-warning, .inline-notice, .inline-success) {
   font-size: var(--control-font-size);
   line-height: 1.4;
   color: var(--text-muted);

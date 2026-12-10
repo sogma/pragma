@@ -286,6 +286,43 @@ describe("dialog service", () => {
       expect(control("name").hasAttribute("maxlength")).toBe(false);
     });
 
+    it("puts a field beside the one before it on one line, and the rest below", () => {
+      service().form({
+        title: "Sort",
+        fields: [
+          { id: "property", label: "Property" },
+          { id: "order", label: "Order", choices: [{ value: "asc", label: "Ascending" }], beside: true },
+          { id: "note", label: "Note" },
+        ],
+      });
+      const [panel] = panels();
+      const field = (id: string) => panel.querySelector(`#dialog-field-${id}`)?.closest(".dialog-field");
+      const line = panel.querySelector(".dialog-field-line");
+      expect([...(line?.children ?? [])]).toEqual([field("property"), field("order")]);
+      expect(field("note")?.parentElement?.classList.contains("dialog-body")).toBe(true);
+      expect(document.activeElement).toBe(panel.querySelector("#dialog-field-property"));
+    });
+
+    it("shows a footnote, then a boxed notice, under the fields and above the buttons", () => {
+      service().form({
+        title: "Sort",
+        fields: [{ id: "property" }],
+        footnote: "Files without it go last.",
+        notice: "No note here has a property.",
+      });
+      const [panel] = panels();
+      const footnote = [...panel.querySelectorAll(".dialog-message")].find(
+        (line) => line.textContent === "Files without it go last.",
+      );
+      const notice = panel.querySelector(".inline-notice");
+      const field = panel.querySelector("#dialog-field-property")?.closest(".dialog-field");
+      const actions = panel.querySelector(".dialog-actions");
+      expect(footnote?.previousElementSibling).toBe(field);
+      expect(notice?.textContent).toBe("No note here has a property.");
+      expect(notice?.previousElementSibling).toBe(footnote);
+      expect(notice?.compareDocumentPosition(actions as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
     // Save frame's: the frame, a name before its extension, and a folder field.
     it("shows a figure above its fields, fixed text after a field, and a control the caller draws", async () => {
       const picture = document.createElement("canvas");

@@ -233,6 +233,9 @@ function cardElement(icon: EntryIcon, name: HTMLElement, about: CardText | undef
 
 export interface GalleryPaneDeps {
   listFolder(path: string): Promise<FolderListingResponse>;
+  /** Where a pane-scoped prompt is anchored: the pane's editor group, which
+   * outlives every redraw of this view and leaves the sidebar live beside it. */
+  dialogHost: HTMLElement;
   thumbnailUrl(path: string): string;
   rawFileUrl(path: string): string;
   /** A GET against the raw-file route, for an SVG's own text. */
@@ -1202,6 +1205,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
         order,
         shown: () => listed.map((entry) => entry.name),
         keepsOrder: !isLibraryRoot(parseRootedPath(folderPath).root),
+        dialogHost: deps.dialogHost,
       };
     },
     // A tile size is one setting for every folder; picking one also lays
@@ -1359,7 +1363,7 @@ const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: []
 export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
   registerGalleryCommands(wiring);
   const renderer = createThumbnailRenderer({ rawFileUrl, upload: putThumbnail });
-  const deps: Omit<GalleryPaneDeps, "dialog" | "importFiles" | "onRendered" | "reportReadout"> = {
+  const deps: Omit<GalleryPaneDeps, "dialog" | "dialogHost" | "importFiles" | "onRendered" | "reportReadout"> = {
     listFolder: fetchFolder,
     thumbnailUrl,
     rawFileUrl,
@@ -1400,6 +1404,7 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
         dialog,
         importFiles: (files, dir) =>
           importDroppedFiles(files, dir, { dialog, createEntry: postCreateEntry, upload: postUploadFile }),
+        dialogHost: group.element,
         onRendered: () => group.rendered(),
         reportReadout: (text) => group.reportReadout(text),
       });
