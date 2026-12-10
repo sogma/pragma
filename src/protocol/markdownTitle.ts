@@ -3,9 +3,9 @@
 // removed. Every place that shows a note's title reads it here, the editor's
 // title field included, so no two show one note under different titles.
 //
-// A note's opening, which a card shows where the note has no description, is
-// read down to text the same way, and Add to Note's prepend lands where that
-// body starts.
+// A note's opening, for its gallery tile and card, is read the same way,
+// down to its blocks and its bold and italic, and Add to Note's prepend lands
+// where that body starts.
 import type { SyntaxNode } from "@lezer/common";
 import { GFM, parser, Subscript, Superscript } from "@lezer/markdown";
 import { documentBody } from "./frontmatter.ts";
@@ -181,36 +181,163 @@ export function addTextToNote(content: string, text: string, mode: "prepend" | "
   return before + opening + lines + content.slice(at);
 }
 
-// A list or quote is read through to its items: its marks are no text.
-const READ_THROUGH = new Set(["BulletList", "OrderedList", "ListItem", "Blockquote"]);
+/** A run of an opening's text, bold, italic or both. */
+export interface OpeningRun {
+  text: string;
+  strong?: boolean;
+  em?: boolean;
+}
+
+/** One block of a note's opening. An item's `marker` is `-` for a bullet,
+ * else its number as written (`3.`); a later paragraph of the same item keeps
+ * it, `continued`. */
+export interface OpeningLine {
+  kind: "paragraph" | "heading" | "item";
+  level?: number;
+  marker?: string;
+  continued?: boolean;
+  task?: "open" | "done";
+  quoted?: boolean;
+  runs: OpeningRun[];
+}
+
+/** A line's text, its marks left out. */
+export const openingLineText = (line: OpeningLine): string => line.runs.map((run) => run.text).join("");
 
 function isProse(name: string): boolean {
   return name === "Paragraph" || name === "Task" || name.startsWith("ATXHeading") || name.startsWith("SetextHeading");
 }
 
-/** A note's opening as plain text, after its frontmatter and title: a line
- * per paragraph, heading or list item, worded as reading view shows it but
- * for pictures. Code, tables, HTML blocks and comments are left out. Past
- * `maxChars` it ends at a word, with an ellipsis; undefined when no text is
- * left. */
-export function noteExcerpt(content: string, maxChars: number): string | undefined {
-  const { body } = splitNoteTitle(content);
-  const lines: string[] = [];
+// Bold and italic are kept as runs. Anything else is read as the plain text
+// does, so a link inside bold is plain.
+function inlineRuns(node: SyntaxNode, doc: string, style: Omit<OpeningRun, "text">): OpeningRun[] {
+  const runs: OpeningRun[] = [];
+  const add = (text: string) => {
+    if (text) runs.push({ text, ...style });
+  };
+  let pos = node.from;
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.from > pos) add(doc.slice(pos, child.from));
+    if (child.name === "StrongEmphasis") runs.push(...inlineRuns(child, doc, { ...style, strong: true }));
+    else if (child.name === "Emphasis") runs.push(...inlineRuns(child, doc, { ...style, em: true }));
+    else add(childText(child, doc, EXCERPT_SKIPS));
+    pos = child.to;
+  }
+  if (pos < node.to) add(doc.slice(pos, node.to));
+  return runs;
+}
+
+// The runs' blanks folded as `foldBlanks` folds a line's, alike runs joined.
+function foldRuns(runs: OpeningRun[]): OpeningRun[] {
+  const folded: OpeningRun[] = [];
+  for (const run of runs) {
+    const last = folded.at(-1);
+    let text = run.text.replace(BLANKS, " ");
+    text = last ? (last.text.endsWith(" ") ? text.replace(/^ /, "") : text) : text.trimStart();
+    if (!text) continue;
+    if (last && !last.strong === !run.strong && !last.em === !run.em) last.text += text;
+    else folded.push({ ...run, text });
+  }
+  for (let last = folded.at(-1); last; last = folded.at(-1)) {
+    last.text = last.text.trimEnd();
+    if (last.text) break;
+    folded.pop();
+  }
+  return folded;
+}
+
+// The blocks of a Markdown body, a list or quote read through to its items
+// and a nested list's items flattened. Reading stops once past `maxChars`.
+function openingLines(body: string, maxChars = Number.POSITIVE_INFINITY): OpeningLine[] {
+  const lines: OpeningLine[] = [];
   let length = 0;
-  const read = (node: SyntaxNode): void => {
+  const read = (node: SyntaxNode, quoted: boolean, item?: { marker: string; used: boolean }): void => {
     for (let child = node.firstChild; child && length <= maxChars; child = child.nextSibling) {
-      if (READ_THROUGH.has(child.name)) read(child);
+      if (child.name === "Blockquote") read(child, true);
+      if (child.name === "BulletList" || child.name === "OrderedList") read(child, quoted);
+      if (child.name === "ListItem") read(child, quoted, { marker: listMarker(child, body), used: false });
       if (!isProse(child.name)) continue;
-      const line = foldBlanks(inlineText(child, body, EXCERPT_SKIPS));
-      if (!line) continue;
+      const runs = foldRuns(inlineRuns(child, body, {}));
+      if (!runs.length) continue;
+      const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(child.name);
+      const line: OpeningLine = { kind: heading ? "heading" : item ? "item" : "paragraph", runs };
+      if (heading) line.level = Number(heading[1]);
+      else if (item) {
+        line.marker = item.marker;
+        if (item.used) line.continued = true;
+        const marker = child.name === "Task" ? child.getChild("TaskMarker") : null;
+        if (marker) line.task = /\[\s\]/.test(body.slice(marker.from, marker.to)) ? "open" : "done";
+      }
+      if (item) item.used = true;
+      if (quoted) line.quoted = true;
       lines.push(line);
-      length += line.length + 1;
+      length += openingLineText(line).length + 1;
     }
   };
-  read(markdownParser.parse(body).topNode);
-  const text = lines.join("\n");
-  if (text.length <= maxChars) return text || undefined;
+  read(markdownParser.parse(body).topNode, false);
+  return lines;
+}
+
+function listMarker(item: SyntaxNode, doc: string): string {
+  const mark = item.getChild("ListMark");
+  const written = mark ? doc.slice(mark.from, mark.to) : "-";
+  return /^\d/.test(written) ? written : "-";
+}
+
+// Lines cut to `maxChars` of their text, at a word, ending in an ellipsis.
+function cutLines(lines: OpeningLine[], maxChars: number): OpeningLine[] {
+  const text = lines.map(openingLineText).join("\n");
+  if (text.length <= maxChars) return lines;
   const cut = text.slice(0, maxChars);
   const whole = /\s/.test(text.charAt(maxChars)) ? cut : cut.replace(/\S*$/, "");
-  return `${whole.trimEnd() || cut}…`;
+  let left = (whole.trimEnd() || cut).length;
+  const kept: OpeningLine[] = [];
+  for (const line of lines) {
+    if (left <= 0) break;
+    const runs: OpeningRun[] = [];
+    for (const run of line.runs) {
+      if (left <= 0) break;
+      runs.push({ ...run, text: run.text.slice(0, left) });
+      left -= run.text.length;
+    }
+    left -= 1;
+    kept.push({ ...line, runs });
+  }
+  kept.at(-1)?.runs.push({ text: "…" });
+  return kept;
+}
+
+// Every ASCII punctuation mark in a run's text is escaped, so the text reads
+// back as text and only the marks written here are Markdown.
+const escapeText = (text: string): string => text.replace(/[!-/:-@[-`{-~]/g, "\\$&");
+
+function runMarkdown(run: OpeningRun): string {
+  const marks = run.strong && run.em ? "***" : run.strong ? "**" : run.em ? "*" : "";
+  const [, lead, core, trail] = /^(\s*)(.*?)(\s*)$/s.exec(run.text) ?? ["", "", run.text, ""];
+  return marks && core ? `${lead}${marks}${escapeText(core)}${marks}${trail}` : escapeText(run.text);
+}
+
+function lineMarkdown(line: OpeningLine): string {
+  let prefix = line.quoted ? "> " : "";
+  if (line.kind === "item" && line.marker) {
+    prefix += line.continued ? " ".repeat(line.marker.length + 1) : `${line.marker} `;
+    if (line.task && !line.continued) prefix += line.task === "open" ? "[ ] " : "[x] ";
+  }
+  if (line.kind === "heading") prefix += `${"#".repeat(line.level ?? 1)} `;
+  return prefix + line.runs.map(runMarkdown).join("");
+}
+
+/** A note's opening, after its frontmatter and title, as Markdown: a block
+ * per paragraph, heading or list item, worded as reading view shows it but
+ * for pictures, with its bold and italic and no other mark. Code, tables,
+ * HTML blocks and comments are left out. Past `maxChars` of text it ends at a
+ * word, with an ellipsis; undefined when no text is left. */
+export function noteOpening(content: string, maxChars: number): string | undefined {
+  const lines = cutLines(openingLines(splitNoteTitle(content).body, maxChars), maxChars);
+  return lines.length ? lines.map(lineMarkdown).join("\n\n") : undefined;
+}
+
+/** The blocks of an opening `noteOpening` wrote. */
+export function readNoteOpening(opening: string): OpeningLine[] {
+  return openingLines(opening);
 }

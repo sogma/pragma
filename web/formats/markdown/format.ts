@@ -1,8 +1,8 @@
 // Markdown, the format a note is written in: wikilinks, web links and tags in
 // the editor, the text formatted while it is edited, its links read from the
-// whole file, and reading view as a rendered page. The frontmatter and the
-// lifted title are the model's, by docs/protocol.md's rules, not this
-// format's.
+// whole file, reading view as a rendered page, and its gallery tile and card.
+// The frontmatter and the lifted title are the model's, by docs/protocol.md's
+// rules, not this format's.
 import { markdown } from "@codemirror/lang-markdown";
 import { Strikethrough, Subscript, Superscript, Table, TaskList } from "@lezer/markdown";
 import { highlightSyntax } from "../../../src/protocol/highlightSyntax.ts";
@@ -23,6 +23,7 @@ import { markdownActions } from "./actions.ts";
 import { formattingChanged, markdownFormatting } from "./formatting.ts";
 import { markdownProposalLook } from "./proposalLook.ts";
 import { markdownSpellcheckSkips } from "./spelling.ts";
+import { noteCardText, noteTileText } from "./tile.ts";
 
 export interface MarkdownFormatDeps {
   // The space tree's link resolvers. Each takes the linking document's path,
@@ -117,6 +118,8 @@ export function markdownFormat(deps: MarkdownFormatDeps): TextFormat {
       addCodeBlockCopyButtons(page);
       return { page, changed };
     },
+    tileText: noteTileText,
+    cardText: noteCardText,
     embedsImages: true,
     linkFor: (docPath, target, folder) => droppedLinkFor(docPath, target, { folder, wikilinks: useWikilinks.get() }),
     // A wikilink whose file appeared stops showing as unresolved.

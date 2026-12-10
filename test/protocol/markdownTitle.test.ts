@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   addTextToNote,
   foldBlanks,
-  noteExcerpt,
+  noteOpening,
+  openingLineText,
+  readNoteOpening,
   splitNoteTitle,
   splitTitleHeading,
   titleHeadingSpan,
@@ -178,7 +180,13 @@ describe("addTextToNote", () => {
   });
 });
 
-describe("noteExcerpt", () => {
+// An opening's text, as a card shows it: each block's words, a line apiece.
+function openingText(content: string, maxChars: number): string | undefined {
+  const opening = noteOpening(content, maxChars);
+  return opening === undefined ? undefined : readNoteOpening(opening).map(openingLineText).join("\n");
+}
+
+describe("noteOpening", () => {
   it("reads past the frontmatter and title, a line per paragraph, heading or list item", () => {
     const note = [
       "---",
@@ -198,7 +206,7 @@ describe("noteExcerpt", () => {
       "> quoted",
       "> on",
     ].join("\n");
-    expect(noteExcerpt(note, 1000)).toBe("First bold link and bee, still first.\nSection\none\ntwo\nnested\nquoted on");
+    expect(openingText(note, 1000)).toBe("First bold link and bee, still first.\nSection\none\ntwo\nnested\nquoted on");
   });
 
   it("leaves out code, tables, pictures, rules and HTML blocks, and reads a hard break as a space", () => {
@@ -224,35 +232,79 @@ describe("noteExcerpt", () => {
       'Text ![inline](b.png) with <img src="d.png"> a break\\',
       "here.",
     ].join("\n");
-    expect(noteExcerpt(note, 1000)).toBe("Text with a break here.");
+    expect(openingText(note, 1000)).toBe("Text with a break here.");
   });
 
   it("leaves out block math and reads inline math as written", () => {
-    expect(noteExcerpt("Area $\\pi r^2$ of\n\n$$\nA = \\pi r^2\n$$\n\nNext.", 1000)).toBe("Area $\\pi r^2$ of\nNext.");
+    expect(openingText("Area $\\pi r^2$ of\n\n$$\nA = \\pi r^2\n$$\n\nNext.", 1000)).toBe("Area $\\pi r^2$ of\nNext.");
   });
 
   it("leaves out comments, a title's and any in the text", () => {
     expect(
-      noteExcerpt("<!-- above -->\n# Title\n\nFirst <!-- aside --> line.\n\n<!-- a\nblock -->\n\nNext.", 1000),
+      openingText("<!-- above -->\n# Title\n\nFirst <!-- aside --> line.\n\n<!-- a\nblock -->\n\nNext.", 1000),
     ).toBe("First line.\nNext.");
   });
 
   it("keeps inline HTML as written, as reading view shows it", () => {
-    expect(noteExcerpt("Q: <describe the problem> What went <b>wrong</b>?", 1000)).toBe(
+    expect(openingText("Q: <describe the problem> What went <b>wrong</b>?", 1000)).toBe(
       "Q: <describe the problem> What went <b>wrong</b>?",
     );
   });
 
   it("is undefined for a note with no text past its title", () => {
     for (const note of ["", "# Title\n", "---\nstatus: done\n---\n", "# Title\n\n![cover](a.png)\n"]) {
-      expect(noteExcerpt(note, 1000)).toBeUndefined();
+      expect(openingText(note, 1000)).toBeUndefined();
     }
   });
 
   it("ends past its limit at a word, with an ellipsis", () => {
-    expect(noteExcerpt("one two three", 13)).toBe("one two three");
-    expect(noteExcerpt("one two three", 9)).toBe("one two…");
-    expect(noteExcerpt("one two three", 7)).toBe("one two…");
-    expect(noteExcerpt("onetwothree", 6)).toBe("onetwo…");
+    expect(openingText("one two three", 13)).toBe("one two three");
+    expect(openingText("one two three", 9)).toBe("one two…");
+    expect(openingText("one two three", 7)).toBe("one two…");
+    expect(openingText("onetwothree", 6)).toBe("onetwo…");
+    expect(noteOpening("one **two three**", 9)).toBe("one **two**…");
+  });
+
+  it("keeps its blocks, bold and italic as Markdown, escaping every other mark", () => {
+    const note = [
+      "# Title",
+      "",
+      "What *she* wants: 5 * 3 = 15, ***both***.",
+      "",
+      "Setext",
+      "------",
+      "",
+      "- [ ] open",
+      "- [x] done",
+      "",
+      "3. third",
+      "",
+      "   more of third",
+      "",
+      "> quoted",
+    ].join("\n");
+    expect(noteOpening(note, 1000)).toBe(
+      [
+        "What *she* wants\\: 5 \\* 3 \\= 15\\, ***both***\\.",
+        "## Setext",
+        "- [ ] open",
+        "- [x] done",
+        "3. third",
+        "   more of third",
+        "> quoted",
+      ].join("\n\n"),
+    );
+  });
+
+  it("reads back the blocks it wrote", () => {
+    const opening = noteOpening("Lead **bold** on.\n\n## Ideas\n\n- [x] done\n\n2. two\n\n   more\n\n> *said*", 1000);
+    expect(readNoteOpening(opening ?? "")).toEqual([
+      { kind: "paragraph", runs: [{ text: "Lead " }, { text: "bold", strong: true }, { text: " on." }] },
+      { kind: "heading", level: 2, runs: [{ text: "Ideas" }] },
+      { kind: "item", marker: "-", task: "done", runs: [{ text: "done" }] },
+      { kind: "item", marker: "2.", runs: [{ text: "two" }] },
+      { kind: "item", marker: "2.", continued: true, runs: [{ text: "more" }] },
+      { kind: "paragraph", quoted: true, runs: [{ text: "said", em: true }] },
+    ]);
   });
 });

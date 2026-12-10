@@ -2,7 +2,7 @@ import { mkdir, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
-import { noteExcerpt } from "../../src/protocol/markdownTitle.ts";
+import { noteOpening } from "../../src/protocol/markdownTitle.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { emptyClass } from "../../src/protocol/types.ts";
 import {
@@ -93,15 +93,15 @@ describe("one file's entry", () => {
     const index = createDocumentIndex();
     const file = await note(`<!--\n${"license line\n".repeat(1000)}-->\n\n# Title\n\nOpening.\n`);
     expect(index.noteHead(file).title).toBe("Title");
-    expect(index.excerpt(file, (head) => noteExcerpt(head, 1000))).toBe("Opening.");
+    expect(index.excerpt(file, (head) => noteOpening(head, 1000))).toBe("Opening\\.");
   });
 
   it("reads a note's opening, and reads it again once the note changes", async () => {
     const index = createDocumentIndex();
     const file = await note("# Title\n\nFirst draft.\n");
-    expect(index.excerpt(file, (head) => noteExcerpt(head, 1000))).toBe("First draft.");
+    expect(index.excerpt(file, (head) => noteOpening(head, 1000))).toBe("First draft\\.");
     await writeFile(file, "# Title\n\nThe second draft.\n");
-    expect(index.excerpt(file, (head) => noteExcerpt(head, 1000))).toBe("The second draft.");
+    expect(index.excerpt(file, (head) => noteOpening(head, 1000))).toBe("The second draft\\.");
   });
 
   it("reads a Table's title and metadata, again once it changes, and none from a file that isn't one", async () => {
@@ -126,7 +126,7 @@ describe("one file's entry", () => {
     await symlink(target, link);
     expect(index.frontmatter(link)).toEqual({});
     expect(index.noteHead(link)).toEqual({ data: {}, title: undefined });
-    expect(index.excerpt(path.join(root, "missing.md"), (head) => noteExcerpt(head, 1000))).toBeUndefined();
+    expect(index.excerpt(path.join(root, "missing.md"), (head) => noteOpening(head, 1000))).toBeUndefined();
     expect(index.size).toBe(0);
   });
 });

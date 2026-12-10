@@ -104,6 +104,7 @@
 @import "./styles/thumbnail-hud.css" layer(components);
 @import "./styles/gallery.css" layer(components);
 @import "./formats/screenplay/tile.css" layer(components);
+@import "./formats/markdown/tile.css" layer(components);
 @import "./styles/pane-overlay.css" layer(components);
 @import "./styles/row-card.css" layer(components);
 @import "./styles/card-design.css" layer(components);

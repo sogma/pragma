@@ -1,0 +1,81 @@
+/* A note's gallery tile (tile.ts beside this file): its opening's blocks at
+   the tile's text size, headings a step up and list markers hung in the
+   margin, as reading view draws them. */
+
+/* Two classes, to outrank the page's own paragraph spacing. */
+.note-tile .note-tile-line {
+  margin: 0;
+}
+
+.note-tile .note-tile-line + .note-tile-line {
+  margin-top: 0.6em;
+}
+
+.note-tile .is-item + .is-item {
+  margin-top: 0.2em;
+}
+
+.note-tile .note-tile-line + .is-heading {
+  margin-top: 0.7em;
+}
+
+.note-tile .is-heading + .note-tile-line {
+  margin-top: 0.35em;
+}
+
+.note-tile .is-heading {
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.note-tile .is-level-1 {
+  font-size: 1.3em;
+}
+
+.note-tile .is-level-2 {
+  font-size: 1.2em;
+}
+
+.note-tile .is-level-3 {
+  font-size: 1.1em;
+}
+
+.note-tile .is-item {
+  position: relative;
+  padding-left: 1.3em;
+}
+
+.note-tile .is-item[data-marker]::before {
+  content: attr(data-marker);
+  position: absolute;
+  left: 0;
+}
+
+/* A task's box, filled once done. */
+.note-tile .is-task::before {
+  content: "";
+  position: absolute;
+  top: 0.35em;
+  left: 0;
+  box-sizing: border-box;
+  width: 0.8em;
+  height: 0.8em;
+  border: 1px solid var(--text-muted);
+  border-radius: 0.2em;
+}
+
+.note-tile .is-task.is-done::before {
+  background: var(--text-muted);
+}
+
+.note-tile .is-quote {
+  padding-left: 0.7em;
+  border-left: 2px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+.note-tile strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}

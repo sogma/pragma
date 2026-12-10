@@ -10,7 +10,7 @@ import { parseFlowFile } from "../protocol/flowFile.ts";
 import { fountainOpening } from "../protocol/fountainOpening.ts";
 import { fountainDescription } from "../protocol/fountainSynopsis.ts";
 import { frontmatterDescription } from "../protocol/frontmatter.ts";
-import { noteExcerpt } from "../protocol/markdownTitle.ts";
+import { noteOpening } from "../protocol/markdownTitle.ts";
 import { metadataText } from "../protocol/metadata.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
@@ -53,7 +53,7 @@ const EXCERPT_CHARS = 1000;
 export function entryExcerpt(dir: string, name: string, type: "file" | "directory"): string | undefined {
   if (type !== "file") return undefined;
   const file = path.join(dir, name);
-  if (isMarkdownFile(name)) return documentIndex().excerpt(file, (head) => noteExcerpt(head, EXCERPT_CHARS));
+  if (isMarkdownFile(name)) return documentIndex().excerpt(file, (head) => noteOpening(head, EXCERPT_CHARS));
   if (isFountainFile(name)) return documentIndex().excerpt(file, (head) => fountainOpening(head, EXCERPT_CHARS));
   return undefined;
 }

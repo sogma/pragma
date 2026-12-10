@@ -2242,8 +2242,8 @@ describe("API contract — libraries", () => {
       expect(tiles.entries.map((entry) => [entry.name, entry.description, entry.excerpt])).toEqual([
         ["act", "The first act.", undefined],
         ["bare.fountain", undefined, "INT. HALL - NIGHT"],
-        ["lina.md", "The lead.", "She asks."],
-        ["notes.md", undefined, "The door was never locked."],
+        ["lina.md", "The lead.", "She asks\\."],
+        ["notes.md", undefined, "The door was **never** locked\\."],
         ["open.fountain", "A door opens.", "INT. ROOM - DAY"],
         ["still.png", undefined, undefined],
       ]);
@@ -2255,7 +2255,7 @@ describe("API contract — libraries", () => {
         ["act", "The first act.", undefined],
         ["bare.fountain", undefined, "INT. HALL - NIGHT"],
         ["lina.md", "The lead.", undefined],
-        ["notes.md", undefined, "The door was never locked."],
+        ["notes.md", undefined, "The door was **never** locked\\."],
         ["open.fountain", "A door opens.", undefined],
         ["still.png", undefined, undefined],
       ]);

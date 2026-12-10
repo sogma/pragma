@@ -382,9 +382,9 @@ export interface FolderEntry {
   // tile's tooltip.
   description?: string;
   // A note's or a screenplay's opening, for its tile, and for its card where
-  // it has no description. A note's is plain text, a line per paragraph,
-  // heading or list item. A screenplay's is Fountain from the top of the
-  // script, without what Fountain never prints.
+  // it has no description. A note's is Markdown, a block per paragraph,
+  // heading or list item, with its bold and italic and no other mark. A
+  // screenplay's is Fountain from the top, without what Fountain never prints.
   excerpt?: string;
   // A note's first picture, for its tile: listed only while the folder
   // shows tiles.
