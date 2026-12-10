@@ -4,11 +4,11 @@
 // A picker passes what a row does; the shape and the words are this
 // module's, so no two pickers' lists drift apart.
 import type { PresetFolderView } from "../../src/protocol/api.ts";
-import { type LutEntry, PRESET_KINDS, type PresetKind, presetFolderOf } from "../../src/protocol/presets.ts";
-import { dirnameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { type LutEntry, type PresetKind, presetFolderOf } from "../../src/protocol/presets.ts";
+import { dirnameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import { type EntryIcon, fileTypeClass, stripExtension } from "../core/paths.ts";
-import { changePresets, presetFoldersOf, presets } from "../core/presets.ts";
+import { presetFoldersOf } from "../core/presets.ts";
 import type { MenuItem, MenuSearch } from "./menus.ts";
 
 /** One pickable preset, or a folder of them. */
@@ -201,60 +201,4 @@ export function managePresetsItem(kind: PresetKind): MenuItem {
     className: "preset-menu-manage",
     group: "manage",
   };
-}
-
-/** A folder's own items, on every surface that draws one: Add to Presets,
- * by kind, or Remove from Presets once the space lists it. `folderOf` reads
- * the folder's rooted path from the menu's argument, undefined for none. */
-export function presetFolderItems(
-  folderOf: (arg: unknown) => string | undefined,
-  report: (message: string) => void,
-  group = "presets",
-): MenuItem[] {
-  const listedAs = (arg: unknown) => {
-    const folder = folderOf(arg);
-    const wanted = folder === undefined ? undefined : presetFolderOf(folder);
-    if (wanted === undefined) return undefined;
-    return presets().folders.find((view) => {
-      const listed = presetFolderOf(view.written);
-      return (
-        listed !== undefined &&
-        formatRootedPath(listed).toLocaleLowerCase() === formatRootedPath(wanted).toLocaleLowerCase()
-      );
-    });
-  };
-  const change = async (
-    kindChange: { add: PresetKind } | { remove: PresetKind },
-    folder: string,
-    failure: string,
-  ): Promise<void> => {
-    try {
-      await changePresets(kindChange, folder);
-    } catch (error) {
-      report(error instanceof Error ? error.message : failure);
-    }
-  };
-  return [
-    {
-      label: "Add to Presets",
-      group,
-      when: (_, arg) => folderOf(arg) !== undefined && listedAs(arg) === undefined,
-      submenu: PRESET_KINDS.map((kind) => ({
-        label: PRESET_KIND_NAMES[kind],
-        run: (_, arg) => {
-          const folder = folderOf(arg);
-          if (folder !== undefined) void change({ add: kind }, folder, "Couldn't add that folder.");
-        },
-      })),
-    },
-    {
-      label: "Remove from Presets",
-      group,
-      when: (_, arg) => listedAs(arg) !== undefined,
-      run: (_, arg) => {
-        const listed = listedAs(arg);
-        if (listed) void change({ remove: listed.kind }, listed.written, "Couldn't remove that folder.");
-      },
-    },
-  ];
 }

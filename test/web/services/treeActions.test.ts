@@ -689,21 +689,14 @@ describe("a library's tree", () => {
   it("offers the writes a writable library takes, and none on a read-only one", () => {
     const { commands, menus } = harness();
     const labels = (target: TreeTarget) => menus.resolve("tree", emptyContext, target).map((item) => item.label);
-    expect(labels(onRow(libraryNotes))).toEqual([
-      "New Note",
-      "New Folder",
-      "Rename…",
-      "Add to Presets",
-      "Move to trash",
-    ]);
+    expect(labels(onRow(libraryNotes))).toEqual(["New Note", "New Folder", "Rename…", "Move to trash"]);
     expect(labels(onRow(libraryNote))).toEqual(["Duplicate", "Rename…", "Move to trash"]);
     for (const id of ["tree.newTable", "tree.newFlow", "tree.newClass"]) {
       expect(commands.isEnabled(id, emptyContext, onRow(libraryNotes)), id).toBe(false);
     }
 
-    // Adding a folder to Presets writes the space's list, not the library.
     setLibraryPermissions([{ ...writable, access: "read-only" } as LibraryRow]);
-    expect(labels(onRow(libraryNotes))).toEqual(["Add to Presets"]);
+    expect(labels(onRow(libraryNotes))).toEqual([]);
   });
 
   it("names the library's own trash, and what a folder holds without a count", async () => {

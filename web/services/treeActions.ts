@@ -81,7 +81,7 @@ import { currentPlatform, type KeybindingRegistry } from "./keybindings.ts";
 import { describeImportProblems, importDroppedFiles as importDropped } from "./mediaImport.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./menus.ts";
 import { createMoveUndo, type MoveDirection } from "./moveUndo.ts";
-import { type PresetRow, type PresetSource, presetFolderItems, presetMenuItems, presetSearch } from "./presetMenu.ts";
+import { type PresetRow, type PresetSource, presetMenuItems, presetSearch } from "./presetMenu.ts";
 import type { Setting } from "./settings.ts";
 import type { PlacedOpenOptions } from "./tabs.ts";
 
@@ -809,14 +809,6 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "tree.rename", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.add", group: "folder-bookmark", when: isFolderRow },
     { command: "bookmarks.edit", group: "folder-bookmark", when: isFolderRow },
-    ...presetFolderItems(
-      (arg) => {
-        const node = (arg as TreeTarget | undefined)?.node;
-        return node?.type === "directory" ? node.path : undefined;
-      },
-      (message) => window.alert(message),
-      "folder-bookmark",
-    ),
     { command: "tree.context", group: "folder" },
     { command: "search.inFolder", group: "folder", when: (_, arg) => inSpace(arg as TreeTarget) },
     copyPathItem({ group: "copy" }),

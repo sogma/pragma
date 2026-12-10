@@ -49,7 +49,6 @@ import type { CommandRegistry } from "../../services/commands.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import { onFolderSortChanged } from "../../services/folderSorts.ts";
 import type { ContextMenuService, MenuRegistry } from "../../services/menus.ts";
-import { presetFolderItems } from "../../services/presetMenu.ts";
 import * as settings from "../../services/settings.ts";
 import type { SidebarView } from "../../services/sidebarViews.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
@@ -822,11 +821,6 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
     { command: "library.rename" },
     { command: "library.locate" },
     { command: "library.properties" },
-    ...presetFolderItems(
-      (arg) =>
-        isLibraryRow(arg) && !arg.missing ? formatRootedPath({ root: { library: arg.id }, path: "" }) : undefined,
-      (message) => window.alert(message),
-    ),
     { command: "library.remove", group: "destructive", danger: true },
   ]);
 
@@ -910,10 +904,6 @@ export function createLibrariesPanel(deps: LibrariesPanelDeps): LibrariesView {
     revealFile: (path) => view.revealFile(path),
   });
   return view;
-}
-
-function isLibraryRow(arg: unknown): arg is Extract<ListItemTarget, { kind: "library" }> {
-  return typeof arg === "object" && arg !== null && (arg as { kind?: unknown }).kind === "library";
 }
 
 // The library entry a menu's argument names, a folder's top or anything
