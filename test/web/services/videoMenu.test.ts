@@ -90,18 +90,21 @@ describe("moreOptionsMenu", () => {
     });
   });
 
-  // Save frame reads it from there; a still's ⋮ passes none.
+  // Save frame reads it from there, with the button, for the group its
+  // dialog opens over; a still's ⋮ passes none.
   it("carries the frame a player offers in the menu's argument", () => {
     const contextMenu = fakeContextMenu();
     const frame = vi.fn();
     const open = moreOptionsMenu(contextMenu, "takes/a.mp4", { looks: false, context: () => "" });
-    open(document.createElement("button"), frame);
+    const anchor = document.createElement("button");
+    open(anchor, frame);
     expect(contextMenu.opened[0]?.arg).toEqual({
       file: "takes/a.mp4",
       bookmark: "takes/a.mp4",
       looks: false,
       context: "",
       frame,
+      anchor,
     });
     expect(frame).not.toHaveBeenCalled();
   });

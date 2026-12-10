@@ -88,7 +88,7 @@ import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
 import { saveChatImageCopy } from "../../services/chatImageCopies.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { contextView } from "../../services/contextPicks.ts";
-import type { DialogService } from "../../services/dialog.ts";
+import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { type SortByTarget, setFolderLayout, setLocalSort, sortByItems } from "../../services/folderSorts.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
@@ -1285,24 +1285,32 @@ export interface GalleryWiring {
 /** The argument an entry's tree row passes to the tree menu, its names typed
  * on `naming`: a command run with it answers for the entry as it does in the
  * tree. */
-export function treeRowTarget(entry: Pick<FolderEntry, "name" | "path" | "type">, naming: NamingSurface): TreeTarget {
+export function treeRowTarget(
+  entry: Pick<FolderEntry, "name" | "path" | "type">,
+  naming: NamingSurface,
+  dialogHost?: HTMLElement,
+): TreeTarget {
   const { root, path } = parseRootedPath(entry.path);
   const node = { name: entry.name, path: entry.path, type: entry.type };
-  if (isLibraryRoot(root)) return { root, node, naming };
+  const over = dialogHost ? { dialogHost } : {};
+  if (isLibraryRoot(root)) return { root, node, naming, ...over };
   // The tree's own node where it lists one: Properties and a folder's delete
   // warning read what it carries.
-  return { node: findEntry(path) ?? node, naming };
+  return { node: findEntry(path) ?? node, naming, ...over };
 }
 
 /** What a right-click opens: on a tile, its tree row's menu; on the space
  * around the tiles, the toolbar's. */
-export function galleryMenu(tile?: { entry: FolderEntry; naming: NamingSurface }): {
+export function galleryMenu(
+  tile?: { entry: FolderEntry; naming: NamingSurface },
+  dialogHost?: HTMLElement,
+): {
   menu: string;
   arg?: unknown;
   ariaLabel: string;
 } {
   if (!tile) return { menu: "editor.toolbar", ariaLabel: "More options" };
-  const arg = treeRowTarget(tile.entry, tile.naming);
+  const arg = treeRowTarget(tile.entry, tile.naming, dialogHost);
   return { menu: "tree", arg, ariaLabel: arg.root === undefined ? "Tree actions" : "Library actions" };
 }
 
@@ -1363,7 +1371,10 @@ const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: []
 export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
   registerGalleryCommands(wiring);
   const renderer = createThumbnailRenderer({ rawFileUrl, upload: putThumbnail });
-  const deps: Omit<GalleryPaneDeps, "dialog" | "dialogHost" | "importFiles" | "onRendered" | "reportReadout"> = {
+  const deps: Omit<
+    GalleryPaneDeps,
+    "dialog" | "dialogHost" | "openMenu" | "importFiles" | "onRendered" | "reportReadout"
+  > = {
     listFolder: fetchFolder,
     thumbnailUrl,
     rawFileUrl,
@@ -1380,7 +1391,6 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     openEntry: (path, from, place) => void wiring.tabs().openEntry(path, { from, place }),
     openPath: (path, place) => void wiring.tabs().openSpacePath(path, { place }),
     openFolder: (path, place) => void wiring.tabs().openFolder(path, place),
-    openMenu: (at, tile) => wiring.contextMenu.open({ ...galleryMenu(tile), at }),
     contextMenu: wiring.contextMenu,
     showExtensions: settings.showExtensions,
     readableLineLength: settings.readableLineLength,
@@ -1398,10 +1408,11 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     kind: "gallery",
     chrome: CHROME,
     create: (group) => {
-      const dialog = wiring.dialog();
+      const dialog = dialogsOver(wiring.dialog(), group.element);
       return createGalleryPane({
         ...deps,
         dialog,
+        openMenu: (at, tile) => wiring.contextMenu.open({ ...galleryMenu(tile, group.element), at }),
         importFiles: (files, dir) =>
           importDroppedFiles(files, dir, { dialog, createEntry: postCreateEntry, upload: postUploadFile }),
         dialogHost: group.element,

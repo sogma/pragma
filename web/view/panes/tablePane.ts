@@ -64,7 +64,7 @@ import { createRowSelection } from "../../lib/rowSelection.ts";
 import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
 import { contextCardMode } from "../../services/contextPicks.ts";
-import type { DialogHandle, DialogService } from "../../services/dialog.ts";
+import { type DialogHandle, type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
@@ -207,9 +207,6 @@ export interface TableViewDeps {
   // the table's name, once known — is in hand, so the group re-places its
   // title bar.
   onRendered: () => void;
-  // Where a pane-scoped prompt is anchored: the pane's editor group, which
-  // outlives every redraw of this view and leaves the sidebar live beside it.
-  dialogHost: HTMLElement;
   // Opens what a path cell names, by its rooted path, as a link opens it: a
   // path ending in `/` as its folder.
   openPath: (rootedPath: string, place?: OpenPlace) => void;
@@ -545,7 +542,6 @@ export function createTableView(deps: TableViewDeps): TableView {
       dialog: deps.dialog,
       docDir: dirnameOf(path),
       current: column.mediaFolder ?? "",
-      host: deps.dialogHost,
       onOpen: (handle) => {
         folderPrompt = handle;
       },
@@ -1211,7 +1207,6 @@ export type TablePaneWiring = Omit<
   | "canLeaveReadingView"
   | "cardModes"
   | "onRendered"
-  | "dialogHost"
   | "saveLayout"
   | "previewSources"
   | "openPath"
@@ -1235,7 +1230,7 @@ export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescrip
         isReadingView: () => group.isReadingView(),
         canLeaveReadingView: () => group.canLeaveReadingView(),
         onRendered: () => group.rendered(),
-        dialogHost: group.element,
+        dialog: dialogsOver(deps.dialog, group.element),
         reportReadout: (text) => group.reportReadout(text),
         announce: (text) => void group.announce(text),
       }),

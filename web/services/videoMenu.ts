@@ -256,7 +256,8 @@ interface MoreOptions {
 /** Opens `menu` for the file at `path` under its ⋮, or closes it there; at
  * `at`, a right-click on the media, it opens there, the ⋮ still marked open.
  * A viewer with no LOOK badge passes `looks: false`, and one that draws no
- * guides `guides: false`; a player passes `frame` with each open. */
+ * guides `guides: false`; a player passes `frame` with each open, which
+ * goes with the button, for a dialog it asks to open where the player is. */
 export function moreOptionsMenu(
   contextMenu: ContextMenuService,
   path: string,
@@ -269,7 +270,7 @@ export function moreOptionsMenu(
       const arg = { ...base, context: context() };
       contextMenu.open({
         menu,
-        arg: frame ? { ...arg, frame } : arg,
+        arg: frame ? { ...arg, frame, anchor } : arg,
         anchor,
         ...(at ? { at } : {}),
         align: "end",

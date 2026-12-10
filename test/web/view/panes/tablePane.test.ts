@@ -71,7 +71,6 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     reloadPath: vi.fn(),
     previewSources: testPreviewSources(held),
     formats: createFormats(),
-    dialogHost: document.body,
     metadataProperties: testMetadataProperties(),
     saveLayout,
     toolkitsRead,

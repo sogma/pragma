@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import { parseTableFile } from "../../../../src/protocol/tableFile.ts";
 import { changeTableColumnId, type TableFileResponse } from "../../../../web/core/apiClient.ts";
-import { createDialogService } from "../../../../web/services/dialog.ts";
+import { createDialogService, dialogsOver } from "../../../../web/services/dialog.ts";
 import { createTableView } from "../../../../web/view/panes/tablePane.ts";
 import { openValue } from "../../support/inPlace.ts";
 import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
@@ -54,7 +54,8 @@ function setup(readingView = false, designing = true, overlayHost?: HTMLElement)
   const linksWritten = vi.fn();
   const tableView = createTableView({
     editorTable,
-    dialog: createDialogService(),
+    // As its group hands it, opening each dialog over the group.
+    dialog: dialogsOver(createDialogService(), document.body),
     contextMenu: testContextMenu(),
     isReadingView: () => readingView,
     canLeaveReadingView: () => true,
@@ -63,7 +64,6 @@ function setup(readingView = false, designing = true, overlayHost?: HTMLElement)
     openPath: vi.fn(),
     reloadPath,
     openMedia: vi.fn(),
-    dialogHost: document.body,
     reportReadout,
     linksWritten,
     overlayHost,

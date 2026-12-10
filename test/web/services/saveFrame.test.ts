@@ -74,6 +74,9 @@ describe("a frame's name", () => {
 });
 
 describe("Save frame…", () => {
+  // Which editor group each ⋮ sits in; one outside every group has none.
+  const groups = new Map<Node, HTMLElement>();
+
   function frame(): { take: () => FrameGrab; blobs: string[] } {
     const canvas = document.createElement("canvas");
     const blobs: string[] = [];
@@ -93,7 +96,7 @@ describe("Save frame…", () => {
         return null;
       }),
     } as unknown as DialogService;
-    const item = saveFrameMenuItem({ dialog: () => dialog });
+    const item = saveFrameMenuItem({ dialog: () => dialog, hostOf: (node) => groups.get(node) });
     const ran = item.run?.(context, arg);
     const form = async () => {
       await ran;
@@ -102,6 +105,21 @@ describe("Save frame…", () => {
     };
     return { item, form };
   }
+
+  it("opens over the editor group the player's ⋮ sits in, else over the window", async () => {
+    const button = document.createElement("button");
+    const group = document.createElement("div");
+    groups.set(button, group);
+    const inGroup = await open({ file: "a/shots/one.mp4", frame: frame().take, anchor: button }).form();
+    expect(inGroup.host).toBe(group);
+    const outside = await open({
+      file: "a/shots/one.mp4",
+      frame: frame().take,
+      anchor: document.createElement("button"),
+    });
+    expect((await outside.form()).host).toBeUndefined();
+    expect((await open({ file: "a/shots/one.mp4", frame: frame().take }).form()).host).toBeUndefined();
+  });
 
   it("is offered only where a player offers its frame", () => {
     const { item } = open(undefined);

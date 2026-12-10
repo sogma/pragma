@@ -150,7 +150,6 @@ async function setup(
     canLeaveReadingView: () => true,
     cardModes: memoryCardModes(),
     onRendered: vi.fn(),
-    dialogHost: document.body,
     editProperties: vi.fn(async (_path: string, edit: (properties: Record<string, unknown>) => void) => {
       edit(edited);
     }),

@@ -50,7 +50,7 @@ import { PREVIEW_OPEN_MENU } from "./notePreview.ts";
 import { ROW_CARD_MENU } from "./rowCard.ts";
 import { createScrollSync } from "./scrollSync.ts";
 import type { CommandContext, CommandRegistry } from "./services/commands.ts";
-import type { DialogService } from "./services/dialog.ts";
+import { type DialogService, dialogsOver } from "./services/dialog.ts";
 import type { EditorPane, EditorPaneRegistry, PaneGroup } from "./services/editorPanes.ts";
 import type { FileNotices } from "./services/fileNotices.ts";
 import type { FormatRegistry } from "./services/formats.ts";
@@ -248,6 +248,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   headerDivider.className = "resize-handle ew editor-group-header-divider";
 
   const shownParts = () => workspace.groups().flatMap((group) => parts.get(group.id) ?? []);
+  // The editor group a dialog asked from `node` opens over; none for a node
+  // outside every group, such as the stage preview's.
+  const groupHostOf = (node: Node | undefined) =>
+    node ? shownParts().find((record) => record.element.contains(node))?.element : undefined;
   const groupOfStrip = (strip: TabDragStrip) =>
     workspace.groups().find((group) => parts.get(group.id)?.dragStrip === strip);
 
@@ -457,7 +461,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       placeChanged: () => tabs.placeChanged(),
       viewChanged: () => chrome.viewChanged(),
       openToSide: (path) => tabs.openBeside(path, group.id),
-      fileRemoval,
+      fileRemoval: (path) => fileRemoval(path, element),
     };
     const view = createEditorGroupView({
       stripHost: deps.stripHost,
@@ -575,7 +579,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     keybindings: deps.keybindings,
     menus: deps.menus,
     panes,
-    dialog: deps.dialog,
+    dialog: () => dialogsOver(deps.dialog(), partsFor(workspace.focusedGroup()).element),
     focused: () => partsFor(workspace.focusedGroup()).chrome,
     activeFlowView: () => flowViewOf(focusedPane()),
     activeDocumentPane: focusedDocumentPane,
@@ -810,7 +814,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "editor.openToSide", group: "open" },
     guidesMenuItem(),
     lutsMenuItem(),
-    saveFrameMenuItem({ dialog: deps.dialog }),
+    saveFrameMenuItem({ dialog: deps.dialog, hostOf: groupHostOf }),
     ...previewedFileItems,
   ]);
   deps.menus.register(TRASH_MEDIA_MENU, [guidesMenuItem(), lutsMenuItem()]);
@@ -942,16 +946,16 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // A tab's entry as its tree row has it, for Rename and Move to trash, the
   // name typed in a dialog: a pill can't hold a field, and the sidebar may be
   // hidden. A root has no name of its own to change, nor a trash.
-  const rowOf = (tab: Tab) => {
+  const rowOf = (tab: Tab, host?: HTMLElement) => {
     const path = isCarriedTab(tab) ? undefined : tabPath(tab);
     if (path === undefined || !parseRootedPath(path).path) return undefined;
     const type = tab.kind === "gallery" ? "directory" : "file";
     const entry = { name: basenameOf(path), path, type } as const;
-    return { type, arg: treeRowTarget(entry, renameDialog(entry)) };
+    return { type, arg: treeRowTarget(entry, renameDialog(entry, host), host) };
   };
   // The name shows as the entry's row shows it, and a hidden extension goes
   // back on.
-  const renameDialog = (entry: { name: string; type: "file" | "directory" }): NamingSurface => ({
+  const renameDialog = (entry: { name: string; type: "file" | "directory" }, host?: HTMLElement): NamingSurface => ({
     rename(_, submit) {
       const shown = displayName(entry, deps.showExtensions.get());
       const extension = shown === entry.name ? "" : extensionOf(entry.name);
@@ -959,6 +963,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       void deps
         .dialog()
         .prompt({
+          host,
           title: entry.type === "directory" ? "Rename folder" : "Rename file",
           value: shown,
           submitLabel: "Rename",
@@ -982,12 +987,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   };
   // A file's trash as its tree row's menu offers it: on its tab's menu, and
   // on a Class row's card and right-click, whose argument names the row's file.
-  const removalCommand = (path: string): { command: string; arg: unknown } => {
+  const removalCommand = (path: string, host?: HTMLElement): { command: string; arg: unknown } => {
     const entry = { name: basenameOf(path), path, type: "file" } as const;
-    return { command: "tree.delete", arg: treeRowTarget(entry, renameDialog(entry)) };
+    return { command: "tree.delete", arg: treeRowTarget(entry, renameDialog(entry, host), host) };
   };
-  const removalOf = (path: string): MenuItem => ({
-    ...removalCommand(path),
+  const removalOf = (path: string, host?: HTMLElement): MenuItem => ({
+    ...removalCommand(path, host),
     group: "trash",
     label: () => removalLabel(deps.moveToTrash.get()),
     danger: true,
@@ -995,18 +1000,18 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // The same trash for a pane's own button, a Class card's. The command and
   // the tree's node are looked up at the press, as a menu looks them up when
   // it opens: a listing draws a button on every card.
-  function fileRemoval(path: string): { label: string; run(): void } {
+  function fileRemoval(path: string, host?: HTMLElement): { label: string; run(): void } {
     return {
       label: removalLabel(deps.moveToTrash.get()),
       run: () => {
-        const { command, arg } = removalCommand(path);
+        const { command, arg } = removalCommand(path, host);
         void deps.commands.run(command, { tab: workspace.activeTab(), pane: focusedPane() }, arg);
       },
     };
   }
-  const rowFileItems = (_: CommandContext, arg: unknown): MenuItem[] => {
+  const rowFileItems = (context: CommandContext, arg: unknown): MenuItem[] => {
     const file = fileOf(arg);
-    return file === undefined ? [] : [removalOf(file)];
+    return file === undefined ? [] : [removalOf(file, groupHostOf(context.pane?.element))];
   };
   deps.menus.register(ROW_CARD_MENU, rowFileItems);
   deps.menus.register(ROW_MENU, rowFileItems);
@@ -1028,7 +1033,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     }
     if (!tab || tab.kind === "empty" || tab.kind === "trash" || isCarriedTab(tab)) return [];
     const entry = tab.kind === "gallery" ? { folder: tab.path } : { file: tab.path };
-    const row = rowOf(tab);
+    const group = workspace.groupById(target.groupId);
+    const host = group ? partsFor(group).element : undefined;
+    const row = rowOf(tab, host);
     return [
       ...(row ? [{ command: "tree.rename", arg: row.arg, group: "file" }] : []),
       { command: "bookmarks.add", arg: target, group: "file" },
@@ -1039,7 +1046,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       { command: "file.showInFolder", arg: entry, group: "file" },
       // The space's own top has no path to copy.
       ...(tab.path ? [copyPathItem({ group: "file", arg: entry })] : []),
-      ...(row?.type === "file" ? [removalOf(tab.path)] : []),
+      ...(row?.type === "file" ? [removalOf(tab.path, host)] : []),
     ];
   };
   const keepsToItsFile = (target: TabTarget): boolean => {

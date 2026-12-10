@@ -517,13 +517,14 @@ describe("editor area", () => {
     expect(pillMenu(harness, 1).map((item) => item.label)).not.toContain("Rename…");
 
     const rename = items.find((item) => item.label === "Rename…");
-    expect(rename?.arg).toMatchObject({ node: { name: "a.md", path: "a.md", type: "file" } });
+    const group = harness.root.querySelector(".editor-group");
+    expect(rename?.arg).toMatchObject({ node: { name: "a.md", path: "a.md", type: "file" }, dialogHost: group });
     // A right-click focuses the pill; the dialog would hand focus back to it.
     const pill = strips()[0].querySelector<HTMLElement>(".editor-tab");
     pill?.focus();
     expect(document.activeElement).toBe(pill);
     await commands.run("tree.rename", context, rename?.arg);
-    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ title: "Rename file", value: "a" }));
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ title: "Rename file", value: "a", host: group }));
     expect(document.activeElement).not.toBe(pill);
     await vi.waitFor(() => expect(named).toEqual(["c.md"]));
   });
@@ -585,7 +586,10 @@ describe("editor area", () => {
         .resolve(menu, context, arg)
         .filter((item) => item.group === "trash")
         .map((item) => [item.label, item.command, item.arg, item.danger]);
-    const row = expect.objectContaining({ node: expect.objectContaining({ path: "shots/one.md", type: "file" }) });
+    const row = expect.objectContaining({
+      node: expect.objectContaining({ path: "shots/one.md", type: "file" }),
+      dialogHost: harness.root.querySelector(".editor-group"),
+    });
     expect(trash(ROW_CARD_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true]]);
     expect(trash(ROW_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true]]);
     // A Table's row is no file.
@@ -615,7 +619,10 @@ describe("editor area", () => {
     const removal = (group as PaneGroup).fileRemoval("shots/one.md");
     expect(removal.label).toBe("Move to trash");
     removal.run();
-    const row = expect.objectContaining({ node: expect.objectContaining({ path: "shots/one.md", type: "file" }) });
+    const row = expect.objectContaining({
+      node: expect.objectContaining({ path: "shots/one.md", type: "file" }),
+      dialogHost: (group as PaneGroup).element,
+    });
     await vi.waitFor(() =>
       expect(harness.commands.get("tree.delete")?.run).toHaveBeenCalledWith(expect.anything(), row),
     );

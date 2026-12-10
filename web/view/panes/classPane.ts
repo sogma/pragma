@@ -118,7 +118,7 @@ import { installLinkPreview } from "../../notePreview.ts";
 import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
 import { contextCardMode } from "../../services/contextPicks.ts";
-import type { DialogHandle, DialogService } from "../../services/dialog.ts";
+import { type DialogHandle, type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
 import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSorts.ts";
@@ -154,9 +154,6 @@ export interface ClassPaneDeps {
   cardModes: (context: string) => Setting<CardMode | undefined>;
   // Called after every render, so the group re-places its title bar.
   onRendered: () => void;
-  // Where a pane-scoped prompt is anchored, so a folder can be dragged in
-  // from the tree beside it.
-  dialogHost: HTMLElement;
   // A note's frontmatter, edited through the model its editor uses, so an
   // open note with unsaved edits is changed in place rather than raced.
   editProperties: (path: string, edit: (properties: Record<string, unknown>) => void) => Promise<void>;
@@ -266,7 +263,7 @@ export function classPane({ menus, tabs, ...deps }: ClassPaneWiring): EditorPane
         canLeaveReadingView: () => group.canLeaveReadingView(),
         cardModes: contextCardMode,
         onRendered: () => group.rendered(),
-        dialogHost: group.element,
+        dialog: dialogsOver(deps.dialog, group.element),
         reportReadout: (text) => group.reportReadout(text),
         tags: tagVocabulary,
         removal: (path) => group.fileRemoval(path),
@@ -1039,7 +1036,6 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       dialog: deps.dialog,
       docDir: classDir(),
       current: field.mediaFolder ?? "",
-      host: deps.dialogHost,
       onOpen: (handle) => {
         folderPrompt = handle;
       },

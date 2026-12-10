@@ -552,6 +552,18 @@ describe("undoing a move", () => {
 });
 
 describe("deleting", () => {
+  // A tile's, a tab's or a card's menu, in an editor group: the ask sits over it.
+  it("asks over the editor group the menu was opened in, else over the window", async () => {
+    const { commands, confirm } = harness({}, { confirmed: false });
+    const group = document.createElement("div");
+    await commands.run("tree.delete", emptyContext, { node: note, dialogHost: group } satisfies TreeTarget);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0].host).toBe(group);
+    await commands.run("tree.delete", emptyContext, { node: note } satisfies TreeTarget);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(confirm.mock.calls[1][0].host).toBeUndefined();
+  });
+
   it("names a file and where it goes, after the trash setting", async () => {
     const { actions, confirm, trash } = harness();
     await actions.confirmDelete([note]);

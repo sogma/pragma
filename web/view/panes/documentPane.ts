@@ -139,7 +139,7 @@ import { renderFrontmatter } from "../../markdownRender.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { selectedText } from "../../pageFind.ts";
 import { contextSettingsCard, settingId } from "../../services/contextSettings.ts";
-import type { DialogService } from "../../services/dialog.ts";
+import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { DocumentEvent, DocumentModel, DocumentsService } from "../../services/documents.ts";
 import type { EditorPane, EditorPaneDescriptor, PaneGroup } from "../../services/editorPanes.ts";
 import {
@@ -361,6 +361,7 @@ export type DocumentPaneWiring = Omit<
 function inGroup(deps: DocumentPaneWiring, group: PaneGroup): DocumentPaneDeps {
   return {
     ...deps,
+    dialog: dialogsOver(deps.dialog, group.element),
     linksOneList,
     formatColumn,
     formatColumnExtra,

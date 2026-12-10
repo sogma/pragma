@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import type { Disposable } from "../../../web/lib/disposable.ts";
 import { createCommands } from "../../../web/services/commands.ts";
-import { createDialogService, type DialogIcon } from "../../../web/services/dialog.ts";
+import { createDialogService, type DialogIcon, dialogsOver } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -465,6 +465,33 @@ describe("dialog service", () => {
       press(draggedBackdrop);
       release(draggedBackdrop);
       expect(dragged.panel.isConnected).toBe(false);
+    });
+  });
+
+  describe("over an editor group", () => {
+    // What a pane hands everything it asks through.
+    it("opens every kind of dialog over the group, unless one names a host of its own", () => {
+      const group = document.createElement("div");
+      const other = document.createElement("div");
+      document.body.append(group, other);
+      const dialog = dialogsOver(service(), group);
+      const hostOf = () => panels().at(-1)?.closest(".dialog-backdrop")?.parentElement;
+
+      void dialog.confirm({ title: "Delete?", message: "Sure?" });
+      expect(hostOf()).toBe(group);
+      void dialog.prompt({ title: "Id", label: "Id" });
+      expect(hostOf()).toBe(group);
+      void dialog.form({ title: "Sort", fields: [{ id: "property" }] });
+      expect(hostOf()).toBe(group);
+      void dialog.pick({ title: "Pick", options: [{ id: "a", label: "A" }] });
+      expect(hostOf()).toBe(group);
+      dialog.open({ title: "Copying files", content: document.createElement("div") });
+      expect(hostOf()).toBe(group);
+      expect(panels().every((panel) => panel.parentElement?.classList.contains("dialog-scoped"))).toBe(true);
+
+      void dialog.confirm({ title: "Elsewhere", message: "", host: other });
+      expect(hostOf()).toBe(other);
+      expect(dialog.isOpen()).toBe(true);
     });
   });
 });

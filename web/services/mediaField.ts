@@ -68,12 +68,12 @@ export function resolveMediaFolder(docDir: string, folder: string | undefined): 
 }
 
 export interface MediaFolderPrompt {
+  /** The pane's, which opens the prompt over its group rather than the
+   * whole window, so the sidebar stays live and a folder can be dragged in
+   * from any tree. */
   dialog: DialogService;
   docDir: string;
   current: string;
-  /** Anchored inside this rather than over the whole window, so the sidebar
-   * stays live and a folder can be dragged in from any tree. */
-  host: HTMLElement;
   onOpen(handle: DialogHandle): void;
 }
 
@@ -93,7 +93,6 @@ export function promptMediaFolder(options: MediaFolderPrompt): Promise<string | 
       label: "Folder",
       value: options.current,
       submitLabel: "Save",
-      host: options.host,
       onOpen: (handle) => {
         wireFolderDrop(handle.panel, docDir, outside);
         options.onOpen(handle);

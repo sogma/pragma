@@ -221,6 +221,21 @@ export interface DialogServiceDeps {
 
 // Without `deps` (a test, a host that dispatches keys itself) Escape is
 // only reachable through escape().
+/** `dialog`, opening each dialog over `host` unless it names a host of its
+ * own: what a pane hands everything it asks through, so a dialog about what
+ * the pane shows sits over its group (docs/architecture.md). */
+export function dialogsOver(dialog: DialogService, host: HTMLElement): DialogService {
+  return {
+    open: (options) => dialog.open({ ...options, host: options.host ?? host }),
+    confirm: (options) => dialog.confirm({ ...options, host: options.host ?? host }),
+    prompt: (options) => dialog.prompt({ ...options, host: options.host ?? host }),
+    form: (options) => dialog.form({ ...options, host: options.host ?? host }),
+    pick: (options) => dialog.pick({ ...options, host: options.host ?? host }),
+    isOpen: () => dialog.isOpen(),
+    escape: () => dialog.escape(),
+  };
+}
+
 export function createDialogService(root: HTMLElement = document.body, deps?: DialogServiceDeps): DialogService {
   interface Entry {
     options: DialogOptions;

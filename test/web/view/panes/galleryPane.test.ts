@@ -411,6 +411,15 @@ describe("what a right-click opens", () => {
     });
   });
 
+  // Delete's ask sits over the gallery, as the tile is in its group.
+  it("names the gallery's editor group in a tile's argument", () => {
+    const group = document.createElement("div");
+    const entry = folder("day 1");
+    entry.path = "scenes/day 1";
+    expect(galleryMenu({ entry, naming }, group).arg).toMatchObject({ dialogHost: group });
+    expect(galleryMenu({ entry, naming }).arg).not.toHaveProperty("dialogHost");
+  });
+
   it("opens a space row's menu on a space tile", () => {
     const entry = folder("day 1");
     entry.path = "scenes/day 1";

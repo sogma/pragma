@@ -70,9 +70,18 @@ function pngOf(canvas: HTMLCanvasElement): Promise<Blob> {
 
 export interface SaveFrameDeps {
   dialog(): DialogService;
+  /** The editor group a player's ⋮ sits in, which the dialog opens over;
+   * none for one outside every group, as the stage preview's is. */
+  hostOf(node: Node): HTMLElement | undefined;
 }
 
-async function saveFrame(deps: SaveFrameDeps, clip: string, frame: FrameGrab, context: string): Promise<void> {
+async function saveFrame(
+  deps: SaveFrameDeps,
+  clip: string,
+  frame: FrameGrab,
+  context: string,
+  host: HTMLElement | undefined,
+): Promise<void> {
   // A dialog opens in the page, under a player's full screen, where it would
   // wait unseen.
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
@@ -89,6 +98,7 @@ async function saveFrame(deps: SaveFrameDeps, clip: string, frame: FrameGrab, co
     label: "Choose a folder",
   });
   await deps.dialog().form({
+    host,
     title: "Save frame",
     figure: frame.canvas,
     fields: [
@@ -109,12 +119,11 @@ async function saveFrame(deps: SaveFrameDeps, clip: string, frame: FrameGrab, co
 }
 
 // The clip a media menu's argument names, and the frame its player offers.
-function frameArg(arg: unknown): { clip: string; take: () => FrameGrab } | undefined {
+function frameArg(arg: unknown): { clip: string; take: () => FrameGrab; anchor?: Node } | undefined {
   if (typeof arg !== "object" || arg === null) return undefined;
-  const { file, frame } = arg as { file?: unknown; frame?: unknown };
-  return typeof file === "string" && typeof frame === "function"
-    ? { clip: file, take: frame as () => FrameGrab }
-    : undefined;
+  const { file, frame, anchor } = arg as { file?: unknown; frame?: unknown; anchor?: unknown };
+  if (typeof file !== "string" || typeof frame !== "function") return undefined;
+  return { clip: file, take: frame as () => FrameGrab, ...(anchor instanceof Node ? { anchor } : {}) };
 }
 
 /** Save frame… in a media file's More options, shown only where a player
@@ -126,7 +135,9 @@ export function saveFrameMenuItem(deps: SaveFrameDeps): MenuItem {
     when: (_, arg) => frameArg(arg) !== undefined,
     run: (_, arg) => {
       const offered = frameArg(arg);
-      return offered ? saveFrame(deps, offered.clip, offered.take(), menuContext(arg)) : undefined;
+      if (!offered) return undefined;
+      const host = offered.anchor ? deps.hostOf(offered.anchor) : undefined;
+      return saveFrame(deps, offered.clip, offered.take(), menuContext(arg), host);
     },
   };
 }

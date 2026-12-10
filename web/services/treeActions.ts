@@ -207,6 +207,9 @@ export type TreeTarget = {
   /** The folder a zoomed tree lists at its top, which its empty space stands for. */
   top?: string;
   naming?: NamingSurface;
+  /** Set when that surface sits in an editor group: a dialog the command
+   * asks opens over the group. */
+  dialogHost?: HTMLElement;
   selection?: SpaceTreeNode[];
 };
 
@@ -750,7 +753,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     },
     run: (context, arg?: TreeTarget) => {
       const node = arg ? arg.node : focusedFile(context);
-      void confirmDelete(arg?.selection ?? (node ? [node] : []));
+      void confirmDelete(arg?.selection ?? (node ? [node] : []), arg?.dialogHost);
     },
   });
   const takesBack = (direction: MoveDirection, word: string) => ({
@@ -939,7 +942,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   }
 
   // Async only because of the links and published-document pre-checks.
-  async function confirmDelete(nodes: readonly SpaceTreeNode[]): Promise<void> {
+  async function confirmDelete(nodes: readonly SpaceTreeNode[], dialogHost?: HTMLElement): Promise<void> {
     if (nodes.length === 0) return;
     const host = hostFor(nodes[0].path);
     if (!host) return;
@@ -953,6 +956,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     const prompt = removalPrompt(host, nodes, trash, also);
     const deleted = await deps.dialog().confirm({
       ...prompt,
+      host: dialogHost,
       action: async () => {
         pendingUnpublish = 0;
         failed = [];
