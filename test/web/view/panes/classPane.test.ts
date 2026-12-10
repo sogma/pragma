@@ -911,6 +911,34 @@ describe("classPane: values and new notes", () => {
     expect(deps.reportReadout).toHaveBeenCalledWith("Made Part 1 - Intro 2.md in shots/");
   });
 
+  it("reads nothing for a space change while a new note's title or a value is typed, and reads once it ends", async () => {
+    const added = () => [...structuredClone(rows), note("added.md", "Added", {})];
+    const { pane, deps } = await setup();
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    pane.element.querySelector<HTMLButtonElement>(".data-table-add-row")?.click();
+    const title = pane.element.querySelector(".class-new-note-input") as HTMLInputElement;
+    title.value = "Half a ti";
+    deps.loadRows.mockResolvedValueOnce(added());
+    pane.spaceChanged?.();
+    await settle();
+    expect(deps.loadRows).toHaveBeenCalledTimes(1);
+    expect(title.isConnected).toBe(true);
+    expect(title.value).toBe("Half a ti");
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await vi.waitFor(() => expect(texts(pane.element, ".class-row-title")).toContain("Added"));
+
+    const take = openValue(cellOf(pane, 2, 2).querySelector(".is-settable"));
+    expect(document.activeElement).toBe(take);
+    take.value = "7";
+    deps.loadRows.mockResolvedValueOnce(structuredClone(rows));
+    pane.spaceChanged?.();
+    await settle();
+    expect(deps.loadRows).toHaveBeenCalledTimes(2);
+    expect(take.isConnected).toBe(true);
+    take.blur();
+    await vi.waitFor(() => expect(texts(pane.element, ".class-row-title")).not.toContain("Added"));
+  });
+
   it("offers no new note, and sets no value, while reading", async () => {
     const { pane } = await setup(classFile(), rows, { reading: true });
     expect(pane.element.querySelector(".data-table-add-row")).toBeNull();
@@ -1668,6 +1696,20 @@ describe("classPane: writes and a row's menu", () => {
     wrote();
     tell("shots");
     await vi.waitFor(() => expect(deps.loadRows).toHaveBeenCalledTimes(4));
+  });
+
+  it("reads its rows again when the space changes, and draws them only when they differ", async () => {
+    const { pane, deps } = await setup();
+    const first = pane.element.querySelector(".class-row-title");
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(deps.loadRows).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pane.element.querySelector(".class-row-title")).toBe(first);
+
+    // A note added from outside, by an agent or another program.
+    deps.loadRows.mockResolvedValueOnce([...structuredClone(rows), note("added.md", "Added", {})]);
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(texts(pane.element, ".class-row-title")).toContain("Added"));
   });
 
   it("draws nothing from a read that lands after a newer one", async () => {

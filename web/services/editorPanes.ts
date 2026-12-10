@@ -75,6 +75,12 @@ export interface EditorPane {
   // Re-render in place after the group's reading view or Source mode flips.
   // Absent for a kind with neither.
   refresh?(): void;
+  // The space's files changed, from here or anywhere else: what the pane
+  // shows of other files, a folder's entries or a link's target, is read
+  // again. Called often, on every pane showing, since every save changes
+  // the space, so a pane draws again only what differs. Absent for a kind
+  // that shows its own file alone.
+  spaceChanged?(): void;
   // A transient surface of the pane's own — a popover, a selection — that
   // Escape dismisses once no dialog or menu claims the key. Absent for a
   // kind with none.

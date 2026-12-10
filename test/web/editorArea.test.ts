@@ -101,6 +101,7 @@ const applets: Record<string, FileResponse> = {
     html: "<html><body>hi</body></html>",
   } as FileResponse,
   "flows/a.flow.html": { kind: "flow", path: "flows/a.flow.html", revision: "rev-1" } as FileResponse,
+  "shots/shots.class.html": { kind: "class", path: "shots/shots.class.html", revision: "rev-1" } as FileResponse,
 };
 
 // Fresh modules each time: the workspace is a module-level singleton, and
@@ -319,6 +320,29 @@ describe("editor area", () => {
     expect(harness.area.decideProposal("flows/a.flow.html", true)).toBe(true);
     expect(decideProposal).toHaveBeenCalledWith("flows/a.flow.html", true);
     expect(harness.area.decideProposal("flows/b.flow.html", false)).toBe(false);
+  });
+
+  it("tells each showing pane that the space changed, whatever its kind", async () => {
+    const harness = await setup();
+    const spaceChanged = vi.fn();
+    harness.panes.register({
+      kind: "class",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: () =>
+        ({
+          kind: "class" as const,
+          element: document.createElement("div"),
+          setInput: async () => undefined,
+          clearInput: () => undefined,
+          title: () => "Shots",
+          dispose: () => undefined,
+          spaceChanged,
+        }) as unknown as EditorPane,
+    });
+    await harness.tabs.openEntry("a.md");
+    await harness.tabs.openToSide("shots/shots.class.html");
+    harness.area.noteSpaceChanged();
+    expect(spaceChanged).toHaveBeenCalledTimes(1);
   });
 
   it("takes the group showing a proposal out of reading view, and only that group", async () => {

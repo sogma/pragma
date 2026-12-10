@@ -106,7 +106,7 @@ import {
   valueCells,
   wireRowSelection,
 } from "../../lib/dataGrid.ts";
-import { buildLockNotice, countText, onLinkClick } from "../../lib/dom.ts";
+import { buildLockNotice, countText, onLinkClick, takesTyping } from "../../lib/dom.ts";
 import { type CellControls, createCell, createFieldValue } from "../../lib/fieldValue.ts";
 import { oneAtATime } from "../../lib/oneAtATime.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
@@ -463,25 +463,62 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   // Reads started, so one that lands after a newer one draws nothing: a
   // write's notice can start a read before the write's last save lands.
   let reads = 0;
+  // A space change's read, put off while something here is typed (below).
+  let spaceReadWanted = false;
 
   // Rows come from the host, which reads the Class's own filter from the
   // file on disk, so they are read again once a change to it is written.
-  async function reloadRows(): Promise<void> {
+  // A space change's read (`spaceRead`) draws only rows that differ, since
+  // every save changes the space.
+  async function reloadRows(spaceRead = false): Promise<void> {
     const target = open;
     if (!target) return;
     const read = ++reads;
     readThrough = deps.writesNotified();
+    spaceReadWanted = false;
+    let rows: ClassRow[] | undefined;
+    let failure: unknown;
     try {
-      const rows = await deps.loadRows(target.file.path);
-      if (open !== target || read !== reads) return;
+      rows = await deps.loadRows(target.file.path);
+    } catch (error) {
+      failure = error;
+    }
+    if (open !== target || read !== reads) return;
+    if (spaceRead && typing()) {
+      spaceReadWanted = true;
+      return;
+    }
+    if (rows) {
+      if (spaceRead && !target.notice && JSON.stringify(rows) === JSON.stringify(target.rows)) return;
       target.rows = rows;
       delete target.notice;
-    } catch (error) {
-      if (open !== target || read !== reads) return;
-      target.notice = `Couldn't refresh this Class: ${error instanceof Error ? error.message : String(error)}`;
+    } else {
+      target.notice = `Couldn't refresh this Class: ${failure instanceof Error ? failure.message : String(failure)}`;
     }
     render();
   }
+
+  // A space change reads the rows again, but not while a new note's title
+  // or a value is being typed: the redraw would take the text away, and a
+  // value's edit lands in the row it was drawn from. The read waits for the
+  // typing to end.
+  const rereadForSpace = oneAtATime(() => reloadRows(true));
+  function typing(): boolean {
+    const focused = document.activeElement;
+    return open?.drafting !== undefined || (!!focused && frame.contains(focused) && takesTyping(focused));
+  }
+  function spaceChanged(): void {
+    if (!open) return;
+    if (typing()) spaceReadWanted = true;
+    else rereadForSpace();
+  }
+  const readIfWanted = () => {
+    if (spaceReadWanted) spaceChanged();
+  };
+  // Heard as the blur passes down to its target, before a value's own blur
+  // takes its editor out of the page, where a focusout would bubble from
+  // no further. Asked once focus has landed, wherever it went.
+  frame.addEventListener("blur", () => setTimeout(readIfWanted), true);
 
   // A folder arranged anywhere, in the tree or by a drag here, reorders the
   // rows a view with no sort shows in its order.
@@ -952,6 +989,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       if (!open?.drafting) return;
       delete open.drafting;
       render();
+      readIfWanted();
     };
     input.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -1648,6 +1686,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       find.show(file.path);
     },
     clearInput() {
+      spaceReadWanted = false;
       toolbar.close();
       folderPrompt?.close();
       linkPreview.close();
@@ -1663,6 +1702,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     },
     title: () => open?.file.name,
     titleHost: () => element,
+    spaceChanged,
     refresh: () => {
       render();
       rowCard.refresh();

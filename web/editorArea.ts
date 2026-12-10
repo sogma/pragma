@@ -1200,10 +1200,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   }
 
   function noteSpaceChanged(): void {
-    for (const pane of visiblePanes()) {
-      if (isGalleryPane(pane)) pane.refresh();
-      else if (isDocumentPane(pane)) pane.spaceChanged();
-    }
+    for (const pane of visiblePanes()) pane.spaceChanged?.();
     for (const group of workspace.groups()) renderStrip(group);
   }
 

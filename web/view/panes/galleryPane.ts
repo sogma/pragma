@@ -1193,6 +1193,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     title: () => (folderPath === undefined ? undefined : folderTitle(folderPath)),
     titleHost: () => scroller, // scrolls away with the tiles
     refresh: () => void load(true),
+    spaceChanged: () => void load(true),
     sortTarget() {
       if (folderPath === undefined || !order) return undefined;
       return {
