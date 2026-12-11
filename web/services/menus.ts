@@ -22,6 +22,13 @@ export interface MenuItem {
   // The menu a right-click on this row opens in this one's place, at the
   // pointer: a file row's own ways to open its file.
   rightClickMenu?: { menu: string; arg?: unknown };
+  // Another registered menu's rows in this item's place, resolved with its
+  // argument: a surface showing a file lists the file's own menu, never a
+  // copy of it that drifts.
+  menu?: string;
+  // With `menu`: false drops the rows' clicks and keys, for a menu opened
+  // from a button, where none of them is done.
+  hints?: boolean;
   // Defaults to the command's label.
   label?: string | ((context: CommandContext, arg: unknown) => string);
   // Passed to the command in place of the menu's own argument.
@@ -30,6 +37,9 @@ export interface MenuItem {
   // Consecutive items of different groups get a separator between them.
   group?: string;
   danger?: boolean;
+  // Ends the menu below the rows a surface adds after it, as a destructive
+  // row does: a Copy path, under a text menu's Copy.
+  last?: boolean;
   // Renders as a checkbox item.
   checked?(context: CommandContext, arg: unknown): boolean;
   // In a picker's menu, a checkable row on or off by itself: a checkbox item
@@ -104,6 +114,7 @@ export interface ResolvedMenuItem {
   arg: unknown;
   group?: string;
   danger: boolean;
+  last?: boolean;
   checked?: boolean;
   toggle?: boolean;
   disabled?: boolean;
@@ -193,7 +204,8 @@ export interface MenuSearch {
 
 export interface MenuOpenOptions {
   // A registered menu, inline items, or both: inline items first, then the
-  // menu's, then `itemsAfter`.
+  // menu's, then `itemsAfter`, then the first two's destructive and `last`
+  // rows.
   menu?: string;
   items?: MenuItem[];
   itemsAfter?: MenuItem[];
@@ -280,6 +292,10 @@ export interface MenuPicks {
   pickedFrom(): MenuPlace | undefined;
 }
 
+function withoutHints(item: ResolvedMenuItem): ResolvedMenuItem {
+  return { ...item, clicks: undefined, keys: undefined, submenu: item.submenu?.map(withoutHints) };
+}
+
 export function createMenus(commands: CommandRegistry): MenuRegistry {
   const contributions = new Map<string, MenuContribution[]>();
 
@@ -293,6 +309,11 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
     for (const item of items) {
       const arg = item.arg !== undefined ? item.arg : menuArg;
       if (item.when && !item.when(context, arg)) continue;
+      if (item.menu !== undefined) {
+        const rows = resolve(item.menu, context, arg);
+        resolved.push(...(item.hints === false ? rows.map(withoutHints) : rows));
+        continue;
+      }
       const command = item.command !== undefined ? commands.get(item.command) : undefined;
       const inapplicable = item.command !== undefined && !commands.isEnabled(item.command, context, arg);
       if (inapplicable && !(options.keepInapplicable && command)) continue;
@@ -315,6 +336,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         arg,
         group: item.group,
         danger: item.danger ?? false,
+        last: item.last,
         checked: item.checked ? item.checked(context, arg) : undefined,
         toggle: item.toggle,
         disabled: inapplicable || (item.disabled ? item.disabled(context, arg) : undefined),
@@ -342,6 +364,15 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
     return resolved;
   }
 
+  function resolve(menuId: string, context: CommandContext, arg?: unknown): ResolvedMenuItem[] {
+    const resolved: ResolvedMenuItem[] = [];
+    for (const contribution of contributions.get(menuId) ?? []) {
+      const items = typeof contribution === "function" ? contribution(context, arg) : contribution;
+      resolved.push(...resolveItems(items, context, arg));
+    }
+    return resolved;
+  }
+
   return {
     register(menuId, contribution) {
       const list = contributions.get(menuId) ?? [];
@@ -352,14 +383,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         if (index >= 0) list.splice(index, 1);
       });
     },
-    resolve(menuId, context, arg) {
-      const resolved: ResolvedMenuItem[] = [];
-      for (const contribution of contributions.get(menuId) ?? []) {
-        const items = typeof contribution === "function" ? contribution(context, arg) : contribution;
-        resolved.push(...resolveItems(items, context, arg));
-      }
-      return resolved;
-    },
+    resolve,
     resolveItems,
     commandsIn(menuId, context) {
       const labels = new Map<string, string>();

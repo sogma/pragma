@@ -8,6 +8,7 @@ import {
   createTableForm,
   focusRowAt,
   ROW_MENU,
+  selectRow,
   startLabelRename,
   type TableFormSpec,
   wireRowSelection,
@@ -15,6 +16,7 @@ import {
 import { type CellControls, createCell } from "../../../web/lib/fieldValue.ts";
 import { createRowSelection } from "../../../web/lib/rowSelection.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
+import { currentPlatform } from "../../../web/services/keybindings.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 
 const column = (id: string, type: TableColumn["type"], options?: string[]): TableColumn => ({
@@ -409,6 +411,24 @@ describe("a row's card from the grid", () => {
     wireRowSelection(cards, { menuOf });
     rightClick(cards.querySelectorAll(".data-cards-card")[2]);
     expect(menuOf).toHaveBeenLastCalledWith(2);
+  });
+
+  it("opens a selected row's file in a new tab on Mod+Enter, beside on Mod+Alt+Enter, never from a field", () => {
+    const openAt = vi.fn();
+    const mod = currentPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
+    const press = (target: Element, init: KeyboardEventInit) =>
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+    const list = form({ openRow: vi.fn() });
+    wireRowSelection(list, { openAt });
+    const rows = list.querySelectorAll("tbody > tr");
+    selectRow(list, rows[1] as HTMLTableRowElement);
+    press(rows[1], mod);
+    expect(openAt).toHaveBeenLastCalledWith(1, "tab");
+    press(rows[1], { ...mod, altKey: true });
+    expect(openAt).toHaveBeenLastCalledWith(1, "side");
+    press(rows[1].querySelector("input") as Element, mod);
+    press(rows[1], { ...mod, shiftKey: true });
+    expect(openAt).toHaveBeenCalledTimes(2);
   });
 
   it("leaves a right-click something nearer took to it", () => {

@@ -532,13 +532,13 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     run: toggleDesign,
   };
 
+  // The ⋮'s rows each wear an icon, so labels share an edge, and so do the
+  // row card's, whose ⋮ lists a file's menu.
+  const glyph = (name: string) => `var(--icon-${name})`;
+
   // A row's card lies over the pane, its backdrop over this menu's ⋮, so the
   // card's own ⋮ holds the same item.
-  menus.register(ROW_CARD_MENU, [designItem]);
-
-  // The ⋮'s rows each wear an icon, so labels share an edge; the row card's
-  // menu above stays bare, as its own rows are.
-  const glyph = (name: string) => `var(--icon-${name})`;
+  menus.register(ROW_CARD_MENU, [{ ...designItem, glyph: glyph("square-dashed") }]);
 
   // The occasional modes are checkboxes named for the mode, checked while in
   // it: Source mode, Design mode. A label naming the other view instead would

@@ -151,13 +151,13 @@ describe("text menu", () => {
     expect(opened).toHaveLength(3);
   });
 
-  it("puts a link's menu above Copy and Select All on the link alone", () => {
+  it("puts a link's menu above Copy and Select all on the link alone", () => {
     html('<div data-select="text"><p>See <a href="#">the note</a> first.</p></div>');
     const link = document.querySelector("a") as Element;
     leading(link);
     expect(rightClick(link).defaultPrevented).toBe(true);
     expect(opened[0]).toMatchObject({ ...lead, at: { x: 30, y: 40 } });
-    expect(labels()).toEqual(["Copy", "Select All"]);
+    expect(labels()).toEqual(["Copy", "Select all"]);
 
     rightClick(document.querySelector("p") as Element);
     expect(opened[1].menu).toBeUndefined();
@@ -173,7 +173,7 @@ describe("text menu", () => {
     }
     rightClick(document.querySelector("p") as Element);
     expect(opened[0]).toMatchObject({ menu: undefined, ariaLabel: "Row" });
-    expect(labels()).toEqual(["Open card", "Copy", "Select All"]);
+    expect(labels()).toEqual(["Open card", "Copy", "Select all"]);
     rightClick(document.querySelector("span") as Element);
     expect(labels()).toEqual(["Open card"]);
   });
@@ -210,7 +210,7 @@ describe("text menu", () => {
     leading(line);
     expect(rightClick(line).defaultPrevented).toBe(true);
     expect(opened[1]).toMatchObject(lead);
-    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select All"]);
+    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select all"]);
     view.destroy();
   });
 
@@ -222,7 +222,7 @@ describe("text menu", () => {
     expect(opened).toEqual([]);
   });
 
-  it("offers Copy and Select All on read-only text, Copy only for a selection in it", async () => {
+  it("offers Copy and Select all on read-only text, Copy only for a selection in it", async () => {
     html(
       '<div data-select="text" id="reading"><p>The locked door</p></div><div data-select="text" id="chat"><p>Cut it</p></div>',
     );
@@ -230,8 +230,8 @@ describe("text menu", () => {
     const event = rightClick(reading);
     expect(event.defaultPrevented).toBe(true);
     expect(opened[0]).toMatchObject({ at: { x: 30, y: 40 }, ariaLabel: "Text" });
-    expect(labels()).toEqual(["Copy", "Select All"]);
-    expect(items().map((item) => item.group)).toEqual(["clipboard", "select"]);
+    expect(labels()).toEqual(["Copy", "Select all"]);
+    expect(items().map((item) => item.group)).toEqual(["clipboard", "clipboard"]);
     expect(unavailable()).toEqual(["Copy"]);
 
     select(reading.firstChild as Node, 4, 10);
@@ -243,11 +243,11 @@ describe("text menu", () => {
     // A selection elsewhere is not this text's to copy.
     rightClick(document.querySelector("#chat p") as Element);
     expect(unavailable()).toEqual(["Copy"]);
-    await pick("Select All");
+    await pick("Select all");
     expect(window.getSelection()?.toString()).toBe("Cut it");
   });
 
-  // Opening the text menu closes the menu the value sits in, so Select All
+  // Opening the text menu closes the menu the value sits in, so Select all
   // would have nothing on screen to select.
   it("offers Copy alone on a value inside a menu", async () => {
     html('<div role="menu"><div><span data-select="all">generateImage-3</span></div></div>');
@@ -272,7 +272,7 @@ describe("text menu", () => {
     const field = document.querySelector("input") as HTMLInputElement;
     field.setSelectionRange(0, 5);
     rightClick(field);
-    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select All"]);
+    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select all"]);
     expect(unavailable()).toEqual([]);
 
     await pick("Cut");
@@ -285,12 +285,12 @@ describe("text menu", () => {
     field.setSelectionRange(3, 3);
     rightClick(field);
     expect(unavailable()).toEqual(["Cut", "Copy"]);
-    await pick("Select All");
+    await pick("Select all");
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
 
     field.readOnly = true;
     rightClick(field);
-    expect(labels()).toEqual(["Copy", "Select All"]);
+    expect(labels()).toEqual(["Copy", "Select all"]);
   });
 
   it("edits an editor through its own state", async () => {
@@ -301,7 +301,7 @@ describe("text menu", () => {
     view.contentDOM.dataset.select = "text";
     const line = view.contentDOM.querySelector(".cm-line") as Element;
     rightClick(line);
-    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select All"]);
+    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select all"]);
 
     await pick("Cut");
     expect(clipboard.writeText).toHaveBeenCalledWith("two");
@@ -311,7 +311,7 @@ describe("text menu", () => {
     expect(view.state.doc.toString()).toBe("one pasted three");
 
     rightClick(line);
-    await pick("Select All");
+    await pick("Select all");
     expect(view.state.selection.main).toMatchObject({ from: 0, to: view.state.doc.length });
     view.destroy();
   });
@@ -332,7 +332,7 @@ describe("text menu", () => {
     view.destroy();
   });
 
-  it("offers a read-only editor Copy and Select All", () => {
+  it("offers a read-only editor Copy and Select all", () => {
     const view = new EditorView({
       state: EditorState.create({
         doc: "INT. KITCHEN - NIGHT",
@@ -342,7 +342,7 @@ describe("text menu", () => {
     });
     view.contentDOM.dataset.select = "text";
     rightClick(view.contentDOM.querySelector(".cm-line") as Element);
-    expect(labels()).toEqual(["Copy", "Select All"]);
+    expect(labels()).toEqual(["Copy", "Select all"]);
     view.destroy();
   });
 
@@ -401,7 +401,7 @@ describe("text menu spelling, in the desktop app", () => {
     expect(opened).toEqual([]);
 
     await tick();
-    expect(labels()).toEqual(["the", "tea", "Add to Dictionary", "Cut", "Copy", "Paste", "Select All"]);
+    expect(labels()).toEqual(["the", "tea", "Add to Dictionary", "Cut", "Copy", "Paste", "Select all"]);
     expect(items().map((item) => item.group)).toEqual([
       "spelling",
       "spelling",
@@ -409,7 +409,7 @@ describe("text menu spelling, in the desktop app", () => {
       "clipboard",
       "clipboard",
       "clipboard",
-      "select",
+      "clipboard",
     ]);
 
     await pick("tea");
@@ -428,13 +428,13 @@ describe("text menu spelling, in the desktop app", () => {
     misspelling = { word: "qzxv", suggestions: [] };
     rightClick(field);
     await tick();
-    expect(labels()).toEqual(["No suggestions", "Add to Dictionary", "Cut", "Copy", "Paste", "Select All"]);
+    expect(labels()).toEqual(["No suggestions", "Add to Dictionary", "Cut", "Copy", "Paste", "Select all"]);
     expect(unavailable()).toContain("No suggestions");
 
     misspelling = null;
     rightClick(field);
     await tick();
-    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select All"]);
+    expect(labels()).toEqual(["Cut", "Copy", "Paste", "Select all"]);
   });
 
   it("opens the plain menu at once, without asking, where nothing is checked", () => {
@@ -457,7 +457,7 @@ describe("text menu spelling, in the desktop app", () => {
     await tick();
     expect(opened[0]).toMatchObject(lead);
     expect(opened[0].items?.map((item) => item.label)).toEqual(["the", "tea", "Add to Dictionary"]);
-    expect(opened[0].itemsAfter?.map((item) => item.label)).toEqual(["Cut", "Copy", "Paste", "Select All"]);
+    expect(opened[0].itemsAfter?.map((item) => item.label)).toEqual(["Cut", "Copy", "Paste", "Select all"]);
     view.destroy();
   });
 

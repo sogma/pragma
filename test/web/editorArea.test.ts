@@ -582,27 +582,52 @@ describe("editor area", () => {
     expect(pillMenu(harness, 0).map((item) => item.label)).not.toContain("Close all");
   });
 
-  it("offers a Class row's file its trash on the row's card and right-click, as its tab's menu does", async () => {
-    const harness = await setup();
+  it("lists a Class row's note Open, then its tree row's menu, on the row's right-click and its card's ⋮", async () => {
+    const prompt = vi.fn(async () => "copy");
+    const harness = await setup(splitSetting(), { prompt } as unknown as DialogService);
     registerFileCommands(harness);
+    // The tree's menu, as the Space view registers it: hints for its own surface.
+    harness.menus.register("tree", [
+      { command: "editor.openInNewTab", group: "open", clicks: ["Mod+Click"], keys: ["Mod+Enter"] },
+      { command: "tree.rename", group: "bookmark" },
+      { command: "tree.delete", group: "delete", danger: true },
+    ]);
     await harness.tabs.openEntry("a.md");
     const context = { tab: harness.workspace.activeTab(), pane: harness.area.focusedPane() };
-    const trash = (menu: string, arg?: unknown) =>
+    const rows = (menu: string, arg?: unknown) =>
       harness.menus
         .resolve(menu, context, arg)
-        .filter((item) => item.group === "trash")
-        .map((item) => [item.label, item.command, item.arg, item.danger, item.icon]);
+        .filter((item) => item.command !== undefined)
+        .map((item) => [item.label, item.command, item.arg, item.keys]);
     const row = expect.objectContaining({
       node: expect.objectContaining({ path: "shots/one.md", type: "file" }),
       dialogHost: harness.root.querySelector(".editor-group"),
     });
-    // Bare, as the row menus' other rows are.
-    expect(trash(ROW_CARD_MENU, { file: "shots/one.md" })).toEqual([
-      ["Move to trash", "tree.delete", row, true, false],
+    const note = { file: "shots/one.md" };
+
+    expect(rows(ROW_MENU, note)).toEqual([
+      ["Open", "editor.open", note, undefined],
+      ["Open in new tab", "editor.openInNewTab", row, ["Mod+Enter"]],
+      ["Rename…", "tree.rename", row, undefined],
+      ["Delete", "tree.delete", row, undefined],
     ]);
-    expect(trash(ROW_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true, false]]);
+    // A button's menu, where no click or key does what a row does.
+    expect(rows(ROW_CARD_MENU, note)).toEqual([
+      ["Open", "editor.open", note, undefined],
+      ["Open in new tab", "editor.openInNewTab", row, undefined],
+      ["Rename…", "tree.rename", row, undefined],
+      ["Delete", "tree.delete", row, undefined],
+    ]);
     // A Table's row is no file.
-    expect(trash(ROW_CARD_MENU)).toEqual([]);
+    expect(rows(ROW_CARD_MENU)).toEqual([]);
+    expect(rows(ROW_MENU)).toEqual([]);
+
+    // A Duplicate names its copy in the dialog, not the file it copied.
+    const target = harness.menus.resolve(ROW_MENU, context, note).at(-1)?.arg as { naming: NamingSurface };
+    const named: string[] = [];
+    target.naming.rename("shots/one 2.md", (name) => named.push(name));
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ title: "Rename file", value: "one 2" }));
+    await vi.waitFor(() => expect(named).toEqual(["copy.md"]));
   });
 
   it("gives a pane a file's trash for its own button, run as the row's right-click runs it", async () => {

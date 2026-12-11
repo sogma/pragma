@@ -13,6 +13,7 @@ import { ROW_CARD_MENU } from "../../../../web/rowCard.ts";
 import { createCommands } from "../../../../web/services/commands.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import type { EditorPane } from "../../../../web/services/editorPanes.ts";
+import { currentPlatform } from "../../../../web/services/keybindings.ts";
 import { createMenus, type MenuOpenOptions } from "../../../../web/services/menus.ts";
 import { classPane, createClassPane } from "../../../../web/view/panes/classPane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
@@ -1798,6 +1799,21 @@ describe("classPane: selected rows", () => {
     tell("shots/close.md");
     await vi.waitFor(() => expect(deps.loadRows).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(ticked(pane)).toEqual([1]));
+  });
+
+  it("opens a selected row's note in a new tab on Mod+Enter, and beside on Mod+Alt+Enter", async () => {
+    const { pane, deps } = await setup(classFile(), rows, { reading: true });
+    const tr = pane.element.querySelectorAll("tbody tr")[1];
+    const cell = tr.querySelectorAll("td")[3];
+    cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    cell.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const mod = currentPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
+    const press = (init: KeyboardEventInit) =>
+      tr.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+    press(mod);
+    expect(deps.openPath).toHaveBeenLastCalledWith("shots/close.md", "tab");
+    press({ ...mod, altKey: true });
+    expect(deps.openPath).toHaveBeenLastCalledWith("shots/close.md", "side");
   });
 
   it("ticks rows from their checkboxes while editing, the click on a value left to its field", async () => {

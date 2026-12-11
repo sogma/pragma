@@ -316,7 +316,7 @@ test("opens a link's menu above Cut, Copy and Paste, the link kept folded, and o
     "Cut",
     "Copy",
     "Paste",
-    "Select All",
+    "Select all",
   ]);
   // A caret put in the link would show its brackets under the menu.
   await expect(prose).toHaveText("See README first.");

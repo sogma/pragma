@@ -399,7 +399,15 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       deps.reportReadout(count === 0 ? "" : `${count} of ${countText(total, "item")} selected`);
     },
   });
-  wireRowSelection(element, { menuOf: rowMenu, selection, locked: () => !editable() });
+  wireRowSelection(element, {
+    menuOf: rowMenu,
+    selection,
+    locked: () => !editable(),
+    openAt(index, place) {
+      const row = displayed[index];
+      if (row) deps.openPath(row.path, place);
+    },
+  });
 
   function openCard(row: ClassRow): void {
     const index = displayed.indexOf(row);
@@ -407,7 +415,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   // A row's file, named to its card's ⋮ and its right-click, whose
-  // registered items offer its trash as its tab's menu does.
+  // registered items offer the file's own menu.
   function rowMenu(index: number): RowMenu {
     const row = displayed[index];
     return row ? { arg: { file: row.path } } : {};

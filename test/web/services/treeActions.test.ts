@@ -1187,6 +1187,24 @@ describe("Reveal on a tile's menu", () => {
     expect(reveals({ node: folder("notes"), naming })).toEqual(["space.reveal", "library.show"]);
     expect(reveals({ node: file("notes/a.md") })).toEqual([]);
     expect(reveals({ node: folder("notes") })).toEqual([]);
+
+    // Last in the group of Rename… and Bookmark, a file's and a folder's.
+    commands.register({ id: "bookmarks.add", label: "Bookmark", run: () => undefined });
+    const group = (target: TreeTarget) => {
+      const items = menus.resolve("tree", emptyContext, target);
+      const bookmark = items.find((item) => item.command === "bookmarks.add")?.group;
+      return items.filter((item) => item.group === bookmark).map((item) => item.command);
+    };
+    expect(group({ node: file("notes/a.md"), naming }).slice(-3)).toEqual([
+      "bookmarks.add",
+      "space.reveal",
+      "library.show",
+    ]);
+    expect(group({ node: folder("notes"), naming }).slice(-3)).toEqual([
+      "bookmarks.add",
+      "space.reveal",
+      "library.show",
+    ]);
   });
 });
 

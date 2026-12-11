@@ -53,9 +53,9 @@ function rowOf(arg: object): { path: string; folder: boolean } | undefined {
   return { path: node.path, folder: node.type === "directory" };
 }
 
-/** Copy path as an entry's menu holds it, in `group`. `arg` names the entry
- * for a menu whose own argument names something else, as a tab's does.
- * `icons` for a menu whose every row wears one. */
+/** Copy path as an entry's menu holds it, in `group`, below a text menu's
+ * Copy. `arg` names the entry for a menu whose own argument names something
+ * else, as a tab's does. `icons` for a menu whose every row wears one. */
 export function copyPathItem(options: { group?: string; arg?: unknown; icons?: boolean } = {}): MenuItem {
   const { group, arg, icons = false } = options;
   // A flyout's rows read the menu's argument, not the flyout's, so each
@@ -70,7 +70,7 @@ export function copyPathItem(options: { group?: string; arg?: unknown; icons?: b
     },
     { command: COPY_SYSTEM_PATH, arg, label: "from system root", ...(icons && { glyph: "var(--icon-hard-drive)" }) },
   ];
-  return { label: "Copy path", group, arg, submenu: rows, ...(icons && { glyph: "var(--icon-copy)" }) };
+  return { label: "Copy path", group, arg, last: true, submenu: rows, ...(icons && { glyph: "var(--icon-copy)" }) };
 }
 
 // The folder a path is copied from, in its source's shape.

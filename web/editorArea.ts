@@ -964,12 +964,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     if (path === undefined || !parseRootedPath(path).path) return undefined;
     const type = tab.kind === "gallery" ? "directory" : "file";
     const entry = { name: basenameOf(path), path, type } as const;
-    return { type, arg: treeRowTarget(entry, renameDialog(entry, host), host) };
+    return { type, arg: treeRowTarget(entry, renameDialog(type, host), host) };
   };
   // The name shows as the entry's row shows it, and a hidden extension goes
-  // back on.
-  const renameDialog = (entry: { name: string; type: "file" | "directory" }, host?: HTMLElement): NamingSurface => ({
-    rename(_, submit) {
+  // back on. The path renamed is the one asked for, not the target's: a
+  // Duplicate names its copy here.
+  const renameDialog = (type: "file" | "directory", host?: HTMLElement): NamingSurface => ({
+    rename(path, submit) {
+      const entry = { name: basenameOf(path), type };
       const shown = displayName(entry, deps.showExtensions.get());
       const extension = shown === entry.name ? "" : extensionOf(entry.name);
       releasePill();
@@ -977,7 +979,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
         .dialog()
         .prompt({
           host,
-          title: entry.type === "directory" ? "Rename folder" : "Rename file",
+          title: type === "directory" ? "Rename folder" : "Rename file",
           value: shown,
           submitLabel: "Rename",
           validate: (value) => (value.trim() ? undefined : "Enter a name."),
@@ -998,12 +1000,15 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     focusedDocumentPane()?.view.focus();
     if (document.activeElement === pill) pill.blur();
   };
-  // A file's trash as its tree row's menu offers it: on its tab's menu, and
-  // on a Class row's card and right-click, whose argument names the row's file.
-  const removalCommand = (path: string, host?: HTMLElement): { command: string; arg: unknown } => {
-    const entry = { name: basenameOf(path), path, type: "file" } as const;
-    return { command: "tree.delete", arg: treeRowTarget(entry, renameDialog(entry, host), host) };
-  };
+  // A file as its tree row's menu acts on it, from a surface with no field to
+  // type its name in.
+  const fileRowTarget = (path: string, host?: HTMLElement) =>
+    treeRowTarget({ name: basenameOf(path), path, type: "file" }, renameDialog("file", host), host);
+  // A file's trash as its tree row's menu offers it, on its tab's menu.
+  const removalCommand = (path: string, host?: HTMLElement): { command: string; arg: unknown } => ({
+    command: "tree.delete",
+    arg: fileRowTarget(path, host),
+  });
   const removalOf = (path: string, host?: HTMLElement, icons = false): MenuItem => ({
     ...removalCommand(path, host),
     group: "trash",
@@ -1023,12 +1028,22 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       },
     };
   }
-  const rowFileItems = (context: CommandContext, arg: unknown): MenuItem[] => {
-    const file = fileOf(arg);
-    return file === undefined ? [] : [removalOf(file, groupHostOf(context.pane?.element))];
-  };
-  deps.menus.register(ROW_CARD_MENU, rowFileItems);
-  deps.menus.register(ROW_MENU, rowFileItems);
+  // A Class row's note, on the row's right-click and its card's ⋮: Open, as
+  // only the row's title opens it on a click, then its tree row's menu, the
+  // one a Gallery tile shows. The ⋮ is a button's menu, so it names no click.
+  const rowFileItems =
+    (hints: boolean) =>
+    (context: CommandContext, arg: unknown): MenuItem[] => {
+      const file = fileOf(arg);
+      if (file === undefined) return [];
+      const target = fileRowTarget(file, groupHostOf(context.pane?.element));
+      return [
+        { command: "editor.open", group: "open", glyph: OPEN },
+        { menu: "tree", arg: target, hints },
+      ];
+    };
+  deps.menus.register(ROW_CARD_MENU, rowFileItems(false));
+  deps.menus.register(ROW_MENU, rowFileItems(true));
   // The tab's file or folder: its name, its bookmark, where it sits, its
   // history and its path, then its trash. Both views' Reveal get it, each
   // offering itself only for what its own view lists. A folder's tab never

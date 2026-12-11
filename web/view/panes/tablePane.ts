@@ -526,7 +526,15 @@ export function createTableView(deps: TableViewDeps): TableView {
     const row = activeTable?.rows[index];
     if (!row || valuesLocked()) return {};
     return {
-      items: [{ label: "Delete entry", group: "trash", danger: true, run: () => deleteRows([row], redrawAfterDelete) }],
+      items: [
+        {
+          label: "Delete entry",
+          group: "trash",
+          glyph: "var(--icon-trash)",
+          danger: true,
+          run: () => deleteRows([row], redrawAfterDelete),
+        },
+      ],
     };
   }
 

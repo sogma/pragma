@@ -888,35 +888,28 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       },
     ];
   }
+  // A tile's entry has a row to bring up; a row is already in view.
+  const revealItems = (group: string, when: (context: CommandContext, arg: unknown) => boolean): MenuItem[] => [
+    { command: "space.reveal", group, glyph: "var(--icon-space)", when: (c, arg) => onTile(arg) && when(c, arg) },
+    { command: "library.show", group, glyph: "var(--icon-library)", when: (c, arg) => onTile(arg) && when(c, arg) },
+  ];
   // Every row wears an icon, so the labels keep one column whichever rows show.
   menus.register("tree", [
     { command: "editor.openInNewTab", group: "open", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "editor.openToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     { command: "editor.editToSide", group: "open", glyph: "var(--icon-file-pen)" },
-    // A file's Duplicate, Rename… and Bookmark sit after the ways to open it,
-    // and a folder's Rename… and Bookmark after its own.
+    // A file's Duplicate, Rename…, Bookmark and Reveal sit after the ways to
+    // open it, and a folder's Rename…, Bookmark and Reveal after its own.
     { command: "tree.duplicate", group: "bookmark", glyph: "var(--icon-copy-plus)" },
     { command: "tree.rename", group: "bookmark", glyph: RENAME, when: notFolderRow },
     { command: "bookmarks.add", group: "bookmark", glyph: BOOKMARK, when: notFolderRow },
     { command: "bookmarks.edit", group: "bookmark", glyph: BOOKMARK, when: notFolderRow },
+    ...revealItems("bookmark", notFolderRow),
     ...createItems({ icons: true }),
     { command: "site.settings", group: "site", className: SLOT_SIZED, entryIcon: { glyph: "site" } },
     { command: "gallery.openFolder", group: "view", glyph: "var(--icon-square-arrow-out)", when: isDirectory },
     { command: "gallery.openFolderInNewTab", group: "view", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "view", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
-    // A tile's entry has a row to bring up; a row is already in view.
-    {
-      command: "space.reveal",
-      group: "view",
-      glyph: "var(--icon-space)",
-      when: (_, arg) => onTile(arg),
-    },
-    {
-      command: "library.show",
-      group: "view",
-      glyph: "var(--icon-library)",
-      when: (_, arg) => onTile(arg),
-    },
     {
       command: "tree.zoomIn",
       group: "view",
@@ -928,6 +921,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "tree.rename", group: "folder-bookmark", glyph: RENAME, when: isFolderRow },
     { command: "bookmarks.add", group: "folder-bookmark", glyph: BOOKMARK, when: isFolderRow },
     { command: "bookmarks.edit", group: "folder-bookmark", glyph: BOOKMARK, when: isFolderRow },
+    ...revealItems("folder-bookmark", isFolderRow),
     // A context is set in its AGENTS.md, so the row wears that file's mark.
     { command: "tree.context", group: "folder", className: SLOT_SIZED, entryIcon: { glyph: "scope" } },
     {

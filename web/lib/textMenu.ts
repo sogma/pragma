@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 
 // The text menu: a right-click on text that selects (base.css's user-select
-// rule) opens Cut, Copy, Paste and Select All where the text can be typed
-// in, and Copy and Select All where it can only be read. It takes only a
+// rule) opens Cut, Copy, Paste and Select all where the text can be typed
+// in, and Copy and Select all where it can only be read. It takes only a
 // right-click nothing nearer has taken (the Console's), and never one on an
 // image or media.
 //
@@ -184,9 +184,9 @@ function itemsFor(surface: Surface): MenuItem[] {
   items.push(row("Copy", "copy", surface, () => void copy(text), !text));
   if (editable) items.push(row("Paste", "paste", surface, () => paste(editable)));
   // Opening this menu closes a menu the text sits in, a node menu's Info
-  // value, taking the text off screen: Select All would select nothing.
+  // value, taking the text off screen: Select all would select nothing.
   if (surface.kind === "text" && surface.root.closest('[role="menu"]')) return items;
-  items.push({ ...row("Select All", "select-all", surface, () => selectEverything(surface)), group: "select" });
+  items.push(row("Select all", "select-all", surface, () => selectEverything(surface)));
   return items;
 }
 

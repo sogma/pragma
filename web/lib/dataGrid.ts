@@ -15,6 +15,7 @@ import type { MenuItem } from "../services/menus.ts";
 import { buildLockNotice, el, iconButton, PRESS_TRAVEL_PX } from "./dom.ts";
 import { fieldTypeIcon } from "./fieldTypeIcon.ts";
 import { SETTABLE_VALUE, VALUE_EDITOR } from "./inPlaceValue.ts";
+import { type OpenPlace, openPlaceOf } from "./openPlace.ts";
 import type { RowPick, RowSelection } from "./rowSelection.ts";
 import { createArrangedCard, resolveSmallCard } from "./smallCard.ts";
 import { leadTextMenu } from "./textMenu.ts";
@@ -205,6 +206,9 @@ export interface RowGestures<Row> {
   /** While values show as content (reading view, a locked file), a click on
    * a row is free to tick it; otherwise it belongs to the row's fields. */
   locked?(): boolean;
+  /** A row that is a file: opens it where Mod+Enter or Mod+Alt+Enter on the
+   * selected row asks, as on a tree row. */
+  openAt?(index: number, place: OpenPlace): void;
 }
 
 /** Keys and clicks on the rows under `root` that open a card. Escape in a
@@ -220,9 +224,13 @@ export interface RowGestures<Row> {
  * A right-click on a row or a card, outside its fields, offers Open card,
  * then what `menuOf` gives for the row at that place. */
 export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<Row> = {}): () => void {
-  const { menuOf, selection, locked } = gestures;
+  const { menuOf, selection, locked, openAt } = gestures;
   let left: { tr: HTMLTableRowElement; cell: number } | undefined;
   let press: { x: number; y: number } | undefined;
+
+  // A row's place among those shown, every grid and card under `root`
+  // counted, as `menuOf` and `openAt` name it.
+  const indexOfOpen = (open: Element) => [...root.querySelectorAll(".row-open")].indexOf(open);
 
   const land = (tr: HTMLTableRowElement, how?: RowPick) => {
     const row = selection?.rowOf(tr);
@@ -246,12 +254,21 @@ export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<R
 
   const onKey = (event: KeyboardEvent) => {
     const target = event.target;
-    if (!(target instanceof HTMLElement) || event.altKey || event.ctrlKey || event.metaKey) return;
+    const place = openAt && event.key === "Enter" ? openPlaceOf(event) : undefined;
+    if (!(target instanceof HTMLElement)) return;
+    if (!place && (event.altKey || event.ctrlKey || event.metaKey)) return;
     // From the event's path: an edit in place that the key ended has taken
     // its editor out of the row before the key reaches here.
     const path = event.composedPath();
     const tr = path.find((node): node is HTMLTableRowElement => node instanceof Element && node.matches("tbody > tr"));
     if (!tr || !root.contains(tr) || !tr.querySelector(GUTTER_OPEN)) return;
+    if (place) {
+      const open = target === tr ? tr.querySelector(GUTTER_OPEN) : null;
+      if (!open) return;
+      event.preventDefault();
+      openAt?.(indexOfOpen(open), place);
+      return;
+    }
     if (target !== tr) {
       const ended = event.key === "Enter" && target.matches(VALUE_EDITOR) && !target.isConnected;
       if (!ended && (event.key !== "Escape" || !target.matches(ENTERED))) return;
@@ -324,9 +341,12 @@ export function wireRowSelection<Row>(root: HTMLElement, gestures: RowGestures<R
     const open = holder && root.contains(holder) ? holder.querySelector<HTMLButtonElement>(".row-open") : null;
     if (!holder || !open) return;
     if (holder instanceof HTMLTableRowElement) land(holder);
-    const row = menuOf?.([...root.querySelectorAll(".row-open")].indexOf(open));
+    const row = menuOf?.(indexOfOpen(open));
     leadTextMenu(event, {
-      items: [{ label: "Open card", run: () => open.click() }, ...(row?.items ?? [])],
+      items: [
+        { label: "Open card", group: "card", glyph: "var(--icon-expand-diagonal)", run: () => open.click() },
+        ...(row?.items ?? []),
+      ],
       menu: ROW_MENU,
       arg: row?.arg,
       ariaLabel: "Row",

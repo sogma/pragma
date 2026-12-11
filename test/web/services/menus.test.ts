@@ -126,6 +126,30 @@ describe("menus", () => {
     expect(menus.resolve("m", context, { names: ["x"] })).toHaveLength(1);
   });
 
+  it("lists another menu's rows in an item's place, resolved with the item's arg, its hints dropped when asked", () => {
+    const { menus } = setup();
+    menus.register("file", [
+      { command: "rename", group: "file", clicks: ["Mod+Click"], keys: ["F2"] },
+      { label: "Copy", submenu: [{ command: "new", keys: ["Mod+C"] }] },
+    ]);
+    menus.register("row", [
+      { command: "new", group: "open" },
+      { menu: "file", arg: { node: "a.md" } },
+      { menu: "file", arg: { node: "b.md" }, hints: false },
+      { menu: "file", when: () => false },
+    ]);
+    const rows = menus.resolve("row", context, {});
+    expect(rows.map((item) => [item.label, item.arg, item.clicks, item.keys])).toEqual([
+      ["New Note", {}, undefined, undefined],
+      ["Rename", { node: "a.md" }, ["Mod+Click"], ["F2"]],
+      ["Copy", { node: "a.md" }, undefined, undefined],
+      ["Rename", { node: "b.md" }, undefined, undefined],
+      ["Copy", { node: "b.md" }, undefined, undefined],
+    ]);
+    expect(rows[2].submenu?.[0].keys).toEqual(["Mod+C"]);
+    expect(rows[4].submenu?.[0].keys).toBeUndefined();
+  });
+
   it("lists every command a menu names, whatever applies now, each once and never one carrying its own arg", () => {
     const { menus } = setup();
     menus.register("m", [

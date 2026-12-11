@@ -778,11 +778,15 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const [flyoutItem] = options.flyoutOf ? deps.menus.resolveItems([options.flyoutOf], context, options.arg) : [];
       const ariaLabel = options.ariaLabel ?? flyoutItem?.label;
       if (ariaLabel) element.setAttribute("aria-label", ariaLabel);
-      const items = [
+      const lead = [
         ...(options.items ? deps.menus.resolveItems(options.items, context, options.arg) : []),
         ...(options.menu ? deps.menus.resolve(options.menu, context, options.arg) : []),
-        ...(options.itemsAfter ? deps.menus.resolveItems(options.itemsAfter, context, options.arg) : []),
       ];
+      const after = options.itemsAfter ? deps.menus.resolveItems(options.itemsAfter, context, options.arg) : [];
+      // A destructive or `last` row still ends the menu below the rows a
+      // surface adds after it, a text menu's Copy or a header's Reset.
+      const ends = (item: ResolvedMenuItem) => item.danger || item.last === true;
+      const items = after.length === 0 ? lead : [...lead.filter((item) => !ends(item)), ...after, ...lead.filter(ends)];
       // Rows sit directly in the menu; a searchable menu wraps them so the
       // search box can swap the whole list for its results.
       const body = options.search ? el("div", "context-menu-items") : element;
@@ -951,7 +955,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   // A right-click on a path chip opens Copy path, and one on text that
   // selects, which nothing nearer has taken, opens the text menu in the
   // browser's place. The chip's listener goes first, or a chip in a chat
-  // note would open Copy and Select All.
+  // note would open Copy and Select all.
   // Only the desktop app opens a Pragma link, so only it offers to copy one.
   const spaceName = window.pragmaElectron
     ? async () => {
