@@ -405,7 +405,9 @@ test("resizes the groups while the right one previews a file", async ({ page }) 
   await page.locator(".context-menu button", { hasText: "Open to the side" }).click();
   await expect(groups).toHaveCount(2);
   const right = groups.nth(1);
-  await right.locator(".gallery-tile", { hasText: "sample-scene" }).click();
+  await right
+    .locator(".gallery-tile", { has: page.locator(".gallery-tile-name", { hasText: "sample-scene" }) })
+    .click();
   await expect(right.locator(".file-preview")).toBeVisible();
 
   const divider = await page.locator(".editor-group-divider").boundingBox();
