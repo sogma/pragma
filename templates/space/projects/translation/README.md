@@ -29,13 +29,14 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Dr
 5. Select a paragraph you've translated and click **Back-translate** or **Check terms**.
 6. Select the copy of the rates line and click **Query client**: is $120 per room or per person? The question goes into `queries.table.html` beside the document, after the first click asks to write there. Note the client's answer in its row when it comes, and set its status to Answered.
 7. Open [[queries.table.html]], tick the answered query about the terrace, and click **Add answers to the glossary**. Tick only answered queries: the button can't tell an open one from an answered one, and would add a row from an empty answer. Allow it to read the style guide, write to the glossary and query sheet, and use AI when asked. A row for *terrace* joins the end of [[glossary.table.html]], with the client's answer as its note, and the query moves to In glossary, as the one about the restaurant's name did.
-8. Open [[jobs.class.html]] to see the job, and change its status there.
+8. In the Properties tab of [[brochure]], click Status to pick from the job's statuses. This folder's `_properties.json` lists them, and makes Due a date.
+9. Open [[jobs.class.html]] to see the job, and change its status there.
 
 To change what the AI is told, open a toolkit in [[tools/]]: each button's prompt is written in a Text node, and so is the line each glossary or memory row becomes.
 
 ## Use it for another client
 
-Give the client's documents their own folder. Copy [[style-guide]], [[glossary.table.html]], [[memory.table.html]] and [[queries.table.html]] into it, keeping those filenames and the Tables' columns. Edit the guide for that client and language pair, put the client's own terms and approved translations in the glossary and memory, and remove the sample query rows. Tag the documents `#translate`: the same buttons use the guide, glossary, memory and query sheet beside each document, asking for access to those files on first use. Keep this example's Class and toolkits while other documents use them.
+Give the client's documents their own folder inside this one, where Status stays a choice of the job's statuses and Due a date: outside this folder, both are plain text. Copy [[style-guide]], [[glossary.table.html]], [[memory.table.html]] and [[queries.table.html]] into it, keeping those filenames and the Tables' columns. Edit the guide for that client and language pair, put the client's own terms and approved translations in the glossary and memory, and remove the sample query rows. Tag the documents `#translate`: the same buttons use the guide, glossary, memory and query sheet beside each document, asking for access to those files on first use. Keep this example's Class and toolkits while other documents use them.
 
 Every request sends the whole memory, so keep one per client, holding the passages worth reusing.
 
@@ -50,4 +51,4 @@ The chat copilot reads this file while a document in this folder is open, so it 
 - Never change the client's quoted English. Translate only the copies below it.
 - Follow the glossary and style guide wherever they cover a term or a convention, reuse the translation memory's approved wording where a passage matches, and raise a query rather than guess.
 
-Delete this folder once you don't need the example or its toolkits anymore.
+Delete this folder once you don't need the example or its toolkits anymore. If a client's folder sits in it, delete only the sample files around it.
