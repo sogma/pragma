@@ -236,6 +236,23 @@ export function scopesOnDisk(spaceRoot: string): ScopeFolders {
   };
 }
 
+/** The `pragma` value of the AGENTS.md the folder `folder` holds in
+ * `rootDir`, its name in any case, or undefined for a folder that opens no
+ * scope. */
+export function scopeBlockOnDisk(rootDir: string, folder: string): unknown {
+  const dir = path.join(rootDir, ...folder.split("/"));
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+  const agents = entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
+  if (!agents) return undefined;
+  const frontmatter = documentIndex().frontmatter(path.join(dir, agents.name));
+  return Object.hasOwn(frontmatter, "pragma") ? frontmatter.pragma : undefined;
+}
+
 /** The folders a scope opens over in the root holding the rooted path
  * `rooted`: the space's, or a located library's. A library not located here
  * has none, so its top is its one scope. */

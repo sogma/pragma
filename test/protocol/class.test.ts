@@ -7,6 +7,7 @@ import {
   classFolders,
   classLinkUse,
   classViews,
+  classWorlds,
   fieldAsRead,
   folderInScope,
   folderNamed,
@@ -17,8 +18,10 @@ import {
   holdsTags,
   isRowEntry,
   isThisFolder,
+  isWorldFolders,
   keepsNotes,
   matchesRules,
+  namesWorldFolders,
   newNoteProperties,
   noteFields,
   noteFolderOf,
@@ -116,6 +119,20 @@ describe("classFolders", () => {
   it("reads a folder named this.file.folder behind ./", () => {
     expect(classFolders(placed("p", "p/x"), folders("is", "./this.file.folder"))[0].folder).toBe("p/this.file.folder");
   });
+
+  it("reads every World folder for world, and below them for within", () => {
+    const at = { ...placed("p", "p/x"), worlds: ["p/story/world", "q/cast"] };
+    expect(classFolders(at, folders("is", "world"))).toEqual([
+      { folder: "p/story/world", subfolders: false },
+      { folder: "q/cast", subfolders: false },
+    ]);
+    expect(classFolders(at, folders("within", " World ", "story/world"))).toEqual([
+      { folder: "p/story/world", subfolders: true },
+      { folder: "q/cast", subfolders: true },
+    ]);
+    expect(classFolders(placed("p"), folders("is", "world"))).toEqual([]);
+    expect(classFolders(at, folders("is", "./world"))[0].folder).toBe("p/world");
+  });
 });
 
 describe("this.file.folder", () => {
@@ -131,6 +148,42 @@ describe("this.file.folder", () => {
     expect(folderValueOf("p", "p/x")).toBe("x");
     expect(folderValueOf("p", "p")).toBe(".");
     expect(folderValueOf("p", "q/this.file.folder")).toBe("/q/this.file.folder");
+  });
+});
+
+describe("world", () => {
+  it("is that word alone, in any case, spaces aside", () => {
+    expect(isWorldFolders(" World ")).toBe(true);
+    expect(isWorldFolders("./world")).toBe(false);
+    expect(isWorldFolders("world/notes")).toBe(false);
+  });
+
+  it("is never written for a folder of that name", () => {
+    expect(folderValueOf("p", "p/World")).toBe("./World");
+    expect(folderValueOf("p", "p/x/world")).toBe("x/world");
+  });
+
+  it("is named by a Folder rule only", () => {
+    expect(namesWorldFolders([{ property: "file.folder", test: "is", values: ["x", "World"] }])).toBe(true);
+    expect(namesWorldFolders([{ property: "status", test: "is", values: ["world"] }])).toBe(false);
+  });
+
+  // A scope names a folder only inside itself, and an inner scope with no
+  // setting takes its enclosing scope's.
+  it("stands for the World folder of every scope in the root, and the Class's own", () => {
+    const settings = {
+      "": { screenplay: { world: " " } },
+      saga: { screenplay: { world: "story/world/" } },
+      "saga/spinoff": {},
+      other: { screenplay: { world: "../saga/" } },
+    };
+    const worlds = ["saga/story/world"];
+    expect(classWorlds("saga/spinoff/c", settings)).toEqual({ worlds, world: "saga/story/world" });
+    expect(classWorlds("tools", settings)).toEqual({ worlds });
+    expect(classWorlds("lib:refs/a", { "": { screenplay: { world: "cast/" } } })).toEqual({
+      worlds: ["lib:refs/cast"],
+      world: "lib:refs/cast",
+    });
   });
 });
 
@@ -161,6 +214,9 @@ describe("a Class's Folder rule", () => {
     expect(noteFolderOf(at, rule("is", "*/lyrics"))).toBe("p");
     expect(noteFolderOf(at, rule("is", "this.file.folder", "/archive"))).toBe("p/x");
     expect(noteFolderOf(at, [])).toBe("p/x");
+    // For world, the Class's own scope's World folder, and none without one.
+    expect(noteFolderOf({ ...at, world: "p/story/world" }, rule("within", "world", "x"))).toBe("p/story/world");
+    expect(noteFolderOf({ ...at, worlds: ["q/cast"] }, rule("within", "world"))).toBeUndefined();
   });
 });
 
@@ -824,5 +880,27 @@ describe("a row's folder", () => {
     const rule = [{ property: "file.folder", test: "is", values: ["this.file.folder"] }];
     expect(matchesRules(at("this.file.folder"), rule)).toBe(false);
     expect(matchesRules(at("."), rule)).toBe(false);
+  });
+
+  // Every row is read against every World folder in the root, whichever
+  // scope the Class sits in, so a row outside the Class's scope counts.
+  it("filters to the World folders for world, and below them for within", () => {
+    const at = (folder: string) => ({ ...row("a.md", {}), folder });
+    const rule = (test: string) => [{ property: "file.folder", test, values: ["world"] }];
+    const tools = { ...placed("tools"), worlds: ["saga/story/world"] };
+    expect(matchesRules(at("/saga/story/world"), rule("is"), tools)).toBe(true);
+    expect(matchesRules(at("/Saga/Story/World"), rule("is"), tools)).toBe(true);
+    expect(matchesRules(at("/saga/story/world/characters"), rule("is"), tools)).toBe(false);
+    expect(matchesRules(at("/saga/story/world/characters"), rule("within"), tools)).toBe(true);
+    expect(matchesRules(at("/saga/story"), rule("within"), tools)).toBe(false);
+    expect(matchesRules(at("world"), rule("within"), tools)).toBe(false);
+    expect(matchesRules(at("story/world"), rule("is"), { ...placed("saga"), worlds: tools.worlds })).toBe(true);
+  });
+
+  it("finds no folder for world without the World folders", () => {
+    const at = (folder: string) => ({ ...row("a.md", {}), folder });
+    const rule = [{ property: "file.folder", test: "within", values: ["world"] }];
+    expect(matchesRules(at("world"), rule)).toBe(false);
+    expect(matchesRules(at("world"), rule, placed(""))).toBe(false);
   });
 });

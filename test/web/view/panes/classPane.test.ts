@@ -618,6 +618,7 @@ describe("classPane: changed where it shows", () => {
     const offered = document.getElementById(values?.getAttribute("list") ?? "")?.querySelectorAll("option");
     expect([...(offered ?? [])].map((option) => [option.value, option.label])).toEqual([
       ["this.file.folder", "This folder"],
+      ["world", "World folders"],
     ]);
 
     popoverButton("+ Add filter").click();
@@ -684,6 +685,16 @@ describe("classPane: changed where it shows", () => {
       expect(document.querySelector<HTMLInputElement>(".class-filter-values")?.value).toBe("shots, scenes");
     });
 
+    it("adds a folder named world beside the World folders, once", async () => {
+      const worlds = [{ property: "file.folder", test: "within", values: ["world"] }];
+      const { pane, saved } = await setup(classFile({ filter: worlds }));
+      toolbarButton(pane, "Filter").click();
+      popoverButton("All views").click();
+      dropOn("world", "directory");
+      dropOn("World/", "directory");
+      expect(saved()?.filter).toEqual([{ property: "file.folder", test: "within", values: ["world", "./world"] }]);
+    });
+
     it("starts a Folder line on a Class with none", async () => {
       const { pane, saved } = await setup(
         classFile({ filter: [{ property: "status", test: "not-empty", values: [] }] }),
@@ -702,6 +713,12 @@ describe("classPane: changed where it shows", () => {
     const own = [{ property: "file.folder", test: "is", values: ["this.file.folder"] }];
     const { pane } = await setup(classFile({ views: [{ name: "All", layout: "list", filter: own }] }));
     expect(texts(pane.element, ".class-chip-label")).toEqual(["Folder is This folder"]);
+  });
+
+  it("names every World folder World folders in a chip", async () => {
+    const worlds = [{ property: "file.folder", test: "within", values: ["World"] }];
+    const { pane } = await setup(classFile({ views: [{ name: "All", layout: "list", filter: worlds }] }));
+    expect(texts(pane.element, ".class-chip-label")).toEqual(["Folder is within World folders"]);
   });
 
   it("says when a view keeps nothing, and when the Class can't be read again", async () => {
@@ -1310,6 +1327,12 @@ describe("classPane: screenplays, Tables and media as rows", () => {
     expect(await addRows(classFile({ filter: [...folder, ...kind("table")], views: [] }))).toBe(0);
     expect(await addRows(classFile({ views: [{ name: "Tables", layout: "list", filter: kind("Table") }] }))).toBe(0);
     expect(await addRows(classFile({ filter: [...folder, ...kind("note", "table")], views: [] }))).toBe(1);
+  });
+
+  it("offers no New note for world where the Class's own context names no World folder", async () => {
+    const worlds = [{ property: "file.folder", test: "within", values: ["world"] }];
+    const { pane } = await setup(classFile({ filter: worlds, views: [] }));
+    expect(pane.element.querySelectorAll(".data-table-add-row")).toHaveLength(0);
   });
 
   // A note's media field and a picture's own file share the cards' picture

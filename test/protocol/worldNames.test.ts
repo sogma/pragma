@@ -7,6 +7,7 @@ import {
   type WorldNameLine,
   worldFilesNamed,
   worldFolder,
+  worldFolders,
 } from "../../src/protocol/worldNames.ts";
 
 // Conformance tests for docs/protocol.md's World names: which names in a
@@ -72,6 +73,25 @@ describe("a screenplay's world", () => {
   it("names nothing outside the scope that sets it", () => {
     const settings = { "projects/forbidden": { screenplay: { world: "../other/world/" } } };
     expect(worldFolder(blocksOf(settings), SCRIPT)).toBeUndefined();
+  });
+
+  it("lists every folder a scope's World setting names in a root, once each", () => {
+    const settings = {
+      ...SETTINGS,
+      "projects/forbidden/screenplay": {},
+      "projects/other": { screenplay: { world: "world/" } },
+      "projects/again": { screenplay: { world: "/projects/again/cast" } },
+      "projects/gone": { screenplay: { world: "../other/world/" } },
+      "projects/blank": { screenplay: { world: " " } },
+      "projects/twice": { screenplay: { world: "cast/" } },
+      "projects/twice/cast": { screenplay: { world: "./" } },
+    };
+    expect(worldFolders(settings)).toEqual([
+      "projects/forbidden/world",
+      "projects/other/world",
+      "projects/again/cast",
+      "projects/twice/cast",
+    ]);
   });
 
   it("is absent where no scope gives a World setting, whatever folders are named world", () => {

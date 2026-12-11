@@ -5,6 +5,7 @@ import { isNamed } from "./entryName.ts";
 import { compareSortValues, orderByProperty, toSortValue } from "./folderSort.ts";
 import { metadataProperties } from "./metadata.ts";
 import { basenameOf, formatRootedPath, parseRootedPath, sameRoot } from "./rootedPath.ts";
+import { settingFolderFor, WORLD_SETTING } from "./scopeSettings.ts";
 import { isAgentsFile, isReadme } from "./scopes.ts";
 import { isTagOrNested, sameTag, tagNameOf, tagsOf } from "./tags.ts";
 import {
@@ -23,6 +24,7 @@ import {
   splitDocumentName,
   type TableColumn,
 } from "./types.ts";
+import { worldFolders } from "./worldNames.ts";
 
 /** What a row's file is, in the order a group by kind lists them. */
 export const ROW_KINDS = ["note", "screenplay", "table", "image", "video", "pdf"] as const;
@@ -102,11 +104,52 @@ export function isThisFolder(value: string): boolean {
   return value.trim() === THIS_FOLDER;
 }
 
+/** The Folder value naming every folder a scope's World setting names in the
+ * Class's root, so a Class anywhere can hold every world. It matches in any
+ * case, as a folder's name would; written `./world`, it is a folder's name. */
+export const WORLD_FOLDERS = "world";
+
+export function isWorldFolders(value: string): boolean {
+  return isNamed(value.trim(), WORLD_FOLDERS);
+}
+
+/** Whether a Folder value is one of the words above, not a path: a move
+ * never rewrites it, and a folder of its name is written behind `./`. */
+export function isPlaceValue(value: string): boolean {
+  return isThisFolder(value) || isWorldFolders(value);
+}
+
+/** Whether any of `rules` tests Folder against `world`, so reading them
+ * needs the root's World folders. */
+export function namesWorldFolders(rules: readonly ClassRule[]): boolean {
+  return rules.some((rule) => rule.property === "file.folder" && rule.values.some(isWorldFolders));
+}
+
 /** Where a Class sits, as rooted folders: its scope's, which its Folder
- * values are written from, and its own, which `this.file.folder` names. */
+ * values are written from, and its own, which `this.file.folder` names.
+ * `worlds` are the folders `world` names, and `world` the one the Class's
+ * own scope's World setting comes to; `world` names nothing without them. */
 export interface ClassPlace {
   scope: string;
   folder: string;
+  worlds?: readonly string[];
+  world?: string;
+}
+
+/** The World folders of a Class whose own folder is the rooted `folder`, by
+ * `settings`, each scope's `pragma` value in its root by its folder there. */
+export function classWorlds(
+  folder: string,
+  settings: Readonly<Record<string, unknown>>,
+): Required<Pick<ClassPlace, "worlds">> & Pick<ClassPlace, "world"> {
+  const { root, path } = parseRootedPath(folder);
+  const rooted = (within: string) => formatRootedPath({ root, path: within });
+  const own = settingFolderFor(
+    (scope) => (Object.hasOwn(settings, scope) ? settings[scope] : undefined),
+    path,
+    WORLD_SETTING,
+  );
+  return { worlds: worldFolders(settings).map(rooted), ...(own === undefined ? {} : { world: rooted(own) }) };
 }
 
 const folderSteps = (path: string) => path.split("/").filter((step) => step !== "" && step !== ".");
@@ -124,8 +167,9 @@ export function folderNamed(scope: string, value: string): { folder: string; pat
   return { folder: formatRootedPath({ root, path: [...base, ...fixed].join("/") }), pattern: star !== -1 };
 }
 
-function valueFolder(place: ClassPlace, value: string): { folder: string; pattern: boolean } {
-  return isThisFolder(value) ? { folder: place.folder, pattern: false } : folderNamed(place.scope, value);
+function valueFolders(place: ClassPlace, value: string): { folder: string; pattern: boolean }[] {
+  if (isWorldFolders(value)) return (place.worlds ?? []).map((folder) => ({ folder, pattern: false }));
+  return [isThisFolder(value) ? { folder: place.folder, pattern: false } : folderNamed(place.scope, value)];
 }
 
 /** The folders a Class at `place` reads: each its Folder rule names, with
@@ -138,20 +182,24 @@ export function classFolders(place: ClassPlace, filter: readonly ClassRule[]): R
   if (!rule || rule.values.length === 0) return [{ folder: root, subfolders: true }];
   const folders: ReadFolder[] = [];
   for (const value of rule.values) {
-    const { folder, pattern } = valueFolder(place, value);
-    const subfolders = rule.test === "within" || pattern;
-    const listed = folders.find((each) => sameFolder(each.folder, folder));
-    if (listed) listed.subfolders ||= subfolders;
-    else folders.push({ folder, subfolders });
+    for (const { folder, pattern } of valueFolders(place, value)) {
+      const subfolders = rule.test === "within" || pattern;
+      const listed = folders.find((each) => sameFolder(each.folder, folder));
+      if (listed) listed.subfolders ||= subfolders;
+      else folders.push({ folder, subfolders });
+    }
   }
   return folders;
 }
 
 /** Where a note made from a Class at `place` goes: the first folder its
- * Folder rule names, a pattern's before its first `*`, else its own folder. */
-export function noteFolderOf(place: ClassPlace, filter: readonly ClassRule[]): string {
+ * Folder rule names, a pattern's before its first `*`, else its own folder.
+ * For `world` it is the folder the Class's own scope's World setting names,
+ * and nowhere when none does. */
+export function noteFolderOf(place: ClassPlace, filter: readonly ClassRule[]): string | undefined {
   const [first] = folderRule(filter)?.values ?? [];
-  return first === undefined ? place.folder : valueFolder(place, first).folder;
+  if (first === undefined) return place.folder;
+  return isWorldFolders(first) ? place.world : valueFolders(place, first)[0].folder;
 }
 
 // Two rooted folders as one, compared as entry names are.
@@ -344,7 +392,7 @@ export function folderInScope(scope: string, folder: string): string {
  * Class's own. */
 export function folderValueOf(scope: string, folder: string): string {
   const written = folderInScope(scope, folder);
-  return isThisFolder(written) ? `./${written}` : written;
+  return isPlaceValue(written) ? `./${written}` : written;
 }
 
 // A pattern names folders as Folder's value does, `*` standing for any one
@@ -364,13 +412,15 @@ function folderMatches(pattern: string, folder: string, below: boolean): boolean
 // pattern compares as the folder it names, so `/music` is `.` in a scope at
 // `music`, and an ancestor of the scope holds the scope's rows. A pattern,
 // or a value tested with no place, compares as written, and then
-// `this.file.folder` names no folder at all.
+// `this.file.folder` and `world` name no folder at all.
 function folderHolds(value: string, row: ClassRow, below: boolean, place: ClassPlace | undefined): boolean {
-  if (place === undefined) return !isThisFolder(value) && folderMatches(value, row.folder, below);
+  if (place === undefined) return !isPlaceValue(value) && folderMatches(value, row.folder, below);
   if (value.includes("*")) return folderMatches(value, row.folder, below);
-  const wanted = parseRootedPath(valueFolder(place, value).folder);
   const held = parseRootedPath(folderNamed(place.scope, row.folder).folder);
-  return sameRoot(wanted.root, held.root) && folderMatches(`/${wanted.path}`, `/${held.path}`, below);
+  return valueFolders(place, value).some(({ folder }) => {
+    const wanted = parseRootedPath(folder);
+    return sameRoot(wanted.root, held.root) && folderMatches(`/${wanted.path}`, `/${held.path}`, below);
+  });
 }
 
 /** Whether a row passes every rule. `has` finds one of the values in a

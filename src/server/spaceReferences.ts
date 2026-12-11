@@ -9,7 +9,7 @@
 // match inside `projects/ab`, and a reference in a code fence is not one.
 import { readFile } from "node:fs/promises";
 import type { RewrittenPath } from "../protocol/api.ts";
-import { folderNamed, folderValueOf, isThisFolder } from "../protocol/class.ts";
+import { folderNamed, folderValueOf, isPlaceValue } from "../protocol/class.ts";
 import { withoutBom } from "../protocol/frontmatter.ts";
 import { applyReferenceEdits, findMarkdownReferences, inPlace } from "../protocol/markdownLinks.ts";
 import {
@@ -129,12 +129,12 @@ function rewritePath(raw: string, form: PathForm, { fromDir, toDir }: Place, ind
 
 /** The replacement for one of a Class's Folder values, written from its
  * scope's folder, `before` the move and `after`, or undefined to leave it
- * alone: a pattern names no one folder, `this.file.folder` is whichever
- * folder the Class is in, and a value still naming the folder it named stays
- * as written. */
+ * alone: a pattern names no one folder, `this.file.folder` and `world` name
+ * folders by where the Class is and what scopes set, and a value still naming
+ * the folder it named stays as written. */
 function rewriteFolderValue(raw: string, before: string, after: string, indexes: MoveIndexes): string | undefined {
   const value = raw.trim();
-  if (value === "" || value.includes("*") || isThisFolder(value)) return undefined;
+  if (value === "" || value.includes("*") || isPlaceValue(value)) return undefined;
   const was = findEntry(indexes.before, folderNamed(before, value).folder, "directory")?.path;
   if (was === undefined) return undefined;
   const nowAt = indexes.moved.get(was) ?? was;
@@ -161,7 +161,7 @@ function namesSamePath(raw: string, candidate: string, form: PathForm, place: Pl
 /** The same test for a Class's Folder value, read from its scope's folder. */
 function namesSameFolder(raw: string, candidate: string, before: string, after: string, indexes: MoveIndexes): boolean {
   const [value, earlier] = [raw.trim(), candidate.trim()];
-  if (earlier === "" || earlier.includes("*") || isThisFolder(earlier)) return false;
+  if (earlier === "" || earlier.includes("*") || isPlaceValue(earlier)) return false;
   const was = findEntry(indexes.before, folderNamed(before, value).folder, "directory")?.path;
   if (was === undefined) return false;
   const nowAt = indexes.moved.get(was) ?? was;

@@ -17,6 +17,7 @@ import {
   classFolders,
   classLinkUse,
   classViews,
+  classWorlds,
   fieldAsRead,
   folderValueOf,
   frontmatterValue,
@@ -73,6 +74,7 @@ import {
   manualArrangement,
   readingResolvers,
   scopeOfEntry,
+  scopeSettingsIn,
   writePathFrom,
 } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
@@ -438,7 +440,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   function place(): ClassPlace {
-    return { scope: scopeFolder(), folder: classDir() };
+    const folder = classDir();
+    return { scope: scopeFolder(), folder, ...classWorlds(folder, scopeSettingsIn(folder)) };
   }
 
   function save(onWritten?: () => void): void {
@@ -840,7 +843,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     if (!open || !editable()) return undefined;
     if (!keepsNotes([...open.file.filter, ...(currentView()?.filter ?? [])])) return undefined;
     const folder = noteFolderOf(place(), open.file.filter);
-    return isWritableRoot(parseRootedPath(folder).root) ? folder : undefined;
+    return folder !== undefined && isWritableRoot(parseRootedPath(folder).root) ? folder : undefined;
   }
 
   function folderLabel(folder: string): string {

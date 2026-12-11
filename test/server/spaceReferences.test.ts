@@ -446,6 +446,21 @@ describe("paths other documents hold", () => {
     expect(await values("work/projects/c.class.html")).toEqual(["this.file.folder", "./this.file.folder"]);
   });
 
+  it("leaves world as written, and escapes a folder of that name", async () => {
+    const classFile = serializeClassFile({
+      ...emptyClass(),
+      filter: [{ property: "file.folder", test: "within", values: ["world", "old"] }],
+    });
+    const root = await space({ "projects/c.class.html": classFile, "old/a.md": "", "world/b.md": "" });
+    const values = async (at: string) => parseClassFile(await read(root, at))?.filter[0].values;
+
+    await move(root, "world", "lore");
+    expect(await values("projects/c.class.html")).toEqual(["world", "old"]);
+
+    await move(root, "old", "World");
+    expect(await values("projects/c.class.html")).toEqual(["world", "./World"]);
+  });
+
   it("retargets a file a Class links, and its links when the Class moves", async () => {
     const classFile = serializeClassFile({ ...emptyClass(), links: ["../tools/polish.flow.html"] });
     const root = await space({ "projects/c.class.html": classFile, "tools/polish.flow.html": "<html></html>" });

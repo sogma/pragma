@@ -11,11 +11,14 @@ import {
   FILE_FIELDS,
   fieldLabel,
   holdsTags,
+  isPlaceValue,
   isThisFolder,
+  isWorldFolders,
   KIND_NAMES,
   ROW_KINDS,
   THIS_FOLDER,
   viewFields,
+  WORLD_FOLDERS,
 } from "../../src/protocol/class.ts";
 import { isNamed } from "../../src/protocol/entryName.ts";
 import {
@@ -100,14 +103,22 @@ export function describeRule(rule: ClassRule, fields: readonly TableColumn[]): s
   const property = fields.find(named)?.label ?? FILE_FIELDS.find(named)?.label ?? rule.property;
   const test = TEST_LABELS[rule.test] ?? rule.test;
   const values = rule.values.map((value) =>
-    rule.property === "file.folder" && isThisFolder(value) ? "This folder" : value,
+    rule.property === "file.folder" ? (folderWordLabel(value) ?? value) : value,
   );
   return values.length > 0 ? `${property} ${test} ${values.join(" or ")}` : `${property} ${test}`;
 }
 
+// What a Folder value that is a word, not a path, reads as.
+function folderWordLabel(value: string): string | undefined {
+  if (isThisFolder(value)) return "This folder";
+  return isWorldFolders(value) ? "World folders" : undefined;
+}
+
 // Two spellings of one Folder value: a trailing `/` and a leading `./` aside,
-// and names in any case, as Folder matches them.
+// and names in any case, as Folder matches them. A word equals only itself,
+// since `./world` is the folder of that name.
 function sameFolderValue(a: string, b: string): boolean {
+  if (isPlaceValue(a) || isPlaceValue(b)) return folderWordLabel(a) === folderWordLabel(b);
   const bare = (value: string) =>
     value
       .trim()
@@ -304,7 +315,9 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     const datalist = keyList();
     const folderValues = el("datalist");
     folderValues.id = `class-folders-${++datalistCount}`;
-    folderValues.appendChild(Object.assign(el("option"), { value: THIS_FOLDER, label: "This folder" }));
+    for (const value of [THIS_FOLDER, WORLD_FOLDERS]) {
+      folderValues.appendChild(Object.assign(el("option"), { value, label: folderWordLabel(value) }));
+    }
     const kindValues = el("datalist");
     kindValues.id = `class-kinds-${++datalistCount}`;
     for (const kind of ROW_KINDS) kindValues.appendChild(Object.assign(el("option"), { value: KIND_NAMES[kind] }));

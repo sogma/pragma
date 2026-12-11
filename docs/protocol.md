@@ -632,6 +632,7 @@ A **Class** defines a group of files, the fields they share, and the views and t
 - **A kind matches in any case** on `file.kind`, and an extension on `file.ext`, with or without its dot.
 - **`is` and `within` on `file.folder` take a pattern**: a `*` step stands for any one folder name, and a leading `/` names a folder outside the scope. Names match in any case, and a value with no `*` is the folder it names, however it is written.
 - **`this.file.folder` is the Class's own folder** wherever it sits, so a moved Class or a template's copy reads its own. A folder of that name is written `./this.file.folder`.
+- **`world`, in any case, is every folder a `screenplay.world` setting names** in the Class's root, not only its own scope's. A folder of that name is written `./world`.
 
 #### Class fields
 
@@ -686,7 +687,7 @@ A writer leaves out the list layout and the ascending order. A view shows its ro
 
 #### New notes
 
-A host that makes a note from a Class puts it in the first folder its Folder rule names, a pattern's before its first `*`, else in the Class's own folder, never one below it. It offers none where that folder's root takes no writes, nor in a view where a note fails a `file.kind` or `file.ext` rule, the Class's or the view's.
+A host that makes a note from a Class puts it in the first folder its Folder rule names, a pattern's before its first `*`, else in the Class's own folder, never one below it; for `world`, the world folder of the Class's own scope. It offers none where there is no such folder or its root takes no writes, nor in a view where a note fails a `file.kind` or `file.ext` rule, the Class's or the view's.
 
 - **The typed title** is kept as the note's leading heading, and a legal name derived from it (see [Entry names](#entry-names)).
 - **Each field's starting value** is written where it isn't blank, as a [new Table row](#new-table-rows) gets one.

@@ -609,6 +609,11 @@ export function scopeBlockIn(path: string): (folder: string) => unknown {
   return (folder) => listing?.settings?.[folder];
 }
 
+/** The same settings as one map, for a rule that reads every scope's. */
+export function scopeSettingsIn(path: string): Readonly<Record<string, unknown>> {
+  return listingOf(path)?.settings ?? {};
+}
+
 /** Resolves once the listing of the root the rooted path `path` sits in has
  * landed, or failed to: a library's is asked for if it hasn't been. */
 export async function loadListingOf(path: string): Promise<void> {

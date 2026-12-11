@@ -4052,6 +4052,26 @@ describe("API contract — space class", () => {
     expect(await paths("col/own/b/c.class.html")).toEqual(["col/own/b/deep/five.md", "col/own/b/four.md"]);
   });
 
+  // `world` names every folder a scope's World setting names, so a Class in
+  // another scope holds them too, and a folder merely named world is none.
+  it("holds the World folders' files for world, and below them for within", async () => {
+    await place("col/saga/AGENTS.md", "---\npragma:\n  screenplay:\n    world: story/world/\n---\n");
+    await place("col/saga/story/world/canon.md", "# Canon\n");
+    await place("col/saga/story/world/characters/lina.md", "# Lina\n");
+    await place("col/saga/story/plot.md", "# Plot\n");
+    await place("col/saga/world/stray.md", "# Stray\n");
+    await place("col/kit/AGENTS.md", "---\npragma:\n---\n");
+    await place("col/kit/is.class.html", classFile(["world"]));
+    await place("col/kit/within.class.html", classFile(["World"], [], true));
+    const paths = async (target: string) => (await rows(target)).map((row) => row.path).sort();
+
+    expect(await paths("col/kit/is.class.html")).toEqual(["col/saga/story/world/canon.md"]);
+    expect(await paths("col/kit/within.class.html")).toEqual([
+      "col/saga/story/world/canon.md",
+      "col/saga/story/world/characters/lina.md",
+    ]);
+  });
+
   // docs/protocol.md's Classes: a note's tags are one list, so a `#tag` in
   // its text makes it a row as its frontmatter's would.
   it("holds a note by a tag written in its text, in any case, for a has on tags", async () => {
@@ -5100,6 +5120,25 @@ describe("API contract — toolkits", () => {
         links: ["/tools/polish.flow.html"],
       }),
     );
+    // A Class holding every World folder's files, linking them a guide.
+    await mkdir(path.join(root, "saga", "story", "world", "characters"), { recursive: true });
+    await writeFile(
+      path.join(root, "saga", "AGENTS.md"),
+      "---\npragma:\n  screenplay:\n    world: story/world/\n---\n",
+    );
+    await writeFile(path.join(root, "saga", "story", "world", "characters", "lina.md"), "# Lina\n");
+    await writeFile(path.join(root, "saga", "story", "plot.md"), "# Plot\n");
+    await writeFile(path.join(root, "saga", "bible.md"), "# Bible\n");
+    await writeFile(
+      path.join(root, "tools", "world.class.html"),
+      serializeClassFile({
+        version: "1.0",
+        filter: [{ property: "file.folder", test: "within", values: ["world"] }],
+        fields: [],
+        views: [],
+        links: ["../saga/bible.md"],
+      }),
+    );
     // A Class in another folder holding the screenplays of one it names,
     // though they have no tags of their own.
     await writeFile(
@@ -5268,6 +5307,10 @@ describe("API contract — toolkits", () => {
       { classPath: "songs/tools/lyrics.class.html", name: "lyrics", paths: ["songs/voice.md"] },
     ]);
     expect(await classLinks("songs/chico/notes/idea.md")).toEqual([]);
+    expect(await classLinks("saga/story/world/characters/lina.md")).toEqual([
+      { classPath: "tools/world.class.html", name: "world", paths: ["saga/bible.md"] },
+    ]);
+    expect(await classLinks("saga/story/plot.md")).toEqual([]);
   });
 
   it("types a row's properties by the fields its Classes give them, and no key two define differently", async () => {

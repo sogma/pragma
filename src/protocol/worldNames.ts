@@ -8,7 +8,7 @@ import { fountainNotes, frameLine, startFrame } from "./fountainLines.ts";
 import { sceneNumber } from "./fountainSceneNumber.ts";
 import { createNameIndex, type NameIndex, uniqueStem } from "./nameIndex.ts";
 import { dirnameOf } from "./rootedPath.ts";
-import { type ScopeBlocks, settingFolderFor, WORLD_SETTING } from "./scopeSettings.ts";
+import { type ScopeBlocks, settingFolder, settingFolderFor, settingValue, WORLD_SETTING } from "./scopeSettings.ts";
 import { mediaTypeForPath } from "./types.ts";
 
 /** The kinds of screenplay line a name is read from. */
@@ -38,6 +38,17 @@ export interface WorldName {
  * World setting of its nearest scope that sets one names, or undefined. */
 export function worldFolder(blocks: ScopeBlocks, docPath: string): string | undefined {
   return settingFolderFor(blocks, dirnameOf(docPath), WORLD_SETTING);
+}
+
+/** Every folder a scope's World setting names in one root, by `settings`,
+ * each scope's `pragma` value by its folder there, "" being the root's own. */
+export function worldFolders(settings: Readonly<Record<string, unknown>>): string[] {
+  const folders = Object.entries(settings).flatMap(([scope, block]) => {
+    const value = settingValue(block, WORLD_SETTING);
+    const folder = typeof value === "string" && value.trim() !== "" ? settingFolder(scope, value) : undefined;
+    return folder === undefined ? [] : [folder];
+  });
+  return [...new Set(folders)];
 }
 
 /** Every file under `folder` but media, indexed by name. The folder

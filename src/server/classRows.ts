@@ -8,10 +8,12 @@ import {
   type ClassPlace,
   type ClassRow,
   classFolders,
+  classWorlds,
   compareRowNames,
   folderInScope,
   isRowEntry,
   matchesRules,
+  namesWorldFolders,
   type ReadFolder,
   readsFolder,
   rowKindOf,
@@ -27,7 +29,7 @@ import { type ClassFile, formatTimestamp, splitDocumentName } from "../protocol/
 import { documentIndex } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
 import { formatWithinRoot, isSpaceTarget, namedEntryPath, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
-import { buildTree, rootScopesOnDisk, spaceListing } from "./tree.ts";
+import { buildTree, listRootPaths, rootScopesOnDisk, scopeBlockOnDisk, spaceListing } from "./tree.ts";
 
 function isFile(absolutePath: string): boolean {
   return lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile() ?? false;
@@ -51,6 +53,9 @@ export async function classRows(spaceRoot: string, classPath: string): Promise<C
   const file = parseClassFile(await readFile(resolved.filePath, "utf8"));
   if (!file) return [];
   const place = classPlaceOf(spaceRoot, formatRootedPath(resolved.rooted));
+  if (namesWorldFolders(file.filter)) {
+    Object.assign(place, classWorlds(place.folder, (await listRootPaths(resolved.rootDir)).settings ?? {}));
+  }
   const rows = await folderRows(spaceRoot, classFolders(place, file.filter), place.scope);
   return rows.filter((row) => matchesRules(row, file.filter, place));
 }
@@ -106,6 +111,12 @@ export function classRowOf(
   if (entry === "" || isHiddenPath(entry) || !isRowEntry(node.name, node.type, indexed)) return undefined;
   const folder = dirnameOf(entry);
   const place = classPlaceOf(spaceRoot, classPath);
+  // A World folder holding the row is named by a scope above it, and the
+  // Class's own by one above the Class.
+  if (namesWorldFolders(file.filter)) {
+    const blocks = { ...scopesAbove(spaceRoot, dirnameOf(classPath)), ...scopesAbove(spaceRoot, folder) };
+    Object.assign(place, classWorlds(place.folder, blocks));
+  }
   const isPreset = presetPaths(spaceRoot);
   const reached = classFolders(place, file.filter).some(
     (read) => readsFolder(read, folder) && (isPreset(read.folder) || !isPreset(entry)),
@@ -113,6 +124,16 @@ export function classRowOf(
   if (!reached) return undefined;
   const row = readRow(doc.filePath, doc.path, node, folderInScope(place.scope, folder));
   return matchesRules(row, file.filter, place) ? row : undefined;
+}
+
+// Each scope's `pragma` value at or above the space folder `folder`, by its
+// folder.
+function scopesAbove(spaceRoot: string, folder: string): Record<string, unknown> {
+  const blocks: Record<string, unknown> = {};
+  for (let at = folder; ; at = dirnameOf(at)) {
+    blocks[at] = scopeBlockOnDisk(spaceRoot, at);
+    if (at === "") return blocks;
+  }
 }
 
 // A folder's row comes before the rows below it. A walk that stopped at the
