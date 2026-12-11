@@ -40,7 +40,14 @@ import {
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
-import { entryIconAt, listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
+import {
+  entryIconAt,
+  listedAsNoScope,
+  pathNames,
+  readingResolvers,
+  readingResolversIn,
+  rootIconAt,
+} from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
@@ -184,6 +191,10 @@ function contextNames(scopes: readonly string[]): Map<string, string> {
     ]),
   );
 }
+
+// A context's icon, the header's and the Chats list's alike: the space's or
+// a library's at a root, else its folder's as the tree draws it.
+const scopeIconAt = (scope: string) => rootIconAt(scope) ?? entryIconAt(scope, "directory");
 
 // What a chat placed here from a folder gone since says of where it began.
 const cameFrom = (folder: string) => `from ${folderTitle(folder)}`;
@@ -558,7 +569,7 @@ export function wireChat(deps: ChatDeps): Chat {
         label: name,
         group: scope,
         icon: true,
-        entryIcon: entryIconAt(scope, "directory"),
+        entryIcon: scopeIconAt(scope),
         tooltip: path === name ? undefined : path,
         className: "chat-list-context",
         run: typed === "" ? revealer(scope) : undefined,
@@ -661,7 +672,7 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function renderHeader(): void {
     syncUnseen();
-    setEntryIcon(scopeIcon, entryIconAt(showing.scope, "directory"));
+    setEntryIcon(scopeIcon, scopeIconAt(showing.scope));
     scopeName.textContent = folderTitle(showing.scope);
     if (showing.scope) scopeLabel.dataset.tooltip = showing.scope;
     else delete scopeLabel.dataset.tooltip;

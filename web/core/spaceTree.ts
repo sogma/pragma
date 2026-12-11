@@ -16,6 +16,7 @@ import {
 import {
   dirnameOf,
   formatRootedPath,
+  isLibraryPath,
   isLibraryRoot,
   isWithin,
   type PathRoot,
@@ -295,6 +296,13 @@ export function entryIconAt(path: string, type: "file" | "directory"): EntryIcon
   if (type === "file") return { glyph: fileTypeAt(path) };
   const folder = findDirectoryNode(path);
   return folder ? entryIcon(folder) : { glyph: "folder" };
+}
+
+/** A root's own icon: the space's at "", a library's at its top, whose id
+ * holds no "/". Undefined for any other folder, which wears its own. */
+export function rootIconAt(path: string): EntryIcon | undefined {
+  if (path === "") return { glyph: "space" };
+  return isLibraryPath(path) && !path.includes("/") ? { glyph: "library" } : undefined;
 }
 
 /** What a space folder holds, all the way down, as its tree row's tooltip

@@ -8,7 +8,14 @@ import { entryNameKey } from "../../src/protocol/entryName.ts";
 import { formatRootedPath, isLibraryPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { ensureLibraryPermissions, isLibraryLocated, libraryIds, libraryName } from "../core/libraries.ts";
 import { displayName, type EntryIcon, entryIcon, nodeFileType } from "../core/paths.ts";
-import { findDirectoryChildren, findEntry, getTree, loadLibraryTree, pathNames } from "../core/spaceTree.ts";
+import {
+  findDirectoryChildren,
+  findEntry,
+  getTree,
+  loadLibraryTree,
+  pathNames,
+  rootIconAt,
+} from "../core/spaceTree.ts";
 import { setEntryIcon } from "../lib/dom.ts";
 import { type Flyout, openFlyout, topPlace } from "../lib/flyout.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
@@ -82,11 +89,6 @@ const WORDING: Record<TreePicks, Wording> = {
 
 // Kept between the picker and the window's edges, and its anchor.
 const MARGIN = 4;
-
-// A root's own row wears the root's glyph: the space's at "", a library's
-// at its top, whose id holds no "/".
-const rootIcon = (path: string): EntryIcon | undefined =>
-  path === "" ? { glyph: "space" } : isLibraryPath(path) && !path.includes("/") ? { glyph: "library" } : undefined;
 
 export function openTreePicker(spec: TreePickerSpec): Flyout {
   const picks = spec.picks ?? "folders";
@@ -210,7 +212,7 @@ export function openTreePicker(spec: TreePickerSpec): Flyout {
     label.dataset.path = node.path;
     label.classList.toggle("active", node.path === spec.current || spec.chosen?.(node.path) === true);
     label.classList.toggle("cursor", node.path === cursor);
-    const glyph = spec.icon ? spec.icon(node) : (rootIcon(node.path) ?? entryIcon(node));
+    const glyph = spec.icon ? spec.icon(node) : (rootIconAt(node.path) ?? entryIcon(node));
     if (glyph) {
       const icon = document.createElement("span");
       icon.className = "node-icon";

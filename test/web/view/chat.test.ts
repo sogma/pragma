@@ -1256,6 +1256,26 @@ describe("a kept chat", () => {
     expect(search.filter("mara")[0]?.run).toBeUndefined();
   });
 
+  it("gives the space's root and a library's top their own icons, in the header and the Chats list", async () => {
+    const today = kept("a", "Act two");
+    vi.mocked(fetchChats).mockResolvedValue([
+      today,
+      kept("f", "Takes", "lib:footage", 1),
+      kept("d", "Day one", "lib:footage/day1", 2),
+      kept("n", "Notes", "notes", 3),
+    ]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    const deps = setup("suggesting");
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    expect(document.querySelector<HTMLElement>(".chat-scope > span")?.dataset.entryIcon).toBe("space");
+
+    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
+    const headings = items.filter((item) => item.className === "chat-list-context");
+    expect(headings.map((item) => item.entryIcon?.glyph)).toEqual(["space", "library", "folder", "folder"]);
+  });
+
   it("opens another context's chat there, offering the way back to the focused tab's", async () => {
     const other = kept("n", "Notes", "notes");
     vi.mocked(fetchChats).mockResolvedValue([other]);
