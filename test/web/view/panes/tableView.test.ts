@@ -1133,7 +1133,7 @@ describe("date and time columns", () => {
       [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
       expect(content).toMatch(
         new RegExp(
-          `<tr data-id="r_[0-9a-f]{8}"><td></td><td>false</td><td>${formatDateTimeWithOffset(new Date())}</td></tr>`,
+          `<tr data-id="r_[0-9a-f]{8}"><td></td><td>false</td><td>${formatDateTimeWithOffset(new Date()).replace("+", "\\+")}</td></tr>`,
         ),
       );
     } finally {
