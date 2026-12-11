@@ -1,8 +1,7 @@
-/* Whose chat shows: its scope and title, the focused tab's scope as a
-   switch while that is another, the Chats list, and New chat, with a line under them
-   while the chat may change folders besides its own (chat-allow.css). It
-   lies frosted over the transcript (frost-header.css), its lift waiting out
-   the gap above the first message (chat.css). */
+/* Whose chat shows: its scope and title, the Chats list, and New chat,
+   with a line under them while the chat may change folders besides its own
+   (chat-allow.css). It lies frosted over the transcript (frost-header.css),
+   its lift waiting out the gap above the first message (chat.css). */
 .chat-header {
   --frost-header-gap: var(--chat-header-gap);
   display: flex;
@@ -14,8 +13,8 @@
   padding: 0 6px 0 8px;
 }
 
-/* The scope's own margin, not the buttons', takes the free space the
-   room leaves, so the buttons sit at the right. */
+/* The scope's own margin, not the buttons', takes the free space while the
+   chat has no title, so the buttons sit at the right. */
 .chat-scope {
   min-width: 0;
   min-height: var(--chat-header-row);
@@ -25,46 +24,21 @@
   margin-inline-end: auto;
 }
 
-.chat-scope-name,
-.chat-scope-switch-name {
+.chat-scope-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The header's buttons share one pill. */
-.chat-scope-switch,
-.chat-list,
-.chat-new {
-  height: 24px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--pill-radius);
-}
-
-/* The room the row has left: the chat's title, then the switch at its end.
-   Neither wraps the row nor squeezes the scope's name. As the room runs
-   out, the title gives way first, then the switch's name, each ending in
-   an ellipsis. */
-.chat-header-room {
-  flex: 1 1 0;
-  min-width: calc(1em + 16px);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  container: chat-header-room / inline-size;
-}
-
-.chat-header-room:not(:has(> :not([hidden]))) {
-  display: none;
-}
-
+/* The title takes the room the row has left, so it never wraps the row nor
+   squeezes the scope's name: it ends in an ellipsis as the room runs out. */
 .chat-title {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  container: chat-title / inline-size;
 }
 
 .chat-title-separator {
@@ -72,36 +46,23 @@
   color: var(--text-muted);
 }
 
-.chat-scope-switch {
-  min-width: 0;
-  max-width: 100%;
-  gap: 4px;
-  padding: 0 8px 0 6px;
-  font: inherit;
-}
-
-/* Room for a few letters at most: no title, and the switch's arrow alone,
-   the tooltip saying where it goes. */
-@container chat-header-room (width < 72px) {
-  .chat-title,
-  .chat-scope-switch-name {
+/* Room for a letter or two at most: no title rather than a stub of one. */
+@container chat-title (width < 4em) {
+  .chat-title-separator,
+  .chat-title-text {
     display: none;
   }
 }
 
-.chat-scope-switch-icon {
-  flex: none;
-  width: 1em;
-  height: 1em;
-  background-color: currentColor;
-  mask: var(--icon-arrow-right-left) center / contain no-repeat;
-}
-
-/* As wide as tall, so the pill closes to a circle. */
+/* The header's buttons share one pill, as wide as tall, so it closes to a
+   circle. */
 .chat-list,
 .chat-new {
   flex: none;
   width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--pill-radius);
 }
 
 .chat-list-icon,

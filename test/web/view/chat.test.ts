@@ -877,9 +877,23 @@ async function say(text: string): Promise<void> {
 
 const transcript = () => [...document.querySelectorAll("#chat-messages .chat-message")].map((el) => el.textContent);
 const scopeName = () => document.querySelector(".chat-scope-name")?.textContent;
-const switchButton = () => document.querySelector(".chat-scope-switch") as HTMLButtonElement;
 const newChatButton = () => document.querySelector(".chat-new") as HTMLButtonElement;
 const chatSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].chat;
+
+// Every chat a turn was sent from, listed as the host lists kept chats.
+const sentChats = (): ChatSummary[] =>
+  vi.mocked(postChat).mock.calls.map(([, turn]) => ({ ...kept("x", turn.message, turn.scope), id: turn.chat }));
+
+// Opens the Chats list and picks the chat titled `title`, or reads the list
+// without picking.
+async function chatsList(deps: ChatDeps, title?: string): Promise<MenuItem[]> {
+  vi.mocked(deps.contextMenu.open).mockClear();
+  document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+  await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+  const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
+  if (title !== undefined) await items.find((item) => item.label === title)?.run?.({} as never, undefined);
+  return items;
+}
 
 describe("a chat per scope", () => {
   it("keeps an empty chat while its scope is on screen, and follows the focused tab once it leaves", () => {
@@ -889,29 +903,25 @@ describe("a chat per scope", () => {
 
     look("projects/b", "projects/a", "projects/b");
     expect(scopeName()).toBe("a");
-    expect(switchButton().hidden).toBe(false);
-    expect(switchButton().textContent).toBe("b");
-    expect(switchButton().getAttribute("aria-label")).toBe("Switch to b");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("b");
-    expect(switchButton().hidden).toBe(true);
   });
 
-  it("keeps a chat the writer sent from wherever the tabs go, the switch offering the focused tab's", async () => {
+  it("keeps a chat the writer sent from wherever the tabs go, New chat starting one in the focused tab's scope", async () => {
     look("projects/a", "projects/a");
     await say("about a");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("a");
     expect(transcript()).toEqual(["about a", "Noted."]);
-    expect(switchButton().hidden).toBe(false);
-    expect(switchButton().getAttribute("aria-label")).toBe("Switch to b");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in b");
 
-    switchButton().click();
+    newChatButton().click();
     expect(scopeName()).toBe("b");
     expect(transcript()).toEqual([]);
-    expect(switchButton().hidden).toBe(true);
+    expect(newChatButton().getAttribute("aria-label")).toBe("New chat");
+    expect(newChatButton().disabled).toBe(true);
 
     // The empty chat follows the tabs back to the one held.
     look("projects/a", "projects/a");
@@ -955,21 +965,33 @@ describe("a chat per scope", () => {
     expect(follow.mock.calls).toEqual([["projects/a"], ["projects/b"]]);
   });
 
-  it("keeps the chat showing while the focused tab is in no scope", () => {
+  it("keeps the chat showing while the focused tab is in no scope, New chat starting in the chat's own", async () => {
     look("projects/a", "projects/a");
+    await say("about a");
     look(undefined);
     expect(scopeName()).toBe("a");
-    expect(switchButton().hidden).toBe(true);
+    expect(newChatButton().getAttribute("aria-label")).toBe("New chat");
+
+    newChatButton().click();
+    expect(scopeName()).toBe("a");
+    expect(transcript()).toEqual([]);
   });
 
   it("sends each turn by its own chat and scope, never the conversation", async () => {
+    vi.mocked(fetchChats).mockImplementation(async () => sentChats());
+    const deps = setup();
     look("projects/a", "projects/a");
     await say("about a");
     look("projects/b", "projects/b");
-    switchButton().click();
+    newChatButton().click();
     await say("about b");
     look("projects/a", "projects/a");
-    switchButton().click();
+    // The showing chat's context first, the focused tab's next.
+    const items = await chatsList(deps, "about a");
+    expect(items.filter((item) => item.className === "chat-list-context").map((item) => item.label)).toEqual([
+      "b",
+      "a",
+    ]);
     await say("more on a");
 
     const sent = vi.mocked(postChat).mock.calls.map(([, turn]) => turn);
@@ -983,29 +1005,21 @@ describe("a chat per scope", () => {
     expect(sent[1].chat).not.toBe(sent[0].chat);
   });
 
-  it("offers the other group's scope while the focus is on the chat's own side", () => {
+  it("starts New chat in the focused group's scope beside the chat's own, and keeps it while its scope is on screen", () => {
     look("projects/a", "projects/a", "projects/b");
     expect(scopeName()).toBe("a");
-    expect(switchButton().hidden).toBe(false);
-    expect(switchButton().getAttribute("aria-label")).toBe("Switch to b");
+    expect(newChatButton().disabled).toBe(true);
 
-    switchButton().click();
-    expect(scopeName()).toBe("b");
-    expect(switchButton().getAttribute("aria-label")).toBe("Switch to a");
-  });
-
-  it("switches to the focused tab's chat on request, and keeps it while its scope is on screen", () => {
-    look("projects/a", "projects/a");
     look("projects/b", "projects/a", "projects/b");
-    switchButton().click();
+    expect(scopeName()).toBe("a");
+    expect(newChatButton().disabled).toBe(false);
+    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in b");
+    newChatButton().click();
     expect(scopeName()).toBe("b");
-    expect(switchButton().hidden).toBe(false);
-    expect(switchButton().textContent).toBe("a");
 
     look("projects/a", "projects/a", "projects/b");
     expect(scopeName()).toBe("b");
-    expect(switchButton().textContent).toBe("a");
-    expect(switchButton().getAttribute("aria-label")).toBe("Switch to a");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in a");
   });
 
   it("starts the scope's chat over with New chat, offered once there is something to clear", async () => {
@@ -1022,6 +1036,10 @@ describe("a chat per scope", () => {
   });
 
   it("shows the typing dots while a reply is on its way, over the chat it will land in only", async () => {
+    const other = kept("b", "About b", "projects/b");
+    vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
+    const deps = setup();
     let reply: (response: ChatResponse) => void = () => {};
     vi.mocked(postChat).mockImplementationOnce(() => new Promise((resolve) => (reply = resolve)));
     const dots = () => document.querySelector("#chat-typing") as HTMLElement;
@@ -1033,10 +1051,10 @@ describe("a chat per scope", () => {
     expect(dots().hidden).toBe(false);
     expect(transcript()).toEqual(["about a"]);
 
-    look("projects/b", "projects/b");
-    switchButton().click();
+    await chatsList(deps, "About b");
+    await vi.waitFor(() => expect(transcript()).toEqual(["b?"]));
     expect(dots().hidden).toBe(true);
-    look("projects/a", "projects/a");
+    await chatsList(deps, "about a");
     expect(dots().hidden).toBe(false);
 
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
@@ -1048,7 +1066,10 @@ describe("a chat per scope", () => {
 
   it("lands a reply, and what the writer decides in the editor, in the chat the turn was sent from", async () => {
     let settle: (outcome: ProposalOutcome) => void = () => {};
-    setup("suggesting", {
+    const other = kept("b", "About b", "projects/b");
+    vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
+    const deps = setup("suggesting", {
       proposals: {
         propose: (_edit, onSettled) => {
           settle = onSettled;
@@ -1066,14 +1087,14 @@ describe("a chat per scope", () => {
     type("tighten it");
     press({});
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
-    look("projects/b", "projects/b");
-    switchButton().click();
+    await chatsList(deps, "About b");
+    await vi.waitFor(() => expect(transcript()).toEqual(["b?"]));
     reply({ reply: "Tightened.", changes: [{ kind: "edit", ...edit }] });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
-    expect(transcript()).toEqual([]);
+    expect(transcript()).toEqual(["b?"]);
 
     settle(allApplied(1));
-    look("projects/a", "projects/a");
+    await chatsList(deps, "tighten it");
     expect(transcript()).toEqual(["tighten it", "Tightened.", "Applied the change.projects/a/x.mdApplied"]);
     await say("thanks");
     // Kept in the chat the turn was sent from, before its next turn.
@@ -1318,7 +1339,7 @@ describe("a kept chat", () => {
     expect(chatTitle()?.hidden).toBe(true);
   });
 
-  it("opens another context's chat there, offering the way back to the focused tab's", async () => {
+  it("opens another context's chat there, New chat offering the focused tab's scope", async () => {
     const other = kept("n", "Notes", "notes");
     vi.mocked(fetchChats).mockResolvedValue([other]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "about notes" }] });
@@ -1331,8 +1352,7 @@ describe("a kept chat", () => {
     await items.find((item) => item.label === "Notes")?.run?.({} as never, undefined);
     await vi.waitFor(() => expect(transcript()).toEqual(["about notes"]));
     expect(scopeName()).toBe("notes");
-    expect(switchButton().hidden).toBe(false);
-    expect(switchButton().getAttribute("aria-label")).toBe("Switch to a");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in a");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("notes");

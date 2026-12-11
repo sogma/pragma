@@ -38,7 +38,7 @@ import {
   postRenameChat,
   waitChatNamed,
 } from "../core/apiClient.ts";
-import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
+import { type ChatScreen, chatScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
 import {
@@ -307,15 +307,6 @@ export function wireChat(deps: ChatDeps): Chat {
   const scopeName = document.createElement("span");
   scopeName.className = "chat-scope-name";
   scopeLabel.append(scopeIcon, scopeName);
-  const switchButton = document.createElement("button");
-  switchButton.type = "button";
-  switchButton.className = "flat-button chat-scope-switch";
-  const switchIcon = document.createElement("span");
-  switchIcon.className = "chat-scope-switch-icon";
-  switchIcon.setAttribute("aria-hidden", "true");
-  const switchName = document.createElement("span");
-  switchName.className = "chat-scope-switch-name";
-  switchButton.append(switchIcon, switchName);
   // The chat's title after its scope's name, once it has one.
   const chatTitle = el("span", "chat-title");
   const titleSeparator = el("span", "chat-title-separator");
@@ -323,8 +314,6 @@ export function wireChat(deps: ChatDeps): Chat {
   titleSeparator.setAttribute("aria-hidden", "true");
   const titleText = el("span", "chat-title-text");
   chatTitle.append(titleSeparator, titleText);
-  const headerRoom = el("span", "chat-header-room");
-  headerRoom.append(chatTitle, switchButton);
   const chatsButton = document.createElement("button");
   chatsButton.type = "button";
   chatsButton.className = "icon-button chat-list";
@@ -343,7 +332,7 @@ export function wireChat(deps: ChatDeps): Chat {
   newChatButton.append(newChatIcon);
   // A line under the rest, while the chat may change folders besides its own.
   const allowedLine = el("div", "chat-allowed");
-  header.append(scopeLabel, headerRoom, chatsButton, newChatButton, allowedLine);
+  header.append(scopeLabel, chatTitle, chatsButton, newChatButton, allowedLine);
 
   // An empty chat's list of the scope's latest chats, under the transcript.
   const recent = document.createElement("div");
@@ -369,8 +358,6 @@ export function wireChat(deps: ChatDeps): Chat {
   let listing: Promise<ChatSummary[]> | undefined;
   // Until the screen is first read, the space's own chat.
   let showing = threadOf("");
-  // The focused tab's scope while its chat isn't the one showing.
-  let elsewhere: string | undefined;
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
   // The chat whose reply is on its way, and its dots' juggle. The dots lie
@@ -554,16 +541,19 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // Every context's kept chats under its name, its path on hover where that
-  // says more, the showing chat's context first, then the others by their
-  // latest chat; the one showing checked, each row's right-click its own
-  // menu. A search matches a chat's title or its context's name.
+  // says more, the showing chat's context first, the focused tab's next,
+  // then the others by their latest chat; the one showing checked, each
+  // row's right-click its own menu. A search matches a chat's title or its
+  // context's name.
   //
   // A context's name reveals its folder, but not among a search's results,
   // which the highlight starts at the top of: Enter there opens the first
   // matching chat.
   function chatRows(query: string): MenuItem[] {
     const typed = query.trim().toLowerCase();
+    const { focused } = deps.screen().scopes;
     const scopes = [showing.scope];
+    if (focused !== undefined && focused !== showing.scope) scopes.push(focused);
     for (const chat of chats ?? []) if (!scopes.includes(chat.scope)) scopes.push(chat.scope);
     const names = contextNames(scopes);
     const rows: MenuItem[] = [];
@@ -673,7 +663,6 @@ export function wireChat(deps: ChatDeps): Chat {
     // lists it in the scope holding that folder.
     const held = showing.held && !listedAsNoScope(showing.scope);
     const next = chatScopeFor(showing.scope, scopes, held);
-    elsewhere = switchScopeFor(next, scopes);
     if (next === showing.scope) renderHeader();
     else show(threadOf(next));
   }
@@ -689,12 +678,6 @@ export function wireChat(deps: ChatDeps): Chat {
     titleText.textContent = title;
     if (title) chatTitle.dataset.tooltip = title;
     else delete chatTitle.dataset.tooltip;
-    switchButton.hidden = elsewhere === undefined;
-    if (elsewhere !== undefined) {
-      switchName.textContent = folderTitle(elsewhere);
-      switchButton.setAttribute("aria-label", `Switch to ${folderTitle(elsewhere)}`);
-      switchButton.dataset.tooltip = `Switch to ${folderTitle(elsewhere)}`;
-    }
     renderAllowed();
     syncNewChat();
   }
@@ -743,20 +726,26 @@ export function wireChat(deps: ChatDeps): Chat {
     if (thread === showing) renderHeader();
   }
 
-  // Nothing to start over in an empty chat, nor while a reply is on its way.
-  function syncNewChat(): void {
-    newChatButton.disabled = input.disabled || showing.transcript.childElementCount === 0;
+  // Where New chat starts one: the focused tab's scope, else the chat's own.
+  function newChatScope(): string {
+    return deps.screen().scopes.focused ?? showing.scope;
   }
 
-  switchButton.addEventListener("click", () => {
-    if (elsewhere === undefined) return;
-    show(threadOf(elsewhere));
-    follow();
-  });
+  // Offered while it would change something, a chat to clear or another
+  // scope to start in, and never while a reply is on its way. Its name says
+  // which scope when that is another.
+  function syncNewChat(): void {
+    const scope = newChatScope();
+    newChatButton.disabled = input.disabled || (showing.transcript.childElementCount === 0 && scope === showing.scope);
+    newChatButton.setAttribute(
+      "aria-label",
+      scope === showing.scope ? "New chat" : `New chat in ${folderTitle(scope)}`,
+    );
+  }
 
   // A turn still bound to the old chat lands there, out of sight.
   newChatButton.addEventListener("click", () => {
-    show(newThread(showing.scope));
+    show(newThread(newChatScope()));
     input.focus();
   });
 

@@ -104,11 +104,3 @@ export function chatScreen(
 export function chatScopeFor(showing: string, { focused, shown }: ScopesOnScreen, held: boolean): string {
   return held || shown.includes(showing) ? showing : (focused ?? showing);
 }
-
-/** The scope the chat's switch offers: the focused tab's while it is another,
- * or else another group's on screen, so two scopes side by side always offer
- * each other whichever group has focus. None while every tab is the chat's. */
-export function switchScopeFor(showing: string, { focused, shown }: ScopesOnScreen): string | undefined {
-  if (focused !== undefined && focused !== showing) return focused;
-  return shown.find((scope) => scope !== showing);
-}

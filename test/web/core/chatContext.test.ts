@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatViewContext, Tab } from "../../../web/core/apiClient.ts";
-import { chatScopeFor, chatScreen, chatViewContext, switchScopeFor } from "../../../web/core/chatContext.ts";
+import { chatScopeFor, chatScreen, chatViewContext } from "../../../web/core/chatContext.ts";
 import * as spaceTree from "../../../web/core/spaceTree.ts";
 import type { EditorGroup } from "../../../web/core/workspace.ts";
 
@@ -242,25 +242,5 @@ describe("chatScopeFor", () => {
 
   it("keeps the chat showing while the focused tab sits in no scope", () => {
     expect(chatScopeFor("a", { focused: undefined, shown: [] }, false)).toBe("a");
-  });
-});
-
-describe("switchScopeFor", () => {
-  it("offers the focused tab's scope while it is not the chat's", () => {
-    expect(switchScopeFor("a", { focused: "b", shown: ["a", "b"] })).toBe("b");
-  });
-
-  it("offers the other group's scope while the focused tab is in the chat's", () => {
-    expect(switchScopeFor("a", { focused: "a", shown: ["a", "b"] })).toBe("b");
-  });
-
-  it("offers the space's own chat beside a folder's", () => {
-    expect(switchScopeFor("a", { focused: "a", shown: ["a", ""] })).toBe("");
-  });
-
-  it("offers nothing while every tab on screen is in the chat's scope", () => {
-    expect(switchScopeFor("a", { focused: "a", shown: ["a"] })).toBeUndefined();
-    expect(switchScopeFor("a", { focused: "a", shown: ["a", "a"] })).toBeUndefined();
-    expect(switchScopeFor("a", { focused: undefined, shown: [] })).toBeUndefined();
   });
 });
