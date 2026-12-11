@@ -109,6 +109,7 @@ export function guidesMenuItem(views: (context: string) => ContextView = context
   return {
     label: "Guides",
     group: "guides",
+    glyph: "var(--icon-safe-action)",
     when: (_, arg) => drawsGuides(arg),
     tiles: (_, arg) => guideTiles(views(menuContext(arg)).guides),
   };
@@ -179,6 +180,7 @@ export function lutsMenuItem(views: (context: string) => ContextView = contextVi
   return {
     label: "Looks",
     group: "guides",
+    glyph: "var(--icon-sliders)",
     when: (_, arg) => showsLooks(arg),
     search: (_, arg) => presetSearch(sources(), "Search looks", lookLeaf(look(arg))),
     submenu: (_, arg) => [

@@ -24,6 +24,7 @@ import { MEDIA_MENU } from "../../web/services/videoMenu.ts";
 import { CHAT_LINK_MENU } from "../../web/view/chat.ts";
 import type { ContextMenu } from "../../web/view/contextMenu.ts";
 import type { DocumentPane } from "../../web/view/panes/documentPane.ts";
+import { PATH_FOLDER_MENU } from "../../web/view/statusbar.ts";
 import { TOOLKIT_FILE_MENU } from "../../web/view/toolkitPanel.ts";
 import { polyfillRangeRects } from "./support/codemirrorJsdom.ts";
 import { testLayout } from "./support/editorLayout.ts";
@@ -72,6 +73,7 @@ async function carryTab(pill: Element, x: number): Promise<void> {
 }
 
 const paths = (tabs: readonly { kind: string; path?: string }[]) => tabs.map((tab) => tab.path ?? tab.kind);
+const bareRows = (items: ResolvedMenuItem[]) => items.filter((item) => !item.icon).map((item) => item.label);
 
 function noteFile(path: string, body: string): TextFileResponse {
   return {
@@ -481,6 +483,7 @@ describe("editor area", () => {
     expect(labels({ folder: "notes" }).at(-1)).toBe("Copy path");
     const clear = vi.fn();
     expect(labels({ file: "a.md", clear }).slice(-2)).toEqual(["Copy path", "Clear"]);
+    expect(bareRows(menus.resolve(CHIP_MENU, context, { file: "a.md", clear }))).toEqual([]);
     await commands.run(CLEAR_CHIP, context, { file: "a.md", clear });
     expect(clear).toHaveBeenCalledOnce();
     installed.dispose();
@@ -573,9 +576,8 @@ describe("editor area", () => {
     ]);
     expect(shared.at(-1)?.danger).toBe(true);
     // Every row wears an icon, the Close rows too, so labels share an edge.
-    const bare = (items: ResolvedMenuItem[]) => items.filter((item) => !item.icon).map((item) => item.label);
-    expect(bare(harness.menus.resolve("editor.toolbar", context))).toEqual([]);
-    expect(bare(pillMenu(harness, 0))).toEqual([]);
+    expect(bareRows(harness.menus.resolve("editor.toolbar", context))).toEqual([]);
+    expect(bareRows(pillMenu(harness, 0))).toEqual([]);
     // A tab alone in its group has no others to close.
     expect(pillMenu(harness, 0).map((item) => item.label)).not.toContain("Close all");
   });
@@ -921,6 +923,37 @@ describe("editor area", () => {
 
     await commands.run("editor.openInNewTab", context, target);
     await vi.waitFor(() => expect(paths(workspace.groups()[0].tabs)).toEqual(["a.md", "b.md"]));
+  });
+
+  // Menus reserve no icon slot, so one bare row would start its label at
+  // another edge than the rest.
+  it("gives every row of a link's, a picture's, a page preview's and a path folder's menu an icon", async () => {
+    const { tabs, workspace, area, commands, menus } = await setup();
+    const { galleryPane } = await import("../../web/view/panes/galleryPane.ts");
+    galleryPane({
+      commands,
+      menus,
+      contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn(), createItems: vi.fn(() => []) },
+      tabs: () => tabs,
+      dialog: vi.fn(),
+      formats: testFormats(),
+    });
+    await tabs.openEntry("a.md");
+    fileCommands(commands);
+    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
+    const resolved: [string, unknown][] = [
+      ["editor.linkedFile", { file: "b.md" }],
+      [CHAT_LINK_MENU, { folder: "notes" }],
+      [MEDIA_MENU, { file: "b.mp4", bookmark: "b.mp4", frame: vi.fn() }],
+      [PREVIEW_PAGE_MENU, { file: "b.md", bookmark: "b.md" }],
+      [PATH_FOLDER_MENU, { folder: "notes" }],
+    ];
+    for (const [menu, arg] of resolved) {
+      const items = menus.resolve(menu, context, arg);
+      expect(items.length, menu).toBeGreaterThan(1);
+      expect(bareRows(items), menu).toEqual([]);
+    }
   });
 
   it("offers a graph node's Open, Open in new tab and Open to the side, a folder's as a gallery", async () => {

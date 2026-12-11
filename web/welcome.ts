@@ -84,7 +84,7 @@ function wireSpaceList(bridge: PragmaElectronBridge, first: ListedSpace[]): void
     }
   };
   commands.register(locateSpaceCommand(relocate, async () => render(await bridge.listSpaces())));
-  menus.register("listItem", [{ command: "space.locate" }]);
+  menus.register("listItem", [{ command: "space.locate", glyph: "var(--icon-hard-drive)" }]);
   render(first);
 }
 

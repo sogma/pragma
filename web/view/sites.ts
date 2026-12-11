@@ -562,10 +562,12 @@ export function createSiteDialogs(deps: SiteDialogsDeps): SiteDialogs {
   deps.menus.register("listItem", (_, arg) => {
     const target = arg as ListItemTarget | undefined;
     return [
-      { command: "site.settings" },
+      { command: "site.settings", glyph: "var(--icon-settings)" },
       // A site's folder is a space folder, revealed as any other is. Local,
       // so unlike Site Settings… it needs no publisher key.
-      ...(target?.kind === "site" ? [{ command: "space.reveal", arg: { folder: target.path } }] : []),
+      ...(target?.kind === "site"
+        ? [{ command: "space.reveal", arg: { folder: target.path }, glyph: "var(--icon-space)" }]
+        : []),
     ];
   });
 

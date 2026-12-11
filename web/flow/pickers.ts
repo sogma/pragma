@@ -807,8 +807,8 @@ export function createPickers(deps: PickerDeps): Pickers {
     deps.bindExposeToggle(node, "imagePath", "image", zone, zone, () =>
       zone.querySelector(".flow-picture")
         ? [
-            { label: "Choose image…", run: () => input.click() },
-            { label: "Clear", run: clear },
+            { label: "Choose image…", glyph: "var(--icon-image)", run: () => input.click() },
+            { label: "Clear", glyph: "var(--icon-x)", run: clear },
           ]
         : [],
     );

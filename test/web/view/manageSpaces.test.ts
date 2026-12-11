@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ListItemTarget } from "../../../web/lib/listItemMenu.ts";
 import { createCommands } from "../../../web/services/commands.ts";
 import type { DialogService } from "../../../web/services/dialog.ts";
-import type { MenuRegistry } from "../../../web/services/menus.ts";
+import type { MenuItem, MenuRegistry } from "../../../web/services/menus.ts";
 import { createManageSpacesContent, createSpaceManager } from "../../../web/view/manageSpaces.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -154,7 +154,7 @@ describe("manageSpaces row actions", () => {
     // The panel the manager actually opened — not the unrelated one `setup`
     // put in the document, which would make either assertion below vacuous.
     if (!opened) throw new Error("the manager never opened its dialog");
-    return { commands, content: opened, onRenamed, trust, open };
+    return { commands, menus, content: opened, onRenamed, trust, open };
   }
 
   const target: ListItemTarget = { kind: "space", id: "spc_other", label: "Other", isCurrent: false } as ListItemTarget;
@@ -202,6 +202,14 @@ describe("manageSpaces row actions", () => {
     expect(content.querySelector(".manage-spaces-error")?.textContent).toBe("Failed to rename space: 500");
     expect(onRenamed).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+
+  it("gives every row of a space's menu an icon", () => {
+    const { menus } = managerSetup();
+    const calls = vi.mocked(menus.register).mock.calls as unknown as [string, MenuItem[]][];
+    const items = calls.find(([menu]) => menu === "listItem")?.[1] ?? [];
+    expect(items.length).toBeGreaterThan(1);
+    expect(items.filter((item) => item.glyph === undefined)).toEqual([]);
   });
 
   it("offers trusting an untrusted space and revoking a trusted one, never both", async () => {

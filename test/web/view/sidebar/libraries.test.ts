@@ -1093,6 +1093,7 @@ describe("createLibraryManager", () => {
       "Properties…",
       "Remove from list",
     ]);
+    expect(menus.resolve("listItem", context, writable).filter((item) => !item.icon)).toEqual([]);
 
     await commands.run("library.newFolder", context, writable);
     expect(newFolder).toHaveBeenCalledWith("one");

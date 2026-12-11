@@ -97,6 +97,13 @@ const BOOKMARK_MENU = "bookmark";
 const GROUP_MENU = "bookmark-group";
 const NEW_GROUP_NAME = "New group";
 
+// Glyphs more than one of the view's menu rows wear. New Group's is the
+// title bar button's, so the command looks the same in both places.
+const NEW_GROUP = "var(--icon-bookmark-plus)";
+const RENAME = "var(--icon-text-cursor)";
+const TAB = "var(--icon-panel-top)";
+const SIDE = "var(--icon-columns)";
+
 // A group picker row's path is its names written as JSON, which no two
 // groups share; the top level's is the empty list's.
 const TOP_ROW = JSON.stringify([]);
@@ -690,7 +697,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     if (event.target instanceof HTMLInputElement || bookmarks.problem() !== undefined || !bookmarks.loaded()) return;
     event.preventDefault();
     deps.contextMenu.open({
-      items: [{ label: "New Group", run: () => startNaming({ parent: [] }) }],
+      items: [{ label: "New Group", glyph: NEW_GROUP, run: () => startNaming({ parent: [] }) }],
       at: { x: event.clientX, y: event.clientY },
       ariaLabel: "Bookmarks actions",
     });
@@ -746,35 +753,42 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
     { command: "bookmarks.remove" },
   ]);
   deps.menus.register(BOOKMARK_MENU, [
-    { command: "editor.openInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
-    { command: "editor.openToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
-    { command: "editor.editToSide", group: "open" },
-    { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
-    { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+    { command: "editor.openInNewTab", group: "open", glyph: TAB, clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
+    { command: "editor.openToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
+    { command: "editor.editToSide", group: "open", glyph: "var(--icon-file-pen)" },
+    { command: "gallery.openFolderInNewTab", group: "open", glyph: TAB, clicks: NEW_TAB_CLICKS, keys: NEW_TAB_KEYS },
+    { command: "gallery.openFolderToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     {
       label: "Rename bookmark…",
       group: "edit",
+      glyph: RENAME,
       run: (_, arg) => {
         const path = bookmarkOf(arg);
         if (path !== undefined) startNaming({ bookmark: path });
       },
     },
-    { command: "space.reveal", group: "show" },
-    { command: "library.show", group: "show" },
-    { command: "tree.zoomIn", group: "show", clicks: ["Alt+Click"] },
-    { command: "bookmarks.remove", group: "remove" },
+    { command: "space.reveal", group: "show", glyph: "var(--icon-space)" },
+    { command: "library.show", group: "show", glyph: "var(--icon-library)" },
+    { command: "tree.zoomIn", group: "show", glyph: "var(--icon-focus)", clicks: ["Alt+Click"] },
+    { command: "bookmarks.remove", group: "remove", glyph: "var(--icon-bookmark-minus)" },
   ]);
   const groupOfArg = (arg: unknown) => {
     const names = namesOf(arg);
     return names && groupAt(bookmarks.list(), names);
   };
   deps.menus.register(GROUP_MENU, [
-    { label: "New Group", group: "edit", run: (_, arg) => startNaming({ parent: namesOf(arg) ?? [] }) },
-    { label: "Rename…", group: "edit", run: (_, arg) => startNaming({ group: namesOf(arg) ?? [] }) },
+    {
+      label: "New Group",
+      group: "edit",
+      glyph: NEW_GROUP,
+      run: (_, arg) => startNaming({ parent: namesOf(arg) ?? [] }),
+    },
+    { label: "Rename…", group: "edit", glyph: RENAME, run: (_, arg) => startNaming({ group: namesOf(arg) ?? [] }) },
     {
       // Asks first only when the group holds something.
       label: (_, arg) => ((groupOfArg(arg)?.bookmarks.length ?? 0) > 0 ? "Remove Group…" : "Remove Group"),
       group: "remove",
+      glyph: "var(--icon-x)",
       run: (_, arg) => {
         const names = namesOf(arg);
         if (names) void removeGroup(names);

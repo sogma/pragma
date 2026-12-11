@@ -132,6 +132,7 @@ export function saveFrameMenuItem(deps: SaveFrameDeps): MenuItem {
   return {
     label: "Save frame…",
     group: "guides",
+    glyph: "var(--icon-image)",
     when: (_, arg) => frameArg(arg) !== undefined,
     run: (_, arg) => {
       const offered = frameArg(arg);

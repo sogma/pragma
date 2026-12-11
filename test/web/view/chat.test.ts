@@ -1336,6 +1336,7 @@ describe("a kept chat", () => {
     setup("suggesting", { dialog: { ...dialog, prompt: vi.fn(async () => " Act three "), confirm } });
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
     const row = (label: string) => (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
+    expect((menus.get(CHAT_ROW_MENU) as MenuItem[]).filter((item) => item.glyph === undefined)).toEqual([]);
 
     await row("Rename…")?.run?.({} as never, today);
     expect(postRenameChat).toHaveBeenCalledWith(today.id, "Act three");

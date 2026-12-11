@@ -105,6 +105,7 @@ describe("createSiteDialogs: a site row's menu", () => {
     expect(items.map((item) => item.command)).toEqual(["site.settings", "space.reveal"]);
     expect(items[0]?.label).toBe("Site Settings…");
     expect(items[1]?.arg).toEqual({ folder: "blog" });
+    expect(items.filter((item) => !item.icon)).toEqual([]);
   });
 
   it("offers the space's Reveal on any site row, publisher key or not, and on nothing else", () => {

@@ -1350,13 +1350,14 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     run: () => void confirmEmptyTrash(),
   });
   menus.register("trash", [
-    { command: "trash.restoreSkill", group: "restore" },
-    { command: "trash.deletePermanently", group: "delete", danger: true },
+    { command: "trash.restoreSkill", group: "restore", glyph: "var(--icon-rotate-ccw)" },
+    { command: "trash.deletePermanently", group: "delete", danger: true, glyph: "var(--icon-trash)" },
     // Only on the Trash title, so it never sits next to a single item's delete.
     {
       command: "trash.empty",
       group: "empty",
       danger: true,
+      glyph: "var(--icon-trash)",
       when: (_, arg) => !(arg as TrashTarget).entry,
     },
   ]);

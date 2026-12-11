@@ -203,6 +203,8 @@ describe("flowMenus: node menu", () => {
       ["Clone", "graph"],
       ["Remove", "graph"],
     ]);
+    // The header row draws the node's own icon; every action wears a glyph.
+    expect(opened[0].items?.slice(1).filter((item) => item.glyph === undefined)).toEqual([]);
   });
 
   // A menu opened with no press first, as a long press may, still shows
@@ -267,6 +269,7 @@ describe("flowMenus: pin menu", () => {
 
     menus.openHandleMenu(1, 2, "image", [a, b]);
     expect(labels(opened[0].items)).toEqual(["IMAGE", "Disconnect"]);
+    expect(opened[0].items?.[1].glyph).toBe("var(--icon-unlink)");
 
     await opened[0].items?.[1].run?.({} as never, undefined);
 
@@ -295,6 +298,7 @@ describe("flowMenus: field menu", () => {
 
     expect(labels(opened[0].items)).toEqual(["TEXT", "Expose"]);
     expect(labels(opened[1].items)).toEqual(["TEXT", "Unexpose"]);
+    expect(opened.map((menu) => menu.items?.[1].glyph)).toEqual(["var(--icon-tiles)", "var(--icon-tiles)"]);
   });
 
   it("ends with what the field itself offers", () => {

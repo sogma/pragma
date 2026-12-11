@@ -183,13 +183,19 @@ const GO_COMMANDS: Record<Direction, string> = { back: "editor.goBack", forward:
 
 // A mouse's back and forward buttons, by MouseEvent.button.
 const MOUSE_GO: Record<number, Direction> = { 3: "back", 4: "forward" };
-
+// Glyphs more than one row wears across the tab menu, the ⋮ and the link menus.
 // Glyphs more than one of the tab menu's and the ⋮'s rows wear.
 const BOOKMARK = "var(--icon-bookmark)";
 const CLOSE = "var(--icon-x)";
 const FILE_PEN = "var(--icon-file-pen)";
 const FOLDER = "var(--icon-folder)";
 const HISTORY = "var(--icon-history)";
+const OPEN = "var(--icon-square-arrow-out)";
+const TAB = "var(--icon-panel-top)";
+const SIDE = "var(--icon-columns)";
+const REVEAL_TEXT = "var(--icon-scan-text)";
+const SPACE = "var(--icon-space)";
+const LIBRARY = "var(--icon-library)";
 
 // What a pill's menu acts on: a tab, by its place in its group.
 interface TabTarget {
@@ -746,12 +752,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // a graph node lists alike: each command offers itself only for its own
   // kind of argument, `{ file }` or `{ folder }`.
   const opens: MenuItem[] = [
-    { command: "editor.open", group: "open" },
-    { command: "editor.openInNewTab", group: "open" },
-    { command: "editor.openToSide", group: "open" },
-    { command: "gallery.openFolder", group: "open" },
-    { command: "gallery.openFolderInNewTab", group: "open" },
-    { command: "gallery.openFolderToSide", group: "open" },
+    { command: "editor.open", group: "open", glyph: OPEN },
+    { command: "editor.openInNewTab", group: "open", glyph: TAB },
+    { command: "editor.openToSide", group: "open", glyph: SIDE },
+    { command: "gallery.openFolder", group: "open", glyph: OPEN },
+    { command: "gallery.openFolderInNewTab", group: "open", glyph: TAB },
+    { command: "gallery.openFolderToSide", group: "open", glyph: SIDE },
   ];
   // Where a click opens a new tab or the side, the menu names it.
   const clicking = (newTab: MenuItem["clicks"], side: MenuItem["clicks"] = SIDE_CLICKS): MenuItem[] =>
@@ -770,18 +776,18 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     editingScreenplay(context) ? undefined : clicks;
   deps.menus.register(LINKED_FILE_MENU, [
     ...linkOpens,
-    { command: "editor.editToSide", group: "open" },
-    { command: "editor.showInEditor", group: "links" },
+    { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
+    { command: "editor.showInEditor", group: "links", glyph: REVEAL_TEXT },
   ]);
   deps.menus.register(LINKED_FROM_MENU, [
     ...linkOpens,
-    { command: "editor.editToSide", group: "open" },
-    { command: "editor.showLinkingMention", group: "links" },
+    { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
+    { command: "editor.showLinkingMention", group: "links", glyph: REVEAL_TEXT },
   ]);
   deps.menus.register(LINKED_NAME_MENU, [
     ...clicking(nameClicks(NEW_TAB_CLICKS), nameClicks(SIDE_CLICKS)),
-    { command: "editor.editToSide", group: "open" },
-    { command: "editor.showInLinks", group: "links" },
+    { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
+    { command: "editor.showInLinks", group: "links", glyph: "var(--icon-link)" },
   ]);
   deps.menus.register(CHAT_LINK_MENU, clicking(NEW_TAB_CLICKS_WHERE_CLICK_DOES));
   deps.menus.register(LINKS_POPOVER_MENU, linkOpens);
@@ -795,30 +801,30 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // Nothing here opens in the current tab, as a link's Open does: that
   // would put the file or folder in the Flow's place.
   deps.menus.register(CHIP_MENU, [
-    { command: "editor.openInNewTab", group: "open" },
-    { command: "editor.openToSide", group: "open" },
-    { command: "editor.editToSide", group: "open" },
-    { command: "gallery.openFolderInNewTab", group: "open" },
-    { command: "gallery.openFolderToSide", group: "open" },
-    copyPathItem({ group: "copy" }),
-    { command: CLEAR_CHIP, group: "clear" },
+    { command: "editor.openInNewTab", group: "open", glyph: TAB },
+    { command: "editor.openToSide", group: "open", glyph: SIDE },
+    { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
+    { command: "gallery.openFolderInNewTab", group: "open", glyph: TAB },
+    { command: "gallery.openFolderToSide", group: "open", glyph: SIDE },
+    copyPathItem({ group: "copy", icons: true }),
+    { command: CLEAR_CHIP, group: "clear", glyph: CLOSE },
   ]);
   deps.menus.register(PREVIEW_OPEN_MENU, opens);
   // A shown file's bookmark and where it sits, in the tab menu's order.
   const previewedFileItems: MenuItem[] = [
-    { command: "bookmarks.add", group: "file" },
-    { command: "bookmarks.edit", group: "file" },
-    { command: "space.reveal", group: "file" },
-    { command: "library.show", group: "file" },
+    { command: "bookmarks.add", group: "file", glyph: BOOKMARK },
+    { command: "bookmarks.edit", group: "file", glyph: BOOKMARK },
+    { command: "space.reveal", group: "file", glyph: SPACE },
+    { command: "library.show", group: "file", glyph: LIBRARY },
   ];
   // In the file's own tab, Open and Open in new tab would leave it where it
   // is, as a group holds one tab per file, so they hide there. Open to the
   // side still shows it in the other group.
   const elsewhere = (context: CommandContext, arg: unknown) => tabPath(context.tab) !== fileOf(arg);
   deps.menus.register(MEDIA_MENU, [
-    { command: "editor.open", group: "open", when: elsewhere },
-    { command: "editor.openInNewTab", group: "open", when: elsewhere },
-    { command: "editor.openToSide", group: "open" },
+    { command: "editor.open", group: "open", glyph: OPEN, when: elsewhere },
+    { command: "editor.openInNewTab", group: "open", glyph: TAB, when: elsewhere },
+    { command: "editor.openToSide", group: "open", glyph: SIDE },
     guidesMenuItem(),
     lutsMenuItem(),
     saveFrameMenuItem({ dialog: deps.dialog, hostOf: groupHostOf }),
@@ -826,18 +832,18 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   ]);
   deps.menus.register(TRASH_MEDIA_MENU, [guidesMenuItem(), lutsMenuItem()]);
   deps.menus.register(PREVIEW_PAGE_MENU, [
-    { command: "editor.open", group: "open" },
-    { command: "editor.openInNewTab", group: "open" },
-    { command: "editor.openToSide", group: "open" },
+    { command: "editor.open", group: "open", glyph: OPEN },
+    { command: "editor.openInNewTab", group: "open", glyph: TAB },
+    { command: "editor.openToSide", group: "open", glyph: SIDE },
     ...previewedFileItems,
   ]);
   deps.menus.register(GRAPH_NODE_MENU, linkOpens);
   // A click already opens the folder in place, so the menu holds the other
   // two ways; a library's folder adds the way to it in the Libraries view.
   deps.menus.register(PATH_FOLDER_MENU, [
-    { command: "gallery.openFolderInNewTab", group: "open", clicks: NEW_TAB_CLICKS },
-    { command: "gallery.openFolderToSide", group: "open", clicks: SIDE_CLICKS },
-    { command: "library.show", group: "library" },
+    { command: "gallery.openFolderInNewTab", group: "open", glyph: TAB, clicks: NEW_TAB_CLICKS },
+    { command: "gallery.openFolderToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS },
+    { command: "library.show", group: "library", glyph: LIBRARY },
   ]);
   deps.keybindings.register({ key: "Mod+\\", command: "editor.split" });
   const runsApplet = (context: CommandContext) => context.tab.kind === "applet";
@@ -1051,8 +1057,8 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       ...(row ? [{ command: "tree.rename", arg: row.arg, group: "file", glyph: "var(--icon-text-cursor)" }] : []),
       { command: "bookmarks.add", arg: target, group: "file", glyph: BOOKMARK },
       { command: "bookmarks.edit", arg: target, group: "file", glyph: BOOKMARK },
-      { command: "space.reveal", arg: entry, group: "file", glyph: "var(--icon-space)" },
-      { command: "library.show", arg: entry, group: "file", glyph: "var(--icon-library)" },
+      { command: "space.reveal", arg: entry, group: "file", glyph: SPACE },
+      { command: "library.show", arg: entry, group: "file", glyph: LIBRARY },
       { command: "history.reveal", arg: entry, group: "file", glyph: HISTORY },
       { command: "file.showInFolder", arg: entry, group: "file", glyph: FOLDER },
       // The space's own top has no path to copy.
@@ -1076,7 +1082,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       ...(own
         ? []
         : [
-            { command: "tab.split", arg: target, group: "split", glyph: "var(--icon-columns)" },
+            { command: "tab.split", arg: target, group: "split", glyph: SIDE },
             { command: "tab.moveToOtherGroup", arg: target, group: "split", glyph: "var(--icon-arrow-right-to-line)" },
           ]),
       ...(showing && !own

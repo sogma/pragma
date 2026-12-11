@@ -287,6 +287,7 @@ describe("the Bookmarks view", () => {
     const items = menus.resolve("bookmark", none, { bookmark: "projects", folder: "projects" });
     expect(items.map((item) => item.label)).toEqual(["Rename bookmark…", "Zoom In", "Remove bookmark"]);
     expect(items.find((item) => item.label === "Zoom In")?.clicks).toEqual(["Alt+Click"]);
+    expect(items.filter((item) => !item.icon)).toEqual([]);
   });
 });
 
@@ -430,6 +431,7 @@ describe("groups", () => {
     const labels = (arg: unknown) => menus.resolve("bookmark-group", none, arg).map((item) => item.label);
     expect(labels(options.arg)).toEqual(["New Group", "Rename…", "Remove Group…"]);
     expect(labels({ bookmarkGroup: ["Work"] })).toEqual(["New Group", "Rename…", "Remove Group"]);
+    expect(menus.resolve("bookmark-group", none, options.arg).filter((item) => !item.icon)).toEqual([]);
   });
 
   it("rename in place, a name left as it was writing nothing", async () => {

@@ -634,8 +634,14 @@ export function wireChat(deps: ChatDeps): Chat {
 
   const chatOf = (arg: unknown) => arg as ChatSummary;
   deps.menus.register(CHAT_ROW_MENU, [
-    { label: "Rename…", group: "edit", run: (_, arg) => renameKept(chatOf(arg)) },
-    { label: "Delete…", group: "remove", danger: true, run: (_, arg) => deleteKept(chatOf(arg)) },
+    { label: "Rename…", group: "edit", glyph: "var(--icon-text-cursor)", run: (_, arg) => renameKept(chatOf(arg)) },
+    {
+      label: "Delete…",
+      group: "remove",
+      danger: true,
+      glyph: "var(--icon-trash)",
+      run: (_, arg) => deleteKept(chatOf(arg)),
+    },
   ]);
 
   function syncTyping(): void {

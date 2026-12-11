@@ -147,7 +147,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
       ariaLabel: "Pin",
       items: [
         ...(portType ? [pinTypeRow(portType)] : []),
-        ...(edges.length > 0 ? [{ label: "Disconnect", run: disconnect }] : []),
+        ...(edges.length > 0 ? [{ label: "Disconnect", glyph: "var(--icon-unlink)", run: disconnect }] : []),
       ],
     });
   }
@@ -163,7 +163,10 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     onToggle: (() => void) | undefined,
     actions: MenuItem[] = [],
   ): void {
-    const toggle = onToggle ? [{ label: exposed ? "Unexpose" : "Expose", run: onToggle }] : [];
+    // App mode's glyph: an exposed field is what App mode's form shows.
+    const toggle = onToggle
+      ? [{ label: exposed ? "Unexpose" : "Expose", glyph: "var(--icon-tiles)", run: onToggle }]
+      : [];
     deps.contextMenu.open({
       at: { x: clientX, y: clientY },
       ariaLabel: "Field",
@@ -198,16 +201,18 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
           data: flowNode ? { nodeType: flowNode.type } : undefined,
           style: flowNode?.color ? { color: flowNode.color } : undefined,
         },
-        { label: "Color…", run: onColor },
-        { label: "Rename…", run: onRename },
-        { label: "Comment…", run: onComment },
+        { label: "Color…", glyph: "var(--icon-droplet)", run: onColor },
+        { label: "Rename…", glyph: "var(--icon-text-cursor)", run: onRename },
+        { label: "Comment…", glyph: "var(--icon-comment)", run: onComment },
         {
           label: flowNode?.unusedPinsHidden ? "Show unused pins" : "Hide unused pins",
+          glyph: flowNode?.unusedPinsHidden ? "var(--icon-eye)" : "var(--icon-eye-off)",
           run: () => toggleUnusedPins(nodeId),
         },
         {
           label: "Show info",
           group: "info",
+          glyph: "var(--icon-info)",
           run: () => {
             deps.select(nodeId);
             deps.showNodeInfo();
@@ -217,16 +222,24 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
         {
           label: flowNode?.mode === "disabled" ? "Enable" : "Disable",
           group: "graph",
+          glyph: flowNode?.mode === "disabled" ? "var(--icon-circle-check)" : "var(--icon-ban)",
           run: () => toggleDisabled(nodeId),
         },
         {
           label: "Clone",
           group: "graph",
+          glyph: "var(--icon-copy-plus)",
           run: () => {
             deps.cloneNode(nodeId);
           },
         },
-        { label: "Remove", group: "graph", danger: true, run: () => deps.removeNode(nodeId) },
+        {
+          label: "Remove",
+          group: "graph",
+          danger: true,
+          glyph: "var(--icon-trash)",
+          run: () => deps.removeNode(nodeId),
+        },
       ],
     });
   }

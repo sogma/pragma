@@ -308,12 +308,12 @@ export function createSpaceManager(deps: SpaceManagerDeps): SpaceManager {
   // the edit actions above, and carries `danger` for the red every other
   // destructive item in this codebase uses.
   deps.menus.register("listItem", [
-    { command: "space.locate" },
-    { command: "space.rename" },
-    { command: "space.resetGrants" },
-    { command: "space.trust" },
-    { command: "space.untrust" },
-    { command: "space.forget", group: "destructive", danger: true },
+    { command: "space.locate", glyph: "var(--icon-hard-drive)" },
+    { command: "space.rename", glyph: "var(--icon-text-cursor)" },
+    { command: "space.resetGrants", glyph: "var(--icon-rotate-ccw)" },
+    { command: "space.trust", glyph: "var(--icon-shield-check)" },
+    { command: "space.untrust", glyph: "var(--icon-shield-x)" },
+    { command: "space.forget", group: "destructive", danger: true, glyph: "var(--icon-x)" },
   ]);
 
   return { open };

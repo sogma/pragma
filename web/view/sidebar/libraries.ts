@@ -826,13 +826,13 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
   // "Remove from list" sits in its own group so a separator divides it from
   // Locate, matching the Manage Spaces menu's shape.
   deps.menus.register("listItem", [
-    { command: "gallery.openFolderInNewTab", group: "open" },
-    { command: "gallery.openFolderToSide", group: "open" },
-    { command: "library.newFolder", group: "create" },
-    { command: "library.rename" },
-    { command: "library.locate" },
-    { command: "library.properties" },
-    { command: "library.remove", group: "destructive", danger: true },
+    { command: "gallery.openFolderInNewTab", group: "open", glyph: "var(--icon-panel-top)" },
+    { command: "gallery.openFolderToSide", group: "open", glyph: "var(--icon-columns)" },
+    { command: "library.newFolder", group: "create", glyph: "var(--icon-folder-plus)" },
+    { command: "library.rename", glyph: "var(--icon-text-cursor)" },
+    { command: "library.locate", glyph: "var(--icon-hard-drive)" },
+    { command: "library.properties", glyph: "var(--icon-info)" },
+    { command: "library.remove", group: "destructive", danger: true, glyph: "var(--icon-x)" },
   ]);
 
   return { addLibrary };
