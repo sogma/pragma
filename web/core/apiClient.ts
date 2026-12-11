@@ -28,6 +28,7 @@ import type {
   ChatImageSaveResponse,
   ChatListResponse,
   ChatLogResponse,
+  ChatNamedResponse,
   ChatRecordRequestBody,
   ChatRenameRequestBody,
   ChatRequestBody,
@@ -1785,6 +1786,15 @@ export async function fetchChat(id: string): Promise<ChatLogResponse> {
   return request<ChatLogResponse>(`/api/chats/open?id=${encodeURIComponent(id)}`, {
     fallback: "Failed to open the chat",
   });
+}
+
+/** Settles once the model has named the chat after its first reply, true for
+ * having waited; at once, false, when it isn't naming it. */
+export async function waitChatNamed(id: string): Promise<boolean> {
+  const { waited } = await request<ChatNamedResponse>(`/api/chats/named?id=${encodeURIComponent(id)}`, {
+    fallback: "Failed to wait for the chat's title",
+  });
+  return waited;
 }
 
 export async function postChatRecord(record: ChatRecordRequestBody): Promise<void> {

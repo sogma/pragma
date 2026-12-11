@@ -36,6 +36,7 @@ import {
   postChatRecord,
   postDeleteChat,
   postRenameChat,
+  waitChatNamed,
 } from "../core/apiClient.ts";
 import { type ChatScreen, chatScopeFor, switchScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
@@ -315,8 +316,15 @@ export function wireChat(deps: ChatDeps): Chat {
   const switchName = document.createElement("span");
   switchName.className = "chat-scope-switch-name";
   switchButton.append(switchIcon, switchName);
-  const switchRoom = el("span", "chat-scope-switch-room");
-  switchRoom.append(switchButton);
+  // The chat's title after its scope's name, once it has one.
+  const chatTitle = el("span", "chat-title");
+  const titleSeparator = el("span", "chat-title-separator");
+  titleSeparator.textContent = "/";
+  titleSeparator.setAttribute("aria-hidden", "true");
+  const titleText = el("span", "chat-title-text");
+  chatTitle.append(titleSeparator, titleText);
+  const headerRoom = el("span", "chat-header-room");
+  headerRoom.append(chatTitle, switchButton);
   const chatsButton = document.createElement("button");
   chatsButton.type = "button";
   chatsButton.className = "icon-button chat-list";
@@ -335,7 +343,7 @@ export function wireChat(deps: ChatDeps): Chat {
   newChatButton.append(newChatIcon);
   // A line under the rest, while the chat may change folders besides its own.
   const allowedLine = el("div", "chat-allowed");
-  header.append(scopeLabel, switchRoom, chatsButton, newChatButton, allowedLine);
+  header.append(scopeLabel, headerRoom, chatsButton, newChatButton, allowedLine);
 
   // An empty chat's list of the scope's latest chats, under the transcript.
   const recent = document.createElement("div");
@@ -676,6 +684,11 @@ export function wireChat(deps: ChatDeps): Chat {
     scopeName.textContent = folderTitle(showing.scope);
     if (showing.scope) scopeLabel.dataset.tooltip = showing.scope;
     else delete scopeLabel.dataset.tooltip;
+    const title = chats?.find((chat) => chat.id === showing.chat)?.title ?? "";
+    chatTitle.hidden = title === "";
+    titleText.textContent = title;
+    if (title) chatTitle.dataset.tooltip = title;
+    else delete chatTitle.dataset.tooltip;
     switchButton.hidden = elsewhere === undefined;
     if (elsewhere !== undefined) {
       switchName.textContent = folderTitle(elsewhere);
@@ -1054,6 +1067,11 @@ export function wireChat(deps: ChatDeps): Chat {
       syncNewChat();
       input.focus();
       void readChats();
+      // The model names a chat after its first reply, out of the turn's way.
+      void waitChatNamed(thread.chat).then(
+        (waited) => waited && void readChats(),
+        () => undefined,
+      );
     }
   }
 

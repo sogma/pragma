@@ -3306,6 +3306,7 @@ describe("API contract — libraries", () => {
       ],
     });
 
+    expect(await (await get(`/api/chats/named?id=${chat}`)).json()).toEqual({ waited: false });
     expect((await post("/api/chats/rename", { id: chat, title: "  Act two " })).status).toBe(204);
     const titles = (await (await get("/api/chats")).json()).chats.map((each: { title: string }) => each.title);
     expect(titles).toContain("Act two");
@@ -3351,6 +3352,7 @@ describe("API contract — libraries", () => {
       400,
     );
     expect((await post("/api/chats/rename", { id: newChat(), title: "  " })).status).toBe(400);
+    expect((await fetch(`${testServer.baseUrl}/api/chats/named?id=x`)).status).toBe(400);
     expect((await post("/api/chats/delete", { id: "x" })).status).toBe(400);
   });
 

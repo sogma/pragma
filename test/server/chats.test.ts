@@ -18,6 +18,7 @@ import {
   ChatImageSaveError,
   type ChatTurnLog,
   chatImageStem,
+  chatNamed,
   cleanTitle,
   deleteChat,
   keepChatFile,
@@ -199,6 +200,30 @@ describe("a chat's title", () => {
     expect(await renameChat(root, A, "Opening")).toBe(true);
     expect((await listChats(root))[0]?.title).toBe("Opening");
     expect(await renameChat(root, B, "None")).toBe(false);
+  });
+
+  it("lets the page wait for the model's name, and answers at once while the model isn't naming the chat", async () => {
+    const root = space();
+    let name = (_title: string) => {};
+    const title = vi.fn(
+      () =>
+        new Promise<string | undefined>((resolve) => {
+          name = resolve;
+        }),
+    );
+    expect(await chatNamed(root, A)).toBe(false);
+    await runChatTurn(root, { chat: A, scope: "", message: "tighten it" }, answering("Done."), { title });
+    let settled = false;
+    const waited = chatNamed(root, A).finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+
+    name("Tightening the opening");
+    expect(await waited).toBe(true);
+    expect((await listChats(root))[0]?.title).toBe("Tightening the opening");
+    expect(await chatNamed(root, A)).toBe(false);
   });
 
   it("waits for a reply with words in it, and stays the first line when the model gives none", async () => {

@@ -14,6 +14,7 @@ import {
   type ChatImageSaveResponse,
   type ChatListResponse,
   type ChatLogResponse,
+  type ChatNamedResponse,
   type ChatRecordRequestBody,
   type ChatRenameRequestBody,
   type ChatRequestBody,
@@ -48,6 +49,7 @@ import {
   allowInChat,
   ChatBusyError,
   ChatImageSaveError,
+  chatNamed,
   deleteChat,
   keepChatFile,
   listChats,
@@ -419,6 +421,14 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
     const id = c.req.query("id");
     const chat = isChatId(id) ? await openChat(spaceRoot, id) : undefined;
     return chat ? c.json<ChatLogResponse>(chat) : c.text("No such chat", 404);
+  });
+
+  // Answers once the model has named the chat after its first reply, so the
+  // page can read the list again for its title.
+  app.get("/api/chats/named", async (c) => {
+    const id = c.req.query("id");
+    if (!isChatId(id)) return c.text("A chat is waited on by id.", 400);
+    return c.json<ChatNamedResponse>({ waited: await chatNamed(spaceRoot, id) });
   });
 
   app.post("/api/chats/record", async (c) => {

@@ -1914,6 +1914,12 @@ export interface ChatRecordRequestBody {
   note?: string;
 }
 
+// /api/chats/named?id=: whether the model was naming the chat, so its title
+// may have changed.
+export interface ChatNamedResponse {
+  waited: boolean;
+}
+
 export interface ChatRenameRequestBody {
   id: string;
   title: string;

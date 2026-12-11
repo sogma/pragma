@@ -68,6 +68,8 @@ export class ChatBusyError extends Error {
 // Two turns at once would interleave in the log, each answering a
 // conversation the other is changing.
 const answering = new Set<string>();
+// The chats the model is naming, so the page can wait for a title.
+const naming = new Map<string, Promise<void>>();
 
 export async function listChats(spaceRoot: string): Promise<ChatSummary[]> {
   const id = spaceIdOf(spaceRoot);
@@ -249,11 +251,24 @@ export async function runChatTurn(
       ...(usedSkills && { usedSkills }),
     };
     await store.append(spaceId, chat, [answered]);
-    if (!hasAnswer(events) && hasAnswer([answered])) void nameChat(spaceId, chat, title(message, reply));
+    if (!hasAnswer(events) && hasAnswer([answered])) {
+      naming.set(
+        key,
+        nameChat(spaceId, chat, title(message, reply)).finally(() => naming.delete(key)),
+      );
+    }
     return response;
   } finally {
     answering.delete(key);
   }
+}
+
+/** Settles once the model has named the chat, true for having waited; at
+ * once, false, when it isn't naming it. */
+export async function chatNamed(spaceRoot: string, chat: string): Promise<boolean> {
+  const pending = naming.get(`${registeredSpaceId(spaceRoot)}/${chat}`);
+  await pending;
+  return pending !== undefined;
 }
 
 // Best effort: a chat the model can't name keeps its first line as its name.

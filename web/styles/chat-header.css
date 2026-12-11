@@ -1,5 +1,5 @@
-/* Whose chat shows: its scope, the focused tab's scope as a switch while
-   that is another, the Chats list, and New chat, with a line under them
+/* Whose chat shows: its scope and title, the focused tab's scope as a
+   switch while that is another, the Chats list, and New chat, with a line under them
    while the chat may change folders besides its own (chat-allow.css). It
    lies frosted over the transcript (frost-header.css), its lift waiting out
    the gap above the first message (chat.css). */
@@ -15,7 +15,7 @@
 }
 
 /* The scope's own margin, not the buttons', takes the free space the
-   switch leaves, so the buttons sit at the right. */
+   room leaves, so the buttons sit at the right. */
 .chat-scope {
   min-width: 0;
   min-height: var(--chat-header-row);
@@ -41,19 +41,35 @@
   border-radius: var(--pill-radius);
 }
 
-/* The room the row has left, the switch at its end, so the switch never
-   wraps the row nor squeezes the chat's own name: its name ends in an
-   ellipsis as the room runs out. */
-.chat-scope-switch-room {
+/* The room the row has left: the chat's title, then the switch at its end.
+   Neither wraps the row nor squeezes the scope's name. As the room runs
+   out, the title gives way first, then the switch's name, each ending in
+   an ellipsis. */
+.chat-header-room {
   flex: 1 1 0;
   min-width: calc(1em + 16px);
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  container: chat-switch / inline-size;
+  gap: 4px;
+  container: chat-header-room / inline-size;
 }
 
-.chat-scope-switch-room:has(> [hidden]) {
+.chat-header-room:not(:has(> :not([hidden]))) {
   display: none;
+}
+
+.chat-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-title-separator {
+  margin-inline-end: 4px;
+  color: var(--text-muted);
 }
 
 .chat-scope-switch {
@@ -64,9 +80,10 @@
   font: inherit;
 }
 
-/* Room for a few letters at most: the arrow alone, the tooltip saying
-   where it goes. */
-@container chat-switch (width < 72px) {
+/* Room for a few letters at most: no title, and the switch's arrow alone,
+   the tooltip saying where it goes. */
+@container chat-header-room (width < 72px) {
+  .chat-title,
   .chat-scope-switch-name {
     display: none;
   }

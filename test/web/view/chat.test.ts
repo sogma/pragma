@@ -20,6 +20,7 @@ import {
   postRenameChat,
   postSaveChatImage,
   putFile,
+  waitChatNamed,
 } from "../../../web/core/apiClient.ts";
 import type { ChatScreen } from "../../../web/core/chatContext.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
@@ -56,6 +57,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postChatFile: vi.fn(),
   postSaveChatImage: vi.fn(),
   chatImageSize: vi.fn(async () => 2_195_937),
+  waitChatNamed: vi.fn(async () => false),
 }));
 
 // The menus the chat registers, by id.
@@ -181,6 +183,7 @@ beforeEach(() => {
   vi.mocked(postChatAllow).mockReset().mockResolvedValue([]);
   vi.mocked(postRenameChat).mockClear();
   vi.mocked(postDeleteChat).mockClear();
+  vi.mocked(waitChatNamed).mockReset().mockResolvedValue(false);
   vi.mocked(postChatImage).mockReset();
   vi.mocked(postChatFile).mockReset();
   vi.mocked(postSaveChatImage).mockReset();
@@ -1274,6 +1277,45 @@ describe("a kept chat", () => {
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
     const headings = items.filter((item) => item.className === "chat-list-context");
     expect(headings.map((item) => item.entryIcon?.glyph)).toEqual(["space", "library", "folder", "folder"]);
+  });
+
+  it("shows the chat's title after its scope's name once it has one, and the model's once it names the chat", async () => {
+    let title = "go";
+    vi.mocked(fetchChats).mockImplementation(async () => {
+      const sent = vi.mocked(postChat).mock.lastCall?.[1];
+      return sent?.chat ? [{ ...kept("a", title), id: sent.chat }] : [];
+    });
+    let named = (_waited: boolean) => {};
+    vi.mocked(waitChatNamed).mockReturnValueOnce(
+      new Promise((resolve) => {
+        named = resolve;
+      }),
+    );
+    setup("suggesting");
+    const chatTitle = () => document.querySelector<HTMLElement>(".chat-title");
+    await vi.waitFor(() => expect(fetchChats).toHaveBeenCalled());
+    expect(chatTitle()?.hidden).toBe(true);
+
+    await sendTurn();
+    await vi.waitFor(() => expect(chatTitle()?.hidden).toBe(false));
+    expect(scopeName()).toBe("Space");
+    expect(document.querySelector(".chat-title-text")?.textContent).toBe("go");
+    expect(chatTitle()?.dataset.tooltip).toBe("go");
+    expect(waitChatNamed).toHaveBeenCalledWith(vi.mocked(postChat).mock.lastCall?.[1].chat);
+
+    title = "Getting going";
+    named(true);
+    await vi.waitFor(() => expect(document.querySelector(".chat-title-text")?.textContent).toBe("Getting going"));
+
+    // A turn the model names nothing after reads the list only once.
+    const reads = vi.mocked(fetchChats).mock.calls.length;
+    await sendTurn();
+    await vi.waitFor(() => expect(waitChatNamed).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(vi.mocked(fetchChats).mock.calls.length).toBe(reads + 1);
+
+    newChatButton().click();
+    expect(chatTitle()?.hidden).toBe(true);
   });
 
   it("opens another context's chat there, offering the way back to the focused tab's", async () => {
