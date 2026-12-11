@@ -20,12 +20,16 @@ export interface ValueSuggestionsSpec {
   read?(): Promise<void>;
   // Values the property already holds, which the list leaves out.
   applied?(): readonly string[];
+  // A Select's value, checked in the list and highlighted until something
+  // is typed.
+  current?(): string | undefined;
   onPick(value: string): void;
 }
 
 export interface ValueSuggestions {
   // The highlighted suggestion, which Enter takes in place of the typed text.
   highlighted(): string | undefined;
+  close(): void;
 }
 
 export function attachValueSuggestions(input: HTMLInputElement, spec: ValueSuggestionsSpec): ValueSuggestions {
@@ -49,11 +53,20 @@ export function attachValueSuggestions(input: HTMLInputElement, spec: ValueSugge
     const query = typed ? input.value.trim().toLowerCase() : "";
     const skip = new Set(spec.applied?.() ?? []);
     matches = spec.values().filter((each) => !skip.has(each.value) && each.value.toLowerCase().includes(query));
-    const active = query && matches[0]?.value.toLowerCase().startsWith(query) ? 0 : -1;
-    list.show(matches.map(option), active);
+    // A field cleared by hand starts on no row, so Enter clears the value.
+    const held = spec.current?.();
+    const active = !typed
+      ? matches.findIndex((each) => each.value === held)
+      : query && matches[0]?.value.toLowerCase().startsWith(query)
+        ? 0
+        : -1;
+    list.show(
+      matches.map((each) => option(each, each.value === held)),
+      active,
+    );
   }
 
-  function option(suggestion: ValueSuggestion): SuggestionRow {
+  function option(suggestion: ValueSuggestion, checked: boolean): SuggestionRow {
     return {
       fill: (row) => {
         const name = document.createElement("span");
@@ -68,6 +81,13 @@ export function attachValueSuggestions(input: HTMLInputElement, spec: ValueSugge
           badge.append(digits);
           badge.setAttribute("aria-label", `${suggestion.count} in use`);
           row.append(badge);
+        }
+        if (checked) {
+          row.setAttribute("aria-checked", "true");
+          const check = document.createElement("span");
+          check.className = "menu-item-check";
+          check.setAttribute("aria-hidden", "true");
+          row.append(check);
         }
       },
       pick: () => spec.onPick(suggestion.value),
@@ -103,7 +123,7 @@ export function attachValueSuggestions(input: HTMLInputElement, spec: ValueSugge
     }
   });
 
-  return { highlighted: () => matches[list.active()]?.value };
+  return { highlighted: () => matches[list.active()]?.value, close: list.close };
 }
 
 /** A Select's suggestions: its declared options in their order, then the

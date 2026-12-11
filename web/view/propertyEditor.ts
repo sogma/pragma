@@ -227,6 +227,7 @@ export function createPropertyEditor(
     }
 
     if (typedField?.type === "select" && (isBlank || typeof value === "string")) {
+      cell.classList.add("property-editor-typed");
       cell.appendChild(selectValueField(key, typedField, isBlank ? "" : String(value).trim()));
       return cell;
     }
@@ -381,6 +382,7 @@ export function createPropertyEditor(
     applied: () => readonly string[],
     onPick: (value: string) => void,
     options: readonly string[] = [],
+    current?: () => string,
   ): ValueSuggestions {
     let inUse: readonly { value: string; count: number }[] = [];
     return attachValueSuggestions(input, {
@@ -390,44 +392,93 @@ export function createPropertyEditor(
         inUse = (await types?.valuesInUse?.(key).catch(() => [])) ?? [];
       },
       applied,
+      current,
       onPick,
     });
   }
 
-  // A select's value, typed: Enter takes the first suggestion when it begins
-  // with the text, else the text, and leaving the field sets what is typed.
-  // A value no option names writes only this note.
-  function selectValueField(key: string, field: TableColumn, held: string): HTMLInputElement {
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "form-input form-input-quiet property-editor-select";
-    input.value = held;
-    input.placeholder = "Empty";
-    input.setAttribute("aria-label", key);
+  // A select's value: at rest its pill and a chevron, a click turning it
+  // into a field that opens the whole list. Enter takes the highlighted
+  // suggestion, else the text, and leaving the field sets what is typed. A
+  // value no option names writes only this note.
+  //
+  // Swapping the field out blurs it in some engines, so a leave already
+  // under way ignores the blur it causes.
+  function selectValueField(key: string, field: TableColumn, held: string): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "property-editor-select";
     let saved = held;
-    const set = (next: string): void => {
-      input.value = next;
-      if (next === saved) return;
-      saved = next;
-      data[key] = textValues ? next : (frontmatterValue(field, next) ?? "");
-      onChange();
-      refreshRowIcon(key);
-    };
-    const pick = (value: string): void => {
-      set(value);
-      input.blur();
-    };
-    const suggestions = inUseSuggestions(input, key, () => [], pick, field.options ?? []);
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        pick(suggestions.highlighted() ?? input.value.trim());
-      } else if (event.key === "Escape") {
-        input.value = saved;
+
+    const rest = (): HTMLButtonElement => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "form-input form-input-quiet property-editor-select-rest";
+      button.setAttribute("aria-haspopup", "listbox");
+      const shown = saved ? createPill(saved) : document.createElement("span");
+      if (saved) shown.classList.add("property-editor-pill");
+      else {
+        shown.className = "property-editor-select-empty";
+        shown.textContent = "Empty";
       }
-    });
-    input.addEventListener("blur", () => set(input.value.trim()));
-    return input;
+      const chevron = document.createElement("span");
+      chevron.className = "picker-chevron";
+      chevron.setAttribute("aria-hidden", "true");
+      button.append(shown, chevron);
+      button.addEventListener("click", edit);
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        edit();
+      });
+      return button;
+    };
+
+    function edit(): void {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "form-input form-input-quiet property-editor-select-input";
+      input.value = saved;
+      input.placeholder = "Empty";
+      input.setAttribute("aria-label", key);
+      let leaving = false;
+      const leave = (next: string, refocus: boolean): void => {
+        if (leaving) return;
+        leaving = true;
+        suggestions.close();
+        if (next !== saved) {
+          saved = next;
+          data[key] = textValues ? next : (frontmatterValue(field, next) ?? "");
+          onChange();
+          refreshRowIcon(key);
+        }
+        const button = rest();
+        box.replaceChildren(button);
+        if (refocus) button.focus();
+      };
+      const suggestions = inUseSuggestions(
+        input,
+        key,
+        () => [],
+        (value) => leave(value, true),
+        field.options ?? [],
+        () => saved,
+      );
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          leave(suggestions.highlighted() ?? input.value.trim(), true);
+        } else if (event.key === "Escape") {
+          leave(saved, true);
+        }
+      });
+      input.addEventListener("blur", () => leave(input.value.trim(), false));
+      box.replaceChildren(input);
+      input.focus();
+      input.select();
+    }
+
+    box.append(rest());
+    return box;
   }
 
   // The property as YAML text, which any app reads.

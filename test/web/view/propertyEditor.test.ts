@@ -680,7 +680,7 @@ describe("a key its context types", () => {
     const { row } = typedSetup({ rating: 3, status: "final" });
     expect(row("rating").querySelectorAll(".score-mark[data-lit]")).toHaveLength(3);
     expect(row("rating").querySelector<HTMLElement>(".property-icon")?.dataset.fieldType).toBe("score");
-    expect(row("status").querySelector<HTMLInputElement>(".property-editor-select")?.value).toBe("final");
+    expect(row("status").querySelector(".property-editor-select-rest .pill")?.textContent).toBe("final");
   });
 
   it("saves a value as the field stores it, and a cleared one as blank, keeping its row", () => {
@@ -777,30 +777,86 @@ describe("a Select or List its context types", () => {
 
   afterEach(() => document.body.replaceChildren());
 
+  // The Select's resting button, and the field a click on it opens.
+  const rest = (row: HTMLElement) => row.querySelector(".property-editor-select-rest") as HTMLButtonElement;
+  const open = (row: HTMLElement) => {
+    rest(row).click();
+    return row.querySelector(".property-editor-select-input") as HTMLInputElement;
+  };
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".value-suggestions [role=option]")];
+  const names = () => rows().map((each) => each.querySelector(".value-suggestion-name")?.textContent);
+
+  it("draws a Select at rest as its value's pill and a chevron, or Empty", () => {
+    const { row } = typedSetup({ status: "Draft" });
+    expect(rest(row("status")).querySelector(".pill")?.textContent).toBe("Draft");
+    expect(rest(row("status")).querySelector(".picker-chevron")).not.toBeNull();
+    expect(row("status").querySelector(".property-editor-select-input")).toBeNull();
+    const empty = typedSetup({ status: "" });
+    expect(rest(empty.row("status")).textContent).toBe("Empty");
+  });
+
+  it("opens the whole list on a click, the value checked and highlighted", async () => {
+    const { row } = typedSetup({ status: "Final" });
+    const field = open(row("status"));
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Final");
+    await vi.waitFor(() => expect(names()).toEqual(["Draft", "Final", "Ana", "Bo"]));
+    const checked = rows().filter((each) => each.getAttribute("aria-checked") === "true");
+    expect(checked.map((each) => each.querySelector(".value-suggestion-name")?.textContent)).toEqual(["Final"]);
+    expect(rows()[1].classList.contains("highlighted")).toBe(true);
+  });
+
+  it("keeps the value on Enter with nothing typed, back at rest with focus on it", () => {
+    const { row, data, onChange } = typedSetup({ status: "Final" });
+    press(open(row("status")), "Enter");
+    expect(data.status).toBe("Final");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(rest(row("status")));
+    expect(rows()).toHaveLength(0);
+  });
+
   it("sets a Select to the option Enter takes, or to the text typed", () => {
-    const { input, data } = typedSetup({ status: "" });
-    const field = input("status", ".property-editor-select");
-    field.focus();
+    const { row, data } = typedSetup({ status: "" });
+    let field = open(row("status"));
     type(field, "fi");
     press(field, "Enter");
     expect(data.status).toBe("Final");
-    field.focus();
+    expect(rest(row("status")).querySelector(".pill")?.textContent).toBe("Final");
+    field = open(row("status"));
     type(field, "Abandoned");
     press(field, "Enter");
     expect(data.status).toBe("Abandoned");
   });
 
+  it("clears a Select whose text is cleared", () => {
+    const { row, data } = typedSetup({ status: "Draft" });
+    const field = open(row("status"));
+    type(field, "");
+    press(field, "Enter");
+    expect(data.status).toBe("");
+    expect(rest(row("status")).textContent).toBe("Empty");
+  });
+
   it("sets a Select to what is typed on leaving, and back to its value on Escape", () => {
-    const { input, data, onChange } = typedSetup({ status: "Draft" });
-    const field = input("status", ".property-editor-select");
-    field.focus();
+    const { row, data, onChange } = typedSetup({ status: "Draft" });
+    let field = open(row("status"));
     type(field, "Wip");
     press(field, "Escape");
-    expect(field.value).toBe("Draft");
+    expect(data.status).toBe("Draft");
+    expect(rest(row("status")).querySelector(".pill")?.textContent).toBe("Draft");
+    field = open(row("status"));
     type(field, "Wip");
     field.blur();
     expect(data.status).toBe("Wip");
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a Select from the keyboard with an arrow", () => {
+    const { row } = typedSetup({ status: "Draft" });
+    rest(row("status")).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    expect(row("status").querySelector(".property-editor-select-input")).not.toBeNull();
   });
 
   it("adds a List's items with a comma and on leaving, and takes the last away with Backspace", () => {

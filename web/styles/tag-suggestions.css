@@ -35,3 +35,8 @@
 .value-suggestions .count-badge {
   margin-inline-start: auto;
 }
+
+/* The check of the Select's own value follows its count. */
+.value-suggestions .count-badge + .menu-item-check {
+  margin-inline-start: 0;
+}

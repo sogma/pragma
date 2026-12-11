@@ -98,3 +98,26 @@ describe("value suggestions on a field holding a value", () => {
     expect(names()).toEqual(["Final"]);
   });
 });
+
+describe("value suggestions for a Select's own value", () => {
+  it("checks the value and highlights it until something is typed", () => {
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    const suggestions = attachValueSuggestions(input, {
+      label: "status",
+      values: () => [{ value: "Draft" }, { value: "Final", count: 2 }],
+      current: () => "Final",
+      onPick: vi.fn(),
+    });
+    input.value = "Final";
+    input.focus();
+    expect(suggestions.highlighted()).toBe("Final");
+    expect(rows()[1].getAttribute("aria-checked")).toBe("true");
+    expect(rows()[1].querySelector(".menu-item-check")).not.toBeNull();
+    expect(rows()[0].hasAttribute("aria-checked")).toBe(false);
+    type(input, "");
+    expect(suggestions.highlighted()).toBeUndefined();
+    type(input, "dr");
+    expect(suggestions.highlighted()).toBe("Draft");
+  });
+});

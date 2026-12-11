@@ -50,6 +50,7 @@
 @import "./styles/page-card.css" layer(components);
 @import "./styles/format-column.css" layer(components);
 @import "./styles/properties.css" layer(components);
+@import "./styles/property-select.css" layer(components);
 @import "./styles/suggestion-list.css" layer(components);
 @import "./styles/tag-suggestions.css" layer(components);
 @import "./styles/skill-suggestions.css" layer(components);

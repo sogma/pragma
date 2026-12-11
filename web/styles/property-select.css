@@ -1,0 +1,41 @@
+/* A Select at rest is a quiet field holding its value's pill and a picker's
+   chevron, the whole width a button opening its list; clicked, a text field
+   takes its place at the same size. */
+.property-editor-select {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.property-editor-select-rest {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 4px;
+  color: var(--text-muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.property-editor-select-rest > .picker-chevron {
+  margin-inline-start: auto;
+}
+
+.property-editor-select-empty {
+  color: var(--text-faint);
+}
+
+.property-editor-select-input {
+  flex: 1;
+  min-width: 4em;
+  padding: 1px 4px;
+  font: inherit;
+}
+
+.property-editor-select-input::placeholder {
+  color: var(--text-faint);
+}
