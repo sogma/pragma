@@ -387,11 +387,14 @@ describe("runChatOn", () => {
   });
 
   it("runs a call that fails partway again, and fails the turn once the retries fail too", async () => {
-    const failing = (): { stream: ReadableStream<StreamPart> } => ({
+    // A retry waits for the provider's retry-after, else 2 s and then 4 s,
+    // past the test's timeout: a zero retry-after runs it at once.
+    const failing = (): { stream: ReadableStream<StreamPart>; response: { headers: Record<string, string> } } => ({
       stream: convertArrayToReadableStream<StreamPart>([
         { type: "stream-start", warnings: [] },
         { type: "error", error: new Error("overloaded") },
       ]),
+      response: { headers: { "retry-after-ms": "0" } },
     });
     const answered = scripted([{ text: "ok" }]);
     let calls = 0;
