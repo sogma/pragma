@@ -189,12 +189,16 @@
   visibility: visible;
 }
 
-/* A checked row wears the accent, the colour of selection: its label and
-   check, over a tint of it. Not --color-primary: an action's fill, it falls
-   short of 4.5:1 as text on the menu in both themes. */
+/* A checked row wears the accent, the colour of selection: its label, icon
+   and check, over a tint of it. Not --color-primary: an action's fill, it
+   falls short of 4.5:1 as text on the menu in both themes. */
 .context-menu button[aria-checked="true"]:not(:disabled, .context-menu-tile) {
   background: var(--bg-menu-checked);
   color: var(--row-ink, var(--color-accent));
+}
+
+.context-menu button[aria-checked="true"]:not(:disabled, .context-menu-tile) .context-menu-icon {
+  background-color: var(--row-ink, var(--color-accent));
 }
 
 /* A trailing value has already taken the row's free space: a second auto

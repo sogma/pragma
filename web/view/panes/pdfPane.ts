@@ -158,7 +158,7 @@ export function pdfPane(
     run: (context) => pdfOf(context.pane)?.goToPage(),
   });
   menus.register("editor.toolbar", (context) =>
-    context.tab.kind === "pdf" ? [{ command: "pdf.goToPage" }, ZOOM] : [],
+    context.tab.kind === "pdf" ? [{ command: "pdf.goToPage", glyph: "var(--icon-hash)" }, ZOOM] : [],
   );
   menus.register(COMMAND_PALETTE, [{ command: "pdf.goToPage", label: "PDF: Go to page…" }]);
   return {

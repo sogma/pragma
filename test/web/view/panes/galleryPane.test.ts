@@ -422,7 +422,7 @@ describe("the toolbar's creates", () => {
     const context: CommandContext = { tab: { kind: "gallery", path: "lib:footage" }, pane };
     const items = menus.resolve("editor.toolbar", context);
     expect(items.map((item) => item.label)).toEqual(["New Note", "Sort by"]);
-    expect(createItems).toHaveBeenCalledWith({ arg: pane.createTarget() });
+    expect(createItems).toHaveBeenCalledWith({ arg: pane.createTarget(), icons: true });
     expect(items[0].arg).toMatchObject({ node: null, top: "lib:footage" });
 
     expect(menus.resolve("editor.toolbar", { tab: { kind: "empty" }, pane: undefined })).toEqual([]);

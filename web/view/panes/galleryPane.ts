@@ -1485,6 +1485,7 @@ function registerGalleryCommands(wiring: GalleryWiring): void {
   // chrome's Layout follows it with no line between.
   const sortBy: MenuItem = {
     label: "Sort by",
+    glyph: "var(--icon-sort)",
     submenu: (context) => {
       const target = context.pane && isGalleryPane(context.pane) ? context.pane.sortTarget() : undefined;
       return target ? sortByItems(target, wiring.dialog) : [];
@@ -1495,7 +1496,7 @@ function registerGalleryCommands(wiring: GalleryWiring): void {
   menus.register("editor.toolbar", (context) => {
     if (context.tab.kind !== "gallery") return [];
     const arg = context.pane && isGalleryPane(context.pane) ? context.pane.createTarget() : undefined;
-    return [...(arg ? wiring.treeActions.createItems({ arg }) : []), sortBy];
+    return [...(arg ? wiring.treeActions.createItems({ arg, icons: true }) : []), sortBy];
   });
 }
 

@@ -184,6 +184,13 @@ const GO_COMMANDS: Record<Direction, string> = { back: "editor.goBack", forward:
 // A mouse's back and forward buttons, by MouseEvent.button.
 const MOUSE_GO: Record<number, Direction> = { 3: "back", 4: "forward" };
 
+// Glyphs more than one of the tab menu's and the ⋮'s rows wear.
+const BOOKMARK = "var(--icon-bookmark)";
+const CLOSE = "var(--icon-x)";
+const FILE_PEN = "var(--icon-file-pen)";
+const FOLDER = "var(--icon-folder)";
+const HISTORY = "var(--icon-history)";
+
 // What a pill's menu acts on: a tab, by its place in its group.
 interface TabTarget {
   groupId: string;
@@ -991,11 +998,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     const entry = { name: basenameOf(path), path, type: "file" } as const;
     return { command: "tree.delete", arg: treeRowTarget(entry, renameDialog(entry, host), host) };
   };
-  const removalOf = (path: string, host?: HTMLElement): MenuItem => ({
+  const removalOf = (path: string, host?: HTMLElement, icons = false): MenuItem => ({
     ...removalCommand(path, host),
     group: "trash",
     label: () => removalLabel(deps.moveToTrash.get()),
     danger: true,
+    ...(icons && { glyph: "var(--icon-trash)" }),
   });
   // The same trash for a pane's own button, a Class card's. The command and
   // the tree's node are looked up at the press, as a menu looks them up when
@@ -1019,6 +1027,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // history and its path, then its trash. Both views' Reveal get it, each
   // offering itself only for what its own view lists. A folder's tab never
   // offers the folder's trash, as no key or palette entry does.
+  //
+  // Every row wears an icon: the tab menu and the ⋮ hold only these, the
+  // Close rows and the chrome's, each with its own, so labels share an edge.
   const fileItems = (target: TabTarget): MenuItem[] => {
     const tab = pillTab(target)?.tab;
     // A user skill is edited outside Pragma, so its folder is a click away;
@@ -1026,9 +1037,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     if (tab?.kind === "skill") {
       return [
         isUserSkillAddress(tab.address)
-          ? { command: "file.showInFolder", arg: { file: tab.address }, group: "file" }
-          : { command: "history.reveal", arg: { file: tab.address }, group: "file" },
-        copyPathItem({ group: "file", arg: { file: tab.address } }),
+          ? { command: "file.showInFolder", arg: { file: tab.address }, group: "file", glyph: FOLDER }
+          : { command: "history.reveal", arg: { file: tab.address }, group: "file", glyph: HISTORY },
+        copyPathItem({ group: "file", arg: { file: tab.address }, icons: true }),
       ];
     }
     if (!tab || tab.kind === "empty" || tab.kind === "trash" || isCarriedTab(tab)) return [];
@@ -1037,16 +1048,16 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     const host = group ? partsFor(group).element : undefined;
     const row = rowOf(tab, host);
     return [
-      ...(row ? [{ command: "tree.rename", arg: row.arg, group: "file" }] : []),
-      { command: "bookmarks.add", arg: target, group: "file" },
-      { command: "bookmarks.edit", arg: target, group: "file" },
-      { command: "space.reveal", arg: entry, group: "file" },
-      { command: "library.show", arg: entry, group: "file" },
-      { command: "history.reveal", arg: entry, group: "file" },
-      { command: "file.showInFolder", arg: entry, group: "file" },
+      ...(row ? [{ command: "tree.rename", arg: row.arg, group: "file", glyph: "var(--icon-text-cursor)" }] : []),
+      { command: "bookmarks.add", arg: target, group: "file", glyph: BOOKMARK },
+      { command: "bookmarks.edit", arg: target, group: "file", glyph: BOOKMARK },
+      { command: "space.reveal", arg: entry, group: "file", glyph: "var(--icon-space)" },
+      { command: "library.show", arg: entry, group: "file", glyph: "var(--icon-library)" },
+      { command: "history.reveal", arg: entry, group: "file", glyph: HISTORY },
+      { command: "file.showInFolder", arg: entry, group: "file", glyph: FOLDER },
       // The space's own top has no path to copy.
-      ...(tab.path ? [copyPathItem({ group: "file", arg: entry })] : []),
-      ...(row?.type === "file" ? [removalOf(tab.path, host)] : []),
+      ...(tab.path ? [copyPathItem({ group: "file", arg: entry, icons: true })] : []),
+      ...(row?.type === "file" ? [removalOf(tab.path, host, true)] : []),
     ];
   };
   const keepsToItsFile = (target: TabTarget): boolean => {
@@ -1065,19 +1076,19 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       ...(own
         ? []
         : [
-            { command: "tab.split", arg: target, group: "split" },
-            { command: "tab.moveToOtherGroup", arg: target, group: "split" },
+            { command: "tab.split", arg: target, group: "split", glyph: "var(--icon-columns)" },
+            { command: "tab.moveToOtherGroup", arg: target, group: "split", glyph: "var(--icon-arrow-right-to-line)" },
           ]),
       ...(showing && !own
         ? [
-            { command: "editor.readToSide", group: "split" },
-            { command: "editor.editToSide", group: "split", when: showsDocument },
+            { command: "editor.readToSide", group: "split", glyph: "var(--icon-book-open)" },
+            { command: "editor.editToSide", group: "split", when: showsDocument, glyph: FILE_PEN },
           ]
         : []),
       ...(showing
         ? [
-            { command: "document.find", group: "find" },
-            { command: "document.replace", group: "find" },
+            { command: "document.find", group: "find", glyph: "var(--icon-search)" },
+            { command: "document.replace", group: "find", glyph: "var(--icon-replace)" },
           ]
         : []),
       ...fileItems(target),
@@ -1088,7 +1099,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   deps.menus.register("editor.toolbar", () => {
     const group = workspace.focusedGroup();
     return [
-      { command: "editor.editToSide", when: runsApplet },
+      { command: "editor.editToSide", when: runsApplet, glyph: FILE_PEN },
       ...sharedItems({ groupId: group.id, index: group.activeTabIndex }, true),
     ];
   });
@@ -1099,14 +1110,17 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     const group = workspace.groupById(target.groupId);
     const showing = group === workspace.focusedGroup() && group.activeTabIndex === target.index;
     if (keepsToItsFile(target)) {
-      const items: MenuItem[] = [{ command: "tab.close", arg: target, group: "close" }, ...fileItems(target)];
+      const items: MenuItem[] = [
+        { command: "tab.close", arg: target, group: "close", glyph: CLOSE },
+        ...fileItems(target),
+      ];
       deps.contextMenu.open({ items, at: { x: event.clientX, y: event.clientY }, ariaLabel: "Tab actions" });
       return;
     }
     const close: MenuItem[] = [
-      { command: "tab.close", arg: target, group: "close" },
-      { command: "tab.closeOthers", arg: target, group: "close" },
-      { command: "tab.closeAll", arg: target, group: "close" },
+      { command: "tab.close", arg: target, group: "close", glyph: CLOSE },
+      { command: "tab.closeOthers", arg: target, group: "close", glyph: "var(--icon-copy-x)" },
+      { command: "tab.closeAll", arg: target, group: "close", glyph: "var(--icon-square-x)" },
     ];
     deps.contextMenu.open({
       items: showing ? close : [...close, ...sharedItems(target, false)],

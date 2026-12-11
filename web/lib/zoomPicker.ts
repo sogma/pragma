@@ -47,7 +47,7 @@ export function zoomSettingRow(options: ZoomRow): HTMLDivElement {
  * steps, after any rows of the surface's own, built per open where they
  * depend on the pane. */
 export function zoomMenu(rows: NonNullable<MenuItem["submenu"]>): MenuItem {
-  return { label: "Zoom", submenu: rows };
+  return { label: "Zoom", glyph: "var(--icon-zoom-in)", submenu: rows };
 }
 
 /** The steps as a menu's rows, the one `setting` holds checked. */

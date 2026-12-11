@@ -484,6 +484,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     return [
       {
         label: "Layout",
+        glyph: "var(--icon-tiles)",
         submenu: layout.available().map(({ id, label, group }) => ({
           label,
           group,
@@ -506,7 +507,14 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
   function defaultViewItem(context: CommandContext): MenuItem[] {
     const defaultView = context.pane?.defaultView;
     if (!defaultView || isReadOnlyTab(context.tab) || !defaultView.differs()) return [];
-    return [{ label: "Set as default view", tooltip: defaultView.tooltip, run: () => deps.focused().setDefaultView() }];
+    return [
+      {
+        label: "Set as default view",
+        glyph: "var(--icon-star)",
+        tooltip: defaultView.tooltip,
+        run: () => deps.focused().setDefaultView(),
+      },
+    ];
   }
 
   // Design is the one mode the menu holds: Read and Edit are the toolbar
@@ -528,22 +536,34 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
   // card's own ⋮ holds the same item.
   menus.register(ROW_CARD_MENU, [designItem]);
 
+  // The ⋮'s rows each wear an icon, so labels share an edge; the row card's
+  // menu above stays bare, as its own rows are.
+  const glyph = (name: string) => `var(--icon-${name})`;
+
   // The occasional modes are checkboxes named for the mode, checked while in
   // it: Source mode, Design mode. A label naming the other view instead would
   // give one command two names across the menu, the palette and Shortcuts.
   // A file's main view switch is the toggle left of ⋮ instead: reading view,
   // or a Flow's App mode, never repeated here.
   menus.register("editor.toolbar", (context) => [
-    { command: "editor.toggleFormat", checked: () => deps.formatColumn.get() },
-    { command: "editor.toggleSourceMode", checked: () => deps.focused().isSourceMode() },
+    { command: "editor.toggleFormat", checked: () => deps.formatColumn.get(), glyph: glyph("pilcrow") },
+    {
+      command: "editor.toggleSourceMode",
+      checked: () => deps.focused().isSourceMode(),
+      glyph: () => glyph(deps.activeDocumentPane()?.sourceGlyph() ?? "source-mode"),
+    },
     ...(deps.activeDocumentPane()?.formatMenu() ?? []),
     ...layoutSubmenu(context),
-    designItem,
-    { command: "document.addProperty" },
-    { command: "flow.rename" },
-    { command: "flow.permissions" },
+    { ...designItem, glyph: glyph("square-dashed") },
+    { command: "document.addProperty", glyph: glyph("list-plus") },
+    { command: "flow.rename", glyph: glyph("text-cursor") },
+    { command: "flow.permissions", glyph: glyph("key") },
     ...defaultViewItem(context),
-    { command: "applet.toggleCode", checked: (context) => context.tab.kind === "applet-source" },
+    {
+      command: "applet.toggleCode",
+      checked: (context) => context.tab.kind === "applet-source",
+      glyph: glyph("source-mode"),
+    },
   ]);
 
   // The toolbar menu's commands, named for a list that has no toolbar

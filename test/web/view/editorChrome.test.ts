@@ -392,6 +392,7 @@ describe("editorChrome Source mode", () => {
     return {
       findable: () => "replace",
       hasSourceMode: () => hasSourceMode,
+      sourceGlyph: () => "markdown-source-mode",
       formatActions: () => undefined,
       formatApplies: () => false,
       formatMenu: () => [],
@@ -402,7 +403,11 @@ describe("editorChrome Source mode", () => {
   // group's mode is set.
   it("offers Source mode in a note's menu, checked while the group is in it", () => {
     const { chrome, pane, item, commands, context } = setup(note, false, notePane(true));
-    expect(item("Source mode")).toMatchObject({ command: "editor.toggleSourceMode", checked: false });
+    expect(item("Source mode")).toMatchObject({
+      command: "editor.toggleSourceMode",
+      checked: false,
+      glyph: "var(--icon-markdown-source-mode)",
+    });
 
     void commands.run("editor.toggleSourceMode", context());
     expect(chrome.isSourceMode()).toBe(true);
@@ -460,6 +465,7 @@ describe("editorChrome find", () => {
     return {
       findable: () => findable,
       hasSourceMode: () => false,
+      sourceGlyph: () => "source-mode",
       formatActions: () => undefined,
       formatApplies: () => false,
       formatMenu: () => [],
@@ -527,6 +533,7 @@ describe("editorChrome Format", () => {
     return {
       findable: () => "replace",
       hasSourceMode: () => true,
+      sourceGlyph: () => "source-mode",
       formatActions: () => actions,
       formatApplies: (id: string) =>
         actions !== undefined && [...actions.lines, ...actions.marks].some((each) => each.id === id) && applies(id),

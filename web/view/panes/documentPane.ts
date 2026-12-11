@@ -281,6 +281,8 @@ export interface DocumentPane extends EditorPane {
   // Whether Source mode applies to what shows: the editor of a file whose
   // format draws its text formatted.
   hasSourceMode(): boolean;
+  // The glyph Source mode wears for the open file's format, in or out of it.
+  sourceGlyph(): string;
   // Opens find's card, with Replace showing for `replace`.
   openFind(replace: boolean): void;
   // What the open file's format lets a person do to its text from the
@@ -1817,6 +1819,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     hasSourceMode() {
       const model = current?.model;
       return model !== undefined && formatOf(model).formatting !== undefined && !deps.isReadingView();
+    },
+    sourceGlyph() {
+      const model = current?.model;
+      return (model && formatOf(model).actions?.sourceGlyph) ?? "source-mode";
     },
     openFind(replace) {
       if (!reading.hidden) openFindOnPage(view, selectedText(readingContent));

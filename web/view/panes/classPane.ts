@@ -225,12 +225,14 @@ function registerClassMenu(menus: MenuRegistry): void {
     const pane = context.pane && isClassPane(context.pane) ? context.pane : undefined;
     if (!pane?.toolsFolded()) return [];
     return [
-      { label: "Filter…", run: () => pane.openTool("filter") },
-      { label: "Sort…", run: () => pane.openTool("sort") },
-      { label: "Group…", run: () => pane.openTool("group") },
-      { label: "Fields…", run: () => pane.openTool("fields") },
-      { label: "Links…", run: () => pane.openTool("links") },
-      ...(pane.design?.isActive() ? [{ label: "Layout…", run: () => pane.openTool("layout") }] : []),
+      { label: "Filter…", glyph: "var(--icon-sliders)", run: () => pane.openTool("filter") },
+      { label: "Sort…", glyph: "var(--icon-sort)", run: () => pane.openTool("sort") },
+      { label: "Group…", glyph: "var(--icon-rows)", run: () => pane.openTool("group") },
+      { label: "Fields…", glyph: "var(--icon-list)", run: () => pane.openTool("fields") },
+      { label: "Links…", glyph: "var(--icon-link)", run: () => pane.openTool("links") },
+      ...(pane.design?.isActive()
+        ? [{ label: "Layout…", glyph: "var(--icon-tiles)", run: () => pane.openTool("layout") }]
+        : []),
     ];
   });
 }

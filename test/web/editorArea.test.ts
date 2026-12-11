@@ -572,6 +572,10 @@ describe("editor area", () => {
       ["Move to trash", "trash"],
     ]);
     expect(shared.at(-1)?.danger).toBe(true);
+    // Every row wears an icon, the Close rows too, so labels share an edge.
+    const bare = (items: ResolvedMenuItem[]) => items.filter((item) => !item.icon).map((item) => item.label);
+    expect(bare(harness.menus.resolve("editor.toolbar", context))).toEqual([]);
+    expect(bare(pillMenu(harness, 0))).toEqual([]);
     // A tab alone in its group has no others to close.
     expect(pillMenu(harness, 0).map((item) => item.label)).not.toContain("Close all");
   });
@@ -585,13 +589,16 @@ describe("editor area", () => {
       harness.menus
         .resolve(menu, context, arg)
         .filter((item) => item.group === "trash")
-        .map((item) => [item.label, item.command, item.arg, item.danger]);
+        .map((item) => [item.label, item.command, item.arg, item.danger, item.icon]);
     const row = expect.objectContaining({
       node: expect.objectContaining({ path: "shots/one.md", type: "file" }),
       dialogHost: harness.root.querySelector(".editor-group"),
     });
-    expect(trash(ROW_CARD_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true]]);
-    expect(trash(ROW_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true]]);
+    // Bare, as the row menus' other rows are.
+    expect(trash(ROW_CARD_MENU, { file: "shots/one.md" })).toEqual([
+      ["Move to trash", "tree.delete", row, true, false],
+    ]);
+    expect(trash(ROW_MENU, { file: "shots/one.md" })).toEqual([["Move to trash", "tree.delete", row, true, false]]);
     // A Table's row is no file.
     expect(trash(ROW_CARD_MENU)).toEqual([]);
   });
