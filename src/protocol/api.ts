@@ -2252,6 +2252,10 @@ export interface HistorySettings {
   keepHistory: boolean;
 }
 
+export interface GenerationLogSettings {
+  keepGenerationLog: boolean;
+}
+
 // POST /api/space/trash/delete — one entry of the trash by its bare name.
 // Emptying the whole trash is its own route, POST /api/space/trash/empty, so
 // no missing field can ever mean "everything".

@@ -1,9 +1,12 @@
-// A window's runs of a Flow, as each starts and ends, for the space's
-// generation log (generationLog.ts). A run's calls and reads are logged by
-// the routes that make them; this takes only what the window alone knows.
+// The space's generation log as the app reaches it: whether it's kept, a
+// clear, and a window's runs of a Flow as each starts and ends. A run's calls
+// and reads are logged by the routes that make them; this takes only what
+// the window alone knows.
 import type { Hono } from "hono";
-import type { RunLogRequestBody, RunStart } from "../../protocol/api.ts";
+import { keepsGenerationLog, loadGlobalConfig, saveGlobalConfig } from "../../config/loadConfig.ts";
+import type { GenerationLogSettings, RunLogRequestBody, RunStart } from "../../protocol/api.ts";
 import { recordRun, spaceIdOf, traceOf } from "../generationLog.ts";
+import { generationStore } from "../generationStore.ts";
 import { readSandboxDocument, SandboxRequestError } from "../sandbox.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
@@ -23,6 +26,23 @@ function readErrors(value: unknown): { node: string; message: string }[] | undef
 }
 
 export function mountGenerationRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+  app.all("/api/generations/settings", async (c) => {
+    if (c.req.method === "GET") {
+      return c.json<GenerationLogSettings>({ keepGenerationLog: keepsGenerationLog(loadGlobalConfig()) });
+    }
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const { keepGenerationLog } = (await c.req.json()) as Partial<GenerationLogSettings>;
+    if (typeof keepGenerationLog !== "boolean") return c.text("keepGenerationLog must be true or false", 400);
+    saveGlobalConfig({ ...loadGlobalConfig(), keepGenerationLog: keepGenerationLog ? undefined : false });
+    return c.body(null, 204);
+  });
+
+  app.post("/api/generations/clear", async (c) => {
+    const spaceId = spaceIdOf(spaceRoot);
+    if (spaceId !== undefined) await generationStore().clear(spaceId);
+    return c.body(null, 204);
+  });
+
   app.post("/api/generations/runs", async (c) => {
     try {
       const body = (await c.req.json()) as Incoming<RunLogRequestBody>;

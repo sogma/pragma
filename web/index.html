@@ -757,6 +757,33 @@
                     </div>
                   </div>
                 </div>
+                <div class="settings-group">
+                  <div class="settings-card">
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Log generations</div>
+                        <div class="field-row-description">Keep a 7-day log of model requests and responses, outside your space. This helps the copilot improve your Flows.</div>
+                      </div>
+                      <button
+                        id="setting-keep-generation-log"
+                        type="button"
+                        class="toggle-switch"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Log generations"
+                      >
+                        <span class="toggle-knob"></span>
+                      </button>
+                    </div>
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Clear log</div>
+                        <div class="field-row-description">Delete the generation log for this space.</div>
+                      </div>
+                      <button id="setting-clear-generation-log" type="button" class="btn">Clear</button>
+                    </div>
+                  </div>
+                </div>
               </section>
               <section class="settings-category" data-settings-category="mcp-servers" hidden>
                 <p class="settings-intro">Servers whose tools the copilot and Flows can use.</p>

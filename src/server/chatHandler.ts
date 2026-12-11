@@ -3,7 +3,13 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
-import { loadGlobalConfig, type ResolvedMcpServer, resolveMcpServers, spaceTrust } from "../config/loadConfig.ts";
+import {
+  keepsGenerationLog,
+  loadGlobalConfig,
+  type ResolvedMcpServer,
+  resolveMcpServers,
+  spaceTrust,
+} from "../config/loadConfig.ts";
 import {
   AGENTS_FOLDER,
   formatSkillAddress,
@@ -845,9 +851,12 @@ async function buildSpaceContext(
         : undefined;
     // Without this the model reads the Flow's file and guesses at why it
     // failed. A private Flow's runs and a library's (which never run) aren't
-    // in the log the model reads.
+    // in the log the model reads, and none are with the log off.
     const runs =
-      context.view === "flow" && !openDocumentIsPrivate && !isLibraryPath(address)
+      context.view === "flow" &&
+      !openDocumentIsPrivate &&
+      !isLibraryPath(address) &&
+      keepsGenerationLog(loadGlobalConfig())
         ? ` Its runs from the last 7 days are in the generation log, with each model call's prompt, values ` +
           `and reply and each failed node's error. When asked why it failed or gave what it gave, read them ` +
           `first with read_generations, passing flow \`${address}\`` +

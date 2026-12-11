@@ -28,6 +28,8 @@ export interface GenerationStore {
   read(spaceId: string, since: number): Promise<GenerationLine[]>;
   /** Removes every line kept on a day before `before`'s. */
   prune(spaceId: string, before: number): Promise<void>;
+  /** Removes every line the space has. */
+  clear(spaceId: string): Promise<void>;
 }
 
 let installed: GenerationStore | undefined;
@@ -109,6 +111,12 @@ export function createFileGenerationStore(dirOf: (spaceId: string) => string = g
       if (old.length === 0) return;
       await withHostStateLock(dir, async () => {
         for (const day of old) await rm(path.join(dir, `${day}.jsonl`), { force: true });
+      });
+    },
+    async clear(spaceId) {
+      const dir = dirOf(spaceId);
+      await withHostStateLock(dir, async () => {
+        for (const day of await days(dir)) await rm(path.join(dir, `${day}.jsonl`), { force: true });
       });
     },
   };

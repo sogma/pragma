@@ -76,6 +76,7 @@ import type {
   GenerateResponse,
   GenerateVideoRequestBody,
   GenerateVideoRouteResponse,
+  GenerationLogSettings,
   GitActionResponse,
   GitCommitRequestBody,
   GitStatus,
@@ -1118,6 +1119,24 @@ export async function fetchHistoryVersion(path: string, id: string): Promise<His
 
 export async function postClearHistory(): Promise<void> {
   await requestVoid("/api/history/clear", { method: "POST", fallback: "Couldn't clear the history" });
+}
+
+export async function fetchGenerationLogSettings(): Promise<GenerationLogSettings> {
+  return request<GenerationLogSettings>("/api/generations/settings", {
+    fallback: "Failed to load the generation log setting",
+  });
+}
+
+export async function postGenerationLogSettings(keepGenerationLog: boolean): Promise<void> {
+  await requestVoid("/api/generations/settings", {
+    method: "POST",
+    body: { keepGenerationLog } satisfies GenerationLogSettings,
+    fallback: "Couldn't save the generation log setting",
+  });
+}
+
+export async function postClearGenerationLog(): Promise<void> {
+  await requestVoid("/api/generations/clear", { method: "POST", fallback: "Couldn't clear the generation log" });
 }
 
 export async function fetchFileTypeSettings(): Promise<FileTypeSettings> {

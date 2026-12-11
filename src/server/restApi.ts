@@ -8,6 +8,7 @@
 // last. See docs/agent-api.md.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import { FlowInputError } from "../protocol/flowInputs.ts";
 import { isWithin } from "../protocol/rootedPath.ts";
 import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
@@ -136,8 +137,11 @@ export async function handleRestRequest(
       ...(param("failed") === "true" ? { failed: true } : {}),
       ...(Number.isInteger(limit) ? { limit } : {}),
     };
-    const entries = spaceId === undefined ? [] : await readGenerations(spaceId, agentReader(spaceRoot), query, false);
-    send(res, 200, { entries });
+    // Off, nothing kept before is served either.
+    const keeping = keepsGenerationLog(loadGlobalConfig());
+    const entries =
+      !keeping || spaceId === undefined ? [] : await readGenerations(spaceId, agentReader(spaceRoot), query, false);
+    send(res, 200, { keeping, entries });
     return true;
   }
 

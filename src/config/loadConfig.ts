@@ -41,6 +41,9 @@ export interface PragmaGlobalConfig {
   // Whether a write keeps the version it replaces (Settings → Files,
   // "History"). Absent is on: only an explicit false stops it.
   keepHistory?: boolean;
+  // Whether model calls are kept in each space's generation log (Settings →
+  // AI Models). Absent is on: only an explicit false stops it.
+  keepGenerationLog?: boolean;
   // Model providers — hosted APIs and local LLMs (LM Studio, Ollama). None is
   // built in. Hand-edited on the CLI targets, or through Settings →
   // Models. See README.md's Configuration section.
@@ -926,6 +929,10 @@ export function showsAllFileTypes(config: PragmaGlobalConfig): boolean {
 
 export function keepsHistory(config: PragmaGlobalConfig): boolean {
   return config.keepHistory !== false;
+}
+
+export function keepsGenerationLog(config: PragmaGlobalConfig): boolean {
+  return config.keepGenerationLog !== false;
 }
 
 export function updatesAutomatically(config: PragmaGlobalConfig): boolean {

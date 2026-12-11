@@ -112,6 +112,8 @@ export interface JobRunner {
   cancel(id: string): Promise<JobRecord | undefined>;
   /** Picks up every unfinished job, at a host's startup. */
   resume(): Promise<void>;
+  /** Forgets every ended job that started over a week ago. */
+  forget(): Promise<void>;
 }
 
 export interface JobRunnerDeps {
@@ -469,9 +471,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
         if (ended) await deps.ended?.(ended);
       } else if (job.stage === "running") {
         followed(job);
-      } else if (age > KEEP_MS) {
-        await deps.store().remove(job.id);
       }
+    }
+  }
+
+  async function forget(): Promise<void> {
+    for (const job of await deps.store().list()) {
+      if (job.stage === "starting" || job.stage === "running") continue;
+      if (deps.now() - job.startedAt > KEEP_MS) await deps.store().remove(job.id);
     }
   }
 
@@ -485,6 +492,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     watched,
     cancel,
     resume,
+    forget,
   };
 }
 

@@ -83,6 +83,7 @@ import { wireMcpServersPanel } from "./view/mcpServersPanel.ts";
 import { wireMenuBar } from "./view/menuBar.ts";
 import { createMetadataProperties } from "./view/metadataProperties.ts";
 import { wireModelPickers } from "./view/modelSelect.ts";
+import { createModelSettings } from "./view/modelSettings.ts";
 import { appletPane } from "./view/panes/appletPane.ts";
 import { classPane } from "./view/panes/classPane.ts";
 import { appletSourcePane, DOCUMENT_KEYMAP, documentPane, skillPane } from "./view/panes/documentPane.ts";
@@ -110,7 +111,6 @@ import { createSpaceView } from "./view/sidebar/space.ts";
 import { createTagsSection } from "./view/sidebar/tags.ts";
 import { createWebsitesView } from "./view/sidebar/websites.ts";
 import { createSiteDialogs, siteSettingsApi } from "./view/sites.ts";
-import { createSkillSettings } from "./view/skillSettings.ts";
 import { createSpaceSwitcher } from "./view/spaceSwitcher.ts";
 import { createSpaceTrust } from "./view/spaceTrust.ts";
 import { wireSpellcheckPanel } from "./view/spellcheckPanel.ts";
@@ -206,7 +206,7 @@ async function main(): Promise<void> {
 
   const publishers = createPublishers({ fetch: fetchPublishers });
   const files = createFilesSettings({ alert: (message) => window.alert(message), bindToggle, dialog: () => dialog });
-  const skillSettings = createSkillSettings(settingsBody);
+  const modelSettings = createModelSettings(settingsBody, () => dialog);
 
   // Commands, keybindings, and menus (docs/architecture.md's Module boundaries
   // section): every menu below is a definition the context-menu view
@@ -514,7 +514,7 @@ async function main(): Promise<void> {
       onShowCategory: {
         files: () => Promise.all([files.refresh(), refreshSharingPanel()]).then(() => {}),
         shortcuts: () => refreshShortcutsPanel(),
-        models: () => Promise.all([refreshProvidersPanel(), skillSettings.refresh()]).then(() => {}),
+        models: () => Promise.all([refreshProvidersPanel(), modelSettings.refresh()]).then(() => {}),
         publishing: () => refreshPublishersPanel(),
         "mcp-servers": () => refreshMcpServersPanel(),
         api: () => refreshApiPanel(),

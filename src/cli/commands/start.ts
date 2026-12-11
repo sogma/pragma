@@ -3,11 +3,11 @@ import { remoteAccessPassphrase, setCredentialHost } from "../../config/credenti
 import { loadGlobalConfig } from "../../config/loadConfig.ts";
 import { type AuthCheck, alwaysAuthorized } from "../../server/auth.ts";
 import { BUILT_APP, builtAppProblem } from "../../server/builtApp.ts";
-import { pruneGenerationLogs } from "../../server/generationLog.ts";
 import { resumeJobs } from "../../server/jobRunner.ts";
 import { createPassphraseAuth } from "../../server/passphraseAuth.ts";
 import { createProductionServer } from "../../server/productionServer.ts";
 import { parseExternalUrl } from "../../server/remoteAccess.ts";
+import { startScheduledTasks } from "../../server/scheduledTasks.ts";
 import { createServedSpace } from "../../server/servedSpace.ts";
 import { EDITOR_PORT, moveLibraries, openAgentEndpoint, openHostSpace } from "../hostSpace.ts";
 
@@ -95,7 +95,7 @@ export function registerStartCommand(program: Command): void {
         process.exit(1);
       }
       resumeJobs();
-      void pruneGenerationLogs();
+      startScheduledTasks();
       if (externalUrl) {
         console.log(
           `Serving ${target} at ${externalUrl.origin}/ (your HTTPS proxy forwards it to http://127.0.0.1:${options.port}/)`,

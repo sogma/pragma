@@ -65,6 +65,18 @@ describe("createFileGenerationStore", () => {
     expect((await store.read("spc_1", 0)).map((each) => each.id)).toEqual(["d7", "d1", "d0"]);
   });
 
+  it("clears every day of one space, and none of another's", async () => {
+    const store = createFileGenerationStore(dirOf);
+    await store.append(line("a", noon - DAY));
+    await store.append(line("b", noon));
+    await store.append({ ...line("other", noon), spaceId: "spc_2" });
+    await store.clear("spc_1");
+    expect(await store.read("spc_1", 0)).toEqual([]);
+    expect((await store.read("spc_2", 0)).map((each) => each.id)).toEqual(["other"]);
+    await store.append(line("c", noon));
+    expect((await store.read("spc_1", 0)).map((each) => each.id)).toEqual(["c"]);
+  });
+
   it.skipIf(process.platform === "win32")("keeps the log readable by its owner alone", async () => {
     await createFileGenerationStore(dirOf).append(line("a", noon));
     expect(statSync(dirOf("spc_1")).mode & 0o777).toBe(0o700);

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   recordCall,
   recordJobEnd,
@@ -168,6 +169,14 @@ describe("the read_generations tool", () => {
     expect(answer).toContain("    Prompt: prompt of gen-1");
     expect(answer).toContain("    Reply: reply of gen-1");
     expect(answer).toContain("    Error: The model refused");
+  });
+
+  it("says the log is off, and reads nothing kept from before, while it's off", async () => {
+    await flowRun("names.flow.html", "r1", [{ node: "gen-1" }]);
+    saveGlobalConfig({ ...loadGlobalConfig(), keepGenerationLog: false });
+    expect(await generationsTool(space, reader(), { chats: true }).run({})).toBe(
+      "The generation log is off, so no runs are kept to read. Turn on Log generations in Settings → AI Models.",
+    );
   });
 
   it("says when the log holds nothing the reader can see", async () => {

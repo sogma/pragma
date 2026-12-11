@@ -179,10 +179,14 @@ describe("the REST surface", () => {
     await call("/files/run.flow.html/run", { method: "POST", token: writeToken });
     const { status, body } = await call("/generations?flow=run.flow.html");
     expect(status).toBe(200);
+    expect(body.keeping).toBe(true);
     expect(body.entries).toMatchObject([
       { type: "run", flow: "run.flow.html", started: "agent", outcome: "finished", reads: ["note.md"], calls: [] },
     ]);
     expect((await call("/generations?flow=other.flow.html")).body.entries).toEqual([]);
+
+    saveGlobalConfig({ ...loadGlobalConfig(), keepGenerationLog: false });
+    expect((await call("/generations")).body).toEqual({ keeping: false, entries: [] });
   });
 
   it("lists the flows allowed to run unattended, to any token", async () => {

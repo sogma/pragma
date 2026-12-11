@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   historyFiles,
   historyVersion,
@@ -9,8 +9,10 @@ import {
   moveHistory,
   noteKnown,
   noticeRevision,
+  pruneHistory,
   writeDocument,
 } from "../../src/server/history.ts";
+import { historyStore } from "../../src/server/historyStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { adoptSkill, renameSkill } from "../../src/server/skills.ts";
@@ -150,6 +152,21 @@ describe("writeDocument", () => {
     vi.advanceTimersByTime(8 * 24 * 60 * MINUTE);
     expect(await historyVersions(root, "note.md")).toEqual([]);
     expect(await historyFiles(root)).toEqual([]);
+  });
+
+  it("lets a week-old version go on the sweep, in a file nobody opens again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const root = await space({ "old.md": "a", "kept.md": "a" });
+    const spaceId = findSpaceId(loadGlobalConfig(), root) as string;
+    await writeDocument(root, path.join(root, "old.md"), "b", { source: "flow" });
+    await writeDocument(root, path.join(root, "kept.md"), "b", { source: "flow" });
+    vi.advanceTimersByTime(6 * 24 * 60 * MINUTE);
+    await writeDocument(root, path.join(root, "kept.md"), "c", { source: "flow" });
+    vi.advanceTimersByTime(2 * 24 * 60 * MINUTE);
+
+    await pruneHistory();
+    expect(await historyStore().versions(spaceId, "old.md")).toEqual([]);
+    expect((await historyStore().versions(spaceId, "kept.md")).map(({ source }) => source)).toEqual(["flow"]);
   });
 });
 

@@ -199,11 +199,10 @@ describe("createJobRunner", () => {
     await expect(waited).rejects.toThrow("This job is no longer recorded.");
   });
 
-  it("picks up a running job at startup, calls an old start interrupted, and drops a week-old outcome", async () => {
+  it("picks up a running job at startup and calls an old start interrupted", async () => {
     add(job("running"));
     add(job("old start", { stage: "starting", startedAt: clock - 6 * MINUTE, provider: undefined }));
     add(job("new start", { stage: "starting", startedAt: clock - MINUTE, provider: undefined }));
-    add(job("stale", { stage: "saved", startedAt: clock - 8 * 24 * 60 * MINUTE, file: "x.mp4" }));
     await runner.resume();
     expect(records.get("old start")).toMatchObject({
       stage: "failed",
@@ -212,8 +211,17 @@ describe("createJobRunner", () => {
         "This job was starting when Pragma closed. It may have been charged, and Pragma has nothing to collect it with.",
     });
     expect(records.get("new start")?.stage).toBe("starting");
-    expect(records.has("stale")).toBe(false);
     await vi.waitFor(() => expect(records.get("running")?.stage).toBe("saved"));
+  });
+
+  it("forgets an ended job a week after it started, and never one not yet ended", async () => {
+    const weekAgo = clock - 8 * 24 * 60 * MINUTE;
+    add(job("stale", { stage: "saved", startedAt: weekAgo, file: "x.mp4" }));
+    add(job("stale failure", { stage: "failed", startedAt: weekAgo, error: "No." }));
+    add(job("recent", { stage: "saved", startedAt: clock - MINUTE, file: "y.mp4" }));
+    add(job("old start", { stage: "starting", startedAt: weekAgo, provider: undefined }));
+    await runner.forget();
+    expect([...records.keys()].sort()).toEqual(["old start", "recent"]);
   });
 
   it("keeps a job through failed checks, and tells a failure only once it lasts", async () => {

@@ -6,9 +6,8 @@
 // results stay with run memory and the job store. A failed write is said on
 // the console and never fails the call it records.
 import { randomUUID } from "node:crypto";
-import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
+import { findSpaceId, keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { GenerationCost, RunStart } from "../protocol/api.ts";
-import { localDay } from "../protocol/localDay.ts";
 import { generationStore } from "./generationStore.ts";
 import type { JobRecord } from "./jobs.ts";
 
@@ -167,19 +166,10 @@ function keepsWhole(spaceId: string, run: string | undefined): boolean {
   return count <= FULL_CALLS_PER_RUN;
 }
 
-// Each space's days past the week go once a day per process, so a host up
-// for weeks still lets them go.
-const pruned = new Map<string, string>();
-
 async function append(spaceId: string | undefined, kind: string, fields: Record<string, unknown>): Promise<void> {
-  if (spaceId === undefined) return;
+  if (spaceId === undefined || !keepsGenerationLog(loadGlobalConfig())) return;
   try {
     await generationStore().append({ id: randomUUID(), spaceId, at: Date.now(), kind, ...fields });
-    const today = localDay(new Date());
-    if (pruned.get(spaceId) !== today) {
-      pruned.set(spaceId, today);
-      await generationStore().prune(spaceId, Date.now() - GENERATION_KEEP_MS);
-    }
   } catch (error) {
     console.error("Couldn't write to the generation log:", error);
   }
@@ -229,7 +219,7 @@ export function recordJobEnd(job: JobRecord): Promise<void> {
   );
 }
 
-/** Lets each registered space's days past the week go, at a host's startup. */
+/** Lets each registered space's days past the week go. */
 export async function pruneGenerationLogs(): Promise<void> {
   const before = Date.now() - GENERATION_KEEP_MS;
   for (const spaceId of Object.keys(loadGlobalConfig().spaces ?? {})) {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
   recordCall,
   recordJobEnd,
@@ -9,16 +10,20 @@ import {
 } from "../../src/server/generationLog.ts";
 import { generationStore } from "../../src/server/generationStore.ts";
 import type { JobRecord } from "../../src/server/jobs.ts";
+import { spaceRoutes } from "../../src/server/routes.ts";
+import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 // What the generation log keeps of each call: where it came from, what went
 // and came back, cut to size, with no secret in it.
 
+let space: string;
 let spaceId: string;
 
 beforeEach(() => {
   isolateConfig();
-  spaceId = spaceIdOf(tempSpace()) as string;
+  space = tempSpace();
+  spaceId = spaceIdOf(space) as string;
 });
 
 const lines = () => generationStore().read(spaceId, 0);
@@ -116,5 +121,41 @@ describe("recordRun and recordJobEnd", () => {
     const [run, job] = await lines();
     expect(run).toMatchObject({ kind: "run", errors: [{ node: "gen-1", message: "token=[removed] was refused" }] });
     expect(job).toMatchObject({ kind: "job", job: "job-1", outcome: "saved", output: "renders/fox 2.png" });
+  });
+});
+
+describe("with the generation log off", () => {
+  const request = (url: string, init?: RequestInit) =>
+    spaceRoutes(createServedSpace(space), { ownMachine: true })().request(url, init);
+  const setting = (keepGenerationLog: boolean) =>
+    request("/api/generations/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ keepGenerationLog }),
+    });
+
+  it("is on until turned off, and keeps nothing while off", async () => {
+    expect(await (await request("/api/generations/settings")).json()).toEqual({ keepGenerationLog: true });
+    expect((await setting(false)).status).toBe(204);
+    expect(await (await request("/api/generations/settings")).json()).toEqual({ keepGenerationLog: false });
+    expect(loadGlobalConfig().keepGenerationLog).toBe(false);
+
+    await recordCall(spaceId, { media: "text", model: "m", outcome: "answered" });
+    expect(await lines()).toEqual([]);
+    await setting(true);
+    expect(loadGlobalConfig()).not.toHaveProperty("keepGenerationLog");
+    await recordCall(spaceId, { media: "text", model: "m", outcome: "answered" });
+    expect(await lines()).toHaveLength(1);
+  });
+
+  it("refuses a setting that isn't true or false", async () => {
+    const bad = await request("/api/generations/settings", { method: "POST", body: JSON.stringify({}) });
+    expect(bad.status).toBe(400);
+  });
+
+  it("clears every line the space keeps", async () => {
+    await recordCall(spaceId, { media: "text", model: "m", outcome: "answered" });
+    expect((await request("/api/generations/clear", { method: "POST" })).status).toBe(204);
+    expect(await lines()).toEqual([]);
   });
 });

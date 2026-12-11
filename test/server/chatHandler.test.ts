@@ -1529,6 +1529,7 @@ describe("runChatOn", () => {
   });
 
   it("points to an open Flow's runs in the generation log, by the selected node when it has one", async () => {
+    isolateConfig();
     const at = { x: 0, y: 0 };
     const graph: FlowGraph = { nodes: [{ id: "gen-1", type: "generateText", position: at, config: {} }], edges: [] };
     const asked =
@@ -1539,6 +1540,8 @@ describe("runChatOn", () => {
       `${asked} and node \`gen-1\` for the selected node's calls.`,
     );
     expect(await promptWithNodeSelected(graph, "gen-9")).toContain(`${asked}.`);
+    saveGlobalConfig({ ...loadGlobalConfig(), keepGenerationLog: false });
+    expect(await promptWithNodeSelected(graph, "gen-1")).not.toContain("generation log");
   });
 
   // Its save failed, or the Flow on disk was changed under the pane.

@@ -230,6 +230,26 @@ export async function historyFiles(spaceRoot: string): Promise<HistoryFile[]> {
   return files;
 }
 
+/** Lets every registered space's versions past the week go, so a file
+ * nobody writes or opens in History again doesn't keep them. */
+export async function pruneHistory(): Promise<void> {
+  const store = historyStore();
+  const cutoff = Date.now() - KEEP_MS;
+  for (const spaceId of Object.keys(loadGlobalConfig().spaces ?? {})) {
+    try {
+      for (const file of await store.files(spaceId)) {
+        await withFileLock(historyLock(spaceId, file.path), async () => {
+          const versions = await store.versions(spaceId, file.path);
+          const expired = versions.filter((version) => version.time < cutoff).map(({ id }) => id);
+          if (expired.length > 0) await store.remove(spaceId, file.path, expired);
+        });
+      }
+    } catch (error) {
+      console.error("Couldn't clear old document versions:", error);
+    }
+  }
+}
+
 /** A file's versions, newest first, without the ones run out. */
 export async function historyVersions(spaceRoot: string, spacePath: string): Promise<HistoryVersion[]> {
   const spaceId = spaceIdOf(spaceRoot);

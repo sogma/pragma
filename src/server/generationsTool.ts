@@ -3,6 +3,7 @@
 // first. A reader sees a run only where it may see the Flow, and a call's
 // prompts and replies only where it may see every file that went into them.
 import { z } from "zod";
+import { keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { GenerationCost, RunStart } from "../protocol/api.ts";
 import { localDay } from "../protocol/localDay.ts";
 import { type CallFacts, GENERATION_KEEP_MS, spaceIdOf } from "./generationLog.ts";
@@ -44,6 +45,11 @@ export interface GenerationsQuery {
   copilot?: boolean;
   limit?: number;
 }
+
+// Off, the days kept from before aren't read either: off means nothing from
+// the log reaches a model.
+const GENERATION_LOG_OFF =
+  "The generation log is off, so no runs are kept to read. Turn on Log generations in Settings → AI Models.";
 
 const DEFAULT_ENTRIES = 5;
 const MOST_ENTRIES = 50;
@@ -359,6 +365,7 @@ export function generationsTool(
         .describe("How many runs, newest first; 5 if left out"),
     },
     run: async (input) => {
+      if (!keepsGenerationLog(loadGlobalConfig())) return GENERATION_LOG_OFF;
       const spaceId = spaceIdOf(spaceRoot);
       if (spaceId === undefined) return "This space keeps no generation log.";
       const query: GenerationsQuery = {
