@@ -129,6 +129,7 @@ For a missing folder, Electron and local servers may choose the most recent surv
 | Browser preferences | Settings service or format module. Panel dimensions belong to the browser. |
 | Document versions | Host history keyed by space id, unavailable to agent/copilot tools. |
 | Copilot chats | Host state keyed by space id, one log per chat and the images made in it, never in the space. |
+| Generations | Host state keyed by space id: one line per model call and the run or chat it came from, readable by copilot and agent tools, never read back to decide anything. |
 
 Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 

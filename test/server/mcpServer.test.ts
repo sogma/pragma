@@ -93,6 +93,7 @@ describe("the space's MCP surface", () => {
       "list_runnable_flows",
       "list_space_file_links",
       "list_space_files",
+      "read_generations",
       "read_pragma_spec",
       "read_space_file",
       "search_space_files",

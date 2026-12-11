@@ -153,6 +153,7 @@ describe("runChatOn", () => {
       "search_space_files",
       "read_space_file",
       "list_space_file_links",
+      "read_generations",
       "read_pragma_spec",
       "propose_create_document",
       "propose_edit_file",
@@ -1524,6 +1525,20 @@ describe("runChatOn", () => {
     expect(system).toContain("marked `visibility: private`");
     expect(system).not.toContain("quince");
     expect(system).not.toContain("The writer has selected");
+    expect(system).not.toContain("generation log");
+  });
+
+  it("points to an open Flow's runs in the generation log, by the selected node when it has one", async () => {
+    const at = { x: 0, y: 0 };
+    const graph: FlowGraph = { nodes: [{ id: "gen-1", type: "generateText", position: at, config: {} }], edges: [] };
+    const asked =
+      "When asked why it failed or gave what it gave, read them first with read_generations, passing flow " +
+      "`pipeline.flow.html`";
+
+    expect(await promptWithNodeSelected(graph, "gen-1")).toContain(
+      `${asked} and node \`gen-1\` for the selected node's calls.`,
+    );
+    expect(await promptWithNodeSelected(graph, "gen-9")).toContain(`${asked}.`);
   });
 
   // Its save failed, or the Flow on disk was changed under the pane.

@@ -49,6 +49,7 @@ import { documentIndex } from "../documentIndex.ts";
 import { readFolderProperties, writeFolderProperties } from "../folderProperties.ts";
 import { forgetEntry } from "../forgetEntry.ts";
 import { movedFrameFolders } from "../frameFolders.ts";
+import { recordMove, spaceIdOf } from "../generationLog.ts";
 import { moveHistory } from "../history.ts";
 import {
   updateContextPicks,
@@ -409,8 +410,10 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       presetsAfterMove(file, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
 
-    // A folder's chats follow it, in any root.
+    // A folder's chats follow it, in any root, and so do the generation
+    // log's lines, read under the entry's new path.
     await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
+    await recordMove(spaceIdOf(spaceRoot), formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
 
     // Everything below is the space's own bookkeeping, and a library has
     // none of it: no binder manifest to keep in order, no site to

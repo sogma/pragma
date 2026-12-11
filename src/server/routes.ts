@@ -19,6 +19,7 @@ import { mountAssistantRoutes } from "./routes/assistant.ts";
 import { mountBookmarkRoutes } from "./routes/bookmarks.ts";
 import { mountEntryRoutes } from "./routes/entries.ts";
 import { mountFileRoutes } from "./routes/file.ts";
+import { mountGenerationRoutes } from "./routes/generations.ts";
 import { mountGitRoutes } from "./routes/git.ts";
 import { mountGraphRoutes } from "./routes/graph.ts";
 import { mountHistoryRoutes } from "./routes/history.ts";
@@ -58,6 +59,7 @@ const MOUNTS: ((app: Hono, context: RouteContext) => void)[] = [
   mountHistoryRoutes,
   mountSandboxRoutes,
   mountJobRoutes,
+  mountGenerationRoutes,
   mountProviderRoutes,
   mountSharingRoutes,
   mountPublishingRoutes,

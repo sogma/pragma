@@ -14,6 +14,8 @@ import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
 import { agentReader, isVisible, isVisibleFolder, readVisibleFile, visiblePaths } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
 import { FlowAlreadyRunningError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
+import { spaceIdOf } from "./generationLog.ts";
+import { readGenerations } from "./generationsTool.ts";
 import { findSection, outlineOf, sectionText } from "./markdownSections.ts";
 import { loadProtocolSpec, sectionAnchors } from "./protocolSpec.ts";
 import { runnableFlows } from "./runnableFlows.ts";
@@ -120,6 +122,22 @@ export async function handleRestRequest(
       : undefined;
     if (!links) notFound(res, relativePath);
     else send(res, 200, links);
+    return true;
+  }
+
+  // The generation log, as the MCP tool reads it, as data.
+  if (segments[0] === "generations" && segments.length === 1 && method === "GET") {
+    const spaceId = spaceIdOf(spaceRoot);
+    const param = (name: string) => url.searchParams.get(name)?.trim() || undefined;
+    const limit = Number(param("limit") ?? Number.NaN);
+    const query = {
+      ...(param("flow") ? { flow: param("flow") } : {}),
+      ...(param("node") ? { node: param("node") } : {}),
+      ...(param("failed") === "true" ? { failed: true } : {}),
+      ...(Number.isInteger(limit) ? { limit } : {}),
+    };
+    const entries = spaceId === undefined ? [] : await readGenerations(spaceId, agentReader(spaceRoot), query, false);
+    send(res, 200, { entries });
     return true;
   }
 

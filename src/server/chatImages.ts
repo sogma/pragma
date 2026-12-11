@@ -9,8 +9,10 @@ import { callImageModel, type ImageResult } from "../protocol/imageGeneration.ts
 import { isImageResolution } from "../protocol/imageResolution.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
 import { imageJobSettings } from "../protocol/videoGeneration.ts";
+import { chatScope } from "./chatLog.ts";
 import { chatStore } from "./chatStore.ts";
 import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId } from "./chats.ts";
+import { type CallFacts, recordCall } from "./generationLog.ts";
 import { type JobOutcome, type JobRunner, jobRunner } from "./jobRunner.ts";
 import { type JobRecord, type JobStore, jobStore, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, resolveImageModel } from "./mediaModels.ts";
@@ -85,7 +87,8 @@ export async function makeChatImage(
 ): Promise<ChatImageResponse> {
   const spaceId = registeredSpaceId(spaceRoot);
   // Asked before anything is paid for.
-  if ((await chatStore().read(spaceId, chat)) === undefined) throw new ChatImageError("No such chat", 404);
+  const events = await chatStore().read(spaceId, chat);
+  if (events === undefined) throw new ChatImageError("No such chat", 404);
   if (resolution !== undefined && !isImageResolution(resolution)) {
     throw new ChatImageError(`Resolution "${resolution}" isn't a size name, such as 2k`, 400);
   }
@@ -110,6 +113,23 @@ export async function makeChatImage(
   const references = sent.kept.map(({ mediaType, data }) => ({ mediaType, data }));
   // Recorded as the writer named them, the bytes left to where they are kept.
   const madeFrom = given.filter((reference) => sent.kept.some((kept) => kept.pin === reference.pin));
+  const calledAt = Date.now();
+  const logged = (facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) =>
+    recordCall(spaceId, {
+      media: "image",
+      chat,
+      scope: chatScope(events),
+      model,
+      prompt,
+      settings: {
+        ...(aspectRatio ? { aspectRatio } : {}),
+        ...(resolution ? { resolution } : {}),
+        ...(references.length ? { references: references.length } : {}),
+      },
+      files: madeFrom.flatMap((reference) => ("path" in reference ? [reference.path] : [])),
+      ms: Date.now() - calledAt,
+      ...facts,
+    });
 
   const maker = resolved.jobs;
   if (maker) {
@@ -135,8 +155,17 @@ export async function makeChatImage(
         () => maker.start({ prompt, references, aspectRatio: ratio, resolution }),
       ));
     } catch (error) {
+      await logged({ outcome: "failed", error: messageOf(error) });
       failed(error, 502);
     }
+    const quote = job.provider?.quote;
+    await logged({
+      outcome: "started",
+      job: job.id,
+      warnings: [...sent.warnings, ...(job.provider?.warnings ?? [])],
+      notes: job.provider?.notes,
+      ...(quote ? { cost: quote } : {}),
+    });
     runner.follow(job);
     let outcome: JobOutcome;
     try {
@@ -161,6 +190,7 @@ export async function makeChatImage(
   try {
     result = await callImageModel(resolved.model, { prompt, references, aspectRatio: ratio, resolution, signal });
   } catch (error) {
+    await logged({ outcome: "failed", error: messageOf(error) });
     failed(error, 502);
   }
   const image = await keepChatImage(
@@ -170,5 +200,12 @@ export async function makeChatImage(
     { mediaType: result.mediaType, data: result.data },
   );
   if (!image) throw new ChatImageError("No such chat", 404);
+  await logged({
+    outcome: "answered",
+    outputs: [image.name],
+    warnings: [...sent.warnings, ...result.warnings],
+    notes: result.notes,
+    ...(result.cost ? { cost: result.cost } : {}),
+  });
   return { image, warnings: [...sent.warnings, ...result.warnings] };
 }

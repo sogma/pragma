@@ -583,9 +583,14 @@ describe("runToolkitAction in a Table", () => {
         status: 200,
         headers: { "content-type": "application/json" },
       });
+    // The run's own log lines are answered at once: only the rows wait.
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => new Promise<Response>((resolve) => answers.push(() => resolve(reply())))),
+      vi.fn((url: string) =>
+        String(url).endsWith("/api/generations/runs")
+          ? Promise.resolve(new Response(null, { status: 204 }))
+          : new Promise<Response>((resolve) => answers.push(() => resolve(reply()))),
+      ),
     );
     try {
       const status = [{ id: "status", label: "Status", type: "text" }];

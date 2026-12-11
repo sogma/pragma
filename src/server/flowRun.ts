@@ -6,6 +6,7 @@
 // Nothing here relaxes a permission. The capability calls go through the
 // same sandbox.ts checks the /api/sandbox/* routes use, so a headless run is
 // checked by the same code a canvas run is.
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readClock } from "../protocol/datePlaceholders.ts";
 import {
@@ -20,6 +21,7 @@ import { resolveFlowCapability } from "../protocol/flowNodes.ts";
 import { type RunResult, runFlow } from "../protocol/flowRuntime.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
+import { recordRun, spaceIdOf } from "./generationLog.ts";
 import { isCapabilityGranted, unattendedStanding } from "./grants.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
@@ -137,10 +139,12 @@ export async function runFlowHeadless(
   options.signal?.addEventListener("abort", callerGone, { once: true });
 
   const spends: GenerationSpend[] = [];
+  const run = randomUUID();
+  const spaceId = spaceIdOf(spaceRoot);
   const context: NodeExecutionContext = {
     flowPath: relativePath,
     sandbox: {
-      read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath),
+      read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath, run),
       write: (_kind, _path, targetPath, content) => performSandboxWrite(spaceRoot, doc, targetPath, content),
       addRow: (_kind, _path, targetPath, values) => performSandboxAddRow(spaceRoot, doc, targetPath, values),
       updateRow: (_kind, _path, targetPath, request) => performSandboxUpdateRow(spaceRoot, doc, targetPath, request),
@@ -148,11 +152,15 @@ export async function runFlowHeadless(
         performSandboxWriteTable(spaceRoot, doc, targetPath, shape, rows),
       addToNote: (_kind, _path, targetPath, text, mode) =>
         performSandboxAddToNote(spaceRoot, doc, targetPath, text, mode),
-      generate: (_kind, _path, body, signal) => performSandboxGenerate(spaceRoot, doc, body, signal),
-      generateOptions: (_kind, _path, body, signal) => performSandboxGenerateOptions(spaceRoot, doc, body, signal),
-      generateObjects: (_kind, _path, body, signal) => performSandboxGenerateObjects(spaceRoot, doc, body, signal),
-      generateImage: (_kind, _path, body, signal) => performSandboxGenerateImage(spaceRoot, doc, body, signal),
-      generateVideo: (_kind, _path, body, signal) => performSandboxGenerateVideo(spaceRoot, doc, body, signal),
+      generate: (_kind, _path, body, signal) => performSandboxGenerate(spaceRoot, doc, { ...body, run }, signal),
+      generateOptions: (_kind, _path, body, signal) =>
+        performSandboxGenerateOptions(spaceRoot, doc, { ...body, run }, signal),
+      generateObjects: (_kind, _path, body, signal) =>
+        performSandboxGenerateObjects(spaceRoot, doc, { ...body, run }, signal),
+      generateImage: (_kind, _path, body, signal) =>
+        performSandboxGenerateImage(spaceRoot, doc, { ...body, run }, signal),
+      generateVideo: (_kind, _path, body, signal) =>
+        performSandboxGenerateVideo(spaceRoot, doc, { ...body, run }, signal),
     },
     // Read from the image's own header rather than an <img>, by its signature
     // as an <img> reads it, so a loadImage node with a persisted path runs
@@ -174,13 +182,20 @@ export async function runFlowHeadless(
     clock: readClock(new Date()),
   };
 
+  const started = options.unattended ? "agent" : "cli";
+  await recordRun(spaceId, { flow: doc.path, run, event: "start", started });
   let result: RunResult;
+  let ran: RunResult | undefined;
   try {
     result = await runFlow(graph, context);
+    ran = result;
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", callerGone);
     if (options.unattended) unattendedRuns.delete(runKey);
+    const errors = [...(ran?.errors ?? [])].map(([node, message]) => ({ node, message }));
+    const ended = errors.length > 0 || !(ran || stop.signal.aborted) ? "failed" : ran ? "finished" : "cancelled";
+    await recordRun(spaceId, { flow: doc.path, run, event: "end", outcome: ended, errors });
   }
   const outcome = summarize(graph, result);
   // Nothing watches a headless run: there is no canvas lighting up nodes and

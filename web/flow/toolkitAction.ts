@@ -11,7 +11,9 @@ import { FLOW_NODE_REGISTRY, runCapabilities, wiredOutputs } from "../../src/pro
 import type { RunHooks, RunResult } from "../../src/protocol/flowRuntime.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { FlowGraph, TableColumn, TableRow } from "../../src/protocol/types.ts";
+import { logRun } from "../core/apiClient.ts";
 import { proposeReplacement } from "../editProposal.ts";
+import { randomId } from "../lib/randomId.ts";
 import type { BrokerSubject, CapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DocumentAccess } from "../services/documentAccess.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
@@ -250,8 +252,10 @@ export async function runToolkitAction(
     capabilities: () => flowBrokerCapabilities(file.graph, granted, file.path),
     grantedCapabilities: granted,
   };
+  const run = randomId();
   const context = createFlowContext({
     flowPath: file.path,
+    run,
     pickedImages: new Map(),
     ensureCapability: async (capability) => deps.broker.ensure(brokerCapability(capability, file.path), subject),
     ensureCapabilities: async (needs) =>
@@ -291,6 +295,10 @@ export async function runToolkitAction(
     },
   });
   deps.broker.mount(subject);
+  void logRun({ path: file.path, run, event: "start", started: "toolkit", node: actionId, document: path }).catch(
+    () => undefined,
+  );
+  let ended: RunResult | undefined;
   try {
     // Asked for together, before the Button runs: a refusal leaves nothing
     // spent or written. A Table's column grants name the Table clicked in.
@@ -303,10 +311,14 @@ export async function runToolkitAction(
     const asked = described.map((capability) => brokerCapability(capability, file.path));
     if (!(await deps.broker.ensureAll(asked, subject)).allowed) throw new Error("Permission denied, so nothing ran.");
     const result = await runAction(graph, actionId, context, running && runningHooks(graph, running));
+    ended = result;
     const failure = rootFailure(graph, result);
     if (failure) throw failure;
     return { lines: [...shown, ...resultRows(graph, result)], warnings };
   } finally {
+    const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
+    const outcome = signal.aborted ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
+    void logRun({ path: file.path, run, event: "end", outcome, errors }).catch(() => undefined);
     deps.broker.unmount();
   }
 }

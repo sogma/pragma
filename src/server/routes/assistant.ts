@@ -18,6 +18,7 @@ import {
   type ChatRenameRequestBody,
   type ChatRequestBody,
   type ChatResponse,
+  type EffortLevel,
   type ErrorBody,
   isChatCardRows,
   isChatId,
@@ -32,7 +33,14 @@ import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
-import { type EditorContext, EffortLevelError, linksFrom, runChat, type SelectedFile } from "../chatHandler.ts";
+import {
+  type EditorContext,
+  EffortLevelError,
+  linksFrom,
+  runChat,
+  type SelectedFile,
+  type TurnCounts,
+} from "../chatHandler.ts";
 import { ChatImageError, makeChatImage } from "../chatImages.ts";
 import { isChatAttachments, isChatImageReferences } from "../chatLog.ts";
 import { isChatFileName, isChatImageName } from "../chatStore.ts";
@@ -51,6 +59,7 @@ import {
   saveChatImage,
   titleWith,
 } from "../chats.ts";
+import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
 import { resolveWithinSpace } from "../spaceFiles.ts";
@@ -205,6 +214,49 @@ function setupRefusal(c: Context, error: unknown): Response | undefined {
   return c.json<ErrorBody>({ message: (error as Error).message, need }, need.kind === "providerKey" ? 401 : 400);
 }
 
+// A copilot turn as the generation log keeps it: how its calls went and what
+// they came to. Its words stay in the chat's own log.
+async function loggedTurn(
+  spaceRoot: string,
+  turn: Promise<ChatResponse>,
+  counts: () => TurnCounts | undefined,
+  origin: { chat: string; scope: string; model: string; effort?: EffortLevel },
+): Promise<ChatResponse> {
+  const calledAt = Date.now();
+  const logged = (facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) => {
+    const counted = counts();
+    return recordCall(spaceIdOf(spaceRoot), {
+      media: "turn",
+      chat: origin.chat,
+      scope: origin.scope,
+      model: origin.model,
+      ...(origin.effort ? { effort: origin.effort } : {}),
+      ...(counted
+        ? {
+            steps: counted.steps,
+            usage: { input: counted.input, output: counted.output },
+            ...(counted.finish ? { finish: counted.finish } : {}),
+          }
+        : {}),
+      ms: Date.now() - calledAt,
+      ...facts,
+    });
+  };
+  let response: ChatResponse;
+  try {
+    response = await turn;
+  } catch (error) {
+    await logged({ outcome: "failed", error: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
+  const unanswered = response.unanswered;
+  await logged({
+    outcome: unanswered ? "failed" : "answered",
+    ...(unanswered ? { error: `No reply: ${unanswered.reason}` } : {}),
+  });
+  return response;
+}
+
 export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thumbnails }: RouteContext): void {
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
@@ -240,8 +292,9 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       const result = await runChatTurn(
         spaceRoot,
         { ...body, attached },
-        ({ history, images, addedPictures, fileText, scope, allowed }) =>
-          runChat(spaceRoot, context, history, body.message, model, {
+        ({ history, images, addedPictures, fileText, scope, allowed }) => {
+          let counts: TurnCounts | undefined;
+          const turn = runChat(spaceRoot, context, history, body.message, model, {
             effort,
             mode: body.mode,
             scope,
@@ -254,7 +307,14 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
             fileText,
             contextSources,
             thumbnails,
-          }),
+            counted: (given) => {
+              counts = given;
+            },
+          });
+          return model === undefined
+            ? turn
+            : loggedTurn(spaceRoot, turn, () => counts, { chat: body.chat, scope, model, effort });
+        },
         { title: titleWith(model), linkTo },
       );
       return c.json<ChatResponse>(result);

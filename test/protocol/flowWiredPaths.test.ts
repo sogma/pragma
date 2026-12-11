@@ -752,6 +752,7 @@ describe("a path wired into a generation's context", () => {
       values: {},
       images: {},
       context: "space:projects/forbidden/story/screenplay/scene.fountain",
+      node: "generateText-1",
     });
     expect(generated).toHaveBeenCalledWith("generateText-1", {
       failed: false,

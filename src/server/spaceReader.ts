@@ -118,6 +118,9 @@ export interface SpaceReader {
   links(written: string): Promise<string>;
   /** The same links as data; undefined for a file the reads may not show. */
   linksOf(written: string): Promise<FileLinks | undefined>;
+  /** Whether the reads may show the entry at an address, by the rules they
+   * read by, whether or not it is still there. */
+  sees(address: string, folder?: boolean): Promise<boolean>;
   tools: SpaceTool[];
   trace: ReadTrace;
   /** The text each read took, for an answer asked for after the reads. */
@@ -280,6 +283,15 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
 
   async function isPrivate(spacePath: string): Promise<boolean> {
     return isPrivateIn(spaceRoot, spacePath);
+  }
+
+  async function sees(address: string, folder = false): Promise<boolean> {
+    const inLibrary = libraryPathOf(address);
+    if (inLibrary !== undefined) return inLibrary !== null && !isHiddenPath(inLibrary.inside);
+    const spacePath = spacePathOf(address);
+    if (spacePath === undefined || isHiddenPath(spacePath) || !isWithin(scope, spacePath)) return false;
+    if (folder) return true;
+    return (!options.listedOnly || listed(spacePath)) && !(await isPrivate(spacePath));
   }
 
   // Paths the reads may show the model: inside the scope, listed where only
@@ -712,6 +724,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     read: readFile,
     links,
     linksOf,
+    sees,
     tools,
     trace,
     taken: () => [...gathered],

@@ -215,9 +215,12 @@ export function createFlowContext(
     generations: GenerationRecord;
     // Several grants in one prompt, true once all are allowed.
     ensureCapabilities: (needs: readonly FlowCapabilityDeclaration[]) => Promise<boolean>;
+    // The id the generation log files this run's reads and calls under.
+    run?: string;
   },
 ): NodeExecutionContext {
-  const { jobStarting, generations, ensureCapabilities, ...context } = flow;
+  const { jobStarting, generations, ensureCapabilities, run, ...context } = flow;
+  const traced = <T extends object>(body: T): T => (run === undefined ? body : { ...body, run });
   return {
     ...context,
     ensureContext: async (address) => {
@@ -225,13 +228,15 @@ export function createFlowContext(
       return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));
     },
     generated: (nodeId, generation) => recordGeneration(generations, nodeId, generation),
-    sandbox: jobStarting
-      ? {
-          ...browserSandbox,
-          generateImage: (kind, path, body, signal) => generateImage(kind, path, body, signal, jobStarting),
-          generateVideo: (kind, path, body, signal) => generateVideo(kind, path, body, signal, jobStarting),
-        }
-      : browserSandbox,
+    sandbox: {
+      ...browserSandbox,
+      read: (kind, path, targetPath) => sandboxRead(kind, path, targetPath, run),
+      generate: (kind, path, body, signal) => browserSandbox.generate(kind, path, traced(body), signal),
+      generateOptions: (kind, path, body, signal) => browserSandbox.generateOptions(kind, path, traced(body), signal),
+      generateObjects: (kind, path, body, signal) => browserSandbox.generateObjects(kind, path, traced(body), signal),
+      generateImage: (kind, path, body, signal) => generateImage(kind, path, traced(body), signal, jobStarting),
+      generateVideo: (kind, path, body, signal) => generateVideo(kind, path, traced(body), signal, jobStarting),
+    },
     decodeImageDimensions,
     scopes: async (dir) => scopesOf(dir),
     clock: readClock(new Date()),

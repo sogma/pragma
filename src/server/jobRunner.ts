@@ -16,6 +16,7 @@ import type { ChatImageData } from "./chatStore.ts";
 import { keepChatImage } from "./chats.ts";
 import { fetchPublic, fetchPublicToFile } from "./fetchPublic.ts";
 import { findResult, saveResult } from "./generatedResults.ts";
+import { recordJobEnd } from "./generationLog.ts";
 import { type JobChat, type JobRecord, type JobStore, jobStore } from "./jobs.ts";
 import {
   type ResolvedImageModel,
@@ -123,6 +124,8 @@ export interface JobRunnerDeps {
   /** Keeps a chat's image with its chat, resolving with the name it took,
    * or undefined when the chat is gone. */
   keepChatImage(job: JobRecord & { chat: JobChat }, image: ChatImageData): Promise<string | undefined>;
+  /** Told once a job ends, saved, failed or cancelled, as recorded. */
+  ended?(job: JobRecord): Promise<void>;
 }
 
 interface Waiter {
@@ -184,6 +187,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
       if (written !== undefined) await rm(written, { force: true });
       return cancelled(waiters, stored);
     }
+    if (stored) await deps.ended?.(stored);
     for (const waiter of waiters) waiter.resolve(outcome);
     waiters.clear();
   }
@@ -437,14 +441,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
   }
 
   async function cancel(id: string): Promise<JobRecord | undefined> {
-    const job = await deps
-      .store()
-      .update(id, (stored) =>
-        stored.stage === "starting" || stored.stage === "running"
-          ? { ...stored, stage: "cancelled", endedAt: deps.now(), error: cancelledText(stored), problem: undefined }
-          : stored,
-      );
+    let ending = false;
+    const job = await deps.store().update(id, (stored) => {
+      if (stored.stage !== "starting" && stored.stage !== "running") return stored;
+      ending = true;
+      return { ...stored, stage: "cancelled", endedAt: deps.now(), error: cancelledText(stored), problem: undefined };
+    });
     const waiters = following.get(id);
+    if (ending && job) await deps.ended?.(job);
     if (job?.stage === "cancelled" && waiters) cancelled(waiters, job);
     return job;
   }
@@ -454,7 +458,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
       const age = deps.now() - job.startedAt;
       if (job.stage === "starting") {
         if (age < START_GRACE_MS) continue;
-        await deps.store().update(job.id, (stored) => ({
+        const ended = await deps.store().update(job.id, (stored) => ({
           ...stored,
           stage: "failed",
           interrupted: true,
@@ -462,6 +466,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
           error:
             "This job was starting when Pragma closed. It may have been charged, and Pragma has nothing to collect it with.",
         }));
+        if (ended) await deps.ended?.(ended);
       } else if (job.stage === "running") {
         followed(job);
       } else if (age > KEEP_MS) {
@@ -500,6 +505,7 @@ export function jobRunner(): JobRunner {
       }),
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
+    ended: recordJobEnd,
     keepChatImage: async ({ spaceId, model, chat }, image) =>
       (
         await keepChatImage(

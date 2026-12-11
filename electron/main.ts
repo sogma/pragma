@@ -37,6 +37,7 @@ import { hasPragmaScheme } from "../src/protocol/pragmaUrl.ts";
 import { scaffoldSpace } from "../src/protocol/scaffoldSpace.ts";
 import { type AgentEndpoint, createAgentEndpoint } from "../src/server/apiServer.ts";
 import { defaultAppTarget, shownTarget } from "../src/server/defaultApp.ts";
+import { pruneGenerationLogs } from "../src/server/generationLog.ts";
 import { resumeJobs } from "../src/server/jobRunner.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../src/server/launchTokenAuth.ts";
 import { listeningPort } from "../src/server/listeningPort.ts";
@@ -730,6 +731,7 @@ app.whenReady().then(async () => {
   for (const link of earlyLinks.splice(0)) void receiveLink(link);
   // After the credential store, which a provider's sign-in is read through.
   resumeJobs();
+  void pruneGenerationLogs();
 
   // The launch check is quiet: outcomes surface in the Settings row, and the
   // only interrupts are the "restart to install" prompt once an update has

@@ -138,6 +138,7 @@ import type {
   RenameSkillRequest,
   RestoreSkillRequest,
   RootPathsResponse,
+  RunLogRequestBody,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
   SandboxContextScopesRequestBody,
@@ -1475,12 +1476,22 @@ export async function getVideoFormat(path: string): Promise<ClipHeaderResponse> 
 // A space image pick never comes here: the host-owned picker reads it
 // through /api/file/raw.
 
-export async function sandboxRead(kind: SandboxKind, path: string, targetPath: string): Promise<SandboxReadResult> {
+export async function sandboxRead(
+  kind: SandboxKind,
+  path: string,
+  targetPath: string,
+  run?: string,
+): Promise<SandboxReadResult> {
   return request<SandboxReadResult>("/api/sandbox/read", {
     method: "POST",
-    body: { kind, path, targetPath } satisfies SandboxReadRequestBody,
+    body: { kind, path, targetPath, ...(run !== undefined ? { run } : {}) } satisfies SandboxReadRequestBody,
     fallback: "Read failed",
   });
+}
+
+/** A run's start or end, for the space's generation log. */
+export async function logRun(body: RunLogRequestBody): Promise<void> {
+  await requestVoid("/api/generations/runs", { method: "POST", body, fallback: "Couldn't log the run" });
 }
 
 export async function sandboxWrite(

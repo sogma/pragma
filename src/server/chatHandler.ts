@@ -76,6 +76,7 @@ import {
   readSkillForCopilot,
   skillsSection,
 } from "./copilotSkills.ts";
+import { generationsTool } from "./generationsTool.ts";
 import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
@@ -837,16 +838,27 @@ async function buildSpaceContext(
         ? "It can't be changed from chat while it's open: describe any change for the writer to make in the " +
           "pane instead."
         : openPaneEdit(context.view, paneMode(context));
+    // A private Flow's node is its content, which must not reach the model.
+    const node =
+      context.view === "flow" && context.node !== undefined && !openDocumentIsPrivate
+        ? await describeSelectedNode(spaceRoot, address, context.node)
+        : undefined;
+    // Without this the model reads the Flow's file and guesses at why it
+    // failed. A private Flow's runs and a library's (which never run) aren't
+    // in the log the model reads.
+    const runs =
+      context.view === "flow" && !openDocumentIsPrivate && !isLibraryPath(address)
+        ? ` Its runs from the last 7 days are in the generation log, with each model call's prompt, values ` +
+          `and reply and each failed node's error. When asked why it failed or gave what it gave, read them ` +
+          `first with read_generations, passing flow \`${address}\`` +
+          `${node && context.node ? ` and node \`${context.node}\` for the selected node's calls` : ""}.`
+        : "";
     sections.push(
       `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
-        `${itsLink(linkTo, address)} ${read} ${change}${libraryNote(libraries, address)}`,
+        `${itsLink(linkTo, address)} ${read} ${change}${runs}${libraryNote(libraries, address)}`,
     );
-    // A private Flow's node is its content, which must not reach the model.
-    if (context.view === "flow" && context.node !== undefined && !openDocumentIsPrivate) {
-      const node = await describeSelectedNode(spaceRoot, address, context.node);
-      if (node) sections.push(node);
-    }
+    if (node) sections.push(node);
     startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "applet") {
     const address = addressOf(spaceRoot, context);
@@ -946,6 +958,15 @@ export interface ExternalTools {
  * space's) and the folders the writer let it change besides, what the other
  * editor group shows, the file the focused pane points at, the chat's images
  * and added pictures, what this turn adds and the text of each text file. */
+/** What a turn's model calls came to: its steps, the tokens they took in
+ * and wrote, and why the last one stopped. */
+export interface TurnCounts {
+  steps: number;
+  input: number;
+  output: number;
+  finish?: string;
+}
+
 export interface ChatTurn {
   effort?: EffortLevel;
   mode?: ChatMode;
@@ -957,6 +978,8 @@ export interface ChatTurn {
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
   fileText?: (name: string) => string | undefined;
+  /** Told what the turn's calls came to, once its model has answered. */
+  counted?: (counts: TurnCounts) => void;
 }
 
 /** Read/write scoped to the open document, plus read-only navigation across
@@ -1037,6 +1060,7 @@ export async function runChatOn(
     addedPictures = [],
     attached = [],
     fileText = () => undefined,
+    counted,
     contextSources,
     thumbnails,
     imagesInToolResults = false,
@@ -2328,7 +2352,7 @@ export async function runChatOn(
         tools: {
           ...documentTools,
           ...imageTools,
-          ...toolSet(readerTools),
+          ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { chats: true, answer: CHAT_ANSWER_LIMIT })]),
           ...specTools,
           ...skillTools,
           ...(changes && {
@@ -2403,6 +2427,12 @@ export async function runChatOn(
   // empty message.
   const reply = result.text.trim() === "" ? "" : result.text;
   const finalStep = result.steps.at(-1);
+  counted?.({
+    steps: result.steps.length,
+    input: result.steps.reduce((sum, step) => sum + (step.usage.inputTokens ?? 0), 0),
+    output: result.steps.reduce((sum, step) => sum + (step.usage.outputTokens ?? 0), 0),
+    ...(finalStep?.finishReason ? { finish: finalStep.finishReason } : {}),
+  });
   const unanswered: ChatUnanswered | undefined = reply
     ? undefined
     : finalStep?.finishReason === "length"

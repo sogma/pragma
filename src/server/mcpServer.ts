@@ -16,6 +16,7 @@ import { isFlowFile } from "../protocol/types.ts";
 import { agentReader, isVisible, visiblePaths } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
 import { FlowAlreadyRunningError, type FlowRunOutcome, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
+import { generationsTool } from "./generationsTool.ts";
 import {
   loadProtocolSpec,
   noSuchSection,
@@ -125,6 +126,15 @@ function createSpaceMcpServer(
       const tool = agentReader(spaceRoot).tools.find((each) => each.name === name);
       return text(tool ? await tool.run(args) : "");
     });
+  }
+
+  // The generation log, read as the agent API reads the space: no copilot
+  // calls, and no prompt that used a file this surface won't show.
+  {
+    const { name, title, description, input } = generationsTool(spaceRoot, agentReader(spaceRoot), { chats: false });
+    server.registerTool(name, { title, description, inputSchema: input }, async (args) =>
+      text(await generationsTool(spaceRoot, agentReader(spaceRoot), { chats: false }).run(args)),
+    );
   }
 
   server.registerTool(

@@ -36,7 +36,7 @@ import {
   type VideoReferencePayload,
   type WriteTableResponse,
 } from "../protocol/api.ts";
-import { generationEffort } from "../protocol/dispatchAction.ts";
+import { generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
 import { capabilityDigest, readFlowFile } from "../protocol/flowFile.ts";
 import type { AffixMode, FrameKind } from "../protocol/flowNodes.ts";
@@ -57,6 +57,7 @@ import { callImageModel } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { stampTableDates } from "../protocol/metadata.ts";
+import { textCallOf } from "../protocol/modelProvider.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
 import {
   formatRootPath,
@@ -111,6 +112,7 @@ import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
 import { findResult, highestTake, resultStart, saveResult, takeOf } from "./generatedResults.ts";
+import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
 import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted } from "./grants.ts";
 import { withHeaderReader } from "./headerReader.ts";
 import { writeDocument } from "./history.ts";
@@ -473,6 +475,7 @@ export async function performSandboxRead(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
+  run?: string,
 ): Promise<SandboxReadResult> {
   const target = resolveDeclared(doc, targetPath);
   const declared = findReadCapability(doc, target);
@@ -482,7 +485,10 @@ export async function performSandboxRead(
     if (!wired) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of "${targetPath}"`);
     await requireGranted(spaceRoot, doc, wired.key);
   }
-  return readSandboxTarget(spaceRoot, formatRootedPath(target));
+  const read = await readSandboxTarget(spaceRoot, formatRootedPath(target));
+  if (run !== undefined)
+    await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path: formatRootedPath(target) });
+  return read;
 }
 
 /** Writes `content` over a target the document declares and has been
@@ -939,21 +945,82 @@ function requireImages(images: GenerateRequestBody["images"]): void {
   }
 }
 
+type TextResponse = GenerateResponse | GenerateOptionsResponse | GenerateObjectsResponse;
+
+// A text call as the generation log keeps it: the instruction as its
+// placeholders filled it, the values beside it, and what came back or why
+// nothing did.
+function logText(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  body: GenerateRequestBody & { numOptions?: number; numObjects?: number },
+  media: "text" | "options" | "objects",
+  started: number,
+  answer: { result: TextResponse } | { error: unknown },
+): Promise<void> {
+  const result = "result" in answer ? answer.result : undefined;
+  const sent = result?.context;
+  const images = Object.keys(body.images ?? {});
+  const settings = {
+    ...(body.effort ? { effort: body.effort } : {}),
+    ...(body.numOptions !== undefined ? { numOptions: body.numOptions } : {}),
+    ...(body.numObjects !== undefined ? { numObjects: body.numObjects } : {}),
+    ...(body.context !== undefined ? { context: body.context } : {}),
+    ...(images.length ? { images: images.join(", ") } : {}),
+  };
+  const reply =
+    result === undefined
+      ? undefined
+      : "reply" in result
+        ? result.reply
+        : "options" in result
+          ? JSON.stringify(result.options)
+          : JSON.stringify(result.objects);
+  return recordCall(spaceIdOf(spaceRoot), {
+    media,
+    flow: doc.path,
+    ...traceOf(body),
+    model: result?.model ?? textCallOf(body.model || undefined, body.effort).model ?? "",
+    ...(result?.effort ? { effort: result.effort } : {}),
+    prompt: substituteVariables(body.instruction, body.values ?? {}),
+    ...(body.values ? { values: body.values } : {}),
+    ...(Object.keys(settings).length ? { settings } : {}),
+    ...(sent ? { files: [...sent.files, ...(sent.pictures ?? [])], searches: sent.searches } : {}),
+    ...(reply !== undefined ? { reply } : {}),
+    outcome: result ? "answered" : "failed",
+    ...("error" in answer
+      ? { error: answer.error instanceof Error ? answer.error.message : String(answer.error) }
+      : {}),
+    ...(sent ? { warnings: sent.messages.filter((each) => each.level === "warn").map((each) => each.text) } : {}),
+    ms: Date.now() - started,
+  });
+}
+
 // What every text generation checks before its call, and the files its
 // context pin sends with it, looked further among when it can.
-async function performTextGeneration<T extends object>(
+async function performTextGeneration<T extends TextResponse>(
   spaceRoot: string,
   doc: SandboxDocument,
   body: GenerateRequestBody,
+  media: "text" | "options" | "objects",
   run: (files?: ContextFile[], look?: ContextLook) => Promise<T>,
 ): Promise<T> {
   await requireGenerate(spaceRoot, doc);
   requireEffort(body.effort);
   requireImages(body.images);
   const context = await requestContext(spaceRoot, doc, body);
-  if (!context) return run();
-  const result = await generateLooking(context, (look) => run(context.files, look));
-  return { ...result, context: contextSent(context) };
+  const started = Date.now();
+  let result: T;
+  try {
+    result = context
+      ? { ...(await generateLooking(context, (look) => run(context.files, look))), context: contextSent(context) }
+      : await run();
+  } catch (error) {
+    await logText(spaceRoot, doc, body, media, started, { error });
+    throw error;
+  }
+  await logText(spaceRoot, doc, body, media, started, { result });
+  return result;
 }
 
 export async function performSandboxGenerate(
@@ -962,7 +1029,7 @@ export async function performSandboxGenerate(
   body: GenerateRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateResponse> {
-  return performTextGeneration(spaceRoot, doc, body, (files, look) => runGenerate(body, signal, files, look));
+  return performTextGeneration(spaceRoot, doc, body, "text", (files, look) => runGenerate(body, signal, files, look));
 }
 
 export async function performSandboxGenerateOptions(
@@ -971,7 +1038,9 @@ export async function performSandboxGenerateOptions(
   body: GenerateOptionsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateOptionsResponse> {
-  return performTextGeneration(spaceRoot, doc, body, (files, look) => runGenerateOptions(body, signal, files, look));
+  return performTextGeneration(spaceRoot, doc, body, "options", (files, look) =>
+    runGenerateOptions(body, signal, files, look),
+  );
 }
 
 // A count that isn't a whole number from 1 is refused: the node sends none
@@ -986,7 +1055,9 @@ export async function performSandboxGenerateObjects(
   if (count !== undefined && !(Number.isInteger(count) && count >= 1)) {
     throw new SandboxRequestError(400, "numObjects must be a whole number from 1");
   }
-  return performTextGeneration(spaceRoot, doc, body, (files, look) => runGenerateObjects(body, signal, files, look));
+  return performTextGeneration(spaceRoot, doc, body, "objects", (files, look) =>
+    runGenerateObjects(body, signal, files, look),
+  );
 }
 
 // A found result's bytes written under a new name, its extension kept.
@@ -1157,6 +1228,50 @@ async function readVideoReferences(
   return read;
 }
 
+// An image or clip call's settings as the generation log keeps them.
+function imageLogSettings(
+  body: Pick<GenerateImageRequestBody, "aspectRatio" | "resolution" | "seed" | "prefix">,
+  take: number,
+  references: number,
+): Record<string, string | number> {
+  return {
+    ...(body.aspectRatio ? { aspectRatio: body.aspectRatio } : {}),
+    ...(body.resolution ? { resolution: body.resolution } : {}),
+    ...(body.seed ? { seed: body.seed } : {}),
+    ...(body.prefix ? { prefix: body.prefix } : {}),
+    take,
+    ...(references ? { references } : {}),
+  };
+}
+
+// A job's call, kept as it starts or as a request joins it, or as its start
+// failed: its end is a line of the job runner's.
+async function beganOrFailed(
+  logged: (take: number, facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) => Promise<void>,
+  take: number,
+  begin: () => Promise<{ job: JobRecord; resumed: boolean }>,
+): Promise<{ job: JobRecord; resumed: boolean }> {
+  const calledAt = Date.now();
+  let begun: { job: JobRecord; resumed: boolean };
+  try {
+    begun = await begin();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await logged(take, { outcome: "failed", error: message, ms: Date.now() - calledAt });
+    throw error;
+  }
+  const { job, resumed } = begun;
+  const provider = job.provider;
+  await logged(take, {
+    outcome: resumed ? "joined" : "started",
+    job: job.id,
+    ...(provider && !resumed
+      ? { warnings: provider.warnings, notes: provider.notes, ...(provider.quote ? { cost: provider.quote } : {}) }
+      : {}),
+  });
+  return begun;
+}
+
 /** An image already in the folder for a request's inputs, one made at
  * once, or the job recorded to make it, with whether an earlier request
  * started that job. */
@@ -1224,6 +1339,16 @@ export async function startSandboxGenerateImage(
   const aspectRatio = body.aspectRatio as `${number}:${number}` | undefined;
   const resolution = body.resolution;
   const jobs = resolved.jobs;
+  const logged = (take: number, facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) =>
+    recordCall(spaceIdOf(spaceRoot), {
+      media: "image",
+      flow: doc.path,
+      ...traceOf(body),
+      model,
+      prompt,
+      settings: imageLogSettings(body, take, references.length),
+      ...facts,
+    });
 
   // One request for these inputs at a time: two at once would both pay for
   // one take, or both pick the same next take. The next waits, then finds
@@ -1241,6 +1366,7 @@ export async function startSandboxGenerateImage(
       const kept = carried
         ? found
         : path.basename(await saveResult(folderPath, start, digest, take, copyOf(data, found)));
+      await logged(take, { outcome: "reused", outputs: [`${folder}/${kept}`] });
       return {
         found: {
           image: await resultImage(kept, data),
@@ -1255,41 +1381,54 @@ export async function startSandboxGenerateImage(
 
     const seed = seedForTake(body.seed, take);
     if (jobs) {
-      const { job, resumed } = await beginOrJoin(
-        runner,
-        spaceRoot,
-        {
-          kind: "image",
-          digest: key,
-          take,
-          document: doc.path,
-          ...(body.startId !== undefined ? { startId: body.startId } : {}),
-          folder: rooted,
-          folderName: folder,
-          stem: start.filled,
-          prefix: start.typed,
-          model,
-          summary: jobSummary(body.prompt),
-          settings: imageJobSettings(body.aspectRatio, resolution),
-        },
-        async () => {
-          const started = await jobs.start({ prompt, references, aspectRatio, resolution, seed });
-          return { ...started, warnings: [...warnings, ...started.warnings] };
-        },
+      const { job, resumed } = await beganOrFailed(logged, take, () =>
+        beginOrJoin(
+          runner,
+          spaceRoot,
+          {
+            kind: "image",
+            digest: key,
+            take,
+            document: doc.path,
+            ...(body.startId !== undefined ? { startId: body.startId } : {}),
+            folder: rooted,
+            folderName: folder,
+            stem: start.filled,
+            prefix: start.typed,
+            model,
+            summary: jobSummary(body.prompt),
+            settings: imageJobSettings(body.aspectRatio, resolution),
+          },
+          async () => {
+            const started = await jobs.start({ prompt, references, aspectRatio, resolution, seed });
+            return { ...started, warnings: [...warnings, ...started.warnings] };
+          },
+        ),
       );
       return { job, resumed, folder, model, take };
     }
 
     let result: Awaited<ReturnType<typeof callImageModel>>;
+    const calledAt = Date.now();
     try {
       result = await callImageModel(resolved.model, { prompt, references, aspectRatio, resolution, seed, signal });
     } catch (error) {
-      throw new SandboxRequestError(502, error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      await logged(take, { outcome: "failed", error: message, warnings, ms: Date.now() - calledAt });
+      throw new SandboxRequestError(502, message);
     }
     const extension = extensionForMediaType(result.mediaType, RASTER_IMAGE_EXTENSIONS) ?? "png";
     const written = await saveResult(folderPath, start, digest, take, async (base) => {
       await writeFileAtomic(`${base}.${extension}`, result.data);
       return `${base}.${extension}`;
+    });
+    await logged(take, {
+      outcome: "answered",
+      outputs: [`${folder}/${path.basename(written)}`],
+      warnings: [...warnings, ...result.warnings],
+      notes: result.notes,
+      ...(result.cost ? { cost: result.cost } : {}),
+      ms: Date.now() - calledAt,
     });
     return {
       found: {
@@ -1488,6 +1627,23 @@ export async function startSandboxGenerateVideo(
     .digest("hex");
   const digest = key.slice(0, 12);
   const start = resultStart(body.prefix, body.prefixTyped, VIDEO_NAME_EXTENSION);
+  const logged = (take: number, facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) =>
+    recordCall(spaceIdOf(spaceRoot), {
+      media: "video",
+      flow: doc.path,
+      ...traceOf(body),
+      model,
+      prompt,
+      settings: {
+        ...imageLogSettings(body, take, images.references.length),
+        ...(body.duration ? { duration: body.duration } : {}),
+        ...(frames.start ? { startFrame: true } : {}),
+        ...(frames.end ? { endFrame: true } : {}),
+        ...modelSettings,
+      },
+      ...(clips.kept.length ? { files: clips.kept.map((clip) => clip.path) } : {}),
+      ...facts,
+    });
 
   // One request for these inputs at a time, as for an image, so two new takes
   // never pick the same number.
@@ -1509,39 +1665,42 @@ export async function startSandboxGenerateVideo(
               copyOf(createReadStream(path.join(folderPath, found)), found),
             ),
           );
+      await logged(take, { outcome: "reused", outputs: [`${folder}/${kept}`] });
       return { found: { path: `${folder}/${kept}`, model, take, reused: true, resumed: false, warnings: [] } };
     }
 
-    const { job, resumed } = await beginOrJoin(
-      runner,
-      spaceRoot,
-      {
-        kind: "video",
-        digest: key,
-        take,
-        document: doc.path,
-        ...(body.startId !== undefined ? { startId: body.startId } : {}),
-        folder: rooted,
-        folderName: folder,
-        stem: start.filled,
-        prefix: start.typed,
-        model,
-        summary: jobSummary(body.prompt),
-        settings: jobSettings({ aspectRatio: body.aspectRatio, resolution: body.resolution, duration }),
-      },
-      async () => {
-        const started = await startVideoJob(resolved.model, {
-          prompt,
-          startFrame: frames.start,
-          endFrame: frames.end,
-          references,
-          aspectRatio: body.aspectRatio as `${number}:${number}` | undefined,
-          resolution: shortSide ? resolutionSize(shortSide) : undefined,
-          duration,
-          modelSettings,
-        });
-        return { ...started, warnings: [...warnings, ...started.warnings] };
-      },
+    const { job, resumed } = await beganOrFailed(logged, take, () =>
+      beginOrJoin(
+        runner,
+        spaceRoot,
+        {
+          kind: "video",
+          digest: key,
+          take,
+          document: doc.path,
+          ...(body.startId !== undefined ? { startId: body.startId } : {}),
+          folder: rooted,
+          folderName: folder,
+          stem: start.filled,
+          prefix: start.typed,
+          model,
+          summary: jobSummary(body.prompt),
+          settings: jobSettings({ aspectRatio: body.aspectRatio, resolution: body.resolution, duration }),
+        },
+        async () => {
+          const started = await startVideoJob(resolved.model, {
+            prompt,
+            startFrame: frames.start,
+            endFrame: frames.end,
+            references,
+            aspectRatio: body.aspectRatio as `${number}:${number}` | undefined,
+            resolution: shortSide ? resolutionSize(shortSide) : undefined,
+            duration,
+            modelSettings,
+          });
+          return { ...started, warnings: [...warnings, ...started.warnings] };
+        },
+      ),
     );
     return { job, resumed, folder, model, take };
   });

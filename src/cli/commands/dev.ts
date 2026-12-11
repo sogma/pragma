@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { setCredentialHost } from "../../config/credentials.ts";
 import { loadGlobalConfig } from "../../config/loadConfig.ts";
 import { isSourceCheckout } from "../../server/builtApp.ts";
+import { pruneGenerationLogs } from "../../server/generationLog.ts";
 import { resumeJobs } from "../../server/jobRunner.ts";
 import { createServedSpace } from "../../server/servedSpace.ts";
 import { EDITOR_PORT, moveLibraries, openAgentEndpoint, openHostSpace } from "../hostSpace.ts";
@@ -35,5 +36,6 @@ export function registerDevCommand(program: Command): void {
       await server.listen();
       server.printUrls();
       resumeJobs();
+      void pruneGenerationLogs();
     });
 }

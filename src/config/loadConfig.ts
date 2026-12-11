@@ -858,6 +858,12 @@ export function globalChatSessionsDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "chatSessions");
 }
 
+/** Where a space's generation log is kept, one file per day: what each model
+ * call was sent and gave, never inside the space. */
+export function globalGenerationsDir(spaceId: string): string {
+  return path.join(globalSpaceStorageDir(spaceId), "generations");
+}
+
 /** Where the async jobs this install started are kept until their results
  * land: host state, never a cache, since losing one loses work paid for. */
 export function globalJobsDir(): string {

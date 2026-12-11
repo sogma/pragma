@@ -59,6 +59,7 @@ MCP is for agent harnesses. A caller that is not one — a script, a workflow to
 | `GET /links/<path>` | What a note or screenplay links to, and the notes that link to it |
 | `GET /search?q=…` | Lines matching a string |
 | `GET /runnable` | The flows this token could run, with their inputs and outputs |
+| `GET /generations` | The generation log's recent Flow runs, newest first; `?flow=`, `?node=`, `?failed=true`, `?limit=` (5 unless given, at most 50) |
 | `GET /spec` | The sections of Pragma's spec, and its node categories |
 | `GET /spec/<section>` | One section of it, by heading anchor |
 | `POST /files/<path>/run` | Run a runnable document, returning its results |
@@ -91,12 +92,15 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 | `read_space_file` | One file's text, by space-relative path, or one section of a note by its heading |
 | `list_space_file_links` | What a note or screenplay links to, and the notes that link to it |
 | `list_runnable_flows` | The flows allowed to run unattended, with their inputs and outputs |
+| `read_generations` | The generation log's recent Flow runs, as text, for one Flow or node, or only those that failed |
 | `read_pragma_spec` | One section of Pragma's spec, by heading anchor |
 | `run_flow` | Runs one, with optional inputs, returning its outputs; image outputs come back as images |
 
 **Visible** is narrower than "inside the space", and the same in every tool. A dot-prefixed folder never appears — so `.trash/` and `.git/` are not listed — and a document with `visibility: private` in its frontmatter, or frontmatter that doesn't parse, is excluded from listing, search, and reading alike. What a tool will not list it will not read: naming such a path directly answers the same "no such document" as naming one that does not exist.
 
 Raster images, video, PDFs and LUTs are listed but not readable as text, and a search returns a bounded number of matches. A `tag:name` term in a search keeps the documents carrying that tag or one nested under it; a query of tags alone returns where each document writes them, a tag among its properties as `{ "path", "tag" }` in place of a line. Files in a folder the space lists as presets, such as templates, are listed and read but never searched. A note's section is named by its heading or that heading's anchor and comes with its subsections; a link is counted only between visible files.
+
+**The generation log** is what the space's Flows sent to their models and got back over the last 7 days, kept on this machine and never in the space: each run's start and end, each call's prompt, values, settings, files sent, reply or files made, errors, cost and time, and the files the run read. A Flow's runs are listed only where the Flow is visible, and a run that read a file this token can't see, or a call that sent one, comes without its prompts and replies. Keys and tokens in a provider's error are taken out before a line is kept. The copilot's own calls are not served here.
 
 **The spec** is `protocol.md` and its Flow node catalog, `flow-nodes.md`, as this install ships them — the formats and rules a space's documents follow — not space content, so it reads the same to every token. A section comes with its subsections, and any heading's anchor names one, a node type's being its type id, so a model can follow the spec's own links.
 

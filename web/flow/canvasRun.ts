@@ -23,8 +23,9 @@ import {
   type FlowNodeInstance,
   flowCapabilityKey,
 } from "../../src/protocol/types.ts";
-import { cancelJob, type FlowFileResponse } from "../core/apiClient.ts";
+import { cancelJob, type FlowFileResponse, logRun } from "../core/apiClient.ts";
 import { formatVersionPhrase } from "../lib/dom.ts";
+import { randomId } from "../lib/randomId.ts";
 import { sweep } from "../lib/sweep.ts";
 import type { RunAsk } from "../services/capabilityBroker.ts";
 import type { AppMode } from "./appMode.ts";
@@ -294,6 +295,9 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     // Each For Each zone the run holds, and the nodes waiting on its End.
     const zones = new Map<string, FlowZone>();
     const afterZone = new Map<string, string[]>();
+    // The generation log's id for the run, once it has started, and how it ended.
+    let logged: string | undefined;
+    let ended: RunResult | undefined;
     try {
       const memory = runMemory(flow.file.path);
       const partOf = (from: FlowGraph) =>
@@ -318,6 +322,15 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       for (const node of graph.nodes) {
         state.labels.set(node.id, node.label || FLOW_NODE_REGISTRY[node.type]?.label || node.type);
       }
+      logged = randomId();
+      const started = generating !== undefined ? "generate" : deps.appMode.isActive() ? "app" : "canvas";
+      void logRun({
+        path: flow.file.path,
+        run: logged,
+        event: "start",
+        started,
+        ...(generating !== undefined ? { node: generating } : {}),
+      }).catch(() => undefined);
 
       const reports = new Map<string, string[]>();
       // The image and video nodes that found their result on disk, not paid for it.
@@ -325,6 +338,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       const name = flow.file.name || flow.file.path;
       const context = createFlowContext({
         flowPath: flow.file.path,
+        run: logged,
         pickedImages: new Map(deps.pickedImages),
         ensureCapability: deps.ensureCapability,
         ensureCapabilities: async (needs) => (await deps.ensureCapabilities(needs)).allowed,
@@ -464,6 +478,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           fingerprints: new Map(),
           skipped: new Map(),
         };
+        ended = denied;
         deps.cards.showRunResult({ ...denied, reports }, ids);
         deps.appMode.showResults(denied, ids);
         return;
@@ -522,6 +537,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         },
       };
       const ran = await runFlow(target, context, hooks, known, memory.recall);
+      ended = ran;
       latest = ran;
       zonesRunning = false;
       showZones(ran);
@@ -535,6 +551,11 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       deps.appMode.showResults(ran, rest);
       release(state, (id) => id >= state.id);
     } finally {
+      if (logged !== undefined) {
+        const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
+        const outcome = state.cancelled ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
+        void logRun({ path: state.flowPath, run: logged, event: "end", outcome, errors }).catch(() => undefined);
+      }
       active.delete(state);
       letGo(state);
       for (const id of state.running.keys()) glow(id);

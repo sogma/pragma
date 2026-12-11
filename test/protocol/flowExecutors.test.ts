@@ -1745,6 +1745,7 @@ describe("the Generate Image node", () => {
       "flow",
       "picture.flow.html",
       {
+        node: "gen-1",
         folder: "art",
         prompt: "a lighthouse",
         references: [{ pin: 2, mediaType: "image/png", data: PNG_BASE64 }],
@@ -2565,6 +2566,7 @@ describe("the Generate Video node", () => {
       "flow",
       "picture.flow.html",
       {
+        node: "clip-1",
         folder: "clips",
         prompt: "steam rises from the cup",
         startFrame: { mediaType: "image/png", data: PNG_BASE64 },

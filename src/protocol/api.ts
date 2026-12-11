@@ -2417,8 +2417,16 @@ export interface SandboxRequestBody {
   path: string;
 }
 
+/** The run, and the node in it, a generation or a read belongs to, which the
+ * space's generation log files it under. Never changes what the call does. */
+export interface GenerationTrace {
+  run?: string;
+  node?: string;
+}
+
 export interface SandboxReadRequestBody extends SandboxRequestBody {
   targetPath: string;
+  run?: string;
 }
 
 export interface SandboxWriteRequestBody extends SandboxRequestBody {
@@ -2488,7 +2496,7 @@ export interface SandboxUnattendedRequestBody extends SandboxRequestBody {
 // The generation envelope. A blank `model` runs on config.json's default.
 // `context` is the address a `context` pin's wire brought, whose files go
 // with the call once its scope is granted.
-export interface GenerateRequestBody {
+export interface GenerateRequestBody extends GenerationTrace {
   instruction: string;
   values?: Record<string, string>;
   images?: Record<string, PickedImagePayload>;
@@ -2540,7 +2548,7 @@ export interface VideoReferencePayload {
 // A generation that may start an async job, sent with an id of the caller's
 // own for the start. The job carries it from the moment it is recorded, so
 // the caller can tell its job from others' before the start answers.
-export interface JobStartRequestBody {
+export interface JobStartRequestBody extends GenerationTrace {
   startId?: string;
 }
 
@@ -2650,6 +2658,26 @@ export type GenerateVideoRouteResponse = GenerateVideoResponse | GenerationStart
 
 // An image whose provider makes it as a job is answered as a clip is.
 export type GenerateImageRouteResponse = GenerateImageResponse | GenerationStarted;
+
+/** How a Flow run was started, as the generation log names it: from the
+ * canvas, App mode, a node's Generate, a toolkit button, `pragma run`, or an
+ * agent through the agent API. */
+export type RunStart = "canvas" | "app" | "generate" | "toolkit" | "cli" | "agent";
+
+/** POST /api/generations/runs: a window's run of a Flow, as it starts and as
+ * it ends, for the space's generation log. `node` is the node a Generate ran
+ * for, `document` the one a toolkit button ran on; `errors` are the nodes
+ * that failed, by id. */
+export interface RunLogRequestBody {
+  path: string;
+  run: string;
+  event: "start" | "end";
+  started?: RunStart;
+  node?: string;
+  document?: string;
+  outcome?: "finished" | "failed" | "cancelled";
+  errors?: { node: string; message: string }[];
+}
 
 // /api/jobs, /api/jobs/shown
 

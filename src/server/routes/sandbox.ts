@@ -33,6 +33,7 @@ import { modelSettingValues, VIDEO_REFERENCES_MAX } from "../../protocol/flowNod
 import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
 import type { TableShape } from "../../protocol/types.ts";
 import { readTableShape } from "../../protocol/writeTableNode.ts";
+import { traceOf } from "../generationLog.ts";
 import { grantCapability, revokeCapability, setUnattended } from "../grants.ts";
 import { jobRunner } from "../jobRunner.ts";
 import { PathAccessError } from "../rootedFiles.ts";
@@ -178,7 +179,7 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
 
   sandboxRoute("read", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
-    return c.json<SandboxReadResult>(await performSandboxRead(spaceRoot, doc, targetPath));
+    return c.json<SandboxReadResult>(await performSandboxRead(spaceRoot, doc, targetPath, traceOf(body).run));
   });
 
   sandboxRoute("write", async (c, body, doc) => {
@@ -302,6 +303,8 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
         prefix: typeof request.prefix === "string" ? request.prefix : undefined,
         prefixTyped: typeof request.prefixTyped === "string" ? request.prefixTyped : undefined,
         startId: readStartId(request.startId),
+        run: traceOf(request).run,
+        node: traceOf(request).node,
       } satisfies EveryField<GenerateImageRequestBody>,
       c.req.raw.signal,
     );
@@ -341,6 +344,8 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
       prefixTyped: optional(request.prefixTyped),
       modelSettings: modelSettingValues(request.modelSettings),
       startId: readStartId(request.startId),
+      run: traceOf(request).run,
+      node: traceOf(request).node,
     } satisfies EveryField<GenerateVideoRequestBody>);
     if ("found" in started) return c.json<GenerateVideoRouteResponse>(started.found);
     await jobRunner().watched([started.job.id]);

@@ -593,6 +593,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
 
   const model = resolveTextInput(inputs, node, "model", context).trim() || undefined;
   const request: GenerateImageRequestBody = {
+    node: node.id,
     folder,
     prompt,
     references,
@@ -723,6 +724,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
 
   const model = resolveTextInput(inputs, node, "model", context).trim() || undefined;
   const request: GenerateVideoRequestBody = {
+    node: node.id,
     folder,
     prompt,
     startFrame,
@@ -1172,6 +1174,7 @@ async function generationRequest(
     model,
     ...(contextAddress ? { context: contextAddress } : {}),
     ...(effort ? { effort } : {}),
+    node: node.id,
   };
 }
 

@@ -7,6 +7,8 @@ import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 import { runGenerate, runGenerateOptions } from "../../src/server/actionHandler.ts";
 import { LOOK_REACH } from "../../src/server/contextLook.ts";
+import { spaceIdOf } from "../../src/server/generationLog.ts";
+import { generationStore } from "../../src/server/generationStore.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import {
   declaresCapability,
@@ -349,5 +351,48 @@ describe("a generation's context from other scopes", () => {
     expect(await statusOf(performSandboxContextScopes(space, doc, "space:projects/story/gone.md"))).toBe(404);
     expect(await statusOf(performSandboxContextScopes(space, doc, "lib:refs/cast/Mara.md"))).toBe(400);
     expect(await statusOf(performSandboxContextScopes(space, doc, 7))).toBe(400);
+  });
+});
+
+describe("a generation's line in the generation log", () => {
+  const logged = async () => generationStore().read(spaceIdOf(space) as string, 0);
+
+  it("keeps the run and node, the prompt as sent, the files that went, and the reply", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
+
+    await performSandboxGenerate(space, doc, {
+      instruction: "List the shots of {{scene}}.",
+      values: { scene: "the chase" },
+      context: SCENE,
+      run: "r1",
+      node: "gen",
+    });
+
+    expect(await logged()).toMatchObject([
+      {
+        kind: "call",
+        media: "text",
+        flow: "tools/wired.flow.html",
+        run: "r1",
+        node: "gen",
+        prompt: "List the shots of the chase.",
+        values: { scene: "the chase" },
+        settings: { context: SCENE },
+        files: expect.arrayContaining(["/projects/story/world/Lina.md"]),
+        reply: "Shot 1",
+        outcome: "answered",
+      },
+    ]);
+  });
+
+  it("keeps a failed call with its error", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    vi.mocked(runGenerate).mockRejectedValueOnce(new Error("Too many requests"));
+
+    await expect(performSandboxGenerate(space, doc, { instruction: "Go.", run: "r2" })).rejects.toThrow();
+    expect(await logged()).toMatchObject([{ run: "r2", outcome: "failed", error: "Too many requests" }]);
   });
 });

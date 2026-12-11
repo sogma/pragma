@@ -189,7 +189,7 @@ async function answered(
 // The `{{key}}` substitution GenerateEnvelope.instruction supports, against
 // whatever `values` the request carries. An unmatched placeholder stays
 // literal so a typo'd key stays visible rather than silently vanishing.
-function substituteVariables(instruction: string, values: Record<string, string>): string {
+export function substituteVariables(instruction: string, values: Record<string, string>): string {
   return instruction.replace(/\{\{(\w+)\}\}/g, (placeholder, key: string) =>
     Object.hasOwn(values, key) ? values[key] : placeholder,
   );
