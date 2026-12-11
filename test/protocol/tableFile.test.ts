@@ -9,7 +9,13 @@ import { metadataText } from "../../src/protocol/metadata.ts";
 import { parseTableFile, readTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { readMetadataBlock } from "../../src/protocol/tableReader.ts";
-import { newTableRow, rowLines, rowWithId, type TableFile } from "../../src/protocol/types.ts";
+import {
+  formatDateTimeWithOffset,
+  newTableRow,
+  rowLines,
+  rowWithId,
+  type TableFile,
+} from "../../src/protocol/types.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -132,25 +138,25 @@ describe(".table.html round-tripping", () => {
     expect(serializeTableFile(reparsed)).toBe(html);
   });
 
-  // The default is a timestamp's alone, and written only when set, so a
+  // The default is a datetime's alone, and written only when set, so a
   // column that never asked for one saves byte-identical.
-  it("round-trips a timestamp's data-default, and reads it on no other type", () => {
+  it("round-trips a datetime's data-default, and reads it on no other type", () => {
     const file: TableFile = {
       version: "1.0",
       columns: [
-        { id: "added", type: "timestamp", label: "Added", default: "now" },
-        { id: "due", type: "timestamp", label: "Due" },
+        { id: "added", type: "datetime", label: "Added", default: "now" },
+        { id: "due", type: "datetime", label: "Due" },
       ],
       rows: [{ values: { added: "2026-10-07T12:32:05Z", due: "" } }],
     };
     const html = serializeTableFile(file);
-    expect(html).toContain('<th data-field="added" data-type="timestamp" data-default="now">Added</th>');
-    expect(html).toContain('<th data-field="due" data-type="timestamp">Due</th>');
+    expect(html).toContain('<th data-field="added" data-type="datetime" data-default="now">Added</th>');
+    expect(html).toContain('<th data-field="due" data-type="datetime">Due</th>');
     const reparsed = parseTableFile(html);
     expect(reparsed?.columns.map((column) => column.default)).toEqual(["now", undefined]);
     expect(reparsed && serializeTableFile(reparsed)).toBe(html);
 
-    const onText = html.replace('data-type="timestamp" data-default="now"', 'data-type="text" data-default="now"');
+    const onText = html.replace('data-type="datetime" data-default="now"', 'data-type="text" data-default="now"');
     expect(parseTableFile(onText)?.columns[0].default).toBeUndefined();
   });
 
@@ -225,16 +231,14 @@ describe(".table.html round-tripping", () => {
   it("writes an attribute it reads once, over one of that name it didn't", () => {
     const blank = serializeTableFile({
       version: "1.0",
-      columns: [{ id: "due", type: "timestamp", label: "Due" }],
+      columns: [{ id: "due", type: "datetime", label: "Due" }],
       rows: [],
     });
-    const read = parseTableFile(blank.replace('data-type="timestamp"', 'data-type="timestamp" data-default="later"'));
+    const read = parseTableFile(blank.replace('data-type="datetime"', 'data-type="datetime" data-default="later"'));
     expect(read?.columns[0].default).toBeUndefined();
     if (!read) throw new Error("unreadable");
     read.columns[0].default = "now";
-    expect(serializeTableFile(read)).toContain(
-      '<th data-field="due" data-type="timestamp" data-default="now">Due</th>',
-    );
+    expect(serializeTableFile(read)).toContain('<th data-field="due" data-type="datetime" data-default="now">Due</th>');
   });
 
   // Written only once arranged, so a Table that never had a card saves
@@ -372,22 +376,8 @@ describe("the metadata block", () => {
   });
 
   // A key's type rides on its <dt>, read and written as a column's header.
-  it("reads a key's type and settings from its <dt>, and none for a plain key", () => {
-    const root = parse(`<body><dl data-role="metadata">
-      <dt data-type="score" data-max="10" data-reject>rating</dt><dd>7</dd>
-      <dt data-type="select" data-options="draft,final">status</dt><dd>draft</dd>
-      <dt>description</dt><dd>Plain.</dd>
-      <dt data-type="text">note</dt><dd>Text is no type.</dd>
-    </dl></body>`);
-    expect(readMetadataBlock(root)).toEqual([
-      { key: "rating", values: ["7"], field: { type: "score", max: 10, reject: true } },
-      { key: "status", values: ["draft"], field: { type: "select", options: ["draft", "final"] } },
-      { key: "description", values: ["Plain."] },
-      { key: "note", values: ["Text is no type."] },
-    ]);
-  });
-
-  it("writes a key's type back as read, keeping a type no key takes and attributes it doesn't read", () => {
+  // A key's type is its context's, so a `<dt>`'s attributes are kept unread.
+  it("writes a key's attributes back as read", () => {
     const block =
       '  <dl data-role="metadata">\n' +
       '    <dt data-type="score" data-reject>rating</dt><dd>-1</dd>\n' +
@@ -396,8 +386,15 @@ describe("the metadata block", () => {
       "    <dt>description</dt><dd>Plain.</dd>\n" +
       "  </dl>";
     const read = readMetadataBlock(parse(`<body>${block}</body>`));
-    expect(read[1].field).toEqual({ type: "text", unknownType: "media", unknownAttributes: [["data-hint", "x"]] });
-    expect(read[2].field).toEqual({ type: "text", unknownType: "stars" });
+    expect(read[0].attributes).toEqual([
+      ["data-type", "score"],
+      ["data-reject", ""],
+    ]);
+    expect(read[1].attributes).toEqual([
+      ["data-type", "media"],
+      ["data-hint", "x"],
+    ]);
+    expect(read[3].attributes).toBeUndefined();
     expect(metadataBlock(read)).toBe(block);
   });
 });
@@ -441,7 +438,7 @@ describe("a row's id", () => {
         columns: [
           { id: "shot", label: "Shot", type: "text" },
           { id: "size", label: "Size", type: "select", options: ["Wide", "Close"] },
-          { id: "added", label: "Added", type: "timestamp", default: "now" },
+          { id: "added", label: "Added", type: "datetime", default: "now" },
         ],
         rows: [],
       },
@@ -450,7 +447,7 @@ describe("a row's id", () => {
     );
     expect(row).toEqual({
       id: expect.stringMatching(/^r_[0-9a-f]{8}$/),
-      values: { shot: "12A", size: "Wide", added: "2026-11-30T12:32:05Z" },
+      values: { shot: "12A", size: "Wide", added: formatDateTimeWithOffset(new Date("2026-11-30T12:32:05.250Z")) },
     });
   });
 });

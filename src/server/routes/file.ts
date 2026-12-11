@@ -30,11 +30,12 @@ import type {
 } from "../../protocol/api.ts";
 import { FILE_VERSION_HEADER } from "../../protocol/api.ts";
 import { contentHashFor, readAppletFile } from "../../protocol/appletFile.ts";
-import { noteFields } from "../../protocol/class.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
 import { flowActions } from "../../protocol/flowActions.ts";
 import { capabilityDigest, emptyFlowFile, parseFlowFile, readFlowFile } from "../../protocol/flowFile.ts";
 import { computeFlowCapabilities } from "../../protocol/flowNodes.ts";
+import { metadataTypes } from "../../protocol/metadata.ts";
+import { propertyFields, typedFields } from "../../protocol/propertyTypes.ts";
 import { dirnameOf, formatRootedPath, isLibraryRoot } from "../../protocol/rootedPath.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
@@ -63,6 +64,7 @@ import { noteKnown, savedBy } from "../history.ts";
 import { readPixelFormat, UnreadableImageHeader } from "../imageHeader.ts";
 import { readFlowAppModes, readTableLayouts } from "../layout.ts";
 import { presetPaths } from "../presets.ts";
+import { placeTypes } from "../propertyTypes.ts";
 import { parseByteRange } from "../rangeRequest.ts";
 import { resolveToolkits } from "../resolveToolkits.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
@@ -498,6 +500,14 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
       // Tables: docs/protocol.md's Tables section. No dedicated write
       // route — the client re-serializes the whole table to HTML and saves
       // it through the PUT branch below like any other file.
+      // The types the file's context gives its properties, and that context.
+      const rootedHere = formatRootedPath(rooted);
+      const place = () => placeTypes(spaceRoot, rootedHere);
+      const placed = () => {
+        const { types, typedIn, context } = place();
+        return { propertyTypes: metadataTypes(types), typedIn, context };
+      };
+
       if (isTableFile(filePath)) {
         const parsed = parseTableFile(text);
         const table = parsed ?? emptyTable();
@@ -514,6 +524,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
           version: table.version,
           name: table.name,
           metadata: table.metadata,
+          ...placed(),
           columns: table.columns,
           rows: table.rows,
           layout: table.layout,
@@ -531,12 +542,15 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
       // Classes: the definition only. Its rows are its notes', read by
       // /api/space/class as they change.
       if (isClassFile(filePath)) {
-        const parsed = parseClassFile(text);
+        const parsed = parseClassFile(text) ?? undefined;
+        const file = parsed ?? emptyClass();
         return c.json<ClassFileResponse>({
           kind: "class",
           path: relativePath,
           revision,
-          ...(parsed ?? emptyClass()),
+          ...file,
+          fields: typedFields(file.fields, place().types),
+          ...placed(),
           locked: lockFor(parsed),
         });
       }
@@ -586,6 +600,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
           version,
           name,
           metadata,
+          ...placed(),
           graph,
           ...(localAppMode === undefined ? {} : { localAppMode }),
           capabilities,
@@ -602,14 +617,14 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
       // Toolkits come from the Classes holding the document as a row
       // (docs/protocol.md's Toolkit resolution). Every candidate is sent
       // down, in order, so the client can offer all of them. The other
-      // files those Classes link go to the Links tab, and their fields type
-      // the document's properties.
+      // files those Classes link go to the Links tab.
       //
       // Toolkits are space machinery: resolution reads the space's own
       // Classes, and a library document has none, nor any use for buttons
       // that would write to a root it can't write to.
       const classes = inSpace ? await classesHolding(spaceRoot, { path: rooted.path, filePath }) : [];
       const toolkits = await toolkitsOf(spaceRoot, classes);
+      const here = place();
 
       return c.json<TextFileResponse>({
         kind: "text",
@@ -619,7 +634,9 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
         documentType,
         toolkits,
         classLinks: classLinkedFiles(spaceRoot, classes, rooted.path),
-        fields: noteFields(classes),
+        fields: propertyFields(here.types),
+        context: here.context,
+        typedIn: here.typedIn,
       });
     }
 

@@ -11,9 +11,9 @@ export function escapeHtml(value: string): string {
 
 // One line per key, so a git diff stays one key wide. A key with no value
 // still gets its `<dd>`: a `<dt>` with none is not a valid HTML group.
-function metadataRow({ key, values, field }: MetadataEntry): string {
+function metadataRow({ key, values, attributes }: MetadataEntry): string {
   const cells = (values.length ? values : [""]).map((value) => `<dd>${escapeHtml(value)}</dd>`).join("");
-  return `    <dt${field ? fieldAttributes([], field, false) : ""}>${escapeHtml(key)}</dt>${cells}\n`;
+  return `    <dt${writtenAttributes(attributes ?? [])}>${escapeHtml(key)}</dt>${cells}\n`;
 }
 
 /** The `<dl data-role="metadata">` block a Flow and Class share
@@ -50,11 +50,28 @@ function fieldAttributes(leading: readonly [string, string][], field: FieldDefin
     .join("");
 }
 
-/** One `<th>` of a `<thead>` of field definitions, which a Class's
- * fields share with a Table's columns. An attribute this build didn't read
+/** One `<th>` of a Table's `<thead>`. An attribute this build didn't read
  * follows the ones it writes, unless it writes one of that name. */
 export function fieldHeaderCell(column: TableColumn): string {
   return `        <th${fieldAttributes([["data-field", column.id]], column, true)}>${escapeHtml(column.label)}</th>\n`;
+}
+
+/** One `<th>` of a Class's fields: its key and label, then the attributes
+ * it was read with. Its type is its context's, so none is written. */
+export function classFieldCell(field: TableColumn): string {
+  const attributes = writtenAttributes([["data-field", field.id], ...(field.unknownAttributes ?? [])]);
+  return `        <th${attributes}>${escapeHtml(field.label)}</th>\n`;
+}
+
+// Attributes as read, each name once, a blank value bare.
+function writtenAttributes(attributes: readonly [string, string][]): string {
+  const written = new Set<string>();
+  return attributes
+    .filter(
+      ([name]) => ATTRIBUTE_NAME.test(name) && !written.has(name.toLowerCase()) && written.add(name.toLowerCase()),
+    )
+    .map(([name, value]) => (value === "" ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`))
+    .join("");
 }
 
 function cardItem(tile: SmallCardTile): string {

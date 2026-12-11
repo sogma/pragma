@@ -1,7 +1,14 @@
 // The pins a Table's columns give a Make Object or an Add Row node: what the
 // node's config keeps of the Table, the pins, and the value a field takes.
 import type { PortValue } from "./flowExecutors.ts";
-import { type FlowPort, fieldPortType, isScoreMax, parseFieldValueType, type TableColumn } from "./types.ts";
+import {
+  FIELD_TYPES,
+  type FlowPort,
+  fieldPortType,
+  isScoreMax,
+  parseFieldValueType,
+  type TableColumn,
+} from "./types.ts";
 
 /** The config of a node whose pins are a Table's columns. `columns` are the
  * Table's as the editor last read them, kept so a run and the canvas type
@@ -32,7 +39,7 @@ export function recordColumns(columns: readonly TableColumn[]): TableColumn[] {
       type,
       label: label || id,
       ...(type === "select" && options?.length ? { options } : {}),
-      ...(type === "timestamp" && fill ? { default: fill } : {}),
+      ...(type === "datetime" && fill ? { default: fill } : {}),
       ...(type === "score" && max !== undefined && isScoreMax(max) ? { max } : {}),
       ...(type === "score" && reject ? { reject } : {}),
     });
@@ -95,14 +102,20 @@ export function wiredFieldValue(column: TableColumn, value: PortValue): string |
 }
 
 /** Text typed on the node as a field holds it, as its pin would take it: a
- * checkbox's as a boolean, an integer's or a score's as a number. A number
- * that isn't one fails, as an Int's does, rather than handing on text. */
+ * checkbox's as a boolean, a number's, an integer's or a score's as a number.
+ * A number that isn't one fails, as an Int's does, rather than handing on
+ * text: a whole one for an integer or a score. */
 export function typedFieldValue(column: TableColumn, text: string): string | number | boolean {
   switch (fieldPortType(column.type)) {
     case "boolean":
       return text === "true";
     case "number": {
       const trimmed = text.trim();
+      if (column.type === "number") {
+        const stored = FIELD_TYPES.number.stored(trimmed, column);
+        if (typeof stored !== "number") throw new Error(`"${column.label}" isn't a number`);
+        return stored;
+      }
       const number = Number(trimmed);
       if (trimmed === "" || !Number.isSafeInteger(number)) throw new Error(`"${column.label}" isn't a whole number`);
       return number;

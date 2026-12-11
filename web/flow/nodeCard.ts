@@ -1142,8 +1142,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   }
 
   // The control for a column's unwired value, by its type. A media or path
-  // column has none: it takes a path from a wire. A timestamp says what the
-  // Table fills in, which is the Table's to decide, not the node's.
+  // column has none: it takes a path from a wire. A date and time filled in
+  // on a new row says so, which is the Table's to decide, not the node's.
   //
   // On an Update Row a blank keeps the cell as it is, so every control can
   // show "Unchanged": a select or checkbox showing a value it wouldn't write
@@ -1161,8 +1161,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       case "media":
       case "path":
         return undefined;
-      case "timestamp": {
-        if (keeps || column.default !== "now") return undefined;
+      case "datetime": {
+        if (keeps || column.default !== "now") return textControl();
         const hint = document.createElement("span");
         hint.className = "flow-port-hint";
         hint.textContent = "time added";
@@ -1194,20 +1194,27 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         return marks;
       }
       case "color":
+      case "date":
       case "integer":
-      case "text": {
-        const input = document.createElement("input");
-        input.type = "text";
-        input.className = "form-input nodrag";
-        if (column.type === "integer") input.inputMode = "numeric";
-        if (keeps) input.placeholder = unchanged.label;
-        input.value = stored ?? "";
-        input.addEventListener("input", () => save(input.value));
-        if (column.type === "text") attachPlaceholderSuggestions(input, () => dateChoices(new Date()));
-        return input;
-      }
+      case "list":
+      case "number":
+      case "text":
+        return textControl();
       default:
         return column.type satisfies never;
+    }
+
+    function textControl(): HTMLInputElement {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "form-input nodrag";
+      if (column.type === "integer") input.inputMode = "numeric";
+      if (column.type === "number") input.inputMode = "decimal";
+      if (keeps) input.placeholder = unchanged.label;
+      input.value = stored ?? "";
+      input.addEventListener("input", () => save(input.value));
+      if (column.type === "text") attachPlaceholderSuggestions(input, () => dateChoices(new Date()));
+      return input;
     }
   }
 

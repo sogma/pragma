@@ -2,7 +2,6 @@
 // the server's, or a page's own when the Table pane reads a change made to
 // the Table it shows. The two must read one text alike, or the merge takes
 // a difference between the readers for an edit the writer made.
-import { isMetadataType } from "./metadata.ts";
 import type {
   CardTile,
   FieldDefinition,
@@ -12,7 +11,7 @@ import type {
   TableFile,
   TableRow,
 } from "./types.ts";
-import { isScoreMax, parseFieldValueType, parseTableLayout } from "./types.ts";
+import { isColumnType, isScoreMax, parseFieldValueType, parseTableLayout } from "./types.ts";
 
 /** What the readers use of an element, which a page's elements and the
  * server parser's both have. An attribute that isn't there is `null` in a
@@ -49,7 +48,7 @@ export function readTablePage(root: MarkupRoot): TableFile | undefined {
   if (html?.getAttribute("data-format") !== "table") return undefined;
 
   const data = root.querySelector("table[data-role=data]");
-  const columns = readFieldColumns(data?.querySelector("thead") ?? null);
+  const columns = readFieldColumns(data?.querySelector("thead") ?? null).map(asColumn);
   const layout = parseTableLayout(data && attr(data, "data-layout"));
   const rowHeight = data && attr(data, "data-row-height");
   const card = readCardBlock(root.querySelector("body > ol[data-role=card]"));
@@ -86,8 +85,8 @@ export function readMetadataBlock(root: MarkupRoot): MetadataEntry[] {
     if (child.tagName === "DT") {
       if (!named) names = [];
       named = true;
-      const field = readKeyType(child);
-      const entry: MetadataEntry = { key: textOf(child), values: [], ...(field ? { field } : {}) };
+      const attributes = attributeList(child);
+      const entry: MetadataEntry = { key: textOf(child), values: [], ...(attributes.length ? { attributes } : {}) };
       // A repeat still joins the run, so its values land nowhere.
       if (entry.key && !entries.some((each) => each.key === entry.key)) entries.push(entry);
       names.push(entry);
@@ -163,7 +162,7 @@ function readFieldDefinition(el: MarkupElement, own: readonly string[]): FieldDe
     field.showName = true;
     read.add("data-show-name");
   }
-  if (field.type === "timestamp" && attr(el, "data-default") === "now") {
+  if (field.type === "datetime" && attr(el, "data-default") === "now") {
     field.default = "now";
     read.add("data-default");
   }
@@ -191,17 +190,27 @@ export function readFieldColumns(thead: MarkupElement | null): TableColumn[] {
   });
 }
 
-// A key's type, from its `<dt>`: none for one that says nothing beyond text,
-// so a plain key stays plain. `media` and `path` are no key's type, so one
-// reads as text and is kept as written, as a type this build doesn't know is.
-function readKeyType(dt: MarkupElement): FieldDefinition | undefined {
-  const field = readFieldDefinition(dt, []);
-  if (!isMetadataType(field.type)) {
-    field.unknownType ??= field.type;
-    field.type = "text";
-  }
-  const { type, ...rest } = field;
-  return type === "text" && Object.keys(rest).length === 0 ? undefined : field;
+// A Table column of a type no column takes reads as text and is kept as
+// written, as a type this build doesn't know is.
+function asColumn(column: TableColumn): TableColumn {
+  if (isColumnType(column.type)) return column;
+  return { ...column, type: "text", unknownType: column.unknownType ?? column.type };
+}
+
+/** A Class's fields: each `<th>`'s key and label, and every other attribute
+ * kept as written, since a field has no type of its own: its key's type is
+ * its context's. */
+export function readClassFields(thead: MarkupElement | null): TableColumn[] {
+  if (!thead) return [];
+  return [...thead.querySelectorAll("th")].map((th) => {
+    const unknown = attributeList(th).filter(([name]) => name.toLowerCase() !== "data-field");
+    return {
+      id: attr(th, "data-field") || "",
+      label: textOf(th),
+      type: "text" as const,
+      ...(unknown.length ? { unknownAttributes: unknown } : {}),
+    };
+  });
 }
 
 function readRows(tbody: MarkupElement | null, columns: TableColumn[]): TableRow[] {

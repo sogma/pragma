@@ -124,6 +124,9 @@ export interface DocumentIndex {
    * no set order: a note by its frontmatter `tags` and the tags written in
    * its text, a Table, Class or Flow by the `tags` in its metadata. */
   tagged(root: IndexRoot): Promise<TaggedDocument[]>;
+  /** Every note under `root`, by its path within the root, after checking
+   * the root, in no set order. */
+  notes(root: IndexRoot): Promise<string[]>;
   /** What a question about a whole root runs first: every file under it
    * listed and checked, an entry whose file changed or went dropped, and each
    * note's links filed. A check asked for while one runs is that one. */
@@ -583,6 +586,10 @@ export function createDocumentIndex(): MemoryDocumentIndex {
         if (tags.length > 0) found.push({ path: relative, tags });
       }
       return found;
+    },
+    async notes(root) {
+      const state = await checked(root).state;
+      return state.files.filter((relative) => isMarkdownFile(relative));
     },
     check(root) {
       const running = checked(root);

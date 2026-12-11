@@ -8,11 +8,21 @@
 
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { readPropertyTypes, writtenEntry } from "../protocol/propertyTypes.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
+import { scopeOf } from "../protocol/scopes.ts";
 import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { readFolderProperties } from "./folderProperties.ts";
 import { readSpaceFile, resolveWithinSpace } from "./spaceFiles.ts";
 import { createSpaceReader, type SpaceReader } from "./spaceReader.ts";
-import { buildTree, filterPrivateNodes, isPrivateFile, isSpaceListedFile, spaceListing } from "./tree.ts";
+import {
+  buildTree,
+  filterPrivateNodes,
+  isPrivateFile,
+  isSpaceListedFile,
+  rootScopesOnDisk,
+  spaceListing,
+} from "./tree.ts";
 
 /** Every document a caller may name, space-relative.
  *
@@ -85,4 +95,29 @@ export async function readVisibleFile(spaceRoot: string, relativePath: string): 
  * whole, by paths relative to the space. */
 export function agentReader(spaceRoot: string): SpaceReader {
   return createSpaceReader({ spaceRoot, scope: "", where: "the space", limits: { matches: 50 }, listedOnly: true });
+}
+
+/** The property types each context the caller can see gives its notes'
+ * frontmatter, by context folder ("" for the space's own): an entry as its
+ * `_properties.json` writes it. A note reads each key's from the closest. */
+export async function visiblePropertyTypes(spaceRoot: string): Promise<Record<string, Record<string, unknown>>> {
+  const folders = [""];
+  const walk = (nodes: Awaited<ReturnType<typeof buildTree>>): void => {
+    for (const node of nodes) {
+      if (node.type !== "directory") continue;
+      folders.push(node.path);
+      walk(node.children ?? []);
+    }
+  };
+  walk(await buildTree(spaceRoot, spaceRoot, "space", spaceListing()));
+  const scopes = rootScopesOnDisk(spaceRoot, "");
+  const contexts: Record<string, Record<string, unknown>> = {};
+  for (const folder of folders.sort()) {
+    const own = readPropertyTypes(readFolderProperties(path.join(spaceRoot, ...folder.split("/").filter(Boolean))));
+    const keys = Object.keys(own).sort();
+    // A `_properties.json` in a folder opening no scope types nothing.
+    if (keys.length === 0 || scopeOf(scopes, folder) !== folder) continue;
+    contexts[folder] = Object.fromEntries(keys.map((key) => [key, writtenEntry(own[key])]));
+  }
+  return contexts;
 }

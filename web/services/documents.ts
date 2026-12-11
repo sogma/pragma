@@ -24,6 +24,7 @@ import type {
   ActiveTitle,
   ClassLinks,
   FileResponse,
+  PropertyTypesResponse,
   SavedDocumentDates,
   TextFileResponse,
   TextToolkitInfo,
@@ -67,8 +68,13 @@ export interface DocumentModel {
   // The other files the Classes holding it link it to, for its Links tab;
   // refreshed by reload().
   readonly classLinks: readonly ClassLinks[];
-  // The fields those Classes give its properties; refreshed by reload().
+  // The types its context gives its properties, its closest context and the
+  // context typing each key; refreshed by reload() and adoptTypes().
   readonly fields: readonly TableColumn[];
+  readonly context: string | undefined;
+  readonly typedIn: Readonly<Record<string, string>>;
+  // Takes the types a change to one made the document read.
+  adoptTypes(types: PropertyTypesResponse): void;
   // The text an editor shows: the file minus frontmatter and the lifted
   // `# Heading` (a note), or the whole file (screenplay).
   body(): string;
@@ -201,6 +207,8 @@ export function createDocuments(deps: DocumentsDeps): DocumentsService {
     let toolkits: readonly TextToolkitInfo[] = file.toolkits;
     let classLinks: readonly ClassLinks[] = file.classLinks;
     let fields: readonly TableColumn[] = file.fields;
+    let context = file.context;
+    let typedIn: Readonly<Record<string, string>> = file.typedIn ?? {};
     const listeners = new Set<(event: DocumentEvent) => void>();
 
     function emit(event: DocumentEvent): void {
@@ -339,6 +347,17 @@ export function createDocuments(deps: DocumentsDeps): DocumentsService {
       get fields() {
         return fields;
       },
+      get context() {
+        return context;
+      },
+      get typedIn() {
+        return typedIn;
+      },
+      adoptTypes(types) {
+        fields = types.fields;
+        context = types.context;
+        typedIn = types.typedIn;
+      },
       body: () => bodyText.toString(),
       bodyText: () => bodyText,
       properties: () => properties,
@@ -382,6 +401,8 @@ export function createDocuments(deps: DocumentsDeps): DocumentsService {
         toolkits = fresh.toolkits;
         classLinks = fresh.classLinks;
         fields = fresh.fields;
+        context = fresh.context;
+        typedIn = fresh.typedIn ?? {};
         emit({ kind: "reload" });
         return true;
       },

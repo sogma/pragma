@@ -19,3 +19,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A Select's or List's suggestions (lib/valueSuggestions.ts): a value, then
+   how many notes use it, at the row's end. */
+.context-menu.value-suggestions {
+  max-width: 280px;
+}
+
+.value-suggestion-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.value-suggestions .count-badge {
+  margin-inline-start: auto;
+}

@@ -5,6 +5,7 @@ import {
   type CardTile,
   FIELD_VALUE_TYPES,
   type FieldValueType,
+  isColumnType,
   isScoreMax,
   parseTableLayout,
   type SmallCardTile,
@@ -50,7 +51,7 @@ function readColumn(raw: unknown): TableColumn {
   if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id || typeof raw.label !== "string") {
     throw new Error("Each column of the Table to write needs an id and a label");
   }
-  const types: readonly string[] = FIELD_VALUE_TYPES;
+  const types: readonly string[] = FIELD_VALUE_TYPES.filter(isColumnType);
   if (typeof raw.type !== "string" || !types.includes(raw.type)) {
     throw new Error(`Column "${raw.id}" of the Table to write has no type a Table takes`);
   }

@@ -35,6 +35,24 @@ export function parseFrontmatterYaml(yaml: string): Record<string, unknown> {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
 }
 
+/** Properties as YAML text, `status: draft`, as a clipboard carries them
+ * to any app. */
+export function propertiesYaml(properties: Record<string, unknown>): string {
+  return stringify(properties);
+}
+
+/** The properties YAML text holds, or undefined for text that is no map of
+ * them, a parse error included. */
+export function pastedProperties(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = parse(text);
+    const isMap = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+    return isMap && Object.keys(parsed).length > 0 ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A block's properties, or `{}` and the parser's reason when it doesn't
  * parse, with the line of the file the reason points at. */
 export function readFrontmatterYaml(yaml: string): { data: Record<string, unknown>; error?: string } {

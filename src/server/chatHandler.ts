@@ -45,6 +45,7 @@ import {
   resolveModel,
 } from "../protocol/modelProvider.ts";
 import { attachmentMentions } from "../protocol/pictureRegions.ts";
+import { describePropertyTypes } from "../protocol/propertyTypes.ts";
 import {
   formatRootedPath,
   isLibraryPath,
@@ -86,6 +87,7 @@ import { generationsTool } from "./generationsTool.ts";
 import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
+import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveRootedPath } from "./rootedFiles.ts";
@@ -905,6 +907,9 @@ async function buildSpaceContext(
     sections.push(`## Project context (${readme.path})\n\n${readme.content}`);
   }
 
+  const typed = propertyTypesSection(spaceRoot, context.view === "none" ? "" : addressOf(spaceRoot, context));
+  if (typed) sections.push(typed);
+
   const libraryList = describeLibraries(libraries, linkTo, mode !== "viewing");
   if (libraryList) sections.push(libraryList);
 
@@ -915,6 +920,23 @@ async function buildSpaceContext(
   }
 
   return sections.join("\n\n");
+}
+
+// The types the open place's contexts give frontmatter keys, so a note the
+// model writes there reads as typed. None when nothing types a key.
+function propertyTypesSection(spaceRoot: string, address: string): string | undefined {
+  let place: PlaceTypes;
+  try {
+    place = placeTypes(spaceRoot, address);
+  } catch {
+    return undefined;
+  }
+  const lines = describePropertyTypes(place.types, place.typedIn);
+  if (lines.length === 0) return undefined;
+  return (
+    `## Property types\n\nThe contexts around \`${address || "."}\` type these frontmatter keys. When you set ` +
+    `one in a note here, write its value in that format:\n\n${lines.join("\n")}`
+  );
 }
 
 // What the model is told about tools that aren't pragma's own: which

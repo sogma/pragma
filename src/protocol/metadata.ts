@@ -3,8 +3,8 @@
 // (docs/protocol.md's Metadata section). Pure, so the server and the browser
 // read it alike; the block's reader and writer sit with the Table's.
 import { isListFrontmatterKey } from "./frontmatter.ts";
+import { type PropertyTypes, propertyFields } from "./propertyTypes.ts";
 import {
-  FIELD_VALUE_TYPE_OPTIONS,
   type FieldValueType,
   isClassFile,
   isFlowFile,
@@ -23,12 +23,9 @@ export function isMetadataType(type: FieldValueType): boolean {
   return type !== "media" && type !== "path";
 }
 
-/** The types a key's menu offers, in a column's order. */
-export const METADATA_TYPE_OPTIONS = FIELD_VALUE_TYPE_OPTIONS.filter(({ value }) => isMetadataType(value));
-
-/** The types the block gives its keys, each as a field keyed by its key. */
-export function metadataFields(metadata: readonly MetadataEntry[] | undefined): TableColumn[] {
-  return (metadata ?? []).flatMap(({ key, field }) => (field ? [{ ...field, id: key, label: key }] : []));
+/** A context's types as a block's keys take them: every one but `media`. */
+export function metadataTypes(types: PropertyTypes): TableColumn[] {
+  return propertyFields(types).filter((field) => isMetadataType(field.type));
 }
 
 /** A key's text: its first value, or undefined when it has none. */
@@ -70,17 +67,23 @@ export function metadataProperties(metadata: readonly MetadataEntry[] | undefine
 }
 
 /** A property editor's data as the block, in the editor's order, which keeps
- * a renamed key in its place, each key with the type `fields` gives it. */
+ * a renamed key in its place, each key with the `<dt>` attributes
+ * `attributes` holds for it. */
 export function metadataFromProperties(
   properties: Record<string, unknown>,
-  fields: readonly TableColumn[] = [],
+  attributes: ReadonlyMap<string, [string, string][]> = new Map(),
 ): MetadataEntry[] {
   return Object.entries(properties).map(([key, value]) => {
-    const found = fields.find((each) => each.id === key);
-    if (!found) return { key, values: metadataValues(value) };
-    const { id: _id, label: _label, ...field } = found;
-    return { key, values: metadataValues(value), field };
+    const held = attributes.get(key);
+    return held?.length
+      ? { key, values: metadataValues(value), attributes: held }
+      : { key, values: metadataValues(value) };
   });
+}
+
+/** Each key's `<dt>` attributes, for a save to write back. */
+export function metadataAttributes(metadata: readonly MetadataEntry[] | undefined): Map<string, [string, string][]> {
+  return new Map((metadata ?? []).flatMap(({ key, attributes }) => (attributes ? [[key, attributes]] : [])));
 }
 
 // A value is text: a list's items are its values, and an empty one is none.

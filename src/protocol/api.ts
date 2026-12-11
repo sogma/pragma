@@ -24,6 +24,7 @@ import type {
   CardTile,
   ClassFile,
   DocumentType,
+  FieldDefinition,
   FlowCapabilityDeclaration,
   FlowGraph,
   GenerateResult,
@@ -771,6 +772,38 @@ export interface SpaceTagsResponse {
   problem?: string;
 }
 
+// POST /api/space/property-type — sets one key's type for the place the
+// document `path` sits in, or clears it with `type` null. It is written in
+// the context that types the key already, else in the document's closest
+// context where `here` says so, else in its root's own. Answers with the
+// types the document reads now.
+export interface PropertyTypeRequestBody {
+  path: string;
+  key: string;
+  type: FieldDefinition | null;
+  here?: boolean;
+}
+
+// The types a document reads: each key's, the context folder typing it, and
+// its closest context, every folder rooted.
+export interface PropertyTypesResponse {
+  fields: TableColumn[];
+  typedIn: Record<string, string>;
+  context: string;
+}
+
+// GET /api/space/property-values?path=<rooted document>&key=<key> — the
+// values the other notes the key's type covers there give it, the most used
+// first.
+export interface PropertyValueCount {
+  value: string;
+  count: number;
+}
+
+export interface PropertyValuesResponse {
+  values: PropertyValueCount[];
+}
+
 // ---- /api/space/graph
 
 // What a graph node stands for: a file by its kind, a folder, a tag, or a
@@ -890,8 +923,13 @@ export interface TextFileResponse {
   documentType: DocumentType;
   toolkits: TextToolkitInfo[];
   classLinks: ClassLinks[];
-  // The fields the Classes holding it give its properties, one per key.
+  // The types its context gives its properties, one per key.
   fields: TableColumn[];
+  // The context it sits in, as its scope folder's rooted path, and the
+  // context folder typing each typed key, where a change to its type is
+  // written. Absent where none can be, as in the Trash.
+  context?: string;
+  typedIn?: Record<string, string>;
 }
 
 // Why a Table, Class or Flow opens read-only: `newer-format` names a format
@@ -907,6 +945,11 @@ export interface TableFileResponse {
   version: string;
   name?: string;
   metadata?: MetadataEntry[];
+  // The types its context gives its metadata's keys, and the contexts, as
+  // a text read's `fields`, `context` and `typedIn` are.
+  propertyTypes?: TableColumn[];
+  context?: string;
+  typedIn?: Record<string, string>;
   columns: TableColumn[];
   rows: TableRow[];
   // What the file says it opens as; absent means the list.
@@ -963,6 +1006,11 @@ export interface FlowFileResponse {
   version: string;
   name?: string;
   metadata?: MetadataEntry[];
+  // The types its context gives its metadata's keys, and the contexts, as
+  // a text read's `fields`, `context` and `typedIn` are.
+  propertyTypes?: TableColumn[];
+  context?: string;
+  typedIn?: Record<string, string>;
   graph: FlowGraph;
   // Whether this install shows App mode, which it opens in over the graph's
   // `appModeActive`; absent where it was never switched here.
@@ -988,6 +1036,11 @@ export interface ClassFileResponse extends ClassFile {
   kind: "class";
   path: string;
   revision: string;
+  // Its fields come typed by its own context, whose types its metadata's
+  // keys take too, as a Table's do.
+  propertyTypes?: TableColumn[];
+  context?: string;
+  typedIn?: Record<string, string>;
   // Set only when a host must not save over this file.
   locked?: DocumentLock;
 }

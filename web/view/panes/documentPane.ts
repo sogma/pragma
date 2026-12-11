@@ -83,8 +83,10 @@ import {
   type Backlink,
   type BacklinkMention,
   type FileResponse,
+  fetchPropertyValues,
   fetchSkillFile,
   getBacklinks,
+  postPropertyType,
   type Tab,
   type TabPlace,
 } from "../../core/apiClient.ts";
@@ -1267,7 +1269,18 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       tags: deps.tags,
       path: current?.path,
       context: contextOf(),
-      fields: model.fields,
+      types: {
+        fields: () => model.fields,
+        context: () => model.context,
+        typedIn: () => model.typedIn,
+        allows: (type) => type !== "path",
+        async setType(key, field, here) {
+          model.adoptTypes(await postPropertyType({ path: model.path, key, type: field ?? null, here }));
+          renderProperties();
+        },
+        valuesInUse: async (key) => (await fetchPropertyValues(model.path, key)).values,
+      },
+      dialog: deps.dialog,
     });
   }
 

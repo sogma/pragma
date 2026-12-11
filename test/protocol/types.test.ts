@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENT_FORMAT_MAJOR,
+  dateTimeInstant,
   emptyFieldValue,
   extensionForMediaType,
   FIELD_TYPES,
   FIELD_VALUE_TYPES,
   fileKindForPath,
-  formatTimestamp,
+  formatDateTime,
+  formatDateTimeWithOffset,
   hasKnownKind,
   imageMediaTypeForPath,
+  isColumnType,
   isFlowFile,
   isFountainFile,
   isInlineImage,
@@ -21,8 +24,9 @@ import {
   mediaTypeForPath,
   newRowValue,
   notARasterImage,
+  parseDate,
+  parseDateTime,
   parseFieldValueType,
-  parseTimestamp,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
   rawFileTypeForPath,
@@ -256,9 +260,20 @@ describe("parseFieldValueType", () => {
   });
 });
 
-// docs/protocol.md's Tables section: read leniently, written one way.
-describe("timestamps", () => {
-  const instant = (value: string) => parseTimestamp(value)?.toISOString();
+// docs/protocol.md's Tables section: read leniently, written in clock time.
+describe("dates and times", () => {
+  const instant = (value: string) => {
+    const read = parseDateTime(value);
+    return read && dateTimeInstant(read).toISOString();
+  };
+
+  it("reads a day alone as a date, and refuses anything after it or an impossible day", () => {
+    expect(parseDate("2026-12-11")).toEqual({ year: 2026, month: 12, day: 11 });
+    expect(parseDate(" 2028-02-29 ")).toEqual({ year: 2028, month: 2, day: 29 });
+    for (const value of ["", "2026-02-30", "2026-12-11T10:00", "12/11/2026", "2026-12"]) {
+      expect(parseDate(value), value).toBeUndefined();
+    }
+  });
 
   it("reads a date and time with Z or an offset as the instant it names", () => {
     expect(instant("2026-10-07T12:32:05Z")).toBe("2026-10-07T12:32:05.000Z");
@@ -268,19 +283,59 @@ describe("timestamps", () => {
     expect(instant(" 2026-10-07t12:32:05Z ")).toBe("2026-10-07T12:32:05.000Z");
   });
 
-  it("refuses a time with no zone, a date alone, and an impossible date rather than rolling it over", () => {
-    for (const value of ["", "2026-10-07T12:32:05", "2026-10-07", "2026-02-30T10:00:00Z", "2026-10-07T24:00:00Z"]) {
-      expect(parseTimestamp(value), value).toBeUndefined();
+  it("reads a clock time with no zone, T or a space, seconds or not, in the reader's own zone", () => {
+    expect(parseDateTime("2026-12-11T19:00")).toEqual({
+      year: 2026,
+      month: 12,
+      day: 11,
+      hour: 19,
+      minute: 0,
+      second: 0,
+    });
+    expect(parseDateTime("2026-12-11 19:00:30")?.second).toBe(30);
+    expect(parseDateTime("2026-12-11T19:00:00")?.offset).toBeUndefined();
+    expect(instant("2026-12-11T19:00:00")).toBe(new Date(2026, 11, 11, 19, 0, 0).toISOString());
+  });
+
+  it("refuses a date alone and an impossible date or time rather than rolling it over", () => {
+    for (const value of ["", "2026-10-07", "2026-02-30T10:00:00Z", "2026-10-07T24:00:00Z", "2026-10-07T12:60:00"]) {
+      expect(parseDateTime(value), value).toBeUndefined();
     }
-    expect(parseTimestamp("2026-10-07T12:60:00Z")).toBeUndefined();
-    expect(parseTimestamp("2026-10-07T12:00:00+24:00")).toBeUndefined();
+    expect(parseDateTime("2026-10-07T12:00:00+24:00")).toBeUndefined();
     expect(instant("2028-02-29T00:00:00Z")).toBe("2028-02-29T00:00:00.000Z"); // a leap day is a date
   });
 
-  it("writes UTC to the second, whatever zone or precision it was given", () => {
-    expect(formatTimestamp(new Date("2026-10-07T14:32:05.987+02:00"))).toBe("2026-10-07T12:32:05Z");
-    const written = formatTimestamp(new Date("2026-10-07T12:32:05Z"));
-    expect(parseTimestamp(written)?.toISOString()).toBe("2026-10-07T12:32:05.000Z");
+  it("writes a person's pick as clock time to the second, with no zone", () => {
+    expect(formatDateTime(new Date(2026, 11, 11, 19, 0, 7, 900))).toBe("2026-12-11T19:00:07");
+  });
+
+  it("writes a host's moment as the writer's clock time and offset, naming the same instant", () => {
+    const moment = new Date("2026-10-07T12:32:05Z");
+    const written = formatDateTimeWithOffset(moment);
+    expect(written).toMatch(/^2026-10-0\dT\d{2}:\d{2}:05[+-]\d{2}:\d{2}$/);
+    expect(instant(written)).toBe("2026-10-07T12:32:05.000Z");
+  });
+});
+
+describe("numbers and lists", () => {
+  it("stores a decimal as a number, with a dot and no grouping, and keeps anything else as text", () => {
+    expect(FIELD_TYPES.number.stored("3.5", { type: "number" })).toBe(3.5);
+    expect(FIELD_TYPES.number.stored("-.25", { type: "number" })).toBe(-0.25);
+    expect(FIELD_TYPES.number.stored("1,000", { type: "number" })).toBe("1,000");
+    expect(FIELD_TYPES.number.fits(3.5, { type: "number" })).toBe(true);
+    expect(FIELD_TYPES.number.fits("3.5", { type: "number" })).toBe(false);
+  });
+
+  it("fits a list of plain values, and stores a cell's comma-joined text as one", () => {
+    expect(FIELD_TYPES.list.fits(["a", 2], { type: "list" })).toBe(true);
+    expect(FIELD_TYPES.list.fits("a", { type: "list" })).toBe(false);
+    expect(FIELD_TYPES.list.stored("Anna, Ben,", { type: "list" })).toEqual(["Anna", "Ben"]);
+    expect(FIELD_TYPES.list.stored("", { type: "list" })).toBeUndefined();
+  });
+
+  it("keeps a list out of a Table column's types", () => {
+    expect(isColumnType("list")).toBe(false);
+    expect(isColumnType("date")).toBe(true);
   });
 });
 
@@ -292,13 +347,15 @@ describe("a field's starting value", () => {
   it("is a select's first option, an unticked checkbox, and blank otherwise", () => {
     expect(emptyFieldValue({ type: "select", options: ["Open", "Closed"] })).toBe("Open");
     expect(emptyFieldValue({ type: "checkbox" })).toBe("false");
-    expect(emptyFieldValue({ type: "timestamp" })).toBe("");
+    expect(emptyFieldValue({ type: "datetime" })).toBe("");
     expect(emptyFieldValue({ type: "text" })).toBe("");
   });
 
   it("gives a new row the time it's added only where the column asks for it", () => {
-    expect(newRowValue({ id: "a", label: "A", type: "timestamp", default: "now" }, now)).toBe("2026-10-07T12:32:05Z");
-    expect(newRowValue({ id: "a", label: "A", type: "timestamp" }, now)).toBe("");
+    expect(newRowValue({ id: "a", label: "A", type: "datetime", default: "now" }, now)).toBe(
+      formatDateTimeWithOffset(now),
+    );
+    expect(newRowValue({ id: "a", label: "A", type: "datetime" }, now)).toBe("");
     expect(newRowValue({ id: "a", label: "A", type: "text", default: "now" }, now)).toBe("");
     expect(newRowValue({ id: "a", label: "A", type: "select", options: ["Open"] }, now)).toBe("Open");
   });

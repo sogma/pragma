@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { HTMLElement, parse } from "node-html-parser";
-import { readCardBlock, readFieldColumns, readMetadataBlock, readSmallCardBlock } from "./tableReader.ts";
+import { readCardBlock, readClassFields, readMetadataBlock, readSmallCardBlock } from "./tableReader.ts";
 import type { ClassFile, ClassRule, ClassView } from "./types.ts";
 import { emptyClass, parseTableLayout } from "./types.ts";
 
@@ -38,7 +38,7 @@ export function parseClassFile(raw: string): ClassFile | undefined {
       name: root.querySelector("head > title")?.textContent.trim() || undefined,
       metadata: readMetadataBlock(root),
       filter: readRules(childElements(body, "ul", "filter")[0]),
-      fields: readFieldColumns(root.querySelector("table[data-role=fields] thead") ?? null),
+      fields: readClassFields(root.querySelector("table[data-role=fields] thead") ?? null),
       views: childElements(childElements(body, "ol", "views")[0], "li").map(readView),
       links: paths("links").filter(Boolean),
       ...(card ? { card } : {}),

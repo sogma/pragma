@@ -57,12 +57,12 @@
   cursor: pointer;
 }
 
-/* The timestamp picker: as wide as the browser's date control needs. */
-.timestamp-picker {
+/* The date-and-time picker: as wide as the browser's control needs. */
+.datetime-picker {
   width: max-content;
 }
 
-.timestamp-picker-actions {
+.datetime-picker-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;

@@ -78,7 +78,25 @@ describe("the REST surface", () => {
   it("describes the space and the token's access", async () => {
     const { status, body } = await call("/space");
     expect(status).toBe(200);
-    expect(body).toMatchObject({ visibleFiles: 3, access: "read-only", token: "reader" });
+    expect(body).toMatchObject({ visibleFiles: 3, access: "read-only", token: "reader", propertyTypes: {} });
+  });
+
+  it("gives each context's property types, and none from a folder opening no context", async () => {
+    const types = (entries: Record<string, unknown>) => JSON.stringify({ types: entries });
+    writeFileSync(path.join(space, "_properties.json"), types({ due: { type: "date" } }));
+    for (const folder of ["films", "loose", ".hidden"]) mkdirSync(path.join(space, folder));
+    writeFileSync(path.join(space, "films", "AGENTS.md"), "---\npragma:\n---\n");
+    writeFileSync(
+      path.join(space, "films", "_properties.json"),
+      types({ status: { type: "select", options: ["Cut"] } }),
+    );
+    writeFileSync(path.join(space, "loose", "_properties.json"), types({ mood: { type: "text" } }));
+    writeFileSync(path.join(space, ".hidden", "AGENTS.md"), "---\npragma:\n---\n");
+    writeFileSync(path.join(space, ".hidden", "_properties.json"), types({ code: { type: "text" } }));
+    expect((await call("/space")).body.propertyTypes).toEqual({
+      "": { due: { type: "date" } },
+      films: { status: { type: "select", options: ["Cut"] } },
+    });
   });
 
   it("lists and searches only what is visible", async () => {

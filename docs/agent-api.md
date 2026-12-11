@@ -53,7 +53,7 @@ MCP is for agent harnesses. A caller that is not one — a script, a workflow to
 
 | | |
 |---|---|
-| `GET /space` | Name, how many files are visible, what this token may do |
+| `GET /space` | Name, how many files are visible, what this token may do, and each context's property types |
 | `GET /files` | Every visible file, as space-relative paths; `?folder=` for one folder's |
 | `GET /files/<path>` | One file's text; `?section=` for one section of a note, by its heading |
 | `GET /links/<path>` | What a note or screenplay links to, and the notes that link to it |
@@ -86,7 +86,7 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 
 | Tool | What it returns |
 |---|---|
-| `describe_space` | The space's name, how many files are visible, and whether this token may write |
+| `describe_space` | The space's name, how many files are visible, whether this token may write, and each context's property types |
 | `list_space_files` | Every visible file, as space-relative paths, or one folder's |
 | `search_space_files` | Lines matching a string, across visible documents |
 | `read_space_file` | One file's text, by space-relative path, or one section of a note by its heading |

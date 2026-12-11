@@ -34,6 +34,7 @@ import {
   type FlowNodeInstance,
   isAppletFile,
   isClassFile,
+  isColumnType,
   isFlowFile,
   isTableFile,
   newTableRow,
@@ -381,7 +382,7 @@ function classProblems(content: string): string[] {
 // A column or field the reader would type as text whatever it says, or that
 // a Flow couldn't name.
 function fieldProblems(noun: "column" | "field", groups: HTMLElement[][]): string[] {
-  const types: readonly string[] = FIELD_VALUE_TYPES;
+  const types: readonly string[] = FIELD_VALUE_TYPES.filter((type) => noun === "field" || isColumnType(type));
   const problems: string[] = [];
   for (const elements of groups) {
     const ids = new Set<string>();

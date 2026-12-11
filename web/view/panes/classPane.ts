@@ -10,7 +10,6 @@
 import type { CardMode, SpaceTreeNode } from "../../../src/protocol/api.ts";
 import { cardWithoutField } from "../../../src/protocol/card.ts";
 import {
-  CLASS_FIELD_TYPE_OPTIONS,
   type ClassPlace,
   type ClassRow,
   cellValue,
@@ -52,7 +51,6 @@ import {
   FIELD_TYPES,
   isFlowFile,
   type MetadataEntry,
-  retypeField,
   TABLE_LAYOUTS,
   type TableColumn,
 } from "../../../src/protocol/types.ts";
@@ -122,11 +120,10 @@ import { createRowCard } from "../../rowCard.ts";
 import { contextCardMode } from "../../services/contextPicks.ts";
 import { type DialogHandle, type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
-import { fieldSettingItems } from "../../services/fieldSettings.ts";
 import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSorts.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
-import { createMediaField, mediaImportFor, promptMediaFolder, resolveMediaFolder } from "../../services/mediaField.ts";
-import type { ContextMenuService, MenuItem, MenuRegistry } from "../../services/menus.ts";
+import { createMediaField, mediaImportFor, resolveMediaFolder } from "../../services/mediaField.ts";
+import type { ContextMenuService, MenuRegistry } from "../../services/menus.ts";
 import { createPathField, readPathValue } from "../../services/pathField.ts";
 import type { Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
@@ -565,6 +562,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   const toolbar = createClassToolbar({
+    types: () => open?.file.propertyTypes ?? [],
+    dialog: deps.dialog,
     current: () => {
       const view = currentView();
       return open && view ? { file: open.file, view, editable: editable(), designing } : undefined;
@@ -726,11 +725,12 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     if (shapesView(field.id)) render();
   }
 
-  // A drop lands in the field's folder, read from the Class's, and its
-  // value is written from the note's, as an embed in that note would be.
+  // A drop lands in the field's folder, read from the context folder typing
+  // the key, and its value is written from the note's, as an embed in that
+  // note would be.
   function mediaFolderFor(field: TableColumn, row: ClassRow): string | undefined {
     if (!field.mediaFolder) return undefined;
-    const folder = resolveMediaFolder(classDir(), field.mediaFolder);
+    const folder = resolveMediaFolder(open?.file.typedIn?.[field.id] ?? classDir(), field.mediaFolder);
     if (folder === undefined) return field.mediaFolder;
     const noteDir = dirnameOf(row.path);
     return writePathFrom(noteDir, parseRootedPath(folder), { folder: true });
@@ -765,6 +765,15 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     return button;
   }
 
+  // A value draws by its own file's context: a row from another context
+  // carries that context's types, by which the field reads it there.
+  function typedFor(field: TableColumn, row: ClassRow): TableColumn {
+    if (!row.types) return field;
+    const typed = row.types.find((each) => each.id === field.id);
+    const { id, label, unknownAttributes } = field;
+    return { ...(typed ?? { type: "text" as const }), id, label, ...(unknownAttributes ? { unknownAttributes } : {}) };
+  }
+
   // `locked` holds a value that could otherwise be set: a card's, in Design
   // mode. `reading` is the group's mode, or a row's card's own.
   // A listing's values open in place; a row's card keeps its fields
@@ -779,7 +788,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       reading = deps.isReadingView(),
     }: { multiline?: boolean; locked?: boolean; inPlace?: boolean; reading?: boolean } = {},
   ): HTMLElement {
-    const field = fieldAsRead(defined);
+    const field = fieldAsRead(typedFor(defined, row));
     const value = cellValue(field, rowValue(row, field.id));
     const canSet = writable() && !reading && !locked && settable(row, field);
     // A list has no editor until there is a list type. Tags are a list even
@@ -1022,48 +1031,6 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
 
   // ---- A field's menu, from its column header ----
 
-  function editOptions(field: TableColumn): void {
-    void deps.dialog
-      .prompt({
-        title: `${field.label} options`,
-        message: "Comma-separated, in the order a group shows them. Changing them rewrites no note.",
-        label: "Options",
-        value: (field.options ?? []).join(", "),
-        submitLabel: "Save",
-      })
-      .then((value) => {
-        if (value === null) return;
-        const options = value
-          .split(",")
-          .map((option) => option.trim())
-          .filter(Boolean);
-        change((file) => {
-          const target = findField(file, field.id);
-          if (target) target.options = options;
-        }, "view");
-      });
-  }
-
-  function editMediaFolder(field: TableColumn): void {
-    void promptMediaFolder({
-      dialog: deps.dialog,
-      docDir: classDir(),
-      current: field.mediaFolder ?? "",
-      onOpen: (handle) => {
-        folderPrompt = handle;
-      },
-    }).then((folder) => {
-      folderPrompt = undefined;
-      if (folder === null) return;
-      change((file) => {
-        const target = findField(file, field.id);
-        if (!target) return;
-        if (folder) target.mediaFolder = folder;
-        else delete target.mediaFolder;
-      }, "view");
-    });
-  }
-
   function confirmDeleteField(field: TableColumn): void {
     void deps.dialog
       .confirm({
@@ -1093,9 +1060,6 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       return;
     }
     toolbar.close();
-    // A file's own fact has its type from the file: only its label and where
-    // it shows are the Class's.
-    const typed = isFileField(field.id) ? [] : typeItems(field);
     deps.contextMenu.open({
       anchor,
       ariaLabel: `${field.label} field`,
@@ -1110,7 +1074,6 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
               }, "view"),
             ),
         },
-        ...typed,
         {
           label: "Hide in this view",
           run: () =>
@@ -1123,34 +1086,6 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
         { label: "Delete field", danger: true, run: () => confirmDeleteField(field) },
       ],
     });
-  }
-
-  // A field's type, and what only that type has.
-  function typeItems(field: TableColumn): MenuItem[] {
-    return [
-      {
-        label: "Type",
-        submenu: CLASS_FIELD_TYPE_OPTIONS.map(({ value, label: typeLabel }) => ({
-          label: typeLabel,
-          checked: () => field.type === value,
-          run: () =>
-            change((file) => {
-              const target = findField(file, field.id);
-              if (target && target.type !== value) retypeField(target, value);
-            }, "view"),
-        })),
-      },
-      ...fieldSettingItems(field, {
-        change: (edit) =>
-          change((file) => {
-            const target = findField(file, field.id);
-            if (target) edit(target);
-          }, "view"),
-        dialog: deps.dialog,
-        options: () => editOptions(field),
-        mediaFolder: () => editMediaFolder(field),
-      }),
-    ];
   }
 
   // A header is its field's menu while the Class can change; while
@@ -1657,7 +1592,10 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   }
 
   function showProperties(file: ClassFileResponse): void {
-    properties.show(file.path, file.metadata, { onChange: editable() ? setMetadata : undefined });
+    properties.show(file.path, file.metadata, {
+      onChange: editable() ? setMetadata : undefined,
+      types: { fields: file.propertyTypes, context: file.context, typedIn: file.typedIn },
+    });
   }
 
   return {

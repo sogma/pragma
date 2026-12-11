@@ -13,7 +13,7 @@ export interface DatePickerOptions {
   /** The element the popover points at — placed just below it, flipped
    * above when there isn't room. */
   anchor: HTMLElement;
-  /** Current value. Only a leading `YYYY-MM-DD` is read, so a full timestamp
+  /** Current value. Only a leading `YYYY-MM-DD` is read, so a date and time
    * opens on its own day; anything else opens on today with nothing
    * selected. */
   value: string;

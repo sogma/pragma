@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import { parseTableFile } from "../../../../src/protocol/tableFile.ts";
+import { formatDateTime, formatDateTimeWithOffset } from "../../../../src/protocol/types.ts";
 import { changeTableColumnId, type TableFileResponse } from "../../../../web/core/apiClient.ts";
 import { createDialogService, dialogsOver } from "../../../../web/services/dialog.ts";
 import { createTableView } from "../../../../web/view/panes/tablePane.ts";
@@ -411,7 +412,7 @@ describe("row add/delete", () => {
 });
 
 describe("column add", () => {
-  it("the header's + button opens a popover with the type list alphabetical and Checkbox/checkbox as the default", () => {
+  it("the header's + button opens a popover with the common types first and Text as the default", () => {
     const { tableView, editorTable } = setup();
     tableView.render(sampleFile());
     const addColumnButton = editorTable.querySelector(".data-table-add-column") as HTMLButtonElement;
@@ -420,17 +421,19 @@ describe("column add", () => {
     expect(popover).not.toBeNull();
     const typeSelect = popover.querySelector("select") as HTMLSelectElement;
     expect([...typeSelect.options].map((option) => option.textContent)).toEqual([
-      "Checkbox",
-      "Color",
-      "Integer",
-      "Media",
-      "Path",
-      "Score",
-      "Select",
       "Text",
-      "Timestamp",
+      "Select",
+      "Checkbox",
+      "Date",
+      "Date & Time",
+      "Number",
+      "Integer",
+      "Score",
+      "Media",
+      "Color",
+      "Path",
     ]);
-    expect(typeSelect.value).toBe("checkbox");
+    expect(typeSelect.value).toBe("text");
     expect((popover.querySelector(".popover-field") as HTMLElement).hidden).toBe(true); // options field only shown for "select"
     (popover.querySelector(".action-button") as HTMLButtonElement).click(); // close it, blank name is a no-op
   });
@@ -1088,35 +1091,29 @@ describe("layouts", () => {
   });
 });
 
-describe("timestamp columns", () => {
-  // What a datetime-local control holds for an instant: wall time here.
-  function localValue(date: Date): string {
-    const pad = (value: number) => String(value).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-  }
-
+describe("date and time columns", () => {
   const stampedFile = (added: string, fill = true) =>
     sampleFile({
       columns: [
         { id: "name", label: "Name", type: "text" },
-        { id: "added", label: "Added", type: "timestamp", ...(fill ? { default: "now" as const } : {}) },
+        { id: "added", label: "Added", type: "datetime", ...(fill ? { default: "now" as const } : {}) },
       ],
       rows: [{ values: { name: "Widget", added } }],
     });
 
-  function addTimestampColumn(editorTable: HTMLElement, fill: boolean): void {
+  function addDateTimeColumn(editorTable: HTMLElement, fill: boolean): void {
     (editorTable.querySelector(".data-table-add-column") as HTMLButtonElement).click();
     const popover = document.querySelector(".popover") as HTMLElement;
     const nameInput = popover.querySelector("input") as HTMLInputElement;
     nameInput.value = "Added";
     nameInput.dispatchEvent(new Event("input", { bubbles: true }));
     const typeSelect = popover.querySelector("select") as HTMLSelectElement;
-    typeSelect.value = "timestamp";
+    typeSelect.value = "datetime";
     typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
     const fillField = popover.querySelector(".popover-checkbox") as HTMLElement;
     expect(fillField.hidden).toBe(false);
     const fillBox = fillField.querySelector("input") as HTMLInputElement;
-    expect(fillBox.checked).toBe(true); // ticked to start with
+    expect(fillBox.checked).toBe(false); // unticked to start with
     fillBox.checked = fill;
     (popover.querySelector(".action-button") as HTMLButtonElement).click();
   }
@@ -1126,16 +1123,18 @@ describe("timestamp columns", () => {
     try {
       const { tableView, editorTable, scheduleSave } = setup();
       tableView.render(sampleFile());
-      addTimestampColumn(editorTable, true);
+      addDateTimeColumn(editorTable, true);
       let [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
-      expect(content).toContain('data-field="added" data-type="timestamp" data-default="now"');
+      expect(content).toContain('data-field="added" data-type="datetime" data-default="now"');
       expect(content).toContain("<tr><td>Widget</td><td>false</td><td></td></tr>");
 
       tableView.setDesigning(false);
       (editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
       [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
       expect(content).toMatch(
-        /<tr data-id="r_[0-9a-f]{8}"><td><\/td><td>false<\/td><td>2026-10-07T12:32:05Z<\/td><\/tr>/,
+        new RegExp(
+          `<tr data-id="r_[0-9a-f]{8}"><td></td><td>false</td><td>${formatDateTimeWithOffset(new Date())}</td></tr>`,
+        ),
       );
     } finally {
       vi.useRealTimers();
@@ -1145,15 +1144,15 @@ describe("timestamp columns", () => {
   it("leaves new rows blank when the column isn't filled", () => {
     const { tableView, editorTable, scheduleSave } = setup();
     tableView.render(sampleFile());
-    addTimestampColumn(editorTable, false);
+    addDateTimeColumn(editorTable, false);
     tableView.setDesigning(false);
     (editorTable.querySelector(".data-table-add-row") as HTMLButtonElement).click();
     const [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
-    expect(content).toContain('data-type="timestamp">Added</th>');
+    expect(content).toContain('data-type="datetime">Added</th>');
     expect(content).toMatch(/<tr data-id="r_[0-9a-f]{8}"><td><\/td><td>false<\/td><td><\/td><\/tr>/);
   });
 
-  it("is switched from the column menu, which only a timestamp column offers it on", () => {
+  it("is switched from the column menu, which only a date and time column offers it on", () => {
     const { tableView, editorTable, scheduleSave } = setup();
     tableView.render(stampedFile(""));
     const menus = editorTable.querySelectorAll<HTMLButtonElement>(".data-table-column-menu");
@@ -1166,7 +1165,7 @@ describe("timestamp columns", () => {
     expect(item.getAttribute("aria-checked")).toBe("true");
     item.click();
     const [, content] = scheduleSave.mock.calls.at(-1) as [string, string];
-    expect(content).toContain('data-type="timestamp">Added</th>');
+    expect(content).toContain('data-type="datetime">Added</th>');
     expect(content).toContain("<td>Widget</td><td></td>"); // the row already there is untouched
   });
 
@@ -1174,28 +1173,28 @@ describe("timestamp columns", () => {
     new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
   const lastSaved = (scheduleSave: ReturnType<typeof vi.fn>) => (scheduleSave.mock.calls.at(-1) as [string, string])[1];
   const pickerButton = (label: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>(".timestamp-picker button")].find(
+    [...document.querySelectorAll<HTMLButtonElement>(".datetime-picker button")].find(
       (button) => button.textContent === label,
     ) as HTMLButtonElement;
 
-  it("shows a stored instant as local text, and stores a time picked for it as UTC", () => {
+  it("shows a stored instant as local text, and stores a time picked for it as clock time", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(stampedFile("2026-10-07T12:32:05Z"));
-    const cell = editorTable.querySelector('.is-settable[data-type="timestamp"]') as HTMLElement;
+    const cell = editorTable.querySelector('.is-settable[data-type="datetime"]') as HTMLElement;
     expect(cell.textContent).toBe(display("2026-10-07T12:32:05Z"));
 
     cell.click();
-    const input = document.querySelector('.timestamp-picker input[type="datetime-local"]') as HTMLInputElement;
-    // As an instant, not a string: jsdom spells a whole second with ".000".
-    expect(new Date(input.value).getTime()).toBe(Date.parse("2026-10-07T12:32:05Z"));
-    input.value = localValue(new Date("2027-01-02T03:04:05Z"));
+    const input = document.querySelector('.datetime-picker input[type="datetime-local"]') as HTMLInputElement;
+    // To the minute, in local time.
+    expect(new Date(input.value).getTime()).toBe(Date.parse("2026-10-07T12:32:00Z"));
+    input.value = "2027-01-02T03:04";
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(lastSaved(scheduleSave)).toContain("<td>2027-01-02T03:04:05Z</td>");
-    expect(cell.textContent).toBe(display("2027-01-02T03:04:05Z"));
-    expect(document.querySelector(".timestamp-picker")).not.toBeNull(); // a date, then its time
+    expect(lastSaved(scheduleSave)).toContain("<td>2027-01-02T03:04:00</td>");
+    expect(cell.textContent).toBe(display(new Date(2027, 0, 2, 3, 4).toISOString()));
+    expect(document.querySelector(".datetime-picker")).not.toBeNull(); // a date, then its time
 
     pickerButton("Clear").click();
-    expect(document.querySelector(".timestamp-picker")).toBeNull();
+    expect(document.querySelector(".datetime-picker")).toBeNull();
     expect(lastSaved(scheduleSave)).toContain("<td>Widget</td><td></td>");
     expect(cell.textContent).toBe("");
   });
@@ -1205,20 +1204,20 @@ describe("timestamp columns", () => {
     try {
       const { tableView, editorTable, scheduleSave } = setup(false, false);
       tableView.render(stampedFile("", false));
-      (editorTable.querySelector('.is-settable[data-type="timestamp"]') as HTMLElement).click();
+      (editorTable.querySelector('.is-settable[data-type="datetime"]') as HTMLElement).click();
       pickerButton("Now").click();
-      expect(lastSaved(scheduleSave)).toContain("<td>2026-10-07T12:32:05Z</td>");
+      expect(lastSaved(scheduleSave)).toContain(`<td>${formatDateTime(new Date())}</td>`);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("shows a value that isn't a timestamp as the text it is, and keeps it", () => {
+  it("shows a value that isn't a date and time as the text it is, and keeps it", () => {
     const { tableView, editorTable, scheduleSave } = setup(false, false);
     tableView.render(stampedFile("last Tuesday"));
-    const cell = editorTable.querySelector('.is-settable[data-type="timestamp"]') as HTMLElement;
+    const cell = editorTable.querySelector('.is-settable[data-type="datetime"]') as HTMLElement;
     expect(cell.textContent).toBe("last Tuesday");
-    expect(cell.dataset.tooltip).toBe("Not a time Pragma can read, kept as written");
+    expect(cell.dataset.tooltip).toBe("Not a date Pragma can read, kept as written");
     expect(scheduleSave).not.toHaveBeenCalled();
   });
 
@@ -1229,7 +1228,7 @@ describe("timestamp columns", () => {
     ]) {
       const { tableView, editorTable } = setup(reading, designing);
       tableView.render(stampedFile("2026-10-07T12:32:05Z"));
-      expect(editorTable.querySelector(".data-table-cell-timestamp")).toBeNull();
+      expect(editorTable.querySelector(".data-table-cell-date")).toBeNull();
       expect(editorTable.querySelectorAll("tbody .data-table-value")[1].textContent).toBe(
         display("2026-10-07T12:32:05Z"),
       );

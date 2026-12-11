@@ -13,7 +13,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { FlowInputError } from "../protocol/flowInputs.ts";
 import { isFlowFile } from "../protocol/types.ts";
-import { agentReader, isVisible, visiblePaths } from "./agentSurface.ts";
+import { agentReader, isVisible, visiblePaths, visiblePropertyTypes } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
 import { FlowAlreadyRunningError, type FlowRunOutcome, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
 import { generationsTool } from "./generationsTool.ts";
@@ -97,7 +97,9 @@ function createSpaceMcpServer(
     {
       title: "Describe the space",
       description:
-        "The space this token can reach: its name, how many files are visible, and what this token is allowed to do.",
+        "The space this token can reach: its name, how many files are visible, what this token is allowed to do, " +
+        "and the property types each context folder gives its notes' frontmatter keys (a note reads each key's " +
+        "type from the closest context around it; write a value in its type's format).",
       inputSchema: {},
     },
     async () => {
@@ -111,6 +113,7 @@ function createSpaceMcpServer(
             // can say so instead of discovering it by being refused.
             access: authorized.canWrite ? "read-write" : "read-only",
             token: authorized.token.label,
+            propertyTypes: await visiblePropertyTypes(spaceRoot),
           },
           null,
           2,

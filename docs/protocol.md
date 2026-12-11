@@ -49,7 +49,7 @@ A tool can be written by anyone, including a model, so its file's presence grant
 
 Open tabs, folder folds, grants, and library locations are host state and stay outside the space. Sync carries only space files. Content conventions are:
 
-- In each directory: `_structure.json` for manual order and `_properties.json` for [folder order](#folder-order).
+- In each directory: `_structure.json` for manual order and `_properties.json` for [folder order](#folder-order) and, in a scope's folder, [property types](#property-types).
 - At the space root: `_tags.json` for [declared tags](#declared-tags), `_libraries.json` for [libraries](#addresses-and-libraries), and `_presets.json` for [presets](#presets).
 - In each site folder: `_site.json` and `_queue.json` (see [Publishing](publishing.md)).
 
@@ -122,7 +122,7 @@ A Markdown document's frontmatter is a YAML block at the very top of the file.
 | Remove the last key | Remove the empty block. |
 | Edit a block that cannot be safely spliced | Write the block afresh, as for a flow map. |
 
-Frontmatter remains schema-less except where a rule names a key, such as [tags](#sources), [descriptions](#descriptions), or a [Class field](#class-fields).
+Frontmatter remains schema-less except where a rule names a key, such as [tags](#sources), [descriptions](#descriptions), or a [property type](#property-types).
 
 ### Display titles
 
@@ -214,6 +214,40 @@ Property order:
 - **Comparison.** Numbers and instants compare numerically and come before text. Text compares in natural order ("post 2" before "post 10"), ignoring case. `desc` reverses this.
 - **Ties and missing values.** Entries with equal values keep name order. Entries with no value follow all the others in name order, in either direction.
 - Folders and files are ordered together, not folders first.
+
+### Property types
+
+A [scope](#scopes) types the properties its documents share, frontmatter keys and [metadata](#metadata) keys alike, in the `types` map of the `_properties.json` in its folder:
+
+```json
+{ "types": {
+  "status": { "type": "select", "options": ["To do", "Delivered"] },
+  "due": { "type": "date" }
+} }
+```
+
+- **An entry is a type and that type's settings**: `type` names a [Table column](#table-columns) type, and the settings are `options`, a list, for a `select`; `max` and `reject` for a `score`; `mediaFolder`, read from the entry's folder, and `showName` for a `media`. A type a reader doesn't know, and `path`, which a move would break, read as text.
+- **Read only in a scope's folder**: one in a folder opening no scope types nothing. A library's root is its own scope, so a library's documents type alike in every space.
+- **The closest scope typing a key gives its type**, its entry replacing an outer one whole. An untyped key is text.
+- **`tags`, `description`, `visibility`, `date`, `pragma` and every `file.` fact keep their own types**: an entry for one is ignored.
+- **A writer changes one entry at a time**, against the file as it stands, keeping its other keys and those of an entry it doesn't read while its type stays.
+
+A type decides how a frontmatter value is stored, as plain YAML any Markdown app reads:
+
+| Type | Stored as |
+|---|---|
+| `text`, `select` | a string |
+| `list` | a list of strings |
+| `checkbox` | `true` or `false` |
+| `date` | a string, `YYYY-MM-DD` |
+| `datetime` | a string, under a Table's `datetime` rules |
+| `number` | a number, a dot for decimals |
+| `integer`, `score` | a whole number |
+| `color` | a string, a Table's canonical `#rrggbb` |
+| `media` | a string, a path read and written as an image embed in that note is |
+
+- **Reading is lenient.** A value that isn't its type, such as a list in a `text` key, `wip` in a `select` or `"yes"` in a `checkbox`, shows as the text it is and is never rewritten until it is set. A list shows its items, and only a `list` key sets one.
+- **Changing a type or its options rewrites no document.**
 
 ## Addressing and context
 
@@ -384,13 +418,13 @@ A Table, Class or Flow says what it is about in a `<dl data-role="metadata">` bl
 <dl data-role="metadata">
   <dt>description</dt><dd>Image-generation models to pick from.</dd>
   <dt>tags</dt><dd>studio</dd><dd>reference</dd>
-  <dt data-type="score">rating</dt><dd>4</dd>
+  <dt>rating</dt><dd>4</dd>
 </dl>
 ```
 
 - **A `<dt>` is a key, and the `<dd>`s after it are its values**, grouped as HTML groups a description list: a run of `<dt>`s shares the `<dd>`s that follow it. A value is its element's text, trimmed, and an empty one is no value. A key with one value is text and with several a list, `tags` is a list whatever it holds, and a key with no value is still kept. A key written twice keeps its first group.
 - **Any key may appear.** A host acts only on the keys it names: `description` ([Descriptions](#descriptions)), `tags` ([Tags](#tags)), `visibility` (`architecture.md`'s Privacy section), and a Table's `created` and `modified`, the days it was first and last saved.
-- **A `<dt>` may type its key** with a [Table column](#table-columns)'s attributes, read and written back as a column header's are. Its values stay text, as a cell of that type holds them. No key is typed `media` or `path`: one so written reads as text and is kept. A key typed `text` is written with no type.
+- **A key's type is its [property type](#property-types)**, and its values stay text, as a cell of that type holds them. No metadata key is a `media`: one so typed reads as text. A `<dt>`'s attributes are written back as read, and mean nothing.
 - **A writer keeps every entry**, in order, each with its values in order, and writes the block even when it is empty, so a file's shape never depends on its metadata.
 
 ### Text documents
@@ -402,10 +436,10 @@ A text document is plain prose with a selectable region, acted on in place. It c
 A host's file read returns, for a text document:
 
 ```json
-{ "kind": "text", "path": "...", "content": "...", "documentType": "note", "toolkits": [ ... ], "classLinks": [ ... ], "fields": [ ... ] }
+{ "kind": "text", "path": "...", "content": "...", "documentType": "note", "toolkits": [ ... ], "classLinks": [ ... ], "fields": [ ... ], "context": "...", "typedIn": { ... } }
 ```
 
-Each entry in `toolkits` is a resolved toolkit: `{ classPath, path, name, actions }`, `classPath` being the Class that links it, or the Table itself for a Flow its own links name, and `actions` its buttons, each `{ nodeId, label, comment }`, with no `comment` for a node that has none. Each entry in `classLinks` is `{ classPath, name, paths }`: a Class holding the document, its display name, and the existing [other files](#what-a-class-links) it links, from the root. Each entry in `fields` is a [field](#class-fields) the Classes holding it define for one of its properties, so a host can draw that property as its type; a key two of them define differently, other than by label, has none.
+Each entry in `toolkits` is a resolved toolkit: `{ classPath, path, name, actions }`, `classPath` being the Class that links it, or the Table itself for a Flow its own links name, and `actions` its buttons, each `{ nodeId, label, comment }`, with no `comment` for a node that has none. Each entry in `classLinks` is `{ classPath, name, paths }`: a Class holding the document, its display name, and the existing [other files](#what-a-class-links) it links, from the root. Each entry in `fields` is the [property type](#property-types) of one key, keyed and labeled by the key, so a host can draw that property as its type. `context` is the address of the document's closest scope's folder, and `typedIn` gives each typed key's.
 
 #### Text embeds
 
@@ -471,11 +505,11 @@ A column's id is unique within its Table and never empty; a column breaking that
 | Attribute | Meaning and default |
 |---|---|
 | `data-field` | The column id. |
-| `data-type` | `text`, `select`, `checkbox`, `color`, `integer`, `score`, `media`, `path`, or `timestamp`. Any other value reads as `text`. |
+| `data-type` | `text`, `select`, `checkbox`, `date`, `datetime`, `number`, `integer`, `score`, `media`, `color`, or `path`. Any other value reads as `text`, `list` included: a cell holding several values has no format. |
 | `data-options` | A `select` column's options, comma-separated. |
 | `data-media-folder` | For `media`, the destination for a desktop drop, written as its values are. Absent means the Table's folder. Values are not limited to that folder. |
 | `data-show-name` | For `media`, shows the file's name beside its picture. When absent, only the picture is shown. |
-| `data-default` | For `timestamp`, `"now"` gives a new row the instant it is added. Absent means blank. No other value is defined, and the attribute has no meaning on another type. |
+| `data-default` | For `datetime`, `"now"` gives a new row the moment it is added. Absent means blank. No other value is defined, and the attribute has no meaning on another type. |
 | `data-max` | For `score`, the top of its scale, a whole number from 1 to 10. Absent means 5. |
 | `data-reject` | For `score`, a value may be `-1`, rejected. |
 
@@ -490,13 +524,15 @@ Each `<tbody><tr>` is a row. Cells correspond to columns by position, and each `
 | `text`, `select` | Plain cell text. |
 | `checkbox` | The literal text `"true"` or `"false"`. |
 | `color` | CSS hex `#rgb` or `#rrggbb`, in any case on read; canonical form is lowercase `#rrggbb`. An unmatched value, including a color name or an empty cell, displays no color and is preserved verbatim. |
+| `date` | A day, `YYYY-MM-DD`. |
+| `datetime` | A date and time under the rules below. |
+| `number` | Plain cell text edited through a numeric input, read as a number when it parses: a dot for decimals, no grouping. It is not canonicalized. |
 | `integer` | Plain cell text edited through a numeric input. It is neither parsed nor canonicalized. |
 | `score` | A whole number from 1 to its `data-max`; `0` or an empty cell is no score, and with `data-reject`, `-1` is rejected. Any other value displays as text and is preserved. |
-| `timestamp` | An instant under the timestamp rules below. |
 | `media` | A file reference read as an image embed in a note: relative to the Table's folder, or an explicit `lib:<id>/…` address. A Table inside a library names only files in that library. Empty means no file; a missing file displays as missing and its value is preserved. |
 | `path` | A file or folder reference under the same rules as `media`, with a trailing `/` for a folder. It names an entry to open or pass to a Flow, and a host offers a picker. |
 
-A timestamp is an ISO 8601 date and time with `Z` or a UTC offset. Seconds are optional, a space may replace `T`, and reading is case-insensitive. The canonical form is UTC to the second, such as `2026-10-07T12:32:05Z`; it gives each instant one spelling that sorts as text. A host displays the instant in the viewer's local time. A value without a zone, a date without a time, or an impossible date such as February 30 displays as ordinary text and remains verbatim.
+A `datetime` is an ISO 8601 date and time. Seconds are optional, a space may replace `T`, and reading is case-insensitive. A value a person sets is written in clock time to the second with no zone, such as `2026-12-11T19:00:00`, and shows as written on every machine. A value with `Z` or a UTC offset names that instant and shows in the viewer's local time; a host writing a moment, as `data-default="now"` and a Flow do, writes its own clock time and offset, such as `2026-12-11T14:00:00-05:00`. A value is kept as written until it is set. A date without a time, or an impossible date such as February 30, displays as ordinary text and remains verbatim, as does a `date` with anything after its day.
 
 #### Table views
 
@@ -547,10 +583,10 @@ A row added by a person, [Add Row](flow-nodes.md#addrow) or [Write Table](flow-n
 |---|---|
 | `select` | Its first option. |
 | `checkbox` | `"false"`. |
-| `timestamp` with `data-default="now"` | The instant the row is added. |
+| `datetime` with `data-default="now"` | The moment the row is added. |
 | Any other column | Blank. |
 
-Adding a column gives existing rows the same starting value, except that a `timestamp` remains blank: adding the column establishes no creation time for those rows. Changing a default never rewrites existing rows.
+Adding a column gives existing rows the same starting value, except that a `datetime` remains blank: adding the column establishes no creation time for those rows. Changing a default never rewrites existing rows.
 
 ### Classes
 
@@ -583,9 +619,9 @@ A **Class** defines a group of files, the fields they share, and the views and t
   <table data-role="fields">
     <thead>
       <tr>
-        <th data-field="status" data-type="select" data-options="draft,final">Status</th>
-        <th data-field="cover" data-type="media" data-media-folder="covers">Cover</th>
-        <th data-field="file.modified" data-type="timestamp">Modified</th>
+        <th data-field="status">Status</th>
+        <th data-field="cover">Cover</th>
+        <th data-field="file.modified">Modified</th>
       </tr>
     </thead>
   </table>
@@ -619,7 +655,7 @@ A **Class** defines a group of files, the fields they share, and the views and t
 
 #### Class values
 
-- **A note's values are its frontmatter's keys**, none when its frontmatter doesn't parse. A screenplay's are its title page's, whose keys match in any case; a Table's its [metadata](#metadata)'s, a key typed there held as a field of that type [stores it](#class-fields); and a media file has none. A folder's row reads its `index.md`.
+- **A note's values are its frontmatter's keys**, none when its frontmatter doesn't parse. A screenplay's are its title page's, whose keys match in any case; a Table's its [metadata](#metadata)'s, a typed key held as its [type](#property-types) stores it; and a media file has none. A folder's row reads its `index.md`.
 - **A row's title** is its file's [display title](#display-titles), a screenplay's from its title page. A folder row's is the leading heading of its `index.md`, else the folder's name, and a media file's is its name without extension.
 - **A key starting with `file.` names one of the file's own facts**, never a property, and no Class sets one:
   - `file.name`: its name without extension; a folder row's is the folder's.
@@ -636,26 +672,11 @@ A **Class** defines a group of files, the fields they share, and the views and t
 
 #### Class fields
 
-**The `<thead>` of `<table data-role="fields">` defines a Class's fields as a Table's defines its columns** (see [Table columns](#table-columns)): each attribute, with the `<th>` text as the label, means what it means there, except:
+**The `<thead>` of `<table data-role="fields">` lists a Class's fields**, one `<th>` each: its `data-field` is a key and its text the label. A `<th>`'s other attributes are written back as read, and mean nothing.
 
 - **`data-field` is a key**: one of a row's [values](#class-values), or one of a file's own facts. It holds no comma, since a view lists keys comma-separated.
-- **A field on a file's own fact keeps that fact's type** whatever its `<th>` says, `file.kind` being a `select` of its kinds in the order [Class values](#class-values) lists them. Only its label is the Class's.
-- **A Class has no `path` type**: a move rewrites no note's frontmatter, so a path kept there would break on the first move. One written by hand reads from the note's folder, as a `media` value does.
-- **`data-media-folder` is read from the Class's folder.** A file dropped on a value is copied there, else into the note's own folder.
-
-A field's type decides how a note's frontmatter stores its value, as plain YAML any Markdown app reads:
-
-| Type | Stored as |
-|---|---|
-| `text`, `select` | a string |
-| `checkbox` | `true` or `false` |
-| `integer`, `score` | a whole number |
-| `color` | a string, a Table's canonical `#rrggbb` |
-| `timestamp` | a string, a Table's canonical UTC form |
-| `media` | a string, a path read and written as an image embed in that note is |
-
-- **Reading is lenient.** A value that isn't its field's type, such as a list in a `text` field, `wip` in a `select` or `"yes"` in a `checkbox`, shows as the text it is and is never rewritten until that field is set. A list shows its items, and no list is set.
-- **A missing key is blank.** Adding a field writes nothing, and changing a field's type or options rewrites no note.
+- **A field's type is its key's [property type](#property-types)** where each row sits. A file's own fact keeps that fact's type, `file.kind` being a `select` of its kinds in the order [Class values](#class-values) lists them.
+- **A missing key is blank.** Adding a field writes nothing.
 - **Only a note's values are set**, a folder row's in its `index.md`: never a screenplay's title page, a Table's metadata, a media file, a file's own fact, or a note whose frontmatter doesn't parse.
 - **Setting a value writes one key**, every other key kept as the [frontmatter](#frontmatter) edit rule keeps it. Blank text removes the key, a checkbox is always `true` or `false`, and text that isn't its type's, such as `3a` in an `integer`, is stored as typed.
 

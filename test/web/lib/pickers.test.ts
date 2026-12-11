@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openColorPicker } from "../../../web/lib/colorPicker.ts";
 import { openDatePicker } from "../../../web/lib/datePicker.ts";
+import { createDateField } from "../../../web/lib/dateTimeField.ts";
 import { LOGO_COLORS } from "../../../web/lib/logoColors.ts";
-import { createTimestampField } from "../../../web/lib/timestampField.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -23,10 +23,10 @@ describe("the pickers", () => {
     expect(shown()).toEqual(["popover color-picker"]);
     openDatePicker({ anchor: opener(), value: "", onPick: () => {} });
     expect(shown()).toEqual(["popover date-picker"]);
-    const field = createTimestampField({ value: "", onChange: () => {} });
+    const field = createDateField({ kind: "datetime", value: "", onChange: () => {} });
     document.body.append(field);
     field.click();
-    expect(shown()).toEqual(["popover timestamp-picker"]);
+    expect(shown()).toEqual(["popover datetime-picker"]);
   });
 
   it("close on a pick and hand focus back to what opened them", () => {

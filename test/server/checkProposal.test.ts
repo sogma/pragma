@@ -39,7 +39,8 @@ const APPLET = `<!DOCTYPE html>
 </html>
 `;
 const HELPER = "export const tone = 2;\n";
-const TYPES = "checkbox, color, integer, media, path, score, select, text, timestamp";
+const TYPES = "text, list, select, checkbox, date, datetime, number, integer, score, media, color, path";
+const COLUMN_TYPES = "text, select, checkbox, date, datetime, number, integer, score, media, color, path";
 
 beforeEach(() => {
   space = tempDir("pragma-proposal-");
@@ -297,7 +298,7 @@ describe("checkProposal", () => {
   <table data-role="data">
     <thead><tr>
       <th data-field="name" data-type="text">Name</th>
-      <th data-field="age" data-type="number">Age</th>
+      <th data-field="age" data-type="list">Age</th>
       <th data-type="text">Note</th>
       <th data-field="name" data-type="text">Again</th>
     </tr></thead>
@@ -306,7 +307,7 @@ describe("checkProposal", () => {
 </body>
 </html>`;
     expect(await problemsOf("people.table.html", table)).toEqual([
-      `The column "age" is a "number", a type Pragma doesn't have: ${TYPES}.`,
+      `The column "age" is a "list", a type Pragma doesn't have: ${COLUMN_TYPES}.`,
       'The column "Note" has no data-field id.',
       'Two columns are "name"; an id names one column.',
     ]);
@@ -321,13 +322,13 @@ describe("checkProposal", () => {
 <body>
   <table data-role="fields"><thead><tr>
     <th data-field="status" data-type="select" data-options="draft,shot">Status</th>
-    <th data-field="take" data-type="number">Take</th>
+    <th data-field="take" data-type="decimal">Take</th>
     <th data-field="lens, mm" data-type="text">Lens</th>
   </tr></thead></table>
 </body>
 </html>`;
     expect(await problemsOf("shots.class.html", classFile)).toEqual([
-      `The field "take" is a "number", a type Pragma doesn't have: ${TYPES}.`,
+      `The field "take" is a "decimal", a type Pragma doesn't have: ${TYPES}.`,
       `The field "lens, mm" has a comma in its key, which a view's data-fields can't list.`,
     ]);
     expect(await problemsOf("shots.class.html", "<html><body></body></html>")).toEqual([

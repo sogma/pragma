@@ -46,6 +46,7 @@ describe("scaffoldSpace", () => {
     expect((await readdir(path.join(target, "projects/translation"))).sort()).toEqual([
       "AGENTS.md",
       "README.md",
+      "_properties.json",
       "_structure.json",
       "brochure.md",
       "glossary.table.html",

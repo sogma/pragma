@@ -8,9 +8,9 @@ import { isListFrontmatterKey, PUBLICATION_DATE_KEY } from "../../src/protocol/f
 import type { FieldDefinition, FieldValueType, TableColumn } from "../../src/protocol/types.ts";
 import { normalizeHexColor, scoreOf } from "../../src/protocol/types.ts";
 import { createColorChip, paintColorChip } from "./colorChip.ts";
+import { createDateField, type DateKind, dateValueLabel, openDateValuePicker } from "./dateTimeField.ts";
 import { createInPlaceValue, type InPlaceOpening } from "./inPlaceValue.ts";
 import { createScoreControl } from "./scoreControl.ts";
-import { createTimestampField, openTimestampPicker, timestampLabel } from "./timestampField.ts";
 
 /** The cell controls that live above `lib/`, which a pane hands in: a
  * media value's slot, a path value's, and the color picker's popover. */
@@ -70,8 +70,8 @@ function lockable(edit: FieldControl["cell"]): FieldControl["cell"] {
     context.readOnly ? createFieldValue(column, value) : edit(column, value, context);
 }
 
-function textInput(type: "text" | "number", value: string, context: CellContext): HTMLInputElement {
-  const input = type === "number" ? numberInput(value) : Object.assign(document.createElement("input"), { value });
+function textInput(type: "text" | NumberStep, value: string, context: CellContext): HTMLInputElement {
+  const input = type === "text" ? Object.assign(document.createElement("input"), { value }) : numberInput(value, type);
   input.classList.add("form-input", "form-input-quiet", "data-table-cell-text");
   input.addEventListener(context.options.commit ?? "input", () => context.onChange(input.value));
   return input;
@@ -82,10 +82,13 @@ function textInput(type: "text" | "number", value: string, context: CellContext)
 // is edited as the text it is.
 const NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-function numberInput(value: string): HTMLInputElement {
+// A whole number steps by one; a decimal takes any.
+type NumberStep = "1" | "any";
+
+function numberInput(value: string, step: NumberStep): HTMLInputElement {
   const input = document.createElement("input");
   input.type = value === "" || NUMBER.test(value) ? "number" : "text";
-  if (input.type === "number") input.step = "1";
+  if (input.type === "number") input.step = step;
   input.value = value;
   return input;
 }
@@ -157,11 +160,15 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     inPlace: (_column, { controls }) => ({ pick: controls.pickColor }),
     property: true,
   },
-  integer: {
+  date: dateControl("date"),
+  datetime: dateControl("datetime"),
+  integer: numberControl("1"),
+  // Its items as a cell's text, joined by commas.
+  list: {
     show: showText,
-    cell: lockable((_column, value, context) => textInput("number", value, context)),
-    inPlace: () => ({ over: numberInput }),
-    property: true,
+    cell: lockable((_column, value, context) => textInput("text", value, context)),
+    inPlace: () => ({ over: (value) => Object.assign(document.createElement("input"), { value }) }),
+    property: false,
   },
   // A media or path value is always its slot, which takes the lock itself.
   media: {
@@ -169,6 +176,7 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     cell: (column, value, { onChange, readOnly, controls }) => controls.media(column, value, readOnly, onChange),
     property: false,
   },
+  number: numberControl("any"),
   path: {
     show: showText,
     cell: (_column, value, { onChange, readOnly, controls }) => controls.path(value, readOnly, onChange),
@@ -224,17 +232,29 @@ const FIELD_CONTROLS: { readonly [Type in FieldValueType]: FieldControl } = {
     }),
     property: false,
   },
-  timestamp: {
+};
+
+function numberControl(step: NumberStep): FieldControl {
+  return {
+    show: showText,
+    cell: lockable((_column, value, context) => textInput(step, value, context)),
+    inPlace: () => ({ over: (value) => numberInput(value, step) }),
+    property: true,
+  };
+}
+
+function dateControl(kind: DateKind): FieldControl {
+  return {
     show(el, _field, value) {
-      const label = timestampLabel(value);
+      const label = dateValueLabel(kind, value);
       el.textContent = label.text;
       el.dataset.tooltip = label.title;
     },
-    cell: lockable((_column, value, { onChange }) => createTimestampField({ value, onChange })),
-    inPlace: () => ({ pick: openTimestampPicker }),
+    cell: lockable((_column, value, { onChange }) => createDateField({ kind, value, onChange })),
+    inPlace: () => ({ pick: (anchor, value, onPick) => openDateValuePicker(kind, anchor, value, onPick) }),
     property: true,
-  },
-};
+  };
+}
 
 /** The field a property is drawn with, of those its document's Classes or
  * its own block give it: one whose type draws in properties, while the

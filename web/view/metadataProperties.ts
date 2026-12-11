@@ -1,20 +1,21 @@
 // The Properties tab of a Table, Flow or Class: its whole metadata
 // block, description included, edited as a note's frontmatter is
-// (docs/protocol.md's Metadata section). The block may give a key a type,
-// set from the key's menu.
+// (docs/protocol.md's Metadata section). Its keys take their context's
+// types, set from a key's menu.
 import {
-  METADATA_TYPE_OPTIONS,
-  metadataFields,
+  isMetadataType,
+  metadataAttributes,
   metadataFromProperties,
   metadataProperties,
 } from "../../src/protocol/metadata.ts";
-import { type FieldValueType, type MetadataEntry, retypeField, type TableColumn } from "../../src/protocol/types.ts";
+import type { MetadataEntry, TableColumn } from "../../src/protocol/types.ts";
+import { fetchPropertyValues, postPropertyType } from "../core/apiClient.ts";
+import type { PropertyTypePlace } from "../lib/propertyKeyMenu.ts";
 import { paintTagPills } from "../lib/tagPill.ts";
 import type { TagSource } from "../lib/tagSuggestions.ts";
 import { renderFrontmatter } from "../markdownRender.ts";
 import type { DialogService } from "../services/dialog.ts";
-import { fieldSettingItems } from "../services/fieldSettings.ts";
-import type { ContextMenuService, MenuItem } from "../services/menus.ts";
+import type { ContextMenuService } from "../services/menus.ts";
 import type { createPropertyEditor } from "./propertyEditor.ts";
 
 export interface MetadataPropertiesDeps {
@@ -23,6 +24,17 @@ export interface MetadataPropertiesDeps {
   tags: TagSource;
   // Asks for a type's settings, such as a select's options.
   dialog: DialogService;
+  // Sets a key's type, as the server writes it: injected so a test needn't
+  // reach a server.
+  setPropertyType?: typeof postPropertyType;
+  propertyValues?: typeof fetchPropertyValues;
+}
+
+/** The types the file's context gives its keys, as its read sent them. */
+export interface MetadataTypes {
+  fields?: readonly TableColumn[];
+  context?: string;
+  typedIn?: Readonly<Record<string, string>>;
 }
 
 export interface MetadataShowOptions {
@@ -30,6 +42,7 @@ export interface MetadataShowOptions {
   onChange?: (metadata: MetadataEntry[]) => void;
   // Keys the host sets itself, shown but never edited.
   readOnlyKeys?: readonly string[];
+  types?: MetadataTypes;
 }
 
 export interface MetadataProperties {
@@ -45,14 +58,18 @@ export function createMetadataProperties(deps: MetadataPropertiesDeps): Metadata
   section.hidden = true;
   const body = document.createElement("div");
   section.append(body);
+  const setPropertyType = deps.setPropertyType ?? postPropertyType;
 
   return {
     section,
-    show(path, metadata, { onChange, readOnlyKeys }) {
+    show(path, metadata, { onChange, readOnlyKeys, types }) {
       const data = metadataProperties(metadata);
-      // The block's types, by key, which the rows draw with and every save
-      // writes back; a rename or removal carries its key's along.
-      const fields = metadataFields(metadata);
+      // Each key's `<dt>` attributes, which every save writes back; a rename
+      // carries its key's along.
+      const attributes = metadataAttributes(metadata);
+      let fields = (types?.fields ?? []).filter((field) => isMetadataType(field.type));
+      let typedIn = types?.typedIn ?? {};
+      let context = types?.context;
       const markEmpty = () => section.toggleAttribute("data-empty", Object.keys(data).length === 0);
       section.hidden = false;
       markEmpty();
@@ -61,7 +78,21 @@ export function createMetadataProperties(deps: MetadataPropertiesDeps): Metadata
         paintTagPills(body, deps.tags);
         return;
       }
-      const save = () => onChange(metadataFromProperties(data, fields));
+      const save = () => onChange(metadataFromProperties(data, attributes));
+      const place: PropertyTypePlace = {
+        fields: () => fields,
+        context: () => context,
+        typedIn: () => typedIn,
+        allows: isMetadataType,
+        async setType(key, field, here) {
+          const answer = await setPropertyType({ path, key, type: field ?? null, here });
+          fields = answer.fields.filter((each) => isMetadataType(each.type));
+          typedIn = answer.typedIn;
+          context = answer.context;
+          editor.render();
+        },
+        valuesInUse: async (key) => (await (deps.propertyValues ?? fetchPropertyValues)(path, key)).values,
+      };
       const editor = deps.createPropertyEditor(body, data, save, {
         contextMenu: deps.contextMenu,
         tags: deps.tags,
@@ -69,81 +100,16 @@ export function createMetadataProperties(deps: MetadataPropertiesDeps): Metadata
         textValues: true,
         readOnlyKeys,
         onStructuralChange: markEmpty,
-        fields,
-        keyItems: (key) => typeItems(key),
+        types: place,
+        dialog: deps.dialog,
         onKeyRenamed: (from, to) => {
-          const field = fields.find((each) => each.id === from);
-          if (field) Object.assign(field, { id: to, label: to });
+          const held = attributes.get(from);
+          attributes.delete(from);
+          if (held) attributes.set(to, held);
         },
-        onKeyRemoved: (key) => {
-          const at = fields.findIndex((each) => each.id === key);
-          if (at !== -1) fields.splice(at, 1);
-        },
+        onKeyRemoved: (key) => attributes.delete(key),
       });
       editor.render();
-
-      // Saved at once and drawn again, so the key's control follows its type.
-      // Text is a key with no type.
-      function setType(key: string, type: FieldValueType): void {
-        const at = fields.findIndex((each) => each.id === key);
-        if (type === "text") {
-          if (at !== -1) fields.splice(at, 1);
-        } else if (at === -1) fields.push({ id: key, type, label: key });
-        else retypeField(fields[at], type);
-        save();
-        editor.render();
-      }
-
-      function changed(field: TableColumn, edit: (field: TableColumn) => void): void {
-        edit(field);
-        save();
-        editor.render();
-      }
-
-      // A type this build doesn't know reads as text, but checks no type.
-      function typeItems(key: string): MenuItem[] {
-        const field = fields.find((each) => each.id === key);
-        const current = field?.unknownType ? undefined : (field?.type ?? "text");
-        const settings = field
-          ? fieldSettingItems(field, {
-              change: (edit) => changed(field, edit),
-              dialog: deps.dialog,
-              options: () => askOptions(field),
-              noRows: true,
-            })
-          : [];
-        return [
-          {
-            label: "Type",
-            submenu: METADATA_TYPE_OPTIONS.map(({ value, label }) => ({
-              label,
-              checked: () => current === value,
-              run: () => setType(key, value),
-            })),
-          },
-          ...settings,
-        ];
-      }
-
-      function askOptions(field: TableColumn): void {
-        void deps.dialog
-          .prompt({
-            title: `${field.id} options`,
-            message: "Comma-separated, in the order the menu shows them.",
-            label: "Options",
-            value: (field.options ?? []).join(", "),
-            submitLabel: "Save",
-          })
-          .then((value) => {
-            if (value === null) return;
-            changed(field, (each) => {
-              each.options = value
-                .split(",")
-                .map((option) => option.trim())
-                .filter(Boolean);
-            });
-          });
-      }
     },
     clear() {
       section.hidden = true;

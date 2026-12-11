@@ -1,4 +1,4 @@
-import { cardBlock, escapeHtml, fieldHeaderCell, linksBlock, metadataBlock, smallCardBlock } from "./tableHtml.ts";
+import { cardBlock, classFieldCell, escapeHtml, linksBlock, metadataBlock, smallCardBlock } from "./tableHtml.ts";
 import type { ClassFile, ClassRule, ClassView } from "./types.ts";
 
 // Pure string-building, isomorphic as a Table's serializer is, and
@@ -28,7 +28,7 @@ function view(view: ClassView): string {
  * its arrays hold. */
 export function serializeClassFile(file: ClassFile): string {
   const filter = file.filter.map((each) => rule(each, "    ")).join("");
-  const fields = file.fields.map(fieldHeaderCell).join("");
+  const fields = file.fields.map(classFieldCell).join("");
   const views = file.views.map(view).join("");
 
   return `<!DOCTYPE html>

@@ -14,8 +14,8 @@ import type {
   TableRow,
 } from "../../../src/protocol/types.ts";
 import {
+  COLUMN_TYPE_OPTIONS,
   emptyFieldValue,
-  FIELD_VALUE_TYPE_OPTIONS,
   isFlowFile,
   isTableLayout,
   newTableRow,
@@ -100,7 +100,7 @@ function openAddColumnPopover(
     title: "Add column",
     nameLabel: "Column name",
     typeLabel: "Column type",
-    types: FIELD_VALUE_TYPE_OPTIONS,
+    types: COLUMN_TYPE_OPTIONS,
     onSubmit: ({ label, type, options, default: fill, max, reject }) => {
       // No id field: the name implies a fair one, and the column's menu
       // changes it, so typing one here isn't worth the friction.
@@ -383,7 +383,7 @@ export function createTableView(deps: TableViewDeps): TableView {
   // row's cell count, so there's no narrower update worth doing.
   //
   // Backfills the rows already there with the type's empty value, never a
-  // new row's: the moment a timestamp column appeared is no time they were
+  // new row's: the moment a date-and-time column appeared is no time they were
   // added at.
   function addColumn(column: TableColumn): void {
     if (!activeTable) return;
@@ -1325,6 +1325,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     properties.show(file.path, file.metadata, {
       onChange: editable ? (metadata) => view.setMetadata(metadata) : undefined,
       readOnlyKeys: TABLE_DATE_KEYS,
+      types: { fields: file.propertyTypes, context: file.context, typedIn: file.typedIn },
     });
   }
 

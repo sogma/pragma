@@ -8,6 +8,7 @@ import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { formatDateTimeWithOffset } from "../../src/protocol/types.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
@@ -307,8 +308,8 @@ describe("adding a row", () => {
       { id: "image", label: "Image", type: "media" },
       { id: "keep", label: "Keep", type: "checkbox" },
       { id: "status", label: "Status", type: "select", options: ["Draft", "Final"] },
-      { id: "added", label: "Added", type: "timestamp", default: "now" },
-      { id: "due", label: "Due", type: "timestamp" },
+      { id: "added", label: "Added", type: "datetime", default: "now" },
+      { id: "due", label: "Due", type: "datetime" },
     ],
     rows: [{ values: { prompt: "first", image: "", keep: "false", status: "Final", added: "", due: "" } }],
   });
@@ -360,7 +361,7 @@ describe("adding a row", () => {
       });
       expect(result).toEqual({ path: "renders/log.table.html" });
       expect(lastRow()).toBe(
-        "<tr><td>a red door</td><td></td><td>false</td><td>Draft</td><td>2026-10-07T12:32:05Z</td><td></td></tr>",
+        `<tr><td>a red door</td><td></td><td>false</td><td>Draft</td><td>${formatDateTimeWithOffset(new Date("2026-10-07T12:32:05Z"))}</td><td></td></tr>`,
       );
       const written = readFileSync(logPath(), "utf8");
       expect(written).toContain("<dt>created</dt><dd>2026-01-01</dd>");
@@ -993,7 +994,7 @@ describe("writing a Table", () => {
       { id: "name", label: "Shot", type: "text" as const },
       { id: "framing", label: "Framing", type: "select" as const, options: ["WS", "MS"] },
       { id: "frame", label: "Frame", type: "media" as const },
-      { id: "added", label: "Added", type: "timestamp" as const, default: "now" as const },
+      { id: "added", label: "Added", type: "datetime" as const, default: "now" as const },
     ],
     layout: "cards" as const,
     card: [{ field: "frame", columns: 3, rows: 3 }, { heading: "Camera" }, { field: "framing" }],
@@ -1051,9 +1052,22 @@ describe("writing a Table", () => {
         rows: [
           {
             id: first,
-            values: { name: "111A", framing: "MS", frame: "../frames/111A.png", added: "2026-11-30T12:32:05Z" },
+            values: {
+              name: "111A",
+              framing: "MS",
+              frame: "../frames/111A.png",
+              added: formatDateTimeWithOffset(new Date("2026-11-30T12:32:05Z")),
+            },
           },
-          { id: second, values: { name: "111B", framing: "WS", frame: "", added: "2026-11-30T12:32:05Z" } },
+          {
+            id: second,
+            values: {
+              name: "111B",
+              framing: "WS",
+              frame: "",
+              added: formatDateTimeWithOffset(new Date("2026-11-30T12:32:05Z")),
+            },
+          },
         ],
       }),
     );

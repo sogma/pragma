@@ -3,7 +3,7 @@
 // filled and a select type has at least one option. The disabled button is
 // the only validity feedback, on purpose: no separate message.
 //
-// A `timestamp` also gets the choice of filling new rows with the time they
+// A `datetime` also gets the choice of filling new rows with the time they
 // are added, and a `score` its max and whether a value can be rejected.
 //
 // The opener owns everything around the form — appending it, placing it
@@ -25,7 +25,7 @@ export interface FieldPopoverSpec {
   suggestions?: readonly string[];
   acceptsName?: (name: string) => boolean;
   // `options` is present only for a `select` type, and then never empty;
-  // `default` only for a `timestamp`; `max` and `reject` only for a `score`,
+  // `default` only for a `datetime`; `max` and `reject` only for a `score`,
   // `max` left out at its default.
   onSubmit: (values: FieldPopoverValues) => void;
   onCancel: () => void;
@@ -91,11 +91,10 @@ export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
   optionsField.hidden = true;
   optionsField.append(optionsInput);
 
-  // Ticked to start with: a column made a timestamp is most often a record
-  // of when each row arrived.
+  // Unticked to start with: a date and time is as often set by hand as a
+  // record of when each row arrived.
   const nowInput = document.createElement("input");
   nowInput.type = "checkbox";
-  nowInput.checked = true;
   const nowField = document.createElement("label");
   nowField.className = "popover-checkbox";
   nowField.hidden = true;
@@ -138,7 +137,7 @@ export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
   typeSelect.addEventListener("change", () => {
     setFieldTypeIcon(typeIcon, parseFieldValueType(typeSelect.value));
     optionsField.hidden = typeSelect.value !== "select";
-    nowField.hidden = typeSelect.value !== "timestamp";
+    nowField.hidden = typeSelect.value !== "datetime";
     maxField.hidden = typeSelect.value !== "score";
     rejectField.hidden = typeSelect.value !== "score";
     syncValidity();
@@ -155,7 +154,7 @@ export function createFieldPopover(spec: FieldPopoverSpec): FieldPopover {
         .map((option) => option.trim())
         .filter(Boolean);
     }
-    if (type === "timestamp" && nowInput.checked) values.default = "now";
+    if (type === "datetime" && nowInput.checked) values.default = "now";
     const max = Number(maxInput.value);
     if (type === "score" && max !== SCORE_MAX) values.max = max;
     if (type === "score" && rejectInput.checked) values.reject = true;

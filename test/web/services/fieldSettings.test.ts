@@ -31,7 +31,7 @@ describe("fieldSettingItems", () => {
     };
     expect(of("media")).toEqual(["Show name", "Media folder…"]);
     expect(of("select")).toEqual(["Options…"]);
-    expect(of("timestamp")).toEqual(["Fill new rows with the time added"]);
+    expect(of("datetime")).toEqual(["Fill new rows with the time added"]);
     expect(of("score")).toEqual(["Max…", "Can be rejected"]);
     for (const type of ["checkbox", "color", "integer", "path", "text"] as const) expect(of(type)).toEqual([]);
   });
@@ -72,7 +72,7 @@ describe("fieldSettingItems", () => {
 
 describe("a field with no rows", () => {
   it("offers no setting that fills new rows", () => {
-    const field: TableColumn = { id: "due", type: "timestamp", label: "Due" };
+    const field: TableColumn = { id: "due", type: "datetime", label: "Due" };
     expect(fieldSettingItems(field, { ...hooks(field).given, noRows: true })).toEqual([]);
   });
 });

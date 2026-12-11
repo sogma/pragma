@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, tool } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
@@ -249,6 +249,30 @@ describe("runChatOn", () => {
     expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
       "## Project context (project/README.md)\n\nThe project.\n\n## Probe (project)\n\nStarted in project.",
     );
+  });
+
+  it("tells the model the types the open note's contexts give its keys, and nothing where none are", async () => {
+    const films = path.join(spaceRoot, "films");
+    await mkdir(films);
+    await writeFile(path.join(films, "AGENTS.md"), "---\npragma:\n---\n", "utf8");
+    await writeFile(path.join(spaceRoot, "_properties.json"), JSON.stringify({ types: { due: { type: "date" } } }));
+    await writeFile(
+      path.join(films, "_properties.json"),
+      JSON.stringify({ types: { status: { type: "select", options: ["Cut", "Final"] } } }),
+    );
+    await writeFile(path.join(films, "cut.md"), "# Cut\n", "utf8");
+    const typed = scripted([{ text: "ok" }]);
+    await runChatOn(typed, spaceRoot, { view: "document", filePath: path.join(films, "cut.md") }, [], "hi");
+    expect(String(typed.doStreamCalls[0].prompt[0].content)).toContain(
+      "## Property types\n\nThe contexts around `films/cut.md` type these frontmatter keys. When you set one in a " +
+        "note here, write its value in that format:\n\n- `due`: Date (YYYY-MM-DD)\n" +
+        "- `status`: Select (one of: Cut, Final), from `films`",
+    );
+
+    await rm(path.join(spaceRoot, "_properties.json"));
+    const plain = scripted([{ text: "ok" }]);
+    await runChatOn(plain, spaceRoot, { view: "document", filePath: notePath }, [], "hi");
+    expect(String(plain.doStreamCalls[0].prompt[0].content)).not.toContain("## Property types");
   });
 
   it("asks for the turn's effort level, with room for its thinking, and for none without one", async () => {

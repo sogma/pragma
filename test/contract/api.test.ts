@@ -501,7 +501,8 @@ describe("API contract", () => {
         { property: "file.folder", test: "within", values: ["."] },
         { property: "tags", test: "has", values: ["shot"] },
       ],
-      fields: [{ id: "status", type: "select", label: "Status", options: ["draft", "shot"] }],
+      // No context types `status`, so it reads as text: a Class gives no type.
+      fields: [{ id: "status", type: "text", label: "Status" }],
       views: [{ name: "Board", layout: "cards", groupBy: "status", filter: [] }],
     });
     expect(body.locked).toBeUndefined();
@@ -4168,13 +4169,15 @@ describe("API contract — space class", () => {
         name: "Cast",
         metadata: [
           { key: "status", values: ["final"] },
-          { key: "rating", values: ["4"], field: { type: "score" } },
+          { key: "rating", values: ["4"] },
           { key: "tags", values: ["studio"] },
         ],
         columns: [{ id: "name", type: "text", label: "Name" }],
         rows: [],
       }),
     );
+    // The space's context types `rating`, which reads the Table's "4" as a score.
+    await place("_properties.json", JSON.stringify({ types: { rating: { type: "score" } } }));
     await place("col/kinds/g.flow.html", "");
     await place("col/kinds/h.txt", "plain");
     await place("col/kinds/i.table.html", "");
@@ -4291,6 +4294,77 @@ describe("API contract — space class", () => {
 
 // POST /api/space/duplicate — its own space, because the step-around names
 // it hands back depend on what else is in the folder.
+describe("API contract — property types", () => {
+  let testServer: TestServer;
+
+  beforeAll(async () => {
+    testServer = await startTestServer();
+    await place("films/AGENTS.md", "---\npragma:\n---\n");
+    await place("films/a.md", "---\nstatus: Cut\n---\n");
+    await place("films/b.md", "---\nstatus: Cut\n---\n");
+    await place("films/c.md", "---\nstatus: Final\n---\n");
+  });
+
+  afterAll(async () => {
+    await testServer.close();
+  });
+
+  async function place(relative: string, content: string): Promise<void> {
+    const absolute = path.join(testServer.spaceRoot, relative);
+    await mkdir(path.dirname(absolute), { recursive: true });
+    await writeFile(absolute, content);
+  }
+
+  const setType = (body: Record<string, unknown>) =>
+    fetch(`${testServer.baseUrl}/api/space/property-type`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "films/a.md", ...body }),
+    });
+  const typesIn = async (folder: string) =>
+    JSON.parse(await readFile(path.join(testServer.spaceRoot, folder, "_properties.json"), "utf8")).types;
+
+  it("types a key in the note's context or the space's, and answers with the note's types", async () => {
+    const here = await setType({ key: "status", type: { type: "select", options: ["Cut", "Final"] }, here: true });
+    expect(here.status).toBe(200);
+    expect(await here.json()).toEqual({
+      fields: [{ id: "status", label: "status", type: "select", options: ["Cut", "Final"] }],
+      typedIn: { status: "films" },
+      context: "films",
+    });
+    expect(await typesIn("films")).toEqual({ status: { type: "select", options: ["Cut", "Final"] } });
+
+    await setType({ key: "due", type: { type: "date" }, here: false });
+    expect(await typesIn(".")).toEqual({ due: { type: "date" } });
+
+    // A key typed in a context changes there, whatever the check says.
+    const moved = await (await setType({ key: "status", type: { type: "text" }, here: false })).json();
+    expect(moved.typedIn).toEqual({ status: "films", due: "" });
+
+    const cleared = await (await setType({ key: "status", type: null })).json();
+    expect(cleared.typedIn).toEqual({ due: "" });
+  });
+
+  it("refuses a fixed key, a type it doesn't know, and any method but POST", async () => {
+    expect((await setType({ key: "tags", type: { type: "select" } })).status).toBe(400);
+    expect((await setType({ key: "mood", type: { type: "vibe" } })).status).toBe(400);
+    expect((await setType({ key: " ", type: { type: "text" } })).status).toBe(400);
+    expect((await fetch(`${testServer.baseUrl}/api/space/property-type`)).status).toBe(405);
+  });
+
+  it("counts the values the other notes give a key, the most used first", async () => {
+    const values = async (query: string) =>
+      (await fetch(`${testServer.baseUrl}/api/space/property-values?${query}`)).json();
+    expect(await values("path=films/new.md&key=status")).toEqual({
+      values: [
+        { value: "Cut", count: 2 },
+        { value: "Final", count: 1 },
+      ],
+    });
+    expect((await fetch(`${testServer.baseUrl}/api/space/property-values?path=films/a.md`)).status).toBe(400);
+  });
+});
+
 describe("API contract — space duplicate", () => {
   let testServer: TestServer;
 
@@ -5061,7 +5135,7 @@ describe("API contract — toolkits", () => {
         fields: [
           { id: "rating", type: "score", label: "Rating" },
           { id: "status", type: "select", label: "Status", options: ["draft", "final"] },
-          { id: "file.modified", type: "timestamp", label: "Modified" },
+          { id: "file.modified", type: "datetime", label: "Modified" },
         ],
         views: [],
         links: ["tools/rewrite.flow.html", "tools/missing.flow.html"],
@@ -5087,6 +5161,15 @@ describe("API contract — toolkits", () => {
     await mkdir(path.join(root, "songs", "chico", "lyrics", "moon"), { recursive: true });
     await mkdir(path.join(root, "songs", "chico", "notes"), { recursive: true });
     await writeFile(path.join(root, "songs", "AGENTS.md"), "---\npragma:\n---\n\nSongs.\n");
+    // The space types `rating` and `status`; the songs context gives `status` its own options.
+    await writeFile(
+      path.join(root, "_properties.json"),
+      JSON.stringify({ types: { rating: { type: "score" }, status: { type: "select", options: ["draft", "final"] } } }),
+    );
+    await writeFile(
+      path.join(root, "songs", "_properties.json"),
+      JSON.stringify({ types: { status: { type: "select", options: ["final"] } } }),
+    );
     await writeFile(
       path.join(root, "songs", "tools", "lyrics.class.html"),
       serializeClassFile({
@@ -5315,18 +5398,26 @@ describe("API contract — toolkits", () => {
     expect(await classLinks("saga/story/plot.md")).toEqual([]);
   });
 
-  it("types a row's properties by the fields its Classes give them, and no key two define differently", async () => {
-    const fields = async (docPath: string) =>
-      (await (await fetch(`${testServer.baseUrl}/api/file?path=${encodeURIComponent(docPath)}`)).json()).fields;
+  it("types a note's properties by its contexts' types, the closest one's winning", async () => {
+    const read = async (docPath: string) =>
+      (await fetch(`${testServer.baseUrl}/api/file?path=${encodeURIComponent(docPath)}`)).json();
 
-    expect(await fields("draft.md")).toEqual([
-      { id: "rating", type: "score", label: "Rating" },
-      { id: "status", type: "select", label: "Status", options: ["draft", "final"] },
-    ]);
-    // The lyrics Class scores it alike under another label, and offers
-    // other options.
-    expect(await fields("songs/chico/lyrics/sun.md")).toEqual([{ id: "rating", type: "score", label: "Rating" }]);
-    expect(await fields("songs/chico/notes/idea.md")).toEqual([]);
+    expect(await read("draft.md")).toMatchObject({
+      fields: [
+        { id: "rating", type: "score", label: "rating" },
+        { id: "status", type: "select", label: "status", options: ["draft", "final"] },
+      ],
+      context: "",
+      typedIn: { rating: "", status: "" },
+    });
+    expect(await read("songs/chico/lyrics/sun.md")).toMatchObject({
+      fields: [
+        { id: "rating", type: "score", label: "rating" },
+        { id: "status", type: "select", label: "status", options: ["final"] },
+      ],
+      context: "songs",
+      typedIn: { rating: "", status: "songs" },
+    });
   });
 
   it("derives readCurrentDocument from a Current Document node, and nothing for Replace Selection", async () => {

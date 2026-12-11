@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, type Mock, vi } from "vitest";
 import type { TableColumn } from "../../../src/protocol/types.ts";
+import { dateLabel } from "../../../web/lib/dateText.ts";
 import { type CellControls, createCell, createFieldValue } from "../../../web/lib/fieldValue.ts";
 
 const display = (iso: string) =>
@@ -59,14 +60,25 @@ describe("createFieldValue", () => {
     expect(createFieldValue({ type: "color" }, "").textContent).toBe("");
   });
 
-  it("draws a timestamp in local time, and one it can't read as written with a tooltip saying so", () => {
-    expect(createFieldValue({ type: "timestamp" }, "2026-10-07T12:32:05Z").textContent).toBe(
+  it("draws a date and time in local time, and one it can't read as written with a tooltip saying so", () => {
+    expect(createFieldValue({ type: "datetime" }, "2026-10-07T12:32:05Z").textContent).toBe(
       display("2026-10-07T12:32:05Z"),
     );
-    const unreadable = createFieldValue({ type: "timestamp" }, "last Tuesday");
+    // A clock time with no zone shows as written.
+    expect(createFieldValue({ type: "datetime" }, "2026-12-11T19:00:00").textContent).toBe(
+      display(new Date(2026, 11, 11, 19, 0, 0).toISOString()),
+    );
+    const unreadable = createFieldValue({ type: "datetime" }, "last Tuesday");
     expect(unreadable.textContent).toBe("last Tuesday");
-    expect(unreadable.dataset.tooltip).toBe("Not a time Pragma can read, kept as written");
-    expect(createFieldValue({ type: "timestamp" }, "").textContent).toBe("");
+    expect(unreadable.dataset.tooltip).toBe("Not a date Pragma can read, kept as written");
+    expect(createFieldValue({ type: "datetime" }, "").textContent).toBe("");
+  });
+
+  it("draws a date as its day, and refuses a time after it", () => {
+    expect(createFieldValue({ type: "date" }, "2026-12-11").textContent).toBe(dateLabel(new Date(2026, 11, 11)));
+    expect(createFieldValue({ type: "date" }, "2026-12-11T10:00").dataset.tooltip).toBe(
+      "Not a date Pragma can read, kept as written",
+    );
   });
 
   it("draws a score as its marks, and a value that isn't one as the text it is", () => {

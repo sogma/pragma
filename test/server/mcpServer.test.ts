@@ -119,6 +119,7 @@ describe("the space's MCP surface", () => {
       visibleFiles: 1,
       access: "read-only",
       token: "Test harness",
+      propertyTypes: {},
     });
   });
 

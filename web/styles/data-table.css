@@ -118,9 +118,10 @@ textarea.data-table-cell-text {
   }
 }
 
-/* A timestamp cell: its local date and time as text, opening the picker.
-   Text wraps where the browser's own date control would overflow a card. */
-.data-table-cell-timestamp {
+/* A date or date-and-time cell: its local date (and time) as text, opening
+   the picker. Text wraps where the browser's own date control would
+   overflow a card. */
+.data-table-cell-date {
   font-size: var(--cell-font-size);
   width: 100%;
   padding: 4px 6px;
@@ -128,7 +129,7 @@ textarea.data-table-cell-text {
   cursor: pointer;
 }
 
-.data-table-cell-timestamp.is-empty {
+.data-table-cell-date.is-empty {
   color: var(--text-muted);
 }
 

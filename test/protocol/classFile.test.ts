@@ -39,9 +39,27 @@ describe("parseClassFile", () => {
         { property: "file.folder", test: "within", values: [".", "/archive/shots"] },
         { property: "tags", test: "has", values: ["shot", "still"] },
       ],
+      // A field's type is its context's: a `<th>`'s own are kept, unread.
       fields: [
-        { id: "status", type: "select", label: "Status", options: ["draft", "approved"] },
-        { id: "frame", type: "media", label: "Frame", mediaFolder: "frames", showName: true },
+        {
+          id: "status",
+          type: "text",
+          label: "Status",
+          unknownAttributes: [
+            ["data-type", "select"],
+            ["data-options", "draft,approved"],
+          ],
+        },
+        {
+          id: "frame",
+          type: "text",
+          label: "Frame",
+          unknownAttributes: [
+            ["data-type", "media"],
+            ["data-media-folder", "frames"],
+            ["data-show-name", ""],
+          ],
+        },
       ],
       views: [
         {

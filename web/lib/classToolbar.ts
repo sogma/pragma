@@ -6,7 +6,6 @@
 
 import { cardWithField } from "../../src/protocol/card.ts";
 import {
-  CLASS_FIELD_TYPE_OPTIONS,
   canBeFieldKey,
   FILE_FIELDS,
   fieldLabel,
@@ -21,16 +20,18 @@ import {
   WORLD_FOLDERS,
 } from "../../src/protocol/class.ts";
 import { isNamed } from "../../src/protocol/entryName.ts";
+import { hasFixedType } from "../../src/protocol/propertyTypes.ts";
 import {
   type ClassFile,
   type ClassRule,
   type ClassView,
+  FIELD_TYPES,
   FILTER_TESTS,
   type TableColumn,
 } from "../../src/protocol/types.ts";
-import type { ContextMenuService } from "../services/menus.ts";
+import type { DialogService } from "../services/dialog.ts";
+import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { el } from "./dom.ts";
-import { createFieldPopover } from "./fieldPopover.ts";
 import { type Flyout, openFlyout } from "./flyout.ts";
 import { createLinksPopover, type LinksPopoverDeps } from "./linksPopover.ts";
 import type { OpenPlace } from "./openPlace.ts";
@@ -46,6 +47,8 @@ export interface ClassToolbarDeps {
   // The keys the rows' frontmatter uses, offered where a filter or a field
   // names one; `list` says whether any row holds a list there.
   keys(): { key: string; list: boolean }[];
+  // The types the Class's own context gives its keys.
+  types(): readonly TableColumn[];
   change(edit: (file: ClassFile, view: ClassView) => void, scope: ChangeScope): void;
   // A tree's folder row dropped on the popover, as the Folder value naming
   // it, or why it can't be one. Undefined for a drop that isn't a tree row's.
@@ -61,6 +64,8 @@ export interface ClassToolbarDeps {
   // Opens a linked file, by its rooted path, where a click asks.
   openPath(path: string, place?: OpenPlace): void;
   contextMenu: Pick<ContextMenuService, "open">;
+  // Asks for a key no row uses yet.
+  dialog: Pick<DialogService, "prompt">;
   // Layout's popover, which the pane builds from its rows; disposed once it
   // closes.
   layoutPanel(): { element: HTMLElement; dispose(): void };
@@ -647,28 +652,8 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
         body.appendChild(row);
       }
       const add = textButton("+ Add field");
-      add.addEventListener("click", () => openAddField());
+      add.addEventListener("click", () => openAddField(add, draw));
       body.appendChild(add);
-      // A file's own facts take no key or type: each is added once, as itself.
-      const facts = FILE_FIELDS.filter((fact) => !state.file.fields.some((field) => field.id === fact.id));
-      if (facts.length > 0) {
-        body.appendChild(el("div", "caption class-popover-heading", "From the file"));
-        const row = el("div", "class-popover-facts");
-        for (const fact of facts) {
-          const each = textButton(`+ ${fact.label}`);
-          each.addEventListener("click", () => {
-            deps.change((file, view) => {
-              file.fields.push({ id: fact.id, type: fact.type, label: fact.label });
-              file.card = cardWithField(file.card, fact.id);
-              file.smallCard = cardWithField(file.smallCard, fact.id);
-              if (view.fields) view.fields.push(fact.id);
-            }, "view");
-            draw();
-          });
-          row.appendChild(each);
-        }
-        body.appendChild(row);
-      }
       flyout?.reposition();
     }
     draw();
@@ -692,41 +677,80 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     });
   }
 
-  // The field's key is the frontmatter key it reads, and its label starts
-  // as that key.
-  function openAddField(): void {
+  // The keys the rows use that are no field yet, each with the type the
+  // Class's context gives it, then the file's own facts, then any other key.
+  // A field's label starts as its key.
+  function openAddField(anchor: HTMLElement, redraw: () => void): void {
     const state = deps.current();
     if (!state) return;
     const taken = new Set(state.file.fields.map((field) => field.id));
-    const { element: form, focus } = createFieldPopover({
-      title: "Add field",
-      nameLabel: "Property",
-      typeLabel: "Field type",
-      types: CLASS_FIELD_TYPE_OPTIONS,
-      suggestions: deps
-        .keys()
-        .map((each) => each.key)
-        .filter((key) => !taken.has(key)),
-      acceptsName: (name) => canBeFieldKey(name) && !taken.has(name),
-      onSubmit: ({ label: key, type, options, default: fill, max, reject }) => {
-        const field: TableColumn = { id: key, type: type as TableColumn["type"], label: fieldLabel(key) };
-        if (options) field.options = options;
-        if (fill) field.default = fill;
-        if (max !== undefined) field.max = max;
-        if (reject) field.reject = reject;
-        deps.change((file, view) => {
-          file.fields.push(field);
-          file.card = cardWithField(file.card, key);
-          file.smallCard = cardWithField(file.smallCard, key);
-          if (view.fields) view.fields.push(key);
-        }, "view");
-        close();
-      },
-      onCancel: close,
+    const types = deps.types();
+    const add = (field: TableColumn): void => {
+      deps.change((file, view) => {
+        file.fields.push(field);
+        file.card = cardWithField(file.card, field.id);
+        file.smallCard = cardWithField(file.smallCard, field.id);
+        if (view.fields) view.fields.push(field.id);
+      }, "view");
+      redraw();
+    };
+    const addKey = (key: string): void => {
+      const typed = types.find((each) => each.id === key);
+      add({ ...(typed ?? { type: "text" as const }), id: key, label: fieldLabel(key) });
+    };
+    const keys = deps
+      .keys()
+      .map((each) => each.key)
+      .filter((key) => canBeFieldKey(key) && !taken.has(key))
+      .sort((a, b) => a.localeCompare(b));
+    const facts = FILE_FIELDS.filter((fact) => !taken.has(fact.id));
+    deps.contextMenu.open({
+      anchor,
+      ariaLabel: "Add field",
+      items: [
+        ...keys.map((key): MenuItem => {
+          const typed = types.find((each) => each.id === key);
+          return {
+            label: key,
+            icon: true,
+            data: { fieldType: typed?.type ?? "text" },
+            ...(hasFixedType(key) ? {} : { detail: typed ? FIELD_TYPES[typed.type].label : "No type" }),
+            group: "keys",
+            run: () => addKey(key),
+          };
+        }),
+        ...(facts.length
+          ? [
+              {
+                label: "File facts",
+                group: "more",
+                submenu: facts.map(
+                  (fact): MenuItem => ({
+                    label: fact.label,
+                    icon: true,
+                    data: { fieldType: fact.type },
+                    run: () => add({ id: fact.id, type: fact.type, label: fact.label }),
+                  }),
+                ),
+              },
+            ]
+          : []),
+        {
+          label: "Other…",
+          group: "more",
+          run: () =>
+            void deps.dialog.prompt({ title: "Add field", label: "Property", submitLabel: "Add" }).then((value) => {
+              const key = value?.trim() ?? "";
+              if (!key) return;
+              if (!canBeFieldKey(key) || taken.has(key)) {
+                window.alert(`"${key}" can't be a field here: a field's key is new to the Class, with no comma.`);
+                return;
+              }
+              addKey(key);
+            }),
+        },
+      ],
     });
-    close();
-    open(fieldsButton, form);
-    focus();
   }
 
   // Filter opens on the Class's own filter, where a first filter defines the

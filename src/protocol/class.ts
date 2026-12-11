@@ -4,6 +4,7 @@
 import { isNamed } from "./entryName.ts";
 import { compareSortValues, orderByProperty, toSortValue } from "./folderSort.ts";
 import { metadataProperties } from "./metadata.ts";
+import { hasFixedType, type PropertyTypes } from "./propertyTypes.ts";
 import { basenameOf, formatRootedPath, parseRootedPath, sameRoot } from "./rootedPath.ts";
 import { settingFolderFor, WORLD_SETTING } from "./scopeSettings.ts";
 import { isAgentsFile, isReadme } from "./scopes.ts";
@@ -13,14 +14,12 @@ import {
   type ClassRule,
   type ClassView,
   FIELD_TYPES,
-  FIELD_VALUE_TYPE_OPTIONS,
   type FieldValueType,
   fileKindForPath,
   isFlowFile,
   isMarkdownFile,
   type MetadataEntry,
   newRowValue,
-  parseTimestamp,
   splitDocumentName,
   type TableColumn,
 } from "./types.ts";
@@ -69,6 +68,9 @@ export interface ClassRow {
   // The tags a note writes in its text, which a `has` on `tags` counts with
   // its property's, as one list.
   inlineTags?: string[];
+  // The types its own context gives its values, where that context isn't
+  // the Class's: its values draw by these, never by the Class's.
+  types?: TableColumn[];
 }
 
 /** A Class's views, or for one that names none, every row as a list. */
@@ -267,13 +269,14 @@ export function isRowEntry(name: string, type: "file" | "directory", hasIndex: b
 }
 
 /** A Table row's values: its metadata as frontmatter holds keys, one value
- * as text, several as a list and `tags` always a list. A key its `<dt>`
+ * as text, several as a list and `tags` always a list. A key its context
  * types holds that type's value, so a `score` of 4 sorts and shows as a
  * note's does. */
-export function tableRowValues(metadata: readonly MetadataEntry[]): Record<string, unknown> {
+export function tableRowValues(metadata: readonly MetadataEntry[], types: PropertyTypes): Record<string, unknown> {
   const values: Record<string, unknown> = metadataProperties(metadata);
-  for (const { key, field } of metadata) {
+  for (const { key } of metadata) {
     const held = values[key];
+    const field = Object.hasOwn(types, key) && !hasFixedType(key) ? types[key] : undefined;
     if (!field || held === "") continue;
     const typed = (text: string) => FIELD_TYPES[field.type].stored(text, field);
     values[key] = Array.isArray(held) ? held.map(typed) : typed(String(held));
@@ -291,7 +294,7 @@ export const FILE_FIELDS: readonly TableColumn[] = [
   { id: "file.kind", type: "select", label: "Kind", options: ROW_KINDS.map((kind) => KIND_NAMES[kind]) },
   { id: "file.ext", type: "text", label: "Extension" },
   { id: "file.size", type: "integer", label: "Size" },
-  { id: "file.modified", type: "timestamp", label: "Modified" },
+  { id: "file.modified", type: "datetime", label: "Modified" },
   // Not "Tags", which a chip or menu would show the same as the `tags` key.
   { id: "file.tags", type: "text", label: "All tags" },
 ];
@@ -518,11 +521,6 @@ export interface CellValue {
   items?: string[];
 }
 
-/** The types a Class's field may take: a Table column's but `path`. A
- * move rewrites the paths a space document holds, and a note's frontmatter
- * is no place it reads one, so a path there would break on the first move. */
-export const CLASS_FIELD_TYPE_OPTIONS = FIELD_VALUE_TYPE_OPTIONS.filter(({ value }) => value !== "path");
-
 /** Whether `key` can be a field's: a view lists keys comma-separated, and
  * `file.` names a file's own facts, never a property. */
 export function canBeFieldKey(key: string): boolean {
@@ -554,48 +552,25 @@ export function suggestedFields(rows: readonly ClassRow[]): TableColumn[] {
     .map(([key, values]) => ({ id: key, type: suggestedType(values), label: fieldLabel(key) }));
 }
 
-// Booleans make a checkbox, whole numbers an integer and instants a
-// timestamp; anything else, a mix included, is text. A day with no time
-// isn't an instant, so it stays text rather than shift by a time zone.
+// The first type, in this order, that every value set fits; anything else,
+// a mix included, is text.
+const SUGGESTED_TYPES: readonly FieldValueType[] = ["checkbox", "integer", "number", "date", "datetime", "list"];
+
 function suggestedType(values: readonly unknown[]): FieldValueType {
   const set = values.filter((value) => !isEmpty(value));
   if (set.length === 0) return "text";
-  if (set.every((value) => typeof value === "boolean")) return "checkbox";
-  if (set.every((value) => typeof value === "number" && Number.isInteger(value))) return "integer";
-  if (set.every((value) => typeof value === "string" && parseTimestamp(value) !== undefined)) return "timestamp";
-  return "text";
+  const fitting = (type: FieldValueType) => set.every((value) => FIELD_TYPES[type].fits(value, { type }));
+  return SUGGESTED_TYPES.find(fitting) ?? "text";
 }
 
 export function cellValue(field: TableColumn, value: unknown): CellValue {
   if (value === undefined || value === null) return { text: "", fits: true };
   if (Array.isArray(value)) {
     const items = value.map((item) => (isScalar(item) ? String(item) : JSON.stringify(item)));
-    return { text: items.join(", "), fits: false, items };
+    return { text: items.join(", "), fits: FIELD_TYPES[field.type].fits(value, field), items };
   }
   if (!isScalar(value)) return { text: JSON.stringify(value), fits: false };
   return { text: String(value), fits: FIELD_TYPES[field.type].fits(value, field) };
-}
-
-/** The fields the Classes holding a note give its properties, from each
- * one's fields in turn: one per key, and none for a key two of them define
- * differently. A file's own facts are no property. */
-export function noteFields(classes: readonly { fields: readonly TableColumn[] }[]): TableColumn[] {
-  const found = new Map<string, { field: TableColumn; definition: string } | undefined>();
-  for (const { fields } of classes) {
-    for (const field of fields) {
-      if (isFileField(field.id)) continue;
-      const definition = definitionOf(field);
-      if (!found.has(field.id)) found.set(field.id, { field, definition });
-      else if (found.get(field.id)?.definition !== definition) found.set(field.id, undefined);
-    }
-  }
-  return [...found.values()].flatMap((each) => (each ? [each.field] : []));
-}
-
-// A field as two Classes are compared on it: all but its label.
-function definitionOf(field: TableColumn): string {
-  const { label: _label, ...definition } = field;
-  return JSON.stringify(definition, Object.keys(definition).sort());
 }
 
 /** A field's value as a note's frontmatter stores it, from the text its

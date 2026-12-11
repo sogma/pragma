@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CLASS_FIELD_TYPE_OPTIONS,
   type ClassRow,
   canBeFieldKey,
   cellValue,
@@ -23,7 +22,6 @@ import {
   matchesRules,
   namesWorldFolders,
   newNoteProperties,
-  noteFields,
   noteFolderOf,
   readsFolder,
   rowKindOf,
@@ -34,6 +32,7 @@ import {
   viewRows,
 } from "../../src/protocol/class.ts";
 import type { ClassView, TableColumn } from "../../src/protocol/types.ts";
+import { formatDateTimeWithOffset } from "../../src/protocol/types.ts";
 
 // A Class's place, its own folder its scope's unless named.
 const placed = (scope: string, folder = scope) => ({ scope, folder });
@@ -411,15 +410,9 @@ describe("cellValue", () => {
     expect(cellValue(field("integer"), 5)).toEqual({ text: "5", fits: true });
     expect(cellValue(field("select", ["draft"]), "draft")).toEqual({ text: "draft", fits: true });
     expect(cellValue(field("color"), "#ff0000")).toEqual({ text: "#ff0000", fits: true });
-    expect(cellValue(field("timestamp"), "2026-10-07T12:32:05Z")).toEqual({ text: "2026-10-07T12:32:05Z", fits: true });
+    expect(cellValue(field("datetime"), "2026-10-07T12:32:05Z")).toEqual({ text: "2026-10-07T12:32:05Z", fits: true });
     expect(cellValue(field("text"), undefined)).toEqual({ text: "", fits: true });
     expect(cellValue(field("path"), "../refs/")).toEqual({ text: "../refs/", fits: true });
-  });
-
-  // A move rewrites no note's frontmatter, so a path kept there would break.
-  it("offers every field type but path", () => {
-    expect(CLASS_FIELD_TYPE_OPTIONS.map((option) => option.value)).not.toContain("path");
-    expect(CLASS_FIELD_TYPE_OPTIONS.map((option) => option.value)).toContain("media");
   });
 
   it("reads one that doesn't fit as the text it is, and a list as its items", () => {
@@ -443,24 +436,6 @@ describe("cellValue", () => {
   });
 });
 
-describe("noteFields", () => {
-  const rating: TableColumn = { id: "rating", type: "score", label: "Rating" };
-
-  it("gives each key the field the Classes holding a note define for it, in their order", () => {
-    const status: TableColumn = { id: "status", type: "select", label: "Status", options: ["draft"] };
-    expect(noteFields([{ fields: [rating] }, { fields: [status, { ...rating, label: "Stars" }] }])).toEqual([
-      rating,
-      status,
-    ]);
-  });
-
-  it("gives none for a key two of them define differently, or for a file's own fact", () => {
-    const modified: TableColumn = { id: "file.modified", type: "timestamp", label: "Modified" };
-    expect(noteFields([{ fields: [rating, modified] }, { fields: [{ ...rating, max: 10 }] }])).toEqual([]);
-    expect(noteFields([{ fields: [rating] }, { fields: [{ ...rating, type: "integer" }] }])).toEqual([]);
-  });
-});
-
 describe("frontmatterValue", () => {
   const field = (type: TableColumn["type"]): TableColumn => ({ id: "x", type, label: "X" });
 
@@ -470,7 +445,7 @@ describe("frontmatterValue", () => {
     expect(frontmatterValue(field("integer"), " 12 ")).toBe(12);
     expect(frontmatterValue(field("integer"), "1.5")).toBe("1.5");
     expect(frontmatterValue(field("color"), "#ABC")).toBe("#aabbcc");
-    expect(frontmatterValue(field("timestamp"), "2026-10-12T10:00:00Z")).toBe("2026-10-12T10:00:00Z");
+    expect(frontmatterValue(field("datetime"), "2026-10-12T10:00:00Z")).toBe("2026-10-12T10:00:00Z");
     expect(frontmatterValue(field("text"), " A prompt ")).toBe("A prompt");
     expect(frontmatterValue(field("select"), "")).toBeUndefined();
     expect(frontmatterValue(field("media"), "  ")).toBeUndefined();
@@ -485,7 +460,7 @@ describe("newNoteProperties", () => {
   const fields: TableColumn[] = [
     { id: "status", type: "select", label: "Status", options: ["draft", "approved"] },
     { id: "scene", type: "integer", label: "Scene" },
-    { id: "added", type: "timestamp", label: "Added", default: "now" },
+    { id: "added", type: "datetime", label: "Added", default: "now" },
     { id: "prompt", type: "text", label: "Prompt" },
   ];
   const now = new Date("2026-10-12T10:00:00Z");
@@ -496,7 +471,7 @@ describe("newNoteProperties", () => {
     expect(newNoteProperties({ fields, filter: [] }, view, "draft", now, held)).toEqual({
       status: "draft",
       scene: 4,
-      added: "2026-10-12T10:00:00Z",
+      added: formatDateTimeWithOffset(now),
       tags: ["night", "shot"],
       mood: "calm",
     });
@@ -505,7 +480,7 @@ describe("newNoteProperties", () => {
   it("starts from each field's starting value, leaving the blank ones out", () => {
     expect(newNoteProperties({ fields, filter: [] }, { filter: [] }, undefined, now)).toEqual({
       status: "draft",
-      added: "2026-10-12T10:00:00Z",
+      added: formatDateTimeWithOffset(now),
     });
   });
 
@@ -521,7 +496,7 @@ describe("newNoteProperties", () => {
     expect(newNoteProperties(file, view, undefined, now)).toEqual({
       status: "draft",
       scene: 3,
-      added: "2026-10-12T10:00:00Z",
+      added: formatDateTimeWithOffset(now),
       tags: ["shot"],
     });
   });
@@ -544,10 +519,10 @@ describe("suggestedFields", () => {
       { id: "status", type: "text", label: "Status" },
       { id: "take", type: "integer", label: "Take" },
       { id: "done", type: "checkbox", label: "Done" },
-      { id: "shot", type: "timestamp", label: "Shot" },
-      { id: "day", type: "text", label: "Day" },
+      { id: "shot", type: "datetime", label: "Shot" },
+      { id: "day", type: "date", label: "Day" },
       { id: "lens", type: "text", label: "Lens" },
-      { id: "tags", type: "text", label: "Tags" },
+      { id: "tags", type: "list", label: "Tags" },
     ]);
   });
 
@@ -677,7 +652,7 @@ describe("a row's own facts", () => {
   });
 
   it("gives a new note none of a file's own facts", () => {
-    const fields: TableColumn[] = [{ id: "file.modified", type: "timestamp", label: "Modified", default: "now" }];
+    const fields: TableColumn[] = [{ id: "file.modified", type: "datetime", label: "Modified", default: "now" }];
     const filter = [{ property: "file.ext", test: "is", values: ["md"] }];
     const view = { filter: [], groupBy: "file.ext" };
     expect(newNoteProperties({ fields, filter }, view, "png", new Date())).toEqual({});
@@ -690,12 +665,18 @@ describe("tableRowValues", () => {
       { key: "description", values: ["Image models."] },
       { key: "tags", values: ["studio"] },
       { key: "cast", values: ["Ana", "Rui"] },
-      { key: "rating", values: ["4"], field: { type: "score" as const } },
-      { key: "done", values: ["true"], field: { type: "checkbox" as const } },
-      { key: "takes", values: ["3a"], field: { type: "integer" as const } },
+      { key: "rating", values: ["4"] },
+      { key: "done", values: ["true"] },
+      { key: "takes", values: ["3a"] },
       { key: "blank", values: [] },
     ];
-    expect(tableRowValues(metadata)).toEqual({
+    const types = {
+      rating: { type: "score" as const },
+      done: { type: "checkbox" as const },
+      takes: { type: "integer" as const },
+      tags: { type: "integer" as const },
+    };
+    expect(tableRowValues(metadata, types)).toEqual({
       description: "Image models.",
       tags: ["studio"],
       cast: ["Ana", "Rui"],
@@ -707,7 +688,7 @@ describe("tableRowValues", () => {
   });
 
   it("gives a Table row the tags its metadata carries", () => {
-    const cast = row("cast.table.html", tableRowValues([{ key: "tags", values: ["Studio"] }]), "table");
+    const cast = row("cast.table.html", tableRowValues([{ key: "tags", values: ["Studio"] }], {}), "table");
     expect(rowValue(cast, "file.tags")).toEqual(["Studio"]);
     expect(matchesRules(cast, [{ property: "file.tags", test: "has", values: ["studio"] }])).toBe(true);
   });

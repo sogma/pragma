@@ -124,6 +124,9 @@ import type {
   NewSkillResponse,
   PixelFormatResponse,
   PragmaTemplatesResponse,
+  PropertyTypeRequestBody,
+  PropertyTypesResponse,
+  PropertyValuesResponse,
   ProviderIdRequestBody,
   ProviderSignInRequestBody,
   ProviderSignInStartResponse,
@@ -1260,6 +1263,21 @@ export async function postSpaceTagChange(change: SpaceTagChangeRequestBody): Pro
     method: "POST",
     body: change satisfies SpaceTagChangeRequestBody,
     fallback: "Changing the tag failed",
+  });
+}
+
+export async function postPropertyType(body: PropertyTypeRequestBody): Promise<PropertyTypesResponse> {
+  return request<PropertyTypesResponse>("/api/space/property-type", {
+    method: "POST",
+    body: body satisfies PropertyTypeRequestBody,
+    fallback: "Setting the property type failed",
+  });
+}
+
+export async function fetchPropertyValues(path: string, key: string): Promise<PropertyValuesResponse> {
+  const query = new URLSearchParams({ path, key });
+  return request<PropertyValuesResponse>(`/api/space/property-values?${query}`, {
+    fallback: "Failed to load the values in use",
   });
 }
 

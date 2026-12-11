@@ -1,7 +1,12 @@
 // Properties as editable rows, one per key: a note's frontmatter or an HTML
 // kind's metadata block.
 import { frontmatterValue } from "../../src/protocol/class.ts";
-import { isListFrontmatterKey, PUBLICATION_DATE_KEY } from "../../src/protocol/frontmatter.ts";
+import {
+  isListFrontmatterKey,
+  PUBLICATION_DATE_KEY,
+  pastedProperties,
+  propertiesYaml,
+} from "../../src/protocol/frontmatter.ts";
 import { illegalTagNameReason, sameTag, tagNameOf, tagsOf } from "../../src/protocol/tags.ts";
 import type { TableColumn } from "../../src/protocol/types.ts";
 import { coerceScalarPropertyValue } from "../core/documentContent.ts";
@@ -10,9 +15,12 @@ import { openDatePicker, parseDatePrefix } from "../lib/datePicker.ts";
 import { type CellControls, createCell, propertyField } from "../lib/fieldValue.ts";
 import { carryFrom } from "../lib/listCarry.ts";
 import { propertyIcon } from "../lib/propertyIcon.ts";
+import { type PropertyTypePlace, propertyTypeItems } from "../lib/propertyKeyMenu.ts";
 import { createPill, createTagPill, paintTagPills } from "../lib/tagPill.ts";
 import { attachTagSuggestions, type TagSource } from "../lib/tagSuggestions.ts";
+import { attachValueSuggestions, selectSuggestions, type ValueSuggestions } from "../lib/valueSuggestions.ts";
 import { createWrappingField } from "../lib/wrappingField.ts";
+import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 
 export interface PropertyEditorOptions {
@@ -35,12 +43,12 @@ export interface PropertyEditorOptions {
   // settings are edited only there, so that row has no field of its own,
   // whose text would flatten the block into a string.
   context?: { card(data: Record<string, unknown>): HTMLElement | undefined; open(): void };
-  // The fields the Classes holding a note, or a block itself, give its
-  // properties: a key one types is drawn with that type's control and saved
+  // The types the document's context gives its properties, which a key's
+  // menu sets: a key one types is drawn with that type's control and saved
   // as the type stores it, in a block as text.
-  fields?: readonly TableColumn[];
-  // A key's menu items before Remove, such as the type a block gives it.
-  keyItems?(key: string): MenuItem[];
+  types?: PropertyTypePlace;
+  // Asks for a type's settings, such as a select's options.
+  dialog?: DialogService;
   // Hear a key renamed or removed, for a caller keeping something by key;
   // each runs before the change is reported.
   onKeyRenamed?(from: string, to: string): void;
@@ -76,12 +84,14 @@ export function createPropertyEditor(
     textValues,
     readOnlyKeys,
     context,
-    fields,
-    keyItems,
+    types,
+    dialog,
     onKeyRenamed,
     onKeyRemoved,
   }: PropertyEditorOptions,
 ): { render: () => void; addProperty: () => HTMLElement | undefined } {
+  const fieldsNow = (): readonly TableColumn[] => types?.fields() ?? [];
+
   // Refills `data` in place, in the entries' order, rather than pointing it
   // at a fresh object, so a caller's own reference to it stays valid.
   function refill(entries: [string, unknown][]): void {
@@ -108,7 +118,7 @@ export function createPropertyEditor(
   function refreshRowIcon(key: string): void {
     container
       .querySelector(`.property-editor-row[data-key="${CSS.escape(key)}"] .property-icon`)
-      ?.replaceWith(propertyIcon(key, data, path, propertyField(fields, key, data[key], textValues)));
+      ?.replaceWith(propertyIcon(key, data, path, propertyField(fieldsNow(), key, data[key], textValues)));
   }
 
   // A property's value cell, keyed off the value's *shape* — an array
@@ -137,8 +147,10 @@ export function createPropertyEditor(
     }
 
     const value = data[key];
-
-    if (Array.isArray(value) || isListFrontmatterKey(key)) {
+    const typedField = fieldsNow().find((each) => each.id === key);
+    const isBlank = value === null || value === undefined || (typeof value === "string" && value.trim() === "");
+    const listTyped = typedField?.type === "list" && (Array.isArray(value) || isBlank);
+    if (Array.isArray(value) || isListFrontmatterKey(key) || listTyped) {
       const items = Array.isArray(value) ? value : [];
       for (const item of items) {
         const pill = key === "tags" ? createTagPill(String(item), tags?.known()) : createPill(String(item));
@@ -164,7 +176,7 @@ export function createPropertyEditor(
       addInput.type = "text";
       addInput.className = "form-input form-input-quiet property-editor-tag-input";
       addInput.placeholder = "Add…";
-      const add = (item: string): void => {
+      const add = (item: string, refocus = true): void => {
         // Create the array here rather than up front, so a recognized
         // `tags` key that was never actually given a tag doesn't leave an
         // empty `tags: []` in the frontmatter (see the value cell's note).
@@ -176,29 +188,51 @@ export function createPropertyEditor(
         const applied = key === "tags" ? tagsOf(current).some((each) => sameTag(each, item)) : current.includes(item);
         if (!applied) current.push(item);
         onChange();
-        refreshRowValue(key, true);
+        refreshRowValue(key, refocus);
       };
       const suggestions =
         key === "tags" && tags
           ? attachTagSuggestions(addInput, { source: tags, applied: () => tagsOf(items), onPick: add })
-          : undefined;
+          : typedField?.type === "list"
+            ? inUseSuggestions(addInput, key, () => items.map(String), add)
+            : undefined;
+      // A tag goes in by its name, `#` aside. One that names no tag is
+      // refused and stays in the field to fix.
+      const addTyped = (item: string, refocus: boolean): void => {
+        const name = key === "tags" ? tagNameOf(item) : item;
+        if (name === undefined) window.alert(illegalTagNameReason(item));
+        else add(name, refocus);
+      };
       addInput.addEventListener("keydown", (event) => {
+        if (event.key === "Backspace" && addInput.value === "" && items.length > 0) {
+          event.preventDefault();
+          const current = data[key];
+          if (Array.isArray(current)) current.pop();
+          onChange();
+          refreshRowValue(key, true);
+          return;
+        }
         if (event.key !== "Enter" && event.key !== ",") return;
         event.preventDefault();
         const item = suggestions?.highlighted() ?? addInput.value.trim();
-        if (!item) return;
-        // A tag goes in by its name, `#` aside. One that names no tag is
-        // refused and stays in the field to fix.
-        const name = key === "tags" ? tagNameOf(item) : item;
-        if (name === undefined) window.alert(illegalTagNameReason(item));
-        else add(name);
+        if (item) addTyped(item, true);
+      });
+      // Leaving the field adds what is typed, as Enter would add the text.
+      addInput.addEventListener("blur", () => {
+        const item = addInput.value.trim();
+        if (item && addInput.isConnected) addTyped(item, false);
       });
       cell.appendChild(addInput);
       return cell;
     }
 
+    if (typedField?.type === "select" && (isBlank || typeof value === "string")) {
+      cell.appendChild(selectValueField(key, typedField, isBlank ? "" : String(value).trim()));
+      return cell;
+    }
+
     // Cleared, it keeps its row: blank, as a property just added is.
-    const typed = propertyField(fields, key, value, textValues);
+    const typed = propertyField(fieldsNow(), key, value, textValues);
     if (typed) {
       const text = value === null || value === undefined ? "" : String(value).trim();
       const save = (next: string): void => {
@@ -244,7 +278,7 @@ export function createPropertyEditor(
   // since nothing undoes it. The icon is also what the property is dragged by,
   // and Alt+Up and Alt+Down move it, as Alt+arrows move an App mode tile.
   function buildIcon(key: string): HTMLElement {
-    const icon = propertyIcon(key, data, path, propertyField(fields, key, data[key], textValues));
+    const icon = propertyIcon(key, data, path, propertyField(fieldsNow(), key, data[key], textValues));
     if (readOnlyKeys?.includes(key)) return icon;
     const button = document.createElement("button");
     button.type = "button";
@@ -254,15 +288,25 @@ export function createPropertyEditor(
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-expanded", "false");
     button.append(icon);
-    const remove = { label: "Remove", danger: true, group: "remove", run: () => removeProperty(key) };
+    const remove: MenuItem = {
+      label: "Remove",
+      glyph: "var(--icon-trash)",
+      danger: true,
+      group: "remove",
+      run: () => removeProperty(key),
+    };
+    const clipboard: MenuItem[] = [
+      { label: "Copy", glyph: "var(--icon-copy)", group: "clipboard", run: () => copyProperty(key) },
+      { label: "Paste", glyph: "var(--icon-clipboard)", group: "clipboard", run: () => pasteProperties() },
+    ];
     const open = (): void =>
       contextMenu.open({
         anchor: button,
         ariaLabel: "Property options",
         items:
           key === "pragma" && context
-            ? [{ label: "Context…", group: "context", run: () => context.open() }, remove]
-            : [...(keyItems?.(key) ?? []), remove],
+            ? [{ label: "Context…", group: "context", run: () => context.open() }, ...clipboard, remove]
+            : [...(types && dialog ? propertyTypeItems(key, types, dialog) : []), ...clipboard, remove],
       });
     button.addEventListener("click", () => {
       if (contextMenu.isOpen(button)) contextMenu.close();
@@ -327,6 +371,91 @@ export function createPropertyEditor(
     render();
     const buttons = container.querySelectorAll<HTMLElement>(".property-menu-button");
     (buttons[index] ?? buttons[index - 1] ?? container.querySelector<HTMLElement>(".data-table-add-row"))?.focus();
+  }
+
+  // A list's or a select's suggestions: a select's options, then the values
+  // the notes its type covers use, read when the field is focused.
+  function inUseSuggestions(
+    input: HTMLInputElement,
+    key: string,
+    applied: () => readonly string[],
+    onPick: (value: string) => void,
+    options: readonly string[] = [],
+  ): ValueSuggestions {
+    let inUse: readonly { value: string; count: number }[] = [];
+    return attachValueSuggestions(input, {
+      label: key,
+      values: () => selectSuggestions(options, inUse),
+      read: async () => {
+        inUse = (await types?.valuesInUse?.(key).catch(() => [])) ?? [];
+      },
+      applied,
+      onPick,
+    });
+  }
+
+  // A select's value, typed: Enter takes the first suggestion when it begins
+  // with the text, else the text, and leaving the field sets what is typed.
+  // A value no option names writes only this note.
+  function selectValueField(key: string, field: TableColumn, held: string): HTMLInputElement {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "form-input form-input-quiet property-editor-select";
+    input.value = held;
+    input.placeholder = "Empty";
+    input.setAttribute("aria-label", key);
+    let saved = held;
+    const set = (next: string): void => {
+      input.value = next;
+      if (next === saved) return;
+      saved = next;
+      data[key] = textValues ? next : (frontmatterValue(field, next) ?? "");
+      onChange();
+      refreshRowIcon(key);
+    };
+    const pick = (value: string): void => {
+      set(value);
+      input.blur();
+    };
+    const suggestions = inUseSuggestions(input, key, () => [], pick, field.options ?? []);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        pick(suggestions.highlighted() ?? input.value.trim());
+      } else if (event.key === "Escape") {
+        input.value = saved;
+      }
+    });
+    input.addEventListener("blur", () => set(input.value.trim()));
+    return input;
+  }
+
+  // The property as YAML text, which any app reads.
+  function copyProperty(key: string): void {
+    navigator.clipboard.writeText(propertiesYaml({ [key]: data[key] })).catch(() => undefined);
+  }
+
+  // The clipboard's properties, as YAML text from any app, merged in: a key
+  // the document has takes the pasted value in its place, a new one goes at
+  // the end. A key Pragma sets itself is left as it is.
+  function pasteProperties(): void {
+    navigator.clipboard.readText().then(
+      (text) => {
+        const pasted = pastedProperties(text);
+        if (!pasted) {
+          window.alert("The clipboard holds no properties. Copy one, or YAML such as status: draft.");
+          return;
+        }
+        for (const [key, value] of Object.entries(pasted)) {
+          if (readOnlyKeys?.includes(key)) continue;
+          data[key] = textValues && !Array.isArray(value) && value !== null ? String(value) : value;
+        }
+        onChange();
+        onStructuralChange?.();
+        render();
+      },
+      () => window.alert("Pragma can't read the clipboard here."),
+    );
   }
 
   // The publication date keeps its text input, so a full timestamp stays

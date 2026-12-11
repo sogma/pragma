@@ -65,7 +65,9 @@ const SETTINGS: {
 } = {
   checkbox: none,
   color: none,
+  date: none,
   integer: none,
+  list: none,
   media: (field, hooks) => [
     toggle(
       "Show name",
@@ -79,6 +81,7 @@ const SETTINGS: {
     ),
     ...(hooks.mediaFolder ? [{ label: "Media folder…", run: () => hooks.mediaFolder?.() }] : []),
   ],
+  number: none,
   path: none,
   score: (field, hooks) => [
     { label: "Max…", run: () => askScoreMax(field, hooks) },
@@ -95,7 +98,7 @@ const SETTINGS: {
   ],
   select: (_field, hooks) => (hooks.options ? [{ label: "Options…", run: () => hooks.options?.() }] : []),
   text: none,
-  timestamp: (field, hooks) =>
+  datetime: (field, hooks) =>
     hooks.noRows
       ? []
       : [

@@ -2,7 +2,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TagDefinition } from "../../../src/protocol/tags.ts";
 import type { TableColumn } from "../../../src/protocol/types.ts";
+import type { PropertyTypePlace } from "../../../web/lib/propertyKeyMenu.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
+import type { DialogService } from "../../../web/services/dialog.ts";
 import type { ContextMenuService } from "../../../web/services/menus.ts";
 import { createPropertyEditor } from "../../../web/view/propertyEditor.ts";
 
@@ -11,6 +13,18 @@ function fakeContextMenu() {
     open: vi.fn<ContextMenuService["open"]>(),
     close: vi.fn<ContextMenuService["close"]>(),
     isOpen: vi.fn<ContextMenuService["isOpen"]>(() => false),
+  };
+}
+
+// A place whose context types `fields`, setting nothing.
+function placeOf(fields: TableColumn[], values: string[] = []): PropertyTypePlace {
+  return {
+    fields: () => fields,
+    context: () => "notes",
+    typedIn: () => Object.fromEntries(fields.map((field) => [field.id, "notes"])),
+    allows: () => true,
+    setType: vi.fn(async () => undefined),
+    valuesInUse: async () => values.map((value, index) => ({ value, count: values.length - index })),
   };
 }
 
@@ -323,7 +337,11 @@ describe("remove", () => {
     button.click();
     const options = contextMenu.open.mock.calls[0][0];
     expect(options.anchor).toBe(button);
-    expect(options.items?.map(({ label, danger }) => ({ label, danger }))).toEqual([{ label: "Remove", danger: true }]);
+    expect(options.items?.map(({ label, danger }) => ({ label, danger }))).toEqual([
+      { label: "Copy", danger: undefined },
+      { label: "Paste", danger: undefined },
+      { label: "Remove", danger: true },
+    ]);
     pickRemove(contextMenu);
     expect(data).toEqual({ b: 2 });
     expect(onStructuralChange).toHaveBeenCalledTimes(1);
@@ -628,7 +646,7 @@ describe("a context's pragma row", () => {
     const { container, contextMenu, context } = contextSetup({ pragma: "" });
     menuButton(container, "pragma").click();
     const items = contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    expect(items.map((item) => item.label)).toEqual(["Context…", "Remove"]);
+    expect(items.map((item) => item.label)).toEqual(["Context…", "Copy", "Paste", "Remove"]);
     void items[0]?.run?.({} as CommandContext, undefined);
     expect(context.open).toHaveBeenCalled();
   });
@@ -639,7 +657,7 @@ describe("a context's pragma row", () => {
   });
 });
 
-describe("a key a Class types", () => {
+describe("a key its context types", () => {
   const fields: TableColumn[] = [
     { id: "rating", type: "score", label: "Rating", reject: true },
     { id: "status", type: "select", label: "Status", options: ["draft", "final"] },
@@ -650,7 +668,10 @@ describe("a key a Class types", () => {
   function typedSetup(data: Record<string, unknown>) {
     const container = document.createElement("div");
     const onChange = vi.fn();
-    createPropertyEditor(container, data, onChange, { contextMenu: fakeContextMenu(), fields }).render();
+    createPropertyEditor(container, data, onChange, {
+      contextMenu: fakeContextMenu(),
+      types: placeOf(fields),
+    }).render();
     const row = (key: string) => container.querySelector(`.property-editor-row[data-key="${key}"]`) as HTMLElement;
     return { row, onChange, data };
   }
@@ -659,7 +680,7 @@ describe("a key a Class types", () => {
     const { row } = typedSetup({ rating: 3, status: "final" });
     expect(row("rating").querySelectorAll(".score-mark[data-lit]")).toHaveLength(3);
     expect(row("rating").querySelector<HTMLElement>(".property-icon")?.dataset.fieldType).toBe("score");
-    expect(row("status").querySelector<HTMLSelectElement>("select")?.value).toBe("final");
+    expect(row("status").querySelector<HTMLInputElement>(".property-editor-select")?.value).toBe("final");
   });
 
   it("saves a value as the field stores it, and a cleared one as blank, keeping its row", () => {
@@ -691,7 +712,7 @@ describe("a key a block types", () => {
     const data: Record<string, unknown> = { rating: "7" };
     createPropertyEditor(container, data, vi.fn(), {
       contextMenu: fakeContextMenu(),
-      fields,
+      types: placeOf(fields),
       textValues: true,
     }).render();
     const score = container.querySelector('.property-editor-row[data-key="rating"] .score') as HTMLElement;
@@ -700,23 +721,120 @@ describe("a key a block types", () => {
     expect(data.rating).toBe("3");
   });
 
-  it("puts the caller's items before Remove, and reports a rename or removal before the change", () => {
+  it("puts the key's type before Copy, Paste and Remove, and reports a rename or removal before the change", () => {
     const container = document.createElement("div");
     const contextMenu = fakeContextMenu();
     const heard: string[] = [];
     createPropertyEditor(container, { a: "1" }, () => heard.push("change"), {
       contextMenu,
-      keyItems: (key) => [{ label: `Type of ${key}` }],
+      types: placeOf([]),
+      dialog: {} as DialogService,
       onKeyRenamed: (from, to) => heard.push(`renamed ${from} ${to}`),
       onKeyRemoved: (key) => heard.push(`removed ${key}`),
     }).render();
     menuButton(container, "a").click();
-    expect(contextMenu.open.mock.calls[0][0].items?.map((item) => item.label)).toEqual(["Type of a", "Remove"]);
+    expect(contextMenu.open.mock.calls[0][0].items?.map((item) => item.label)).toEqual([
+      "Property type",
+      "Copy",
+      "Paste",
+      "Remove",
+    ]);
     const key = container.querySelector<HTMLInputElement>(".property-editor-key") as HTMLInputElement;
     key.value = "b";
     key.dispatchEvent(new Event("blur"));
     menuButton(container, "b").click();
     pickRemove(contextMenu);
     expect(heard).toEqual(["renamed a b", "change", "removed b", "change"]);
+  });
+});
+
+describe("a Select or List its context types", () => {
+  const fields: TableColumn[] = [
+    { id: "status", type: "select", label: "status", options: ["Draft", "Final"] },
+    { id: "cast", type: "list", label: "cast" },
+  ];
+
+  function typedSetup(data: Record<string, unknown>) {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const onChange = vi.fn();
+    createPropertyEditor(container, data, onChange, {
+      contextMenu: fakeContextMenu(),
+      types: placeOf(fields, ["Ana", "Bo"]),
+    }).render();
+    const row = (key: string) => container.querySelector(`.property-editor-row[data-key="${key}"]`) as HTMLElement;
+    const input = (key: string, selector: string) =>
+      row(key).querySelector<HTMLInputElement>(selector) as HTMLInputElement;
+    return { row, input, onChange, data };
+  }
+
+  const press = (input: HTMLInputElement, key: string) =>
+    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const type = (input: HTMLInputElement, text: string) => {
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  };
+
+  afterEach(() => document.body.replaceChildren());
+
+  it("sets a Select to the option Enter takes, or to the text typed", () => {
+    const { input, data } = typedSetup({ status: "" });
+    const field = input("status", ".property-editor-select");
+    field.focus();
+    type(field, "fi");
+    press(field, "Enter");
+    expect(data.status).toBe("Final");
+    field.focus();
+    type(field, "Abandoned");
+    press(field, "Enter");
+    expect(data.status).toBe("Abandoned");
+  });
+
+  it("sets a Select to what is typed on leaving, and back to its value on Escape", () => {
+    const { input, data, onChange } = typedSetup({ status: "Draft" });
+    const field = input("status", ".property-editor-select");
+    field.focus();
+    type(field, "Wip");
+    press(field, "Escape");
+    expect(field.value).toBe("Draft");
+    type(field, "Wip");
+    field.blur();
+    expect(data.status).toBe("Wip");
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a List's items with a comma and on leaving, and takes the last away with Backspace", () => {
+    const { input, data, row } = typedSetup({ cast: "" });
+    let add = input("cast", ".property-editor-tag-input");
+    add.focus();
+    type(add, "Cy");
+    press(add, ",");
+    expect(data.cast).toEqual(["Cy"]);
+    add = input("cast", ".property-editor-tag-input");
+    type(add, "Di");
+    add.blur();
+    expect(data.cast).toEqual(["Cy", "Di"]);
+    add = input("cast", ".property-editor-tag-input");
+    press(add, "Backspace");
+    expect(data.cast).toEqual(["Cy"]);
+    expect(row("cast").querySelectorAll(".property-editor-pill")).toHaveLength(1);
+  });
+});
+
+describe("tags on leaving", () => {
+  it("adds the tag typed when the field is left", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const data: Record<string, unknown> = { tags: ["a"] };
+    createPropertyEditor(container, data, vi.fn(), {
+      contextMenu: fakeContextMenu(),
+      tags: { known: () => [], read: async () => [] },
+    }).render();
+    const add = container.querySelector<HTMLInputElement>(".property-editor-tag-input") as HTMLInputElement;
+    add.focus();
+    add.value = "b";
+    add.blur();
+    expect(data.tags).toEqual(["a", "b"]);
+    document.body.replaceChildren();
   });
 });

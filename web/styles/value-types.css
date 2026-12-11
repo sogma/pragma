@@ -74,6 +74,25 @@
   --type-glyph: var(--icon-text-lines);
 }
 
-[data-field-type="timestamp"] {
+[data-field-type="date"] {
   --type-glyph: var(--icon-calendar);
+}
+
+[data-field-type="datetime"] {
+  --type-glyph: var(--icon-clock);
+}
+
+[data-field-type="list"] {
+  --type-glyph: var(--icon-rows);
+}
+
+[data-field-type="number"] {
+  --type-glyph: var(--icon-decimal);
+}
+
+/* A type's row in a menu wears its glyph in the menu's own grey, as any
+   menu icon does: the Property type flyout and Add field. Headers and cards
+   keep the port colour above, which matches the pin. */
+.context-menu [data-field-type] > .context-menu-icon {
+  --glyph: var(--type-glyph);
 }

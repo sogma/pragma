@@ -103,26 +103,29 @@ export interface GenerateResult {
 export interface MetadataEntry {
   key: string;
   values: string[];
-  // The type its `<dt>` gives it, with that type's settings, as a column's
-  // header gives a column one. Absent, the key is text.
-  field?: FieldDefinition;
+  // Its `<dt>`'s attributes, none of which this build reads, written back as
+  // found: a key's type is its context's, never the block's.
+  attributes?: [name: string, value: string][];
 }
 
-/** The typed-value vocabulary shared by a Table's columns and a Class's fields —
- * deliberately small, each "one typed value with a label," with no `image`
- * or generate type: those are generation concepts with no analogue in a data
- * field. Values round-trip as plain text; `color` and `timestamp` are read
- * leniently and written in one canonical form, by the helpers below. */
+/** The typed-value vocabulary shared by a Table's columns and a context's
+ * property types, each "one typed value with a label": no `image` or
+ * generate type, which are generation concepts, not data. Values round-trip
+ * as plain text. In picker order: the common types first, then the ones a
+ * key's menu keeps under More. */
 export const FIELD_VALUE_TYPES = [
-  "checkbox",
-  "color",
-  "integer",
-  "media",
-  "path",
-  "score",
-  "select",
   "text",
-  "timestamp",
+  "list",
+  "select",
+  "checkbox",
+  "date",
+  "datetime",
+  "number",
+  "integer",
+  "score",
+  "media",
+  "color",
+  "path",
 ] as const;
 export type FieldValueType = (typeof FIELD_VALUE_TYPES)[number];
 
@@ -134,6 +137,12 @@ export type FieldValueType = (typeof FIELD_VALUE_TYPES)[number];
 export function parseFieldValueType(raw: string | null | undefined): FieldValueType {
   const known: readonly string[] = FIELD_VALUE_TYPES;
   return raw && known.includes(raw) ? (raw as FieldValueType) : "text";
+}
+
+/** Whether a Table column may take `type`: every type but `list`, since a
+ * cell holding several values has no format yet. */
+export function isColumnType(type: FieldValueType): boolean {
+  return type !== "list";
 }
 
 /** A column's or field's type and the settings only some types have:
@@ -174,6 +183,8 @@ export function scoreOf(text: string, field: FieldDefinition): number | undefine
 interface FieldTypeRules {
   // Its name in the type pickers.
   label: string;
+  // Listed under More in a key's menu, past the common types.
+  more: boolean;
   // The port a field of the type takes in a Flow. A media or path field's
   // text is a path as a Flow names one, such as Generate Image's `path`.
   port: FlowPortType;
@@ -183,8 +194,9 @@ interface FieldTypeRules {
   settings: readonly FieldSetting[];
   // Its value before anything is put in it.
   empty(field: FieldDefinition): string;
-  // Whether a lone frontmatter value is one of the type's.
-  fits(value: string | number | boolean, field: FieldDefinition): boolean;
+  // Whether a frontmatter value is one of the type's: a lone value, or a
+  // list for `list`.
+  fits(value: unknown, field: FieldDefinition): boolean;
   // Its value as frontmatter stores it, from its editor's trimmed text;
   // undefined clears the key.
   stored(text: string, field: FieldDefinition): unknown;
@@ -192,12 +204,18 @@ interface FieldTypeRules {
 
 const isText = (value: unknown): boolean => typeof value === "string";
 const textOrNone = (text: string): string | undefined => (text === "" ? undefined : text);
+const isScalarValue = (value: unknown): boolean =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+
+// A decimal as a person types one: a dot for the fraction, no grouping.
+const DECIMAL = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /** Every type's rules, keyed by the vocabulary, so a type added to it
  * without them fails to compile. */
 export const FIELD_TYPES: { readonly [Type in FieldValueType]: FieldTypeRules } = {
   checkbox: {
     label: "Checkbox",
+    more: false,
     port: "boolean",
     path: false,
     settings: [],
@@ -208,6 +226,7 @@ export const FIELD_TYPES: { readonly [Type in FieldValueType]: FieldTypeRules } 
   },
   color: {
     label: "Color",
+    more: true,
     port: "text",
     path: false,
     settings: [],
@@ -215,8 +234,29 @@ export const FIELD_TYPES: { readonly [Type in FieldValueType]: FieldTypeRules } 
     fits: (value) => typeof value === "string" && normalizeHexColor(value) !== "",
     stored: (text) => (text === "" ? undefined : normalizeHexColor(text) || text),
   },
+  date: {
+    label: "Date",
+    more: false,
+    port: "text",
+    path: false,
+    settings: [],
+    empty: () => "",
+    fits: (value) => typeof value === "string" && parseDate(value) !== undefined,
+    stored: textOrNone,
+  },
+  datetime: {
+    label: "Date & Time",
+    more: false,
+    port: "text",
+    path: false,
+    settings: ["default"],
+    empty: () => "",
+    fits: (value) => typeof value === "string" && parseDateTime(value) !== undefined,
+    stored: textOrNone,
+  },
   integer: {
     label: "Integer",
+    more: true,
     port: "number",
     path: false,
     settings: [],
@@ -224,8 +264,26 @@ export const FIELD_TYPES: { readonly [Type in FieldValueType]: FieldTypeRules } 
     fits: (value) => typeof value === "number" && Number.isInteger(value),
     stored: (text) => (/^[-+]?\d+$/.test(text) ? Number(text) : textOrNone(text)),
   },
+  // Its editor hands back its items joined by commas, as a cell's text.
+  list: {
+    label: "List",
+    more: false,
+    port: "text",
+    path: false,
+    settings: [],
+    empty: () => "",
+    fits: (value) => Array.isArray(value) && value.every(isScalarValue),
+    stored: (text) => {
+      const items = text
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
+      return items.length > 0 ? items : undefined;
+    },
+  },
   media: {
     label: "Media",
+    more: true,
     port: "text",
     path: true,
     settings: ["mediaFolder", "showName"],
@@ -233,9 +291,29 @@ export const FIELD_TYPES: { readonly [Type in FieldValueType]: FieldTypeRules } 
     fits: isText,
     stored: textOrNone,
   },
-  path: { label: "Path", port: "text", path: true, settings: [], empty: () => "", fits: isText, stored: textOrNone },
+  number: {
+    label: "Number",
+    more: false,
+    port: "number",
+    path: false,
+    settings: [],
+    empty: () => "",
+    fits: (value) => typeof value === "number" && Number.isFinite(value),
+    stored: (text) => (DECIMAL.test(text) ? Number(text) : textOrNone(text)),
+  },
+  path: {
+    label: "Path",
+    more: true,
+    port: "text",
+    path: true,
+    settings: [],
+    empty: () => "",
+    fits: isText,
+    stored: textOrNone,
+  },
   score: {
     label: "Score",
+    more: true,
     port: "number",
     path: false,
     settings: ["max", "reject"],
@@ -245,29 +323,22 @@ export const FIELD_TYPES: { readonly [Type in FieldValueType]: FieldTypeRules } 
   },
   select: {
     label: "Select",
+    more: false,
     port: "text",
     path: false,
     settings: ["options"],
     empty: (field) => field.options?.[0] ?? "",
-    fits: (value, field) => (field.options ?? []).includes(String(value)),
+    fits: (value, field) => isScalarValue(value) && (field.options ?? []).includes(String(value)),
     stored: textOrNone,
   },
   text: {
     label: "Text",
+    more: false,
     port: "text",
     path: false,
     settings: [],
     empty: () => "",
-    fits: () => true,
-    stored: textOrNone,
-  },
-  timestamp: {
-    label: "Timestamp",
-    port: "text",
-    path: false,
-    settings: ["default"],
-    empty: () => "",
-    fits: (value) => typeof value === "string" && parseTimestamp(value) !== undefined,
+    fits: isScalarValue,
     stored: textOrNone,
   },
 };
@@ -277,13 +348,14 @@ export function fieldPortType(type: FieldValueType): FlowPortType {
   return FIELD_TYPES[type].port;
 }
 
-/** The vocabulary with display labels, for the "Add column"/"Add field"
- * type pickers, alphabetical by label as FIELD_VALUE_TYPES is, so a new type
- * has an obvious slot. */
+/** The vocabulary with display labels, in FIELD_VALUE_TYPES' order. */
 export const FIELD_VALUE_TYPE_OPTIONS: { value: FieldValueType; label: string }[] = FIELD_VALUE_TYPES.map((value) => ({
   value,
   label: FIELD_TYPES[value].label,
 }));
+
+/** The types a Table column's picker offers. */
+export const COLUMN_TYPE_OPTIONS = FIELD_VALUE_TYPE_OPTIONS.filter(({ value }) => isColumnType(value));
 
 /** Changes a field's type, dropping the settings only its old type had, so
  * the file never carries options on a checkbox or a drop folder on text.
@@ -310,7 +382,7 @@ export interface TableColumn {
   // Only meaningful when type is "media": each value's file name shows
   // beside its picture. Absent, the picture shows alone.
   showName?: true;
-  // Only meaningful when type is "timestamp": "now" fills a new row's cell
+  // Only meaningful when type is "datetime": "now" fills a new row's cell
   // with the moment the row is added. Absent leaves it blank.
   default?: "now";
   // Only meaningful when type is "score": the top of its scale, a whole
@@ -437,32 +509,106 @@ export function normalizeHexColor(raw: string): string {
   return /^#[0-9a-f]{6}$/.test(value) ? value : "";
 }
 
-// ISO 8601 as RFC 3339 profiles it — a date, a time, then `Z` or an offset —
-// with the seconds optional and a space allowed for the `T`. A time with no
-// zone is refused: it names a different instant on every machine.
-const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:[Zz]|([+-])(\d{2}):?(\d{2}))$/;
+// A day as `YYYY-MM-DD`, and nothing after it.
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-/** A `timestamp` value's instant, to the second, or undefined for anything
- * else, "" included. An impossible date such as February 30 is refused
- * rather than rolled over into March, as `Date`'s own parser would. */
-export function parseTimestamp(raw: string): Date | undefined {
-  const match = TIMESTAMP.exec(raw.trim());
+/** A day: its year, its month from 1 and its day of the month. */
+export interface DateValue {
+  year: number;
+  month: number;
+  day: number;
+}
+
+// Whether the day exists: February 30 is refused rather than rolled over
+// into March, as `Date`'s own parser would.
+function isRealDay({ year, month, day }: DateValue): boolean {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** A `date` value's day, or undefined for anything else, "" included. */
+export function parseDate(raw: string): DateValue | undefined {
+  const match = DATE.exec(raw.trim());
   if (!match) return undefined;
-  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = [1, 2, 3, 4, 5, 6, 8, 9].map((group) =>
+  const value = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+  return isRealDay(value) ? value : undefined;
+}
+
+// A date and a clock time, `T` or a space between, the seconds optional and
+// a fraction read but dropped, then `Z`, an offset, or no zone at all.
+const DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:([Zz])|([+-])(\d{2}):?(\d{2}))?$/;
+
+/** A `datetime` value as written: its clock time, and its offset from UTC
+ * in minutes when it names a zone. */
+export interface DateTimeValue extends DateValue {
+  hour: number;
+  minute: number;
+  second: number;
+  offset?: number;
+}
+
+/** A `datetime` value, or undefined for anything else, "" included. */
+export function parseDateTime(raw: string): DateTimeValue | undefined {
+  const match = DATE_TIME.exec(raw.trim());
+  if (!match) return undefined;
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = [1, 2, 3, 4, 5, 6, 9, 10].map((group) =>
     Number(match[group] ?? 0),
   );
   if (hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return undefined;
-  const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
-  const offset = (match[7] === "-" ? -1 : 1) * (offsetHour * 60 + offsetMinute);
-  return new Date(date.getTime() + ((hour * 60 + minute - offset) * 60 + second) * 1000);
+  if (!isRealDay({ year, month, day })) return undefined;
+  const value: DateTimeValue = { year, month, day, hour, minute, second };
+  if (match[7]) value.offset = 0;
+  else if (match[8]) value.offset = (match[8] === "-" ? -1 : 1) * (offsetHour * 60 + offsetMinute);
+  return value;
 }
 
-/** The canonical `timestamp` value: UTC to the second, `2026-10-07T12:32:05Z`.
- * One spelling per instant, whichever machine wrote it, so it sorts as text. */
-export function formatTimestamp(date: Date): string {
+/** The moment a `datetime` value names. One with no zone is read in the
+ * local zone of whatever reads it, the clock time a person wrote. */
+export function dateTimeInstant(value: DateTimeValue): Date {
+  const { year, month, day, hour, minute, second, offset } = value;
+  if (offset === undefined) {
+    const local = new Date(2000, 0, 1, hour, minute, second);
+    local.setFullYear(year, month - 1, day);
+    return local;
+  }
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, day);
+  return new Date(utc.getTime() + ((hour * 60 + minute - offset) * 60 + second) * 1000);
+}
+
+const pad = (value: number, width = 2): string => String(value).padStart(width, "0");
+
+function localClock(date: Date): string {
+  return (
+    `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  );
+}
+
+/** A `datetime` value a person sets: the local clock time to the second,
+ * with no zone, `2026-12-11T19:00:00`, so it reads the same on every
+ * machine. */
+export function formatDateTime(date: Date): string {
+  return localClock(date);
+}
+
+/** A moment a host reports and never writes, such as a file's last change:
+ * UTC to the second, `2026-10-07T12:32:05Z`, one spelling per instant, so
+ * it sorts as text. */
+export function formatUtcDateTime(date: Date): string {
   return `${date.toISOString().slice(0, 19)}Z`;
+}
+
+/** A `datetime` value a host or a Flow writes for a moment: the writer's
+ * clock time and its offset, `2026-12-11T14:00:00-05:00`, exact and still
+ * readable. */
+export function formatDateTimeWithOffset(date: Date): string {
+  const offset = -date.getTimezoneOffset();
+  const sign = offset < 0 ? "-" : "+";
+  const minutes = Math.abs(offset);
+  return `${localClock(date)}${sign}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 }
 
 /** A field's value before anything is put in it: a select's first option, an
@@ -472,11 +618,13 @@ export function emptyFieldValue(field: FieldDefinition): string {
   return FIELD_TYPES[field.type].empty(field);
 }
 
-/** What a new row holds for `column`, however the row is added. A timestamp
+/** What a new row holds for `column`, however the row is added. A datetime
  * column whose default is "now" takes `now`. Rows that were there before the
  * column or its default never get a time they weren't added at. */
 export function newRowValue(column: TableColumn, now: Date): string {
-  return column.type === "timestamp" && column.default === "now" ? formatTimestamp(now) : emptyFieldValue(column);
+  return column.type === "datetime" && column.default === "now"
+    ? formatDateTimeWithOffset(now)
+    : emptyFieldValue(column);
 }
 
 /** A new row of a Table, the one way a host makes a row, so none is ever

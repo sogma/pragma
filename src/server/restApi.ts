@@ -12,7 +12,14 @@ import { keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import { FlowInputError } from "../protocol/flowInputs.ts";
 import { isWithin } from "../protocol/rootedPath.ts";
 import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
-import { agentReader, isVisible, isVisibleFolder, readVisibleFile, visiblePaths } from "./agentSurface.ts";
+import {
+  agentReader,
+  isVisible,
+  isVisibleFolder,
+  readVisibleFile,
+  visiblePaths,
+  visiblePropertyTypes,
+} from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
 import { FlowAlreadyRunningError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
 import { spaceIdOf } from "./generationLog.ts";
@@ -95,6 +102,7 @@ export async function handleRestRequest(
       // say so instead of discovering it by being refused.
       access: authorized.canWrite ? "read-write" : "read-only",
       token: authorized.token.label,
+      propertyTypes: await visiblePropertyTypes(spaceRoot),
     });
     return true;
   }

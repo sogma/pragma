@@ -1,0 +1,11 @@
+{
+  "types": {
+    "due": {
+      "type": "date"
+    },
+    "status": {
+      "type": "select",
+      "options": ["To do", "Translating", "In review", "Delivered"]
+    }
+  }
+}

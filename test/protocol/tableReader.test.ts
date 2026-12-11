@@ -19,14 +19,21 @@ const everything: TableFile = {
   name: "Shots & takes",
   metadata: [
     { key: "description", values: ["Night <shoot>"] },
-    { key: "due", values: ["2026-12-09 21:00"], field: { type: "timestamp" } },
-    { key: "crew", values: ["Ana", "Bo"], field: { type: "select", options: ["Ana", "Bo", "Cy"] } },
+    { key: "due", values: ["2026-12-09 21:00"], attributes: [["data-type", "datetime"]] },
+    {
+      key: "crew",
+      values: ["Ana", "Bo"],
+      attributes: [
+        ["data-type", "select"],
+        ["data-options", "Ana,Bo,Cy"],
+      ],
+    },
   ],
   columns: [
     { id: "shot", type: "text", label: "Shot" },
     { id: "status", type: "select", label: "Status", options: ["Draft", "Shot"] },
     { id: "frame", type: "media", label: "Frame", mediaFolder: "frames", showName: true },
-    { id: "logged", type: "timestamp", label: "Logged", default: "now" },
+    { id: "logged", type: "datetime", label: "Logged", default: "now" },
     { id: "rating", type: "score", label: "Rating", max: 3, reject: true },
     {
       id: "rig",

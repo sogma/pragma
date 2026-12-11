@@ -1418,7 +1418,7 @@ describe("Make Object", () => {
     { id: "keep", label: "Keep", type: "checkbox" },
     { id: "width", label: "Width", type: "integer" },
     { id: "status", label: "Status", type: "select", options: ["Draft", "Final"] },
-    { id: "added", label: "Added", type: "timestamp", default: "now" },
+    { id: "added", label: "Added", type: "datetime", default: "now" },
   ];
   const objectNode = (config: Record<string, unknown>): FlowNodeInstance => ({
     id: "makeObject-1",

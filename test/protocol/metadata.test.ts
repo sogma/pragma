@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   hasMetadataBlock,
   isPrivateMetadata,
-  METADATA_TYPE_OPTIONS,
-  metadataFields,
+  metadataAttributes,
   metadataFromProperties,
   metadataProperties,
   metadataText,
+  metadataTypes,
   stampTableDates,
 } from "../../src/protocol/metadata.ts";
 import { isPrivateContent } from "../../src/protocol/privacy.ts";
@@ -79,34 +79,32 @@ describe("metadata as properties", () => {
     expect(metadataFromProperties(metadataProperties(block))).toEqual(block);
   });
 
-  it("carries a key's type through the editor, as a field keyed by the key", () => {
-    const typed: MetadataEntry[] = [
-      { key: "rating", values: ["4"], field: { type: "score", reject: true } },
+  // A `<dt>`'s attributes say nothing a host reads, yet a save keeps them.
+  it("carries a key's attributes through the editor", () => {
+    const marked: MetadataEntry[] = [
+      { key: "rating", values: ["4"], attributes: [["data-type", "score"]] },
       { key: "description", values: ["d"] },
     ];
-    const fields = metadataFields(typed);
-    expect(fields).toEqual([{ id: "rating", label: "rating", type: "score", reject: true }]);
-    expect(metadataFromProperties(metadataProperties(typed), fields)).toEqual(typed);
+    expect(metadataFromProperties(metadataProperties(marked), metadataAttributes(marked))).toEqual(marked);
   });
 
-  it("offers a key every column type but media and path", () => {
-    expect(METADATA_TYPE_OPTIONS.map((option) => option.value)).toEqual([
-      "checkbox",
-      "color",
-      "integer",
-      "score",
-      "select",
-      "text",
-      "timestamp",
+  it("types a block's keys by its context's types, but for media", () => {
+    const fields = metadataTypes({ rating: { type: "score" }, still: { type: "media" }, due: { type: "date" } });
+    expect(fields).toEqual([
+      { id: "due", label: "due", type: "date" },
+      { id: "rating", label: "rating", type: "score" },
     ]);
   });
 
-  it("keeps a typed date's type when a save stamps it", () => {
-    const saved = stampTableDates([{ key: "modified", values: ["2026-09-01"], field: { type: "text" } }], "2026-10-19");
+  it("keeps a stamped date's attributes", () => {
+    const saved = stampTableDates(
+      [{ key: "modified", values: ["2026-09-01"], attributes: [["data-type", "text"]] }],
+      "2026-10-19",
+    );
     expect(saved.find((entry) => entry.key === "modified")).toEqual({
       key: "modified",
       values: ["2026-10-19"],
-      field: { type: "text" },
+      attributes: [["data-type", "text"]],
     });
   });
 });

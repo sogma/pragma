@@ -59,7 +59,7 @@ describe("reading a shape", () => {
     expect(() => readTableShape({ columns: [{ id: "", label: "x", type: "text" }] })).toThrow(
       "Each column of the Table to write needs an id and a label",
     );
-    expect(() => readTableShape({ columns: [{ id: "x", label: "X", type: "date" }] })).toThrow(
+    expect(() => readTableShape({ columns: [{ id: "x", label: "X", type: "list" }] })).toThrow(
       'Column "x" of the Table to write has no type a Table takes',
     );
     expect(() => readTableShape({ columns: [...columns, columns[0]] })).toThrow(

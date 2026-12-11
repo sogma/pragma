@@ -347,6 +347,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       // Once per open: the view keeps this file, and each edit saves through it.
       properties.show(file.path, file.metadata, {
         onChange: file.locked === undefined ? (metadata) => flowView.setMetadata(metadata) : undefined,
+        types: { fields: file.propertyTypes, context: file.context, typedIn: file.typedIn },
       });
     },
     clearInput: () => {

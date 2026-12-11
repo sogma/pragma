@@ -56,6 +56,27 @@ function menuItem(label: string): HTMLButtonElement {
   return item;
 }
 
+// Opens the Fields popover's Add field menu.
+function openAddField(pane: { toolbar?: HTMLElement | null }): void {
+  const fields = [...(pane.toolbar as HTMLElement).querySelectorAll("button")].find(
+    (button) => button.textContent === "Fields",
+  );
+  if (!document.querySelector(".class-popover")) fields?.click();
+  const add = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "+ Add field",
+  );
+  add?.click();
+}
+
+// The File facts flyout of the open Add field menu.
+const factButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".context-submenu button")];
+const factLabels = () => factButtons().map((button) => button.textContent?.trim());
+function fact(label: string): HTMLButtonElement {
+  const found = factButtons().find((button) => button.textContent?.trim() === label);
+  if (!found) throw new Error(`no "${label}" among the file facts`);
+  return found;
+}
+
 function classFile(overrides: Partial<ClassFileResponse> = {}): ClassFileResponse {
   return {
     kind: "class",
@@ -1411,17 +1432,17 @@ describe("classPane: screenplays, Tables and media as rows", () => {
     expect(cards[2].querySelector(".media-field-name")?.textContent).toBe("frame.png");
   });
 
-  it("adds a file's own fact from Fields, typed by the file", async () => {
+  it("adds a file's own fact from Add field's File facts", async () => {
     const { pane, saved } = await setup();
-    const fields = [...(pane.toolbar as HTMLElement).querySelectorAll("button")].find(
-      (button) => button.textContent === "Fields",
-    );
-    fields?.click();
-    const offered = () => [...document.querySelectorAll(".class-popover-facts button")].map((each) => each.textContent);
-    expect(offered()).toEqual(["+ Name", "+ Folder", "+ Kind", "+ Extension", "+ Size", "+ Modified", "+ All tags"]);
-    ([...document.querySelectorAll<HTMLButtonElement>(".class-popover-facts button")].at(-2) as HTMLElement).click();
-    expect(saved()?.fields.at(-1)).toEqual({ id: "file.modified", type: "timestamp", label: "Modified" });
-    expect(offered()).toEqual(["+ Name", "+ Folder", "+ Kind", "+ Extension", "+ Size", "+ All tags"]);
+    const offered = () => {
+      openAddField(pane);
+      return factLabels();
+    };
+    expect(offered()).toEqual(["Name", "Folder", "Kind", "Extension", "Size", "Modified", "All tags"]);
+    fact("Modified").click();
+    // A Class writes no type: a fact's comes from the file when it is read.
+    expect(saved()?.fields.at(-1)).toMatchObject({ id: "file.modified", label: "Modified" });
+    expect(offered()).toEqual(["Name", "Folder", "Kind", "Extension", "Size", "All tags"]);
   });
 
   it("gives a file's own fact no type of its own to change", async () => {
@@ -1638,11 +1659,8 @@ describe("classPane: a row's card", () => {
     const { pane, saved } = await setup(
       classFile({ card: [{ field: "take" }, { heading: "Review" }, { field: "status" }] }),
     );
-    const fields = [...(pane.toolbar as HTMLElement).querySelectorAll("button")].find(
-      (button) => button.textContent === "Fields",
-    );
-    fields?.click();
-    ([...document.querySelectorAll<HTMLButtonElement>(".class-popover-facts button")].at(-2) as HTMLElement).click();
+    openAddField(pane);
+    fact("Modified").click();
     expect(saved()?.card).toEqual([
       { field: "take" },
       { heading: "Review" },

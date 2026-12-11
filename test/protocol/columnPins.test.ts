@@ -8,14 +8,14 @@ const COLUMNS: TableColumn[] = [
   { id: "keep", label: "Keep", type: "checkbox" },
   { id: "width", label: "Width", type: "integer" },
   { id: "status", label: "Status", type: "select", options: ["Draft", "Final"] },
-  { id: "added", label: "Added", type: "timestamp", default: "now" },
+  { id: "added", label: "Added", type: "datetime", default: "now" },
 ];
 
 it("maps a column type to its pin's type", () => {
   expect(fieldPortType("checkbox")).toBe("boolean");
   expect(fieldPortType("integer")).toBe("number");
   expect(fieldPortType("score")).toBe("number");
-  for (const type of ["text", "select", "color", "media", "timestamp"] as const)
+  for (const type of ["text", "select", "color", "media", "datetime"] as const)
     expect(fieldPortType(type)).toBe("text");
 });
 
@@ -27,7 +27,7 @@ describe("what a node keeps of a Table's columns", () => {
       { id: "keep", label: "Keep", type: "checkbox" },
       { id: "width", label: "Width", type: "integer" },
       { id: "status", label: "Status", type: "select", options: ["Draft", "Final"] },
-      { id: "added", label: "Added", type: "timestamp", default: "now" },
+      { id: "added", label: "Added", type: "datetime", default: "now" },
     ]);
   });
 

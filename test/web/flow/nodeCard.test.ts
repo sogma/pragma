@@ -1493,8 +1493,8 @@ describe("a Make Object node's card", () => {
     { id: "image", label: "Image", type: "media" },
     { id: "keep", label: "Keep", type: "checkbox" },
     { id: "status", label: "Status", type: "select", options: ["Draft", "Final"] },
-    { id: "added", label: "Added", type: "timestamp", default: "now" },
-    { id: "due", label: "Due", type: "timestamp" },
+    { id: "added", label: "Added", type: "datetime", default: "now" },
+    { id: "due", label: "Due", type: "datetime" },
   ];
   const table = {
     kind: "table",
@@ -1528,7 +1528,7 @@ describe("a Make Object node's card", () => {
     const status = rows[3].querySelector("select") as HTMLSelectElement;
     expect([...status.options].map((option) => option.value)).toEqual(["Draft", "Final"]);
     expect(rows[4].querySelector(".flow-port-hint")?.textContent).toBe("time added");
-    expect(rows[5].classList.contains("has-widget")).toBe(false);
+    expect(rows[5].querySelector('input[type="text"]')).not.toBeNull(); // a date and time set by hand
     expect(rows.every((row) => row.querySelector(".handle")?.classList.contains("unconnected"))).toBe(true);
   });
 
@@ -1536,7 +1536,7 @@ describe("a Make Object node's card", () => {
   it("shows a column pin's id over its name, on Add Row and Update Row as on Make Object", () => {
     const { cards } = setup();
     const own = [
-      { id: "due_date", label: "Due date", type: "timestamp" },
+      { id: "due_date", label: "Due date", type: "datetime" },
       { id: "prompt", label: "Prompt", type: "text" },
     ];
     for (const type of ["makeObject", "addRow", "updateRow"]) {
@@ -1855,7 +1855,7 @@ describe("an Update Row node's card", () => {
     { id: "shot", label: "Shot", type: "text" },
     { id: "keep", label: "Keep", type: "checkbox" },
     { id: "status", label: "Status", type: "select", options: ["Draft", "Framed"] },
-    { id: "added", label: "Added", type: "timestamp", default: "now" },
+    { id: "added", label: "Added", type: "datetime", default: "now" },
   ];
   const updateNode = (config: Record<string, unknown> = {}) =>
     node("updateRow", { tablePath: "space:shots/shots.table.html", columns, ...config });
@@ -1887,7 +1887,7 @@ describe("an Update Row node's card", () => {
     const status = rows[2].querySelector("select") as HTMLSelectElement;
     expect([...status.options].map((option) => option.value)).toEqual(["", "Draft", "Framed"]);
     expect(status.value).toBe("Framed");
-    expect(rows[3].classList.contains("has-widget")).toBe(false);
+    expect((rows[3].querySelector('input[type="text"]') as HTMLInputElement).placeholder).toBe("Unchanged");
   });
 
   it("offers to leave a row that changed after the run read it alone", () => {

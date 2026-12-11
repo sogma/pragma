@@ -22,12 +22,14 @@ import {
 import { parseClassFile } from "../protocol/classFile.ts";
 import { isNamed } from "../protocol/entryName.ts";
 import { fountainTitlePage } from "../protocol/fountainLines.ts";
+import { type PropertyTypes, propertyFields } from "../protocol/propertyTypes.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf } from "../protocol/scopes.ts";
-import { type ClassFile, formatTimestamp, splitDocumentName } from "../protocol/types.ts";
+import { type ClassFile, formatUtcDateTime, splitDocumentName } from "../protocol/types.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
+import { propertyTypesAt, propertyTypesReader } from "./propertyTypes.ts";
 import { formatWithinRoot, isSpaceTarget, namedEntryPath, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { buildTree, listRootPaths, rootScopesOnDisk, scopeBlockOnDisk, spaceListing } from "./tree.ts";
 
@@ -56,8 +58,14 @@ export async function classRows(spaceRoot: string, classPath: string): Promise<C
   if (namesWorldFolders(file.filter)) {
     Object.assign(place, classWorlds(place.folder, (await listRootPaths(resolved.rootDir)).settings ?? {}));
   }
-  const rows = await folderRows(spaceRoot, classFolders(place, file.filter), place.scope);
-  return rows.filter((row) => matchesRules(row, file.filter, place));
+  const types = propertyTypesReader(spaceRoot);
+  const rows = await folderRows(spaceRoot, classFolders(place, file.filter), place.scope, types);
+  const context = types.contextOf(formatRootedPath(resolved.rooted));
+  return rows
+    .filter((row) => matchesRules(row, file.filter, place))
+    .map((row) =>
+      types.contextOf(row.path) === context ? row : { ...row, types: propertyFields(types.typesAt(row.path)) },
+    );
 }
 
 /** The rows `folders` hold: each one's, by the tree's visibility and in the
@@ -73,6 +81,7 @@ export async function folderRows(
   spaceRoot: string,
   folders: readonly ReadFolder[],
   scope: string,
+  types = propertyTypesReader(spaceRoot),
 ): Promise<ClassRow[]> {
   const rows = new Map<string, ClassRow>();
   const isPreset = presetPaths(spaceRoot);
@@ -89,7 +98,11 @@ export async function folderRows(
       continue;
     }
     // A Class lists presets only from among them.
-    collect(target, target.filePath, nodes, rows, { skipsPresets: isPreset(folder) ? undefined : isPreset, scope });
+    collect(target, target.filePath, nodes, rows, {
+      skipsPresets: isPreset(folder) ? undefined : isPreset,
+      scope,
+      typesAt: types.typesAt,
+    });
   }
   const listed = [...rows.values()];
   return folders.length > 1 ? listed.sort(compareRowNames) : listed;
@@ -122,7 +135,9 @@ export function classRowOf(
     (read) => readsFolder(read, folder) && (isPreset(read.folder) || !isPreset(entry)),
   );
   if (!reached) return undefined;
-  const row = readRow(doc.filePath, doc.path, node, folderInScope(place.scope, folder));
+  const row = readRow(doc.filePath, doc.path, node, folderInScope(place.scope, folder), (rooted) =>
+    propertyTypesAt(spaceRoot, rooted),
+  );
   return matchesRules(row, file.filter, place) ? row : undefined;
 }
 
@@ -145,7 +160,7 @@ function collect(
   dir: string,
   nodes: readonly SpaceTreeNode[],
   rows: Map<string, ClassRow>,
-  walk: { skipsPresets?: (path: string) => boolean; scope: string },
+  walk: { skipsPresets?: (path: string) => boolean; scope: string; typesAt: (rooted: string) => PropertyTypes },
 ): void {
   const folder = folderInScope(walk.scope, formatWithinRoot(target, dir));
   for (const node of nodes) {
@@ -154,7 +169,7 @@ function collect(
     const file = node.type === "directory" ? namedEntryPath(absolute, "index.md") : absolute;
     const rowPath = formatWithinRoot(target, file);
     if (!rows.has(rowPath) && isRowEntry(node.name, node.type, node.type === "directory" && isFile(file))) {
-      rows.set(rowPath, readRow(file, rowPath, node, folder));
+      rows.set(rowPath, readRow(file, rowPath, node, folder, walk.typesAt));
     }
     if (node.children) collect(target, absolute, node.children, rows, walk);
   }
@@ -162,7 +177,15 @@ function collect(
 
 // A row's title and values, as its kind keeps them, beside the file's own
 // facts. A folder's row is its `index.md`, a note named for the folder.
-function readRow(file: string, rowPath: string, node: Pick<SpaceTreeNode, "name" | "type">, folder: string): ClassRow {
+// A Table's values are typed by its own context's types, which `typesAt`
+// reads only for a Table, the one kind whose values are all text.
+function readRow(
+  file: string,
+  rowPath: string,
+  node: Pick<SpaceTreeNode, "name" | "type">,
+  folder: string,
+  typesAt: (rooted: string) => PropertyTypes,
+): ClassRow {
   const kind = node.type === "directory" ? "note" : (rowKindOf(node.name) ?? "note");
   const stem = node.type === "directory" ? node.name : splitDocumentName(node.name).stem;
   const stats = lstatSync(file);
@@ -171,7 +194,7 @@ function readRow(file: string, rowPath: string, node: Pick<SpaceTreeNode, "name"
     name: node.name,
     kind,
     size: stats.size,
-    modified: formatTimestamp(stats.mtime),
+    modified: formatUtcDateTime(stats.mtime),
     folder,
   };
   if (kind === "note") {
@@ -197,7 +220,7 @@ function readRow(file: string, rowPath: string, node: Pick<SpaceTreeNode, "name"
   }
   if (kind === "table") {
     const { title, metadata } = documentIndex().tableHead(file);
-    return { ...facts, title: title ?? stem, properties: tableRowValues(metadata) };
+    return { ...facts, title: title ?? stem, properties: tableRowValues(metadata, typesAt(rowPath)) };
   }
   return { ...facts, title: stem, properties: {} };
 }

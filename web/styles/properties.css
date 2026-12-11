@@ -282,7 +282,7 @@
   min-height: calc(1lh + 6px);
 }
 
-.property-editor-typed > :is(.data-table-cell-text, .data-table-cell-select, .data-table-cell-timestamp) {
+.property-editor-typed > :is(.data-table-cell-text, .data-table-cell-select, .data-table-cell-date) {
   padding: 1px 4px;
 }
 
