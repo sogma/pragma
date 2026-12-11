@@ -484,7 +484,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     return [
       {
         label: "Layout",
-        glyph: "var(--icon-tiles)",
+        glyph: "var(--icon-layout-grid)",
         submenu: layout.available().map(({ id, label, group }) => ({
           label,
           group,

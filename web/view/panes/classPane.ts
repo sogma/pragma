@@ -231,7 +231,7 @@ function registerClassMenu(menus: MenuRegistry): void {
       { label: "Fields…", glyph: "var(--icon-list)", run: () => pane.openTool("fields") },
       { label: "Links…", glyph: "var(--icon-link)", run: () => pane.openTool("links") },
       ...(pane.design?.isActive()
-        ? [{ label: "Layout…", glyph: "var(--icon-tiles)", run: () => pane.openTool("layout") }]
+        ? [{ label: "Layout…", glyph: "var(--icon-layout-grid)", run: () => pane.openTool("layout") }]
         : []),
     ];
   });
