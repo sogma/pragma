@@ -290,7 +290,7 @@ async function main(): Promise<void> {
       open: (path, options) => tabs.openEntry(path, options),
       openBeside: (path, edit) => tabs.openEntryBeside(path).then(() => (edit ? editorArea.editFocused() : undefined)),
       openDirectory: (dir, place) => void tabs.openFolder(dir, place),
-      move: (moves, refreshTree, failed) => moveSpaceEntries(moves, { ...entryMoveDeps(), refreshTree }, failed),
+      move: (moves, refreshTree, options) => moveSpaceEntries(moves, { ...entryMoveDeps(), refreshTree }, options),
       announce: (text) => editorArea.announce(text),
       onDeleted: (path) => tabs.dropDeleted(path),
       moveToTrash: files.moveToTrash,

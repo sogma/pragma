@@ -116,6 +116,7 @@ import type {
   MoveEntryResponse,
   MoveFromTrashRequestBody,
   MoveFromTrashResponse,
+  MoveNameTakenBody,
   NewSkillFileRequest,
   NewSkillRequest,
   NewSkillResponse,
@@ -951,6 +952,22 @@ export async function postDuplicateEntry(path: string): Promise<CreateEntryRespo
 
 /** `taking` is what a move that takes an earlier one back passes: that
  * move's reported place and rewrites (MoveEntryRequestBody). */
+/** A move refused because the folder it goes to already holds its name. */
+export class NameTakenError extends ApiError {
+  readonly taken: MoveNameTakenBody["taken"];
+  readonly free: string;
+  constructor(message: string, body: MoveNameTakenBody) {
+    super(message, 409, { ...body });
+    this.name = "NameTakenError";
+    this.taken = body.taken;
+    this.free = body.free;
+  }
+}
+
+function isNameTaken(body: Record<string, unknown> | undefined): body is Record<string, unknown> & MoveNameTakenBody {
+  return typeof body?.free === "string" && typeof body.taken === "object" && body.taken !== null;
+}
+
 export async function postMoveEntry(
   from: string,
   to: string,
@@ -966,6 +983,8 @@ export async function postMoveEntry(
       ...(restore ? { restore } : {}),
     } satisfies MoveEntryRequestBody,
     fallback: "Move failed",
+    error: (message, body, status) =>
+      status === 409 && isNameTaken(body) ? new NameTakenError(message, body) : new ApiError(message, status, body),
   });
 }
 

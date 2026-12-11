@@ -171,6 +171,25 @@ export interface PickOptions {
   onOpen?: (handle: DialogHandle) => void;
 }
 
+/** A button after Cancel. The `primary` one is the default button, focused
+ * as the dialog opens, so Enter presses it. */
+export interface ChooseButton {
+  id: string;
+  label: string;
+  primary?: boolean;
+  danger?: boolean;
+}
+
+export interface ChooseOptions {
+  title: string;
+  icon?: DialogIcon;
+  message: string | string[];
+  warning?: string;
+  buttons: readonly ChooseButton[];
+  host?: HTMLElement;
+  onOpen?: (handle: DialogHandle) => void;
+}
+
 export interface DialogService {
   open(options: DialogOptions): DialogHandle;
   // True on confirm; false on cancel, close, Escape, or the scrim.
@@ -182,6 +201,8 @@ export interface DialogService {
   form(options: FormOptions): Promise<Record<string, string> | null>;
   // The chosen option's id; null on cancel.
   pick(options: PickOptions): Promise<string | null>;
+  // The pressed button's id; null on Cancel, close, Escape, or the scrim.
+  choose(options: ChooseOptions): Promise<string | null>;
   isOpen(): boolean;
   // Escape as the topmost dialog sees it: its own handler first, else it
   // closes. Bound to the key through the keybindings the service is given.
@@ -231,6 +252,7 @@ export function dialogsOver(dialog: DialogService, host: HTMLElement): DialogSer
     prompt: (options) => dialog.prompt({ ...options, host: options.host ?? host }),
     form: (options) => dialog.form({ ...options, host: options.host ?? host }),
     pick: (options) => dialog.pick({ ...options, host: options.host ?? host }),
+    choose: (options) => dialog.choose({ ...options, host: options.host ?? host }),
     isOpen: () => dialog.isOpen(),
     escape: () => dialog.escape(),
   };
@@ -626,6 +648,47 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
         actions.append(cancel);
         content.append(actions);
         const handle = open({ title: options.title, content, host: options.host });
+        options.onOpen?.(handle);
+        void handle.closed.then(() => settle(null));
+      });
+    },
+
+    choose(options) {
+      return new Promise<string | null>((resolve) => {
+        let settled = false;
+        const settle = (value: string | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        const content = el("div", "dialog-body");
+        for (const paragraph of [options.message].flat()) content.append(el("p", "dialog-message", paragraph));
+        if (options.warning) content.append(el("div", "inline-warning", options.warning));
+        const actions = el("div", "dialog-actions");
+        const cancel = button("Cancel", "btn btn-large");
+        cancel.addEventListener("click", () => handle.close());
+        actions.append(cancel);
+        let primary: HTMLButtonElement | undefined;
+        for (const choice of options.buttons) {
+          const classes = ["btn btn-large"];
+          if (choice.primary) classes.push("primary dialog-primary");
+          if (choice.danger) classes.push("danger");
+          const node = button(choice.label, classes.join(" "));
+          if (choice.primary) primary = node;
+          node.addEventListener("click", () => {
+            settle(choice.id);
+            handle.close();
+          });
+          actions.append(node);
+        }
+        content.append(actions);
+        const handle = open({
+          title: options.title,
+          icon: options.icon,
+          content,
+          host: options.host,
+          initialFocus: primary ?? cancel,
+        });
         options.onOpen?.(handle);
         void handle.closed.then(() => settle(null));
       });

@@ -2160,6 +2160,14 @@ export interface MoveEntryRequestBody {
   restore?: Record<string, RewrittenPath[]>;
 }
 
+/** A move's 409 when the folder it goes to already holds its name, as names
+ * fold: the entry in the way, and the name the move could take instead,
+ * stepped around it as a duplicate's is. */
+export interface MoveNameTakenBody extends ErrorBody {
+  taken: { name: string; type: "file" | "directory" };
+  free: string;
+}
+
 // POST /api/space/duplicate — a file only. The copy's name is chosen by the
 // server, so the reply is a CreateEntryResponse naming the path it made.
 export interface DuplicateEntryRequestBody {

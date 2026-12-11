@@ -52,6 +52,7 @@ import {
   droppedChatImage,
   type EntryGlyph,
   flattenTreeFilePaths,
+  folderTitle,
   isEntryDrop,
   joinSpacePath,
   pathTitle,
@@ -77,7 +78,7 @@ import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
 import { saveChatImageCopy } from "./chatImageCopies.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 import type { DialogService } from "./dialog.ts";
-import type { EntryMove } from "./entryMove.ts";
+import type { EntryMove, MoveOptions, TakenAnswer, TakenMove } from "./entryMove.ts";
 import { currentPlatform, type KeybindingRegistry } from "./keybindings.ts";
 import { describeImportProblems, importDroppedFiles as importDropped } from "./mediaImport.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./menus.ts";
@@ -134,12 +135,11 @@ export interface TreeActionsDeps {
   openBeside(path: string, edit?: boolean): Promise<void>;
   /** The whole move of each entry, as one action — the server rename, and
    * every tab and model displaced by it. Resolves once `refreshTree` has
-   * run, to each move's response, or undefined for one that didn't move.
-   * `failed` leads the report of the moves that stayed. */
+   * run, to each move's response, or undefined for one that didn't move. */
   move(
     moves: readonly EntryMove[],
     refreshTree: () => Promise<unknown>,
-    failed?: string,
+    options?: MoveOptions,
   ): Promise<(MoveEntryResponse | undefined)[]>;
   /** Says what an action on the tree did, in the focused group's status bar. */
   announce(text: string): void;
@@ -324,7 +324,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   const writable = (arg?: TreeTarget) => hostOf(rootOf(arg)) !== undefined && isWritableRoot(rootOf(arg));
   // A step's moves stay inside one root, so its tree is the one refreshed.
   const undo = createMoveUndo({
-    move: (moves, failed) => deps.move(moves, async () => hostFor(moves[0].from)?.refresh(), failed),
+    move: (moves, failed) => deps.move(moves, async () => hostFor(moves[0].from)?.refresh(), { failed }),
     announce: (text) => deps.announce(text),
     changed: () => deps.commands.changed(),
   });
@@ -534,7 +534,71 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     const moves = nodes
       .filter((node) => dirnameOf(node.path) !== destinationParentPath)
       .map((node) => ({ from: node.path, to: joinSpacePath(destinationParentPath, basenameOf(node.path)) }));
-    undo.record("move", moves, await deps.move(moves, () => host.refresh()));
+    const settleTaken = (refused: readonly TakenMove[], moved: number) => settleTakenNames(host, nodes, refused, moved);
+    undo.record("move", moves, await deps.move(moves, () => host.refresh(), { settleTaken }));
+  }
+
+  // A drop's names its folder already has, asked about once for the whole
+  // drop. Keep both moves each in under the free name the server found.
+  // Replace removes what is in the way first, as Delete would, and is offered
+  // only when every entry on both sides is a file: replacing a folder would
+  // take everything it holds.
+  async function settleTakenNames(
+    host: TreeHost,
+    nodes: readonly SpaceTreeNode[],
+    refused: readonly TakenMove[],
+    moved: number,
+  ): Promise<TakenAnswer[] | undefined> {
+    const trash = deps.moveToTrash.get();
+    const isFile = (path: string) => nodes.find((node) => node.path === path)?.type === "file";
+    const replaceable = refused.every(({ move, taken }) => taken.type === "file" && isFile(move.from));
+    const choice = await deps.dialog().choose({
+      ...takenPrompt(host, refused, moved, replaceable ? trash : undefined),
+      buttons: [
+        { id: "keep", label: "Keep both", primary: true },
+        ...(replaceable ? [{ id: "replace", label: "Replace", danger: true }] : []),
+      ],
+    });
+    if (choice === "keep") {
+      return refused.map(({ move, free }) => ({ move: { ...move, to: joinSpacePath(dirnameOf(move.to), free) } }));
+    }
+    if (choice !== "replace") return undefined;
+    return refused.map(({ move, taken }) => ({
+      move,
+      before: async () => {
+        const path = joinSpacePath(dirnameOf(move.to), taken.name);
+        const result = await postDeleteEntry(path, trash);
+        deps.onDeleted(path);
+        return result.pendingUnpublish > 0 ? queuedUnpublishNote(result.pendingUnpublish) : undefined;
+      },
+    }));
+  }
+
+  // The title names what is in the way as its folder spells it. `replaced`
+  // is the Move to trash setting Replace follows, undefined with no Replace.
+  function takenPrompt(host: TreeHost, refused: readonly TakenMove[], moved: number, replaced: boolean | undefined) {
+    const [first] = refused;
+    const folder = `"${folderTitle(dirnameOf(first.move.to))}"`;
+    const one = refused.length === 1;
+    const title = one
+      ? `${folder} already has "${first.taken.name}"`
+      : `${folder} already has ${refused.length.toLocaleString()} of these names`;
+    const yours = quotedNames(refused.map(({ move }) => basenameOf(move.from)));
+    const frees = quotedNames(refused.map(({ free }) => free));
+    let message: string;
+    if (replaced === undefined) {
+      message = one
+        ? `Move yours in as ${frees}, keeping both?`
+        : `${yours} will be moved in as ${frees}, keeping both.`;
+    } else {
+      const which = one ? "the one already there, which" : "the ones already there, which";
+      const goes = replaced
+        ? `${one ? "goes" : "go"} to ${host.trashName}.`
+        : `${one ? "is" : "are"} deleted. This cannot be undone.`;
+      message = `Keep both, moving ${one ? "yours" : yours} in as ${frees}, or replace ${which} ${goes}`;
+    }
+    if (moved > 0) message += moved === 1 ? " The other item has moved." : ` The other ${moved} items have moved.`;
+    return { title, message };
   }
 
   // OS-file counterpart to create: a drop from the desktop delivers real

@@ -4775,6 +4775,28 @@ describe("API contract — entry names", () => {
     expect(existsSync(path.join(testServer.spaceRoot, "taker.md"))).toBe(true);
   });
 
+  // So a drop can offer to keep both: the name in the way as the folder
+  // spells it, what it is, and the next name the folder doesn't hold.
+  it("names the entry in the way and a free name beside it", async () => {
+    const landing = path.join(testServer.spaceRoot, "landing");
+    await mkdir(path.join(landing, "Reels"), { recursive: true });
+    await writeFile(path.join(landing, "Lander.md"), "kept\n", "utf8");
+    await writeFile(path.join(landing, "lander 2.md"), "kept too\n", "utf8");
+    expect((await create("lander.md")).status).toBe(200);
+    await mkdir(path.join(testServer.spaceRoot, "reels"));
+
+    const file = await move("lander.md", "landing/lander.md");
+    expect(file.status).toBe(409);
+    expect(await file.json()).toEqual({
+      message: "Already exists",
+      taken: { name: "Lander.md", type: "file" },
+      free: "lander 3.md",
+    });
+    const folder = await move("reels", "landing/reels");
+    expect(await folder.json()).toMatchObject({ taken: { name: "Reels", type: "directory" }, free: "reels 2" });
+    expect(await readFile(path.join(landing, "Lander.md"), "utf8")).toBe("kept\n");
+  });
+
   // An entry is never its own collision, or a badly-cased name could never
   // be fixed. On a case-sensitive filesystem this is an ordinary rename, so
   // only a macOS or Windows run exercises the identity check behind it.

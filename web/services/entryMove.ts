@@ -6,7 +6,7 @@
 
 import type { RewrittenPath } from "../../src/protocol/api.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
-import { type MoveEntryResponse, postMoveEntry } from "../core/apiClient.ts";
+import { type MoveEntryResponse, NameTakenError, postMoveEntry } from "../core/apiClient.ts";
 import { countText } from "../lib/dom.ts";
 import type { DocumentsService } from "./documents.ts";
 import type { ModelConsole } from "./modelConsole.ts";
@@ -48,20 +48,50 @@ export interface EntryMove {
   restore?: Record<string, RewrittenPath[]>;
 }
 
+/** A move refused because the folder it goes to already holds its name: the
+ * entry in the way, and the next name there that's free. */
+export interface TakenMove {
+  move: EntryMove;
+  taken: { name: string; type: "file" | "directory" };
+  free: string;
+}
+
+/** What to post in place of a refused move. `before` runs first, such as
+ * removing the entry in the way; what it throws keeps the move from
+ * happening, and what it returns is a note for the report. */
+export interface TakenAnswer {
+  move: EntryMove;
+  before?: () => Promise<string | undefined>;
+}
+
+export interface MoveOptions {
+  /** Leads the report of the moves that stayed. */
+  failed?: string;
+  /** Asked once the other moves have landed, `moved` of them, about every
+   * move refused for a taken name: an answer for each, in order, undefined
+   * for one that stays. Resolving to undefined leaves them all, unreported.
+   * Without it they are reported with the rest that stayed. */
+  settleTaken?: (
+    taken: readonly TakenMove[],
+    moved: number,
+  ) => Promise<readonly (TakenAnswer | undefined)[] | undefined>;
+}
+
 /** Moves each entry, then settles everything the moves displaced: open tabs
  * and models re-keyed, rewritten documents re-read and recorded, the tree
  * refreshed, each pane on a moved tab re-read if it keeps its own copy, and
  * anything a rewrite could not repair reported.
  *
- * One flush before, one tree refresh after, and one notification naming
- * every entry that stayed where it was, led by `failed` when given. Resolves
- * to each move's response, in order, undefined for one that did not happen:
- * the caller has already been told why through `notify`. */
+ * One flush before, a tree refresh after, and one notification naming every
+ * entry that stayed where it was. Resolves to each move's response, in
+ * order, undefined for one that did not happen: the caller has already been
+ * told why through `notify`. */
 export async function moveSpaceEntries(
   moves: readonly EntryMove[],
   deps: EntryMoveDeps,
-  failed?: string,
+  options: MoveOptions = {},
 ): Promise<(MoveEntryResponse | undefined)[]> {
+  const { failed, settleTaken } = options;
   const results: (MoveEntryResponse | undefined)[] = moves.map(() => undefined);
   if (moves.every(({ from, to }) => from === to)) return results;
 
@@ -78,16 +108,24 @@ export async function moveSpaceEntries(
   const stayed: { from: string; message: string }[] = [];
   const warnings: string[] = [];
   const followed: string[] = [];
-  for (const [index, { from, to, after, restore }] of moves.entries()) {
-    if (from === to) continue;
+  const taken: { index: number; refused: TakenMove }[] = [];
+  let unrefreshed = false;
+
+  // `asking`: a taken name is set aside for `settleTaken` rather than
+  // reported, on the first try only.
+  async function post(index: number, move: EntryMove, asking: boolean): Promise<void> {
+    const { from, to, after, restore } = move;
     let moved: MoveEntryResponse;
     try {
       moved = await postMoveEntry(from, to, { after, restore });
     } catch (error) {
-      stayed.push({ from, message: error instanceof Error ? error.message : "Failed to move." });
-      continue;
+      if (asking && error instanceof NameTakenError) {
+        taken.push({ index, refused: { move, taken: error.taken, free: error.free } });
+      } else stayed.push({ from, message: error instanceof Error ? error.message : "Failed to move." });
+      return;
     }
     results[index] = moved;
+    unrefreshed = true;
 
     const active = deps.activePath();
     if (active !== undefined && movedWith(active, from)) {
@@ -122,19 +160,49 @@ export async function moveSpaceEntries(
     if (moved.warnings?.length) warnings.push(...moved.warnings);
   }
 
-  if (results.some((moved) => moved !== undefined)) {
+  async function refresh(): Promise<void> {
+    if (!unrefreshed) return;
+    unrefreshed = false;
     await deps.refreshTree();
     // After the refresh, so a gallery on a renamed folder finds its folders in
     // the tree, for their icons.
-    for (const path of followed) await deps.tabs.followMove(path);
+    for (const path of followed.splice(0)) await deps.tabs.followMove(path);
   }
+
+  for (const [index, move] of moves.entries()) {
+    if (move.from !== move.to) await post(index, move, settleTaken !== undefined);
+  }
+  const notes: string[] = [];
+  if (taken.length > 0 && settleTaken) {
+    // The rest are on screen where they landed before the question.
+    await refresh();
+    const moved = results.filter((result) => result !== undefined).length;
+    const answers =
+      (await settleTaken(
+        taken.map(({ refused }) => refused),
+        moved,
+      )) ?? [];
+    for (const [at, answer] of answers.entries()) {
+      if (!answer) continue;
+      const { index } = taken[at];
+      try {
+        const note = await answer.before?.();
+        if (answer.before) unrefreshed = true;
+        if (note) notes.push(note);
+      } catch (error) {
+        stayed.push({ from: answer.move.from, message: error instanceof Error ? error.message : "Failed to move." });
+        continue;
+      }
+      await post(index, answer.move, false);
+    }
+  }
+  await refresh();
   // A lone move's refusal is the server's own message; several moves name
   // each entry that stayed beside its reason.
-  const notes: string[] = [];
-  if (moves.length === 1 && stayed.length === 1 && !failed) notes.push(stayed[0].message);
+  if (moves.length === 1 && stayed.length === 1 && !failed) notes.unshift(stayed[0].message);
   else if (stayed.length > 0) {
     const lines = stayed.map(({ from, message }) => `${basenameOf(from)}: ${message}`);
-    notes.push(`${failed ?? "Couldn't move everything."}\n\n${lines.join("\n")}`);
+    notes.unshift(`${failed ?? "Couldn't move everything."}\n\n${lines.join("\n")}`);
   }
   notes.push(...warnings);
   if (notes.length > 0) deps.notify(notes.join("\n\n"));

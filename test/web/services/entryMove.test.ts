@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { type EntryMoveDeps, moveSpaceEntries } from "../../../web/services/entryMove.ts";
+import { type EntryMoveDeps, moveSpaceEntries, type TakenMove } from "../../../web/services/entryMove.ts";
 
 function deps(overrides: Partial<EntryMoveDeps> = {}): EntryMoveDeps {
   return {
@@ -112,7 +112,9 @@ describe("moveSpaceEntries", () => {
     const fetchSpy = serverMoving(["archive/b.md"]);
     const moveDeps = deps();
 
-    await moveSpaceEntries([{ from: "archive/b.md", to: "notes/b.md" }], moveDeps, "Couldn't undo the move.");
+    await moveSpaceEntries([{ from: "archive/b.md", to: "notes/b.md" }], moveDeps, {
+      failed: "Couldn't undo the move.",
+    });
     expect(moveDeps.notify).toHaveBeenCalledWith("Couldn't undo the move.\n\nb.md: Already exists");
     fetchSpy.mockRestore();
   });
@@ -151,6 +153,96 @@ describe("moveSpaceEntries", () => {
       moveDeps,
     );
     expect(order).toEqual(["refresh", "archive/a.md", "archive/b.md"]);
+    fetchSpy.mockRestore();
+  });
+
+  // As the server answers a name the folder already has: what is in the way,
+  // and the next name free beside it.
+  function serverTaking(taken: Record<string, string>) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const { to } = JSON.parse(String(init?.body)) as { to: string };
+      const name = to.slice(to.lastIndexOf("/") + 1);
+      const free = taken[to];
+      if (free)
+        return Response.json({ message: "Already exists", taken: { name, type: "file" }, free }, { status: 409 });
+      return Response.json({ path: to, rewritten: [], warnings: [] });
+    });
+  }
+
+  it("asks once about every taken name after the rest land, and posts the answers in their place", async () => {
+    const fetchSpy = serverTaking({ "archive/b.md": "b 2.md", "archive/c.md": "c 2.md" });
+    const order: string[] = [];
+    const moveDeps = deps({ refreshTree: vi.fn(async () => void order.push("refresh")) });
+    const settleTaken = vi.fn(async (refused: readonly TakenMove[]) => {
+      order.push("asked");
+      return [{ move: { ...refused[0].move, to: `archive/${refused[0].free}` } }, undefined];
+    });
+
+    const results = await moveSpaceEntries(
+      [
+        { from: "notes/a.md", to: "archive/a.md" },
+        { from: "notes/b.md", to: "archive/b.md" },
+        { from: "notes/c.md", to: "archive/c.md" },
+      ],
+      moveDeps,
+      { settleTaken },
+    );
+    expect(settleTaken).toHaveBeenCalledWith(
+      [
+        { move: { from: "notes/b.md", to: "archive/b.md" }, taken: { name: "b.md", type: "file" }, free: "b 2.md" },
+        { move: { from: "notes/c.md", to: "archive/c.md" }, taken: { name: "c.md", type: "file" }, free: "c 2.md" },
+      ],
+      1,
+    );
+    expect(results.map((moved) => moved?.path)).toEqual(["archive/a.md", "archive/b 2.md", undefined]);
+    expect(order).toEqual(["refresh", "asked", "refresh"]);
+    // The one left where it was is what the answer said, so nothing reports it.
+    expect(moveDeps.notify).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("runs an answer's step before its move, a failed step keeping the move from happening", async () => {
+    const fetchSpy = serverTaking({ "archive/b.md": "b 2.md", "archive/c.md": "c 2.md" });
+    const moveDeps = deps();
+    const steps: string[] = [];
+    const settleTaken = async (refused: readonly TakenMove[]) =>
+      refused.map(({ move }) => ({
+        move: { ...move, to: `${move.to}.kept` },
+        before: async () => {
+          steps.push(move.from);
+          if (move.from === "notes/c.md") throw new Error("Couldn't remove it");
+          return "Queued for later.";
+        },
+      }));
+
+    const results = await moveSpaceEntries(
+      [
+        { from: "notes/b.md", to: "archive/b.md" },
+        { from: "notes/c.md", to: "archive/c.md" },
+      ],
+      moveDeps,
+      { settleTaken },
+    );
+    expect(steps).toEqual(["notes/b.md", "notes/c.md"]);
+    expect(results.map((moved) => moved?.path)).toEqual(["archive/b.md.kept", undefined]);
+    expect(moveDeps.notify).toHaveBeenCalledWith(
+      "Couldn't move everything.\n\nc.md: Couldn't remove it\n\nQueued for later.",
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it("leaves taken names where they were, unreported, when the question is cancelled", async () => {
+    const fetchSpy = serverTaking({ "archive/b.md": "b 2.md" });
+    const moveDeps = deps();
+
+    const moves = [{ from: "notes/b.md", to: "archive/b.md" }];
+    expect(await moveSpaceEntries(moves, moveDeps, { settleTaken: async () => undefined })).toEqual([undefined]);
+    expect(moveDeps.notify).not.toHaveBeenCalled();
+    expect(moveDeps.refreshTree).not.toHaveBeenCalled();
+
+    // With no one to ask, the refusal is reported in the server's words.
+    await moveSpaceEntries(moves, moveDeps);
+    expect(moveDeps.notify).toHaveBeenCalledWith("Already exists");
     fetchSpy.mockRestore();
   });
 

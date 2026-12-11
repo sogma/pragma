@@ -7,7 +7,7 @@
 // rewriting are space bookkeeping a library has none of: the per-folder
 // routes at the end refuse a library outright, and the rest skip that
 // bookkeeping for one.
-import { constants, createWriteStream, existsSync, readFileSync, statSync } from "node:fs";
+import { constants, createWriteStream, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -22,6 +22,7 @@ import type {
   DuplicateEntryRequestBody,
   MoveEntryRequestBody,
   MoveEntryResponse,
+  MoveNameTakenBody,
   SetOrderRequestBody,
   SetSortRequestBody,
   SortKeysResponse,
@@ -368,8 +369,12 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       return c.text("Cannot move a folder into itself", 400);
     }
 
-    if (findNameCollision(path.dirname(toPath), path.basename(toPath), fromPath)) {
-      return c.text("Already exists", 409);
+    const toDir = path.dirname(toPath);
+    const taken = findNameCollision(toDir, path.basename(toPath), fromPath);
+    if (taken) {
+      const type = lstatSync(path.join(toDir, taken)).isDirectory() ? "directory" : "file";
+      const free = uniqueEntryName(toDir, path.basename(toPath));
+      return c.json<MoveNameTakenBody>({ message: "Already exists", taken: { name: taken, type }, free }, 409);
     }
 
     const isDirectory = statSync(fromPath).isDirectory();

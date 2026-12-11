@@ -376,6 +376,47 @@ describe("dialog service", () => {
     });
   });
 
+  describe("choose", () => {
+    const buttons = [
+      { id: "keep", label: "Keep both", primary: true },
+      { id: "replace", label: "Replace", danger: true },
+    ];
+
+    it("puts its buttons after Cancel, the default one focused, and resolves the pressed one's id", async () => {
+      const dialog = service();
+      const answer = dialog.choose({ title: "Taken", message: "Which?", warning: "Careful.", buttons });
+      const [panel] = panels();
+      expect([...panel.querySelectorAll(".dialog-actions button")].map((b) => b.textContent)).toEqual([
+        "Cancel",
+        "Keep both",
+        "Replace",
+      ]);
+      expect(panel.querySelector(".dialog-message")?.textContent).toBe("Which?");
+      expect(panel.querySelector(".inline-warning")?.textContent).toBe("Careful.");
+      const keep = buttonNamed(panel, "Keep both");
+      expect(keep.classList.contains("primary")).toBe(true);
+      expect(document.activeElement).toBe(keep);
+      // Red as a destructive choice, never the default Enter presses.
+      const replace = buttonNamed(panel, "Replace");
+      expect([replace.classList.contains("danger"), replace.classList.contains("primary")]).toEqual([true, false]);
+
+      replace.click();
+      await expect(answer).resolves.toBe("replace");
+      expect(panels()).toHaveLength(0);
+    });
+
+    it("resolves null on Cancel and on Escape", async () => {
+      const dialog = service();
+      const cancelled = dialog.choose({ title: "Taken", message: "Which?", buttons });
+      buttonNamed(panels()[0], "Cancel").click();
+      await expect(cancelled).resolves.toBeNull();
+
+      const escaped = dialog.choose({ title: "Taken", message: "Which?", buttons });
+      pressEscape();
+      await expect(escaped).resolves.toBeNull();
+    });
+  });
+
   describe("open", () => {
     it("hands back a handle whose close() resolves `closed`, with no header when untitled", async () => {
       const dialog = service();

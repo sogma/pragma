@@ -16,7 +16,8 @@ import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { COPY_PATH, COPY_SYSTEM_PATH } from "../../../web/lib/copyPath.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
-import type { ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
+import type { ChooseOptions, ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
+import type { MoveOptions, TakenMove } from "../../../web/services/entryMove.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { importDroppedFiles } from "../../../web/services/mediaImport.ts";
 import { createMenus, type ResolvedMenuItem } from "../../../web/services/menus.ts";
@@ -99,6 +100,8 @@ function harness(host: Partial<TreeHost> = {}, { confirmed = true, library = {} 
       return false;
     }
   });
+  // Answers Cancel unless a test says which button.
+  const choose = vi.fn(async (_options: ChooseOptions): Promise<string | null> => null);
   const trash = { on: true };
   const tree: TreeHost = {
     findEntry: (path) => find(listing, path),
@@ -128,14 +131,16 @@ function harness(host: Partial<TreeHost> = {}, { confirmed = true, library = {} 
     commands,
     menus,
     keybindings,
-    dialog: () => ({ confirm }) as unknown as DialogService,
+    dialog: () => ({ confirm, choose }) as unknown as DialogService,
     moveToTrash: { get: () => trash.on },
     open: vi.fn(async () => undefined),
     openBeside: vi.fn(async () => undefined),
-    move: vi.fn(async (moves: readonly { from: string; to: string }[], refreshTree: () => Promise<unknown>) => {
-      await refreshTree();
-      return moves.map(({ to }) => ({ path: to }));
-    }),
+    move: vi.fn(
+      async (moves: readonly { from: string; to: string }[], refreshTree: () => Promise<unknown>, _?: MoveOptions) => {
+        await refreshTree();
+        return moves.map(({ to }) => ({ path: to }));
+      },
+    ),
     onDeleted: vi.fn(),
     announce: vi.fn(),
     templateSources: () => [],
@@ -143,7 +148,7 @@ function harness(host: Partial<TreeHost> = {}, { confirmed = true, library = {} 
   const actions = createTreeActions(deps);
   actions.attach((root) => root === "space", tree);
   actions.attach(isLibraryRoot, libraryTree);
-  return { actions, tree, libraryTree, deps, commands, menus, confirm, thrown, trash };
+  return { actions, tree, libraryTree, deps, commands, menus, confirm, choose, thrown, trash };
 }
 
 const alert = vi.fn();
@@ -396,7 +401,9 @@ describe("dropping", () => {
     const { actions, deps } = harness();
     actions.editing().onDragStart([note, file("other/c.md")]);
     actions.editing().onDrop(drop(), other, "into");
-    expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "other/a.md" }], expect.any(Function));
+    expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "other/a.md" }], expect.any(Function), {
+      settleTaken: expect.any(Function),
+    });
   });
 
   it("refuses a folder dropped into itself or below it, the whole drop", () => {
@@ -421,7 +428,118 @@ describe("dropping", () => {
     const { actions, deps } = harness();
     actions.editing().onDragStart([note]);
     actions.dropInto(drop(), "");
-    expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "a.md" }], expect.any(Function));
+    expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "a.md" }], expect.any(Function), {
+      settleTaken: expect.any(Function),
+    });
+  });
+
+  // The move service's question, as the drop that made the moves answers it.
+  async function askedAbout(
+    nodes: SpaceTreeNode[],
+    folder: string,
+    refused: TakenMove[],
+    moved: number,
+    harnessed = harness(),
+  ) {
+    const { actions, deps } = harnessed;
+    actions.editing().onDragStart(nodes);
+    await actions.dropInto(drop(), folder);
+    const settleTaken = deps.move.mock.calls[0][2]?.settleTaken;
+    if (!settleTaken) throw new Error("the drop asks nothing");
+    return settleTaken(refused, moved);
+  }
+  const taken = (from: string, to: string, name: string, free: string, type: "file" | "directory" = "file") => ({
+    move: { from, to },
+    taken: { name, type },
+    free,
+  });
+
+  it("asks about a name the folder already has, and keeps both under the free name", async () => {
+    const harnessed = harness();
+    harnessed.choose.mockResolvedValueOnce("keep");
+    const answers = await askedAbout(
+      [note],
+      "other",
+      [taken("notes/a.md", "other/a.md", "A.md", "a 2.md")],
+      0,
+      harnessed,
+    );
+    expect(harnessed.choose).toHaveBeenCalledWith({
+      title: '"other" already has "A.md"',
+      message: 'Keep both, moving yours in as "a 2.md", or replace the one already there, which goes to the Trash.',
+      buttons: [
+        { id: "keep", label: "Keep both", primary: true },
+        { id: "replace", label: "Replace", danger: true },
+      ],
+    });
+    expect(answers).toEqual([{ move: { from: "notes/a.md", to: "other/a 2.md" } }]);
+  });
+
+  it("replaces what is in the way as Delete would, by the Move to trash setting", async () => {
+    const harnessed = harness();
+    harnessed.trash.on = false;
+    harnessed.choose.mockResolvedValueOnce("replace");
+    vi.mocked(postDeleteEntry).mockResolvedValueOnce({ path: "other/A.md", pendingUnpublish: 1 });
+    const answers = await askedAbout(
+      [note],
+      "other",
+      [taken("notes/a.md", "other/a.md", "A.md", "a 2.md")],
+      0,
+      harnessed,
+    );
+    expect(harnessed.choose.mock.calls[0][0].message).toBe(
+      'Keep both, moving yours in as "a 2.md", or replace the one already there, which is deleted. This cannot be undone.',
+    );
+    const [answer] = answers ?? [];
+    expect(answer?.move).toEqual({ from: "notes/a.md", to: "other/a.md" });
+    expect(await answer?.before?.()).toBe(
+      "1 published document couldn't be unpublished from its site yet. It remains queued for later.",
+    );
+    expect(postDeleteEntry).toHaveBeenCalledWith("other/A.md", false);
+    expect(harnessed.deps.onDeleted).toHaveBeenCalledWith("other/A.md");
+  });
+
+  it("asks once about several, offering no Replace with a folder on either side", async () => {
+    const harnessed = harness();
+    const reels = folder("reels");
+    const answers = await askedAbout(
+      [note, reels],
+      "other",
+      [
+        taken("notes/a.md", "other/a.md", "a.md", "a 2.md"),
+        taken("reels", "other/reels", "reels", "reels 2", "directory"),
+      ],
+      2,
+      harnessed,
+    );
+    expect(harnessed.choose).toHaveBeenCalledWith({
+      title: '"other" already has 2 of these names',
+      message:
+        '"a.md" and "reels" will be moved in as "a 2.md" and "reels 2", keeping both. The other 2 items have moved.',
+      buttons: [{ id: "keep", label: "Keep both", primary: true }],
+    });
+    // Cancel leaves them all where they were.
+    expect(answers).toBeUndefined();
+  });
+
+  it("names a library's own trash, and several replaced at once", async () => {
+    const harnessed = harness();
+    const b = file("lib:one/notes/b.md");
+    await askedAbout(
+      [libraryNote, b],
+      "lib:one/batch",
+      [
+        taken("lib:one/notes/a.md", "lib:one/batch/a.md", "a.md", "a 2.md"),
+        taken("lib:one/notes/b.md", "lib:one/batch/b.md", "b.md", "b 2.md"),
+      ],
+      0,
+      harnessed,
+    );
+    expect(harnessed.choose.mock.calls[0][0]).toMatchObject({
+      title: '"batch" already has 2 of these names',
+      message:
+        'Keep both, moving "a.md" and "b.md" in as "a 2.md" and "b 2.md", or replace the ones already there, which go to the .trash folder inside this library.',
+    });
   });
 
   // Another surface's drop into a folder, a gallery's, waits on the move.
@@ -451,6 +569,7 @@ describe("dropping", () => {
         { from: "other/c.md", to: "c.md" },
       ],
       expect.any(Function),
+      { settleTaken: expect.any(Function) },
     );
     // A tile's drag, which no tree holds, is the entry in flight.
     noteDragInFlight("lib:one/notes/a.md");
@@ -488,11 +607,9 @@ describe("undoing a move", () => {
     vi.mocked(tree.refresh).mockClear();
     await commands.run("tree.undoMove", emptyContext);
 
-    expect(deps.move).toHaveBeenLastCalledWith(
-      [{ from: "other/a.md", to: "notes/a.md" }],
-      expect.any(Function),
-      "Couldn't undo the move.",
-    );
+    expect(deps.move).toHaveBeenLastCalledWith([{ from: "other/a.md", to: "notes/a.md" }], expect.any(Function), {
+      failed: "Couldn't undo the move.",
+    });
     expect(tree.refresh).toHaveBeenCalled();
     expect(deps.announce).toHaveBeenLastCalledWith("Moved a.md back to notes.");
     expect(labelOf(commands, "tree.undoMove")).toBeUndefined();
@@ -508,11 +625,9 @@ describe("undoing a move", () => {
     expect(labelOf(commands, "tree.undoMove")).toBe("Undo Rename");
     expect(commands.get("tree.undoMove")?.label).toBe("Undo Move or Rename");
     await commands.run("tree.undoMove", emptyContext);
-    expect(deps.move).toHaveBeenLastCalledWith(
-      [{ from: "notes/b.md", to: "notes/a.md" }],
-      expect.any(Function),
-      "Couldn't undo the rename.",
-    );
+    expect(deps.move).toHaveBeenLastCalledWith([{ from: "notes/b.md", to: "notes/a.md" }], expect.any(Function), {
+      failed: "Couldn't undo the rename.",
+    });
   });
 
   // They act on the last step anywhere, never on the row right-clicked.
@@ -854,6 +969,7 @@ describe("a library's tree", () => {
     expect(deps.move).toHaveBeenLastCalledWith(
       [{ from: "lib:one/notes/a.md", to: "lib:one/batch/a.md" }],
       expect.any(Function),
+      { settleTaken: expect.any(Function) },
     );
   });
 
@@ -990,7 +1106,9 @@ describe("an entry another surface drags", () => {
   it("moves into the folder of the space tree it is dropped on", () => {
     const { actions, deps } = harness();
     actions.editing().onDrop(tileDrop("notes/a.md"), other, "into");
-    expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "other/a.md" }], expect.any(Function));
+    expect(deps.move).toHaveBeenCalledWith([{ from: "notes/a.md", to: "other/a.md" }], expect.any(Function), {
+      settleTaken: expect.any(Function),
+    });
   });
 
   it("never moves for text that only reads as a path", () => {

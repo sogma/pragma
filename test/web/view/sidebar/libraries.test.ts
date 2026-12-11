@@ -1461,12 +1461,17 @@ describe("a writable library's tree", () => {
     expect(d.move).toHaveBeenCalledWith(
       [{ from: "lib:one/notes/a.md", to: "lib:one/batch/a.md" }],
       expect.any(Function),
+      { settleTaken: expect.any(Function) },
     );
 
     contextOf(d).onDragStart([node]);
     const top = { name: "b.md", path: "lib:one/b.md", type: "file" } as SpaceTreeNode;
     contextOf(d).onDrop(fakeDrag("drop").event, top, "after");
-    expect(d.move).toHaveBeenLastCalledWith([{ from: "lib:one/notes/a.md", to: "lib:one/a.md" }], expect.any(Function));
+    expect(d.move).toHaveBeenLastCalledWith(
+      [{ from: "lib:one/notes/a.md", to: "lib:one/a.md" }],
+      expect.any(Function),
+      { settleTaken: expect.any(Function) },
+    );
     expect(importDroppedFiles).not.toHaveBeenCalled();
   });
 
@@ -1495,7 +1500,9 @@ describe("a writable library's tree", () => {
     const libraries = await expanded(d);
     contextOf(d).onDragStart([node]);
     libraries.view.panel.dispatchEvent(fakeDrag("drop").event);
-    expect(d.move).toHaveBeenCalledWith([{ from: "lib:one/notes/a.md", to: "lib:one/a.md" }], expect.any(Function));
+    expect(d.move).toHaveBeenCalledWith([{ from: "lib:one/notes/a.md", to: "lib:one/a.md" }], expect.any(Function), {
+      settleTaken: expect.any(Function),
+    });
   });
 
   it("tells the person what did not land", async () => {
