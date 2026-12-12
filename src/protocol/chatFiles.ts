@@ -3,7 +3,9 @@
 // image, which the copilot looks at, or a text file it reads: Markdown, plain
 // text, CSV or HTML. Read alike by the host that keeps one and the composer
 // that refuses any other kind before it is sent.
-import { rasterImageMediaTypeForPath } from "./types.ts";
+//
+// A PDF is taken too, from the space or from outside it, and kept as its text.
+import { pdfMediaTypeForPath, rasterImageMediaTypeForPath } from "./types.ts";
 
 const TEXT_MEDIA_TYPES: Record<string, string> = {
   ".md": "text/markdown",
@@ -18,11 +20,14 @@ export const CHAT_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 /** The most bytes a chat keeps of one text file a user adds. */
 export const CHAT_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 
+/** The most bytes of a PDF a user adds that are read for its text. */
+export const CHAT_PDF_MAX_BYTES = 32 * 1024 * 1024;
+
 /** The most things one turn carries. */
 export const CHAT_ATTACHMENTS_MAX = 20;
 
-/** What the composer says to a file of a kind no chat keeps. */
-export const CHAT_FILE_KINDS = "an image, or a .md, .txt, .csv or .html file";
+/** What the composer says to a file of a kind the copilot doesn't take. */
+export const CHAT_FILE_KINDS = "an image, a PDF, or a .md, .txt, .csv or .html file";
 
 function textMediaType(name: string): string | undefined {
   const dot = name.lastIndexOf(".");
@@ -41,7 +46,24 @@ export function chatFileMediaType(name: string): string | undefined {
   return rasterImageMediaTypeForPath(name) ?? textMediaType(name);
 }
 
-/** The most bytes a chat keeps of a file of this name. */
+/** Whether a file of this name is a PDF, which a chat keeps as its text. */
+export function isChatPdf(name: string): boolean {
+  return pdfMediaTypeForPath(name) !== undefined;
+}
+
+/** Whether the copilot takes a file of this name from outside the space:
+ * one a chat keeps, or a PDF. */
+export function isChatUpload(name: string): boolean {
+  return chatFileMediaType(name) !== undefined || isChatPdf(name);
+}
+
+/** The most bytes the copilot takes of a file of this name. */
 export function chatFileMaxBytes(name: string): number {
+  if (isChatPdf(name)) return CHAT_PDF_MAX_BYTES;
   return isChatTextFile(name) ? CHAT_TEXT_MAX_BYTES : CHAT_IMAGE_MAX_BYTES;
+}
+
+/** The name a chat keeps a PDF's text under, the PDF's own with `.md`. */
+export function chatPdfTextName(name: string): string {
+  return `${name}.md`;
 }

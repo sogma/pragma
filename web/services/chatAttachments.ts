@@ -13,15 +13,10 @@
 // `@` too (pictureRegions.ts). Removing a picture, or renaming or removing a
 // region, rewrites the prompt's mentions of every one whose mention moves.
 import type { ChatAttachment, LibraryRow } from "../../src/protocol/api.ts";
-import {
-  CHAT_ATTACHMENTS_MAX,
-  CHAT_FILE_KINDS,
-  chatFileMaxBytes,
-  chatFileMediaType,
-} from "../../src/protocol/chatFiles.ts";
+import { CHAT_ATTACHMENTS_MAX, CHAT_FILE_KINDS, chatFileMaxBytes, isChatUpload } from "../../src/protocol/chatFiles.ts";
 import { attachmentMentions, type MentionedAttachment, type PictureRegion } from "../../src/protocol/pictureRegions.ts";
 import { basenameOf, formatRootedPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import { pdfMediaTypeForPath, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
+import { rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
 import { chatImageUrl, postChatFile, rawFileUrl } from "../core/apiClient.ts";
 import { libraryRowOf } from "../core/libraries.ts";
 import {
@@ -94,18 +89,17 @@ export interface ComposerAttachments {
 function entryRefusal(path: string, folder: boolean): { text: string; library?: LibraryRow } | undefined {
   const name = `"${basenameOf(path)}"`;
   if (!folder && videoMediaTypeForPath(path)) return { text: `The copilot can't watch a video, so ${name} stays out.` };
-  if (!folder && pdfMediaTypeForPath(path)) return { text: `The copilot can't read a PDF, so ${name} stays out.` };
   const { root } = parseRootedPath(path);
   const library = isLibraryRoot(root) ? libraryRowOf(root.library) : undefined;
   if (library?.copilot === "none") return { text: `The copilot can't see the library "${library.label}".`, library };
   return undefined;
 }
 
-// Why a chat can't keep a file from outside the space, or undefined.
+// Why the copilot can't take a file from outside the space, or undefined.
 function fileRefusal(file: File): string | undefined {
-  if (!chatFileMediaType(file.name)) return `"${file.name}" stays out: a chat keeps ${CHAT_FILE_KINDS}.`;
+  if (!isChatUpload(file.name)) return `"${file.name}" stays out: the copilot takes ${CHAT_FILE_KINDS}.`;
   const max = chatFileMaxBytes(file.name);
-  if (file.size > max) return `"${file.name}" is over the ${max / (1024 * 1024)} MB a chat keeps of it.`;
+  if (file.size > max) return `"${file.name}" is over the ${max / (1024 * 1024)} MB the copilot takes of such a file.`;
   if (file.size === 0) return `"${file.name}" is empty.`;
   return undefined;
 }

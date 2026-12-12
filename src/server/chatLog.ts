@@ -15,7 +15,7 @@ import type {
   ChatUnanswered,
 } from "../protocol/api.ts";
 import { isChatCardRows, isChatSentence } from "../protocol/api.ts";
-import { CHAT_ATTACHMENTS_MAX, isChatTextFile } from "../protocol/chatFiles.ts";
+import { CHAT_ATTACHMENTS_MAX, isChatPdf, isChatTextFile } from "../protocol/chatFiles.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import { attachmentMentions, isPictureRegions, type PictureMentions } from "../protocol/pictureRegions.ts";
@@ -95,12 +95,17 @@ export function isChatImageReferences(value: unknown): value is ChatImageReferen
 
 /** Whether `value` lists what a turn carries: each an entry by its path, a
  * folder said so, or a file the chat keeps by its name. Only a picture
- * carries regions. */
+ * carries regions, and only a PDF of the space the text file the chat keeps
+ * of it. */
 export function isChatAttachments(value: unknown): value is ChatAttachment[] {
   if (!Array.isArray(value) || value.length > CHAT_ATTACHMENTS_MAX) return false;
   return value.every((attached: unknown) => {
     if (!isRecord(attached)) return false;
-    const { path, folder, file, regions } = attached;
+    const { path, folder, file, regions, text } = attached;
+    if (text !== undefined) {
+      const pdf = typeof path === "string" && isChatPdf(path) && file === undefined && folder === undefined;
+      if (!pdf || typeof text !== "string" || !isChatTextFile(text)) return false;
+    }
     const named = typeof file === "string" ? file : path;
     if (regions !== undefined) {
       const picture = folder === undefined && typeof named === "string" && rasterImageMediaTypeForPath(named);
@@ -147,6 +152,16 @@ export function attachedText(heading: string, text: string): string {
   const shown = cut ? text.slice(0, ATTACHED_TEXT_CHARS) : text;
   const rest = cut ? `\n(Cut here: the file goes on for ${text.length - ATTACHED_TEXT_CHARS} more characters.)` : "";
   return `${heading}\n<attached>\n${shown}\n</attached>${rest}`;
+}
+
+/** A PDF of the space as a turn hands it to the model: the text the chat
+ * keeps of it, under its path and `link`, a sentence giving its link or "". */
+export function attachedPdf(path: string, link: string, text: string | undefined): string {
+  if (text === undefined) return `(The user attached the PDF \`${path}\`.${link} This chat no longer keeps its text.)`;
+  return attachedText(
+    `The user attached the PDF \`${path}\`.${link} Its text, as read when it was attached, with a heading for each page:`,
+    text,
+  );
 }
 
 /** One line read back as the event it names, or undefined for a line that
@@ -407,11 +422,17 @@ export function chatImageNames(events: readonly ChatEvent[]): string[] {
   });
 }
 
-/** The names of the text files added to the chat, and of the web pages read
- * in it, which the model is handed again on every turn. */
+/** The names of the text files added to the chat, of those keeping the text
+ * of the space's PDFs added to it, and of the web pages read in it, which the
+ * model is handed again on every turn. */
 export function chatTextFileNames(events: readonly ChatEvent[]): string[] {
   const pages = events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : []));
-  return [...addedFiles(events).filter(isChatTextFile), ...pages.map((page) => page.file)];
+  const pdfs = events.flatMap((event) =>
+    event.type === "asked"
+      ? (event.attached ?? []).flatMap((each) => ("text" in each && each.text ? [each.text] : []))
+      : [],
+  );
+  return [...addedFiles(events).filter(isChatTextFile), ...pdfs, ...pages.map((page) => page.file)];
 }
 
 /** The pictures added to the chat from the space or a library, by rooted
@@ -446,7 +467,7 @@ function madeFrom(
 // What a turn carried, as the model reads it on a later turn: an entry by its
 // path, to read again for what it holds now; an added image by its name, with
 // the regions selected on it; an added text file whole again, since nothing
-// else can read it.
+// else can read it, and a PDF's text so too.
 function attachedLater(
   attached: readonly ChatAttachment[],
   linkTo: (rootedPath: string) => string | undefined,
@@ -457,6 +478,10 @@ function attachedLater(
   return attached.map((each, at) => {
     const selected = regions[at] ? ` The user selected regions on it: ${regions[at]}.${REGION_BOXES}` : "";
     const named = inTheMessage(mentions[at]);
+    if ("path" in each && each.text !== undefined) {
+      const link = linkTo(each.path);
+      return attachedPdf(each.path, link ? ` Its link is ${link}.` : "", fileText(each.text));
+    }
     if ("path" in each) {
       const link = linkTo(each.path);
       const what = each.folder ? "the folder" : "";

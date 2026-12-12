@@ -44,12 +44,14 @@ const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"
 rmSync(out, { recursive: true, force: true });
 
 await build({
-  // The page converter's worker is loaded by URL, which esbuild doesn't
-  // follow, so it is an entry point of its own beside the command line
-  // (src/server/pageConverter.ts names the file it expects).
+  // The page converter's and the PDF reader's workers are loaded by URL,
+  // which esbuild doesn't follow, so each is an entry point of its own beside
+  // the command line (pageConverter.ts and pdfText.ts name the files they
+  // expect).
   entryPoints: {
     pragma: path.join(root, "bin", "pragma.ts"),
     pageConverterWorker: path.join(root, "src", "server", "pageConverterWorker.ts"),
+    pdfTextWorker: path.join(root, "src", "server", "pdfTextWorker.ts"),
   },
   outdir: path.join(out, "dist", "cli"),
   outExtension: { ".js": ".mjs" },
@@ -72,6 +74,11 @@ await build({
 });
 
 for (const file of SHIPPED) cpSync(path.join(root, file), path.join(out, file), { recursive: true });
+// The PDF library reads its character maps from disk, beside the bundled worker
+// (src/server/pdfjsPdfText.ts).
+cpSync(path.join(root, "node_modules", "pdfjs-dist", "cmaps"), path.join(out, "dist", "cli", "pdf-cmaps"), {
+  recursive: true,
+});
 
 const packageJson = {
   name: NAME,

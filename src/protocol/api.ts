@@ -2956,9 +2956,10 @@ export interface ChatRequestBody {
 
 /** Something the user adds to a turn: an entry of the space or a library,
  * by its rooted path, or a file the chat keeps, by its name there. A picture
- * carries the regions the user selected on it, if any. */
+ * carries the regions the user selected on it, if any; a PDF from the space,
+ * `text`, the file the chat keeps its text in, read as it was added. */
 export type ChatAttachment =
-  | { path: string; folder?: true; regions?: PictureRegion[] }
+  | { path: string; folder?: true; regions?: PictureRegion[]; text?: string }
   | { file: string; regions?: PictureRegion[] };
 
 /** POST /api/chats/files?id=&name=: the name the chat keeps the file under,

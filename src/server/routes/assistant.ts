@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import {
   besideParam,
@@ -27,11 +28,23 @@ import {
   type SelectedRange,
 } from "../../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
-import { CHAT_FILE_KINDS, chatFileMaxBytes } from "../../protocol/chatFiles.ts";
+import {
+  CHAT_FILE_KINDS,
+  CHAT_PDF_MAX_BYTES,
+  chatFileMaxBytes,
+  chatPdfTextName,
+  isChatPdf,
+} from "../../protocol/chatFiles.ts";
 import { uploadedFileName } from "../../protocol/entryName.ts";
 import { textCallOf, UnresolvedModelError } from "../../protocol/modelProvider.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
-import { formatRootedPath, hasPathScheme, isLibraryRoot, parseRootedPath } from "../../protocol/rootedPath.ts";
+import {
+  basenameOf,
+  formatRootedPath,
+  hasPathScheme,
+  isLibraryRoot,
+  parseRootedPath,
+} from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import {
@@ -44,6 +57,7 @@ import {
 } from "../chatHandler.ts";
 import { ChatImageError, makeChatImage } from "../chatImages.ts";
 import { isChatAttachments, isChatImageReferences } from "../chatLog.ts";
+import { keepChatPdf, UnreadablePdf } from "../chatPdfs.ts";
 import { isChatFileName, isChatImageName } from "../chatStore.ts";
 import {
   allowInChat,
@@ -170,8 +184,14 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
 //
 // Each is rebuilt, so a field left out here never reaches the copilot: a
 // picture's regions are copied across, and a folder named like a picture
-// drops them.
-function attachedEntries(spaceRoot: string, given: readonly ChatAttachment[]): ChatAttachment[] | string {
+// drops them. A PDF is read here, before the turn is recorded, and carries
+// the name of the file in `chat` that keeps its text.
+async function attachedEntries(
+  spaceRoot: string,
+  chat: string,
+  given: readonly ChatAttachment[],
+  signal: AbortSignal,
+): Promise<ChatAttachment[] | string> {
   const entries: ChatAttachment[] = [];
   for (const each of given) {
     const selected = each.regions ? { regions: each.regions } : {};
@@ -182,14 +202,33 @@ function attachedEntries(spaceRoot: string, given: readonly ChatAttachment[]): C
     }
     const missing = `"${each.path}" can't be added: it isn't there.`;
     if (isClosedLibraryPath(spaceRoot, each.path)) return missing;
+    let found: { filePath: string; path: string; folder: boolean; size: number };
     try {
       const { filePath, rooted } = resolveRootedPath(spaceRoot, each.path, "read");
       const facts = isHiddenPath(rooted.path) ? undefined : statSync(filePath, { throwIfNoEntry: false });
       if (!facts) return missing;
-      entries.push({ path: formatRootedPath(rooted), ...(facts.isDirectory() ? { folder: true as const } : selected) });
+      found = { filePath, path: formatRootedPath(rooted), folder: facts.isDirectory(), size: facts.size };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof PathAccessError) return missing;
       throw error;
+    }
+    if (found.folder) {
+      entries.push({ path: found.path, folder: true });
+    } else if (isChatPdf(found.path)) {
+      const name = basenameOf(found.path);
+      if (!isChatFileName(chatPdfTextName(name))) return `"${name}" can't be added: its name is too long.`;
+      if (found.size > CHAT_PDF_MAX_BYTES) {
+        return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the copilot takes of a PDF.`;
+      }
+      try {
+        const text = await keepChatPdf(spaceRoot, chat, name, await readFile(found.filePath), signal);
+        entries.push({ path: found.path, text });
+      } catch (error) {
+        if (error instanceof UnreadablePdf) return error.message;
+        throw error;
+      }
+    } else {
+      entries.push({ path: found.path, ...selected });
     }
   }
   return entries;
@@ -282,7 +321,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       if (body.attached !== undefined && !isChatAttachments(body.attached)) {
         return c.text("Each thing a turn carries is a path or a file the chat keeps.", 400);
       }
-      const attached = attachedEntries(spaceRoot, body.attached ?? []);
+      const attached = await attachedEntries(spaceRoot, body.chat, body.attached ?? [], c.req.raw.signal);
       if (typeof attached === "string") return c.text(attached, 400);
       const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
       // Read only for a history naming a saved copy, since each read looks
@@ -371,18 +410,27 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
   });
 
   // A file the user drops or pastes into the composer, kept with the chat
-  // as the turn that carries it is sent. The extension decides, as an upload
-  // to the space's does, and the bytes are never sniffed.
+  // as the turn that carries it is sent, a PDF as its text. The extension
+  // decides, as an upload to the space's does, and the bytes are never
+  // sniffed.
   app.post("/api/chats/files", async (c) => {
     const id = c.req.query("id");
     const name = uploadedFileName(c.req.query("name") ?? "");
     if (!isChatId(id)) return c.text("A file names its chat.", 400);
-    if (!isChatFileName(name)) return c.text(`A chat keeps ${CHAT_FILE_KINDS}.`, 415);
+    const pdf = isChatPdf(name);
+    if (!isChatFileName(pdf ? chatPdfTextName(name) : name))
+      return c.text(`The copilot takes ${CHAT_FILE_KINDS}.`, 415);
     const max = chatFileMaxBytes(name);
     const data = await bodyUpTo(c.req.raw, max);
-    if (!data) return c.text(`A chat keeps at most ${max / (1024 * 1024)} MB of such a file.`, 413);
+    if (!data) return c.text(`The copilot takes at most ${max / (1024 * 1024)} MB of such a file.`, 413);
     if (data.length === 0) return c.text("Empty file", 400);
-    return c.json<ChatFileResponse>({ name: await keepChatFile(spaceRoot, id, name, data) });
+    if (!pdf) return c.json<ChatFileResponse>({ name: await keepChatFile(spaceRoot, id, name, data) });
+    try {
+      return c.json<ChatFileResponse>({ name: await keepChatPdf(spaceRoot, id, name, data, c.req.raw.signal) });
+    } catch (error) {
+      if (error instanceof UnreadablePdf) return c.text(error.message, 422);
+      throw error;
+    }
   });
 
   // A name is never reused within its chat, nor a chat's id, so a copy the

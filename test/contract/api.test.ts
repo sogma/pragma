@@ -33,6 +33,7 @@ import { keepChatImage } from "../../src/server/chats.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../../src/server/launchTokenAuth.ts";
 import { tempDir } from "../support/isolation.ts";
 import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
+import { pdfOf } from "../support/pdf.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 import { isoVideo, visualEntry } from "../support/videoFixtures.ts";
 
@@ -3529,12 +3530,12 @@ describe("API contract — libraries", () => {
     };
     expect(await refused(upload("run.exe", "MZ"))).toEqual([
       415,
-      "A chat keeps an image, or a .md, .txt, .csv or .html file.",
+      "The copilot takes an image, a PDF, or a .md, .txt, .csv or .html file.",
     ]);
     expect(await refused(upload("empty.txt", ""))).toEqual([400, "Empty file"]);
     expect(await refused(upload("big.txt", "x".repeat(2 * 1024 * 1024 + 1)))).toEqual([
       413,
-      "A chat keeps at most 2 MB of such a file.",
+      "The copilot takes at most 2 MB of such a file.",
     ]);
     expect((await upload("a.md", "x", "../x")).status).toBe(400);
 
@@ -3573,6 +3574,55 @@ describe("API contract — libraries", () => {
     } finally {
       await rm(dir, { recursive: true });
       await rm(path.join(testServer.spaceRoot, ".attach-hidden"), { recursive: true });
+    }
+  });
+
+  it("a PDF goes into a chat as its text, dropped or attached from the space", async () => {
+    const chat = newChat();
+    const refused = async (res: Promise<Response>) => {
+      const answer = await res;
+      return [answer.status, await answer.text()];
+    };
+    const upload = (name: string, body: Uint8Array<ArrayBuffer>) =>
+      fetch(`${testServer.baseUrl}/api/chats/files?id=${chat}&name=${encodeURIComponent(name)}`, {
+        method: "POST",
+        body,
+      });
+    const kept = await upload("Report.pdf", pdfOf([["Quarterly results"]]));
+    expect(kept.status).toBe(200);
+    expect(await kept.json()).toEqual({ name: "Report.pdf.md" });
+    expect(await refused(upload("blank.pdf", pdfOf([[]])))).toEqual([
+      422,
+      `"blank.pdf" has no text to read: its pages may be scanned pictures.`,
+    ]);
+
+    const dir = path.join(testServer.spaceRoot, "attach-pdf");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "terms.pdf"), pdfOf([["Clause one"], ["Clause two"]]));
+    await writeFile(path.join(dir, "scan.pdf"), pdfOf([[]]));
+    const turn = (attached: unknown) =>
+      fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat, scope: "", message: "read", attached }),
+      });
+    try {
+      expect(await refused(turn([{ path: "attach-pdf/scan.pdf" }]))).toEqual([
+        400,
+        `"scan.pdf" has no text to read: its pages may be scanned pictures.`,
+      ]);
+      // A name for the kept text sent by the client is never taken.
+      await turn([{ path: "attach-pdf/terms.pdf", text: "Report.pdf.md" }, { file: "Report.pdf.md" }]);
+      const opened = (await (await fetch(`${testServer.baseUrl}/api/chats/open?id=${chat}`)).json()) as {
+        entries: unknown[];
+      };
+      expect(opened.entries[0]).toEqual({
+        kind: "asked",
+        text: "read",
+        attached: [{ path: "attach-pdf/terms.pdf", text: "terms.pdf.md" }, { file: "Report.pdf.md" }],
+      });
+    } finally {
+      await rm(dir, { recursive: true });
     }
   });
 

@@ -864,6 +864,32 @@ describe("a chat's added files", () => {
     );
   });
 
+  it("hands the model a PDF of the space again on each turn, as the text the chat keeps of it", async () => {
+    const root = space();
+    await keepChatFile(root, A, "terms.pdf.md", bytes("## Page 1\n\nClause one"));
+    const attached = [{ path: "docs/terms.pdf", text: "terms.pdf.md" }];
+    let first: ChatTurnLog | undefined;
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "read this", attached },
+      async (log) => {
+        first = log;
+        return { reply: "Done." };
+      },
+      { title: untitled },
+    );
+    expect(first?.fileText("terms.pdf.md")).toBe("## Page 1\n\nClause one");
+    const seen: ChatMessage[][] = [];
+    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("Ok.", seen), {
+      title: untitled,
+      linkTo: (rooted) => `[[${rooted}]]`,
+    });
+    expect(seen[0]?.[0]?.content).toBe(
+      "read this\n\nThe user attached the PDF `docs/terms.pdf`. Its link is [[docs/terms.pdf]]. Its text, as read " +
+        "when it was attached, with a heading for each page:\n<attached>\n## Page 1\n\nClause one\n</attached>",
+    );
+  });
+
   it("hands a turn the pictures added to the chat from the space or a library, on any turn, each once", async () => {
     const root = space();
     await keepChatFile(root, A, "photo.png", bytes("png"));
@@ -911,6 +937,17 @@ describe("a chat's added files", () => {
       [{ path: "stills", folder: true, regions }],
       [{ file: "notes.txt", regions }],
       [{ path: "frame.png", regions: [{ box: [0.5, 0, 0.6, 1] }] }],
+    ]) {
+      expect(isChatAttachments(wrong)).toBe(false);
+    }
+    // Only a PDF of the space names the file keeping its text.
+    expect(isChatAttachments([{ path: "docs/terms.pdf", text: "terms.pdf.md" }])).toBe(true);
+    for (const wrong of [
+      [{ path: "notes.md", text: "notes.md.md" }],
+      [{ path: "docs", folder: true, text: "docs.md" }],
+      [{ file: "terms.pdf.md", text: "terms.pdf.md" }],
+      [{ path: "docs/terms.pdf", text: "terms.png" }],
+      [{ path: "docs/terms.pdf", text: 3 }],
     ]) {
       expect(isChatAttachments(wrong)).toBe(false);
     }

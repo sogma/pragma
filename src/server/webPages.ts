@@ -84,7 +84,10 @@ export async function fetchWebpage(link: string, options: FetchWebpageOptions = 
 }
 
 function refuseUnreadable(mediaType: string): void {
-  if (mediaType === "application/pdf") throw new UnreadablePage("This link is a PDF, which the copilot can't read.");
+  if (mediaType === "application/pdf")
+    throw new UnreadablePage(
+      "This link is a PDF, which read_webpage doesn't read: the user can download it and attach it to a message.",
+    );
   if (!READABLE.has(mediaType)) throw new UnreadablePage(`This link is a ${mediaType} file, not a web page.`);
 }
 

@@ -49,6 +49,16 @@ files:
   # bundles into dist/web belongs in devDependencies, or it ships twice. It
   # still reaches users inside the bundle, so an audit that omits dev
   # dependencies doesn't cover it.
+  #
+  # The PDF library is the exception, since the server reads PDFs' text with it
+  # (src/server/pdfjsPdfText.ts): only its legacy build and character maps
+  # ship here. The optional native module it draws pages with is never loaded
+  # by the server, and a native module in both halves breaks the Mac merge.
+  - "!**/node_modules/@napi-rs/**"
+  - "!**/node_modules/pdfjs-dist/{build,web,image_decoders,types,standard_fonts,wasm,iccs}/**"
+  - "!**/node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+  - "!**/node_modules/pdfjs-dist/**/*.{map,min.mjs}"
+  - "!**/node_modules/pdfjs-dist/legacy/build/pdf.{renderer,sandbox}.mjs"
 # The pragma: link scheme, written into the Mac app's Info.plist and the
 # Linux .desktop file. Windows learns it from the app at launch
 # (electron/main.ts), since the NSIS installer takes nothing from this list.

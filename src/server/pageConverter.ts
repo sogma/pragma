@@ -2,7 +2,7 @@
 // converter through this interface and never a library itself; only the
 // default implementation imports one. A host with another converter installs
 // it before any page is read.
-import { Worker } from "node:worker_threads";
+import { runThreadJob } from "./threadJob.ts";
 
 export interface ConvertedPage {
   /** The page's title, or "" when it names none. */
@@ -45,29 +45,14 @@ const WORKER_URL = new URL(
   import.meta.url,
 );
 
-// The default converter, in a thread of its own for each page: converting
-// never pauses, so the only way to stop one that runs too long is to stop its
-// thread.
+// The default converter, in a thread of its own for each page.
 function workerPageConverter(): PageConverter {
   return {
-    convert(html, url, { rough, signal }) {
-      signal.throwIfAborted();
+    async convert(html, url, { rough, signal }) {
       const job: PageConverterJob = { html, url, rough };
-      const worker = new Worker(WORKER_URL, { workerData: job });
-      let stop = () => {};
-      return new Promise<ConvertedPage>((resolve, reject) => {
-        stop = () => reject(signal.reason);
-        signal.addEventListener("abort", stop, { once: true });
-        worker.once("message", (reply: PageConverterReply) => {
-          if ("page" in reply) resolve(reply.page);
-          else reject(new Error(reply.error));
-        });
-        worker.once("error", reject);
-        worker.once("exit", (code) => reject(new Error(`The page converter stopped with exit code ${code}.`)));
-      }).finally(() => {
-        signal.removeEventListener("abort", stop);
-        void worker.terminate();
-      });
+      const reply = await runThreadJob<PageConverterReply>(WORKER_URL, job, { signal, name: "page converter" });
+      if ("page" in reply) return reply.page;
+      throw new Error(reply.error);
     },
   };
 }

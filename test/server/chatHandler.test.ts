@@ -1304,12 +1304,17 @@ describe("runChatOn", () => {
       await writeFile(path.join(spaceRoot, "draft.md"), "# Draft\n");
       await writeFile(path.join(spaceRoot, "secret.md"), "---\nvisibility: private\n---\nThe hidden plot.\n");
       await writeFile(path.join(spaceRoot, "take.mp4"), "");
+      await writeFile(path.join(spaceRoot, "terms.pdf"), "%PDF-1.4");
       await writeFile(path.join(spaceRoot, "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
       const expected: Array<[string, string]> = [
         ["stills", "The user has selected the folder `stills`."],
         ["draft.md", "the file `draft.md`. Its link is [[draft]]. Read it with read_space_file when answering"],
         ["secret.md", "the file `secret.md`. Its link is [[secret]]. It's marked `visibility: private`"],
         ["take.mp4", "The user has selected the video `take.mp4`, which you can't read."],
+        [
+          "terms.pdf",
+          "The user has selected the PDF `terms.pdf`, whose text you can read only once the user attaches it to a message.",
+        ],
         ["logo.svg", "the image `logo.svg`. Its link is [[logo.svg]]. It's a vector image: read_space_file reads"],
       ];
       for (const [relative, sentence] of expected) {
@@ -2041,6 +2046,29 @@ describe("runChatOn", () => {
       ]);
       expect(result.lookedAt).toEqual(["frame.png"]);
       expect(result.lookedAtChatImages).toEqual(["photo.png"]);
+    });
+
+    it("hands the model a PDF of the space as the text the chat keeps of it", async () => {
+      const model = scripted([{ text: "Read." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "sum it up", {
+        attached: [
+          { path: "docs/terms.pdf", text: "terms.pdf.md" },
+          { path: "docs/gone.pdf", text: "gone.pdf.md" },
+        ],
+        fileText: (name) => (name === "terms.pdf.md" ? "## Page 1\n\nClause one" : undefined),
+      });
+      expect(model.doStreamCalls[0].prompt.at(-1)?.content).toEqual([
+        {
+          type: "text",
+          text: [
+            "sum it up",
+            "The user attached the PDF `docs/terms.pdf`. Its link is [[docs/terms.pdf]]. Its text, as read when it " +
+              "was attached, with a heading for each page:\n<attached>\n## Page 1\n\nClause one\n</attached>",
+            "(The user attached the PDF `docs/gone.pdf`. Its link is [[docs/gone.pdf]]. This chat no longer keeps " +
+              "its text.)",
+          ].join("\n\n"),
+        },
+      ]);
     });
 
     // A fake processor names what it made in its bytes, so the test reads

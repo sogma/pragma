@@ -72,7 +72,7 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
-import { attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
+import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
@@ -138,6 +138,9 @@ export function linksFrom(spaceRoot: string): LinkTo {
     }
   };
 }
+
+// How the model is told of a PDF it is shown but not handed.
+const PDF_UNREAD = "whose text you can read only once the user attaches it to a message";
 
 // The sentence handing the model an entry's link, after the one naming it;
 // nothing for the space itself or a path outside it.
@@ -627,7 +630,7 @@ async function describeBeside(
     folder: `the folder ${named} in the gallery`,
     image: `the image ${named}`,
     video: `the video ${named}, which you can't read`,
-    pdf: `the PDF ${named}, which you can't read`,
+    pdf: `the PDF ${named}, ${PDF_UNREAD}`,
     applet: `the applet ${named}, running`,
     flow: `the Flow ${named} on its node canvas`,
     table: `the Table ${named} as rows and columns`,
@@ -668,7 +671,7 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
     : image
       ? `the image ${named}`
       : unreadable
-        ? `the ${unreadable} ${named}, which you can't read`
+        ? `the ${unreadable} ${named}, ${unreadable === "PDF" ? PDF_UNREAD : "which you can't read"}`
         : `the file ${named}`;
   const sentences = [
     `${selected.previewing ? "The user is previewing" : "The user has selected"} ${surface}.` +
@@ -824,7 +827,7 @@ async function buildSpaceContext(
         ? `the image \`${address}\` open in a read-only preview`
         : context.view === "video"
           ? `the video \`${address}\` open in a player`
-          : `the PDF \`${address}\` open in a read-only viewer, whose text you can't read`;
+          : `the PDF \`${address}\` open in a read-only viewer, ${PDF_UNREAD}`;
     sections.push(
       `The user currently has ${surface}, not a text ` +
         `document — there is no "current document" open, so read_current_document and ` +
@@ -2150,7 +2153,8 @@ export async function runChatOn(
   // What the user added to the turn is read before it starts, so the model
   // never has to choose to: a document whole, as read_space_file reads it,
   // which an edit to it is then based on; a folder as its list; an image
-  // with the message, as one the copilot looked at.
+  // with the message, as one the copilot looked at; a PDF as the text the
+  // chat keeps of it.
   const added: string[] = [];
   const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
   const readTool = readerTools.find((each) => each.name === "read_space_file");
@@ -2199,7 +2203,9 @@ export async function runChatOn(
       continue;
     }
     const link = itsLink(linkTo, each.path, each.folder);
-    if (each.folder) {
+    if (each.text !== undefined) {
+      added.push(attachedPdf(each.path, link, fileText(each.text)));
+    } else if (each.folder) {
       const heading = `The user attached the folder \`${each.path}\`.${link} It holds:`;
       added.push(attachedText(heading, await reader.list(each.path)));
     } else if (rasterImageMediaTypeForPath(each.path) && copilotAccessOf(libraries, each.path) !== "none") {

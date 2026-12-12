@@ -60,7 +60,7 @@ macOS menus come from the page's command registry; the main process draws them a
 
 Core owns shared file-kind rules; modules own feature behavior, styles and preferences; `src/protocol/` owns interoperable contracts.
 
-**Environment-specific concerns go behind interfaces.** Where the engine touches the filesystem, git, provider auth or secret storage, prefer an interface with a default local implementation over a hardcoded integration, as `AuthCheck`, `ModelProvider` and `CredentialStore` are, and as every host-state store is. Image processing and web page conversion each go through an installed interface named for what Pragma needs; only the default implementations import an image or HTML library.
+**Environment-specific concerns go behind interfaces.** Where the engine touches the filesystem, git, provider auth or secret storage, prefer an interface with a default local implementation over a hardcoded integration, as `AuthCheck`, `ModelProvider` and `CredentialStore` are, and as every host-state store is. Image processing, web page conversion and PDF reading each go through an installed interface named for what Pragma needs; only the default implementations import an image, HTML or PDF library.
 
 ### Frontend layers
 

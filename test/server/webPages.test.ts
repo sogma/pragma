@@ -69,7 +69,7 @@ describe("fetchWebpage", () => {
     const intranet = { ...serve(PRICING), resolve: async () => ["10.0.0.5"] };
     await expect(fetchWebpage("https://intranet.example/", intranet)).rejects.toThrow(/private address/);
     await expect(fetchWebpage("https://site.example/a.pdf", serve("%PDF", "application/pdf"))).rejects.toThrow(
-      "This link is a PDF, which the copilot can't read.",
+      "This link is a PDF, which read_webpage doesn't read: the user can download it and attach it to a message.",
     );
     const refused = fetchWebpage("https://site.example/", serve("no", "text/html", 403));
     await expect(refused).rejects.toBeInstanceOf(UnreadablePage);
