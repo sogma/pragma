@@ -60,7 +60,7 @@ macOS menus come from the page's command registry; the main process draws them a
 
 Core owns shared file-kind rules; modules own feature behavior, styles and preferences; `src/protocol/` owns interoperable contracts.
 
-**Environment-specific concerns go behind interfaces.** Where the engine touches the filesystem, git, provider auth or secret storage, prefer an interface with a default local implementation over a hardcoded integration, as `AuthCheck`, `ModelProvider` and `CredentialStore` are, and as every host-state store is. Image processing goes through an installed interface named for what Pragma needs; only its default implementation imports an image library.
+**Environment-specific concerns go behind interfaces.** Where the engine touches the filesystem, git, provider auth or secret storage, prefer an interface with a default local implementation over a hardcoded integration, as `AuthCheck`, `ModelProvider` and `CredentialStore` are, and as every host-state store is. Image processing and web page conversion each go through an installed interface named for what Pragma needs; only the default implementations import an image or HTML library.
 
 ### Frontend layers
 
@@ -239,6 +239,8 @@ The server's tool list enforces modes: Viewing excludes native proposals and per
 **Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. A pane that holds its file in memory, as a Flow's or Table's does, takes an applied proposal into its live state, as one Undo step if it has Undo, and saves it itself: nothing writes the file under it. Every write of a proposal carries the revision the model read, so a file changed since is never written over. A turn's proposals form one set: a path one of them names resolves to another before the space, and the set is written dependencies first. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the user's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
 
 The copilot cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
+
+**Pragma downloads a page for the copilot only from the user's own links.** Pages come through one server step, and without asking only from a link written in the user's messages in the chat; a link the model builds or finds in a page, file or note is shown to the user to add. A new tool that reaches the web keeps this rule.
 
 ### The copilot as an MCP client
 
