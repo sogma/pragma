@@ -20,6 +20,19 @@ describe("a PDF read for a chat", () => {
     );
   });
 
+  // Node's watch mode, which `pragma dev` runs under, has each thread report
+  // the modules it loads on the same port its answer goes to.
+  it("reads a PDF when its thread reports the modules it loads, as under `node --watch`", async () => {
+    const before = process.env.WATCH_REPORT_DEPENDENCIES;
+    process.env.WATCH_REPORT_DEPENDENCIES = "1";
+    try {
+      expect(await pdfAsMarkdown(pdfOf([["Watched"]]), "watched.pdf", open())).toBe("## Page 1\n\nWatched\n");
+    } finally {
+      if (before === undefined) delete process.env.WATCH_REPORT_DEPENDENCIES;
+      else process.env.WATCH_REPORT_DEPENDENCIES = before;
+    }
+  });
+
   it("reads text in a font the PDF names without embedding, through its character map", async () => {
     expect(await pdfAsMarkdown(japanesePdf(), "japanese.pdf", open())).toBe("## Page 1\n\n日本語\n");
   });
