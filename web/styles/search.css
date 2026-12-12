@@ -75,6 +75,12 @@
   background: var(--bg-hover);
 }
 
+/* An entry found by its name alone has nothing to fold: its chevron's room
+   stays, so its icon lines up with the rest. */
+.search-file-header:not([aria-expanded]) > .disclosure {
+  visibility: hidden;
+}
+
 /* A plain file has no glyph in the tree, so it has none here either. */
 .search-file-icon {
   width: 1em;

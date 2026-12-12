@@ -359,17 +359,13 @@ export function isSearchableFile(relativePath: string): boolean {
   return kind !== undefined && SEARCHED_KINDS.has(kind);
 }
 
-function flattenFilePaths(nodes: SpaceTreeNode[]): string[] {
-  const paths: string[] = [];
-  for (const node of nodes) {
-    if (node.type === "file" && isSearchableFile(node.path)) paths.push(node.path);
-    else if (node.children) paths.push(...flattenFilePaths(node.children));
-  }
-  return paths;
+function flattenEntries(nodes: readonly SpaceTreeNode[]): SpaceTreeNode[] {
+  return nodes.flatMap((node) => [node, ...flattenEntries(node.children ?? [])]);
 }
 
-/** Every text file the space tree shows, space-relative, in tree order,
- * under the folder `dir` when given: what the Search view walks. */
-export async function searchableFiles(spaceRoot: string, dir = ""): Promise<string[]> {
-  return flattenFilePaths(await buildTree(path.join(spaceRoot, ...dir.split("/")), spaceRoot));
+/** Every file and folder the space tree shows, space-relative, each folder
+ * before what it holds, in tree order, under the folder `dir` when given:
+ * what the Search view walks. */
+export async function treeEntries(spaceRoot: string, dir = ""): Promise<SpaceTreeNode[]> {
+  return flattenEntries(await buildTree(path.join(spaceRoot, ...dir.split("/")), spaceRoot));
 }

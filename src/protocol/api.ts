@@ -604,9 +604,14 @@ export interface LayoutResponse {
  * by what holds it (a column, a field, a node), since its lines are markup. */
 export type SpaceSearchHit = { line: number; text: string } | { label: string; text: string };
 
-/** One file's matches, files in the order the space tree lists them. */
+/** One entry's matches. `named` when its name, as the tree shows it with
+ * extensions hidden, holds the query's text: those entries come first, the
+ * rest after, each in the order the space tree lists them. A folder, or a
+ * file with no text, is found by its name alone. */
 export interface SpaceSearchFile {
   path: string;
+  type: "file" | "directory";
+  named: boolean;
   matches: SpaceSearchHit[];
 }
 

@@ -281,9 +281,16 @@ describe("API contract", () => {
     expect(await search("q=ZEBRAFINCH")).toEqual({
       // Tree order: a folder's subfolders before its files.
       files: [
-        { path: "search-fixture/inner/b.md", matches: [{ line: 4, text: "A zebrafinch here" }] },
+        {
+          path: "search-fixture/inner/b.md",
+          type: "file",
+          named: false,
+          matches: [{ line: 4, text: "A zebrafinch here" }],
+        },
         {
           path: "search-fixture/a.md",
+          type: "file",
+          named: false,
           matches: [
             { line: 1, text: "Zebrafinch one" },
             { line: 3, text: "zebrafinch two" },
@@ -304,6 +311,46 @@ describe("API contract", () => {
     }
     await rm(path.join(testServer.spaceRoot, ".search-fixture"), { recursive: true });
     await rm(path.join(testServer.spaceRoot, "search-fixture"), { recursive: true });
+  });
+
+  it("GET /api/space/search lists the files and folders named by the query first, matched without their extension", async () => {
+    const dir = path.join(testServer.spaceRoot, "name-search");
+    await mkdir(path.join(dir, "otters"), { recursive: true });
+    await mkdir(path.join(dir, "photos"), { recursive: true });
+    await writeFile(path.join(dir, "otters", "den.md"), "quiet\n");
+    await writeFile(path.join(dir, "photos", "otter.png"), "not really a picture");
+    await writeFile(path.join(dir, "notes.md"), "Otter tracks\n");
+    await writeFile(path.join(dir, "otterly.md"), "nothing\n");
+    await writeFile(path.join(dir, "river-otter.md"), "An otter swam\nand another otter\n");
+    const search = async (q: string) =>
+      (await (
+        await fetch(`${testServer.baseUrl}/api/space/search?q=${encodeURIComponent(q)}&dir=name-search`)
+      ).json()) as { files: unknown[]; truncated: boolean };
+    try {
+      expect(await search("OTTER")).toEqual({
+        files: [
+          { path: "name-search/otters", type: "directory", named: true, matches: [] },
+          { path: "name-search/photos/otter.png", type: "file", named: true, matches: [] },
+          { path: "name-search/otterly.md", type: "file", named: true, matches: [] },
+          {
+            path: "name-search/river-otter.md",
+            type: "file",
+            named: true,
+            matches: [
+              { line: 1, text: "An otter swam" },
+              { line: 2, text: "and another otter" },
+            ],
+          },
+          { path: "name-search/notes.md", type: "file", named: false, matches: [{ line: 1, text: "Otter tracks" }] },
+        ],
+        truncated: false,
+      });
+      expect((await search("md")).files).toEqual([]);
+      // A tag: term keeps only documents, so a folder's name never answers it.
+      expect((await search("tag:otter otter")).files).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
   });
 
   it("GET /api/file/backlinks lists the notes linking to a document, private ones included", async () => {
@@ -345,6 +392,8 @@ describe("API contract", () => {
       expect((await search("tag:#MOTH")).files).toEqual([
         {
           path: "tag-search/a.md",
+          type: "file",
+          named: false,
           matches: [
             { label: "tags", text: "Moth" },
             { line: 5, text: "The #moth/luna lamp" },
@@ -352,7 +401,7 @@ describe("API contract", () => {
         },
       ]);
       expect((await search("tag:moth/luna lamp")).files).toEqual([
-        { path: "tag-search/a.md", matches: [{ line: 5, text: "The #moth/luna lamp" }] },
+        { path: "tag-search/a.md", type: "file", named: false, matches: [{ line: 5, text: "The #moth/luna lamp" }] },
       ]);
       expect((await search("tag:moth tag:mothball")).files).toEqual([]);
       expect((await search("tag:moth lantern")).files).toEqual([]);

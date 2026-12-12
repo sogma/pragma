@@ -1,7 +1,7 @@
-// The Search view: every file the space tree shows, searched as you type,
-// results grouped by file. A line match opens its file and selects the
-// match, an Applet's in Source mode, since the running applet shows none of
-// its source.
+// The Search view: every file and folder the space tree shows, searched by
+// name and by text as you type, results grouped by file. A line match opens
+// its file and selects the match, an Applet's in Source mode, since the
+// running applet shows none of its source.
 //
 // Private documents are included: this is the user searching their own
 // space, and nothing reaches a model.
@@ -42,7 +42,7 @@ export interface SearchViewDeps {
   search: (query: string, dir: string | undefined) => Promise<SpaceSearchResponse>;
   // Makes this the active sidebar view.
   show: () => void;
-  tabs: () => Pick<Tabs, "openSpacePath" | "activePath">;
+  tabs: () => Pick<Tabs, "openSpacePath" | "openFolder" | "activePath">;
   activePane: () => EditorPane | undefined;
   // The app's setting for names, unless a test hands in another.
   showExtensions?(): boolean;
@@ -87,7 +87,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
   scope.append(scopeLabel, scopeClear);
   const summary = el("p", "caption search-summary");
   const results = el("div", "search-results");
-  const empty = el("p", "sidebar-panel-empty", "Search the text of every file in the space.");
+  const empty = el("p", "sidebar-panel-empty", "Search the names and text of every file in the space.");
   panel.append(el("h2", "sidebar-title", "Search"), input, scope, summary, results, empty);
 
   let dir: string | undefined;
@@ -107,28 +107,56 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
     if (tabs.activePath() === path) deps.activePane()?.revealLine?.(hit.line, marked);
   }
 
+  // A folder opens as its Open button in the tree opens it: a plain click
+  // shows the folder in place of the current tab.
+  function openEntry(file: SpaceSearchFile, place?: OpenPlace): void {
+    const tabs = deps.tabs();
+    if (file.type === "file") void tabs.openSpacePath(file.path, { place });
+    else void tabs.openFolder(file.path, place);
+  }
+
   // `ambiguous`: another file in these results shares this one's name, so
   // the header names its folder too — otherwise the name alone says enough.
+  //
+  // An entry found by its name alone has nothing to fold, so its header
+  // opens it instead, as a tree row does.
   function renderFile(file: SpaceSearchFile, name: string, ambiguous: boolean): HTMLElement {
     const group = el("div", "search-file");
+    const foldable = file.matches.length > 0;
     group.classList.toggle("folded", folded.has(file.path));
     const header = el("button", "search-file-header");
     header.type = "button";
     header.dataset.tooltip = file.path;
-    header.setAttribute("aria-expanded", String(!folded.has(file.path)));
+    if (foldable) header.setAttribute("aria-expanded", String(!folded.has(file.path)));
     const icon = el("span", "search-file-icon");
-    setEntryIcon(icon, entryIconAt(file.path, "file"));
+    setEntryIcon(icon, entryIconAt(file.path, file.type));
     header.append(el("span", "disclosure"), icon);
-    header.append(el("span", "search-file-name", name));
+    // The name matched with its extension hidden, so a shown one is never marked.
+    const shownName = el("span", "search-file-name");
+    if (file.named) {
+      const matched = displayName({ name: basenameOf(file.path), type: file.type }, false);
+      shownName.append(highlightedSnippet(matched, marked), name.slice(matched.length));
+    } else shownName.textContent = name;
+    header.append(shownName);
     if (ambiguous) header.append(el("span", "caption search-file-folder", dirnameOf(file.path)));
-    header.append(el("span", "caption search-file-count", String(file.matches.length)));
-    header.addEventListener("click", () => {
-      const nowFolded = !folded.has(file.path);
-      if (nowFolded) folded.add(file.path);
-      else folded.delete(file.path);
-      group.classList.toggle("folded", nowFolded);
-      header.setAttribute("aria-expanded", String(!nowFolded));
-    });
+    if (foldable) {
+      header.append(el("span", "caption search-file-count", String(file.matches.length)));
+      header.addEventListener("click", () => {
+        const nowFolded = !folded.has(file.path);
+        if (nowFolded) folded.add(file.path);
+        else folded.delete(file.path);
+        group.classList.toggle("folded", nowFolded);
+        header.setAttribute("aria-expanded", String(!nowFolded));
+      });
+    } else {
+      listenForOpens(
+        header,
+        () => header,
+        (_, place) => openEntry(file, place),
+      );
+    }
+    group.append(header);
+    if (!foldable) return group;
     const list = el("div", "card search-file-matches");
     for (const match of file.matches) {
       const row = el("button", "search-match");
@@ -145,18 +173,18 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
       );
       list.append(row);
     }
-    group.append(header, list);
+    group.append(list);
     return group;
   }
 
   function render(response: SpaceSearchResponse): void {
-    const count = response.files.reduce((total, file) => total + file.matches.length, 0);
+    const count = response.files.reduce((total, file) => total + file.matches.length + (file.named ? 1 : 0), 0);
     const tally = countText(count, "result");
     if (count === 0) summary.textContent = "No results.";
     else if (response.truncated) summary.textContent = `The first ${tally}. Narrow the search for the rest.`;
     else summary.textContent = tally;
     const show = (deps.showExtensions ?? (() => settings.showExtensions.get()))();
-    const names = response.files.map((file) => displayName({ name: basenameOf(file.path), type: "file" }, show));
+    const names = response.files.map((file) => displayName({ name: basenameOf(file.path), type: file.type }, show));
     const sharing = new Map<string, number>();
     for (const name of names) sharing.set(name.toLowerCase(), (sharing.get(name.toLowerCase()) ?? 0) + 1);
     results.replaceChildren(

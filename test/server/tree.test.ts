@@ -2,7 +2,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SpaceTreeNode } from "../../src/protocol/api.ts";
-import { buildTree, listFolder, listRootPaths, scopesOnDisk, searchableFiles } from "../../src/server/tree.ts";
+import {
+  buildTree,
+  isSearchableFile,
+  listFolder,
+  listRootPaths,
+  scopesOnDisk,
+  treeEntries,
+} from "../../src/server/tree.ts";
 import { tempDir } from "../support/isolation.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
 
@@ -186,10 +193,29 @@ describe("buildTree — a kind's extension in any case", () => {
   });
 
   it("searches it as text", async () => {
-    expect(await searchableFiles(library, "scripts")).toEqual([
+    const entries = await treeEntries(library, "scripts");
+    expect(entries.filter((entry) => isSearchableFile(entry.path)).map((entry) => entry.path)).toEqual([
       "scripts/Cut.FOUNTAIN",
       "scripts/Draft.MD",
       "scripts/notes.md",
+    ]);
+  });
+});
+
+describe("treeEntries", () => {
+  it("lists every file and folder the space tree shows, each folder before what it holds", async () => {
+    expect((await treeEntries(library)).map((entry) => `${entry.type} ${entry.path}`)).toEqual([
+      "directory empty",
+      "directory scripts",
+      "file scripts/notes.md",
+      "directory shots",
+      "directory shots/day1",
+      "file shots/day1/a.png",
+      "file top.md",
+    ]);
+    expect((await treeEntries(library, "shots")).map((entry) => entry.path)).toEqual([
+      "shots/day1",
+      "shots/day1/a.png",
     ]);
   });
 });

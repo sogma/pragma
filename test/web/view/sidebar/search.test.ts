@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpaceSearchResponse } from "../../../../web/core/apiClient.ts";
+import type { OpenPlace } from "../../../../web/lib/openPlace.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
 import type { EditorPane } from "../../../../web/services/editorPanes.ts";
 import { createKeybindings } from "../../../../web/services/keybindings.ts";
@@ -13,15 +14,17 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const RESPONSE: SpaceSearchResponse = {
   files: [
-    { path: "notes/draft.md", matches: [{ line: 3, text: "the fox jumps" }] },
+    { path: "notes/draft.md", type: "file", named: false, matches: [{ line: 3, text: "the fox jumps" }] },
     {
       path: "cast.table.html",
+      type: "file",
+      named: false,
       matches: [
         { label: "Name", text: "Fox" },
         { label: "Notes", text: "fox again" },
       ],
     },
-    { path: "tools/picker.applet.html", matches: [{ line: 7, text: "const fox = 1;" }] },
+    { path: "tools/picker.applet.html", type: "file", named: false, matches: [{ line: 7, text: "const fox = 1;" }] },
   ],
   truncated: false,
 };
@@ -47,6 +50,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
   const openPath = vi.fn(async (path: string, _options?: OpenOptions) => {
     activePath = path;
   });
+  const openFolder = vi.fn(async (_path: string, _place?: OpenPlace) => {});
   const show = vi.fn(() => view.onShow?.());
   const view = createSearchView({
     commands,
@@ -54,7 +58,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
     keybindings,
     search,
     show,
-    tabs: () => ({ openSpacePath: openPath, activePath: () => activePath }),
+    tabs: () => ({ openSpacePath: openPath, openFolder, activePath: () => activePath }),
     activePane: () => ({ revealLine }) as unknown as EditorPane,
     showExtensions: () => showExtensions,
   });
@@ -66,7 +70,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await flush();
   };
-  return { view, commands, menus, search, show, openPath, revealLine, input, type };
+  return { view, commands, menus, search, show, openPath, openFolder, revealLine, input, type };
 }
 
 const q = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
@@ -107,9 +111,9 @@ describe("search view", () => {
   it("names the folder only for results that share a displayed name", async () => {
     const { type } = setup({
       files: [
-        { path: "a/cast.md", matches: [{ line: 1, text: "fox" }] },
-        { path: "b/cast.table.html", matches: [{ label: "Name", text: "fox" }] },
-        { path: "c/other.md", matches: [{ line: 1, text: "fox" }] },
+        { path: "a/cast.md", type: "file", named: false, matches: [{ line: 1, text: "fox" }] },
+        { path: "b/cast.table.html", type: "file", named: false, matches: [{ label: "Name", text: "fox" }] },
+        { path: "c/other.md", type: "file", named: false, matches: [{ line: 1, text: "fox" }] },
       ],
       truncated: false,
     });
@@ -125,8 +129,8 @@ describe("search view", () => {
     const { type } = setup(
       {
         files: [
-          { path: "a/cast.md", matches: [{ line: 1, text: "fox" }] },
-          { path: "b/cast.table.html", matches: [{ label: "Name", text: "fox" }] },
+          { path: "a/cast.md", type: "file", named: false, matches: [{ line: 1, text: "fox" }] },
+          { path: "b/cast.table.html", type: "file", named: false, matches: [{ label: "Name", text: "fox" }] },
         ],
         truncated: false,
       },
@@ -139,6 +143,64 @@ describe("search view", () => {
       "cast.table.html",
     ]);
     expect(headers.map((header) => header.querySelector(".search-file-folder"))).toEqual([null, null]);
+  });
+
+  it("marks the name of an entry found by it, never in a shown extension, and counts the name as a result", async () => {
+    const { type } = setup(
+      {
+        files: [
+          { path: "foxes.md", type: "file", named: true, matches: [{ line: 2, text: "a fox" }] },
+          { path: "art/fox.png", type: "file", named: true, matches: [] },
+          { path: "foxhole", type: "directory", named: true, matches: [] },
+          { path: "notes/draft.md", type: "file", named: false, matches: [{ line: 3, text: "the fox jumps" }] },
+        ],
+        truncated: false,
+      },
+      { showExtensions: true },
+    );
+    await type("fox");
+    expect(q(".search-summary")[0].textContent).toBe("5 results");
+    expect(q(".search-file-name").map((name) => name.innerHTML)).toEqual([
+      '<mark class="match-mark">fox</mark>es.md',
+      '<mark class="match-mark">fox</mark>.png',
+      '<mark class="match-mark">fox</mark>hole',
+      "draft.md",
+    ]);
+    expect(q(".search-file-icon").map((icon) => icon.dataset.entryIcon)).toEqual([
+      "markdown",
+      "image",
+      "folder",
+      "markdown",
+    ]);
+    // Found by name alone: nothing to fold or count.
+    const headers = q(".search-file-header");
+    expect(headers.map((header) => header.getAttribute("aria-expanded"))).toEqual(["true", null, null, "true"]);
+    expect(headers.map((header) => header.querySelector(".search-file-count")?.textContent)).toEqual([
+      "1",
+      undefined,
+      undefined,
+      "1",
+    ]);
+    expect(q(".search-file-matches")).toHaveLength(2);
+  });
+
+  it("opens an entry found by its name alone from its header, a folder as its Open button does", async () => {
+    const { type, openPath, openFolder } = setup({
+      files: [
+        { path: "art/fox.png", type: "file", named: true, matches: [] },
+        { path: "foxhole", type: "directory", named: true, matches: [] },
+      ],
+      truncated: false,
+    });
+    await type("fox");
+    const [picture, folder] = q(".search-file-header");
+    picture.click();
+    expect(openPath).toHaveBeenCalledWith("art/fox.png", { place: undefined });
+    folder.click();
+    expect(openFolder).toHaveBeenCalledWith("foxhole", undefined);
+    folder.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    expect(openFolder).toHaveBeenCalledWith("foxhole", "tab");
+    expect(q(".search-file")[1].classList.contains("folded")).toBe(false);
   });
 
   it("folds a file's matches from its header", async () => {
@@ -206,7 +268,7 @@ describe("search view", () => {
 
   it("Search for Tag searches the whole space for a tag, marking it as a note writes it", async () => {
     const { commands, search, show, input, type, revealLine } = setup({
-      files: [{ path: "notes/draft.md", matches: [{ line: 3, text: "the #fox jumps" }] }],
+      files: [{ path: "notes/draft.md", type: "file", named: false, matches: [{ line: 3, text: "the #fox jumps" }] }],
       truncated: false,
     });
     await commands.run("search.inFolder", context, { node: { type: "directory", path: "notes", name: "notes" } });

@@ -14,19 +14,26 @@
 // holds its own rule rather than taking it as an option a caller could miss.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse } from "../protocol/api.ts";
+import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { readClassFile } from "../protocol/classFile.ts";
 import { readFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
 import { readTableFile } from "../protocol/tableFile.ts";
 import { isTagOrNested } from "../protocol/tags.ts";
-import { isClassFile, isFlowFile, isTableFile, type MetadataEntry } from "../protocol/types.ts";
+import {
+  hasKnownKind,
+  isClassFile,
+  isFlowFile,
+  isTableFile,
+  type MetadataEntry,
+  splitDocumentName,
+} from "../protocol/types.ts";
 import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { presetPaths } from "./presets.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
-import { searchableFiles } from "./tree.ts";
+import { isSearchableFile, treeEntries } from "./tree.ts";
 
 // A value shown on one row: a multi-line prompt reads as one line.
 function oneLine(text: string): string {
@@ -162,15 +169,26 @@ function narrowedFolder(spaceRoot: string, dir: string): string | undefined {
 }
 
 const walked = (spaceRoot: string, dir: string) =>
-  searchableFiles(spaceRoot, dir).catch((error: NodeJS.ErrnoException) => {
+  treeEntries(spaceRoot, dir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
     throw error;
   });
 
-/** Case-insensitive substring search over every file the space tree shows,
- * under `dir` when given, private documents included — this is the user
- * searching their own space, and nothing here reaches a model. Stops at
- * `maxMatches` and says so. */
+// A name matches as the tree shows it with extensions hidden, so `html`
+// doesn't find every Table, Class and Flow by its suffix. A file of no kind
+// keeps its extension, which is all that says what it is.
+function searchedName(entry: SpaceTreeNode): string {
+  return entry.type === "file" && hasKnownKind(entry.name) ? splitDocumentName(entry.name).stem : entry.name;
+}
+
+/** Case-insensitive substring search over every file and folder the space
+ * tree shows, under `dir` when given, private documents included: this is
+ * the user searching their own space, and nothing here reaches a model.
+ *
+ * The entries whose name holds the text come first, the rest after, each in
+ * tree order. Names are matched before any file is read and each counts as
+ * one match, so the cap at `maxMatches` never drops a name for a run of
+ * lines. The search stops at the cap and says so. */
 export async function searchSpaceContent(
   spaceRoot: string,
   query: string,
@@ -186,23 +204,41 @@ export async function searchSpaceContent(
   // the space is its content, which never holds one.
   const isPreset = presetPaths(spaceRoot);
   const amongPresets = dir !== "" && isPreset(dir);
+  const entries = (await walked(spaceRoot, dir)).filter((entry) => amongPresets || !isPreset(entry.path));
+  // A `tag:` term keeps only the documents carrying its tag, so never a folder.
+  const kept = (entry: SpaceTreeNode) => !tagged || tagged.has(entry.path);
+  const isNamed = (entry: SpaceTreeNode) =>
+    needle !== "" && kept(entry) && searchedName(entry).toLowerCase().includes(needle);
+  const named = entries.filter(isNamed);
+  const unnamed = entries.filter((entry) => entry.type === "file" && kept(entry) && !isNamed(entry));
+
+  const hitsOf = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
+    if (entry.type === "directory" || !isSearchableFile(entry.path)) return [];
+    const tags = tagged?.get(entry.path);
+    return tags && !needle
+      ? writtenTags(tags, wanted).map((hit) => ("tag" in hit ? { label: "tags", text: hit.tag } : hit))
+      : textHits(path.join(spaceRoot, entry.path), needle);
+  };
+  const shownNamed = named.slice(0, options.maxMatches);
+  let room = options.maxMatches - shownNamed.length;
+  let truncated = shownNamed.length < named.length;
+  // Reading stops at the first entry whose lines overflow the room left.
+  const take = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
+    const hits = truncated ? [] : await hitsOf(entry);
+    const taken = hits.slice(0, room);
+    room -= taken.length;
+    if (hits.length > taken.length) truncated = true;
+    return taken;
+  };
+
   const files: SpaceSearchFile[] = [];
-  let count = 0;
-
-  for (const relativePath of await walked(spaceRoot, dir)) {
-    if (!amongPresets && isPreset(relativePath)) continue;
-    const tags = tagged?.get(relativePath);
-    if (tagged && !tags) continue;
-    const hits =
-      tags && !needle
-        ? writtenTags(tags, wanted).map((hit) => ("tag" in hit ? { label: "tags", text: hit.tag } : hit))
-        : await textHits(path.join(spaceRoot, relativePath), needle);
-    if (hits.length === 0) continue;
-    const room = options.maxMatches - count;
-    files.push({ path: relativePath, matches: hits.slice(0, room) });
-    count += Math.min(hits.length, room);
-    if (hits.length > room) return { files, truncated: true };
+  for (const entry of shownNamed) {
+    files.push({ path: entry.path, type: entry.type, named: true, matches: await take(entry) });
   }
-
-  return { files, truncated: false };
+  for (const entry of unnamed) {
+    if (truncated) break;
+    const matches = await take(entry);
+    if (matches.length > 0) files.push({ path: entry.path, type: "file", named: false, matches });
+  }
+  return { files, truncated };
 }
