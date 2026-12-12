@@ -709,6 +709,42 @@ describe("canvasRun For Each zones", () => {
     expect(sandboxRead).not.toHaveBeenCalled();
   });
 
+  it("runs the zone's whole list on a node's Generate before any run reached it", async () => {
+    rows();
+    const sent = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
+    vi.mocked(sandboxGenerate).mockReset();
+    vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
+    const { canvasRun, deps } = setUp(summaries());
+    const running = canvasRun.generate("gen-4");
+    await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+    lastView(deps)?.ask?.answer(true);
+    await running;
+    expect(sent()).toEqual(["A", "B", "C"]);
+  });
+
+  // The remembered item would stand in for what lists the items, so the
+  // disabled node is seen only on the whole graph.
+  it("runs and asks nothing for a Generate in the zone once what lists its items is disabled", async () => {
+    rows();
+    vi.mocked(sandboxGenerate).mockReset();
+    vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
+    const graph = summaries();
+    const { canvasRun, deps } = setUp(graph);
+    const running = canvasRun.run();
+    await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+    lastView(deps)?.ask?.answer(true);
+    await running;
+    vi.mocked(sandboxGenerate).mockClear();
+    vi.mocked(sandboxRead).mockClear();
+    deps.ensureCapabilities.mockClear();
+
+    (graph.nodes[0] as FlowNodeInstance).mode = "disabled";
+    await canvasRun.generate("gen-4");
+    expect(sandboxGenerate).not.toHaveBeenCalled();
+    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(deps.ensureCapabilities).not.toHaveBeenCalled();
+  });
+
   it("ends the run at Stop, running nothing after the zone", async () => {
     rows();
     const { replies } = heldReplies();

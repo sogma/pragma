@@ -59,8 +59,9 @@ export function flowProblems(graph: FlowGraph): string[] {
 
 /** What a Flow written as text, rather than drawn, can get wrong besides what
  * its editor reports. An editor never draws these, and a run reads each as
- * something other than was meant: it drops a wire joining two types, and
- * reads an unknown key, or a checkbox holding anything but text, as unset.
+ * something other than was meant: a wire joining two types fails its node
+ * only once a value arrives on it, and an unknown key, or a checkbox holding
+ * anything but text, reads as unset.
  *
  * A whole-number field holding anything but one written as text reads as
  * unset too, or fails its node. */

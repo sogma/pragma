@@ -912,7 +912,7 @@ Port types are `text`, `image`, `boolean`, `object`, `number`, `video`, and `pro
 
 - **Types match exactly.** An edge connects ports of the same type, without coercion. Any conversion belongs to an explicit node in the graph: text reaches a `prompt` input through a Prompt.
 - **An input accepts at most one edge.**
-- **A mismatched edge is refused by the editor.** If stored in a graph, it fails its target node at run time, naming the edge.
+- **An editor refuses a new edge joining two types.** A saved edge follows the rules under [Run order and failure](#run-order-and-failure).
 - **An edge naming an absent port fails its target node**, naming the port. The editor draws that edge to a pin marked missing; the pin permits disconnection only, so the problem can be repaired before a run.
 
 A **widget input** is an input port that also has an inline fallback control (a text box, a checkbox, or a select) used when nothing is connected; the fallback value lives in `config[portId]`. A plain input port with no widget is connect-only: unconnected means empty. A port may be marked `required: false` to say it is optional despite having no widget.
@@ -1008,7 +1008,7 @@ Order is topological: a node runs once every upstream node has finished. These r
 
 - A node whose upstream node failed is marked failed with that reason and does not run.
 - A node of an unknown type fails.
-- A node with an incoming edge whose source and target types disagree fails, naming the edge, and every node downstream fails through the failed-upstream rule above. The value is never coerced.
+- A node a value of another type arrives at fails, naming the wire, and every node downstream fails through the failed-upstream rule above; a For Each given something other than a list fails naming its list. A wire that brings no value fails nothing: the node applies its own rule for a missing input. A value is never coerced.
 - A node still unrunnable when no progress can be made is part of a cycle and fails with that reason.
 - A node that needs a user fails when none is present, naming itself. It is never skipped: a skipped node's outputs would read as unsupplied, and the graph would compute something other than what the canvas computes for it. A node whose config already holds what the user would supply needs no one — `loadImage` with a stored `imagePath` runs unattended, as does an `optional` one with nothing picked.
 
