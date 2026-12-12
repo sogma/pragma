@@ -1109,7 +1109,7 @@ The source map below is the only part of this document that names implementation
 | Update Row nodes: ports, and the fields and place a row is found by | `src/protocol/updateRowNode.ts`, `src/protocol/rowPlaces.ts` |
 | Write Table nodes: the shape they record of a Table | `src/protocol/writeTableNode.ts` |
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
-| Flow execution, For Each zones, node executors | `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
+| Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
