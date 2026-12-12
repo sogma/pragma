@@ -21,7 +21,7 @@ import {
   visiblePropertyTypes,
 } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
-import { FlowAlreadyRunningError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
+import { FlowAlreadyRunningError, FlowUnreadableError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
 import { spaceIdOf } from "./generationLog.ts";
 import { readGenerations } from "./generationsTool.ts";
 import { findSection, outlineOf, sectionText } from "./markdownSections.ts";
@@ -283,7 +283,7 @@ export async function handleRestRequest(
           send(res, 403, { error: error.message });
           return true;
         }
-        if (error instanceof FlowInputError) {
+        if (error instanceof FlowInputError || error instanceof FlowUnreadableError) {
           send(res, 400, { error: error.message });
           return true;
         }

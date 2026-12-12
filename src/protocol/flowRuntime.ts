@@ -2,6 +2,7 @@
 // O(n^2) worst case, simple, and fine at the size of a hand-built graph.
 
 import { shortDigest } from "./canonical.ts";
+import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
   forEachItems,
   NODE_EXECUTORS,
@@ -16,16 +17,10 @@ import {
   forEachEndCollect,
   forEachEndListPort,
   nodePorts,
-  nodesLeftOut,
-  pathClasses,
-  pathColumns,
-  resolveFlowCapability,
-  wiredOutputs,
 } from "./flowNodes.ts";
-import { type FlowZone, flowZones, itemWord, zoneProblems } from "./flowZones.ts";
+import { type FlowZone, itemWord } from "./flowZones.ts";
 import { type SetupNeed, setupNeedOf } from "./setupNeed.ts";
 import {
-  type FlowCapabilityDeclaration,
   type FlowEdgeInstance,
   type FlowGraph,
   type FlowNodeInstance,
@@ -47,8 +42,8 @@ function portTypeMismatch(value: PortValue, targetType: FlowPortType | undefined
 // as unwired, the node would quietly work on less than the graph says.
 function missingPort(
   node: FlowNodeInstance,
-  edges: FlowEdgeInstance[],
-  nodesById: Map<string, FlowNodeInstance>,
+  edges: readonly FlowEdgeInstance[],
+  nodesById: ReadonlyMap<string, FlowNodeInstance>,
 ): string | undefined {
   for (const edge of edges) {
     if (!nodePorts(node).inputs.some((port) => port.id === edge.targetPort)) {
@@ -143,16 +138,6 @@ function holds(node: FlowNodeInstance, context: NodeExecutionContext): boolean {
   return node.id !== context.regenerating;
 }
 
-function incomingEdgesByTarget(graph: FlowGraph): Map<string, FlowEdgeInstance[]> {
-  const map = new Map<string, FlowEdgeInstance[]>();
-  for (const edge of graph.edges) {
-    const list = map.get(edge.target) ?? [];
-    list.push(edge);
-    map.set(edge.target, list);
-  }
-  return map;
-}
-
 // A stored type may name no executor, or a key every object inherits.
 function executorOf(type: string): NodeExecutor | undefined {
   return Object.hasOwn(NODE_EXECUTORS, type) ? NODE_EXECUTORS[type] : undefined;
@@ -168,7 +153,7 @@ function stoppedReason(signal: AbortSignal): string {
 // has the wrong type.
 function gatherInputs(
   node: FlowNodeInstance,
-  edges: FlowEdgeInstance[],
+  edges: readonly FlowEdgeInstance[],
   brought: (edge: FlowEdgeInstance) => PortValue | undefined,
 ): { inputs: Record<string, PortValue>; mismatch?: string } {
   const inputs: Record<string, PortValue> = {};
@@ -228,26 +213,39 @@ function sumOf(
   return { type: "number", value: sum };
 }
 
-/** Runs the graph. A node in `known` is not executed again: its outputs are
- * taken as given, which is how a node in a For Each zone runs on the item
- * its last run ended with. With `recall`, a node that reuses on request is
- * fingerprinted, and one held (`reuse` on, or any but the node a Generate
- * makes anew) is answered from the host's memory when its fingerprint repeats.
- *
- * With `first`, that node runs before any other starts, and if it fails,
- * nothing else does. */
-export async function runFlow(
+/** Runs every node of the graph: its analysis, preparation and run in one.
+ * A node in `known` is not executed again: its outputs are taken as given. */
+export function runFlow(
   graph: FlowGraph,
   context: NodeExecutionContext,
   hooks?: RunHooks,
-  known?: Map<string, Record<string, PortValue>>,
+  known?: ReadonlyMap<string, Record<string, PortValue>>,
   recall?: Recall,
-  first?: string,
 ): Promise<RunResult> {
-  const incoming = incomingEdgesByTarget(graph);
-  const wired = wiredOutputs(graph);
-  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const leads = first !== undefined && nodesById.has(first) ? first : undefined;
+  const prepared = prepareRun(analyzeFlow(graph), {
+    flowPath: context.flowPath,
+    target: { kind: "all", ...(known ? { given: known } : {}) },
+    rowsTable: rowsTableOf(context.document),
+  });
+  return runPrepared(prepared, context, hooks, recall);
+}
+
+/** Runs a prepared run. A node it is given is not executed again, which is
+ * how a node in a For Each zone runs on the item its last run ended with.
+ * With `recall`, a node that reuses on request is fingerprinted, and one
+ * held (`reuse` on, or any but the node a Generate makes anew) is answered
+ * from the host's memory when its fingerprint repeats.
+ *
+ * A lead runs before any other node starts, and if it fails, nothing else
+ * does. */
+export async function runPrepared(
+  prepared: PreparedRun,
+  context: NodeExecutionContext,
+  hooks?: RunHooks,
+  recall?: Recall,
+): Promise<RunResult> {
+  const { graph, incoming, wired, nodesById, upstreamOf, feedsLead, ownedBy, waitsOn, pathGrants } = prepared;
+  const { lead: leads, loops: zones, zoneProblems: problems } = prepared;
   const outputs = new Map<string, Record<string, PortValue>>();
   const errors = new Map<string, string>();
   const needs = new Map<string, SetupNeed>();
@@ -276,63 +274,20 @@ export async function runFlow(
   const done = new Set<string>();
   // Before anything is given: a node disabled since the last run gives
   // nothing, even to a Generate that would otherwise take its outputs.
-  for (const [id, disabled] of nodesLeftOut(graph)) {
+  for (const [id, disabled] of prepared.leftOut) {
     done.add(id);
     if (id !== disabled) skipped.set(id, disabled);
   }
   for (const node of graph.nodes) {
     if (done.has(node.id)) continue;
-    const given = known?.get(node.id);
+    const given = prepared.given.get(node.id);
     if (!given) continue;
     outputs.set(node.id, given);
     done.add(node.id);
   }
 
-  const upstreamOf = new Map<string, Set<string>>();
-  for (const node of graph.nodes) {
-    upstreamOf.set(node.id, new Set((incoming.get(node.id) ?? []).map((edge) => edge.source)));
-  }
-  // What feeds the lead runs ahead of it, or a lead with a wire into it, as
-  // an old Button had, would wait on nodes waiting on it.
-  const feedsLead = new Set<string>();
-  for (const pending = leads === undefined ? [] : [...(upstreamOf.get(leads) ?? [])]; pending.length > 0; ) {
-    const id = pending.pop() as string;
-    if (feedsLead.has(id)) continue;
-    feedsLead.add(id);
-    pending.push(...(upstreamOf.get(id) ?? []));
-  }
-
-  // A zone runs as one step of the scan: its For Each waits on everything
-  // its nodes take from outside the zone, then the zone settles each node it
-  // owns. A For Each the run was given loops nothing, so its nodes run once
-  // on the item it was given.
-  const zones = new Map([...flowZones(graph)].filter(([id]) => !known?.has(id)));
-  const problems = zoneProblems(graph, zones);
-  const ownedBy = new Map<string, string>();
-  const waitsOn = new Map<string, Set<string>>();
-  for (const zone of zones.values()) {
-    const owned = [...zone.members, ...(zone.end ? [zone.end] : [])];
-    const outside = new Set(upstreamOf.get(zone.forEach) ?? []);
-    for (const id of owned) {
-      ownedBy.set(id, zone.forEach);
-      for (const dep of upstreamOf.get(id) ?? []) {
-        if (dep !== zone.forEach && !zone.members.has(dep) && dep !== zone.end) outside.add(dep);
-      }
-    }
-    waitsOn.set(zone.forEach, outside);
-  }
-  // Each node a Table column or a Load Class hands its path to, asking for
-  // that grant in place of each file's.
-  const grants = new Map<string, FlowCapabilityDeclaration>();
-  for (const [id, capability] of [...pathColumns(graph, rowsTableOf(context.document)), ...pathClasses(graph)]) {
-    try {
-      grants.set(id, resolveFlowCapability(capability, context.flowPath));
-    } catch {
-      // A path that names nothing grants nothing; the node reading it fails.
-    }
-  }
   const contextFor = (id: string): NodeExecutionContext => {
-    const grant = grants.get(id);
+    const grant = pathGrants.get(id);
     return grant?.type === "readColumn" || grant?.type === "writeColumn" || grant?.type === "readClass"
       ? { ...context, pathGrant: grant }
       : context;

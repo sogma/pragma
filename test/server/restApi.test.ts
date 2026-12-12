@@ -8,6 +8,7 @@ import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { AgentEndpoint } from "../../src/server/apiServer.ts";
 import { type GrantSubject, grantCapability, setUnattended } from "../../src/server/grants.ts";
 import { mintApiToken, startAgentEndpoint } from "../support/agentEndpoint.ts";
+import { BROKEN_FLOW } from "../support/brokenFlow.ts";
 import { hungFlow } from "../support/hungFlow.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
@@ -254,6 +255,14 @@ describe("the REST surface", () => {
     const { status, body } = await call("/files/hello.md/run", { method: "POST", token: writeToken });
     expect(status).toBe(400);
     expect(body.error).toMatch(/not a runnable document/);
+  });
+
+  // Read as an empty graph, it would run nothing and answer as if it had worked.
+  it("refuses to run a Flow whose graph doesn't parse", async () => {
+    writeFileSync(path.join(space, "broken.flow.html"), BROKEN_FLOW);
+    const { status, body } = await call("/files/broken.flow.html/run", { method: "POST", token: writeToken });
+    expect(status).toBe(400);
+    expect(body.error).toBe("broken.flow.html couldn't be read as a Flow, so it didn't run.");
   });
 
   it("answers 404 on an unknown route and 401 without a token", async () => {

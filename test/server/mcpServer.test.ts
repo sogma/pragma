@@ -8,6 +8,7 @@ import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { AgentEndpoint } from "../../src/server/apiServer.ts";
 import { setUnattended } from "../../src/server/grants.ts";
 import { mintApiToken, startAgentEndpoint } from "../support/agentEndpoint.ts";
+import { BROKEN_FLOW } from "../support/brokenFlow.ts";
 import { hungFlow } from "../support/hungFlow.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
@@ -284,6 +285,11 @@ describe("running flows over MCP", () => {
     expect(unknown.content[0].text).toMatch(/takes no input "join-1\.separator"/);
 
     expect((await call({ path: "hello.md" })).content[0].text).toMatch(/No such flow/);
+
+    writeFileSync(path.join(space, "broken.flow.html"), BROKEN_FLOW);
+    const broken = await call({ path: "broken.flow.html" });
+    expect(broken.isError).toBe(true);
+    expect(broken.content[0].text).toBe("broken.flow.html couldn't be read as a Flow, so it didn't run.");
     await writer.close();
   });
 

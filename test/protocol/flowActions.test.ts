@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { assert, describe, expect, it, vi } from "vitest";
-import { actionGraph, flowActions, runAction, upstreamGraph } from "../../src/protocol/flowActions.ts";
-import { type NodeExecutionContext, rootPathOf } from "../../src/protocol/flowExecutors.ts";
+import { flowActions } from "../../src/protocol/flowActions.ts";
+import { actionGraph, analyzeFlow, prepareRun, upstreamGraph } from "../../src/protocol/flowCompile.ts";
+import { type NodeExecutionContext, rootPathOf, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
+import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import type { FlowGraph, FlowNodeInstance, TableFile, TableRow } from "../../src/protocol/types.ts";
 
@@ -185,7 +187,24 @@ describe("upstreamGraph", () => {
   });
 });
 
-describe("runAction", () => {
+// A click as a toolkit button runs one: the document analyzed, the click
+// prepared, then run.
+function click(
+  graph: FlowGraph,
+  buttonId: string,
+  context: NodeExecutionContext,
+  hooks?: RunHooks,
+): Promise<RunResult> {
+  const prepared = prepareRun(analyzeFlow(graph), {
+    flowPath: context.flowPath,
+    target: { kind: "button", buttonId },
+    rowsTable: rowsTableOf(context.document),
+  });
+  assert.isDefined(prepared);
+  return runPrepared(prepared, context, hooks);
+}
+
+describe("a Button's click", () => {
   const context = (hasSelection: boolean): NodeExecutionContext => ({
     flowPath: "toolkit.flow.html",
     sandbox: {
@@ -229,20 +248,20 @@ describe("runAction", () => {
   };
 
   it("runs the Button before anything else, then its part", async () => {
-    const result = await runAction(actionGraph(prompted, "go"), "go", context(true));
+    const result = await click(prompted, "go", context(true));
     expect(result.errors.size).toBe(0);
     expect(result.outputs.get("show")?.text).toEqual({ type: "text", value: "Translate:Spring" });
   });
 
   it("tells its hooks of each node it starts, the Button first", async () => {
     const started: string[] = [];
-    await runAction(actionGraph(prompted, "go"), "go", context(true), { onNodeStart: (id) => started.push(id) });
+    await click(prompted, "go", context(true), { onNodeStart: (id) => started.push(id) });
     expect(started).toEqual(["go", "say", "join", "show"]);
   });
 
   it("starts nothing else when the Button fails, and reports only the Button", async () => {
     const run = context(false);
-    const result = await runAction(actionGraph(prompted, "go"), "go", run);
+    const result = await click(prompted, "go", run);
     expect([...result.errors.keys()]).toEqual(["go"]);
     expect(result.errors.get("go")).toBe("Select some text first");
     expect(result.outputs.has("say")).toBe(false);
@@ -276,7 +295,7 @@ describe("runAction", () => {
         showResult: vi.fn(),
       };
 
-      const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+      const result = await click(flow.graph, button.nodeId, run);
 
       expect([...result.errors]).toEqual([]);
       expect(addRow).toHaveBeenCalledExactlyOnceWith("flow", flowPath, `space:${tablePath}`, {
@@ -316,7 +335,7 @@ describe("runAction", () => {
       });
       vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
 
-      const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+      const result = await click(flow.graph, button.nodeId, run);
 
       expect([...result.errors]).toEqual([]);
       const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
@@ -341,7 +360,7 @@ describe("runAction", () => {
     });
     vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
 
-    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+    const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
     const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
@@ -366,7 +385,7 @@ describe("runAction", () => {
       model: "m",
     });
 
-    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+    const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
     const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
@@ -410,7 +429,7 @@ describe("runAction", () => {
     const updateRow = vi.mocked(run.sandbox.updateRow);
     updateRow.mockResolvedValue({ path: "clients/Lodge/passages.table.html" });
 
-    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+    const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
     // Each read once for the whole batch, beside the Table.
@@ -473,7 +492,7 @@ describe("runAction", () => {
     };
     vi.mocked(run.sandbox.addRow).mockResolvedValue({ path: "clients/Lodge/memory.table.html" });
 
-    const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+    const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
     expect(rootPathOf(run.flowPath, "../memory.table.html")).toBe("/clients/Lodge/memory.table.html");
@@ -554,7 +573,7 @@ describe("the template query sheet's glossary button", () => {
       const updateRow = vi.mocked(run.sandbox.updateRow);
       updateRow.mockResolvedValue({ path: `${folder}/queries.table.html` });
 
-      const result = await runAction(actionGraph(flow.graph, button.nodeId), button.nodeId, run);
+      const result = await click(flow.graph, button.nodeId, run);
 
       expect([...result.errors]).toEqual([]);
       // The term first, from the query alone; then its translation, from
@@ -583,7 +602,7 @@ describe("the template query sheet's glossary button", () => {
   );
 });
 
-describe("runAction on an old toolkit", () => {
+describe("a click on an old toolkit", () => {
   // A Button from before buttons came first took a text wire. Its run fails
   // at that Button, naming the pin, rather than waiting on what feeds it.
   it("fails an old Button at its missing pin, not as a cycle", async () => {
@@ -591,7 +610,7 @@ describe("runAction on an old toolkit", () => {
       nodes: [{ ...node("say", "prompt", 0, 0), config: { text: "Saved." } }, node("go", "button", 300, 0)],
       edges: [edge("say", "go")],
     };
-    const result = await runAction(old, "go", {
+    const result = await click(old, "go", {
       flowPath: "toolkit.flow.html",
       sandbox: {} as NodeExecutionContext["sandbox"],
       decodeImageDimensions: async () => ({ width: 1, height: 1 }),

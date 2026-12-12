@@ -15,7 +15,13 @@ import { FlowInputError } from "../protocol/flowInputs.ts";
 import { isFlowFile } from "../protocol/types.ts";
 import { agentReader, isVisible, visiblePaths, visiblePropertyTypes } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
-import { FlowAlreadyRunningError, type FlowRunOutcome, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
+import {
+  FlowAlreadyRunningError,
+  type FlowRunOutcome,
+  FlowUnreadableError,
+  runFlowHeadless,
+  UnattendedRunRefusedError,
+} from "./flowRun.ts";
 import { generationsTool } from "./generationsTool.ts";
 import {
   loadProtocolSpec,
@@ -201,7 +207,8 @@ function createSpaceMcpServer(
           if (
             error instanceof UnattendedRunRefusedError ||
             error instanceof FlowInputError ||
-            error instanceof FlowAlreadyRunningError
+            error instanceof FlowAlreadyRunningError ||
+            error instanceof FlowUnreadableError
           ) {
             return refusal(error.message);
           }

@@ -86,6 +86,7 @@ import {
   type ContextSent,
   emptyTable,
   extensionForMediaType,
+  type FlowGraph,
   type FlowReadClassCapability,
   type FlowReadColumnCapability,
   type FlowWriteColumnCapability,
@@ -189,18 +190,19 @@ export class SandboxRequestError extends Error {
 
 interface KindRow {
   isFile(filePath: string): boolean;
+  read(filePath: string): Promise<FlowGraph>;
   // `docPath` is the document's path in the space, which its paths are read
   // from.
-  read(
-    filePath: string,
+  describe(
+    graph: FlowGraph,
     docPath: string,
-  ): Promise<{
+  ): {
     contentHash: string;
     capabilities: SandboxCapability[];
     wired: ReadonlySet<WiredPin>;
     rowColumns: readonly { access: WiredAccess; column: string }[];
     classNotes: readonly string[];
-  }>;
+  };
 }
 
 // Each Class's address, once; one whose path names nothing gives none.
@@ -219,8 +221,8 @@ function classAddresses(capabilities: Iterable<FlowReadClassCapability>, docPath
 const KINDS: Record<SandboxKind, KindRow> = {
   flow: {
     isFile: isFlowFile,
-    async read(filePath, docPath) {
-      const { graph } = await readFlowFile(filePath);
+    read: async (filePath) => (await readFlowFile(filePath)).graph,
+    describe(graph, docPath) {
       return {
         contentHash: capabilityDigest(graph),
         capabilities: computeFlowCapabilities(graph, docPath).map((capability) => ({
@@ -243,11 +245,13 @@ function isSandboxKind(value: unknown): value is SandboxKind {
 
 /** Reads the document a broker request names. A kind the path's extension
  * doesn't match is refused: a request can't borrow one kind's rules for a
- * file of another. */
+ * file of another. Given its `graph`, read already, the document is that
+ * graph and the file isn't read again. */
 export async function readSandboxDocument(
   spaceRoot: string,
   kind: unknown,
   relativePath: unknown,
+  graph?: FlowGraph,
 ): Promise<SandboxDocument> {
   if (!isSandboxKind(kind)) throw new SandboxRequestError(400, "Unknown sandbox kind");
   if (typeof relativePath !== "string" || !relativePath) throw new SandboxRequestError(400, "Missing path");
@@ -255,7 +259,8 @@ export async function readSandboxDocument(
   if (!row.isFile(relativePath)) throw new SandboxRequestError(400, `Not a ${kind} document: ${relativePath}`);
   const filePath = resolveWithinSpace(spaceRoot, relativePath);
   const docPath = grantPath(spaceRoot, filePath);
-  const { contentHash, capabilities, wired, rowColumns, classNotes } = await row.read(filePath, docPath);
+  const described = row.describe(graph ?? (await row.read(filePath)), docPath);
+  const { contentHash, capabilities, wired, rowColumns, classNotes } = described;
   const subject = { path: docPath, contentHash };
   return { kind, path: docPath, subject, label: `This ${kind}`, capabilities, wired, rowColumns, classNotes };
 }

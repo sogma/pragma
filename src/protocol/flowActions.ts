@@ -1,10 +1,9 @@
 // A Flow as a toolkit (docs/protocol.md, Flows → Actions): its buttons are
 // its Button nodes, and a click runs the Button before anything else, then
 // what its wires reach and what those need.
-import type { NodeExecutionContext } from "./flowExecutors.ts";
+import { actionGraph } from "./flowCompile.ts";
 import { nodeLabel } from "./flowInputs.ts";
 import { FLOW_NODE_REGISTRY, nodeCapabilities, nodesLeftOut } from "./flowNodes.ts";
-import { type RunHooks, type RunResult, runFlow } from "./flowRuntime.ts";
 import type { FlowGraph, FlowNodeInstance } from "./types.ts";
 
 /** `nodeType` and `color` are display hints of pragma's own, for the
@@ -64,55 +63,4 @@ export function flowActions(graph: FlowGraph): FlowAction[] {
         ...(node.color ? { color: node.color } : {}),
       };
     });
-}
-
-// The nodes `from` holds and everything their inputs reach, transitively,
-// short of what feeds a node in `given`.
-function withUpstream(graph: FlowGraph, from: Iterable<string>, given?: ReadonlySet<string>): FlowGraph {
-  const keep = new Set<string>();
-  const pending = [...from];
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (keep.has(id)) continue;
-    keep.add(id);
-    if (given?.has(id)) continue;
-    for (const edge of graph.edges) if (edge.target === id) pending.push(edge.source);
-  }
-  return {
-    ...graph,
-    nodes: graph.nodes.filter((node) => keep.has(node.id)),
-    edges: graph.edges.filter((edge) => keep.has(edge.target)),
-  };
-}
-
-/** The part of `graph` one button's click runs: the Button, every node a
- * wire reaches from it, and whatever those nodes need, transitively. Nothing
- * outside it runs, so a click pays only for its own work. */
-export function actionGraph(graph: FlowGraph, buttonId: string): FlowGraph {
-  const ahead = new Set<string>();
-  const pending = [buttonId];
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (ahead.has(id)) continue;
-    ahead.add(id);
-    for (const edge of graph.edges) if (edge.source === id) pending.push(edge.target);
-  }
-  return withUpstream(graph, ahead);
-}
-
-/** The part of `graph` one node needs: the node and everything its inputs
- * reach, and nothing after it, so running it alone redoes no later work. A
- * node in `given`, its outputs handed to the run, needs nothing before it. */
-export function upstreamGraph(graph: FlowGraph, nodeId: string, given?: ReadonlySet<string>): FlowGraph {
-  return withUpstream(graph, [nodeId], given);
-}
-
-/** Runs a click's part, the Button before any other node: a Button that
- * fails, as with nothing selected, starts nothing else and asks for
- * nothing. */
-export function runAction(
-  part: FlowGraph,
-  buttonId: string,
-  context: NodeExecutionContext,
-  hooks?: RunHooks,
-): Promise<RunResult> {
-  return runFlow(part, context, hooks, undefined, undefined, buttonId);
 }

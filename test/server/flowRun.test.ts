@@ -5,16 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
 import { localDay } from "../../src/protocol/localDay.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { flowCapabilityKey } from "../../src/protocol/types.ts";
 import {
   describeSpends,
   FlowAlreadyRunningError,
+  FlowUnreadableError,
   runFlowHeadless,
   UnattendedRunRefusedError,
 } from "../../src/server/flowRun.ts";
 import { grantCapability, setUnattended } from "../../src/server/grants.ts";
+import { BROKEN_FLOW } from "../support/brokenFlow.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { copyTemplateSpace, type TemplateSpace } from "../support/templateSpace.ts";
 
 // Config and grants are install-global, so this points PRAGMA_CONFIG_DIR at a
 // temp directory — see loadConfig.ts.
@@ -518,5 +523,62 @@ describe("a headless run with a disabled node", () => {
 
     const outcome = await runFlowHeadless(space, FLOW_PATH);
     expect(outcome).toEqual({ outputs: [], errors: [], results: [] });
+  });
+});
+
+// One strict read serves the grants and the run: read as an empty graph, a
+// malformed Flow would run nothing and report it finished.
+describe("a Flow the headless runner can't read", () => {
+  it("refuses a Flow whose graph doesn't parse, before any node runs", async () => {
+    writeFileSync(path.join(space, "broken.flow.html"), BROKEN_FLOW);
+    await expect(runFlowHeadless(space, "broken.flow.html")).rejects.toThrow(
+      new FlowUnreadableError("broken.flow.html couldn't be read as a Flow, so it didn't run."),
+    );
+  });
+
+  it("refuses a Flow that isn't there", async () => {
+    await expect(runFlowHeadless(space, "gone.flow.html")).rejects.toThrow(
+      new FlowUnreadableError("No such flow: gone.flow.html"),
+    );
+  });
+
+  it("runs a blank Flow file as an empty graph, as the format reads one", async () => {
+    writeFileSync(path.join(space, "blank.flow.html"), "");
+    expect(await runFlowHeadless(space, "blank.flow.html")).toEqual({ outputs: [], errors: [], results: [] });
+  });
+});
+
+describe("a headless run of the template space's Story Expander", () => {
+  const FLOW = "projects/getting-started/story-expander.flow.html";
+  let template: TemplateSpace;
+
+  beforeEach(async () => {
+    template = await copyTemplateSpace("flowrun-template");
+  });
+
+  afterEach(async () => {
+    await template.remove();
+  });
+
+  // Granted as the canvas would ask, with no model set up: everything ahead
+  // of the generation runs, and the generation names what it lacks.
+  it("builds its prompt from the Table row and the Applet's dials", async () => {
+    const { spaceRoot } = template;
+    const { graph } = await readFlowFile(path.join(spaceRoot, FLOW));
+    const subject = { path: FLOW, contentHash: capabilityDigest(graph) };
+    for (const capability of computeFlowCapabilities(graph, FLOW)) {
+      await grantCapability(spaceRoot, subject, flowCapabilityKey(capability));
+    }
+
+    const outcome = await runFlowHeadless(spaceRoot, FLOW);
+
+    expect(outcome.errors.map((error) => error.nodeId)).toEqual(["generateText-1", "showText-1"]);
+    expect(outcome.errors[0].message).toBe("No models yet. Add a provider in Settings.");
+    expect(outcome.errors[1].message).toBe('upstream node "generateText-1" failed');
+    const prompt = outcome.outputs.find((entry) => entry.nodeId === "prompt-1")?.values.prompt;
+    expect(prompt?.type).toBe("prompt");
+    const text = prompt?.type === "prompt" ? prompt.text : "";
+    expect(text).toContain("A locked door with no key");
+    expect(text).toContain("told in close third person");
   });
 });

@@ -7,6 +7,7 @@
 // same sandbox.ts checks the /api/sandbox/* routes use, so a headless run is
 // checked by the same code a canvas run is.
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { readClock } from "../protocol/datePlaceholders.ts";
 import {
@@ -15,7 +16,7 @@ import {
   type NodeExecutionContext,
   type PortValue,
 } from "../protocol/flowExecutors.ts";
-import { readFlowFile } from "../protocol/flowFile.ts";
+import { parseFlowFile } from "../protocol/flowFile.ts";
 import { applyRunInputs, flowRunOutputs } from "../protocol/flowInputs.ts";
 import { resolveFlowCapability } from "../protocol/flowNodes.ts";
 import { type RunResult, runFlow } from "../protocol/flowRuntime.ts";
@@ -81,6 +82,10 @@ export class UnattendedRunRefusedError extends Error {}
 /** An unattended run refused because the same flow is already running one. */
 export class FlowAlreadyRunningError extends Error {}
 
+/** A run refused before any node runs: its file is gone, or isn't a Flow
+ * this version reads. */
+export class FlowUnreadableError extends Error {}
+
 // Unattended runs in flight, by absolute file path. One at a time per flow:
 // the unattended grant says a caller may start a run, not how many, and a
 // client stuck retrying would otherwise stack them, each allowed the full
@@ -104,9 +109,21 @@ export async function runFlowHeadless(
   options: FlowRunOptions = {},
 ): Promise<FlowRunOutcome> {
   // Throws if the path escapes the space, before anything reads it.
-  resolveWithinSpace(spaceRoot, relativePath);
-  const flow = await readFlowFile(path.join(spaceRoot, relativePath));
-  const doc = await readSandboxDocument(spaceRoot, "flow", relativePath);
+  const filePath = resolveWithinSpace(spaceRoot, relativePath);
+  // One read, for the grants and the run alike, so a save between two reads
+  // can't run a graph other than the one checked. Read strictly: a malformed
+  // Flow read as empty would run nothing and report it finished.
+  let html: string;
+  try {
+    html = await readFile(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT")
+      throw new FlowUnreadableError(`No such flow: ${relativePath}`);
+    throw error;
+  }
+  const flow = parseFlowFile(html);
+  if (!flow) throw new FlowUnreadableError(`${relativePath} couldn't be read as a Flow, so it didn't run.`);
+  const doc = await readSandboxDocument(spaceRoot, "flow", relativePath, flow.graph);
   if (options.unattended) {
     const standing = await unattendedStanding(spaceRoot, doc.subject);
     if (!standing.allowed) {

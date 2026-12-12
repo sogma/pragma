@@ -4,11 +4,11 @@
 // reads it, and its grants are asked for as it starts through the toolkit
 // runner's broker, as the canvas asks through its own.
 import type { FileResponse } from "../../src/protocol/api.ts";
-import { actionGraph, flowActions, runAction } from "../../src/protocol/flowActions.ts";
+import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { buttonStop, type DocumentPort, type PortValue, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { flowRunOutputs, nodeLabel } from "../../src/protocol/flowInputs.ts";
-import { FLOW_NODE_REGISTRY, runCapabilities, wiredOutputs } from "../../src/protocol/flowNodes.ts";
-import type { RunHooks, RunResult } from "../../src/protocol/flowRuntime.ts";
+import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
+import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { FlowGraph, TableColumn, TableRow } from "../../src/protocol/types.ts";
 import { logRun } from "../core/apiClient.ts";
@@ -231,18 +231,23 @@ export async function runToolkitAction(
   if (file.locked === "newer-format")
     throw new Error("This Flow was saved by a newer version of Pragma, so it can't run here");
   if (file.locked === "unreadable") throw new Error("This Flow's file couldn't be read, so it can't run");
-  const action = flowActions(file.graph).find((each) => each.nodeId === actionId);
-  if (!action) {
+  // A Table's column grants name the Table clicked in.
+  const prepared = prepareRun(analyzeFlow(file.graph), {
+    flowPath: file.path,
+    target: { kind: "button", buttonId: actionId },
+    rowsTable: rowsTableOf(document),
+  });
+  if (!prepared) {
     throw new Error("This Flow no longer has that button. Reopen the document to refresh its buttons.");
   }
-  const graph = actionGraph(file.graph, actionId);
+  const { graph } = prepared;
   const { replaceSelection } = FLOW_NODE_REGISTRY;
   if (bound.refusesProposal && graph.nodes.some((node) => node.type === replaceSelection.type)) {
     throw new Error(`${replaceSelection.label} ${bound.refusesProposal}`);
   }
   // A click about to stop asks for nothing, as the Button checks before any grant.
   const clicked = graph.nodes.find((node) => node.id === actionId);
-  const stop = clicked && buttonStop(clicked, document, wiredOutputs(graph).get(actionId) ?? new Set());
+  const stop = clicked && buttonStop(clicked, document, prepared.wired.get(actionId) ?? new Set());
   if (clicked && stop) throw new Error(`${nodeLabel(clicked)}: ${stop}`);
   const granted = new Set(file.grantedCapabilities);
   const subject: BrokerSubject = {
@@ -301,16 +306,15 @@ export async function runToolkitAction(
   let ended: RunResult | undefined;
   try {
     // Asked for together, before the Button runs: a refusal leaves nothing
-    // spent or written. A Table's column grants name the Table clicked in.
-    const needs = runCapabilities(graph, file.path, undefined, rowsTableOf(document));
+    // spent or written.
     const described = await withColumnsShown(
-      needs.map((need) => need.capability),
+      prepared.needs.map((need) => need.capability),
       file.path,
     );
     signal.throwIfAborted();
     const asked = described.map((capability) => brokerCapability(capability, file.path));
     if (!(await deps.broker.ensureAll(asked, subject)).allowed) throw new Error("Permission denied, so nothing ran.");
-    const result = await runAction(graph, actionId, context, running && runningHooks(graph, running));
+    const result = await runPrepared(prepared, context, running && runningHooks(graph, running));
     ended = result;
     const failure = rootFailure(graph, result);
     if (failure) throw failure;
