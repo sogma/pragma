@@ -469,15 +469,26 @@ export async function runFlow(
           continue;
         }
         hooks?.onNodeStart?.(id, index);
+        // A generation that found its own result on disk spent nothing, so
+        // it counts for none, as one answered from memory does.
+        const given = contextFor(id);
+        let reusedOnly: boolean | undefined;
+        const watched: NodeExecutionContext = {
+          ...given,
+          spent: (nodeId, spend) => {
+            reusedOnly = (reusedOnly ?? true) && spend.reused;
+            given.spent?.(nodeId, spend);
+          },
+        };
         try {
-          const result = await executor(node, inputs, contextFor(id), wired.get(id) ?? new Set());
+          const result = await executor(node, inputs, watched, wired.get(id) ?? new Set());
           item.outputs.set(id, result);
           outputs.set(id, result);
           if (fingerprint) {
             item.fingerprints.set(id, fingerprint);
             fingerprints.set(id, fingerprint);
           }
-          if (definition?.category === "AI") generated = true;
+          if (definition?.category === "AI" && reusedOnly !== true) generated = true;
         } catch (error) {
           if (context.signal?.aborted) failed(id, stoppedReason(context.signal), false);
           else {

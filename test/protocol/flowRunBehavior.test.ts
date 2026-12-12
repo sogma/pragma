@@ -233,7 +233,7 @@ describe("a zone's ask before spending on the rest", () => {
     expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
   });
 
-  it("comes after the first row when that row's image was found on disk", async () => {
+  it("comes after the second row when the first row's image was found on disk", async () => {
     const confirmRest = asked();
     const { context } = traced({ confirmRest });
     const fresh = context.sandbox.generateImage;
@@ -244,6 +244,22 @@ describe("a zone's ask before spending on the rest", () => {
       return calls === 1 ? { ...made, reused: true } : made;
     };
     await runFlow(zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" })), context);
-    expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[1, 2]]);
+    expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
+  });
+
+  it("never comes when every row's image was found on disk, and the rows run on", async () => {
+    const confirmRest = asked();
+    const { context } = traced({ confirmRest });
+    const fresh = context.sandbox.generateImage;
+    context.sandbox.generateImage = async (...args) => ({ ...(await fresh(...args)), reused: true });
+    const spent = vi.fn();
+    context.spent = spent;
+    const result = await runFlow(
+      zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" })),
+      context,
+    );
+    expect(confirmRest).not.toHaveBeenCalled();
+    expect(result.zones?.get("each")?.items.filter(Boolean)).toHaveLength(3);
+    expect(spent.mock.calls.map(([, spend]) => spend.reused)).toEqual([true, true, true]);
   });
 });
