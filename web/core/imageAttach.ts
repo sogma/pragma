@@ -44,7 +44,7 @@ export function droppedLinkFor(
  * browser's `image.png`, so keeping that would file every screenshot as
  * `image 2.png`, `image 3.png`. A timestamp is unique without a collision
  * check and sorts chronologically. Local time, not UTC — it is read by the
- * person who pressed the keys. */
+ * user who pressed the keys. */
 export function pastedImageName(mediaType: string): string {
   const now = new Date();
   const pad = (value: number): string => String(value).padStart(2, "0");

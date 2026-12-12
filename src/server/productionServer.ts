@@ -38,7 +38,7 @@ export interface ProductionServer {
 // target keeps serving the address other devices already have open.
 export function createProductionServer(options: ProductionServerOptions): ProductionServer {
   const { port, served, staticRoot, auth = alwaysAuthorized, agentEndpoint, externalUrl } = options;
-  // Off unless the target says otherwise: only one on the writer's own
+  // Off unless the target says otherwise: only one on the user's own
   // machine opts in. See RouteContext.ownMachine.
   const ownMachine = options.ownMachine ?? false;
   const routes = spaceRoutes(served, { agentEndpoint, ownMachine });

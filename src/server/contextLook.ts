@@ -1,6 +1,6 @@
 // docs/protocol.md's Context of a path, past the files a run starts from:
 // the tools a generation's model may call to look further in the scope the
-// person allowed, and what it did with them, for whoever started the run.
+// user allowed, and what it did with them, for whoever started the run.
 // The tools are spaceReader.ts's, held to a look's budget.
 import { APICallError, RetryError, tool } from "ai";
 import { z } from "zod";
@@ -66,7 +66,7 @@ export async function lookFurther(
 ): Promise<ContextLook> {
   const reach = LOOK_REACH[effort ?? "medium"];
   const scope = place.scope;
-  const where = scope ? fromRoot(scope, true) : "the writer's space";
+  const where = scope ? fromRoot(scope, true) : "the user's space";
   const reader = createSpaceReader({
     spaceRoot,
     scope,
@@ -136,7 +136,7 @@ export async function lookFurther(
   }
 
   const guidance =
-    `Before you reply you may look further in ${where}, the part of the writer's space this request ` +
+    `Before you reply you may look further in ${where}, the part of the user's space this request ` +
     "comes from. You can list a folder with each file's description, search the files' text, read a file " +
     "or, for a long note, the sections of it you need, and see what a file links to and what links to it. " +
     "Look when the instruction depends on something " +

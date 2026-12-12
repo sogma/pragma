@@ -175,7 +175,7 @@ export interface SandboxDocument {
 
 // A request the broker refuses before touching anything: a malformed body,
 // a kind the path doesn't match, an undeclared capability (400), or a
-// declared one the writer hasn't granted (403).
+// declared one the user hasn't granted (403).
 // 502 is a provider that failed the call, as opposed to a request pragma
 // refused.
 export class SandboxRequestError extends Error {
@@ -392,7 +392,7 @@ function resolveDeclared(doc: SandboxDocument, declaredPath: string): RootedPath
 }
 
 /** The capability a wired path asks for, when the document has a pin a wire
- * could bring it on. It is no declaration: its key is as good as a person's
+ * could bring it on. It is no declaration: its key is as good as a user's
  * allowing it. */
 function wiredRequest(
   doc: SandboxDocument,

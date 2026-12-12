@@ -117,7 +117,7 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
     };
     const unwatch = [tabs.onActivate(stopIn), tabs.onGroupClosed(stopIn)];
     // Drawn only where the run's document still is, and never for a run the
-    // person cancelled.
+    // user cancelled.
     const here = () => shown === path && deps.activePath(group) === path && !listed.cancelled();
     // Every button reports into one area, so a failure names its button.
     void results

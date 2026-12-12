@@ -1,4 +1,4 @@
-// How Return and Tab write a screenplay, so the writer never types the blank
+// How Return and Tab write a screenplay, so the user never types the blank
 // lines Fountain reads its elements by. Return at the end of an element
 // leaves the blank line the next one needs, and under a cue or a
 // parenthetical goes straight to the dialogue line; Shift+Return breaks a

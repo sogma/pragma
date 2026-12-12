@@ -80,7 +80,7 @@ const item = (set: ChangeSet, path: string) => {
   if (!found) throw new Error(`no row for ${path}`);
   return found;
 };
-// Each row as the writer reads it: its path, what it says, its color.
+// Each row as the user reads it: its path, what it says, its color.
 const rows = (set: ChangeSet) =>
   items(set).map((each) => [
     each.querySelector<HTMLElement>(".path-label")?.dataset.tooltip,
@@ -152,7 +152,7 @@ describe("a turn's changes in Suggesting", () => {
       "outline.md +2−0",
     ]);
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      '(The writer created "cast".) (The writer created "cast/cast.table.html".) (The writer created "Add cast.flow.html".)',
+      '(The user created "cast".) (The user created "cast/cast.table.html".) (The user created "Add cast.flow.html".)',
     );
     // Several changes open none of the new files.
     expect(deps.revealCreatedEntry).not.toHaveBeenCalled();
@@ -369,7 +369,7 @@ describe("a turn's changes in Suggesting", () => {
     let open = false;
     const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled, apply) => {
       if (!open || !apply) return undefined;
-      onSettled({ ...allApplied(1), dropped: 1, note: "(The writer's `text_1` on node `a` stayed.)" });
+      onSettled({ ...allApplied(1), dropped: 1, note: "(The user's `text_1` on node `a` stayed.)" });
       return 2;
     });
     const { set, deps } = setup([FLOW], "suggesting", { propose });
@@ -378,17 +378,17 @@ describe("a turn's changes in Suggesting", () => {
     button(set, "story.flow.html", "apply")?.click();
     await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Applied 1 of 2", "applied"]]));
     expect(putFile).not.toHaveBeenCalled();
-    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe("(The writer's `text_1` on node `a` stayed.)");
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe("(The user's `text_1` on node `a` stayed.)");
   });
 
-  it("tells the copilot what stayed the writer's when a drawn Flow change is accepted", async () => {
+  it("tells the copilot what stayed the user's when a drawn Flow change is accepted", async () => {
     let settle: ((outcome: ProposalOutcome) => void) | undefined;
     const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
       settle = onSettled;
       return 2;
     });
     const decideProposal = vi.fn(() => {
-      settle?.({ ...allApplied(1), dropped: 1, note: "(The writer's `text_1` on node `a` stayed.)" });
+      settle?.({ ...allApplied(1), dropped: 1, note: "(The user's `text_1` on node `a` stayed.)" });
       return true;
     });
     const { set, deps } = setup([FLOW], "suggesting", { propose, decideProposal });
@@ -396,7 +396,7 @@ describe("a turn's changes in Suggesting", () => {
     button(set, "story.flow.html", "apply")?.click();
     await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Applied 1 of 2", "applied"]]));
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      '(The writer accepted the proposed changes to "story.flow.html".) (The writer\'s `text_1` on node `a` stayed.)',
+      '(The user accepted the proposed changes to "story.flow.html".) (The user\'s `text_1` on node `a` stayed.)',
     );
   });
 
@@ -431,7 +431,7 @@ describe("a Flow's change on the card", () => {
     );
 
   // The canvas's side: it draws the change, tells its lines, and settles
-  // as the writer decides.
+  // as the user decides.
   function canvas() {
     let settle: ((outcome: ProposalOutcome) => void) | undefined;
     let tell: ((lines: ProposalLines) => void) | undefined;
@@ -450,7 +450,7 @@ describe("a Flow's change on the card", () => {
               rejected: 0,
               dropped: 1,
               replaced: false,
-              note: "(The writer's `text` on `prompt-1` stayed.)",
+              note: "(The user's `text` on `prompt-1` stayed.)",
             }
           : { accepted: 0, rejected: 3, dropped: 0, replaced: false },
       );
@@ -507,7 +507,7 @@ describe("a Flow's change on the card", () => {
     await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Accepted", "applied"]]));
     expect(surface.decideProposal).toHaveBeenCalledWith("story.flow.html", true);
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      '(The writer accepted your change to "story.flow.html".) (The writer\'s `text` on `prompt-1` stayed.)',
+      '(The user accepted your change to "story.flow.html".) (The user\'s `text` on `prompt-1` stayed.)',
     );
     expect(lines(set).map((line) => line[2])).toEqual(["", "", ""]);
     expect(footerLabels(set)).toEqual([]);
@@ -522,7 +522,7 @@ describe("a Flow's change on the card", () => {
       true,
     );
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      '(The writer took back accepting your change to "story.flow.html": it\'s drawn on the canvas again, undecided.)',
+      '(The user took back accepting your change to "story.flow.html": it\'s drawn on the canvas again, undecided.)',
     );
     expect(footerLabels(set)).toEqual(["Accept", "Reject"]);
   });
@@ -533,7 +533,7 @@ describe("a Flow's change on the card", () => {
     await set.start();
     footer(set, "Reject")?.click();
     await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "Rejected", "declined"]]));
-    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe('(The writer rejected your change to "story.flow.html".)');
+    expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe('(The user rejected your change to "story.flow.html".)');
     expect(lines(set).map((line) => line[2])).toEqual(["plain", "plain", "plain"]);
 
     button(set, "story.flow.html", "undo")?.click();
@@ -611,7 +611,7 @@ describe("a turn's changes in Editing", () => {
     expect([...there]).toEqual([]);
   });
 
-  it("holds a change to an AGENTS.md for the writer, and writes the rest", async () => {
+  it("holds a change to an AGENTS.md for the user, and writes the rest", async () => {
     const { set } = setup([RULES, OUTLINE], "editing");
     await set.start();
     expect(putFile).toHaveBeenCalledTimes(1);
@@ -628,7 +628,7 @@ describe("a turn's changes in Editing", () => {
   });
 
   // The save goes by the skill's address, which the skills' own route takes.
-  it("holds a change to a skill's file for the writer, and Accept saves it by its address", async () => {
+  it("holds a change to a skill's file for the user, and Accept saves it by its address", async () => {
     const skill: TurnChange = {
       kind: "edit",
       path: ".agents/skills/review/SKILL.md",
@@ -648,7 +648,7 @@ describe("a turn's changes in Editing", () => {
   });
 
   // No tree lists a skill's files, so the one made opens in a tab.
-  it("holds a new skill for the writer, and Accept makes it through the skills' route, SKILL.md first", async () => {
+  it("holds a new skill for the user, and Accept makes it through the skills' route, SKILL.md first", async () => {
     const skill: TurnChange[] = [
       { kind: "create", parentPath: ".agents/skills/critique", name: "SKILL.md", type: "file", content: "Head.\n" },
       {
@@ -795,7 +795,7 @@ describe("a turn's changes in Editing", () => {
     ]);
   });
 
-  it("leaves a file changed since unwritten, for the writer to review in the editor", async () => {
+  it("leaves a file changed since unwritten, for the user to review in the editor", async () => {
     let settle: (outcome: ProposalOutcome) => void = () => {};
     let open = false;
     const proposeEdit = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
@@ -831,7 +831,7 @@ describe("a turn's changes in Editing", () => {
     expect(head(set)).toBe("Made 1 change.");
   });
 
-  it("leaves a Table changed since unwritten, for the writer to review in the Table", async () => {
+  it("leaves a Table changed since unwritten, for the user to review in the Table", async () => {
     const table: TurnChange = {
       kind: "edit",
       path: "cast.table.html",
@@ -884,8 +884,8 @@ describe("a turn's changes in Editing", () => {
     );
   });
 
-  it("tells the copilot what the surface says it kept of the writer's, in place of a count", async () => {
-    const note = "(The writer had changed these since you read it, so theirs stayed: `text` on node `p`.)";
+  it("tells the copilot what the surface says it kept of the user's, in place of a count", async () => {
+    const note = "(The user had changed these since you read it, so theirs stayed: `text` on node `p`.)";
     const proposeEdit = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
       onSettled({ accepted: 1, rejected: 0, dropped: 1, replaced: false, note });
       return 2;
@@ -896,7 +896,7 @@ describe("a turn's changes in Editing", () => {
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(note);
   });
 
-  it("says what is still left of a move to the Trash, and keeps Undo when the writer says no", async () => {
+  it("says what is still left of a move to the Trash, and keeps Undo when the user says no", async () => {
     const note = "1 published document couldn't be unpublished yet. It remains queued for later.";
     const trashEntry = vi.fn<ChangeSetDeps["trashEntry"]>().mockResolvedValueOnce(undefined);
     const { set } = setup([MARA], "editing", { trashEntry });
@@ -1005,7 +1005,7 @@ describe("a change outside the chat's context", () => {
     expect(outsideLine(set, "projects/kai/a.md")).toBeNull();
     expect(outsideLine(set, "notes.md")).not.toBeNull();
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toContain(
-      '(The writer let this chat change "projects/kai" from now on.)',
+      '(The user let this chat change "projects/kai" from now on.)',
     );
   });
 
@@ -1043,7 +1043,7 @@ describe("a change outside the chat's context", () => {
     expect(outsideLine(set, LIBRARY.path)).not.toBeNull();
   });
 
-  it("leaves the line once the writer decides the change on its own", async () => {
+  it("leaves the line once the user decides the change on its own", async () => {
     const { set, deps } = setup([OUTSIDE[3]], "suggesting");
     await set.start();
     button(set, "notes.md", "decline")?.click();

@@ -99,7 +99,7 @@ export function createSafeStorageProtector(options: SafeStorageProtectorOptions)
   return {
     canSave() {
       // A passing probe holds for the process; a failing one runs again on the
-      // next save, after the person has had a chance to fix it.
+      // next save, after the user has had a chance to fix it.
       probed ??= probe().then((check) => {
         last = check;
         if (!check.ok) probed = undefined;

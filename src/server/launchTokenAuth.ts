@@ -13,7 +13,7 @@ export interface LaunchTokenAuth {
 
 // The desktop target's AuthCheck. A loopback port is reachable by every local
 // process and, through DNS rebinding or a cross-site request, by any web page;
-// a secret only this process's window holds is what separates the writer from
+// a secret only this process's window holds is what separates the user from
 // them. No login flow — nobody but the host can present the token, so a miss
 // is a plain 401.
 export function createLaunchTokenAuth(): LaunchTokenAuth {

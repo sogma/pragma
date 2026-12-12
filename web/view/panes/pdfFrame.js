@@ -247,7 +247,7 @@ document.addEventListener("click", onLinkActivation, true);
 document.addEventListener("auxclick", onLinkActivation, true);
 
 // Copy and select-all stay with the frame's own selection; find and zoom are
-// the pane's. Every other key the app lets a person bind goes up to be
+// the pane's. Every other key the app lets a user bind goes up to be
 // replayed where its shortcuts listen: one with Ctrl, Alt or Meta held, or a
 // function key, as keybindings.ts's rule has it.
 const FRAME_KEYS = new Set(["a", "c", "x", "z", "y"]);

@@ -92,7 +92,7 @@ interface BoundDocument {
   refusesProposal?: string;
 }
 
-// The run reads and replaces the document as the writer left it at the
+// The run reads and replaces the document as the user left it at the
 // click, wherever the cursor goes meanwhile. What a Show Result node shows
 // is collected into `shown`, drawn under the button when the run ends. A
 // read-only editor, as reading view makes it, can't accept a proposal, and a

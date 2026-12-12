@@ -159,7 +159,7 @@ export function appletStateFrom(raw: unknown): { state: unknown } | { error: str
 
 /** Whether an Applet node in both graphs now records a different hash for its
  * file: its code changed, so what it reports can no longer be vouched for by
- * the approval the Flow's grants record. A node first added is the person's
+ * the approval the Flow's grants record. A node first added is the user's
  * own drag, and doesn't count. */
 export function appletCodeChanged(before: FlowGraph, after: FlowGraph): boolean {
   const hashes = new Map(

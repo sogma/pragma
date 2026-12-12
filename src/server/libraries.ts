@@ -81,7 +81,7 @@ const slugify = (value: string): string =>
  * slugified, suffixed -2, -3, … past a collision.
  *
  * Readable, unlike a space id, because `lib:<id>/…` lands in Flow config and
- * markdown embeds, where a person reads, types and diffs it. Readable *at
+ * markdown embeds, where a user reads, types and diffs it. Readable *at
  * mint* only: nothing re-derives an id from the folder name afterwards, since
  * every reference already written depends on it — a drifted id is cosmetic;
  * `label` is the display label. */

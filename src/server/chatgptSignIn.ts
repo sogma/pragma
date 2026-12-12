@@ -33,7 +33,7 @@ import {
 import { type CallbackOutcome, createLoopbackCallbacks } from "./loopbackCallback.ts";
 
 /**
- * Signing a `chatgpt` provider in with the person's ChatGPT account. They
+ * Signing a `chatgpt` provider in with the user's ChatGPT account. They
  * approve in their own browser, whose redirect returns to a loopback listener
  * open only while a sign-in is pending. The first sign-in registers Pragma
  * with that account; later ones reuse the registration. The contract is
@@ -49,7 +49,7 @@ export interface ChatGptSignInTarget {
 export interface ChatGptSignIns {
   /** Starts a sign-in and returns the page to approve it on, dropping any
    * still pending for the same target. `planUsage` asks for the plan
-   * permission again, after the person declined it. */
+   * permission again, after the user declined it. */
   start(target: ChatGptSignInTarget, options?: { planUsage?: boolean }): Promise<string>;
   /** From the record alone: never asks the keychain. */
   status(target: ChatGptSignInTarget): Promise<ProviderSignInStatus>;
@@ -157,7 +157,7 @@ export function createChatGptSignIns(options: ChatGptSignInOptions = {}): ChatGp
     }
     const grant = grantFrom(body, now());
     // A sign-out or a removal while the code was exchanged wins, here or in
-    // another process: writing now would bring back what the person ended.
+    // another process: writing now would bring back what the user ended.
     if (!stillPending()) throw new ChatGptPlanError("cancelled", "The sign-in was cancelled.");
     const signIn: ChatGptSignIn = {
       clientId,
@@ -187,7 +187,7 @@ export function createChatGptSignIns(options: ChatGptSignInOptions = {}): ChatGp
       return callbacks.starting(target, async () => {
         const slot = chatGptSignInSlot(target.id);
         // Checked before the browser opens: tokens that can't be saved would
-        // be lost after the person approved.
+        // be lost after the user approved.
         const possible = await credentialStore().canSave(slot);
         if (!possible.ok) throw new ChatGptPlanError("sign_in_unsaved", possible.refused.message);
         const claimed = await claimSignIn(slot, CHATGPT_SIGN_IN_ENDPOINT, keptByClaim);

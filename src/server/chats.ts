@@ -226,7 +226,7 @@ export async function runChatTurn(
     }
     const fileText = (name: string) => texts.get(name);
     const pages: Omit<ChatPages, "distill"> = {
-      writerTexts: [...events, asked].flatMap((event) => (event.type === "asked" ? [event.text] : [])),
+      userTexts: [...events, asked].flatMap((event) => (event.type === "asked" ? [event.text] : [])),
       read: events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : [])),
       readFile: async (name) => {
         const kept = await store.readFile(spaceId, chat, name);
@@ -348,7 +348,7 @@ export function chatImageStem(prompt: string): string {
 }
 
 /** What an image a chat keeps was made from: the card that asked for it,
- * the model it was made on, the prompt as the writer gave it, and the
+ * the model it was made on, the prompt as the user gave it, and the
  * references sent with it. */
 export type ChatImageMade = Pick<Extract<ChatEvent, { type: "image" }>, "card" | "model" | "prompt" | "references">;
 
@@ -377,7 +377,7 @@ export async function readChatImage(spaceRoot: string, chat: string, name: strin
   return chatStore().readFile(spaceId, chat, name);
 }
 
-/** Keeps a file the writer added with a chat, before the turn that carries
+/** Keeps a file the user added with a chat, before the turn that carries
  * it, answering with the name it took. */
 export async function keepChatFile(spaceRoot: string, chat: string, name: string, data: Uint8Array): Promise<string> {
   return chatStore().addFile(registeredSpaceId(spaceRoot), chat, name, data);
@@ -519,7 +519,7 @@ export function titleWith(modelRef: string | undefined): ChatTitler {
     const { text } = await model.provider.complete({
       model: model.wireModel,
       system: TITLE_SYSTEM,
-      content: `The writer asked:\n${quoted(question)}\n\nThe copilot answered:\n${quoted(reply)}`,
+      content: `The user asked:\n${quoted(question)}\n\nThe copilot answered:\n${quoted(reply)}`,
       maxTokens: 256,
       effort: model.effortLevels[0],
       signal: AbortSignal.timeout(30_000),

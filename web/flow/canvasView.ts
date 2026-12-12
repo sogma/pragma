@@ -1,7 +1,7 @@
 // Where the canvas is panned to and how far it is zoomed: drawn onto the
 // nodes' layer, the edges and the readouts, and reported once a gesture
 // leaves it somewhere new. Never saved here: the file keeps only the Flow's
-// default view, which a person sets on purpose (docs/protocol.md, Graph shape).
+// default view, which a user sets on purpose (docs/protocol.md, Graph shape).
 import {
   infiniteExtent,
   PanOnScrollMode,

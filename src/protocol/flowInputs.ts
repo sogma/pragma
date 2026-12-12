@@ -1,6 +1,6 @@
 // A Flow's run parameters: the exposed fields that hold a value of their own
 // (docs/protocol.md, Flows → Execution). The same declaration App mode renders
-// its form from, so a caller outside the canvas gets the signature a person
+// its form from, so a caller outside the canvas gets the signature a user
 // sees there rather than a second notion of what a flow takes.
 import {
   FLOW_NODE_REGISTRY,

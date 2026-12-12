@@ -9,7 +9,7 @@ import {
 } from "../../src/protocol/videoResolution.ts";
 
 describe("resolutionShortSide", () => {
-  it("reads a size however a model or a person writes it", () => {
+  it("reads a size however a model or a user writes it", () => {
     expect(resolutionShortSide("720p")).toBe(720);
     expect(resolutionShortSide(" 1080P ")).toBe(1080);
     expect(resolutionShortSide("768")).toBe(768);

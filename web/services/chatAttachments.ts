@@ -1,4 +1,4 @@
-// What a writer adds to a copilot turn besides its words: an entry dragged
+// What a user adds to a copilot turn besides its words: an entry dragged
 // from the space, a file dropped from the desktop or pasted, or one of the
 // chat's own images. Each shows as a chip above the prompt until the turn is
 // sent, and under the message once it is. A picture's chip opens it over the

@@ -1,4 +1,4 @@
-/* A copilot change drawn on the canvas for the writer to take or leave
+/* A copilot change drawn on the canvas for the user to take or leave
    whole: its controls in the group's toolbar, and the marks on the cards,
    fields and wires the change touches. */
 
@@ -84,7 +84,7 @@
   outline-offset: 6px;
 }
 
-/* A field the change sets fills as its node's Added tag, one the writer kept
+/* A field the change sets fills as its node's Added tag, one the user kept
    as the Yours kept tag; its tooltip says the old value or that it was kept.
    A field with no box to fill, a checkbox's, is ringed instead. */
 .flow-review-field-changed {

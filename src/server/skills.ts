@@ -192,7 +192,7 @@ async function readSkill(skill: WalkedSkill): Promise<SkillEntry> {
   };
 }
 
-/** A request about a skill the space can't take, worded for the writer. */
+/** A request about a skill the space can't take, worded for the user. */
 export class SkillRequestError extends Error {
   readonly status: 400 | 403 | 404 | 409;
   constructor(message: string, status: 400 | 403 | 404 | 409 = 400) {

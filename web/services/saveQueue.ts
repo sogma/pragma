@@ -8,7 +8,7 @@
 //
 // Every write names the revision its content was composed from, so a save on
 // a since-replaced copy is refused and held — never retried or dropped —
-// until the writer picks a side.
+// until the user picks a side.
 import {
   type PutFileRequestBody,
   type PutFileResponse,
@@ -17,7 +17,7 @@ import {
 } from "../core/apiClient.ts";
 import { Emitter } from "../lib/emitter.ts";
 
-/** What wrote a save's content when it wasn't the writer's typing. */
+/** What wrote a save's content when it wasn't the user's typing. */
 export type SaveSource = Required<Pick<PutFileRequestBody, "source">> & Pick<PutFileRequestBody, "sourceRef">;
 
 /** A save of the copilot's change, naming the model its turn ran on. */
@@ -36,7 +36,7 @@ export interface SaveQueueDeps {
 export interface SaveQueueState {
   // Paths whose last write attempt failed and that are still being retried.
   failedPaths: string[];
-  // Paths whose save was refused as stale, held until the writer picks a side.
+  // Paths whose save was refused as stale, held until the user picks a side.
   conflictPaths: string[];
   // The most recent failure's message, for the indicator's tooltip.
   message?: string;
@@ -46,7 +46,7 @@ export interface SaveQueue {
   // `onWritten` runs once this exact content has been written (with the
   // dates the server added, if any). It is dropped, not called, if a newer
   // schedule for the same path supersedes this one first. `source` says what
-  // wrote the content when it wasn't the writer's typing.
+  // wrote the content when it wasn't the user's typing.
   schedule(
     path: string,
     content: string,
@@ -61,7 +61,7 @@ export interface SaveQueue {
   noteRevision(path: string, revision: string): void;
   // The revision noted for `path` while nothing for it is pending, in
   // flight, held or paused: what disk should still hold if nothing else
-  // wrote it. Undefined while the writer has something on its way.
+  // wrote it. Undefined while the user has something on its way.
   settledRevision(path: string): string | undefined;
   // Settles a held conflict: "overwrite" writes the held content over
   // whatever is on disk now; "discard" drops it, and the caller re-reads
@@ -130,7 +130,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
   const inFlight = new Set<Promise<void>>();
   // One write per path at a time. A second write for the same path sent
   // while the first is still out would name the base the first is about to
-  // replace, and be refused as a conflict with the writer's own save.
+  // replace, and be refused as a conflict with the user's own save.
   const writing = new Map<string, Promise<void>>();
   // Consecutive failures per path, reset by a write that lands. Kept
   // separate from `pending` so it survives the entry being replaced by a
@@ -213,7 +213,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
 
   const queue: SaveQueue = {
     schedule(path, content, onWritten, source) {
-      // A held conflict stays held: the writer keeps working and the newest
+      // A held conflict stays held: the user keeps working and the newest
       // content is what their eventual choice applies to.
       if (conflicts.has(path)) {
         conflicts.set(path, { content, onWritten });
@@ -244,7 +244,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       if (!held) return;
       conflicts.delete(path);
       if (resolution === "overwrite") {
-        // No base: this write is the writer choosing to replace whatever is
+        // No base: this write is the user choosing to replace whatever is
         // there. The revision it lands at is the base from then on.
         revisions.delete(path);
         pending.set(path, { ...held, timer: setTimeout(() => void write(path), 0) });
@@ -296,7 +296,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       // again if an edit arrived meanwhile, so nothing is left unwritten
       // without a failure to show.
       //
-      // A held conflict is never written here — only the writer settles it —
+      // A held conflict is never written here — only the user settles it —
       // and a paused path waits for resume.
       const attempted = new Set<string>();
       for (;;) {
@@ -328,7 +328,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
 
 // Why a flush left something unwritten, for a caller that refused to go on
 // because of it — `before` is what it refused, as in "before moving". Names
-// the files, so the writer can find them in the status bar. With `path`,
+// the files, so the user can find them in the status bar. With `path`,
 // only that file's flush is being explained.
 export function describeUnsaved(state: SaveQueueState, before: string, path?: string): string {
   const matching = (paths: string[]) => (path === undefined ? paths : paths.filter((each) => each === path));
@@ -355,7 +355,7 @@ export function describeUnsaved(state: SaveQueueState, before: string, path?: st
 export function guardUnload(queue: SaveQueue, target: Pick<Window, "addEventListener"> = window): void {
   target.addEventListener("beforeunload", (event) => {
     if (!queue.hasPending()) return;
-    void queue.flush(); // best-effort, in case the writer decides to stay
+    void queue.flush(); // best-effort, in case the user decides to stay
     event.preventDefault();
     event.returnValue = "";
   });

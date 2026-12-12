@@ -128,7 +128,7 @@ What adds an entry:
 
 - Saving an eligible document adds a `publish` entry — every save, no diffing. Any write to the document counts as a save, not only one a human typed: an assistant's edit and a granted `writeDocument` from a Flow queue it and refresh `updated` the same way. A link rewrite after a move is the one exception, below.
 - Deleting a published document adds a `delete` entry, captured before the local delete runs (the last moment the `id` exists). A deleted folder does this for every published markdown file under it. Pragma then attempts the remote delete immediately; whatever fails stays queued, and the delete's result reports how many remain. The local delete always proceeds.
-- Moving or renaming a published document adds a `publish` entry for it, since its slug or its parent changed. A moved or renamed folder does this for its own `index.md`; the pages under it follow their parent on the service. The links other documents hold to what moved are rewritten too, and each rewritten document in a site gets a `publish` entry, since its text changed. Unlike a save, a rewrite leaves the document's dates alone: its writer didn't edit it.
+- Moving or renaming a published document adds a `publish` entry for it, since its slug or its parent changed. A moved or renamed folder does this for its own `index.md`; the pages under it follow their parent on the service. The links other documents hold to what moved are rewritten too, and each rewritten document in a site gets a `publish` entry, since its text changed. Unlike a save, a rewrite leaves the document's dates alone: the user didn't edit it.
 
 What removes an entry: a successful publish or update clears every entry matching the document's `id` or `path`.
 

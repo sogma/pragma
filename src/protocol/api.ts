@@ -64,7 +64,7 @@ export interface SpaceRef {
   // as unavailable and offers Locate. Absent for the space being served,
   // which exists by definition.
   missing?: boolean;
-  // The space's recorded trust — absent until the person has been asked.
+  // The space's recorded trust — absent until the user has been asked.
   trusted?: boolean;
 }
 
@@ -433,7 +433,7 @@ export interface SpaceSiteEntry {
 
 /** What pragma may do inside a library's folder, or an agent-API token in
  * its space. A newly registered library is read-only; read-write is chosen
- * per entry, by a person. */
+ * per entry, by a user. */
 export type Access = "read-only" | "read-write";
 
 /** What the copilot may do in a library: nothing at all, read it, or also
@@ -1243,12 +1243,12 @@ export type GenerateObjectsResponse = ObjectsResult;
 
 // ---- /api/providers, /api/models
 
-// `chatgpt` is a ChatGPT sign-in: requests run on the person's ChatGPT plan,
+// `chatgpt` is a ChatGPT sign-in: requests run on the user's ChatGPT plan,
 // never on a key. `vercel` is Vercel's AI Gateway, one key for many makers'
 // models.
 export type ProviderKind = "anthropic" | "openai" | "google" | "vercel" | "chatgpt";
 
-// A `chatgpt` provider's sign-in. `planUsage` is whether the person let
+// A `chatgpt` provider's sign-in. `planUsage` is whether the user let
 // Pragma use their ChatGPT plan: signed in without it, no request is sent.
 // `message` says why the last attempt failed; it lasts until the next one.
 export interface ProviderSignInStatus {
@@ -1258,7 +1258,7 @@ export interface ProviderSignInStatus {
   message?: string;
 }
 
-// Where a person reviews what each app spends of their ChatGPT plan, and caps it.
+// Where a user reviews what each app spends of their ChatGPT plan, and caps it.
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
 // How a secret is held at rest — drives Settings' honest storage copy.
@@ -1329,7 +1329,7 @@ export function effortFor(
 }
 
 // What the copilot may do in a turn. Viewing reads and answers; Suggesting
-// shows every change for the writer to accept; Editing applies changes the
+// shows every change for the user to accept; Editing applies changes the
 // moment they arrive, each with an Undo. The server enforces a mode through
 // the tools it hands the model, never through the prompt alone.
 export const CHAT_MODES = ["viewing", "suggesting", "editing"] as const;
@@ -1518,7 +1518,7 @@ export type McpServerConnectResponse =
   | { state: "needs-token"; message: string };
 
 // What POST /api/mcp-servers/sign-in answers: the page to approve the
-// sign-in on, for the person's own browser.
+// sign-in on, for the user's own browser.
 export interface McpSignInStartResponse {
   authorizationUrl: string;
 }
@@ -1719,7 +1719,7 @@ export interface ChatMessage {
   content: string;
 }
 
-/** The range the writer has selected in the editor, from one cursor
+/** The range the user has selected in the editor, from one cursor
  * position to another. Lines are whole-file numbers, the ones the gutter
  * shows, which for a note count the frontmatter and lifted
  * heading its text area never displays. Both count from 1, and a column
@@ -1763,35 +1763,35 @@ export type ProposedChange = ({ kind: "create" } & ProposedCreate) | ({ kind: "e
  * turn's changes, the ones it needs written first: a Table a Flow names, the
  * folder a new file goes in. Absent when it needs none. `outside` marks one
  * outside every folder the chat may change, naming the scope it falls in,
- * "" for the space's own: it waits for the writer, who may allow that scope. */
+ * "" for the space's own: it waits for the user, who may allow that scope. */
 export type TurnChange = ProposedChange & { needs?: number[]; outside?: string };
 
 export interface ChatResponse {
   reply: string;
   // The files and folders the copilot proposes to create or change, one
   // entry each, in the order they are written: a folder before what goes in
-  // it. Nothing is written until the writer accepts, or in Editing as the
+  // it. Nothing is written until the user accepts, or in Editing as the
   // reply arrives. An edit to a document on screen is drawn over it.
   changes?: TurnChange[];
-  // Set when the copilot proposes an image. Nothing is made until the writer
+  // Set when the copilot proposes an image. Nothing is made until the user
   // picks the image model on its card and generates it there.
   proposedImage?: ProposedImage;
   // The images the copilot looked at this turn, by space path: each one was
-  // sent to the model, which the writer is told under the reply.
+  // sent to the model, which the user is told under the reply.
   lookedAt?: string[];
   // The same for images made in this chat, by name.
   lookedAtChatImages?: string[];
-  // The skills the copilot read this turn, by folder name, which the writer
+  // The skills the copilot read this turn, by folder name, which the user
   // is told under the reply.
   usedSkills?: string[];
   // Set when the copilot looked at a gallery's thumbnails this turn: the
   // folder, by space path ("" for the space's own), and how many were sent.
   lookedAtGallery?: { folder: string; images: number };
-  // The web pages the copilot read this turn, which the writer is shown
+  // The web pages the copilot read this turn, which the user is shown
   // under the reply and later turns are handed again.
   readPages?: ReadPage[];
-  // The links the copilot asked to read that the writer never wrote in the
-  // chat, each shown to the writer to add.
+  // The links the copilot asked to read that the user never wrote in the
+  // chat, each shown to the user to add.
   askedToRead?: string[];
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
@@ -1847,7 +1847,7 @@ export function isChatId(value: unknown): value is string {
  * for a chat whose folder no longer opens a scope: that folder, `scope` then
  * being the scope that holds it now.
  *
- * `allowed` lists the folders the writer let it change besides, oldest first. */
+ * `allowed` lists the folders the user let it change besides, oldest first. */
 export interface ChatSummary {
   id: string;
   scope: string;
@@ -1946,7 +1946,7 @@ export function isChatCardRows(value: unknown): value is ChatCardRow[] {
 
 /** An image made in a chat and kept with it, never in the space: its name
  * among the chat's images, the model that made it, the prompt and the
- * references it was made from, and the rooted paths the writer saved copies
+ * references it was made from, and the rooted paths the user saved copies
  * of it at. */
 export interface ChatImage {
   name: string;
@@ -1986,7 +1986,7 @@ export interface ChatLogResponse {
 }
 
 /** /api/chats/record: a card's words as they stand now, its earlier words
- * replaced in place, and what the copilot is told of the writer's decision. */
+ * replaced in place, and what the copilot is told of the user's decision. */
 export interface ChatRecordRequestBody {
   id: string;
   card?: { id: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] };
@@ -2035,7 +2035,7 @@ export interface ChatImageRequestBody {
 }
 
 /** The image made and kept with the chat, and what its model changed or
- * ignored, said for a person to read. GET /api/chats/images?id=&name= serves
+ * ignored, said for a user to read. GET /api/chats/images?id=&name= serves
  * its bytes. */
 export interface ChatImageResponse {
   image: ChatImage;
@@ -2065,7 +2065,7 @@ export interface GitFileEntry {
 export type GitStatus =
   | { isRepo: true; restricted?: false; branch: string | null; ahead: number; behind: number; files: GitFileEntry[] }
   // A repository was found but the space isn't trusted, so no git command ran.
-  // `trust` says whether the person has been asked; `parentRepo` is the
+  // `trust` says whether the user has been asked; `parentRepo` is the
   // repository's root when it sits above the space rather than at it.
   | { isRepo: true; restricted: true; trust: "undecided" | "declined"; parentRepo?: string }
   | { isRepo: false };
@@ -2204,7 +2204,7 @@ export interface CreateEntryRequestBody {
 // with `source` "pragma" one GET /api/templates lists. The reply is
 // CreateEntryResponse.
 //
-// `now`, the writer's local time with its offset, as
+// `now`, the user's local time with its offset, as
 // `2026-11-09T14:30:05+01:00`, is the moment its dates take; without it,
 // the host's own.
 export interface CreateFromTemplateRequestBody {
@@ -2216,7 +2216,7 @@ export interface CreateFromTemplateRequestBody {
 }
 
 // GET /api/space/template-name?template=&source=&now=: the name a copy of
-// that template starts with before its writer types one, "" for none.
+// that template starts with before the user types one, "" for none.
 export interface TemplateNameResponse {
   name: string;
 }
@@ -2488,7 +2488,7 @@ export interface PutFileRequestBody {
   // longer has it, the save is refused with a 409 and nothing is written.
   // Absent writes unconditionally.
   baseRevision?: string;
-  // What wrote `content` when it wasn't the writer's own typing, which
+  // What wrote `content` when it wasn't the user's own typing, which
   // History labels the change by, and as a version's `sourceRef`, which one.
   source?: "copilot" | "restored" | "flow";
   sourceRef?: string;
@@ -2829,7 +2829,7 @@ export interface JobsShownRequestBody {
   taken?: string[];
 }
 
-// A job the person cancelled: the host never saves its result.
+// A job the user cancelled: the host never saves its result.
 export interface JobCancelRequestBody {
   id: string;
 }
@@ -2869,7 +2869,7 @@ export interface ProviderSignInStartResponse {
 }
 
 // /api/providers/sign-out. `revoked` is false when ChatGPT didn't confirm it
-// ended the session: the person then disconnects Pragma in ChatGPT's settings.
+// ended the session: the user then disconnects Pragma in ChatGPT's settings.
 export interface ProviderSignOutResponse {
   revoked: boolean;
 }
@@ -2924,7 +2924,7 @@ export interface PublishDocumentRequestBody {
 }
 
 // /api/chat (the chat's view context, the other editor
-// group's under a `beside` prefix, and what the writer has selected, a
+// group's under a `beside` prefix, and what the user has selected, a
 // document's range or a Flow's node, travel as query parameters, not in the
 // body)
 
@@ -2950,13 +2950,13 @@ export interface ChatRequestBody {
   // Absent is "suggesting". An unknown mode is refused, never read as one
   // that grants more.
   mode?: ChatMode;
-  // What the writer added to the turn, each read for the model with it.
+  // What the user added to the turn, each read for the model with it.
   attached?: ChatAttachment[];
 }
 
-/** Something the writer adds to a turn: an entry of the space or a library,
+/** Something the user adds to a turn: an entry of the space or a library,
  * by its rooted path, or a file the chat keeps, by its name there. A picture
- * carries the regions the writer selected on it, if any. */
+ * carries the regions the user selected on it, if any. */
 export type ChatAttachment =
   | { path: string; folder?: true; regions?: PictureRegion[] }
   | { file: string; regions?: PictureRegion[] };

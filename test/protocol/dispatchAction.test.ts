@@ -30,7 +30,7 @@ const context = [
   { path: "/projects/story/world/Lina.md", content: "# Lina\n" },
 ];
 const files =
-  "Files from the writer's space, for reference:\n\n" +
+  "Files from the user's space, for reference:\n\n" +
   '<file path="/projects/story/README.md">\n# Story\n\n</file>\n\n' +
   '<file path="/projects/story/world/Lina.md">\n# Lina\n\n</file>\n\n';
 

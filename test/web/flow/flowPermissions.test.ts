@@ -13,7 +13,7 @@ function asked(capability: Parameters<typeof capabilityPrompt>[1]) {
   return { text: lines.textContent, path: message.querySelector<HTMLElement>(".path-label")?.dataset.tooltip };
 }
 
-// What a person is asked, and what Permissions lists: a path a wire chose is
+// What a user is asked, and what Permissions lists: a path a wire chose is
 // asked for by the one file it names, and says it came from a wire.
 describe("a Flow's capabilities in the broker's terms", () => {
   const FLOW = "tools/lyrics.flow.html";

@@ -3,7 +3,7 @@
 // match, an Applet's in Source mode, since the running applet shows none of
 // its source.
 //
-// Private documents are included: this is the person searching their own
+// Private documents are included: this is the user searching their own
 // space, and nothing reaches a model.
 //
 // Showing the view again re-runs the query, since an edit made since would

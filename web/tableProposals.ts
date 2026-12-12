@@ -1,6 +1,6 @@
 // A change the copilot made to the Table on screen, reaching its pane:
-// merged with what the writer changed since the copilot read the file
-// (src/protocol/tableMerge.ts). Suggesting draws it until the writer takes or
+// merged with what the user changed since the copilot read the file
+// (src/protocol/tableMerge.ts). Suggesting draws it until the user takes or
 // leaves it whole (tableReview.ts); an applied one lands and is saved, its
 // entries flashed and the status bar told.
 import type { ProposedFileEdit } from "../src/protocol/api.ts";
@@ -69,7 +69,7 @@ interface Tables {
   undo?: Applied;
 }
 
-// A drawn change, kept by its Table's path while the writer looks elsewhere.
+// A drawn change, kept by its Table's path while the user looks elsewhere.
 interface Waiting extends Tables {
   edit: ProposedFileEdit;
   onSettled: (outcome: ProposalOutcome) => void;
@@ -126,7 +126,7 @@ function keptText(kept: KeptTableEdit): string {
   return `the Table's \`${kept.field}\``;
 }
 
-// What the model is told: which values stayed the writer's, and the fresh
+// What the model is told: which values stayed the user's, and the fresh
 // ids its new rows took, since its next edit names them.
 function noteFor(path: string, { changes, kept }: TableMerge): string | undefined {
   const renamed = changes.flatMap((change) =>
@@ -134,8 +134,8 @@ function noteFor(path: string, { changes, kept }: TableMerge): string | undefine
   );
   const sentences = [
     kept.length > 0 &&
-      `The writer had changed these in "${path}" since you read it, so theirs stayed: ${kept.map(keptText).join("; ")}.`,
-    renamed.length > 0 && `Your new rows whose ids the writer had used took fresh ones: ${renamed.join(", ")}.`,
+      `The user had changed these in "${path}" since you read it, so theirs stayed: ${kept.map(keptText).join("; ")}.`,
+    renamed.length > 0 && `Your new rows whose ids the user had used took fresh ones: ${renamed.join(", ")}.`,
   ].filter((sentence) => sentence !== false);
   return sentences.length > 0 ? `(${sentences.join(" ")})` : undefined;
 }

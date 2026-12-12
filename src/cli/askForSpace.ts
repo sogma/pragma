@@ -32,14 +32,14 @@ interface MissingSpace {
 
 type Choice = "locate" | "create" | "open";
 
-/** Whether a person is there to answer. A question nobody answers waits
+/** Whether a user is there to answer. A question nobody answers waits
  * forever, so a service, a pipe, a CI job (which may still attach a
  * pseudo-terminal) and a dumb terminal (which can't redraw one) get none. */
 export function isInteractive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY) && process.env.TERM !== "dumb" && !("CI" in process.env);
 }
 
-/** First-run setup for a local host with no space to open: asks the person
+/** First-run setup for a local host with no space to open: asks the user
  * to create a space, open a folder as one, or point a moved space at its
  * folder, and saves the answer as `pragma init`, `space add` and
  * `space locate` do. The folder to serve, or undefined if they cancel. */

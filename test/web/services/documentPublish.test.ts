@@ -122,7 +122,7 @@ describe("publishDocument", () => {
     expect(content).toContain("typed while publishing");
   });
 
-  it("keeps a date the writer set during a first publish over the one it seeded", async () => {
+  it("keeps a date the user set during a first publish over the one it seeded", async () => {
     const { putFile, model, publish, answer } = setup();
     const publishing = publish();
     await vi.advanceTimersByTimeAsync(0);

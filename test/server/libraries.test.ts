@@ -128,7 +128,7 @@ describe("adding and locating a library", () => {
 
   // Locate is how a space opened on a new machine finds its libraries, and
   // how one whose folder moved gets it back: the id every `lib:` path was
-  // written against stays, and so does the access a person chose.
+  // written against stays, and so does the access a user chose.
   it("points a declared library at a picked folder, keeping its id and access", () => {
     declare(space, {
       libraries: [

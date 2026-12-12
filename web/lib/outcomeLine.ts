@@ -15,7 +15,7 @@ export interface OutcomeLineOptions {
   /** Whether an error's own message is fit to show; any Error's when omitted. */
   showsMessage?: (error: Error) => boolean;
   /** Brings the line's surface back into view: an outcome can land after the
-   * person moved elsewhere. */
+   * user moved elsewhere. */
   reveal?: () => void;
 }
 

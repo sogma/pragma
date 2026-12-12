@@ -166,7 +166,7 @@ describe("runChatOn", () => {
     expect(offeredTools(onFolder)).not.toContain("edit_current_document");
   });
 
-  it("reads web pages in every mode, and returns what it read and what it asked the writer for", async () => {
+  it("reads web pages in every mode, and returns what it read and what it asked the user for", async () => {
     const kept = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1 };
     const model = scripted([
       { toolCall: { name: "read_webpage", input: { urls: [kept.url], query: "price" } } },
@@ -176,7 +176,7 @@ describe("runChatOn", () => {
     const response = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "price?", {
       mode: "viewing",
       pages: {
-        writerTexts: [`What does Pro cost? ${kept.url}`],
+        userTexts: [`What does Pro cost? ${kept.url}`],
         read: [kept],
         readFile: async (name) => (name === "Plans.md" ? "Pro is $9 a month." : undefined),
         keepFile: async () => {
@@ -471,7 +471,7 @@ describe("runChatOn", () => {
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain("quince");
   });
 
-  // The change reaches the Table's pane, merged with the writer's edits. The
+  // The change reaches the Table's pane, merged with the user's edits. The
   // pane saves the name and metadata from its own copy, and changes a
   // column's id only with the Flows that name it, so a change to those is
   // refused.
@@ -505,18 +505,18 @@ describe("runChatOn", () => {
     expect(landed.changes).toMatchObject([
       { kind: "edit", path: "shots.table.html", before: read, newContent: table([["1A", "50mm"]]) },
     ]);
-    expect(system(editing)).toContain("the change lands on the writer's Table, and they can undo it");
+    expect(system(editing)).toContain("the change lands on the user's Table, and they can undo it");
     expect(system(editing)).toContain("Keep each row's `data-id` and each column's `data-field` as they are");
 
     const beside = editTo(table([["1A", "50mm"]]));
     const besideOptions = { mode: "editing" as const, beside: focused };
     expect((await runChatOn(beside, spaceRoot, note, [], "change it", besideOptions)).changes).toHaveLength(1);
-    expect(system(beside)).toContain("the change lands on the writer's Table");
+    expect(system(beside)).toContain("the change lands on the user's Table");
 
     const suggesting = editTo(table([["1A", "50mm"]]));
     const suggested = await runChatOn(suggesting, spaceRoot, focused, [], "change it", { mode: "suggesting" });
     expect(suggested.changes).toHaveLength(1);
-    expect(system(suggesting)).toContain("drawn on the writer's Table, for them to accept or reject whole");
+    expect(system(suggesting)).toContain("drawn on the user's Table, for them to accept or reject whole");
 
     const viewing = scripted([{ text: "ok" }]);
     await runChatOn(viewing, spaceRoot, focused, [], "what is it?", { mode: "viewing" });
@@ -539,7 +539,7 @@ describe("runChatOn", () => {
     expect((await runChatOn(swapped, spaceRoot, focused, [], "swap the column")).changes).toHaveLength(1);
   });
 
-  // The change reaches the canvas, merged with the writer's edits. The pane
+  // The change reaches the canvas, merged with the user's edits. The pane
   // saves the name and metadata from its own copy, so a change to them is
   // refused.
   it("takes an edit to an open Flow for its canvas in either mode, and refuses one to its name", async () => {
@@ -567,17 +567,17 @@ describe("runChatOn", () => {
     expect(landed.changes).toMatchObject([
       { kind: "edit", path: "pipeline.flow.html", before: flow("hi"), newContent: flow("hello") },
     ]);
-    expect(system(editing)).toContain("the change lands on the writer's canvas");
+    expect(system(editing)).toContain("the change lands on the user's canvas");
 
     const beside = editTo(flow("hello"));
     const besideOptions = { mode: "editing" as const, beside: focused };
     expect((await runChatOn(beside, spaceRoot, note, [], "change it", besideOptions)).changes).toHaveLength(1);
-    expect(system(beside)).toContain("the change lands on the writer's canvas");
+    expect(system(beside)).toContain("the change lands on the user's canvas");
 
     const suggesting = editTo(flow("hello"));
     const suggested = await runChatOn(suggesting, spaceRoot, focused, [], "change it", { mode: "suggesting" });
     expect(suggested.changes).toHaveLength(1);
-    expect(system(suggesting)).toContain("drawn on the writer's canvas, for them to accept or reject whole");
+    expect(system(suggesting)).toContain("drawn on the user's canvas, for them to accept or reject whole");
 
     const viewing = scripted([{ text: "ok" }]);
     await runChatOn(viewing, spaceRoot, focused, [], "what is it?", { mode: "viewing" });
@@ -646,7 +646,7 @@ describe("runChatOn", () => {
     ]);
   });
 
-  it("tells the model a change to its instructions waits for the writer in Editing, and writes the rest", async () => {
+  it("tells the model a change to its instructions waits for the user in Editing, and writes the rest", async () => {
     await mkdir(path.join(spaceRoot, "notes"));
     await writeFile(path.join(spaceRoot, "notes", "agents.md"), "Be brief.\n", "utf8");
     await writeFile(path.join(spaceRoot, "other.md"), "old\n", "utf8");
@@ -707,7 +707,7 @@ describe("runChatOn", () => {
     expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain("in Pragma's spec. Sections: ");
   });
 
-  // The model hears what's wrong and can fix it within the turn; the writer
+  // The model hears what's wrong and can fix it within the turn; the user
   // sees only a file that opens as it says.
   it("returns a proposed Flow's problems to the model, then shows its fix filled in", async () => {
     const at = { x: 0, y: 0 };
@@ -916,7 +916,7 @@ describe("runChatOn", () => {
       expect(result.lookedAt).toEqual(["frame.png"]);
     });
 
-    it("refuses an image the writer doesn't have on screen", async () => {
+    it("refuses an image the user doesn't have on screen", async () => {
       await writeFile(path.join(spaceRoot, "other.png"), PNG);
       const model = scripted([
         { toolCall: { name: "look_at_image", input: { path: "other.png" } } },
@@ -926,7 +926,7 @@ describe("runChatOn", () => {
       const result = await runChatOn(model, spaceRoot, frame, [], "and other.png?");
 
       expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain(
-        "`other.png` isn't an image the writer has on screen.",
+        "`other.png` isn't an image the user has on screen.",
       );
       expect(result.lookedAt).toBeUndefined();
     });
@@ -1055,7 +1055,7 @@ describe("runChatOn", () => {
         });
 
         const system = String(model.doStreamCalls[0].prompt[0].content);
-        expect(system).toContain("The writer is previewing the image `lib:footage/shots/still.png`.");
+        expect(system).toContain("The user is previewing the image `lib:footage/shots/still.png`.");
         expect(system).toContain('`lib:footage/` "Footage". You may read it, but not change it.');
         expect(result.lookedAt).toEqual(["lib:footage/shots/still.png"]);
       });
@@ -1227,7 +1227,7 @@ describe("runChatOn", () => {
       });
 
       expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain(
-        "`elsewhere.png` isn't an image the writer has on screen.",
+        "`elsewhere.png` isn't an image the user has on screen.",
       );
       expect(result.lookedAt).toEqual(["shots/frame.png"]);
     });
@@ -1274,7 +1274,7 @@ describe("runChatOn", () => {
       const gallery: EditorContext = { view: "folder", dirPath: path.join(spaceRoot, "stills") };
 
       const selected = await turnWith(at("stills/a.png"), gallery);
-      expect(selected.system).toContain("The writer has selected the image `stills/a.png`.");
+      expect(selected.system).toContain("The user has selected the image `stills/a.png`.");
       expect(selected.system).toContain(
         "You know its name and folder, not what it depicts: call look_at_image only when the answer depends on " +
           "what it depicts, and then without asking first. This may or may not be what they're asking about.",
@@ -1290,7 +1290,7 @@ describe("runChatOn", () => {
         imagesInToolResults: true,
       });
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "The writer is previewing the image `stills/a.png`.",
+        "The user is previewing the image `stills/a.png`.",
       );
       expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
         role: "tool",
@@ -1306,10 +1306,10 @@ describe("runChatOn", () => {
       await writeFile(path.join(spaceRoot, "take.mp4"), "");
       await writeFile(path.join(spaceRoot, "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
       const expected: Array<[string, string]> = [
-        ["stills", "The writer has selected the folder `stills`."],
+        ["stills", "The user has selected the folder `stills`."],
         ["draft.md", "the file `draft.md`. Its link is [[draft]]. Read it with read_space_file when answering"],
         ["secret.md", "the file `secret.md`. Its link is [[secret]]. It's marked `visibility: private`"],
-        ["take.mp4", "The writer has selected the video `take.mp4`, which you can't read."],
+        ["take.mp4", "The user has selected the video `take.mp4`, which you can't read."],
         ["logo.svg", "the image `logo.svg`. Its link is [[logo.svg]]. It's a vector image: read_space_file reads"],
       ];
       for (const [relative, sentence] of expected) {
@@ -1371,7 +1371,7 @@ describe("runChatOn", () => {
     const model = scripted([
       { toolCall: { name: "read_current_document", input: {} } },
       {
-        // The writer's autosave lands between the model's read and its edit.
+        // The user's autosave lands between the model's read and its edit.
         before: () => writeFile(notePath, "# Draft\n\nTyped meanwhile.\n", "utf8"),
         toolCall: { name: "edit_current_document", input: { newContent: "# Draft\n\nMore.\n" } },
       },
@@ -1419,7 +1419,7 @@ describe("runChatOn", () => {
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "tighten this");
 
     const system = String(model.doStreamCalls[0].prompt[0].content);
-    expect(system).toContain("The writer has `note.md:3:1-4:7` selected:\n\n```\nfirst\nsecond\n```");
+    expect(system).toContain("The user has `note.md:3:1-4:7` selected:\n\n```\nfirst\nsecond\n```");
     expect(system).not.toContain("third");
     expect(system).not.toContain("It's part of line");
   });
@@ -1432,7 +1432,7 @@ describe("runChatOn", () => {
     await runChatOn(model, spaceRoot, { view: "document", filePath: notePath, selection }, [], "the right words?");
 
     expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-      "The writer has `note.md:3:7-3:22` selected:\n\n```\ninstall methods\n```\n\n" +
+      "The user has `note.md:3:7-3:22` selected:\n\n```\ninstall methods\n```\n\n" +
         "It's part of line 3:\n\n```\nthese install methods still work\n```\n\n" +
         "This may or may not be what they're asking about.",
     );
@@ -1543,7 +1543,7 @@ describe("runChatOn", () => {
     );
 
     expect(system).toContain(
-      'The writer has selected the Prompt node `prompt-1` on the canvas, labelled "Opening":\n\n' +
+      'The user has selected the Prompt node `prompt-1` on the canvas, labelled "Opening":\n\n' +
         '```json\n{"id":"prompt-1","type":"prompt","config":{"text":"Write a hook"},"label":"Opening"}\n```\n\n' +
         "Nothing is wired in. Wired out: `text` → `showText-2.text`.\n\n" +
         "Its type's rules are in the spec section `prompt`.\n\n" +
@@ -1561,7 +1561,7 @@ describe("runChatOn", () => {
     );
 
     expect(system).toContain(
-      "The writer has selected the Prompt node `prompt-1` on the canvas. It's too long to quote here: " +
+      "The user has selected the Prompt node `prompt-1` on the canvas. It's too long to quote here: " +
         "read it in the Flow's file with read_space_file when the answer needs it.\n\nIt has no wires.",
     );
     expect(system).not.toContain(long);
@@ -1580,7 +1580,7 @@ describe("runChatOn", () => {
 
     expect(system).toContain("marked `visibility: private`");
     expect(system).not.toContain("quince");
-    expect(system).not.toContain("The writer has selected");
+    expect(system).not.toContain("The user has selected");
     expect(system).not.toContain("generation log");
   });
 
@@ -1608,7 +1608,7 @@ describe("runChatOn", () => {
       "prompt-9",
     );
 
-    expect(system).not.toContain("The writer has selected");
+    expect(system).not.toContain("The user has selected");
   });
 
   it("points an Applet node to its spec section, and names a type this version lacks", async () => {
@@ -1622,13 +1622,13 @@ describe("runChatOn", () => {
     };
 
     const applet = await promptWithNodeSelected(graph, "applet-1");
-    expect(applet).toContain("The writer has selected the Applet node `applet-1` on the canvas:");
+    expect(applet).toContain("The user has selected the Applet node `applet-1` on the canvas:");
     expect(applet).toContain("Wired in: `old-1.out` → `in`. Nothing is wired out.");
     expect(applet).toContain("Its type's rules are in the spec section `applet-nodes`.");
 
     const retired = await promptWithNodeSelected(graph, "old-1");
     expect(retired).toContain(
-      "The writer has selected the node `old-1` on the canvas, of type `retired`, which this version of " +
+      "The user has selected the node `old-1` on the canvas, of type `retired`, which this version of " +
         "Pragma doesn't have:",
     );
     expect(retired).not.toContain("Its type's rules");
@@ -1729,8 +1729,7 @@ describe("runChatOn", () => {
   });
 
   describe("a chat's images", () => {
-    const shown =
-      "Card shown to the writer, who decides whether to generate the image. Don't call this again this turn.";
+    const shown = "Card shown to the user, who decides whether to generate the image. Don't call this again this turn.";
 
     it("offers propose_image in Suggesting and Editing, never in Viewing, and shows its card", async () => {
       for (const mode of ["suggesting", "editing"] as const) {
@@ -1741,7 +1740,7 @@ describe("runChatOn", () => {
         const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "draw a fox", { mode });
         expect(offeredTools(model)).toContain("propose_image");
         expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-          "If the writer asks for an image, call propose_image: they pick the model on its card and generate it there.",
+          "If the user asks for an image, call propose_image: they pick the model on its card and generate it there.",
         );
         expect(toolOutput(model, 1)).toBe(shown);
         expect(result.proposedImage).toEqual({ prompt: "a red fox in snow", aspectRatio: "16:9" });
@@ -1784,7 +1783,7 @@ describe("runChatOn", () => {
       });
 
       const refusals: [object, string][] = [
-        [{ path: "elsewhere.png" }, "`elsewhere.png` isn't an image the writer has on screen or added to this chat."],
+        [{ path: "elsewhere.png" }, "`elsewhere.png` isn't an image the user has on screen or added to this chat."],
         [{ chatImage: "gone 1.png" }, 'This chat keeps no image named "gone 1.png".'],
         [{ path: "frame.png", chatImage: "red fox 1.png" }, "Give each reference either `path` or `chatImage`."],
       ];
@@ -1799,7 +1798,7 @@ describe("runChatOn", () => {
       }
     });
 
-    it("passes a picture the writer added to the chat on an earlier turn, no longer on screen", async () => {
+    it("passes a picture the user added to the chat on an earlier turn, no longer on screen", async () => {
       await writeFile(path.join(spaceRoot, "costume.png"), PNG);
       const model = scripted([
         {
@@ -1816,7 +1815,7 @@ describe("runChatOn", () => {
       expect(result.proposedImage?.references).toEqual([{ path: "costume.png", pin: 1 }]);
       const offered = model.doStreamCalls[0].tools?.find((each) => each.name === "propose_image");
       expect(offered && "description" in offered ? offered.description : "").toContain(
-        "The pictures the writer added to this chat, to pass by `path` exactly as written: `costume.png`.",
+        "The pictures the user added to this chat, to pass by `path` exactly as written: `costume.png`.",
       );
 
       const misnamed = scripted([
@@ -1825,7 +1824,7 @@ describe("runChatOn", () => {
       ]);
       await runChatOn(misnamed, spaceRoot, { view: "none" }, [], "make it", { addedPictures: ["costume.png"] });
       expect(JSON.stringify(misnamed.doStreamCalls[1].prompt.at(-1))).toContain(
-        "`costum.png` isn't an image the writer has on screen or added to this chat. " +
+        "`costum.png` isn't an image the user has on screen or added to this chat. " +
           "Pass one of these exactly as written: `costume.png`.",
       );
     });
@@ -1969,7 +1968,7 @@ describe("runChatOn", () => {
     const model = scripted([
       { toolCall: { name: "read_space_file", input: { path: "other.md" } } },
       {
-        // The writer's save lands between the model's read and its edit.
+        // The user's save lands between the model's read and its edit.
         before: () => writeFile(other, "old\nTyped meanwhile.\n", "utf8"),
         toolCall: { name: "propose_edit_file", input: { path: "other.md", newContent: "new\n" } },
       },
@@ -1998,9 +1997,9 @@ describe("runChatOn", () => {
     );
   });
 
-  // What the writer added to a turn is in its message before the model
+  // What the user added to a turn is in its message before the model
   // starts, so it never has to choose to read it.
-  describe("what the writer attached", () => {
+  describe("what the user attached", () => {
     it("hands the model a document, a folder's list, a chat's text file and each image with the message", async () => {
       await mkdir(path.join(spaceRoot, "cast"), { recursive: true });
       await writeFile(path.join(spaceRoot, "cast", "lina.md"), "# Lina\n\nCopper hair.\n");
@@ -2028,16 +2027,16 @@ describe("runChatOn", () => {
       expect(parts[0]?.text).toBe(
         [
           "use these",
-          "The writer attached `cast/lina.md`. Its link is [[cast/lina]].\n<attached>\n# Lina\n\nCopper hair.\n\n</attached>",
-          "The writer attached the folder `cast`. Its link is [[cast/]]. It holds:\n" +
+          "The user attached `cast/lina.md`. Its link is [[cast/lina]].\n<attached>\n# Lina\n\nCopper hair.\n\n</attached>",
+          "The user attached the folder `cast`. Its link is [[cast/]]. It holds:\n" +
             "<attached>\ncast/lina.md (link [[cast/lina]])\n</attached>",
-          'The file "scene.md" the writer added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
+          'The file "scene.md" the user added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
         ].join("\n\n"),
       );
       expect(parts.slice(1).map((part) => part.text ?? part.mediaType)).toEqual([
-        "The writer attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]].",
+        "The user attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]].",
         "image/png",
-        'The image "photo.png" the writer added to this chat, @image_2 in the message:',
+        'The image "photo.png" the user added to this chat, @image_2 in the message:',
         "image/png",
       ]);
       expect(result.lookedAt).toEqual(["frame.png"]);
@@ -2080,14 +2079,14 @@ describe("runChatOn", () => {
           ],
         });
         expect(partsOf(model)).toEqual([
-          "The writer attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]]. The " +
-            "regions the writer selected, @red_car, @region_2, are drawn on it, each named under its box:",
+          "The user attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]]. The " +
+            "regions the user selected, @red_car, @region_2, are drawn on it, each named under its box:",
           "marked @red_car @region_2 1568",
           "@red_car, cut from it at full resolution:",
           "crop 0.5 0.5 0.25 0.25",
           "@region_2, cut from it at full resolution:",
           "crop 0 0 0.1 0.1",
-          'The image "photo.png" the writer added to this chat, @image_2 in the message: The regions the writer ' +
+          'The image "photo.png" the user added to this chat, @image_2 in the message: The regions the user ' +
             "selected, @red_car_2, are drawn on it, each named under its box:",
           "marked @red_car_2 1568",
           "@red_car_2, cut from it at full resolution:",
@@ -2128,8 +2127,8 @@ describe("runChatOn", () => {
         });
         const parts = partsOf(model);
         expect(parts[0]).toBe(
-          "The writer attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]]. The " +
-            "writer selected regions on it: @car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, height] " +
+          "The user attached the image `frame.png`, @image_1 in the message. Its link is [[frame.png]]. The " +
+            "user selected regions on it: @car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, height] " +
             "in fractions of the picture's width and height from its top left corner.",
         );
         expect(parts).toHaveLength(2);
@@ -2147,9 +2146,9 @@ describe("runChatOn", () => {
       const text = JSON.stringify(model.doStreamCalls[0].prompt.at(-1)?.content);
       expect(text).not.toContain("vault code");
       expect(text).toContain("There's no file at secret.md");
-      expect(text).toContain(`(The writer added \\"gone.md\\", which this chat doesn't keep.)`);
+      expect(text).toContain(`(The user added \\"gone.md\\", which this chat doesn't keep.)`);
       expect(text).toContain(
-        `(The writer added the image \\"gone.png\\", @image_1 in the message, which this chat doesn't keep.)`,
+        `(The user added the image \\"gone.png\\", @image_1 in the message, which this chat doesn't keep.)`,
       );
     });
   });
@@ -2393,7 +2392,7 @@ describe("runChatOn", () => {
         ]);
         expect(toolOutput(model, 5)).toBe(
           "Proposed `projects/b.md`. It's outside what this chat may change, in the space's own scope, so it " +
-            "waits for the writer: they may accept it, and may let this chat change the whole space from now on. " +
+            "waits for the user: they may accept it, and may let this chat change the whole space from now on. " +
             "Say so in your reply.",
         );
         // A `..` never passes for a path inside the chat's folder.
@@ -2402,8 +2401,8 @@ describe("runChatOn", () => {
         expect(system).toContain("This chat belongs to the folder `projects/mara`.");
         expect(system).toContain(
           "You can create and change files inside it. You may read the whole space. A change anywhere else in " +
-            "the space waits for the writer: propose it all the same, rather than asking first, and say in your " +
-            "reply that it waits. The writer may accept it, and may let this chat change that scope from now on.",
+            "the space waits for the user: propose it all the same, rather than asking first, and say in your " +
+            "reply that it waits. The user may accept it, and may let this chat change that scope from now on.",
         );
       });
 
@@ -2425,18 +2424,18 @@ describe("runChatOn", () => {
         expect(waitReasons(result.changes ?? [], "editing")).toEqual(["outside", "outside", undefined]);
         expect(toolOutput(model, 1)).toContain(
           "Proposed `projects/kai/drafts/x.md`. It's outside what this chat may change, in the scope " +
-            "`projects/kai`, so it waits for the writer, in Editing too: they may accept it, and may let this " +
+            "`projects/kai`, so it waits for the user, in Editing too: they may accept it, and may let this " +
             "chat change `projects/kai` from now on. Say so in your reply.\n\nThe folder `projects/kai` gives " +
             "rules of its own (projects/kai/AGENTS.md), which apply inside it and win over the space's where the " +
             "two differ:\n\n",
         );
         expect(toolOutput(model, 1)).toContain("Kai rules.");
         expect(toolOutput(model, 2)).not.toContain("Kai rules.");
-        expect(toolOutput(model, 3)).toBe("Created `projects/mara/z.md`; the writer can undo it.");
+        expect(toolOutput(model, 3)).toBe("Created `projects/mara/z.md`; the user can undo it.");
         expect(String(model.doStreamCalls[0].prompt[0].content)).not.toContain("Kai rules.");
       });
 
-      it("works in a folder the writer allowed as in its own, the scopes inside it included", async () => {
+      it("works in a folder the user allowed as in its own, the scopes inside it included", async () => {
         const drafts = path.join(spaceRoot, "projects", "kai", "drafts");
         await writeFile(path.join(drafts, "AGENTS.md"), '---\npragma: ""\n---\n', "utf8");
         await writeFile(path.join(drafts, "notes.md"), "# Notes\n", "utf8");
@@ -2458,10 +2457,10 @@ describe("runChatOn", () => {
           ["x.md", undefined],
           ["outline.md", ""],
         ]);
-        expect(toolOutput(model, 1)).toBe("Created `projects/kai/drafts/x.md`; the writer can undo it.");
+        expect(toolOutput(model, 1)).toBe("Created `projects/kai/drafts/x.md`; the user can undo it.");
         expect(offeredTools(model)).toContain("edit_current_document");
         const system = String(model.doStreamCalls[0].prompt[0].content);
-        expect(system).toContain("The writer let this chat change files in `projects/kai` too.");
+        expect(system).toContain("The user let this chat change files in `projects/kai` too.");
         expect(system).toContain("## Operating rules for `projects/kai` (projects/kai/AGENTS.md)");
         expect(system).toContain("Kai rules.");
       });
@@ -2490,7 +2489,7 @@ describe("runChatOn", () => {
         expect(offeredTools(model)).not.toContain("edit_current_document");
         expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
           "It's outside what this chat may change, so edit_current_document isn't offered: propose a change to " +
-            "it with propose_edit_file, and it waits for the writer.",
+            "it with propose_edit_file, and it waits for the user.",
         );
         expect(marks(result)).toEqual([["note.md", ""]]);
       });
@@ -2531,7 +2530,7 @@ describe("runChatOn", () => {
     ).rejects.toBeInstanceOf(APICallError);
   });
 
-  // A library reaches the model only as far as the writer let the copilot in
+  // A library reaches the model only as far as the user let the copilot in
   // its Properties. The route keeps a file of one it may not see off screen.
   describe("a library", () => {
     let configDir: string;
@@ -2574,7 +2573,7 @@ describe("runChatOn", () => {
       const refused = await runChatOn(shut, spaceRoot, { view: "none" }, [], "make it", { addedPictures: [picture] });
       expect(refused.proposedImage).toBeUndefined();
       expect(JSON.stringify(shut.doStreamCalls[1].prompt.at(-1))).toContain(
-        "isn't an image the writer has on screen or added to this chat.",
+        "isn't an image the user has on screen or added to this chat.",
       );
     });
 
@@ -2665,7 +2664,7 @@ describe("runChatOn", () => {
       expect(system).toContain('- `lib:footage/` "Footage": Raw takes. You may read it and change its files.');
       expect(system).toContain('- `lib:stills/` "Stills". You may read it, but not change it.');
       expect(system).toContain(
-        '- `lib:closed/` "Closed". You may not see it: the writer can let you in the library\'s Properties, under Copilot.',
+        '- `lib:closed/` "Closed". You may not see it: the user can let you in the library\'s Properties, under Copilot.',
       );
       expect(system).toContain(
         '- `lib:elsewhere/` "Elsewhere". It isn\'t on this computer, so nothing in it can be read.',
@@ -2721,7 +2720,7 @@ describe("runChatOn", () => {
       expect(system).toContain("document, which you can read with read_current_document.");
     });
 
-    it("edits an open note in a library it may change once the writer allowed it there, by its address", async () => {
+    it("edits an open note in a library it may change once the user allowed it there, by its address", async () => {
       give("read-write");
       const model = scripted([
         { toolCall: { name: "read_current_document", input: {} } },
@@ -2742,7 +2741,7 @@ describe("runChatOn", () => {
       expect(result.changes?.[0].outside).toBeUndefined();
     });
 
-    it("keeps edit_current_document from an open note in a library the writer hasn't allowed", async () => {
+    it("keeps edit_current_document from an open note in a library the user hasn't allowed", async () => {
       give("read-write");
       const model = scripted([{ text: "ok" }]);
 
@@ -2794,7 +2793,7 @@ describe("runChatOn", () => {
       expect(flow.result.changes).toBeUndefined();
     });
 
-    it("leaves a change in a library for the writer, in Editing too, in the scope it falls in", async () => {
+    it("leaves a change in a library for the user, in Editing too, in the scope it falls in", async () => {
       give("read-write");
       await writeFile(path.join(library, "day 1", "AGENTS.md"), '---\npragma: ""\n---\n\nDay rules.\n', "utf8");
       const model = scripted([
@@ -2816,15 +2815,15 @@ describe("runChatOn", () => {
         { kind: "create", name: "a.md", outside: "lib:footage" },
       ]);
       expect(toolOutput(model, 2)).toContain(
-        "It's outside what this chat may change, in the scope `lib:footage/day 1`, so it waits for the writer, in Editing too",
+        "It's outside what this chat may change, in the scope `lib:footage/day 1`, so it waits for the user, in Editing too",
       );
       expect(toolOutput(model, 2)).toContain("Day rules.");
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "A change in a library past this chat's own folder waits for the writer, in Editing too",
+        "A change in a library past this chat's own folder waits for the user, in Editing too",
       );
     });
 
-    it("writes in a library folder the writer allowed, never through the whole space's allowance", async () => {
+    it("writes in a library folder the user allowed, never through the whole space's allowance", async () => {
       give("read-write");
       const model = scripted([
         {
@@ -2853,9 +2852,9 @@ describe("runChatOn", () => {
         { kind: "create", name: "b.md" },
       ]);
       expect(result.changes?.[1].outside).toBeUndefined();
-      expect(toolOutput(model, 2)).toBe("Created `lib:footage/day 1/b.md`; the writer can undo it.");
+      expect(toolOutput(model, 2)).toBe("Created `lib:footage/day 1/b.md`; the user can undo it.");
       expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
-        "You can create and change files inside it. The writer let this chat change anything in the space, and " +
+        "You can create and change files inside it. The user let this chat change anything in the space, and " +
           "files in `lib:footage/day 1`.",
       );
     });
@@ -2925,7 +2924,7 @@ describe("runChatOn", () => {
   });
 
   // A skill steers the copilot, so it reaches the copilot only in a space
-  // the person trusted.
+  // the user trusted.
   describe("the space's skills", () => {
     const folder = (): EditorContext => ({ view: "folder", dirPath: spaceRoot });
     const trust = (trusted: boolean) => {
@@ -2975,7 +2974,7 @@ describe("runChatOn", () => {
       expect(result.usedSkills).toEqual(["review"]);
     });
 
-    // They are the writer's own, not the space's, so trust doesn't hold them.
+    // They are the user's own, not the space's, so trust doesn't hold them.
     it("include the user's own in a space nobody trusted, while the setting is on", async () => {
       const root = tempDir("pragma-chat-user-skills-");
       const home = path.join(root, ".agents", "skills");
@@ -3008,14 +3007,14 @@ describe("runChatOn", () => {
       const model = scripted([{ toolCall: { name: "read_skill", input: { skill: "review" } } }, { text: "Done." }]);
       const result = await runChatOn(model, spaceRoot, folder(), [], "/review this, then /review again and /outline");
       const instructions = String(model.doStreamCalls[0].prompt[0].content);
-      expect(instructions).toContain("## Skills the writer named\n\n");
+      expect(instructions).toContain("## Skills the user named\n\n");
       expect(instructions).toContain("The skill `review`:\n\n---\nname: review");
       expect(instructions.match(/Quokka steps\./g)).toHaveLength(1);
       expect(result.usedSkills).toEqual(["review"]);
     });
 
     // A skill is the whole space's, so any chat may propose a change to one;
-    // being the copilot's own instructions, it always waits for the writer.
+    // being the copilot's own instructions, it always waits for the user.
     it("change by a proposal based on a whole read, from any chat, waiting in Editing too", async () => {
       trust(true);
       const SKILL = ".agents/skills/review/SKILL.md";
@@ -3033,7 +3032,7 @@ describe("runChatOn", () => {
 
       expect(toolOutput(model, 2)).toBe(
         `Proposed the edit to \`${SKILL}\`. A change to your instructions, an \`AGENTS.md\` or a skill, waits for ` +
-          "the writer to accept it in Editing too, and so does a change that needs one: nothing is written until they do.",
+          "the user to accept it in Editing too, and so does a change that needs one: nothing is written until they do.",
       );
       expect(result.changes).toEqual([
         {
@@ -3078,7 +3077,7 @@ describe("runChatOn", () => {
       );
       expect(toolOutput(model, 4)).toContain("Nothing was proposed: only a skill's Markdown files change from chat.");
       expect(toolOutput(model, 5)).toBe(
-        "A user skill is only read in Pragma: describe the change for the writer to make.",
+        "A user skill is only read in Pragma: describe the change for the user to make.",
       );
       expect(result.changes).toBeUndefined();
     });
@@ -3106,7 +3105,7 @@ describe("runChatOn", () => {
         scope: "projects",
       });
 
-      const waits = "A change to your instructions, an `AGENTS.md` or a skill, waits for the writer";
+      const waits = "A change to your instructions, an `AGENTS.md` or a skill, waits for the user";
       expect(toolOutput(model, 1)).toBe(
         `Nothing was created: there's no skill \`critique\`. Propose its \`${at}/SKILL.md\` first, then its other files.`,
       );
@@ -3208,7 +3207,7 @@ describe("runChatOn", () => {
       );
       expect(toolOutput(model, 1)).toContain("Quokka steps.");
       expect(toolOutput(model, 2)).toContain(
-        "Changes shown to the writer for review; nothing is applied until they accept. A change to your instructions",
+        "Changes shown to the user for review; nothing is applied until they accept. A change to your instructions",
       );
       expect(result.changes).toMatchObject([{ kind: "edit", path: SKILL, newContent: next }]);
 

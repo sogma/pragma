@@ -198,7 +198,7 @@ function evaluate(node: Node, variable: (name: MathVariable) => number): number 
 }
 
 /** Works out `source`, asking `variable` for each of a, b and c it uses.
- * Throws, worded for the person fixing it, on an expression the grammar
+ * Throws, worded for the user fixing it, on an expression the grammar
  * refuses or a step with no finite result. */
 export function evaluateMathExpression(source: string, variable: (name: MathVariable) => number): number {
   const value = evaluate(parse(source), variable);

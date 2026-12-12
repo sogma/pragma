@@ -4,7 +4,7 @@ Starter content Pragma copies: a whole space when it creates one, and one of its
 
 ## `space/`
 
-The space scaffold. `pragma init`, the first-run questions of `pragma start` and `pragma dev`, the Manage Spaces modal, and the desktop app's create-space flow all copy this directory into the new space (`src/protocol/scaffoldSpace.ts`), so **anything you change here is what the next person sees the first time they open Pragma** — including a stray file you did not mean to ship.
+The space scaffold. `pragma init`, the first-run questions of `pragma start` and `pragma dev`, the Manage Spaces modal, and the desktop app's create-space flow all copy this directory into the new space (`src/protocol/scaffoldSpace.ts`), so **anything you change here is what the next user sees the first time they open Pragma** — including a stray file you did not mean to ship.
 
 The desktop app's Example projects switch, and the same question on the command line, can leave the worked examples out: the folders in `space/projects/`, the README lines that link into them, and the tags in `_tags.json`, which only their Classes use. Everything else is copied as is. Keep each example's links to it on their own lines of the README, so leaving it out leaves no dead link.
 
@@ -23,7 +23,7 @@ One file a new space gets is *not* here: `.gitignore`. Every packager mangles th
 
 Pragma's own templates, offered under New ▸ Template after a space's own and read by the same rule as the template folders a space's `_presets.json` lists: a file is a file template, a folder with a README a folder template, and a folder without one a group. A file or folder added here is offered with no other change, and copied only into the folder New was chosen on, never into a new space.
 
-- **Each stays a skeleton.** Pragma fills in `{{$title}}` and `{{$date}}`; anything a writer fills in is a `<hint>`. Sample content, which every copy makes its writer rename or delete, earns its place only by showing how the template works, as the Screenplay's placeholder character does: its opening scene's cue links it.
+- **Each stays a skeleton.** Pragma fills in `{{$title}}` and `{{$date}}`; anything a user fills in is a `<hint>`. Sample content, which every copy makes the user rename or delete, earns its place only by showing how the template works, as the Screenplay's placeholder character does: its opening scene's cue links it.
 - **An empty folder holds a `.gitkeep`**, since git keeps no empty folder. A copy leaves the dotfile out and keeps the folder.
 - **`Scene.fountain` is the scene `Screenplay/scenes/` starts with.** Change one, and change the other to match.
 

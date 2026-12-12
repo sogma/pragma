@@ -4,7 +4,7 @@
 // card tiles included; a Load Random Row's weight column; and the keys a Get
 // Field or Chart picks from the rows a loader of that Table hands it.
 //
-// A scan, as a move's rewrite is, and a save as the person's own change, so
+// A scan, as a move's rewrite is, and a save as the user's own change, so
 // a Flow's grants carry over to a graph that only renamed a key.
 import { readFile } from "node:fs/promises";
 import { ADD_ROW_NODE_TYPE } from "../protocol/addRowNode.ts";

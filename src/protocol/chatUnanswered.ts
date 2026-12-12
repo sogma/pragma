@@ -1,6 +1,6 @@
 import type { ChatUnanswered } from "./api.ts";
 
-/** Why a turn ended without a reply, and what the writer can try. The
+/** Why a turn ended without a reply, and what the user can try. The
  * conversation keeps the reason alone in the reply's place, so the next turn
  * knows: the host builds that from these same words. */
 export function unansweredReason(unanswered: ChatUnanswered): { why: string; advice: string } {

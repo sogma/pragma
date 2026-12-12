@@ -392,7 +392,7 @@ describe("holding a result", () => {
     expect(ran.fingerprints.has("gen-1")).toBe(true);
   });
 
-  // A Generate's run: a new answer keeps its prompt, though the writer's reuse is off.
+  // A Generate's run: a new answer keeps its prompt, though the user's reuse is off.
   it("holds every other node that reuses on request in a Generate's run, reuse on or not", async () => {
     const recall = await firstRun("a");
     const { generate, sandbox } = generating("second");

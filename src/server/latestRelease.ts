@@ -21,7 +21,7 @@ export function isNewerVersion(latest: string, current: string): boolean {
 }
 
 /** Whether a release newer than this one is out. With `installer`, the
- * extension of the file a person downloads to install by hand, an available
+ * extension of the file a user downloads to install by hand, an available
  * update carries that file's link, or the release page's when it has none. */
 export async function checkLatestRelease(installer?: string): Promise<UpdateStatus> {
   const repository = pragmaRepository;

@@ -61,9 +61,7 @@ describe("the OKF context source", () => {
       "The bundle's listing, `knowledge/index.md`:\n\n```markdown\n# Knowledge\n\n## Tables\n\n* [Orders](tables/orders.md) - Every order placed\n```",
     );
     expect(section?.body).not.toContain('okf_version: "0.2"');
-    expect(section?.body).toContain(
-      "The listing closest to where the writer is working is `knowledge/tables/index.md`.",
-    );
+    expect(section?.body).toContain("The listing closest to where the user is working is `knowledge/tables/index.md`.");
   });
 
   it("is among the sources Pragma ships", async () => {
@@ -166,7 +164,7 @@ describe("the OKF context source", () => {
     expect(body).not.toContain("The bundle declares OKF");
   });
 
-  it("dates its notes with the writer's own day", async () => {
+  it("dates its notes with the user's own day", async () => {
     write("knowledge/index.md", ROOT_INDEX);
 
     expect((await sectionFor("knowledge"))?.body).toContain("Today is 2026-10-29.");

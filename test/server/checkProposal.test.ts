@@ -138,7 +138,7 @@ describe("checkProposal", () => {
     });
   });
 
-  // The writer asked for one change; a stale wire already in the file is no
+  // The user asked for one change; a stale wire already in the file is no
   // reason to refuse it.
   it("answers an edit only for the problems it adds", async () => {
     const stale = wire("p", "text", "s", "txt");

@@ -16,7 +16,7 @@ import { type OAuthStandIn, startOAuthStandIn } from "../support/oauthStandIn.ts
 
 // OAuth sign-in against a stand-in authorization server. The test plays the
 // browser: it follows the consent redirect to the loopback callback, as a
-// person approving would.
+// user approving would.
 
 const slot = { kind: "mcp-sign-ins", id: "standin" } as const;
 
@@ -69,7 +69,7 @@ describe("MCP sign-in", () => {
     return callback;
   }
 
-  it("signs in through the person's browser and a loopback callback", async () => {
+  it("signs in through the user's browser and a loopback callback", async () => {
     const authorizationUrl = await signIns.start(target);
     expect(await signIns.status(target)).toEqual({ state: "pending" });
 
@@ -180,17 +180,17 @@ describe("MCP sign-in", () => {
     expect((await credentialStore().inspect(slot)).state).toBe("cleared");
   });
 
-  it("reports a sign-in the person declined", async () => {
+  it("reports a sign-in the user declined", async () => {
     standIn.denyConsent = true;
     const authorizationUrl = await signIns.start(target);
     const consent = await fetch(authorizationUrl, { redirect: "manual" });
     const landing = await fetch(consent.headers.get("location") ?? "");
 
     expect(landing.status).toBe(400);
-    expect(await landing.text()).toContain("The person declined");
+    expect(await landing.text()).toContain("The user declined");
     expect(await signIns.status(target)).toEqual({
       state: "signed-out",
-      message: "Stand-in refused the sign-in: The person declined",
+      message: "Stand-in refused the sign-in: The user declined",
     });
   });
 
@@ -284,7 +284,7 @@ describe("MCP sign-in cancelled mid-flow", () => {
     return release;
   }
 
-  it("saves no registration when the person signs out while Pragma registers", async () => {
+  it("saves no registration when the user signs out while Pragma registers", async () => {
     const release = holdRequests("/register");
     const starting = signIns.start(target);
     await vi.waitFor(async () => expect((await credentialStore().inspect(slot)).state).toBe("live"));

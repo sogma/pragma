@@ -203,7 +203,7 @@ test("scrolls a note edited on one side and read on the other as one", async ({ 
   expect(down).not.toBe(before);
   await expect.poll(() => topText(reading)).toBe(down);
 
-  // Scrolling the page brings the editor along. The pause is the writer's:
+  // Scrolling the page brings the editor along. The pause is the user's:
   // a side just moved takes its next moment of scrolling for the move's echo.
   await page.waitForTimeout(200);
   await reading.locator(".editor-reading").evaluate((scroller) => {

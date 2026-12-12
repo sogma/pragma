@@ -2128,7 +2128,7 @@ describe("the Generate Image node", () => {
     );
   });
 
-  it("writes a price as a person reads it", () => {
+  it("writes a price as a user reads it", () => {
     expect(describeCost({ amount: 0.12, unit: "credits" })).toBe("0.12 credits");
     expect(describeCost({ amount: 0.1 + 0.2, unit: "credits" })).toBe("0.3 credits");
     expect(describeCost({ amount: 1, unit: "credits" })).toBe("1 credit");
@@ -2451,7 +2451,7 @@ describe("what Generate Text hands on by prompt", () => {
   });
   const keeper = { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" };
 
-  // The person wired them in, so they go on whether the reply names them or not.
+  // The user wired them in, so they go on whether the reply names them or not.
   it("hands its reply on with every image its prompt brought, named as it named them", async () => {
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,

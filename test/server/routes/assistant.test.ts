@@ -129,9 +129,9 @@ describe("the chat route", () => {
     };
 
     expect(await promptFor("flowPath=p.flow.html&node=prompt-1")).toContain(
-      "The writer has selected the Prompt node `prompt-1` on the canvas",
+      "The user has selected the Prompt node `prompt-1` on the canvas",
     );
-    expect(await promptFor("besideFlowPath=p.flow.html&node=prompt-1")).not.toContain("The writer has selected");
+    expect(await promptFor("besideFlowPath=p.flow.html&node=prompt-1")).not.toContain("The user has selected");
   });
 
   // A hint, as a selection is: what can't be named is dropped, never refused.
@@ -163,20 +163,20 @@ describe("the chat route", () => {
     };
 
     expect(await promptFor("folderPath=stills&selectedFile=stills%2Fa.png")).toContain(
-      "The writer has selected the image `stills/a.png`.",
+      "The user has selected the image `stills/a.png`.",
     );
     expect(await promptFor("folderPath=stills&selectedFile=stills%2Fa.png&previewing=1")).toContain(
-      "The writer is previewing the image `stills/a.png`.",
+      "The user is previewing the image `stills/a.png`.",
     );
     expect(await promptFor(`selectedFile=${encodeURIComponent("lib:footage/still.png")}&previewing=1`)).toContain(
-      "The writer is previewing the image `lib:footage/still.png`.",
+      "The user is previewing the image `lib:footage/still.png`.",
     );
     expect(await promptFor(`selectedFile=${encodeURIComponent("lib:footage/notes.md")}`)).toContain(
-      "The writer has selected the file `lib:footage/notes.md`.",
+      "The user has selected the file `lib:footage/notes.md`.",
     );
     for (const dropped of [".cache/b.png", "missing.png", "../outside.png", "lib:closed/still.png", "lib:gone/x.png"]) {
       const prompt = await promptFor(`folderPath=stills&selectedFile=${encodeURIComponent(dropped)}`);
-      expect(prompt, dropped).not.toMatch(/The writer (has selected|is previewing)/);
+      expect(prompt, dropped).not.toMatch(/The user (has selected|is previewing)/);
     }
   });
 

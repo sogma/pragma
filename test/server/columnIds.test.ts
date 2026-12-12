@@ -67,7 +67,7 @@ describe("a column's id changed in the Flows naming it", () => {
     expect(readFileSync(flowFile("shoot/tools/log.flow.html"), "utf8")).toBe(before);
   });
 
-  // The person changed the id and confirmed the Flows, so the change is
+  // The user changed the id and confirmed the Flows, so the change is
   // theirs, and a Flow's grants carry to the graph that only renamed a pin.
   it("renames the column, what was typed for it and the wires into its pin, in each node, keeping the grants", async () => {
     write("shoot/tools/log.flow.html", logGraph("../shots.table.html"));

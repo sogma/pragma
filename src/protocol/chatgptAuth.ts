@@ -12,7 +12,7 @@ import { carryingAttempt, credentialStore, metadataOf, signInAgain, TOKENS_PART 
 
 /**
  * The OAuth side of a `chatgpt` provider: OpenAI's Sign in with ChatGPT for
- * open-source apps, whose tokens let Responses requests run on the person's
+ * open-source apps, whose tokens let Responses requests run on the user's
  * ChatGPT plan. The browser sign-in lives with the server; what any caller
  * needs, a usable access token, lives here. The contract is OpenAI's
  * "ChatGPT plan usage" docs under developers.openai.com/siwc.
@@ -44,7 +44,7 @@ export interface ChatGptTokens {
   earliestRefreshAt?: number;
 }
 
-/** A ChatGPT sign-in or plan failure, worded for the person. Not an
+/** A ChatGPT sign-in or plan failure, worded for the user. Not an
  * APICallError, so no caller reads it as a rejected API key, and the AI SDK
  * never retries it. */
 export class ChatGptPlanError extends Error {
@@ -482,7 +482,7 @@ async function refresh(id: string, seen: string, forced: boolean, now: () => num
 }
 
 /** Ends the renewable session at ChatGPT. False when ChatGPT didn't confirm
- * it, so the person can disconnect Pragma from ChatGPT's settings instead. */
+ * it, so the user can disconnect Pragma from ChatGPT's settings instead. */
 export async function revokeChatGptSignIn(signIn: ChatGptSignIn): Promise<boolean> {
   const token = signIn.tokens?.refreshToken;
   if (!token || !signIn.clientId) return false;

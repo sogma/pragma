@@ -1,4 +1,4 @@
-// The space's bookmarks, in `.pragma/bookmarks.json`: the entries a person
+// The space's bookmarks, in `.pragma/bookmarks.json`: the entries a user
 // keeps at hand, carried with the space. Pragma's own state rather than a
 // format another host reads, so it sits under a dot, where no path, listing
 // or link reaches it. One reading of the file for the server's reader, its

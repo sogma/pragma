@@ -5,7 +5,7 @@
 // refused as a private document is.
 //
 // The user's own skills come after the space's, in any space, trusted or
-// not: they are the writer's, not the space's. One the space has a skill of
+// not: they are the user's, not the space's. One the space has a skill of
 // the same name for gives way to it.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -52,7 +52,7 @@ export async function copilotSkills(spaceRoot: string, trusted: boolean): Promis
 export function skillsSection(skills: readonly CopilotSkill[], limit: number): string {
   const intro =
     "You have these skills: instructions for a kind of task, each with files of its own. When the " +
-    "writer asks for something a skill is for, read it with read_skill and follow it. Its scripts can't " +
+    "user asks for something a skill is for, read it with read_skill and follow it. Its scripts can't " +
     "run here: use its instructions and reference files.";
   const described = skills.map(({ folder, description }) =>
     description === undefined ? `- \`${folder}\`` : `- \`${folder}\`: ${cut(description)}`,
@@ -61,11 +61,11 @@ export function skillsSection(skills: readonly CopilotSkill[], limit: number): s
   return full.length <= limit ? full : `${intro}\n\n${skills.map(({ folder }) => `- \`${folder}\``).join("\n")}`;
 }
 
-/** The instructions' section holding the skills the writer named with
+/** The instructions' section holding the skills the user named with
  * `/name`, each as read_skill would have answered. */
 export function namedSkillsSection(reads: readonly string[]): string {
   const intro =
-    "## Skills the writer named\n\nThe writer named these skills in their message, so each was read for " +
+    "## Skills the user named\n\nThe user named these skills in their message, so each was read for " +
     "you: follow them for this request.";
   return `${intro}\n\n${reads.join("\n\n")}`;
 }

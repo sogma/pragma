@@ -164,7 +164,7 @@ describe("keybindings", () => {
     input.remove();
   });
 
-  it("a person's chords replace a command's defaults, and win a tie with another's", () => {
+  it("a user's chords replace a command's defaults, and win a tie with another's", () => {
     const { keybindings } = setup();
     keybindings.register({ key: "Mod+K", command: "a" });
     keybindings.register({ key: "F1", command: "a" });

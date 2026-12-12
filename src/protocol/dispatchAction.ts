@@ -220,7 +220,7 @@ function buildContextBlock(files: readonly ContextFile[] | undefined): string {
   const pictured = first
     ? `The pictures these files show are attached, each after its label, such as @image_${first.pin}: write the label to name one.\n\n`
     : "";
-  return `Files from the writer's space, for reference:\n\n${tagged.join("\n\n")}\n\n${pictured}`;
+  return `Files from the user's space, for reference:\n\n${tagged.join("\n\n")}\n\n${pictured}`;
 }
 
 // Whatever files, key/value pairs and images the request carries, listed

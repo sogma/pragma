@@ -161,7 +161,7 @@ describe("ChatGPT sign-in", () => {
     expect(again.searchParams.get("client_id")).toBe("oaiapp_1");
   });
 
-  it("says so when the person declines, and exchanges nothing", async () => {
+  it("says so when the user declines, and exchanges nothing", async () => {
     const authorize = new URL(await signIns.start(target));
 
     const page = await returnToPragma(authorize, { error: "access_denied" });
@@ -171,7 +171,7 @@ describe("ChatGPT sign-in", () => {
     expect(await signIns.status(target)).toEqual({ state: "signed-out", message: "The ChatGPT sign-in was declined." });
   });
 
-  it("signs in without plan use when the person granted only their identity", async () => {
+  it("signs in without plan use when the user granted only their identity", async () => {
     const authorize = new URL(await signIns.start(target));
     answerCodes(authorize, { scope: "email openid profile" });
     standIn.tokenAnswer = (() => {
@@ -189,7 +189,7 @@ describe("ChatGPT sign-in", () => {
     expect(await signIns.status(target)).toEqual({ state: "signed-in", email: "writer@example.com", planUsage: false });
   });
 
-  it("asks for the plan permission again when the person turns it on later", async () => {
+  it("asks for the plan permission again when the user turns it on later", async () => {
     await saveSignIn("chatgpt", { clientId: "oaiapp_1", subject: "user-1" });
 
     const authorize = new URL(await signIns.start(target, { planUsage: true }));
@@ -222,7 +222,7 @@ describe("ChatGPT sign-in", () => {
     expect(await signIns.status(target)).toEqual({ state: "pending" });
   });
 
-  it("brings nothing back when the person signs out while the code is being exchanged", async () => {
+  it("brings nothing back when the user signs out while the code is being exchanged", async () => {
     const authorize = new URL(await signIns.start(target));
     answerCodes(authorize);
     const issue = standIn.tokenAnswer;
@@ -283,7 +283,7 @@ describe("ChatGPT sign-in", () => {
 // Another window, or `pragma run` beside the app, changing the same sign-in:
 // written straight to the store, as that process would.
 describe("ChatGPT sign-in beside another process", () => {
-  it("is cancelled when the person signs out while ChatGPT's settings are being read", async () => {
+  it("is cancelled when the user signs out while ChatGPT's settings are being read", async () => {
     let release: () => void = () => {};
     const discovered = new Promise<void>((resolve) => (release = resolve));
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {

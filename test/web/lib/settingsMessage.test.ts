@@ -34,7 +34,7 @@ describe("createSettingsMessage", () => {
   });
 
   // The line is the first thing on its page, and an outcome can land while
-  // the person is further down.
+  // the user is further down.
   it("scrolls its page to the top, where the line is", () => {
     const { page, message } = setup();
     page.scrollTop = 240;

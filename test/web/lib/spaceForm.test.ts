@@ -125,7 +125,7 @@ describe("createSpaceForm", () => {
     expect(location.textContent).toBe("Choose where the space's folder goes.");
   });
 
-  it("reports a refused create under the card and lets the person try again", async () => {
+  it("reports a refused create under the card and lets the user try again", async () => {
     const { createOpen, submit, browse, name, bridge, createNote } = setup();
     bridge.createSpaceAt.mockRejectedValueOnce(new Error("There’s already a folder named “Notes” in Documents."));
 

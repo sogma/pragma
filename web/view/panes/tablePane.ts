@@ -159,7 +159,7 @@ function flowList(flows: readonly string[]): HTMLElement {
 // place. Rows have no id, so only a read that changed nothing but the ticked
 // rows, or added rows after the last, can be told apart from one that moved
 // them: a Flow writing back into the ticked rows reads so. Anything else
-// clears them, so Delete never acts on a row the person didn't tick.
+// clears them, so Delete never acts on a row the user didn't tick.
 function ticksCarried(
   before: readonly TableRow[],
   after: readonly TableRow[],

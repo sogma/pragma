@@ -236,7 +236,7 @@ describe("chatScopeFor", () => {
     expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, false)).toBe("b");
   });
 
-  it("keeps a chat the writer held wherever the tabs go", () => {
+  it("keeps a chat the user held wherever the tabs go", () => {
     expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, true)).toBe("a");
   });
 

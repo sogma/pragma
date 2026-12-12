@@ -373,7 +373,7 @@ describe("canvasRun Generate", () => {
     expect(deps.cards.showRunResult.mock.calls.some(([, ids]) => (ids as string[]).includes("show-4"))).toBe(false);
   });
 
-  // A new answer keeps its prompt: the writer is held though its reuse is
+  // A new answer keeps its prompt: the user is held though its reuse is
   // off, until what it receives changes.
   it("makes the node anew and holds a Generate above it while what that receives repeats", async () => {
     const sent = echo();

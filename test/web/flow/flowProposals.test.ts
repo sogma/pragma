@@ -104,7 +104,7 @@ describe("flowProposals", () => {
     expect(saves).toEqual([{ source: "copilot", sourceRef: "anthropic/claude-x" }, { source: "copilot" }]);
   });
 
-  it("keeps the writer's value, and tells the copilot which", () => {
+  it("keeps the user's value, and tells the copilot which", () => {
     const live: FlowGraph = { nodes: [node("a", { text_1: "mine" }), node("b")], edges: [] };
     const { canvas, proposals, announce } = setup(live);
     const { shown, outcome } = propose(proposals, edit(base, theirs));
@@ -114,13 +114,13 @@ describe("flowProposals", () => {
     expect(announce).toHaveBeenCalledWith("Copilot changed 1 node and kept 1 edit of yours.");
     expect(outcome).toMatchObject({ accepted: 1, dropped: 1 });
     expect(outcome.note).toBe(
-      `(The writer had changed these in "${PATH}" since you read it, so theirs stayed: \`text_1\` on node \`a\`.)`,
+      `(The user had changed these in "${PATH}" since you read it, so theirs stayed: \`text_1\` on node \`a\`.)`,
     );
   });
 
   it("tells the copilot the fresh id a new node took", () => {
     const added: FlowGraph = { nodes: [...base.nodes, node("joinText-1")], edges: [] };
-    const live: FlowGraph = { nodes: [...base.nodes, node("joinText-1", { text_1: "the writer's" })], edges: [] };
+    const live: FlowGraph = { nodes: [...base.nodes, node("joinText-1", { text_1: "the user's" })], edges: [] };
     const { canvas, proposals } = setup(live);
     const { outcome } = propose(proposals, edit(base, added));
     expect(canvas.graph.nodes.map((each) => each.id)).toEqual(["a", "b", "joinText-1", "joinText-2"]);
@@ -170,7 +170,7 @@ describe("flowProposals in Suggesting", () => {
   const base: FlowGraph = { nodes: [node("a", { text_1: "" }), node("b")], edges: [] };
   const theirs: FlowGraph = { nodes: [node("a", { text_1: "hi" }), node("b"), node("c")], edges: [] };
 
-  it("draws the change until the writer accepts it, landing it as one step", () => {
+  it("draws the change until the user accepts it, landing it as one step", () => {
     const { bar, canvas, proposals, announce, flashed, ids } = setup(base);
     const outcomes: ProposalOutcome[] = [];
     expect(proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome))).toBe(2);
@@ -191,7 +191,7 @@ describe("flowProposals in Suggesting", () => {
     expect(proposals.decideProposal(PATH, true)).toBe(false);
   });
 
-  it("leaves the canvas as it was when the writer rejects it", () => {
+  it("leaves the canvas as it was when the user rejects it", () => {
     const { bar, canvas, proposals, announce } = setup(base);
     const outcomes: ProposalOutcome[] = [];
     proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome));
@@ -203,7 +203,7 @@ describe("flowProposals in Suggesting", () => {
     expect(outcomes).toEqual([{ accepted: 0, rejected: 2, dropped: 0, replaced: false }]);
   });
 
-  it("keeps the writer's value on Accept, and tells the copilot which", () => {
+  it("keeps the user's value on Accept, and tells the copilot which", () => {
     const live: FlowGraph = { nodes: [node("a", { text_1: "mine" }), node("b")], edges: [] };
     const { canvas, proposals } = setup(live);
     const outcomes: ProposalOutcome[] = [];

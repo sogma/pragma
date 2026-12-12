@@ -100,7 +100,7 @@ export interface FormField {
   /** Values a text field offers as it's typed into, without limiting it to
    * them. */
   suggestions?: readonly string[];
-  // The most characters a person can type or paste into a text field.
+  // The most characters a user can type or paste into a text field.
   maxLength?: number;
   // A line of help under the control, for a field whose label can't carry
   // the whole story — a setting described by whoever defined it, say.

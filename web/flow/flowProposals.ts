@@ -1,6 +1,6 @@
 // A change the copilot made to the Flow on screen, reaching its canvas:
-// merged with what the writer changed since the copilot read the file
-// (src/protocol/flowMerge.ts). Suggesting draws it until the writer takes or
+// merged with what the user changed since the copilot read the file
+// (src/protocol/flowMerge.ts). Suggesting draws it until the user takes or
 // leaves it whole (flowReview.ts); an applied one lands as one Undo step,
 // its nodes flashed and the status bar told.
 import type { ProposedFileEdit } from "../../src/protocol/api.ts";
@@ -55,7 +55,7 @@ interface Graphs {
   undo?: Applied;
 }
 
-// A drawn change, kept by its Flow's path while the writer looks elsewhere.
+// A drawn change, kept by its Flow's path while the user looks elsewhere.
 interface Waiting extends Graphs {
   edit: ProposedFileEdit;
   onSettled: (outcome: ProposalOutcome) => void;
@@ -98,7 +98,7 @@ function graphOf(html: string): FlowGraph | undefined {
   }
 }
 
-// The nodes a change touched, as the writer sees them: a wire counts with
+// The nodes a change touched, as the user sees them: a wire counts with
 // a node added or removed at either end, else with the node it feeds.
 function touchedNodes(changes: readonly FlowChange[]): { all: Set<string>; removed: Set<string> } {
   const all = new Set<string>();
@@ -129,7 +129,7 @@ function keptText(kept: KeptEdit): string {
   return `the Flow's \`${kept.field}\``;
 }
 
-// What the model is told: which values stayed the writer's, and the fresh
+// What the model is told: which values stayed the user's, and the fresh
 // ids its new nodes took, since its next edit names them.
 function noteFor(path: string, { changes, kept }: FlowMerge): string | undefined {
   const renamed = changes.flatMap((change) =>
@@ -137,8 +137,8 @@ function noteFor(path: string, { changes, kept }: FlowMerge): string | undefined
   );
   const sentences = [
     kept.length > 0 &&
-      `The writer had changed these in "${path}" since you read it, so theirs stayed: ${kept.map(keptText).join("; ")}.`,
-    renamed.length > 0 && `Your new nodes whose ids the writer had used took fresh ones: ${renamed.join(", ")}.`,
+      `The user had changed these in "${path}" since you read it, so theirs stayed: ${kept.map(keptText).join("; ")}.`,
+    renamed.length > 0 && `Your new nodes whose ids the user had used took fresh ones: ${renamed.join(", ")}.`,
   ].filter((sentence) => sentence !== false);
   return sentences.length > 0 ? `(${sentences.join(" ")})` : undefined;
 }

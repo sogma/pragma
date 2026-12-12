@@ -249,7 +249,7 @@ function higgsfieldSession(server: ResolvedMcpServer, deps: HiggsfieldDeps) {
       const job = (answer.jobs as Fields[] | undefined)?.[0];
       if (job?.status === "completed" && typeof job.result_url === "string") return { resultUrl: job.result_url };
       // A job ends in more ways than "failed": canceled, refused as nsfw, and
-      // others. Whichever it was, the person reads its name.
+      // others. Whichever it was, the user reads its name.
       if (job?.status === "failed" || job?.error || answer.all_terminal === true) {
         const reason = job?.error ? `: ${String(job.error)}` : "";
         return { failed: `${server.label}'s job ended as "${String(job?.status ?? "unknown")}"${reason}.` };

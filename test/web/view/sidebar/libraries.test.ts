@@ -1506,7 +1506,7 @@ describe("a writable library's tree", () => {
     });
   });
 
-  it("tells the person what did not land", async () => {
+  it("tells the user what did not land", async () => {
     vi.mocked(importDroppedFiles).mockResolvedValueOnce({
       imported: [],
       refused: ["x.zip"],

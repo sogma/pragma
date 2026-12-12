@@ -100,7 +100,7 @@ export function refuseLink(dir: string, absolutePath: string): void {
 }
 
 /** The folder `name` makes directly inside `parentDir`, or why it makes none.
- * The name is one entry under the entry-name rule, whoever chose it: a person
+ * The name is one entry under the entry-name rule, whoever chose it: a user
  * naming a space, or a service handing back a site's slug, where `a/../../x`
  * would otherwise climb out of the space. */
 export function newFolderIn(parentDir: string, name: string): { folder: string } | { refused: string } {

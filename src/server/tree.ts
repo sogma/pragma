@@ -323,7 +323,7 @@ export async function isPrivateFile(absolutePath: string): Promise<boolean> {
  * only by surfaces that hand the tree to a model (the copilot's
  * list_space_files, the agent API). The space tree UI shows everything
  * unfiltered: `private` hides content from a remote model, not from the
- * writer who owns the space.
+ * user who owns the space.
  *
  * Directories are kept even once every child inside them turns out private,
  * so a private note doesn't also erase its parent folder from what the model

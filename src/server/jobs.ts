@@ -75,7 +75,7 @@ export interface JobRecord {
   interrupted?: boolean;
   // A cancelled job a window has listed, kept only as a record of its spend.
   shown?: boolean;
-  // What keeps a live job from finishing, worth telling the person.
+  // What keeps a live job from finishing, worth telling the user.
   problem?: string;
 }
 

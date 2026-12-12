@@ -67,7 +67,7 @@ function namespacedTools(tools: unknown[]): unknown[] {
   ];
 }
 
-// Codes the plan route answers with, worded for the person. A code with
+// Codes the plan route answers with, worded for the user. A code with
 // `_v2` after `subscription_sharing` is an earlier spelling of the same one.
 // Those in SIGN_IN_CODES add how to sign in again, which depends on the host.
 const PLAN_ERRORS: Record<string, string> = {
@@ -102,7 +102,7 @@ function planErrorFor(detail: unknown, status?: number): ChatGptPlanError | unde
 }
 
 // An answer that isn't a stream. A plan code or a refused sign-in is the
-// person's to act on; anything else goes back to the SDK as it came.
+// user's to act on; anything else goes back to the SDK as it came.
 async function refused(response: Response): Promise<Response> {
   const body: unknown = await response
     .clone()
@@ -171,7 +171,7 @@ function eventsOf(response: Response): ReadableStream<Uint8Array> | undefined {
 /** How a streamed answer ended: its response, or the detail of a failure
  * for the SDK to report. The plan route only streams, and a request
  * succeeded only once `response.completed` arrived: a limit can still end it
- * after text has begun. A plan code is thrown as the person's to act on. */
+ * after text has begun. A plan code is thrown as the user's to act on. */
 async function outcomeOf(
   stream: ReadableStream<Uint8Array>,
 ): Promise<{ response: unknown } | { failed: Record<string, unknown> }> {
@@ -201,7 +201,7 @@ async function collected(response: Response): Promise<Response> {
 
 /** The streamed answer for a caller that asked for a stream, handed on once
  * it has ended as a collected one is checked. An error the stream raised
- * would reach the caller wrapped by the SDK, the person's message lost. */
+ * would reach the caller wrapped by the SDK, the user's message lost. */
 async function replayed(response: Response): Promise<Response> {
   const stream = eventsOf(response);
   if (!stream) return response;

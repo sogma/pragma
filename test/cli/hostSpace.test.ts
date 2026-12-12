@@ -55,7 +55,7 @@ describe("openHostSpace with no space to open", () => {
     expect(errors[0]).toContain("pragma space locate <id> <folder>");
   });
 
-  it("never asks for --external-url, even with a person there", async () => {
+  it("never asks for --external-url, even with a user there", async () => {
     vi.mocked(isInteractive).mockReturnValue(true);
 
     expect(await openHostSpace({}, undefined, true)).toBeUndefined();
@@ -64,7 +64,7 @@ describe("openHostSpace with no space to open", () => {
     expect(errors).toEqual([NO_SPACES_YET]);
   });
 
-  it("asks a person at the terminal, and opens the space they chose under the id it was given", async () => {
+  it("asks a user at the terminal, and opens the space they chose under the id it was given", async () => {
     vi.mocked(isInteractive).mockReturnValue(true);
     const chosen = await folder("Notes");
     let id: string | undefined;
@@ -83,7 +83,7 @@ describe("openHostSpace with no space to open", () => {
     expect(saved.recentSpaceIds).toEqual([id]);
   });
 
-  it("fails when the person cancels", async () => {
+  it("fails when the user cancels", async () => {
     vi.mocked(isInteractive).mockReturnValue(true);
     vi.mocked(askForSpace).mockResolvedValue(undefined);
 

@@ -77,7 +77,7 @@ export interface ToolkitRuns {
   readonly element: HTMLElement;
   /** Lists a run from its click: the hook that hears of its async jobs, the
    * ask it shows under its row, what hears the nodes running in it, what to
-   * call once it ends, and whether the person cancelled it. */
+   * call once it ends, and whether the user cancelled it. */
   add(run: ToolkitRunStart): {
     jobStarting: JobStarting;
     ask(ask: ToolkitAsk, signal: AbortSignal): Promise<boolean>;

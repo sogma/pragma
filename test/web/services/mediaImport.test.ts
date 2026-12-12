@@ -97,7 +97,7 @@ describe("importDroppedFiles", () => {
     await importDroppedFiles([file("take.mp4"), file("take2.mp4")], "", withMedia);
     expect(withMedia.dialog.open).toHaveBeenCalledTimes(1);
     expect(withMedia.closes).toHaveLength(1);
-    // Backdrop clicks must not detach the person from an upload in flight.
+    // Backdrop clicks must not detach the user from an upload in flight.
     expect(withMedia.options()?.closeOnBackdrop).toBe(false);
   });
 

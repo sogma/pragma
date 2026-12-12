@@ -63,7 +63,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
 // The menus the chat registers, by id.
 let menus: Map<string, MenuContribution>;
 
-// What the writer sees, as a test sets it, and the chat following it.
+// What the user sees, as a test sets it, and the chat following it.
 let screen: ChatScreen;
 let chat: Chat;
 
@@ -640,7 +640,7 @@ describe("a reply's copy button", () => {
     expect(writeText).toHaveBeenCalledWith(reply);
   });
 
-  it("is on the copilot's replies only, not the writer's turns or a turn without a reply", async () => {
+  it("is on the copilot's replies only, not the user's turns or a turn without a reply", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "", unanswered: { reason: "empty" } });
     await sendTurn();
 
@@ -908,7 +908,7 @@ describe("a chat per scope", () => {
     expect(scopeName()).toBe("b");
   });
 
-  it("keeps a chat the writer sent from wherever the tabs go, New chat starting one in the focused tab's scope", async () => {
+  it("keeps a chat the user sent from wherever the tabs go, New chat starting one in the focused tab's scope", async () => {
     look("projects/a", "projects/a");
     await say("about a");
 
@@ -1064,7 +1064,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
-  it("lands a reply, and what the writer decides in the editor, in the chat the turn was sent from", async () => {
+  it("lands a reply, and what the user decides in the editor, in the chat the turn was sent from", async () => {
     let settle: (outcome: ProposalOutcome) => void = () => {};
     const other = kept("b", "About b", "projects/b");
     vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
@@ -1106,7 +1106,7 @@ describe("a chat per scope", () => {
         text: ["Applied the change."],
         rows: [{ path: "projects/a/x.md", said: "Applied", state: "applied" }],
       },
-      note: '(The writer accepted every proposed change to "projects/a/x.md".)',
+      note: '(The user accepted every proposed change to "projects/a/x.md".)',
     });
     expect(chatSent(1)).toBe(chatSent(0));
     expect(vi.mocked(postChatRecord).mock.invocationCallOrder[1]).toBeLessThan(
@@ -1149,7 +1149,7 @@ describe("a kept chat", () => {
       text: ["Applied the change."],
       rows: [{ path: "b.md", said: "Applied", state: "applied" }],
     });
-    expect(applied.note).toBe(`(The writer applied your edit to "b.md"; it's saved with the new text.)`);
+    expect(applied.note).toBe(`(The user applied your edit to "b.md"; it's saved with the new text.)`);
   });
 
   it("reopens the scope's latest chat as it was left, each card in its last words with no buttons", async () => {
@@ -1194,7 +1194,7 @@ describe("a kept chat", () => {
     expect(chatSent(0)).toBe(latest.id);
   });
 
-  it("leaves a scope's first chat alone once the writer has sent from it", async () => {
+  it("leaves a scope's first chat alone once the user has sent from it", async () => {
     let list: (chats: ChatSummary[]) => void = () => {};
     vi.mocked(fetchChats).mockImplementation(() => new Promise((resolve) => (list = resolve)));
     setup();
@@ -1439,7 +1439,7 @@ describe("the folders a chat may change besides its own", () => {
     ]);
   const allowedLine = () => document.querySelector<HTMLElement>(".chat-allowed");
 
-  it("lists one under the header once the writer lets the chat change it from a card, and takes it back", async () => {
+  it("lists one under the header once the user lets the chat change it from a card, and takes it back", async () => {
     look("projects/a", "projects/a");
     expect(allowedLine()?.hidden).toBe(true);
     vi.mocked(postChat).mockResolvedValueOnce({
@@ -1543,7 +1543,7 @@ describe("an image card", () => {
     expect(cardLabel()).toBe("Generate image");
     expect(promptField()?.value).toBe("a red fox in snow");
     expect(lastCard()?.querySelector(".chat-image-options")?.textContent).toContain("16:9");
-    // Kept as not generated until the writer clicks.
+    // Kept as not generated until the user clicks.
     await vi.waitFor(() => expect(records()).toHaveLength(1));
     const card = records()[0].card;
     expect(card?.text).toEqual(["No image generated."]);
@@ -1650,7 +1650,7 @@ describe("an image card", () => {
     await vi.waitFor(() => expect(records()).toHaveLength(2));
     expect(records()[1]).toMatchObject({
       card: { text: ["No image generated."] },
-      note: "(The writer decided not to generate the image.)",
+      note: "(The user decided not to generate the image.)",
     });
   });
 
@@ -1900,7 +1900,7 @@ describe("an image card", () => {
     ]);
   });
 
-  it("drops the slots once the writer skips", async () => {
+  it("drops the slots once the user skips", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here.", proposedImage: { prompt: "@image_1 at dusk" } });
     await sendTurn();
     expect(slotPins()).toEqual(["@image_1"]);
@@ -1908,7 +1908,7 @@ describe("an image card", () => {
     expect(slots()).toEqual([]);
   });
 
-  it("keeps the references once the writer doesn't generate", async () => {
+  it("keeps the references once the user doesn't generate", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();
     cardButton("Skip")?.click();

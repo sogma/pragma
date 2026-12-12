@@ -96,7 +96,7 @@ export interface ModelProvider {
  * A language model bound to a configured provider. Deliberately excludes the
  * SDK's bare-string form: `generateText({ model: "openai/gpt-5" })` would
  * resolve through Vercel's hosted AI Gateway, a third-party service with its
- * own key and billing, which pragma reaches only as a provider the person
+ * own key and billing, which pragma reaches only as a provider the user
  * adds. Every model call passes an instance built here, from a ResolvedProvider.
  */
 export type ProviderLanguageModel = Exclude<LanguageModel, string>;

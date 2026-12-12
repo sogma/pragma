@@ -9,7 +9,7 @@
 // <select>), so those are matched by value. A model's search stays on raw
 // lines: a model goes on to read and edit the raw file.
 //
-// So does privacy. The Search view is the person searching their own space,
+// So does privacy. The Search view is the user searching their own space,
 // private documents included; a model's search never shows one. Each search
 // holds its own rule rather than taking it as an option a caller could miss.
 import { readFile } from "node:fs/promises";
@@ -168,7 +168,7 @@ const walked = (spaceRoot: string, dir: string) =>
   });
 
 /** Case-insensitive substring search over every file the space tree shows,
- * under `dir` when given, private documents included — this is the person
+ * under `dir` when given, private documents included — this is the user
  * searching their own space, and nothing here reaches a model. Stops at
  * `maxMatches` and says so. */
 export async function searchSpaceContent(

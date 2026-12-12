@@ -206,7 +206,7 @@ describe("runFlowHeadless", () => {
     await expect(runFlowHeadless(space, "../escape.flow.html")).rejects.toThrow();
   });
 
-  // Nobody is there to ask, so a path a wire chose runs only once a person
+  // Nobody is there to ask, so a path a wire chose runs only once a user
   // allowed that one file at the canvas.
   it("reads a path a wire brings, from the Flow's folder, only once that file is granted", async () => {
     mkdirSync(path.join(space, "tools"));

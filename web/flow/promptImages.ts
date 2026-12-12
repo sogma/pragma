@@ -77,7 +77,7 @@ interface HeldImage {
   open?: () => void;
 }
 
-// A chip shows the start of an image's name, the part a person or a model
+// A chip shows the start of an image's name, the part a user or a model
 // wrote; a generated file's name ends in an id. Hover gives the whole path.
 const CHIP_NAME_MAX = 16;
 const chipName = (name: string): string => (name.length > CHIP_NAME_MAX ? `${name.slice(0, CHIP_NAME_MAX)}…` : name);

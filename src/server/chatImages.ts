@@ -111,7 +111,7 @@ export async function makeChatImage(
   }
   const { prompt } = sent;
   const references = sent.kept.map(({ mediaType, data }) => ({ mediaType, data }));
-  // Recorded as the writer named them, the bytes left to where they are kept.
+  // Recorded as the user named them, the bytes left to where they are kept.
   const madeFrom = given.filter((reference) => sent.kept.some((kept) => kept.pin === reference.pin));
   const calledAt = Date.now();
   const logged = (facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) =>

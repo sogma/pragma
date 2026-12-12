@@ -69,7 +69,7 @@ describe("applyRunInputs", () => {
   });
 });
 
-// A Prompt's text and a Choice's pick are values a person sets, so exposing
+// A Prompt's text and a Choice's pick are values a user sets, so exposing
 // them makes a field: an input a caller can pass, never a result.
 describe("a field output", () => {
   const fields: FlowGraph = {

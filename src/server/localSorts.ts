@@ -29,7 +29,7 @@ export interface FolderSortState {
 const sameNames = (a: { name: string }[], b: { name: string }[]) =>
   a.length === b.length && a.every((entry, i) => entry.name === b[i].name);
 
-/** How `dir` lists for a person here: its own order, unless `stored` picks
+/** How `dir` lists for a user here: its own order, unless `stored` picks
  * one that shows it differently. Two manual orders differ by arrangement,
  * any other two by kind, direction or property. A library keeps no order,
  * so it lists by name. */

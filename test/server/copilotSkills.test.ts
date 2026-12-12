@@ -78,7 +78,7 @@ describe("the user's own skills", () => {
     ]);
   });
 
-  // They are the writer's, not the space's: trust is for what a space brings.
+  // They are the user's, not the space's: trust is for what a space brings.
   it("reach it in a space nobody trusted, a name the space has still the space's", async () => {
     turnOnUserSkills();
     expect(await copilotSkills(space, false)).toEqual([

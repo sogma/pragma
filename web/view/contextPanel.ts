@@ -34,7 +34,7 @@ export interface ContextPanelDeps {
    * after the live properties are updated. */
   onPublished(): void;
   /** Brings the Tools tab back into view: a publish can fail after the
-   * person moved to another tab. */
+   * user moved to another tab. */
   reveal(): void;
 }
 

@@ -1,6 +1,6 @@
 // What a Flow's editor can't show as its file says. Each stays in the file
 // and is reported as one of its problems (docs/architecture.md, Feedback and
-// interaction), worded for the person fixing it.
+// interaction), worded for the user fixing it.
 import { FLOW_NODE_REGISTRY, type FlowNodeTypeDefinition, intValue, nodePorts } from "./flowNodes.ts";
 import {
   type FlowEdgeInstance,

@@ -44,7 +44,7 @@ describe("createGitActions", () => {
   });
 
   // The whole point of flush() reporting failure: committing a tree that is
-  // missing the writer's latest edits records a stale copy, and pulling over
+  // missing the user's latest edits records a stale copy, and pulling over
   // it overwrites work that only exists in the save queue.
   it("refuses to run at all when something is still unwritten, naming the file", async () => {
     const action = vi.fn(async () => ({ status: CLEAN }) satisfies GitActionResponse);

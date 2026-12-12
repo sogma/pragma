@@ -186,7 +186,7 @@ async function openSpace(spacePath: string): Promise<void> {
     staticRoot,
     auth: launchToken.auth,
     agentEndpoint,
-    // The desktop app is the writer's own machine, so an OAuth sign-in's
+    // The desktop app is the user's own machine, so an OAuth sign-in's
     // browser is theirs.
     ownMachine: true,
   });

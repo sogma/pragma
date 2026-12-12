@@ -32,7 +32,7 @@ export interface LiveParts {
   aspectRatio?: string;
   stage: string;
   problem: boolean;
-  // Waiting on the person's answer, so drawn still, not spinning.
+  // Waiting on the user's answer, so drawn still, not spinning.
   waiting?: boolean;
 }
 

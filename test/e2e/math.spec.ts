@@ -3,7 +3,7 @@ import { treeRow } from "./tree.ts";
 
 // Math in reading view, typeset by the bundled MathJax: its fonts come from
 // the app's own server, and nothing asks any other, since no data leaves
-// unless the person sets something up.
+// unless the user sets something up.
 test("typesets a note's math in reading view from the app's own files", async ({ page, request, baseURL }) => {
   const name = `math-${Date.now()}.md`;
   const content = "Euler: $e^{i\\pi} + 1 = 0$, not $5 or $10.\n\n$$\n\\int_0^1 x\\,dx = \\tfrac12\n$$\n";

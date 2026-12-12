@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createOutsideEdits } from "../../../web/services/outsideEdits.ts";
 
-// `settled` is each path's revision while nothing of the writer's is on its
+// `settled` is each path's revision while nothing of the user's is on its
 // way to disk; a path missing from it has an edit waiting.
 function setup(open: string[], settled: Record<string, string>) {
   const revisions = new Map(Object.entries(settled));
@@ -38,11 +38,11 @@ describe("outsideEdits", () => {
     expect(tabs.reloadPath).toHaveBeenCalledWith("a.md");
   });
 
-  it("leaves a copy alone when the writer's own save landed during the ask, or an edit started", () => {
+  it("leaves a copy alone when the user's own save landed during the ask, or an edit started", () => {
     const { follower, tabs, revisions } = setup(["a.md", "b.md"], { "a.md": "r1", "b.md": "r1" });
     follower.paths();
-    revisions.set("a.md", "r2"); // the writer's save landed
-    revisions.delete("b.md"); // the writer started typing
+    revisions.set("a.md", "r2"); // the user's save landed
+    revisions.delete("b.md"); // the user started typing
     follower.onRevisions(
       answer([
         ["a.md", "r1"],

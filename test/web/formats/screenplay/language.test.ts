@@ -143,7 +143,7 @@ describe("notes in reading view", () => {
     expect(reading("Snow falls.\n\n[[the end?]]")).toEqual(["Snow falls."]);
   });
 
-  it("keeps blank lines the writer typed", () => {
+  it("keeps blank lines the user typed", () => {
     expect(reading("Snow falls.\n\n[[fix]]\n\n\nLINA\nHi.")).toEqual(["Snow falls.", "", "", "LINA", "Hi."]);
   });
 

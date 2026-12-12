@@ -77,7 +77,7 @@ export function registerStartCommand(program: Command): void {
         staticRoot: BUILT_APP,
         agentEndpoint,
         // The remote-access target serves other devices under a service
-        // account; without it the only client is a browser on the writer's
+        // account; without it the only client is a browser on the user's
         // own machine (see RouteContext.ownMachine, routes/shared.ts).
         ownMachine: !remote,
         auth,

@@ -41,7 +41,7 @@ describe("Settings → AI Models, Log generations", () => {
     expect(toggle()).toBe("true");
   });
 
-  it("clears this space's log only once the writer confirms", async () => {
+  it("clears this space's log only once the user confirms", async () => {
     const asked = bound(false);
     asked.click("setting-clear-generation-log");
     await vi.waitFor(() => expect(asked.confirm).toHaveBeenCalledOnce());

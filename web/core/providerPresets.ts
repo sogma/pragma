@@ -15,7 +15,7 @@ export interface ProviderPreset {
   baseURL: string;
   label: string;
   keyless?: boolean;
-  // Signs in with the person's account instead of taking a key.
+  // Signs in with the user's account instead of taking a key.
   signIn?: boolean;
   discover: DiscoverMode;
 }

@@ -182,7 +182,7 @@ describe("the `/` list with the user's own skills", () => {
     expect(rows()[0].querySelector(".context-menu-detail")?.textContent).toBe("Reviews a draft for pacing.");
   });
 
-  // They are the writer's, so trust holds back only the space's.
+  // They are the user's, so trust holds back only the space's.
   it("offers them in a space nobody trusted, Trust space after them for the space's", async () => {
     const { field } = setup({ trusted: false, user: own });
     await shown(field, "/v");

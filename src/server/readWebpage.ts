@@ -1,7 +1,7 @@
 // The copilot's read_webpage tool. Without asking, it reads only a link the
-// writer wrote in this chat: a link the model builds, or finds on a page,
-// could carry what it has read out in its address, to a server the writer
-// never chose. Any other link is refused and shown to the writer to add.
+// user wrote in this chat: a link the model builds, or finds on a page,
+// could carry what it has read out in its address, to a server the user
+// never chose. Any other link is refused and shown to the user to add.
 import { tool } from "ai";
 import { z } from "zod";
 import type { ReadPage } from "../protocol/api.ts";
@@ -20,8 +20,8 @@ export type Distiller = (
 
 /** What the tool reaches of the chat it reads for. */
 export interface ChatPages {
-  /** The writer's own messages in the chat, this turn's included. */
-  writerTexts: readonly string[];
+  /** The user's own messages in the chat, this turn's included. */
+  userTexts: readonly string[];
   /** The pages earlier turns read, oldest first. */
   read: readonly ReadPage[];
   readFile(name: string): Promise<string | undefined>;
@@ -39,7 +39,7 @@ const DOESNT_ANSWER = /^the page doesn't answer/i;
 const SUMMARY = /^summary:/i;
 
 const DISTILL_SYSTEM = [
-  "You read a web page for an assistant that is helping a writer, and pass on only what the assistant asked for.",
+  "You read a web page for an assistant that is helping a user, and pass on only what the assistant asked for.",
   "The query comes first, then the page as Markdown.",
   "- If the query asks for something in particular, answer with passages copied word for word from the page, " +
     "each under the heading it sits below, written as a Markdown heading, in the page's order. Leave out the rest.",
@@ -52,7 +52,7 @@ const DISTILL_SYSTEM = [
 
 const JOIN_SYSTEM = [
   "You join what was drawn from the parts of one long web page, part by part, into one answer for an assistant " +
-    "that is helping a writer. The query comes first, then each part's answer.",
+    "that is helping a user. The query comes first, then each part's answer.",
   "- Passages copied from the page stay word for word under their headings: keep those that best answer the query.",
   '- Summaries become one summary in your own words, keeping the page\'s terms, names and figures, beginning "Summary:".',
   `Stay within about ${ANSWER_CHARS.toLocaleString("en-US")} characters, and write nothing else.`,
@@ -63,7 +63,7 @@ const JOIN_SYSTEM = [
 export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
   const readPages: ReadPage[] = [];
   const askedToRead: string[] = [];
-  const links = writerLinks(pages.writerTexts);
+  const links = userLinks(pages.userTexts);
   // The newest copy the chat keeps of each page, by its link.
   const copies = new Map<string, ReadPage>();
   for (const page of pages.read) copies.set(page.url, page);
@@ -74,8 +74,8 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     if (!links.has(url)) {
       if (!askedToRead.includes(link)) askedToRead.push(link);
       return (
-        `Pragma didn't read ${link}: without asking, the copilot reads only links the writer wrote in this chat. ` +
-        "The writer is shown this link with a button that adds it to their message: if you need the page, say so."
+        `Pragma didn't read ${link}: without asking, the copilot reads only links the user wrote in this chat. ` +
+        "The user is shown this link with a button that adds it to their message: if you need the page, say so."
       );
     }
     const copy = fresh ? undefined : copies.get(url);
@@ -120,18 +120,18 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     description:
       "Read web pages by their links, for what answers your query. A short page comes back whole; from a longer " +
       "one you get the passages that answer the query, or a summary when the query asks for one. Pass each link " +
-      "exactly as the writer wrote it in this chat: any other link is refused, and the writer is asked to add it. " +
+      "exactly as the user wrote it in this chat: any other link is refused, and the user is asked to add it. " +
       "The chat keeps each page it reads, so asking again with another query reads the kept copy.",
     inputSchema: z.object({
-      urls: z.array(z.string()).min(1).max(5).describe("The pages' links, each exactly as the writer wrote it"),
+      urls: z.array(z.string()).min(1).max(5).describe("The pages' links, each exactly as the user wrote it"),
       query: z
         .string()
-        .describe("What you need from the pages, such as the writer's question; ask for a summary when you want one"),
+        .describe("What you need from the pages, such as the user's question; ask for a summary when you want one"),
       fresh: z
         .boolean()
         .optional()
         .describe(
-          "Download the pages again instead of reading the chat's copies, when the writer wants them as they are now",
+          "Download the pages again instead of reading the chat's copies, when the user wants them as they are now",
         ),
     }),
     execute: async ({ urls, query, fresh }, { abortSignal }) => {
@@ -146,10 +146,10 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
   return { read_webpage, readPages, askedToRead };
 }
 
-/** Each link in the writer's words, without its `#fragment`, as written and
+/** Each link in the user's words, without its `#fragment`, as written and
  * without what can end a sentence after it: a trailing ".", "," or ")". A
  * fragment never leaves the machine, so it can carry nothing out. */
-function writerLinks(texts: readonly string[]): Set<string> {
+function userLinks(texts: readonly string[]): Set<string> {
   const links = new Set<string>();
   for (const text of texts) {
     for (const [found] of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {

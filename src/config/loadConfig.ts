@@ -98,7 +98,7 @@ export interface ApiConfig {
   // Fixed rather than ephemeral, because a harness config names it. Reported
   // rather than scanned-for on a conflict: an address that silently moves
   // breaks every config that already named it — a known failure mode for
-  // local tools that scan upward, and worse than a refusal a person can see.
+  // local tools that scan upward, and worse than a refusal a user can see.
   port?: number;
 }
 
@@ -125,7 +125,7 @@ export interface ApiToken {
 export interface SpaceRecord {
   path: string;
   label?: string;
-  // Whether git may run in this space: undefined until the person is asked,
+  // Whether git may run in this space: undefined until the user is asked,
   // false once they decline. Here rather than in the space, because a space
   // cannot vouch for itself — see docs/architecture.md's Space identity and
   // state ownership section.
@@ -638,7 +638,7 @@ export function findSpaceId(config: PragmaGlobalConfig, spacePath: string): stri
 }
 
 /** The trust recorded for the space at this path: undefined both before the
- * person is asked and for a path the registry doesn't know, so an unregistered
+ * user is asked and for a path the registry doesn't know, so an unregistered
  * space is never trusted. */
 export function spaceTrust(config: PragmaGlobalConfig, spacePath: string): boolean | undefined {
   const id = findSpaceId(config, spacePath);
@@ -855,7 +855,7 @@ export function globalHistoryDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "history");
 }
 
-/** Where a space's Copilot chats are kept, one file each: the writer's own
+/** Where a space's Copilot chats are kept, one file each: the user's own
  * conversations, never inside the space, so no copy or sync of it holds them. */
 export function globalChatSessionsDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "chatSessions");

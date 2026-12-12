@@ -73,7 +73,7 @@ describe("mergeFlowChange", () => {
     expect(merged).toEqual({ graph: live, changes: [], kept: [] });
   });
 
-  it("keeps the writer's value where both changed it, and applies the rest", () => {
+  it("keeps the user's value where both changed it, and applies the rest", () => {
     const live = graph(
       [loadRow, { ...style, config: { ...style.config, text: "Replace" } }, text, loadImage],
       read.edges,
@@ -126,7 +126,7 @@ describe("mergeFlowChange", () => {
   });
 
   describe("a node the change removes", () => {
-    it("stays, with its wires, when the writer edited it since", () => {
+    it("stays, with its wires, when the user edited it since", () => {
       const edited = { ...loadImage, config: { path: "refs/mira-2.png" } };
       const live = graph([loadRow, style, text, edited], read.edges);
       const { graph: merged, changes, kept } = mergeFlowChange(read, proposed, live);
@@ -136,7 +136,7 @@ describe("mergeFlowChange", () => {
       expect(changes.some((change) => change.kind === "removed")).toBe(false);
     });
 
-    it("stays when the writer wired it since", () => {
+    it("stays when the user wired it since", () => {
       const live = graph(read.nodes, [...read.edges, wire("loadImage-4.image", "generateText-3.image_2")]);
       const { graph: merged, kept } = mergeFlowChange(read, proposed, live);
       expect(byId(merged, "loadImage-4")).toEqual(loadImage);
@@ -144,7 +144,7 @@ describe("mergeFlowChange", () => {
       expect(kept).toEqual([{ kind: "node", node: "loadImage-4" }]);
     });
 
-    it("goes when the writer only edited something else", () => {
+    it("goes when the user only edited something else", () => {
       const live = graph([loadRow, style, { ...text, label: "Describe" }, loadImage], read.edges);
       const { graph: merged } = mergeFlowChange(read, proposed, live);
       expect(byId(merged, "loadImage-4")).toBeUndefined();
@@ -152,7 +152,7 @@ describe("mergeFlowChange", () => {
     });
   });
 
-  describe("a node the writer removed since the read", () => {
+  describe("a node the user removed since the read", () => {
     it("stays removed, and the change's wire into it is dropped", () => {
       const theirs = graph(
         [loadRow, { ...style, config: { ...style.config, text: "Prepend" } }, text, loadImage],
@@ -182,7 +182,7 @@ describe("mergeFlowChange", () => {
     });
   });
 
-  it("gives a new node a fresh id when the writer has used its id since, and its wire follows", () => {
+  it("gives a new node a fresh id when the user has used its id since, and its wire follows", () => {
     const writers = node("generateImage-5", { model: "flux" });
     const live = graph([...read.nodes, writers], read.edges);
     const { graph: merged, changes } = mergeFlowChange(read, proposed, live);
@@ -192,7 +192,7 @@ describe("mergeFlowChange", () => {
     expect(merged.edges.at(-1)).toEqual(wire("generateText-3.text", "generateImage-6.prompt"));
   });
 
-  it("takes a new node the writer added the same way, wire and all, as there already", () => {
+  it("takes a new node the user added the same way, wire and all, as there already", () => {
     const live = graph(
       [...read.nodes, portrait],
       [...read.edges, wire("generateText-3.text", "generateImage-5.prompt")],
@@ -203,7 +203,7 @@ describe("mergeFlowChange", () => {
     expect(merged.graph.edges.filter((edge) => edge.target === "generateImage-5")).toHaveLength(1);
   });
 
-  it("keeps the writer's wire into an input both rewired", () => {
+  it("keeps the user's wire into an input both rewired", () => {
     const theirs = graph(read.nodes, [...read.edges.slice(0, 2), wire("loadRow-1.selected", "generateText-3.image_1")]);
     const live = graph(read.nodes, [...read.edges.slice(0, 2), wire("toggle-2.text", "generateText-3.image_1")]);
     const { graph: merged, changes, kept } = mergeFlowChange(read, theirs, live);
@@ -260,13 +260,13 @@ describe("mergeFlowChange", () => {
     const swapped = { ...loadImage, type: "loadVideo", config: { path: "refs/mira.mp4" } };
     const theirs = graph([loadRow, style, text, swapped], read.edges);
 
-    it("is taken whole when the writer left the node alone", () => {
+    it("is taken whole when the user left the node alone", () => {
       const { graph: merged, changes } = mergeFlowChange(read, theirs, read);
       expect(byId(merged, "loadImage-4")).toEqual(swapped);
       expect(changes).toEqual([{ kind: "changed", node: "loadImage-4", values: [{ field: "type" }] }]);
     });
 
-    it("loses whole to an edit the writer made since", () => {
+    it("loses whole to an edit the user made since", () => {
       const live = graph([loadRow, style, text, { ...loadImage, label: "Mira" }], read.edges);
       const { graph: merged, kept } = mergeFlowChange(read, theirs, live);
       expect(byId(merged, "loadImage-4")?.type).toBe("loadImage");
@@ -284,7 +284,7 @@ describe("mergeFlowChange", () => {
     expect(changes).toEqual([{ kind: "graph", field: "runAppModeOrder" }]);
   });
 
-  it("keeps what the writer added since, in its place", () => {
+  it("keeps what the user added since, in its place", () => {
     const added = node("note-9");
     const live = graph([loadRow, added, style, text, loadImage], read.edges);
     const { graph: merged } = mergeFlowChange(read, proposed, live);

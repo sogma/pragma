@@ -19,7 +19,7 @@ const webRoot = path.join(PACKAGE_ROOT, "web");
 // Not `use("/api", ...)`: connect strips the mount prefix from `req.url`, and
 // the route lookup is keyed by the full "/api/..." pathname.
 export function spaceApiPlugin(served: ServedSpace, agentEndpoint?: AgentEndpoint): Plugin {
-  // Dev runs on the writer's own machine, as Electron does (see
+  // Dev runs on the user's own machine, as Electron does (see
   // RouteContext.ownMachine, routes/shared.ts).
   const routes = spaceRoutes(served, { agentEndpoint, ownMachine: true });
 
@@ -60,7 +60,7 @@ export async function createEditorServer(served: ServedSpace, options: EditorSer
     //
     // `forwardConsole` pinned off: Vite turns it on when an AI agent started
     // it, which adds a plugin to the hash of its dependency cache, so an
-    // agent's server and a person's would rebuild the shared cache in turn.
+    // agent's server and a user's would rebuild the shared cache in turn.
     server: { port: options.port, strictPort: true, forwardConsole: false, headers: { ...FRAME_HEADERS } },
   });
 }

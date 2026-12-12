@@ -1,5 +1,5 @@
 // The files the copilot reads as its instructions, and which of a turn's
-// changes therefore wait for the writer. The copilot's tools and its change
+// changes therefore wait for the user. The copilot's tools and its change
 // card both ask here, so what the model is told matches what the card does.
 import { AGENTS_FOLDER, SKILLS_FOLDER, SPACE_SCHEME } from "./agentsAddress.ts";
 import type { TurnChange } from "./api.ts";
@@ -18,7 +18,7 @@ function isSkillPath(path: string): boolean {
   return skills !== undefined && isNamed(agents, AGENTS_FOLDER) && isNamed(skills, SKILLS_FOLDER);
 }
 
-/** Why a change waits for the writer to decide it: it falls outside the
+/** Why a change waits for the user to decide it: it falls outside the
  * chat's folders, it is an `AGENTS.md` or a skill's file, it needs a change
  * that waits, or the mode is Suggesting. The first that holds is the one
  * given, so a change waits in Editing exactly when it has a reason other

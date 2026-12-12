@@ -61,7 +61,7 @@ export interface VideoRequest {
 
 export interface VideoJob {
   operation: VideoOperation;
-  // What the provider changed or ignored, said for a person to read.
+  // What the provider changed or ignored, said for a user to read.
   warnings: string[];
   // What it decided on its own, about settings it wasn't sent.
   notes: string[];

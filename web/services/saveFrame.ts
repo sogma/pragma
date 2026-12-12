@@ -33,7 +33,7 @@ export function frameFileName(typed: string): string {
 }
 
 /** Why `name` can't be saved in a folder whose entries are `taken`, or
- * undefined when it can. A name is never stepped around here: the person
+ * undefined when it can. A name is never stepped around here: the user
  * typed it, so they choose another. */
 export function frameNameRefusal(name: string, taken: readonly string[]): string | undefined {
   if (!name) return "Enter a name.";

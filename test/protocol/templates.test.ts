@@ -169,7 +169,7 @@ describe("filling in {{$title}}", () => {
     expect(fillTemplate("Daily.md", "{{$title}} on {{$date}}\n", { date: OCT_21 })).toBe("{{$title}} on 2026-10-21\n");
   });
 
-  it("fills {{$date:FORMAT}} with the writer's moment", () => {
+  it("fills {{$date:FORMAT}} with the user's moment", () => {
     expect(fillTemplate("Daily.md", "# {{$date:%A, %B %-d}}\n\nAt {{$date:%H:%M}}.\n", { date: OCT_21 })).toBe(
       "# Wednesday, October 21\n\nAt 09:05.\n",
     );

@@ -1,6 +1,6 @@
 // A folder's entries in a sort's order (src/protocol/folderSort.ts): the
 // folder's own, wherever it is listed, and one install's, wherever it is
-// listed for a person (localSorts.ts).
+// listed for a user (localSorts.ts).
 import type { Stats } from "node:fs";
 import path from "node:path";
 import {

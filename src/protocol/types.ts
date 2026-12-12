@@ -71,7 +71,7 @@ export interface ContextMessage {
   text: string;
 }
 
-/** What a generation's `context` pin sent, for the person who started the
+/** What a generation's `context` pin sent, for the user who started the
  * run: the path it was wired, each file sent from the root in the order they
  * went, what the model searched for, and the messages about it. */
 export interface ContextSent {
@@ -207,7 +207,7 @@ const textOrNone = (text: string): string | undefined => (text === "" ? undefine
 const isScalarValue = (value: unknown): boolean =>
   typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
-// A decimal as a person types one: a dot for the fraction, no grouping.
+// A decimal as a user types one: a dot for the fraction, no grouping.
 const DECIMAL = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /** Every type's rules, keyed by the vocabulary, so a type added to it
@@ -565,7 +565,7 @@ export function parseDateTime(raw: string): DateTimeValue | undefined {
 }
 
 /** The moment a `datetime` value names. One with no zone is read in the
- * local zone of whatever reads it, the clock time a person wrote. */
+ * local zone of whatever reads it, the clock time a user wrote. */
 export function dateTimeInstant(value: DateTimeValue): Date {
   const { year, month, day, hour, minute, second, offset } = value;
   if (offset === undefined) {
@@ -587,7 +587,7 @@ function localClock(date: Date): string {
   );
 }
 
-/** A `datetime` value a person sets: the local clock time to the second,
+/** A `datetime` value a user sets: the local clock time to the second,
  * with no zone, `2026-12-11T19:00:00`, so it reads the same on every
  * machine. */
 export function formatDateTime(date: Date): string {

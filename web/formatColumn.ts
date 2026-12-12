@@ -16,7 +16,7 @@ import type { Setting } from "./services/settings.ts";
 
 export interface FormatColumnDeps {
   contextMenu: ContextMenuService;
-  // A command's chord as a person reads it, for a button's tooltip.
+  // A command's chord as a user reads it, for a button's tooltip.
   shortcutFor(command: string): string | undefined;
   // The group's Source mode, which the column offers as ⋮ does.
   sourceMode: { isOn(): boolean; toggle(): void };
@@ -35,7 +35,7 @@ export interface FormatColumnDeps {
 export interface FormatColumn {
   readonly element: HTMLElement;
   // Draws `actions` for `view`, or hides the column for none. `slide` moves
-  // it in or out, for a person's toggle rather than a tab switch.
+  // it in or out, for a user's toggle rather than a tab switch.
   show(target: { view: EditorView; actions: FormatActions } | undefined, slide: boolean): void;
   // Presses each button for what the selection is in now.
   update(): void;

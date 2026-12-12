@@ -32,7 +32,7 @@ export interface ImageRequest {
 export interface ImageResult {
   mediaType: string;
   data: Uint8Array;
-  // What the provider changed or ignored, said for a person to read.
+  // What the provider changed or ignored, said for a user to read.
   warnings: string[];
   // What it decided on its own, about settings it wasn't sent.
   notes: string[];
@@ -133,7 +133,7 @@ export function withListedAspectRatios(
   });
 }
 
-/** What a model changed or ignored, said for a person to read. */
+/** What a model changed or ignored, said for a user to read. */
 export function describeWarning(warning: Awaited<ReturnType<typeof generateImage>>["warnings"][number]): string {
   if ("message" in warning) return warning.message;
   const details = warning.details ? `: ${warning.details}` : "";

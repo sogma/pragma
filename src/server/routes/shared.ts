@@ -27,7 +27,7 @@ export interface RouteContext {
    * that should not offer live control simply passes nothing — the same shape
    * as SpaceSwitcher above. */
   agentEndpoint?: AgentEndpoint;
-  // Whether this host is the writer's own machine: the desktop app,
+  // Whether this host is the user's own machine: the desktop app,
   // `pragma start` and `pragma dev`, not the remote-access target, which
   // serves other devices under a service account. An OAuth sign-in needs it,
   // since its redirect to 127.0.0.1 reaches only a browser on this machine.

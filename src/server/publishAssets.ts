@@ -27,7 +27,7 @@ import { PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
  * that refusal verbatim rather than restating this number when one arrives. */
 const MAX_PUBLISHED_IMAGE_BYTES = 10 * 1024 * 1024;
 
-/** Sizes as a person reads them. Rounded **up**, because the only caller is
+/** Sizes as a user reads them. Rounded **up**, because the only caller is
  * a message contrasting a file against a ceiling: rounding to nearest lets a
  * file a byte over the limit print the same number as the limit, which reads
  * as a contradiction rather than a reason. */
@@ -58,7 +58,7 @@ export interface PublishImage {
   bytes: Uint8Array<ArrayBuffer>;
   references: MarkdownReference[];
   /** Outside the site folder, which is the published tree. Allowed, and
-   * named in the result so a person is told which files leave the site by
+   * named in the result so a user is told which files leave the site by
    * being published rather than finding out from the live page. A library
    * file is always outside. */
   outsideSite: boolean;
@@ -299,7 +299,7 @@ export function rewriteImageEmbeds(markdown: string, images: PublishImage[], ref
 }
 
 /** What the publish reports back about files it did not upload, and about
- * files that were not the site's own. Both are things a person would
+ * files that were not the site's own. Both are things a user would
  * otherwise discover by looking at the live page. */
 export function describeImageNotes(images: PublishImage[], skipped: SkippedEmbed[]): PublishNote[] {
   const notes: PublishNote[] = skipped.map((entry) => ({

@@ -208,7 +208,7 @@ describe("createSetting", () => {
 });
 
 describe("shortcuts", () => {
-  it("round-trips a person's chords by command, an empty list included", () => {
+  it("round-trips a user's chords by command, an empty list included", () => {
     settings.shortcuts.set({ "tab.close": ["Ctrl+Alt+W"], "quickOpen.files": [] });
     expect(JSON.parse(localStorage.getItem("pragma:shortcuts") ?? "")).toEqual({
       "tab.close": ["Ctrl+Alt+W"],

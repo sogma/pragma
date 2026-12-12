@@ -7,7 +7,7 @@ import path from "node:path";
 import { escapesRoot } from "./rootedFiles.ts";
 import { readNamedForPrompt } from "./spaceFiles.ts";
 
-/** A section body's longest, in characters. A model running on the writer's
+/** A section body's longest, in characters. A model running on the user's
  * own machine may have a few thousand tokens for the whole turn. */
 export const CONTEXT_SECTION_LIMIT = 8000;
 

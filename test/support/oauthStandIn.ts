@@ -98,7 +98,7 @@ export async function startOAuthStandIn(): Promise<OAuthStandIn> {
         redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
         if (standIn.denyConsent) {
           redirect.searchParams.set("error", "access_denied");
-          redirect.searchParams.set("error_description", "The person declined");
+          redirect.searchParams.set("error_description", "The user declined");
         } else {
           const code = `code-${standIn.authorizeRequests.length}`;
           codes.set(code, {

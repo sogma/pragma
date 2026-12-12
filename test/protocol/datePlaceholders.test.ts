@@ -89,7 +89,7 @@ describe("filling placeholders", () => {
     expect(fillDates("{{$date}} {{$DATE}} {{$Date:%A}}", NOV_9)).toBe("2026-11-09 2026-11-09 Monday");
   });
 
-  // A bare name is a person's own, such as a Template Variables slot's.
+  // A bare name is a user's own, such as a Template Variables slot's.
   it("fills a date only where a $ marks it", () => {
     expect(fillDates("{{date}} {{Date:%A}} {{$date}}", NOV_9)).toBe("{{date}} {{Date:%A}} 2026-11-09");
   });

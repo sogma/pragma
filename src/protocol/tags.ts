@@ -44,7 +44,7 @@ export function unmarkedTagName(value: string): string {
   return value.trim().replace(/^#/, "");
 }
 
-/** The tag `value` names, as a file or a person writes it, or undefined for
+/** The tag `value` names, as a file or a user writes it, or undefined for
  * a value that names none. */
 export function tagNameOf(value: string): string | undefined {
   const name = unmarkedTagName(value);

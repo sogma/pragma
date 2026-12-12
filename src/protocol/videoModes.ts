@@ -1,7 +1,7 @@
 // A video model's task modes, in each spelling a provider's catalog writes
 // them, and what a node's inputs say about them: the one they ask for, and
 // why a picked one can't take them. A `mode` naming none of these is a
-// quality tier, and is left to the person.
+// quality tier, and is left to the user.
 
 const TEXT = ["text-to-video", "t2v"];
 const FRAMES = ["image-to-video"];
@@ -22,7 +22,7 @@ export function isTaskModes(modes: readonly string[]): boolean {
 
 /** The mode the inputs ask for among a model's own options: references, then
  * frames, then text alone. Never an edit or an extension, which only a
- * person's pick asks for; undefined when the model lists no such task. */
+ * user's pick asks for; undefined when the model lists no such task. */
 export function taskMode(modes: readonly string[], inputs: Omit<WiredInputs, "clips">): string | undefined {
   const asked = inputs.references ? REFERENCES : inputs.frames ? FRAMES : TEXT;
   return asked.find((spelling) => modes.includes(spelling));

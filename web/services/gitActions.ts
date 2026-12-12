@@ -5,7 +5,7 @@
 // After, whatever changed on disk is read back into the open panes and the
 // tree. Without that, pulling an edit to an open note and typing once
 // reverts it locally, and the next Sync pushes the reversion under the
-// writer's name.
+// user's name.
 import type { GitActionResponse, GitStatus } from "../core/apiClient.ts";
 import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
 
@@ -53,7 +53,7 @@ export function createGitActions(deps: GitActionsDeps): GitActions {
 
       const unsaved = await deps.flushPendingSave();
       if (unsaved) {
-        // Nothing here is safe on a tree that doesn't have the writer's
+        // Nothing here is safe on a tree that doesn't have the user's
         // latest edits in it: a commit would record a stale copy, and a pull
         // would overwrite work that is still only in the queue.
         deps.onError(describeUnsaved(unsaved, "syncing"));

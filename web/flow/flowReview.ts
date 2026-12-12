@@ -1,4 +1,4 @@
-// A copilot change drawn on the canvas, for the writer to take or leave
+// A copilot change drawn on the canvas, for the user to take or leave
 // whole: Changes marks what it adds, removes and changes over the live graph,
 // Result shows the graph Accept leaves. The canvas takes no edit while the
 // change waits, so what is drawn is what Accept lands.
@@ -24,8 +24,8 @@ type Tag = "added" | "removed" | "changed" | "kept";
 const TAG_TEXT: Record<Tag, string> = { added: "Added", removed: "Removed", changed: "Changed", kept: "Yours kept" };
 
 // What one node shows: its tags, the old value of each config key the
-// change sets, the keys whose value stayed the writer's, and whether the
-// writer kept anything no field shows.
+// change sets, the keys whose value stayed the user's, and whether the
+// user kept anything no field shows.
 interface NodeMarks {
   tags: Set<Tag>;
   was: Map<string, unknown>;
@@ -156,7 +156,7 @@ function drawingOf(merge: FlowMerge, live: FlowGraph): Drawing {
 
   const mergedById = new Map(merge.graph.nodes.map((node) => [node.id, node]));
   // What each node's line says: how it came or went, else whether the
-  // writer's value stayed, else what changed on it.
+  // user's value stayed, else what changed on it.
   const lineOf = (node: FlowNodeInstance, { tags }: NodeMarks): Pick<ProposalLine, "said" | "kind"> => {
     if (tags.has("added")) return { kind: "added", said: "added" };
     if (tags.has("removed")) return { kind: "removed", said: "removed" };

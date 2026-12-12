@@ -1,7 +1,7 @@
 // Where a space's generation log is kept: host state in the space's own host
 // folder, never inside the space (docs/architecture.md, Space identity and
 // state ownership), one file of lines per local day, readable only by the
-// person's own account.
+// user's own account.
 import { appendFile, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { withHostStateLock } from "../config/hostStateFile.ts";

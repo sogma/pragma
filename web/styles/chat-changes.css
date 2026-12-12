@@ -127,7 +127,7 @@ button.chat-change-open:hover:not(:disabled) {
 }
 
 /* What became of a row, in the message levels: green applied, amber a
-   change that met the writer's own or wasn't written, dimmed declined. */
+   change that met the user's own or wasn't written, dimmed declined. */
 .chat-change-state-icon {
   width: 12px;
   height: 12px;
@@ -346,7 +346,7 @@ button.chat-change-line:hover {
 }
 
 /* What became of the change, under the heading: green applied, amber a
-   change that met the writer's own, muted otherwise. */
+   change that met the user's own, muted otherwise. */
 .proposal-outcome {
   display: flex;
   align-items: center;

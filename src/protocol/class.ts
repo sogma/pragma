@@ -30,7 +30,7 @@ import { worldFolders } from "./worldNames.ts";
 export const ROW_KINDS = ["note", "screenplay", "table", "image", "video", "pdf"] as const;
 export type RowKind = (typeof ROW_KINDS)[number];
 
-/** Each kind as `file.kind` reads it, the name a person sees: a rule
+/** Each kind as `file.kind` reads it, the name a user sees: a rule
  * matches it in any case, so `table` still names a Table. */
 export const KIND_NAMES: Readonly<Record<RowKind, string>> = {
   note: "Note",

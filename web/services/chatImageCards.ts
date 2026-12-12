@@ -1,4 +1,4 @@
-// A chat's image card: the copilot's prompt for the writer to change, the
+// A chat's image card: the copilot's prompt for the user to change, the
 // images it is made from, the image model, the aspect ratio and Generate,
 // each image made a tile under them. A reopened chat's card keeps its tiles
 // but not Generate.
@@ -444,7 +444,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
     decline.addEventListener("click", () => {
       closed = true;
       label.textContent = NOT_GENERATED.join("");
-      place.keep(NOT_GENERATED, "(The writer decided not to generate the image.)");
+      place.keep(NOT_GENERATED, "(The user decided not to generate the image.)");
       prompt.readOnly = true;
       problem?.remove();
       references.lock();

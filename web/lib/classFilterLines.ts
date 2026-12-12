@@ -1,4 +1,4 @@
-// A Class's filter lines as a person edits them: Where property, test and
+// A Class's filter lines as a user edits them: Where property, test and
 // values, then "and" for each line after, with + Add filter. The Class pane's
 // Filter popover and a Load Class node's filter popover both build theirs
 // here, so a line reads and offers the same tests in either.
@@ -57,7 +57,7 @@ export function keyType(key: string, types: readonly TableColumn[]): FieldValueT
   return (types.find(named) ?? FILE_FIELDS.find(named))?.type;
 }
 
-/** A rule as a person reads it, for a chip: "status is approved". A file's
+/** A rule as a user reads it, for a chip: "status is approved". A file's
  * own fact is named as its field is, field or not; `types` are the ones the
  * Class's context gives its keys. */
 export function describeRule(

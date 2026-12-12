@@ -46,7 +46,7 @@ export interface MenuItem {
   // there too, where the picker's values are radio items.
   toggle?: boolean;
   // Shown but not pickable — for a choice the context rules out, where
-  // hiding it would leave the person guessing why. Absent means pickable.
+  // hiding it would leave the user guessing why. Absent means pickable.
   disabled?(context: CommandContext, arg: unknown): boolean;
   // A flyout; shown only when at least one child resolves. Built per open
   // when what it holds depends on the argument.

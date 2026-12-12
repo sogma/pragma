@@ -1,7 +1,7 @@
 // What the copilot did with web pages in a turn, shown under its reply: the
 // pages it read, each opening in the browser, and the links it asked to read
-// that the writer never wrote, each in full, so whatever was stuffed into one
-// is plain to see, with a button that adds it to the writer's message.
+// that the user never wrote, each in full, so whatever was stuffed into one
+// is plain to see, with a button that adds it to the user's message.
 import type { ReadPage } from "../../src/protocol/api.ts";
 import { el } from "../lib/dom.ts";
 import { markExternalLink } from "../lib/externalLinks.ts";

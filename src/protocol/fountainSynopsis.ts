@@ -1,5 +1,5 @@
 // docs/protocol.md's Descriptions, for a Fountain screenplay: its synopsis
-// lines (`= …`), the writer's one-line blurbs Fountain never prints, and the
+// lines (`= …`), the user's one-line blurbs Fountain never prints, and the
 // first one with text as the file's description. Pure string work, so the
 // server's cards, the client's links and reading view agree on every line.
 //

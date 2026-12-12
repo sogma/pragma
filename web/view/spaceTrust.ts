@@ -1,4 +1,4 @@
-// Space trust: git runs only in a space the person has said they trust, since
+// Space trust: git runs only in a space the user has said they trust, since
 // a repository's own settings can make git run any program
 // (docs/architecture.md's Space identity and state ownership), and its skills
 // reach the copilot only there, since a skill can steer it.

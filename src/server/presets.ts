@@ -28,7 +28,7 @@ import { namedEntryPath, PathAccessError, resolveHeldPath } from "./rootedFiles.
 import { changeEntryListFile } from "./spaceFiles.ts";
 import { buildTree, spaceListing } from "./tree.ts";
 
-/** A folder the list can't take as asked, in the person's words. */
+/** A folder the list can't take as asked, in the user's words. */
 export class PresetRefusal extends Error {}
 
 const PRESETS_FILE: EntryListFileKind = {

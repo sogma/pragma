@@ -389,7 +389,7 @@ export function isForeignRootTab(tab: { kind: string; path?: string }): boolean 
   return tab.path !== undefined && isLibraryPath(tab.path);
 }
 
-/** Where a file in the trash sits, for a person to read: no operation takes
+/** Where a file in the trash sits, for a user to read: no operation takes
  * it as a path, since the trash names its entries bare. */
 export function trashedPath(name: string): string {
   return `${TRASH_FOLDER}/${name}`;
@@ -636,7 +636,7 @@ export function draggedPathInFlight(): RootedPath | undefined {
 }
 
 /** Whether a drop is one of Pragma's own entry drags, which name a file a
- * person picked from what this window shows, rather than text that only reads
+ * user picked from what this window shows, rather than text that only reads
  * as a path: a link dragged out of a note, or a drag from another app. Only
  * the first stands for consent. Read during the drop: its drag end clears it. */
 export function isEntryDrop(event: DragEvent): boolean {
@@ -647,7 +647,7 @@ export function isEntryDrop(event: DragEvent): boolean {
 
 /** What a drop target that only understands the space should say when it is
  * handed a library path. One message in one place, because every such target
- * refuses for the identical reason and a person dragging between panels
+ * refuses for the identical reason and a user dragging between panels
  * should not get a different explanation per drop zone. */
 export const LIBRARY_DROP_REFUSAL =
   "A library file can only go in a note, a media field, a Load Image node or a Prompt.";

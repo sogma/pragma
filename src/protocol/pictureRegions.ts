@@ -1,4 +1,4 @@
-// The pictures a writer adds to a copilot turn, and the regions they select
+// The pictures a user adds to a copilot turn, and the regions they select
 // on one: each a box in fractions of the picture as it shows, its orientation
 // applied, and an optional label. The prompt names a picture `@image_1`, and
 // a region by its mention, the label folded to lowercase letters, digits and
@@ -13,7 +13,7 @@ import { rasterImageMediaTypeForPath } from "./types.ts";
 export type RegionBox = readonly [number, number, number, number];
 
 export interface PictureRegion {
-  /** What the writer called it; left out, it goes by its number. */
+  /** What the user called it; left out, it goes by its number. */
   label?: string;
   box: RegionBox;
 }

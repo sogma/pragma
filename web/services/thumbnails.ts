@@ -47,7 +47,7 @@ export function fitWithin(width: number, height: number, edge: number): { width:
 }
 
 // Seconds into a clip the frame comes from: far enough to clear a fade from
-// black, near enough to the start to be the shot a person remembers.
+// black, near enough to the start to be the shot a user remembers.
 export function frameTime(duration: number): number {
   return Number.isFinite(duration) && duration > 0 ? Math.min(duration * 0.1, 10) : 0;
 }

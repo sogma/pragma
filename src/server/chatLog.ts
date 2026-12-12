@@ -26,7 +26,7 @@ import { isReadPages, pagesHandedBack } from "./readPages.ts";
 /** One line of a chat's log. `at` is when it happened, in milliseconds since
  * the epoch. A card's latest words replace its earlier ones where the card
  * first appeared; a note goes to the model at the end of the reply before it.
- * A title the writer gives wins over the model's, whichever came last. An
+ * A title the user gives wins over the model's, whichever came last. An
  * image made from a card, and a copy of one saved, reach the model as notes.
  *
  * `allowed` and `disallowed` give and take back a folder the chat may change
@@ -277,7 +277,7 @@ export function chatScope(events: readonly ChatEvent[]): string {
   return scope;
 }
 
-/** The folders the writer let the chat change besides its own, oldest
+/** The folders the user let the chat change besides its own, oldest
  * first, whether or not each is there now. */
 export function chatAllowances(events: readonly ChatEvent[]): string[] {
   const folders: string[] = [];
@@ -392,7 +392,7 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
   return entries;
 }
 
-// The files the writer added to the chat, by name, in the order added.
+// The files the user added to the chat, by name, in the order added.
 const addedFiles = (events: readonly ChatEvent[]): string[] =>
   events.flatMap((event) =>
     event.type === "asked" ? (event.attached ?? []).flatMap((each) => ("file" in each ? [each.file] : [])) : [],
@@ -455,27 +455,27 @@ function attachedLater(
   const mentions = attachmentMentions(attached);
   const regions = regionsInWords(attached, mentions);
   return attached.map((each, at) => {
-    const selected = regions[at] ? ` The writer selected regions on it: ${regions[at]}.${REGION_BOXES}` : "";
+    const selected = regions[at] ? ` The user selected regions on it: ${regions[at]}.${REGION_BOXES}` : "";
     const named = inTheMessage(mentions[at]);
     if ("path" in each) {
       const link = linkTo(each.path);
       const what = each.folder ? "the folder" : "";
-      return `(The writer attached ${what}${what && " "}\`${each.path}\`${named}.${link ? ` Its link is ${link}.` : ""}${selected})`;
+      return `(The user attached ${what}${what && " "}\`${each.path}\`${named}.${link ? ` Its link is ${link}.` : ""}${selected})`;
     }
     if (!isChatTextFile(each.file)) {
-      return `(The writer added the image "${each.file}" to this chat${named}. It's kept with this chat, not in the space.${selected})`;
+      return `(The user added the image "${each.file}" to this chat${named}. It's kept with this chat, not in the space.${selected})`;
     }
     const text = fileText(each.file);
     return text === undefined
-      ? `(The writer added "${each.file}" to this chat, which no longer keeps it.)`
-      : attachedText(`The file "${each.file}" the writer added to this chat:`, text);
+      ? `(The user added "${each.file}" to this chat, which no longer keeps it.)`
+      : attachedText(`The file "${each.file}" the user added to this chat:`, text);
   });
 }
 
 /** The conversation as the model reads it on the next turn. A reply that
- * never came stands as its reason, in parentheses. A note on what the writer
+ * never came stands as its reason, in parentheses. A note on what the user
  * decided joins the reply before it, never a turn of its own, which would
- * put two of the writer's turns in a row; with no reply before it, it is
+ * put two of the user's turns in a row; with no reply before it, it is
  * dropped. A failed turn leaves its message standing alone.
  *
  * A saved copy's note, and a reference's, carries the link `linkTo` writes
@@ -518,15 +518,13 @@ export function modelHistory(
         break;
       case "image":
         note(
-          `(The writer generated an image on ${event.model} from the prompt "${event.prompt}"` +
+          `(The user generated an image on ${event.model} from the prompt "${event.prompt}"` +
             `${madeFrom(event.references, linkTo)}. It's kept with this chat as "${event.name}", not in the space.)`,
         );
         break;
       case "saved": {
         const link = linkTo(event.path);
-        note(
-          `(The writer saved a copy of "${event.image}" at \`${event.path}\`.${link ? ` Its link is ${link}.` : ""})`,
-        );
+        note(`(The user saved a copy of "${event.image}" at \`${event.path}\`.${link ? ` Its link is ${link}.` : ""})`);
         break;
       }
     }

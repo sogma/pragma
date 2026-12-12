@@ -56,7 +56,7 @@ export interface PickerDeps {
   // A checked, immediate save — needed before a read whose grant the
   // server checks against the graph as it is on disk.
   saveGraphNow(): Promise<boolean>;
-  // `consented` skips the prompt for a path the writer just dragged in — the
+  // `consented` skips the prompt for a path the user just dragged in — the
   // drag is the consent (docs/protocol.md, Permission model). Never pass it
   // for a path that came from the saved file rather than a live gesture.
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;

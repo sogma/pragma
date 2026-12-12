@@ -1,5 +1,5 @@
 // The files a chat keeps besides its log: the images made in it and the files
-// a writer adds to a turn from outside the space. A chat keeps a raster
+// a user adds to a turn from outside the space. A chat keeps a raster
 // image, which the copilot looks at, or a text file it reads: Markdown, plain
 // text, CSV or HTML. Read alike by the host that keeps one and the composer
 // that refuses any other kind before it is sent.
@@ -12,10 +12,10 @@ const TEXT_MEDIA_TYPES: Record<string, string> = {
   ".html": "text/html",
 };
 
-/** The most bytes a chat keeps of one image a writer adds. */
+/** The most bytes a chat keeps of one image a user adds. */
 export const CHAT_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
-/** The most bytes a chat keeps of one text file a writer adds. */
+/** The most bytes a chat keeps of one text file a user adds. */
 export const CHAT_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 
 /** The most things one turn carries. */

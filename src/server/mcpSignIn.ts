@@ -30,7 +30,7 @@ import type { McpSignInStatus } from "../protocol/api.ts";
 import { type CallbackOutcome, createLoopbackCallbacks } from "./loopbackCallback.ts";
 
 /**
- * OAuth sign-in for an HTTP MCP connection. The person approves in their own
+ * OAuth sign-in for an HTTP MCP connection. The user approves in their own
  * browser, the redirect lands on a loopback listener that is open only while
  * a sign-in is pending, and the result rests in the credential store. The
  * SDK does the protocol: discovery, dynamic registration, PKCE and the code
@@ -360,7 +360,7 @@ export function createMcpSignIns(options: McpSignInOptions = {}): McpSignIns {
           }));
         },
         // Never the stored tokens: given a refresh token, the SDK would refresh
-        // it rather than start the sign-in the person asked for.
+        // it rather than start the sign-in the user asked for.
         tokens: () => undefined,
         saveTokens: async (tokens) => {
           await save(
@@ -524,7 +524,7 @@ export function createMcpSignIns(options: McpSignInOptions = {}): McpSignIns {
         if (!endpoint) throw new Error(`${target.label} needs an http or https URL.`);
         const slot = slotOf(target);
         // Checked before the browser opens: tokens that can't be saved would
-        // be lost after the person approved.
+        // be lost after the user approved.
         const possible = await credentialStore().canSave(slot);
         if (!possible.ok) throw new Error(possible.refused.message);
         // The claim keeps what the record holds, so a server stays signed in

@@ -534,7 +534,7 @@ describe("runToolkitAction in a Table", () => {
   });
 
   // Each write is told as it lands, so the Table the click was made in reads
-  // it again under the person's ticks.
+  // it again under the user's ticks.
   it("writes back into each selected row, telling the window of every write", async () => {
     answer(200, { path: "shots.table.html" });
     try {

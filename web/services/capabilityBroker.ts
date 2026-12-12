@@ -42,7 +42,7 @@ export interface BrokerSubject {
   readonly name: string;
   // Declared capabilities, read fresh each time: a flow's follow its graph.
   capabilities(): BrokerCapability[];
-  // Grown in place as the writer approves prompts this session.
+  // Grown in place as the user approves prompts this session.
   readonly grantedCapabilities: Set<string>;
   // A Flow's leave to run with nobody watching, which the Permissions panel
   // shows beside its capabilities. Absent for a kind that has no such run.
@@ -87,7 +87,7 @@ const rowTarget = (path: string | undefined): string | undefined =>
     ? folderTitle(path)
     : (rootTitle(path) ?? shown(path));
 
-// What each capability asks for, in the writer's terms: the words after
+// What each capability asks for, in the user's terms: the words after
 // "Grant <Flow> permission to". A path it names goes on the line below. A
 // kind adds its vocabulary here, not a prompt of its own.
 const PROMPT_ACTIONS: Record<string, string> = {
@@ -148,7 +148,7 @@ const LIST_ACTIONS: Record<string, string> = {
 };
 
 // A read of a library's file is named as one, not left to the path: a prompt
-// is the one moment a person decides whether reaching outside the space is
+// is the one moment a user decides whether reaching outside the space is
 // meant.
 const readsLibrary = (capability: BrokerCapability): boolean =>
   capability.type === "readFile" && capability.path !== undefined && isLibraryPath(capability.path);
@@ -253,7 +253,7 @@ export function capabilityListPrompt(
 }
 
 /** What a run's ask came to: whether the run may start, and the keys the
- * person was asked for, empty when the run held every grant already. */
+ * user was asked for, empty when the run held every grant already. */
 export interface RunAsk {
   allowed: boolean;
   asked: readonly string[];
@@ -282,7 +282,7 @@ export interface CapabilityBroker {
   // moved on meanwhile. A failed grant shows in the dialog and leaves it open.
   // `subject` defaults to the current one.
   //
-  // `consented` skips the prompt for a capability the writer already granted
+  // `consented` skips the prompt for a capability the user already granted
   // by a physical act naming that exact target (dragging a file onto a
   // canvas — docs/protocol.md, Permission model); it still writes a normal,
   // revocable grant.
@@ -309,7 +309,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   let openDialog: DialogHandle | undefined;
   // Settles when the Permissions panel closes; a queued prompt waits for
   // it rather than replacing it, since opening the panel while prompts
-  // are queued is exactly when the writer wants to see what's granted.
+  // are queued is exactly when the user wants to see what's granted.
   let panelClosed: Promise<void> = Promise.resolve();
 
   function closeDialogs(): void {
@@ -331,7 +331,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   }
 
   // Writes the grant down. Reached only from a human act — the prompt's
-  // Allow, or a `consented` caller naming the same target the writer just
+  // Allow, or a `consented` caller naming the same target the user just
   // pointed at — never from a document asking on its own behalf.
   async function record(target: BrokerSubject, capability: BrokerCapability): Promise<void> {
     await deps.grant(target.kind, target.path, capability.key);
@@ -486,7 +486,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     if (target.unattended) list.append(unattendedRow(target, target.unattended, list, error));
   }
 
-  // Granted here and nowhere else: the one place a person is looking at what
+  // Granted here and nowhere else: the one place a user is looking at what
   // this Flow does, rather than a global switch blessing every Flow at once.
   function unattendedRow(
     target: BrokerSubject,

@@ -1,6 +1,6 @@
 // A Flow, Table, Class or Applet the copilot proposes, checked before the
-// writer sees it: a problem goes back to the model, which can fix it within
-// the turn, so what reaches the writer opens as it says. What the host
+// user sees it: a problem goes back to the model, which can fix it within
+// the turn, so what reaches the user opens as it says. What the host
 // derives from the space, it fills in as a Flow's editor would on opening the
 // file. Anything else passes as written.
 import { readFile, stat } from "node:fs/promises";
@@ -53,7 +53,7 @@ export interface ProposedEntries {
 }
 
 export interface CheckedProposal {
-  /** The file as the writer will see it. */
+  /** The file as the user will see it. */
   content: string;
   /** Why it can't be proposed; empty when it can. */
   problems: string[];
@@ -74,7 +74,7 @@ interface Lookup {
 
 /** `before` is the file a proposal replaces, when it replaces one. An edit
  * answers only for the problems it adds: what the file already had is the
- * writer's to fix, and no reason to refuse the change they asked for. */
+ * user's to fix, and no reason to refuse the change they asked for. */
 export async function checkProposal(
   spaceRoot: string,
   relativePath: string,

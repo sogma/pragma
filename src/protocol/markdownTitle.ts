@@ -35,7 +35,7 @@ const MARK_TYPES = [
 ];
 
 // Runs of ASCII blanks and line breaks fold to one space, as a Setext title's
-// lines join. A no-break or other Unicode space is the writer's and stays.
+// lines join. A no-break or other Unicode space is the user's and stays.
 const BLANKS = /[ \t\r\n]+/g;
 
 /** `text` as a title reads: each run of spaces, tabs and line breaks one

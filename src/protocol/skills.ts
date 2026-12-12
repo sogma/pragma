@@ -1,7 +1,7 @@
 // The Agent Skills format (agentskills.io/specification): a skill is a
 // folder holding SKILL.md, whose frontmatter names the skill and says when
 // to use it. These are the rules a skill can break that agents would refuse
-// or misread it for, worded for the person who will fix them.
+// or misread it for, worded for the user who will fix them.
 import type { SkillEntry } from "./api.ts";
 import { entryNameKey } from "./entryName.ts";
 import { readFrontmatter } from "./frontmatter.ts";

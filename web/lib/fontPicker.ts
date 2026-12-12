@@ -26,7 +26,7 @@ export type MeasureText = (text: string, font: string) => number;
 /** The fonts installed here, and what this browser can draw of them. */
 export interface InstalledFonts {
   // The installed families, sorted, listed once; undefined where the
-  // browser can't list them or the person said no. A browser that asks
+  // browser can't list them or the user said no. A browser that asks
   // first asks only from a click, so the first call must come from one.
   list(): Promise<string[] | undefined>;
   // Lists and measures the fonts before the menu needs them, a few at a
@@ -208,7 +208,7 @@ export function fontMenuItems(menu: FontMenu, installed: string[] | undefined, q
   const families = (installed ?? []).filter((family) => !builtInNames.has(family.toLowerCase()));
   const listed = new Set([...builtInNames, ...families.map((family) => family.toLowerCase())]);
   const stored = menu.stored.toLowerCase();
-  // A family's case is the person's to type: CSS matches names without it.
+  // A family's case is the user's to type: CSS matches names without it.
   const row = (choice: FontChoice, group: string, detail?: string): MenuItem => ({
     label: choice.label,
     font: choice.font,

@@ -1,4 +1,4 @@
-// A copilot change drawn on the Table shown, for the writer to take or leave
+// A copilot change drawn on the Table shown, for the user to take or leave
 // whole: Changes marks what it adds, removes and changes over the live rows,
 // Result shows the Table Accept leaves, what it adds in green. Drawn as a
 // list that takes no edit, so what is drawn is what Accept lands.
@@ -19,8 +19,8 @@ interface Mark {
 }
 
 // What the change does to one entry: how it came or went, else whether the
-// writer kept anything of theirs; the cells it sets, and those it left the
-// writer's.
+// user kept anything of theirs; the cells it sets, and those it left the
+// user's.
 interface EntryMarks {
   tag: Tag;
   changed: CellChange[];

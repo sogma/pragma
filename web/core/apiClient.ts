@@ -1376,7 +1376,7 @@ export async function putFile(
 ): Promise<PutFileResponse> {
   // A failed write throws, like every other call here. Everything that
   // writes a document goes through saveQueue, which catches this and retries
-  // — or, for a SaveConflictError, holds the content until the writer
+  // — or, for a SaveConflictError, holds the content until the user
   // decides.
   //
   // A skill's file saves through the skills' route, as /api/file refuses a
@@ -1668,7 +1668,7 @@ export async function sandboxGenerate(
 }
 
 // What a generation's context would send from, asked before the call so a
-// run can ask its person once for every scope not yet allowed.
+// run can ask the user once for every scope not yet allowed.
 export async function sandboxContextScopes(
   kind: SandboxKind,
   path: string,
@@ -1880,7 +1880,7 @@ export async function postChatImage(body: ChatImageRequestBody, signal?: AbortSi
   });
 }
 
-/** Keeps a file the writer added with a chat, answering with the name the
+/** Keeps a file the user added with a chat, answering with the name the
  * chat keeps it under. */
 export async function postChatFile(chat: string, file: File): Promise<string> {
   const query = new URLSearchParams({ id: chat, name: file.name });

@@ -1,5 +1,5 @@
 // Settings → Shortcuts: every command the palette lists, the chords that run
-// it, and a person's own chords in place of its defaults. A chord another
+// it, and a user's own chords in place of its defaults. A chord another
 // listed command also has, or one the document editor takes first, is
 // marked rather than refused: two commands that never apply at once can
 // share a chord.

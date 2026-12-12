@@ -225,7 +225,7 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
     const list = finished.get(path) ?? [];
     const fresh = jobs.filter((job) => !isLive(job) && !list.some((seen) => seen.id === job.id));
     finished.set(path, [...fresh, ...list]);
-    // Cancelling is the person's own doing, so it needs no notice.
+    // Cancelling is the user's own doing, so it needs no notice.
     for (const job of fresh) if (!job.delivered && job.stage !== "cancelled") tell(path, job);
     for (const job of running) {
       const key = `${job.id}\n${job.problem ?? ""}`;

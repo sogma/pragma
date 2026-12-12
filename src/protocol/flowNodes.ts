@@ -42,7 +42,7 @@ export type WiredPin = WiredAccess | GenerationUse | "class" | "context";
 
 /** What a node does with the file its path names: reads or writes it,
  * generates into it, reads the rows of the Class it is, or only shows it to
- * the person who started the run, which asks for nothing. */
+ * the user who started the run, which asks for nothing. */
 export type PathUse = WiredAccess | GenerationUse | "class" | "show";
 
 /** Where a node puts the text it adds: before what it adds it to, or after. */
@@ -222,7 +222,7 @@ export interface FlowNodeTypeDefinition {
   // (e.g. "ai"/"llm" for generateText). Display-only, like `category`.
   keywords?: string[];
   // The output that passes on the node's own `config[id]` unchanged, the
-  // value a person types or picks. Exposing it makes a form field and a run
+  // value a user types or picks. Exposing it makes a form field and a run
   // input, not a result: shown as a result it could only echo the form. A
   // wire into an input of the same id stands in for that value, and the
   // output is then a result.
@@ -231,7 +231,7 @@ export interface FlowNodeTypeDefinition {
 
 // A built-in port is named once: its id, lowercase snake_case, is also the
 // label its pin shows, so the two never drift apart. A description goes only
-// where the pin's name, its node and its field leave out something a person
+// where the pin's name, its node and its field leave out something a user
 // wiring it would get wrong. A tooltip on every pin is one nobody reads.
 function builtInPort(id: string, type: FlowPortType, description?: string): FlowPort {
   return { id, type, label: id, ...(description ? { description } : {}) };
@@ -1673,8 +1673,8 @@ const currentDocument: FlowNodeTypeDefinition = {
 };
 
 /** Proposes its input in place of the selection the run started with, drawn
- * over the document for the writer to accept or reject; given `options`, the
- * writer steps through them and accepts one. Declares nothing: the writer's
+ * over the document for the user to accept or reject; given `options`, the
+ * user steps through them and accepts one. Declares nothing: the user's
  * accept is the consent, as a pick in a host-rendered picker is. An ending:
  * where a click's text goes. */
 const replaceSelection: FlowNodeTypeDefinition = {
@@ -2279,7 +2279,7 @@ export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string)
 }
 
 /** What a Flow's Permissions lists: the capabilities its config derives,
- * then the wired paths a person has allowed that its wires could use now.
+ * then the wired paths a user has allowed that its wires could use now.
  * A wired grant is no declaration, so without these rows it could be neither
  * seen nor revoked. */
 export function flowPermissionRows(

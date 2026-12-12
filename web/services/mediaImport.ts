@@ -26,7 +26,7 @@ export interface DroppedImportResult {
   refused: string[];
   /** Names whose request failed, with the server's reason. */
   failed: { name: string; reason: string }[];
-  /** True when the person stopped it: whatever had not started was skipped. */
+  /** True when the user stopped it: whatever had not started was skipped. */
   cancelled: boolean;
 }
 
@@ -57,7 +57,7 @@ export async function importDroppedFiles(
   if (media.length === 0) return result;
 
   // One dialog for the whole batch, and one cancel: it aborts the upload in
-  // flight and skips the rest, since a person who stopped the first take
+  // flight and skips the rest, since a user who stopped the first take
   // did not mean to sit through the other nine. The dialog stays open until
   // the loop closes it, so closing it by any route is a cancel, never a
   // silent detachment from an upload still running.
@@ -120,7 +120,7 @@ export async function importDroppedFiles(
   return result;
 }
 
-/** What to tell the person once the drop has settled, or undefined when
+/** What to tell the user once the drop has settled, or undefined when
  * everything landed. Refusals and failures are one message: both answer
  * "why isn't my file there", and a name appears in one list or the other. */
 export function describeImportProblems(result: DroppedImportResult): string | undefined {

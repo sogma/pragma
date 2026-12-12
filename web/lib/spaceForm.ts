@@ -117,7 +117,7 @@ export function createSpaceForm(bridge: SpaceFormBridge, options: SpaceFormOptio
   nameInput.autocomplete = "off";
   nameInput.placeholder = "Space name";
 
-  // No default location: a space goes where its person chose, never into a
+  // No default location: a space goes where the user chose, never into a
   // folder picked for them.
   const locationText = el("div", "field-row-description", "Choose where the space's folder goes.");
   const browse = button("Browse…", "");

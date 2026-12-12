@@ -73,7 +73,7 @@ export interface ItemRun {
 }
 
 /** A For Each zone's run: its items in list order, one that never started
- * absent, and whether the person stopped it at the ask after the first
+ * absent, and whether the user stopped it at the ask after the first
  * generation. */
 export interface ZoneRun {
   items: (ItemRun | undefined)[];
@@ -493,7 +493,7 @@ export async function runFlow(
       return generated;
     }
 
-    // Rows go one at a time until one generates, then the person sees it
+    // Rows go one at a time until one generates, then the user sees it
     // before the rest start; without a Generate node they go side by side
     // from the first. With no one to ask, the rest go on.
     let next = 0;

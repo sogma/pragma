@@ -171,7 +171,7 @@ describe("flowReview", () => {
     expect(card("joinText-1")?.classList.contains("flow-review-current")).toBe(false);
   });
 
-  // The drawing isn't the Flow: what the writer may still change beside the
+  // The drawing isn't the Flow: what the user may still change beside the
   // canvas is saved with the graph Accept or Reject comes back to.
   it("names who made a change from outside the canvas on its save, and only on its own", () => {
     const { scheduleSave, view } = setup();
@@ -244,7 +244,7 @@ describe("flowReview", () => {
     expect(view.canEdit("remove")).toBe(true);
   });
 
-  it("says on the field which of the writer's values Accept keeps", () => {
+  it("says on the field which of the user's values Accept keeps", () => {
     const live: FlowGraph = { ...base, nodes: [join("joinText-1", { separator: "Replace" }), show("showText-2")] };
     const { card, hovers, review, tags } = setup(live);
     const drawn = review.draw(base, theirs);

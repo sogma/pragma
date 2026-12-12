@@ -991,7 +991,7 @@ describe("a copilot's change to the Table", () => {
     expect(rowsShown(pane).map(([, shot]) => shot)).toEqual(["1A", "1B", "2A"]);
   });
 
-  it("applies an Editing change at once, keeping a cell the writer changed since the read", async () => {
+  it("applies an Editing change at once, keeping a cell the user changed since the read", async () => {
     const mine = { id: "r_1a", values: { shot: "1A", status: "Shot", lens: "35mm" } };
     const { pane, announce, saved } = await open({ ...SHOTS, rows: [mine, ...SHOTS.rows.slice(1)] });
     const settled = vi.fn();
@@ -1008,7 +1008,7 @@ describe("a copilot's change to the Table", () => {
       rejected: 0,
       dropped: 1,
       replaced: false,
-      note: '(The writer had changed these in "shots.table.html" since you read it, so theirs stayed: `status` in row `r_1a`.)',
+      note: '(The user had changed these in "shots.table.html" since you read it, so theirs stayed: `status` in row `r_1a`.)',
     });
   });
 
@@ -1037,7 +1037,7 @@ describe("a copilot's change to the Table", () => {
     expect(fresh).not.toBe("r_4b");
     expect(landed.map((row) => row.values.shot)).toEqual(["1A", "1B", "4B", "9A"]);
     expect(settled.mock.calls[0][0].note).toBe(
-      `(Your new rows whose ids the writer had used took fresh ones: \`r_4b\` is \`${fresh}\`.)`,
+      `(Your new rows whose ids the user had used took fresh ones: \`r_4b\` is \`${fresh}\`.)`,
     );
 
     const { before, newContent } = edit();
@@ -1110,7 +1110,7 @@ describe("a copilot's change to the Table", () => {
     expect(onLines.mock.lastCall?.[0].current).toBe(1);
   });
 
-  it("names a cell the writer kept, and a column the change adds with its values", async () => {
+  it("names a cell the user kept, and a column the change adds with its values", async () => {
     const mine = { id: "r_1a", values: { shot: "1A", status: "Shot", lens: "35mm" } };
     const { pane } = await open({ ...SHOTS, rows: [mine, ...SHOTS.rows.slice(1)] });
     const onLines = vi.fn();

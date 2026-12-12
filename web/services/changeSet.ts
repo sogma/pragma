@@ -58,14 +58,14 @@ export interface ChangeSetDeps {
   /** Opens a file the copilot created, as the tree's New note does. */
   revealCreatedEntry(created: CreateEntryResponse): Promise<void>;
   /** Moves an entry to the Trash for an Undo: what a failed unpublish left
-   * queued, or undefined when the writer kept it. */
+   * queued, or undefined when the user kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
   tabs: Pick<Tabs, "openEntryBeside" | "openProposal">;
   /** The chat's title as last read, which names it on a change's tab. */
   chatTitle(): string | undefined;
   /** Keeps what the card says now, and tells the copilot `note` with it. */
   keep(text: ChatSentence, rows: ChatCardRow[], note?: string): void;
-  /** Lets the chat change `folder` from now on, as the writer said. */
+  /** Lets the chat change `folder` from now on, as the user said. */
   allow(folder: string): Promise<void>;
 }
 
@@ -103,7 +103,7 @@ interface Row {
   readonly before: string;
   readonly after: string;
   readonly needs: readonly number[];
-  // Decided by the writer, as every change is in Suggesting.
+  // Decided by the user, as every change is in Suggesting.
   readonly held: boolean;
   readonly waits: WaitReason | undefined;
   step: Step;
@@ -124,7 +124,7 @@ type Reach =
 
 const decides = (row: Row) => row.step.at === "pending" || row.step.at === "drawn";
 const applied = (row: Row) => row.step.at === "applied";
-// Applied as Editing writes, which Undo takes back: not one the writer decided.
+// Applied as Editing writes, which Undo takes back: not one the user decided.
 const written = (row: Row) => applied(row) && !row.held;
 // A Flow's or Table's change decided whole, which Undo puts back to decide
 // again.
@@ -254,7 +254,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   // ---- a change outside the chat's folders ------------------------------
 
-  // The scope a change asks for, while the writer has yet to decide it.
+  // The scope a change asks for, while the user has yet to decide it.
   const asks = (row: Row) => (decides(row) ? row.change.outside : undefined);
   const scopeWords = (folder: string) => (folder === "" ? "the whole space" : folderTitle(folder));
 
@@ -277,11 +277,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (folder === undefined) return;
     const taken = allowTakes(row);
     await deps.allow(folder);
-    noted(`(The writer let this chat change ${folder === "" ? "the whole space" : `"${folder}"`} from now on.)`);
+    noted(`(The user let this chat change ${folder === "" ? "the whole space" : `"${folder}"`} from now on.)`);
     for (const each of taken) if (decides(each)) await apply(each, rows.length === 1);
   }
 
-  // Under a row the writer has yet to decide outside the chat's folders.
+  // Under a row the user has yet to decide outside the chat's folders.
   function outsideLine(row: Row): HTMLElement | undefined {
     const folder = asks(row);
     if (folder === undefined) return undefined;
@@ -301,7 +301,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     return line;
   }
 
-  // Why Editing left a row for the writer, while they have yet to decide it.
+  // Why Editing left a row for the user, while they have yet to decide it.
   // Suggesting needs no line: there every change waits.
   function waitLine(row: Row): HTMLElement | undefined {
     if (mode !== "editing" || !decides(row)) return undefined;
@@ -490,37 +490,37 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     deps.keep(keptHead(), keptRows(), note || undefined);
   }
 
-  // What the writer made of a change drawn over its file. A replaced one says
+  // What the user made of a change drawn over its file. A replaced one says
   // nothing to the model: the newer proposal speaks for that file now.
   function settled(row: Row, outcome: ProposalOutcome): void {
     const { accepted, rejected, dropped } = outcome;
     const total = accepted + rejected + dropped;
-    const overrun = dropped ? ` ${dropped} ran into the writer's own edits and were dropped.` : "";
+    const overrun = dropped ? ` ${dropped} ran into the user's own edits and were dropped.` : "";
     if (outcome.replaced) {
       row.step = { at: "declined", said: "Replaced", why: "A newer proposal for this file took its place." };
       commit([]);
     } else if (row.lines) {
       // A Flow's or Table's change is taken or left whole, what stayed the
-      // writer's named in its note.
+      // user's named in its note.
       const took = rejected === 0;
       row.step = took
         ? { at: "applied", how: "inline", said: "Accepted", whole: true }
         : { at: "declined", said: "Rejected", whole: true };
-      const told = `(The writer ${took ? "accepted" : "rejected"} your change to "${row.path}".)`;
+      const told = `(The user ${took ? "accepted" : "rejected"} your change to "${row.path}".)`;
       noted(took && outcome.note ? `${told} ${outcome.note}` : told);
     } else if (accepted === 0) {
       row.step = { at: "declined", ...(dropped ? { why: `Not applied:${overrun}` } : {}) };
-      noted(`(The writer rejected the proposed changes to "${row.path}".${overrun})`);
+      noted(`(The user rejected the proposed changes to "${row.path}".${overrun})`);
     } else if (accepted === total) {
       row.step = { at: "applied", how: "inline", ...(row.held ? { said: "Applied" } : {}) };
-      noted(`(The writer accepted every proposed change to "${row.path}".)${outcome.note ? ` ${outcome.note}` : ""}`);
+      noted(`(The user accepted every proposed change to "${row.path}".)${outcome.note ? ` ${outcome.note}` : ""}`);
     } else {
       row.step = { at: "applied", how: "inline", said: `Applied ${accepted} of ${total}` };
-      // A note says itself what stayed the writer's, for a change taken whole.
+      // A note says itself what stayed the user's, for a change taken whole.
       noted(
         outcome.note
-          ? `(The writer accepted the proposed changes to "${row.path}".) ${outcome.note}`
-          : `(The writer applied ${accepted} of the ${total} proposed changes to "${row.path}" and rejected ${rejected}.${overrun})`,
+          ? `(The user accepted the proposed changes to "${row.path}".) ${outcome.note}`
+          : `(The user applied ${accepted} of the ${total} proposed changes to "${row.path}" and rejected ${rejected}.${overrun})`,
       );
     }
   }
@@ -534,7 +534,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   };
 
   // Draws the edit over the file in the editor, where it moves with the
-  // writer's own edits.
+  // user's own edits.
   async function draw(row: Row, conflict: boolean): Promise<number | undefined> {
     await deps.tabs.openEntryBeside(row.path);
     return drawIfShown(row, conflict);
@@ -563,7 +563,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (row.step.at !== "pending" || blocked(row)) return;
     if (row.creates) {
       const created = await create(row);
-      noted(`(The writer created "${row.path}".)`);
+      noted(`(The user created "${row.path}".)`);
       // No tree lists a skill's files, so one opens in a tab of its own.
       if (opens && isSpaceSkillAddress(created.path)) await deps.tabs.openEntryBeside(created.path);
       else if (opens && created.type === "file") await deps.revealCreatedEntry(created);
@@ -587,7 +587,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       return;
     }
     row.step = { at: "applied", how: "written" };
-    noted(`(The writer applied your edit to "${row.path}"; it's saved with the new text.)`);
+    noted(`(The user applied your edit to "${row.path}"; it's saved with the new text.)`);
     if (opens) await deps.tabs.openEntryBeside(row.path);
   }
 
@@ -613,11 +613,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (deps.proposals.decideProposal(row.path, accept)) return;
     if (!accept) {
       row.step = { at: "declined" };
-      return noted(`(The writer rejected the proposed changes to "${row.path}".)`);
+      return noted(`(The user rejected the proposed changes to "${row.path}".)`);
     }
     if (!editOnScreen(row)) {
       row.step = { at: "refused", said: "Not applied", why: `Not applied: ${row.path} couldn't be opened.` };
-    } else if (applied(row)) noted(`(The writer accepted every proposed change to "${row.path}".)`);
+    } else if (applied(row)) noted(`(The user accepted every proposed change to "${row.path}".)`);
   }
 
   async function decline(row: Row): Promise<void> {
@@ -626,8 +626,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "declined" };
       noted(
         row.creates
-          ? `(The writer declined creating "${row.path}".)`
-          : `(The writer declined the proposed edit to "${row.path}".)`,
+          ? `(The user declined creating "${row.path}".)`
+          : `(The user declined the proposed edit to "${row.path}".)`,
       );
     } else return;
     for (const other of dependents(row)) if (decides(other)) await decline(other);
@@ -642,7 +642,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       if (!trashed) return;
       row.step = { at: "undone", ...(trashed.unpublishNote ? { why: trashed.unpublishNote } : {}) };
       await removeEmptyFolders();
-      return noted(`(The writer undid creating "${row.path}"; it's in the Trash.)`);
+      return noted(`(The user undid creating "${row.path}"; it's in the Trash.)`);
     }
     if (step.how === "written") {
       try {
@@ -653,7 +653,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         return;
       }
       row.step = { at: "undone" };
-      return noted(`(The writer undid your edit to "${row.path}".)`);
+      return noted(`(The user undid your edit to "${row.path}".)`);
     }
     await undoOnScreen(row);
   }
@@ -665,7 +665,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   }
 
   // The reverse of an edit made over the open document, made the same way,
-  // so a change the writer has since edited over stays theirs.
+  // so a change the user has since edited over stays theirs.
   async function undoOnScreen(row: Row): Promise<void> {
     const reverse = { ...fileEdit(row), before: row.after, newContent: row.before };
     let outcome: ProposalOutcome | undefined;
@@ -691,7 +691,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
             ? `Undid ${outcome.accepted} of ${outcome.accepted + dropped} changes. The rest ran into your own edits.`
             : undefined;
     row.step = { at: "undone", ...(why ? { why } : {}) };
-    noted(`(The writer undid your changes to "${row.path}".)`);
+    noted(`(The user undid your changes to "${row.path}".)`);
   }
 
   // A Flow's or Table's change drawn again to decide again: an accepted one
@@ -718,7 +718,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       return;
     }
     noted(
-      `(The writer took back ${accepted ? "accepting" : "rejecting"} your change to "${row.path}": it's drawn ${drawnWhere(row.path)} again, undecided.)`,
+      `(The user took back ${accepted ? "accepting" : "rejecting"} your change to "${row.path}": it's drawn ${drawnWhere(row.path)} again, undecided.)`,
     );
   }
 
@@ -755,13 +755,13 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "drawn", shown, conflict: false };
     } else {
       const { accepted, dropped } = outcome;
-      // A Flow's or Table's lines say what stayed the writer's.
+      // A Flow's or Table's lines say what stayed the user's.
       const said = row.lines ? "Applied" : dropped ? `Applied ${accepted} of ${accepted + dropped}` : undefined;
       row.step = { at: "applied", how: "inline", ...(said ? { said } : {}) };
       const note =
         outcome.note ??
         (dropped
-          ? `(${dropped} of your changes to "${row.path}" ran into the writer's own edits and weren't applied.)`
+          ? `(${dropped} of your changes to "${row.path}" ran into the user's own edits and weren't applied.)`
           : undefined);
       if (note) noted(note);
     }
@@ -804,7 +804,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   }
 
   // As the reply arrives: Editing writes each change, and one that waits for
-  // the writer is drawn over its document when that is on screen. A lone new
+  // the user is drawn over its document when that is on screen. A lone new
   // file opens, as one made by hand does; several open none.
   async function land(): Promise<void> {
     let created: CreateEntryResponse | undefined;

@@ -105,7 +105,7 @@ describe("a zone on the canvas", () => {
     expect(after.step).toHaveBeenCalledWith(3);
   });
 
-  it("asks on its label after the first generation, answering with the person's choice", () => {
+  it("asks on its label after the first generation, answering with the user's choice", () => {
     const { zones, label } = setUp(zoneGraph(true));
     const answer = vi.fn();
     zones.show("a.flow.html", "each-2", view({ shown: 0, settled: 1, ask: { rest: 11, answer } }));

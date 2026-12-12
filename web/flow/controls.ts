@@ -192,7 +192,7 @@ export function createCollectPicker(
   return button;
 }
 
-/** A whole number written as text, as its field keeps it once a person is
+/** A whole number written as text, as its field keeps it once a user is
  * done typing: digits past the largest a run reads are held to it, and a
  * box left blank or holding only "-" is 0. */
 function wholeNumberText(typed: string): string {

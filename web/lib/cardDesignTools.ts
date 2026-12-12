@@ -1,4 +1,4 @@
-// A card designer's tools, the same on every card a person arranges: a
+// A card designer's tools, the same on every card a user arranges: a
 // heading, something off the card back on it, and the cell guides kept
 // showing. The designer owns the card; the tools only ask it.
 

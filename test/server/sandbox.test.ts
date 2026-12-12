@@ -838,7 +838,7 @@ describe("a Flow in a folder naming the space root", () => {
 });
 
 // A path a wire chose is no declaration: the graph only says a pin may bring
-// one. Each file it names is its own key, granted by a person or not at all.
+// one. Each file it names is its own key, granted by a user or not at all.
 describe("a path a wire chose", () => {
   const WIRED = "projects/wired.flow.html";
   const wiredFlow = (edges: { target: string; targetPort: string }[]) =>
@@ -877,7 +877,7 @@ describe("a path a wire chose", () => {
     expect(declaresCapability(wired, "writeDocument:space:notes/a.md")).toBe(false);
   });
 
-  it("reads the one file a person allowed, and no other", async () => {
+  it("reads the one file a user allowed, and no other", async () => {
     writeFileSync(path.join(space, WIRED), wiredFlow([{ target: "load", targetPort: "path" }]));
     const flow = await doc();
     expect(await statusOf(performSandboxRead(space, flow, "space:notes/a.md"))).toBe(403);
@@ -904,7 +904,7 @@ describe("a path a wire chose", () => {
     }
   });
 
-  it("writes a note and adds a row only where a person allowed each one", async () => {
+  it("writes a note and adds a row only where a user allowed each one", async () => {
     writeFileSync(
       path.join(space, WIRED),
       wiredFlow([
@@ -1290,7 +1290,7 @@ describe("a column a toolkit's Table hands a zone", () => {
     writeFileSync(path.join(space, ROWS), rowsFlow);
   });
 
-  it("is a key a person may grant for any Table of the space, by a column the graph's Button zone uses", async () => {
+  it("is a key a user may grant for any Table of the space, by a column the graph's Button zone uses", async () => {
     const flow = await readSandboxDocument(space, "flow", ROWS);
     expect(declaresCapability(flow, "readColumn:space:shots.table.html#image")).toBe(true);
     expect(declaresCapability(flow, "readColumn:space:others.table.html#image")).toBe(true);
@@ -1398,7 +1398,7 @@ describe("reading a Class", () => {
     }
   });
 
-  it("reads a wired Class a person allowed, and refuses a wired path that isn't a Class", async () => {
+  it("reads a wired Class a user allowed, and refuses a wired path that isn't a Class", async () => {
     writeFileSync(path.join(space, FLOW_PATH), lookupFlow(true));
     const flow = await doc();
     expect([...flow.wired]).toEqual(["class"]);

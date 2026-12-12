@@ -386,7 +386,7 @@ export const interfaceFont = createSetting("pragma:interface-font", (stored) =>
   stored?.trim() ? stored : DEFAULT_INTERFACE_FONT,
 );
 
-// A person's own shortcuts: chords by command id, each list replacing that
+// A user's own shortcuts: chords by command id, each list replacing that
 // command's defaults, an empty one unbinding it. A stored value of any other
 // shape reads as none set.
 export type ShortcutOverrides = Readonly<Record<string, readonly string[]>>;

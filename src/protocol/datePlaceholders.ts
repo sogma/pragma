@@ -2,9 +2,9 @@
 // one clock reading by the rules in protocol.md's Date placeholders section.
 // Templates, a Flow's typed text and Template Variables all fill them here.
 
-/** A wall-clock moment as its writer saw it: what the clock showed, and the
+/** A wall-clock moment as the user saw it: what the clock showed, and the
  * offset from UTC in minutes, east positive. Fields rather than a Date, so a
- * host in another time zone still formats the writer's moment. */
+ * host in another time zone still formats the user's moment. */
 export interface ClockReading {
   year: number;
   /** 1 to 12. */
@@ -44,7 +44,7 @@ export function clockDay(reading: ClockReading): string {
 }
 
 /** The reading as RFC 3339 local time with its offset,
- * `2026-11-09T14:30:05+01:00`: how a request carries its writer's moment. */
+ * `2026-11-09T14:30:05+01:00`: how a request carries the user's moment. */
 export function formatClock(reading: ClockReading): string {
   const time = `${pad(reading.hour)}:${pad(reading.minute)}:${pad(reading.second)}`;
   return `${clockDay(reading)}T${time}${offsetText(reading.offset, ":")}`;
@@ -185,7 +185,7 @@ export function formatDate(reading: ClockReading, format: string): string | unde
 export type PlaceholderFill = (name: string, format: string | undefined) => string | undefined;
 
 // A name of word characters, a value the host fills marked with a `$` so it
-// never meets a name a person gives, and nothing else inside the braces:
+// never meets a name a user gives, and nothing else inside the braces:
 // `{{ $date }}` stays as written. A format runs to the closing braces and
 // holds no brace or line break.
 /** The placeholder pattern's source, for a pattern built around it: its

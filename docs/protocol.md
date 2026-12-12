@@ -100,7 +100,7 @@ A name a host writes must be portable between filesystems. The same rules govern
 - **Legal characters.** Reject `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters, and a leading dot. A host must not create an entry its own tree would then hide, except `.agents/skills/` at the space root and the skills in it, which it shows in a place of its own.
 - **Collisions.** Names that differ only by case or canonically equivalent Unicode are the same for collision checking on every platform. `é` as one code point and as `e` plus a combining accent therefore collide. An entry is not its own collision: a case-only or normalization-only rename is permitted.
 - **Protocol names.** For names such as `README.md`, `index.md`, `_structure.json`, and `_presets.json`, use the exactly spelled entry if present; otherwise use the entry whose name folds to it. Write back under the spelling found.
-- **Invalid input.** Reject an invalid name typed by a person so they can correct it. A name arriving without someone to ask, such as an OS drag or clipboard paste, may be repaired instead.
+- **Invalid input.** Reject an invalid name typed by a user so they can correct it. A name arriving without someone to ask, such as an OS drag or clipboard paste, may be repaired instead.
 - **Titles and names.** A host may keep a typed title verbatim as the display title and derive a legal filename; the two are independent afterward. [Template copying](#copying-a-template) defines when an unrepresentable title must be refused.
 
 Name matching is distinct from permission identity: [grant paths](#grant-storage) and capability addresses are compared exactly, without case or Unicode folding.
@@ -156,7 +156,7 @@ For Fountain, only an empty line is blank; spaces are content. A title page ends
 
 A **tag** is a name attached to a document; a [Class](#classes) can hold every file that carries one. A space's tags are the ones its documents carry, plus those `_tags.json` at its root declares.
 
-A tag's **name** is one or more characters that are neither whitespace nor punctuation, and not only the digits 0–9. Punctuation is ASCII's but `_`, `-` and `/`, and Unicode's General and Supplemental Punctuation blocks (U+2000–206F, U+2E00–2E7F). Every source is read by this rule, so any tag can be written in text as `#name`. A value is read trimmed, one leading `#` dropped, since `#` marks a tag and is never part of its name: `#draft` in frontmatter is `draft`. A value that then names no tag is none; a host keeps it in its file, and refuses one a person types, saying why.
+A tag's **name** is one or more characters that are neither whitespace nor punctuation, and not only the digits 0–9. Punctuation is ASCII's but `_`, `-` and `/`, and Unicode's General and Supplemental Punctuation blocks (U+2000–206F, U+2E00–2E7F). Every source is read by this rule, so any tag can be written in text as `#name`. A value is read trimmed, one leading `#` dropped, since `#` marks a tag and is never part of its name: `#draft` in frontmatter is `draft`. A value that then names no tag is none; a host keeps it in its file, and refuses one a user types, saying why.
 
 Two tags that differ only by case or by canonically equivalent Unicode are one tag, compared as [entry names](#entry-names) are, wherever a host compares two: `#Draft`, `draft` and a `Draft` entry in `_tags.json` are one tag.
 
@@ -205,7 +205,7 @@ A directory's children are listed in exactly one order, chosen by the directory 
 
 `order` defaults to `asc`; `desc` reverses the comparison, never the folders-first rule. Ties keep name order. A `sort` matching no row is ignored, as if absent. Any `sort` leaves `_structure.json` in place, unfollowed, so removing the `sort` brings the manual order back. `_structure.json` is `{ "order": [{ "name": "<name>" }, …] }`; a reader ignores an entry's other keys.
 
-Created and Modified come from the reader's own filesystem, and no copy carries them: a clone or a sync resets them, so two readers can order a folder differently. Where no creation time is kept, the last change stands in. A host may show a folder another way for one person, but writes that into the folder only when asked to make it the folder's own.
+Created and Modified come from the reader's own filesystem, and no copy carries them: a clone or a sync resets them, so two readers can order a folder differently. Where no creation time is kept, the last change stands in. A host may show a folder another way for one user, but writes that into the folder only when asked to make it the folder's own.
 
 Property order:
 
@@ -362,7 +362,7 @@ The `AGENTS.md`, the `README.md` and what the model reads go only from inside th
 
 ### Presets
 
-A preset is a file a person picks where they use it: a [template](#templates) to start a new file from, a [LUT](#luts) to see media through. A space lists the folders its presets come from in `_presets.json` at its root, one list per kind: `templates` and `luts`. Each entry is a folder written from the space's root, or a library's address, `lib:<id>/` naming its top, with the `/` that marks a folder: `{ "luts": ["presets/luts/", "lib:film/"] }`.
+A preset is a file a user picks where they use it: a [template](#templates) to start a new file from, a [LUT](#luts) to see media through. A space lists the folders its presets come from in `_presets.json` at its root, one list per kind: `templates` and `luts`. Each entry is a folder written from the space's root, or a library's address, `lib:<id>/` naming its top, with the `/` that marks a folder: `{ "luts": ["presets/luts/", "lib:film/"] }`.
 
 - **The file's order is the order a host offers them in.** An entry naming no folder, such as the space itself or an entry under a dot, lists nothing and stays in the file; a writer keeps what it doesn't read.
 - **A folder is listed once.** One inside a folder its kind already lists is that one's, and a folder belongs to one kind.
@@ -372,7 +372,7 @@ A preset is a file a person picks where they use it: a [template](#templates) to
 
 ### Templates
 
-A space's templates are what the folders its [presets](#presets) list for `templates` hold: each is a file or a folder a host copies to start a new one, under the name its writer types.
+A space's templates are what the folders its [presets](#presets) list for `templates` hold: each is a file or a folder a host copies to start a new one, under the name the user types.
 
 - **A file is a file template**, directly in a listed folder or in a group: a file a host's tree would list, but never one of the space's own files, such as `_structure.json`.
 - **A folder with a `README.md` is a folder template**, the whole folder. The first `README.md` on the way down ends the walk: every subfolder below it is part of it.
@@ -390,9 +390,9 @@ A space's templates are what the folders its [presets](#presets) list for `templ
 
 ### Date placeholders
 
-`{{$date}}` and `{{$date:FORMAT}}` write a moment into text wherever a rule fills them: a [template's copy](#copying-a-template), and text typed on a Flow node (see [Ports and types](#ports-and-types)). The `$` marks a value the host fills, as in `{{$title}}`, so none meets a name a person gives a placeholder: `{{date}}` is no date.
+`{{$date}}` and `{{$date:FORMAT}}` write a moment into text wherever a rule fills them: a [template's copy](#copying-a-template), and text typed on a Flow node (see [Ports and types](#ports-and-types)). The `$` marks a value the host fills, as in `{{$title}}`, so none meets a name a user gives a placeholder: `{{date}}` is no date.
 
-- **The moment is the writer's**: what their clock shows, at their offset from UTC, where the host can tell it, else the host's own. One reading serves all that is filled at once, a whole copy or a whole run, so a run that crosses midnight names one day.
+- **The moment is the user's**: what their clock shows, at their offset from UTC, where the host can tell it, else the host's own. One reading serves all that is filled at once, a whole copy or a whole run, so a run that crosses midnight names one day.
 - **`{{$date}}` is the day, `YYYY-MM-DD`, and `{{$date:FORMAT}}` is FORMAT with each directive replaced**, POSIX `strftime`'s in its POSIX locale, so names are English on every host: `%Y` the year and `%y` its last two digits, `%m` the month, `%d` the day, `%H` the hour from 00 to 23 and `%I` from 01 to 12, `%M` the minute, `%S` the second, `%p` `AM` or `PM`, `%j` the day of the year, `%a` and `%A` the weekday as `Mon` and `Monday`, `%b` and `%B` the month as `Nov` and `November`, `%u` the weekday from 1 for Monday to 7, `%V` the ISO week and `%G` its year, `%z` the offset as `+0100`, `%F` for `%Y-%m-%d`, `%T` for `%H:%M:%S`, and `%%` for `%`. A number is zero-padded, and a `-` after the `%` drops the padding: `%-d` gives `9`.
 - **Any other directive is written as it stands, and a FORMAT holding none of these leaves its placeholder as written**, so `{{$date:YYYY-MM-DD}}`, a format for another tool, never gives a wrong date.
 - **The name is matched in any case, with nothing else inside the braces**: `{{$Date}}` is filled, `{{ $date }}` is not. FORMAT runs to the closing braces and holds no brace or line break.
@@ -500,7 +500,7 @@ The `.html` suffix is required so the file can render in a plain browser or repo
 
 Each `<th>` in `<thead>` defines one column. Its text is the label. Renaming a column changes only this label; its id remains unchanged.
 
-A column's id is unique within its Table and never empty; a column breaking that has no id to be named by. A host making a column takes the id from its name: lowercase ASCII letters and digits, an accent folded to the letter under it, each other run of characters one underscore and none at either end, made unique by `_2`, `_3` and so on, or `column_1`, `column_2` and so on for a name with nothing left. A person may change an id, by the same rule; the host then changes the cards' tiles that name it, and may change what else does.
+A column's id is unique within its Table and never empty; a column breaking that has no id to be named by. A host making a column takes the id from its name: lowercase ASCII letters and digits, an accent folded to the letter under it, each other run of characters one underscore and none at either end, made unique by `_2`, `_3` and so on, or `column_1`, `column_2` and so on for a name with nothing left. A user may change an id, by the same rule; the host then changes the cards' tiles that name it, and may change what else does.
 
 | Attribute | Meaning and default |
 |---|---|
@@ -532,7 +532,7 @@ Each `<tbody><tr>` is a row. Cells correspond to columns by position, and each `
 | `media` | A file reference read as an image embed in a note: relative to the Table's folder, or an explicit `lib:<id>/…` address. A Table inside a library names only files in that library. Empty means no file; a missing file displays as missing and its value is preserved. |
 | `path` | A file or folder reference under the same rules as `media`, with a trailing `/` for a folder. It names an entry to open or pass to a Flow, and a host offers a picker. |
 
-A `datetime` is an ISO 8601 date and time. Seconds are optional, a space may replace `T`, and reading is case-insensitive. A value a person sets is written in clock time to the second with no zone, such as `2026-12-11T19:00:00`, and shows as written on every machine. A value with `Z` or a UTC offset names that instant and shows in the viewer's local time; a host writing a moment, as `data-default="now"` and a Flow do, writes its own clock time and offset, such as `2026-12-11T14:00:00-05:00`. A value is kept as written until it is set. A date without a time, or an impossible date such as February 30, displays as ordinary text and remains verbatim, as does a `date` with anything after its day.
+A `datetime` is an ISO 8601 date and time. Seconds are optional, a space may replace `T`, and reading is case-insensitive. A value a user sets is written in clock time to the second with no zone, such as `2026-12-11T19:00:00`, and shows as written on every machine. A value with `Z` or a UTC offset names that instant and shows in the viewer's local time; a host writing a moment, as `data-default="now"` and a Flow do, writes its own clock time and offset, such as `2026-12-11T14:00:00-05:00`. A value is kept as written until it is set. A date without a time, or an impossible date such as February 30, displays as ordinary text and remains verbatim, as does a `date` with anything after its day.
 
 #### Table views
 
@@ -577,7 +577,7 @@ The [safe-write guard](#format-versions-and-safe-writes) applies before any whol
 
 #### New table rows
 
-A row added by a person, [Add Row](flow-nodes.md#addrow) or [Write Table](flow-nodes.md#writetable) fills every column without a supplied value as follows:
+A row added by a user, [Add Row](flow-nodes.md#addrow) or [Write Table](flow-nodes.md#writetable) fills every column without a supplied value as follows:
 
 | Column | Starting value |
 |---|---|
@@ -793,7 +793,7 @@ pragma.onInputs(listener)  // called after a run with the values wired into its 
 
 A report is checked against the declared ports, and one value of the wrong type, or for a port not declared, refuses all of it. An Applet running on its own gets inert versions of the same calls, so one file serves both ways.
 
-`appletHash` covers the Applet file and every import it loads. The Applet's code shapes what reaches the Flow's Generate and write nodes, as a Prompt node's text does, so **a save where an Applet node already in the graph records a different hash does not carry the Flow's grants forward** (see [Capability digest](#capability-digest)), whether the code changed inside the host or outside it. A node first added is the person's own drag, and doesn't count.
+`appletHash` covers the Applet file and every import it loads. The Applet's code shapes what reaches the Flow's Generate and write nodes, as a Prompt node's text does, so **a save where an Applet node already in the graph records a different hash does not carry the Flow's grants forward** (see [Capability digest](#capability-digest)), whether the code changed inside the host or outside it. A node first added is the user's own drag, and doesn't count.
 
 #### Network
 
@@ -964,7 +964,7 @@ A grant is user-granted, never agent-granted, and asked for only by a run about 
 
 **A path holds one entry**, which an approval at a new hash replaces. A path is compared exactly as spelled — `/`-separated, `.` and `..` resolved — and never folded by case or Unicode: two spellings of one file cost a re-prompt, but two files folded onto one path would share their approvals. A copied or moved document is a new path and is prompted fresh, an identical copy included, since its document-relative declarations name files beside it rather than beside the original. Revoking a capability removes its key and leaves the hash alone.
 
-A host may carry an entry forward to a Flow's new hash across **a change a person makes through the host itself**, an edit or a drag: that change is their own consent, as a drag's is. Never across Applet code nobody approved (see [Applet nodes](#applet-nodes)), and never across a write no one made there: an edit from outside the host, a sync, or a rewrite the host makes on its own. Those leave the recorded hash behind, which is what makes the check worth making.
+A host may carry an entry forward to a Flow's new hash across **a change a user makes through the host itself**, an edit or a drag: that change is their own consent, as a drag's is. Never across Applet code nobody approved (see [Applet nodes](#applet-nodes)), and never across a write no one made there: an edit from outside the host, a sync, or a rewrite the host makes on its own. Those leave the recorded hash behind, which is what makes the check worth making.
 
 ### Capabilities and grants
 
@@ -990,9 +990,9 @@ Which changes may carry an entry to a new digest is set in [Grant storage](#gran
 
 ### Wired paths
 
-A node whose [Flow nodes](flow-nodes.md) entry lists a path input, `path` or a Generate node's `folder`, takes its path from that input when a wire is connected, in place of its config's; a connected empty value is no path, never the config's. The value is read as a path the Flow declares, from the Flow's own folder, and asked for by its address (see [Addresses and libraries](#addresses-and-libraries)). A wire may not name an entry with a segment starting with `.`, and only `loadImage`'s and `loadVideo`'s may name a library's file, and `generateImage`'s and `generateVideo`'s a library's folder; a path breaking either rule, or leading nowhere, fails the node before anything is asked. A path a node only shows to the person who clicked, as [`openToSide`](flow-nodes.md#opentoside)'s, is read the same way and asked for by no one: nothing reaches the Flow.
+A node whose [Flow nodes](flow-nodes.md) entry lists a path input, `path` or a Generate node's `folder`, takes its path from that input when a wire is connected, in place of its config's; a connected empty value is no path, never the config's. The value is read as a path the Flow declares, from the Flow's own folder, and asked for by its address (see [Addresses and libraries](#addresses-and-libraries)). A wire may not name an entry with a segment starting with `.`, and only `loadImage`'s and `loadVideo`'s may name a library's file, and `generateImage`'s and `generateVideo`'s a library's folder; a path breaking either rule, or leading nowhere, fails the node before anything is asked. A path a node only shows to the user who clicked, as [`openToSide`](flow-nodes.md#opentoside)'s, is read the same way and asked for by no one: nothing reaches the Flow.
 
-**A wired path is no declaration.** The [capability set](#capabilities-and-grants) derives from node configuration, never from a stored path a wire replaces. The derived set can't name a path a run computes, so its grant is per file: `readFile:<address>`, a library image's included, `writeDocument:<address>` or `readClass:<address>`, asked the first time a run names that file and never recorded by a drag; a path a Table's column hands a node in a [For Each zone](#for-each-zones) asks once for the column instead; a path a configured [`loadClass`](flow-nodes.md#loadclass) hands a reading node, from its `path` or a Get Field's `file.path` on its `row` or a For Each item of its `rows`, asks for that Class's `readClass`, valid while the Class holds the note; a folder a [`writeFolderNote`](flow-nodes.md#writefoldernote) writes into is asked for once, as `writeDocument:<address>` of the folder, and a Generate node's folder as the `generateImage:<address>` or `generateVideo:<address>` its drag declares, never as a write. A path wired into a generation's `context` asks instead for `sendContext:<address>`, the address of a scope's folder, so one grant covers every path that scope holds: before its call, a run asks in one prompt for every scope its [context](#context-of-a-path) would send from that the Flow may not yet, the path's own among them, and a denial stops the run. With no person present, the path's own scope must already be granted, and anything from another scope that isn't is left out and reported. A host accepts such a key only while the graph has a wire into a pin of that access, read, write, a Class's rows, generation of that medium or context, and only for an address in its one spelling, so a Flow that wires nothing can't be asked for a path nobody chose. A read is allowed by a granted declaration that covers it, as any read is, or by a granted key of its own address. With no person present nothing can be asked, so only a file already granted is read or written. A host lists the wired paths a Flow holds grants for beside its derived set, while a wire could use them, so each can be revoked.
+**A wired path is no declaration.** The [capability set](#capabilities-and-grants) derives from node configuration, never from a stored path a wire replaces. The derived set can't name a path a run computes, so its grant is per file: `readFile:<address>`, a library image's included, `writeDocument:<address>` or `readClass:<address>`, asked the first time a run names that file and never recorded by a drag; a path a Table's column hands a node in a [For Each zone](#for-each-zones) asks once for the column instead; a path a configured [`loadClass`](flow-nodes.md#loadclass) hands a reading node, from its `path` or a Get Field's `file.path` on its `row` or a For Each item of its `rows`, asks for that Class's `readClass`, valid while the Class holds the note; a folder a [`writeFolderNote`](flow-nodes.md#writefoldernote) writes into is asked for once, as `writeDocument:<address>` of the folder, and a Generate node's folder as the `generateImage:<address>` or `generateVideo:<address>` its drag declares, never as a write. A path wired into a generation's `context` asks instead for `sendContext:<address>`, the address of a scope's folder, so one grant covers every path that scope holds: before its call, a run asks in one prompt for every scope its [context](#context-of-a-path) would send from that the Flow may not yet, the path's own among them, and a denial stops the run. With no user present, the path's own scope must already be granted, and anything from another scope that isn't is left out and reported. A host accepts such a key only while the graph has a wire into a pin of that access, read, write, a Class's rows, generation of that medium or context, and only for an address in its one spelling, so a Flow that wires nothing can't be asked for a path nobody chose. A read is allowed by a granted declaration that covers it, as any read is, or by a granted key of its own address. With no user present nothing can be asked, so only a file already granted is read or written. A host lists the wired paths a Flow holds grants for beside its derived set, while a wire could use them, so each can be revoked.
 
 ### Execution
 
@@ -1010,7 +1010,7 @@ Order is topological: a node runs once every upstream node has finished. These r
 - A node of an unknown type fails.
 - A node with an incoming edge whose source and target types disagree fails, naming the edge, and every node downstream fails through the failed-upstream rule above. The value is never coerced.
 - A node still unrunnable when no progress can be made is part of a cycle and fails with that reason.
-- A node that needs a person fails when none is present, naming itself. It is never skipped: a skipped node's outputs would read as unsupplied, and the graph would compute something other than what the canvas computes for it. A node whose config already holds what the person would supply needs no one — `loadImage` with a stored `imagePath` runs unattended, as does an `optional` one with nothing picked.
+- A node that needs a user fails when none is present, naming itself. It is never skipped: a skipped node's outputs would read as unsupplied, and the graph would compute something other than what the canvas computes for it. A node whose config already holds what the user would supply needs no one — `loadImage` with a stored `imagePath` runs unattended, as does an `optional` one with nothing picked.
 
 #### Disabled-node propagation
 
@@ -1022,7 +1022,7 @@ Order is topological: a node runs once every upstream node has finished. These r
 
 **Items run side by side, up to four at once, and each fails alone.** A failed node shows its failure naming the item's place, the item's other nodes stop, and the other items go on. The End collects each finished item's values in item order and a failed item's into none of its lists, so the lists stay aligned; a slot it sums has no value when any item failed, since a short sum would be read as whole, and a node wired to that slot fails while the End's other slots go on. An empty list gives each slot `[]`, or `""` where it joins and `0` where it sums. With every item failed, the End gives nothing, and each node it feeds is skipped as a [disabled node's](#disabled-node-propagation) are.
 
-**A zone holding a [`generateText`](flow-nodes.md#generatetext), [`generateOptions`](flow-nodes.md#generateoptions), [`generateImage`](flow-nodes.md#generateimage) or [`generateVideo`](flow-nodes.md#generatevideo) node asks before spending on the rest.** Its items run one at a time until one generates, an item answered by [result reuse](#run-result-reuse) counting for none; before any other item starts, the person who started the run is asked whether to go on, on every run. Stopping ends the run there: what the items made stays, the End and every node after it are skipped, and nothing fails. With no person present nothing is asked, and every item runs.
+**A zone holding a [`generateText`](flow-nodes.md#generatetext), [`generateOptions`](flow-nodes.md#generateoptions), [`generateImage`](flow-nodes.md#generateimage) or [`generateVideo`](flow-nodes.md#generatevideo) node asks before spending on the rest.** Its items run one at a time until one generates, an item answered by [result reuse](#run-result-reuse) counting for none; before any other item starts, the user who started the run is asked whether to go on, on every run. Stopping ends the run there: what the items made stays, the End and every node after it are skipped, and nothing fails. With no user present nothing is asked, and every item runs.
 
 **A path a Table's column hands on asks once for the column.** When the zone's list is a [`loadTableRows`](flow-nodes.md#loadtablerows) whose Table the graph names, or a [`button`](flow-nodes.md#button)'s `selected_rows` in a run started from a Table, and a [`getField`](flow-nodes.md#getfield) on the zone's `item` wires a column by its id straight into a node's path, that node asks for `readColumn:<Table address>#<column id>`, or `writeColumn:` for a write, in place of each file's key: derived as a declaration is, and asked for with the run's other grants before any node starts. A Button's Table is the one clicked in, which the graph never names, so a host accepts such a key for any Table of the space while a Button's zone wires that column into a pin of that access. Its grant covers every path the column holds, whatever the value, rows added later included, read as the run hands the column on; a host checks the Table as the node asks. A folder a node writes into keeps its [folder grant](#wired-paths).
 
@@ -1040,7 +1040,7 @@ Order is topological: a node runs once every upstream node has finished. These r
 
 **Running with nobody at the canvas is its own grant.** [Capability grants](#capabilities-and-grants) say what a run may touch, not whether one may start unwatched, so a host that runs a Flow for any caller other than the space's owner acting directly — an agent, a schedule — requires the Flow's `unattended` grant as well, and refuses the run before any node starts without it. It sits beside the capability map, never as a key inside it, is pinned to the same hash, and is created only by a human looking at that Flow — per Flow, never a global setting. It may be given through a last day, after which it allows no run.
 
-**A run with no person present has a time limit.** When it passes, no further node starts and a model call in flight is aborted, not left to finish; each such node fails with the limit as its reason.
+**A run with no user present has a time limit.** When it passes, no further node starts and a model call in flight is aborted, not left to finish; each such node fails with the limit as its reason.
 
 #### Run inputs and results
 
@@ -1062,15 +1062,15 @@ A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolk
 
 **A click starts at its Button**: the Button runs before any other node starts, then every node a wire reaches from it runs, with every node their inputs reach, each once. If the Button fails, as with nothing selected under its `requireSelection`, nothing else starts and nothing is asked. No other node starts, so a model call on another button's branch is never made. The graph is read fresh at the click and its grants are asked for as on the canvas, after the Button's checks.
 
-**Where a click's work goes is an ending**: an ordinary node with no rule of its own, such as [`replaceSelection`](flow-nodes.md#replaceselection), which proposes text in place of the bound selection, [`showResult`](flow-nodes.md#showresult), which shows text under the button, and [`openToSide`](flow-nodes.md#opentoside), which opens a file beside the bound document. A click may end in several places; each ending acts when it runs, and a rejected proposal undoes no other. An ending that shows something does nothing when no one is present, and fails nothing. No ending moves the writer off the document the click was made in.
+**Where a click's work goes is an ending**: an ordinary node with no rule of its own, such as [`replaceSelection`](flow-nodes.md#replaceselection), which proposes text in place of the bound selection, [`showResult`](flow-nodes.md#showresult), which shows text under the button, and [`openToSide`](flow-nodes.md#opentoside), which opens a file beside the bound document. A click may end in several places; each ending acts when it runs, and a rejected proposal undoes no other. An ending that shows something does nothing when no one is present, and fails nothing. No ending moves the user off the document the click was made in.
 
-**A run is bound to the document the button was clicked in**, as it stood at the click: the whole file, unsaved edits included, and its selection, or in a Table the rows selected there. A later edit or selection change moves neither what `currentDocument` reads nor where `replaceSelection` proposes; a change the writer makes inside the text being replaced drops that proposal. A private document is refused. Switching documents stops the run. A run started anywhere else — the canvas, or a caller outside the host — has no document bound. Its results are its exposed outputs within the part that ran.
+**A run is bound to the document the button was clicked in**, as it stood at the click: the whole file, unsaved edits included, and its selection, or in a Table the rows selected there. A later edit or selection change moves neither what `currentDocument` reads nor where `replaceSelection` proposes; a change the user makes inside the text being replaced drops that proposal. A private document is refused. Switching documents stops the run. A run started anywhere else — the canvas, or a caller outside the host — has no document bound. Its results are its exposed outputs within the part that ran.
 
 ### Patch
 
 File writes require [capability grants](#capabilities-and-grants); selection proposals use the document binding in [Actions](#actions). Each mechanism has its own semantics:
 
-- **Flow `replaceSelection`** — propose text in place of the selected range, drawn over the live editor; nothing is written until the writer accepts it.
+- **Flow `replaceSelection`** — propose text in place of the selected range, drawn over the live editor; nothing is written until the user accepts it.
 - **Flow `writeNote`** — write text over a whole note, behind a `writeDocument` grant for that note. A granted write is a change like any other, so it owes the note's site the pending entry and `updated` stamp an editor save does (see `publishing.md`).
 - **Flow `addToNote`** — add text to a note on lines of its own, at its end or where its body starts, behind the same grant. The host reads and writes the note as one step, keeps every byte it held, and owes its site what `writeNote` does.
 

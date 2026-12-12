@@ -1,11 +1,11 @@
 // Takes changes made outside this window into the files open in it: an
 // agent's edit, a pull run elsewhere, another device. Every file an open tab
 // holds a copy of is asked about with the trees (spaceChanges.ts); one whose
-// revision moved while nothing of the writer's was on its way to disk is read
+// revision moved while nothing of the user's was on its way to disk is read
 // again in place, and one gone from disk empties its tabs.
 //
 // A copy with an edit on its way is left alone: that edit's save names the
-// older revision, so it is refused and the writer picks a side
+// older revision, so it is refused and the user picks a side
 // (saveConflicts.ts).
 import type { SaveQueue } from "./saveQueue.ts";
 import { type FileFollower, spaceChanges } from "./spaceChanges.ts";
@@ -18,7 +18,7 @@ export interface OutsideEditsDeps {
 
 export function createOutsideEdits(deps: OutsideEditsDeps): FileFollower {
   // Each path asked about, with the revision its copy was settled at as the
-  // ask went out. A save of the writer's that lands during the ask moves it
+  // ask went out. A save of the user's that lands during the ask moves it
   // on, and the answer then says nothing about the copy they hold now.
   let asked = new Map<string, string>();
   const reloading = new Set<string>();

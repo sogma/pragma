@@ -260,7 +260,7 @@ describe("API contract — Pragma's own templates", () => {
 });
 
 // The template space's own templates, and their dates: the moment a copy is
-// made, the writer's when the request says it.
+// made, the user's when the request says it.
 describe("API contract — dated templates", () => {
   let testServer: TestServer;
 
@@ -288,7 +288,7 @@ describe("API contract — dated templates", () => {
   }
 
   // A dated template has no title to ask for, so its copy starts at the day.
-  it("starts a dated template's name at the writer's day, and a titled one's at nothing", async () => {
+  it("starts a dated template's name at the user's day, and a titled one's at nothing", async () => {
     const now = "2026-10-21T23:30:00-07:00";
     expect(await (await startingName("presets/templates/Daily Note.md", now)).json()).toEqual({ name: "2026-10-21" });
     expect(await (await startingName("presets/templates/Project", now)).json()).toEqual({ name: "" });
@@ -297,7 +297,7 @@ describe("API contract — dated templates", () => {
     expect((await startingName("presets/templates/Nothing.md")).status).toBe(404);
   });
 
-  it("fills the dates with the writer's moment, in the frontmatter as a day", async () => {
+  it("fills the dates with the user's moment, in the frontmatter as a day", async () => {
     const res = await create({
       template: "presets/templates/Daily Note.md",
       parentPath: "",

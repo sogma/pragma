@@ -3,7 +3,7 @@
 // and control characters are legal on Linux but fail to clone on Windows. No
 // leading dot either: the tree filters dotfiles, so it would hide the file.
 //
-// A typed name is refused, so the person can fix it; one from an OS drag or a
+// A typed name is refused, so the user can fix it; one from an OS drag or a
 // paste is repaired, since nobody is there to ask; a typed title is not a
 // name, so one is derived and the title keeps every character.
 

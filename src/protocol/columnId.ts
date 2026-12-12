@@ -1,5 +1,5 @@
 // The rule a Table column's id is made by, from its name or from an id a
-// person types.
+// user types.
 
 // Latin letters an accent fold leaves as themselves.
 const LETTERS: Record<string, string> = { ß: "ss", æ: "ae", œ: "oe", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i" };

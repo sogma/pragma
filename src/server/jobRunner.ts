@@ -1,5 +1,5 @@
 // The host's half of an async job: it waits on every recorded job and saves
-// the result whether or not a run still waits, unless the person cancels the
+// the result whether or not a run still waits, unless the user cancels the
 // job, and a host's startup picks up the unfinished ones (docs/architecture.md,
 // Space identity and state ownership).
 //
@@ -291,7 +291,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
         try {
           check = await checkJob(job, operation);
         } catch (error) {
-          // A provider removed or signed out needs the person, so it is told at once.
+          // A provider removed or signed out needs the user, so it is told at once.
           if (error instanceof Unresolved) {
             job = await setProblem(job, `${error.message} The ${noun} waits there and is saved once that is fixed.`);
           }

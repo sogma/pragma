@@ -1,4 +1,4 @@
-// Sharing: a file a provider fetches by link goes into the person's own
+// Sharing: a file a provider fetches by link goes into the user's own
 // bucket for the length of its job, behind a link that expires. Files are
 // deleted when their job ends, and whatever a job that never ended left
 // behind is swept once its links have expired.

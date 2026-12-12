@@ -96,7 +96,7 @@ export interface Tabs {
   /** Fires when a group closes, its last tab gone, before focus moves on. */
   onGroupClosed(listener: (group: EditorGroup) => void): () => void;
   /** Fires when a run's open lands a file in a group, with that group: no
-   * one moved the writer there, so whatever draws it marks where it went. */
+   * one moved the user there, so whatever draws it marks where it went. */
   onOpenedBeside(listener: (group: EditorGroup) => void): () => void;
   /** The open text document's path in `groupId`, or in the focused group
    * without one; undefined for every other kind. A Source mode tab counts:
@@ -149,11 +149,11 @@ export interface Tabs {
    * can't be opened. */
   openBeside(path: string, groupId: string): Promise<void>;
   /** Tabs on paths that no longer exist become empty; an active one is
-   * re-rendered rather than moved, since a sync isn't a place the writer
+   * re-rendered rather than moved, since a sync isn't a place the user
    * navigated. */
   dropGone(paths: readonly string[]): void;
   /** Re-reads `path` from disk into whatever shows it, discarding the
-   * working copy — after the writer chose disk over their own unsaved edits.
+   * working copy — after the user chose disk over their own unsaved edits.
    * An inactive tab of a kind that holds its copy in the pane re-reads the
    * next time it mounts. */
   reloadPath(path: string): Promise<void>;
@@ -653,7 +653,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   }
 
   // Every caller fires this with `void`, so a rejection left unhandled would
-  // vanish as a silent no-op instead of telling the writer their click did
+  // vanish as a silent no-op instead of telling the user their click did
   // nothing — hence the catch rather than a thrown error.
   async function openEntryIn(
     group: EditorGroup,
@@ -678,7 +678,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // A tab from `from` into the other group, opening one if there is only
   // one: at `at` among its tabs when given (a drop), else beside its current
   // one. A group left with no tab closes. `focus` is false for a run's move,
-  // which must leave the writer in the document they clicked in.
+  // which must leave the user in the document they clicked in.
   async function moveTab(from: EditorGroup, tab: Tab, at: number | undefined, focus: boolean): Promise<void> {
     // Read before it goes, as the other group mounts it at once.
     if (tab.kind === "document" && tab.deferred) {
@@ -1431,7 +1431,7 @@ export function createTabs(deps: TabsDeps): Tabs {
       for (const { group, tab } of shows) {
         if (activeTabOf(group) !== tab) continue;
         // A file gone since the last session empties its tab with no dialog
-        // at launch, which nothing the writer did asked for. A document
+        // at launch, which nothing the user did asked for. A document
         // already read was shown by a click on its file that got there first.
         if (tab.kind !== "document") await renderActive(group);
         else if (tab.deferred) await showDeferred(group, tab, false);

@@ -893,7 +893,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     startTransition(at, held, opening);
   }
 
-  // The row under an event, if it is one a person can act on: an editing
+  // The row under an event, if it is one a user can act on: an editing
   // label is its input's, and the create row has no entry behind it.
   function rowAt(event: Event): { row: Row; label: HTMLElement } | undefined {
     if (!(event.target instanceof Element)) return undefined;

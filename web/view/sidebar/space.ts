@@ -1239,7 +1239,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     },
   });
   // Alt+Up is a gallery's way up a folder too. These hold only in the tree;
-  // a person's own chords for them hold anywhere.
+  // a user's own chords for them hold anywhere.
   const inTree = () => tree.element.contains(document.activeElement);
   deps.keybindings.register({ key: "Alt+ArrowDown", command: "tree.zoomIn", when: inTree });
   deps.keybindings.register({ key: "Alt+ArrowUp", command: "tree.zoomOut", when: inTree });

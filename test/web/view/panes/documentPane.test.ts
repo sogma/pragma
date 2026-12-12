@@ -262,7 +262,7 @@ describe("documentPane", () => {
     expect(deps.reportProblems).toHaveBeenLastCalledWith("notes/song.md", []);
   });
 
-  // The block is the writer's to fix, so it stays in the text, and nothing
+  // The block is the user's to fix, so it stays in the text, and nothing
   // that would compose a title or properties around it is offered.
   it("shows a note whose frontmatter doesn't parse as text, with no title bar or properties, and says why", async () => {
     const content = "---\ntitle: Chapter 1: The Start\n---\n\n# Chapter 1\n\nfirst line\n";
@@ -1128,7 +1128,7 @@ describe("documentPane", () => {
     expect(pane.restore("anything")).toBe(false);
   });
 
-  it("propose() leaves a property the proposal didn't change as the writer set it", async () => {
+  it("propose() leaves a property the proposal didn't change as the user set it", async () => {
     const { pane, documents } = setup();
     const model = documents.adopt(noteFile());
     await pane.setInput(songTab(), current);
@@ -1230,7 +1230,7 @@ describe("documentPane", () => {
     typeAtEnd(pane.view, "mine\n");
     const end = pane.view.state.doc.length;
     pane.view.dispatch({ selection: { anchor: end } });
-    // Disk holds the writer's line, saved, and someone else's capital.
+    // Disk holds the user's line, saved, and someone else's capital.
     loadFile.mockResolvedValueOnce(
       noteFile({ revision: "rev-2", content: noteFile().content.replace("first line\n", "First line\nmine\n") }),
     );

@@ -1,5 +1,5 @@
 // A calendar day as `YYYY-MM-DD` in the machine's own time zone: the day a
-// person sees. UTC's day differs from it for hours of every day, so a day
+// user sees. UTC's day differs from it for hours of every day, so a day
 // stamped or compared in UTC lands on the wrong side of midnight.
 
 export function localDay(date: Date): string {

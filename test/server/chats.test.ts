@@ -117,7 +117,7 @@ describe("a chat's turns", () => {
       { title: untitled },
     );
     const [, second] = logs;
-    expect(second.pages.writerTexts).toEqual(["Read https://site.example/pricing", "And Basic?"]);
+    expect(second.pages.userTexts).toEqual(["Read https://site.example/pricing", "And Basic?"]);
     expect(second.pages.read).toEqual([
       { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt },
     ]);
@@ -139,7 +139,7 @@ describe("a chat's turns", () => {
     await recordInChat(root, {
       id: A,
       card: { id: "c1", text: ["Applied the proposed changes to ", { path: "a.md", after: "." }] },
-      note: '(The writer accepted every proposed change to "a.md".)',
+      note: '(The user accepted every proposed change to "a.md".)',
     });
     await runChatTurn(root, { chat: A, scope: "", message: "thanks" }, answering("Welcome.", seen), {
       title: untitled,
@@ -149,7 +149,7 @@ describe("a chat's turns", () => {
       [],
       [
         { role: "user", content: "tighten it" },
-        { role: "assistant", content: 'Tightened.\n\n(The writer accepted every proposed change to "a.md".)' },
+        { role: "assistant", content: 'Tightened.\n\n(The user accepted every proposed change to "a.md".)' },
       ],
     ]);
   });
@@ -229,7 +229,7 @@ describe("a chat's turns", () => {
 });
 
 describe("a chat's title", () => {
-  it("is the model's after the first reply, asked once, and the writer's wins over it", async () => {
+  it("is the model's after the first reply, asked once, and the user's wins over it", async () => {
     const root = space();
     const title = vi.fn(async () => "Tightening the opening");
     await runChatTurn(root, { chat: A, scope: "", message: "tighten it" }, answering("Done."), { title });
@@ -314,7 +314,7 @@ describe("the Chats list", () => {
     await recordInChat(root, {
       id: A,
       card: { id: "c1", text: ["Created ", { path: "a.md", after: "." }] },
-      note: '(The writer created "a.md".)',
+      note: '(The user created "a.md".)',
     });
     await recordInChat(root, { id: A, card: { id: "c2", text: ["It failed."], failure: true } });
 
@@ -475,7 +475,7 @@ describe("a chat's allowances", () => {
     };
   }
 
-  it("hands each turn the folders the writer allowed, as the disk spells them, until taken back", async () => {
+  it("hands each turn the folders the user allowed, as the disk spells them, until taken back", async () => {
     const root = space();
     await scoped(root, "projects/a", "projects/b");
     const seen: string[][] = [];
@@ -618,7 +618,7 @@ describe("a chat's images", () => {
     const seen: ChatMessage[][] = [];
     await runChatTurn(root, { chat: A, scope: "", message: "nice" }, answering("Glad.", seen), { title: untitled });
     expect(seen[0]?.[1]?.content).toBe(
-      "Here's a card.\n\n(The writer generated an image on gemini/nano from the prompt " +
+      "Here's a card.\n\n(The user generated an image on gemini/nano from the prompt " +
         '"A red fox, in snow at dusk". It\'s kept with this chat as "A red fox 1.png", not in the space.)',
     );
   });
@@ -721,7 +721,7 @@ describe("a chat's images", () => {
       linkTo: (rootedPath) => `[[${rootedPath}]]`,
     });
     expect(seen[0]?.[1]?.content).toMatch(
-      /\(The writer saved a copy of "A red fox 1\.png" at `A red fox 1\.png`\. Its link is \[\[A red fox 1\.png\]\]\.\)$/,
+      /\(The user saved a copy of "A red fox 1\.png" at `A red fox 1\.png`\. Its link is \[\[A red fox 1\.png\]\]\.\)$/,
     );
   });
 
@@ -806,7 +806,7 @@ describe("a chat's images", () => {
   });
 });
 
-// A file the writer drops or pastes is kept with the chat, never in the
+// A file the user drops or pastes is kept with the chat, never in the
 // space, and a turn carries it, or an entry of the space, by name.
 describe("a chat's added files", () => {
   const bytes = (text: string) => new TextEncoder().encode(text);
@@ -854,12 +854,12 @@ describe("a chat's added files", () => {
     expect(seen[0]?.[0]?.content).toBe(
       [
         "use these",
-        "(The writer attached the folder `cast`. Its link is [[cast]].)",
-        '(The writer added the image "photo.png" to this chat, @image_1 in the message. It\'s kept with this ' +
+        "(The user attached the folder `cast`. Its link is [[cast]].)",
+        '(The user added the image "photo.png" to this chat, @image_1 in the message. It\'s kept with this ' +
           "chat, not in the space. " +
-          "The writer selected regions on it: @red_car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, " +
+          "The user selected regions on it: @red_car [0.500, 0.500, 0.250, 0.250]. Each box is [x, y, width, " +
           "height] in fractions of the picture's width and height from its top left corner.)",
-        'The file "scene.md" the writer added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
+        'The file "scene.md" the user added to this chat:\n<attached>\nINT. KITCHEN\n</attached>',
       ].join("\n\n"),
     );
   });

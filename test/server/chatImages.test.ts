@@ -221,7 +221,7 @@ describe("makeChatImage", () => {
 
     expect(calls[0].prompt).toBe("The fox of image 1 under the sky of image 2");
     expect(calls[0].files).toHaveLength(2);
-    // Kept as the writer wrote it, its file named without the mentions.
+    // Kept as the user wrote it, its file named without the mentions.
     expect(result.image).toEqual({ name: "The fox of under the 1.png", model: "test/gpt-image-1", prompt, references });
     expect(await cardImages()).toContainEqual(result.image);
   });

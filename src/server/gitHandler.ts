@@ -92,7 +92,7 @@ export interface WorkingTreeChanges {
 }
 
 // A pull of branches that have both moved stops until git is told how to
-// reconcile them, and a default install never is. Unless the writer's own
+// reconcile them, and a default install never is. Unless the user's own
 // git says, the pull merges: git's classic answer, and a conflicted merge can
 // be finished or aborted where a stopped rebase strands the repository.
 async function pullOptions(git: SimpleGit): Promise<string[]> {

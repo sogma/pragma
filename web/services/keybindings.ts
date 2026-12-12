@@ -9,7 +9,7 @@
 // ties — so a transient surface (a menu, a dialog) claims Escape while it is
 // open and hands it back when it closes.
 //
-// A person's own chords for a command replace its defaults, never add to
+// A user's own chords for a command replace its defaults, never add to
 // them, and count as registered after every default, so they win a tie.
 import { type Disposable, listen, toDisposable } from "../lib/disposable.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
@@ -26,17 +26,17 @@ export interface KeybindingRegistry {
   // The binding an event resolves to, if any — pure, so the dispatch rule
   // is testable without a DOM.
   resolve(event: KeyboardEvent, context: CommandContext): Keybinding | undefined;
-  // The chord that runs `command`, as a person reads it — the latest
+  // The chord that runs `command`, as a user reads it — the latest
   // binding's, since that one wins a tie.
   labelFor(command: string): string | undefined;
-  // The person's own chords by command id, replacing the whole previous
+  // The user's own chords by command id, replacing the whole previous
   // set. A command listed with no chords has none, its defaults included.
   setUserChords(chords: Readonly<Record<string, readonly string[]>>): void;
   // Canonical chords: the ones that run `command` now, and the ones code
   // registered for it.
   chordsFor(command: string): string[];
   defaultChordsFor(command: string): string[];
-  // A canonical chord as a person reads it: "Ctrl + Alt + ←", or macOS's
+  // A canonical chord as a user reads it: "Ctrl + Alt + ←", or macOS's
   // own "⌥⌘←". An arrow key reads as its arrow, which a key label draws
   // as an icon where markup can hold one.
   format(chord: string): string;
@@ -69,7 +69,7 @@ export function normalizeChord(chord: string, mac: boolean): string {
   return [...MODIFIERS.filter((modifier) => held.has(modifier)), key].join("+");
 }
 
-/** A canonical chord as a person reads it, as a registry formats one: for a
+/** A canonical chord as a user reads it, as a registry formats one: for a
  * CodeMirror key, which no registry holds. */
 export function formatChord(chord: string, mac: boolean): string {
   const parts = chord.split("+").map((part) => ARROWS[part] ?? part);
@@ -108,7 +108,7 @@ export function isPartialChord(chord: string): boolean {
   return NOT_A_KEY.has(chord.slice(chord.lastIndexOf("+") + 1));
 }
 
-/** Whether a person can bind `chord`: one holding Ctrl, Alt or Meta, or a
+/** Whether a user can bind `chord`: one holding Ctrl, Alt or Meta, or a
  * function key. A plain or Shift-only key types, and Escape is every
  * dismissal's. The PDF frame (view/panes/pdfFrame.js) keeps its own copy to
  * pick the keys it hands up, so a change here goes there too. */
@@ -118,7 +118,7 @@ export function isBindable(chord: string): boolean {
 }
 
 // A chord that would type into a field is left to the field: only Escape
-// and the chords a person can bind dispatch from an editable target.
+// and the chords a user can bind dispatch from an editable target.
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const tag = target.tagName;
@@ -187,7 +187,7 @@ export function codeMirrorChords(keymap: readonly CodeMirrorBinding[], platform:
       chords.add(normalizeChord(text, mac));
       if (binding.shift) chords.add(normalizeChord(`Shift+${text}`, mac));
     } catch {
-      // A modifier this grammar lacks claims nothing a person can record.
+      // A modifier this grammar lacks claims nothing a user can record.
     }
   }
   return chords;

@@ -32,7 +32,7 @@ import type { RouteContext } from "./shared.ts";
 // Settings → MCP Servers' list. Same shape as the provider routes:
 // never a token value back, only whether one is stored. The token and a
 // sign-in rest in the credential store, apart. Starting a sign-in needs the
-// host to be the writer's own machine (RouteContext.ownMachine).
+// host to be the user's own machine (RouteContext.ownMachine).
 export function mountMcpServerRoutes(app: Hono, { ownMachine }: RouteContext): void {
   // The raw entry, not the resolved one: resolving validates every entry, and
   // one broken entry must not stop another from signing out or being deleted.

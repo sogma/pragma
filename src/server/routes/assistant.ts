@@ -68,7 +68,7 @@ import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
 import { resolveWithinSpace } from "../spaceFiles.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
-// The range the writer has selected, when the editor sent one.
+// The range the user has selected, when the editor sent one.
 // Dropped rather than rejected when it doesn't parse: the selection is a
 // hint about the open document, and no hint is worth failing a turn over.
 function parseSelection(value: string | undefined): SelectedRange | undefined {
@@ -210,7 +210,7 @@ async function bodyUpTo(request: Request, max: number): Promise<Uint8Array | und
 }
 
 // A refusal a setting fixes, as JSON with the setting it needs: a key the
-// provider refused is the person's to fix, as 401; anything else as 400.
+// provider refused is the user's to fix, as 401; anything else as 400.
 function setupRefusal(c: Context, error: unknown): Response | undefined {
   const need = setupNeedOf(error);
   if (!need) return undefined;
@@ -370,7 +370,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
     }
   });
 
-  // A file the writer drops or pastes into the composer, kept with the chat
+  // A file the user drops or pastes into the composer, kept with the chat
   // as the turn that carries it is sent. The extension decides, as an upload
   // to the space's does, and the bytes are never sniffed.
   app.post("/api/chats/files", async (c) => {
@@ -456,7 +456,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
   });
 
   // Only the page reaches this, never the copilot's tools nor an agent's
-  // token, so what a chat may change is the writer's word alone.
+  // token, so what a chat may change is the user's word alone.
   app.post("/api/chats/allow", async (c) => {
     const body = (await c.req.json()) as Incoming<ChatAllowRequestBody>;
     if (!isChatId(body.id) || typeof body.folder !== "string" || typeof body.allow !== "boolean") {

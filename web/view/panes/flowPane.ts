@@ -300,7 +300,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       onViewChange();
     },
     onSelectedNodeChange: showSelectedNode,
-    // The node's facts were asked for where the writer may not be looking.
+    // The node's facts were asked for where the user may not be looking.
     showNodeInfo: () => {
       showInfo();
       flash(selectedNode.section);

@@ -231,7 +231,7 @@ describe("a ChatGPT plan request", () => {
     expect((await readChatGptSignIn("chatgpt")).tokens?.refreshToken).toBe("rt-1");
   });
 
-  it("words a plan refusal for the person, never as a rejected API key", async () => {
+  it("words a plan refusal for the user, never as a rejected API key", async () => {
     standIn.responsesAnswer = () =>
       new Response(JSON.stringify({ error: { code: "subscription_sharing_user_not_eligible", message: "no" } }), {
         status: 403,

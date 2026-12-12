@@ -3279,7 +3279,7 @@ describe("API contract — libraries", () => {
   });
 
   // Refused before any request: run without the level, the reply would read
-  // as made at the effort the writer picked.
+  // as made at the effort the user picked.
   it("POST /api/chat with an effort level its model doesn't take is a 400 naming both", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {
@@ -3326,7 +3326,7 @@ describe("API contract — libraries", () => {
     );
 
     const card = { id: "c1", text: ["Created ", { path: "a.md", after: "." }] };
-    expect((await post("/api/chats/record", { id: chat, card, note: "(The writer created it.)" })).status).toBe(204);
+    expect((await post("/api/chats/record", { id: chat, card, note: "(The user created it.)" })).status).toBe(204);
     expect(await (await get(`/api/chats/open?id=${chat}`)).json()).toMatchObject({
       chat: { id: chat, scope: "notes" },
       entries: [
@@ -3663,7 +3663,7 @@ describe("API contract — libraries", () => {
     expect((await save({ id: "fixed", url: "http://a.test/mcp", label: "Renamed" })).status).toBe(204);
   });
 
-  it("refuses to start a sign-in where the host isn't the writer's own machine", async () => {
+  it("refuses to start a sign-in where the host isn't the user's own machine", async () => {
     await fetch(`${testServer.baseUrl}/api/mcp-servers`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -4837,7 +4837,7 @@ describe("API contract — entry names", () => {
 
   // Only the destination's last segment is judged by the name grammar: the
   // folders above it are already on disk, and re-judging them would refuse
-  // a legal rename over a name the writer isn't touching. A *hidden* folder
+  // a legal rename over a name the user isn't touching. A *hidden* folder
   // is a different rule — a location nothing pragma writes under — and is
   // refused on that ground, not on its name.
   it("judges the new name, not the directories it is moving into", async () => {
@@ -5343,7 +5343,7 @@ describe("API contract — toolkits", () => {
     ]);
   });
 
-  // Its tags can't be read, but it has to open for the writer to fix it.
+  // Its tags can't be read, but it has to open for the user to fix it.
   it("opens a document whose frontmatter doesn't parse, with no toolkits", async () => {
     const broken = "---\ntags: [rewrite]\ntitle: Chapter 1: The Start\n---\n\nSome text.\n";
     await writeFile(path.join(testServer.spaceRoot, "broken.md"), broken);
@@ -5834,7 +5834,7 @@ describe("API contract — model providers", () => {
 
   // A ChatGPT plan signs in, so it is added with no key, refuses one, and
   // never falls back to the OpenAI key in the environment. This test server
-  // is not the writer's own machine, so it offers no sign-in.
+  // is not the user's own machine, so it offers no sign-in.
   it("adds a ChatGPT plan without a key and reports its sign-in, which this host can't start", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-from-the-environment");
     setCredentialHost("remote");

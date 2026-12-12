@@ -107,7 +107,7 @@ describe("editProposal", () => {
     expect(onSettled).toHaveBeenCalledWith({ accepted: 0, rejected: 3, dropped: 0, replaced: false });
   });
 
-  it("carries changes through the writer's edits, and drops one they ran into", () => {
+  it("carries changes through the user's edits, and drops one they ran into", () => {
     const onSettled = vi.fn();
     const { view } = setup("one two three\n");
     proposeEdit(view, proposal("one two three\n", "uno two tres\n", { onSettled }));
@@ -134,7 +134,7 @@ describe("editProposal", () => {
     expect(view.state.doc.toString()).toBe("uno two tres\nadded while waiting\n");
   });
 
-  it("drops what the writer changed since the base, and shows nothing when nothing is left", () => {
+  it("drops what the user changed since the base, and shows nothing when nothing is left", () => {
     const { view } = setup("one 2 three\n");
     expect(proposeEdit(view, proposal("one two three\n", "one deux three\n"))).toBe(0);
     expect(pendingChanges(view.state)).toEqual([]);
@@ -286,7 +286,7 @@ describe("editProposal", () => {
       expect(view.state.doc.toString()).toBe("a quick fox\n");
     });
 
-    it("rejects them all at once, and drops them when the writer edits the span", () => {
+    it("rejects them all at once, and drops them when the user edits the span", () => {
       const first = setup("a quick fox\n");
       proposeReplacement(first.view, range, ["swift", "sly"]);
       rejectAll(first.view);

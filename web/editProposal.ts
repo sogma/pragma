@@ -5,7 +5,7 @@
 // between the changes marked and the text as if every one were accepted.
 //
 // The proposal lives in the editor state, so it maps through every edit like
-// a selection and travels with a tab's cached state; a change the writer's
+// a selection and travels with a tab's cached state; a change the user's
 // own edit runs into is dropped, never applied over what they typed.
 import {
   Annotation,
@@ -27,7 +27,7 @@ import { diffWords, reviewHunks, type TextHunk } from "./lineDiff.ts";
 export interface ProposalOutcome {
   accepted: number;
   rejected: number;
-  // Changes the writer's own edits ran into before they were decided.
+  // Changes the user's own edits ran into before they were decided.
   dropped: number;
   // A newer proposal took this one's place before it was decided.
   replaced: boolean;
@@ -147,7 +147,7 @@ function drawChoice(proposal: Proposal, doc: Text): Proposal {
 
 // Text typed exactly at a change's edge lands beside it and leaves it
 // standing. An edit inside it, or on the very spot an insertion is proposed,
-// has decided that change for the writer.
+// has decided that change for the user.
 function runsInto(changes: ChangeSet, hunk: TextHunk): boolean {
   let hit = false;
   changes.iterChangedRanges((fromA, toA) => {
@@ -294,12 +294,12 @@ export function abandonProposal(state: EditorState): void {
   proposal.onSettled?.({ ...proposal.outcome, dropped: proposal.outcome.dropped + pendingCount(proposal) });
 }
 
-/** Whether anything of a proposal still waits on the writer. */
+/** Whether anything of a proposal still waits on the user. */
 export function hasProposal(state: EditorState): boolean {
   return pendingCount(state.field(proposalField, false)) > 0;
 }
 
-/** The changes still waiting on the writer, in document order. */
+/** The changes still waiting on the user, in document order. */
 export function pendingChanges(state: EditorState): readonly TextHunk[] {
   return state.field(proposalField, false)?.hunks ?? [];
 }
@@ -400,7 +400,7 @@ function actionButton(className: string, label: string, run: () => void): HTMLBu
   button.className = className;
   button.dataset.tooltip = label;
   button.setAttribute("aria-label", label);
-  // Keeps the editor's focus and selection where the writer left them.
+  // Keeps the editor's focus and selection where the user left them.
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", run);
   return button;
@@ -650,7 +650,7 @@ const SHOWING = [
 ];
 
 /** Changes and Result, Accept and Reject, for a change a pane draws for the
- * writer to take or leave whole. Hidden until opened. */
+ * user to take or leave whole. Hidden until opened. */
 export interface WholeChangeControls {
   readonly element: HTMLElement;
   /** Shows them, fitted to the width of the element they were made for. */
@@ -691,7 +691,7 @@ export function wholeChangeControls(options: {
 }
 
 // The controls are the pane's toolbar's, not the editor's: they stay in
-// reach wherever the writer has scrolled. Hidden while the editor is
+// reach wherever the user has scrolled. Hidden while the editor is
 // read-only: reading view shows a proposal but decides none of it.
 function proposalControls(controls: HTMLElement): Extension {
   return ViewPlugin.define((view) => {
@@ -707,7 +707,7 @@ function proposalControls(controls: HTMLElement): Extension {
     accept.addEventListener("click", () => acceptAll(view));
     reject.addEventListener("click", () => rejectAll(view));
     controls.replaceChildren(show.element, lineBetween(), summary, prev, next, accept, reject, lineBetween());
-    // Keeps the editor's focus and selection where the writer left them.
+    // Keeps the editor's focus and selection where the user left them.
     const keepFocus = (event: Event) => event.preventDefault();
     controls.addEventListener("mousedown", keepFocus);
 

@@ -4,7 +4,7 @@
 // that control won't narrow to a card. A value its type can't read shows as
 // the text it is and stays on disk until something is picked.
 //
-// A person's pick is written in clock time with no zone. A value naming a
+// A user's pick is written in clock time with no zone. A value naming a
 // zone shows in local time and is kept as written until then.
 import { dateTimeInstant, formatDateTime, parseDate, parseDateTime } from "../../src/protocol/types.ts";
 import { openDatePicker } from "./datePicker.ts";

@@ -9,7 +9,7 @@ export interface ToggleBinding {
    * it is never in force without the button showing it or the reverse. */
   apply?(value: boolean): void;
   /** A one-off repair that only a *change* calls for, never startup — it acts
-   * on state the writer built up under the old setting, which at startup
+   * on state the user built up under the old setting, which at startup
    * doesn't exist yet. */
   onChange?(value: boolean): void;
 }

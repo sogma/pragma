@@ -242,7 +242,7 @@ export function mountSpaceRoutes(
 
   // Records whether git may run in a space. Takes an id and a boolean, never
   // a path, so it is safe on every target as /api/space/label is. Declining
-  // is recorded too, so the person is asked once rather than on every open.
+  // is recorded too, so the user is asked once rather than on every open.
   app.all("/api/space/trust", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
@@ -353,7 +353,7 @@ export function mountSpaceRoutes(
   });
 
   // One library's tree. `:id` is looked up among the space's libraries
-  // rather than taking a path, so this only walks a root a person located.
+  // rather than taking a path, so this only walks a root a user located.
   // Read-only: a write into a library goes through the rooted resolver like
   // every other write, and is refused there unless the entry is read-write.
   //
@@ -501,7 +501,7 @@ export function mountSpaceRoutes(
 
   // Sets one library's access. Takes an id the space declares and one of
   // two words, never a path, so it is safe on every target — the footing
-  // /api/space/label stands on. Widening is a person's choice per library:
+  // /api/space/label stands on. Widening is a user's choice per library:
   // locating one records read-only, and nothing derives read-write from the
   // folder.
   app.all("/api/space/libraries/:id/access", async (c) => {

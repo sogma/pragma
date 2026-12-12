@@ -1286,7 +1286,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       if (index !== -1) select(index);
     }
     // A create asked for inside a folder tile waited for that folder; any
-    // other folder opening means the person went elsewhere instead.
+    // other folder opening means the user went elsewhere instead.
     if (!keepPlace && asked?.kind === "create" && asked.pending.parentPath !== path) asked = undefined;
     showAsked(false);
   }

@@ -1,5 +1,5 @@
 // A file edited in one group and read in the other scrolls as one
-// (docs/architecture.md's Files and views section): whichever side the writer scrolls,
+// (docs/architecture.md's Files and views section): whichever side the user scrolls,
 // the other follows, matched by file line (web/core/scrollPlace.ts).
 //
 // When the pair forms, the side that just arrived (opened, switched to, or
@@ -12,7 +12,7 @@ import type { DocumentPane, ScrollChange } from "./view/panes/documentPane.ts";
 // A side just moved to match the other, or whose page just moved under it,
 // goes on scrolling by itself for a moment: CodeMirror settling heights it
 // had estimated, a scroll clamped to a shorter page. None of that is the
-// writer's hand, and following it would pull the other side after it.
+// user's hand, and following it would pull the other side after it.
 const ECHO_MS = 100;
 
 interface Pair {
@@ -114,7 +114,7 @@ export function createScrollSync(
     arrived.clear();
     if (!pair) return;
     // A scroll outranks a reflow in the same frame: the page is measured as
-    // it stands now, so the writer's scroll lands where they put it.
+    // it stands now, so the user's scroll lands where they put it.
     if (!formed && leader === pair.editing) move(pair.reading, pair.editing);
     else if (!formed && leader === pair.reading) move(pair.editing, pair.reading);
     else if (formed && fresh.has(pair.editing) && !fresh.has(pair.reading)) move(pair.editing, pair.reading);

@@ -163,7 +163,7 @@ export interface SandboxPort {
   ): Promise<GenerateVideoResponse>;
 }
 
-/** The document a person started the run from, fixed at the moment they did:
+/** The document a user started the run from, fixed at the moment they did:
  * a later edit neither changes what a node reads nor moves where a
  * replacement lands. Only a toolkit button binds one; a run from the canvas
  * or from outside the app has none. */
@@ -174,8 +174,8 @@ export interface DocumentPort {
   /** The whole file, unsaved edits included, and what was selected ("" when
    * nothing was). Refuses a document that has since closed or is private. */
   read(): { content: string; selection: string };
-  /** Proposes a replacement for that selection, for the writer to accept or
-   * reject; with several, the writer steps through them and accepts one.
+  /** Proposes a replacement for that selection, for the user to accept or
+   * reject; with several, the user steps through them and accepts one.
    * Nothing is written by the run itself. */
   replaceSelection(alternatives: readonly string[]): void;
   /** Shows lines under the button the run was started from. */
@@ -274,11 +274,11 @@ export interface NodeExecutionContext {
    * changed. Absent where no one reads them. */
   report?: (nodeId: string, lines: string[]) => void;
   /** Each image or video generation as it settles, reused or paid for, for
-   * the record a person reads afterwards: the canvas's Console, a headless
+   * the record a user reads afterwards: the canvas's Console, a headless
    * run's activity entry. */
   spent?: (nodeId: string, spend: GenerationSpend) => void;
   /** Each text generation as it settles, answered or failed, for the
-   * person who started the run: its Console entry, and its warnings on the
+   * user who started the run: its Console entry, and its warnings on the
    * node's card or under the button. A stopped run's is never reported. */
   generated?: (nodeId: string, generation: TextGeneration) => void;
   /** A document a node changed on disk, by its path from the space root, so
@@ -336,7 +336,7 @@ export function describeSpend(spend: GenerationSpend): string {
   return `${spend.cost ? `${verb} ${describeCost(spend.cost)}` : "The provider named no price"} · ${spend.path}`;
 }
 
-/** What a generation's `context` pin sent, as lines for a person: each file
+/** What a generation's `context` pin sent, as lines for a user: each file
  * from the root in the order it went, what the model searched for, then its
  * messages in the order they happened. */
 export function describeContextSent(sent: ContextSent): string[] {
@@ -1249,7 +1249,7 @@ async function wiredContext(
 }
 
 // The indicator is lit for the call alone. A call the run stopped isn't
-// reported: the person stopped it, so it failed no one.
+// reported: the user stopped it, so it failed no one.
 async function reported<T extends GenerateResponse | GenerateOptionsResponse | GenerateObjectsResponse>(
   node: FlowNodeInstance,
   context: NodeExecutionContext,
@@ -1271,7 +1271,7 @@ async function reported<T extends GenerateResponse | GenerateOptionsResponse | G
 
 // What Generate Text hands on by prompt: its reply and every image it was
 // given, whether or not the reply names it, since what was wired in was the
-// person's choice, then each picture its context sent that the reply names,
+// user's choice, then each picture its context sent that the reply names,
 // the model's choice. The prompt's images go first, then its pins' in pin
 // order, every mention renumbered to its image's place.
 function handedOn(reply: string, inputs: Record<string, PortValue>, named: readonly ContextPicture[]): PortValue {
@@ -1832,7 +1832,7 @@ const currentDocument: NodeExecutor = async (node, _inputs, context) => {
 
 // A list wins over a single text when both are wired. Nothing wired is
 // refused rather than read as "": replacing with nothing would propose
-// deleting the writer's selection.
+// deleting the user's selection.
 function replacementsFrom(inputs: Record<string, PortValue>): string[] {
   const options = inputs.options;
   if (options?.type === "object") {

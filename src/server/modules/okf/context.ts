@@ -30,7 +30,7 @@ export const okfContext: ContextSource = {
 function notesOn(bundle: Bundle, now: Date): string {
   const root = bundle.folder === "" ? "the space root" : `\`${bundle.folder}/\``;
   const lines = [
-    `The writer is working inside an Open Knowledge Format (OKF) bundle whose root folder is ${root}: Markdown concept documents with YAML frontmatter, kept for agents to read. Follow OKF ${OKF_VERSION} when you read or change anything in it. Today is ${localDay(now)}.`,
+    `The user is working inside an Open Knowledge Format (OKF) bundle whose root folder is ${root}: Markdown concept documents with YAML frontmatter, kept for agents to read. Follow OKF ${OKF_VERSION} when you read or change anything in it. Today is ${localDay(now)}.`,
   ];
   if (bundle.version !== undefined && bundle.version !== OKF_VERSION) {
     lines.push(
@@ -48,7 +48,7 @@ function notesOn(bundle: Bundle, now: Date): string {
     "- When you propose a new concept, also propose its entry in its folder's `index.md` and a line in that folder's `log.md`, where the folder has them.",
   );
   if (bundle.closestListing) {
-    lines.push("", `The listing closest to where the writer is working is \`${bundle.closestListing}\`.`);
+    lines.push("", `The listing closest to where the user is working is \`${bundle.closestListing}\`.`);
   }
   return lines.join("\n");
 }

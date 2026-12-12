@@ -18,7 +18,7 @@ export interface WebPage {
 }
 
 /** A page that couldn't be read. Its message says why, in words the copilot
- * can pass on to the writer. */
+ * can pass on to the user. */
 export class UnreadablePage extends Error {
   constructor(message: string) {
     super(message);
@@ -95,7 +95,7 @@ function downloadFailure(error: unknown, timedOut: boolean, plain: boolean): Err
     const { status } = error;
     if (status === 401 || status === 403 || status === 429) {
       return new UnreadablePage(
-        `The site refused to send the page to Pragma (it answered ${status}). The writer may be able to open it in a browser.`,
+        `The site refused to send the page to Pragma (it answered ${status}). The user may be able to open it in a browser.`,
       );
     }
     if (status === 404 || status === 410)

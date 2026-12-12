@@ -479,7 +479,7 @@ describe("Settings → AI Models' ChatGPT plan", () => {
     expect(text("providers-form-sign-in-status")).toContain("didn't confirm");
   });
 
-  it("asks for plan use again when the person signed in without it", async () => {
+  it("asks for plan use again when the user signed in without it", async () => {
     listChatGpt({ state: "signed-in", email: "writer@example.com", planUsage: false });
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));

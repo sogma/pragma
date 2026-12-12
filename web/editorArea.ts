@@ -569,7 +569,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   );
 
   // The focused group's pane first, so a document open on both sides takes
-  // a proposal where the writer is working.
+  // a proposal where the user is working.
   function visiblePanes(): EditorPane[] {
     const groups = [workspace.focusedGroup(), ...workspace.groups().filter((group) => !isFocused(group))];
     return groups.flatMap((group) => parts.get(group.id)?.view.activePane() ?? []);
@@ -711,7 +711,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       if (path === undefined || !pane) return;
       deps.inspector.show("links");
       pane.revealLink(path);
-      // The closing menu took focus with it; the writer goes on typing.
+      // The closing menu took focus with it; the user goes on typing.
       pane.view.focus();
     },
   });
@@ -1196,7 +1196,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     placeIndicators();
   });
   tabs.onGroupClosed(dropGroup);
-  // A run put the file there, not the writer, so its tab flashes
+  // A run put the file there, not the user, so its tab flashes
   // (architecture.md, Feedback and interaction).
   tabs.onOpenedBeside((group) => {
     if (!isLive(group)) return;

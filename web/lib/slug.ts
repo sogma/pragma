@@ -1,5 +1,5 @@
 /**
- * An id made from a name a person typed: its lowercase ASCII letters and
+ * An id made from a name a user typed: its lowercase ASCII letters and
  * digits, each run of anything else one dash, suffixed -2, -3, … past an id
  * `taken` holds. `fallback` stands in for a name with nothing to keep.
  */

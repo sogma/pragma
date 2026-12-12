@@ -132,7 +132,7 @@ describe("a ChatGPT access token", () => {
     expect((await readChatGptSignIn("chatgpt")).tokens).toBeUndefined();
   });
 
-  it("brings nothing back when the person signs out while a renewal is on its way", async () => {
+  it("brings nothing back when the user signs out while a renewal is on its way", async () => {
     await save({ expiresAt: clock - 1 });
     let answer: (response: Response) => void = () => {};
     standIn.tokenAnswer = () => new Promise<Response>((resolve) => (answer = resolve));
@@ -169,7 +169,7 @@ describe("a ChatGPT access token", () => {
     expect(JSON.stringify(record)).not.toMatch(/at-0|rt-0/);
   });
 
-  it("refuses a sign-in whose record can't be read, and sends the person to sign in again", async () => {
+  it("refuses a sign-in whose record can't be read, and sends the user to sign in again", async () => {
     mkdirSync(signInFolder(), { recursive: true, mode: 0o700 });
     writeFileSync(path.join(signInFolder(), "id-chatgpt.json"), "{ not json", { mode: 0o600 });
 

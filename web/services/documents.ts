@@ -120,7 +120,7 @@ export interface DocumentModel {
   adoptWrittenProperties(values: Record<string, unknown>): void;
   // Re-reads the file from disk, replacing everything, unless an edit is
   // still on its way there: that edit's save names the older revision, so it
-  // is refused and the writer picks a side. Resolves false when the path is
+  // is refused and the user picks a side. Resolves false when the path is
   // no longer a text document.
   reload(): Promise<boolean>;
   subscribe(listener: (event: DocumentEvent) => void): () => void;

@@ -528,7 +528,7 @@ const STORE_MODULES = [
 ];
 // Named apart, each for a reason of its own.
 const HOST_STATE_EXCEPTIONS: Record<string, string> = {
-  "electron/main.ts": "opens the folder for the person, and writes nothing",
+  "electron/main.ts": "opens the folder for the user, and writes nothing",
 };
 
 describe("ratchet: host state", () => {

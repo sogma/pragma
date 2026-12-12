@@ -227,7 +227,7 @@ function runnableView() {
 }
 
 // Your view, the canvas's place and the App mode switch, is only reported:
-// the file keeps the Flow's default view, which a person sets on purpose
+// the file keeps the Flow's default view, which a user sets on purpose
 // (docs/protocol.md, Graph shape).
 describe("flowView default view", () => {
   function viewportView() {
@@ -776,7 +776,7 @@ describe("flowView Int", () => {
   });
   const box = (root: ParentNode) => root.querySelector<HTMLInputElement>(".flow-int-stepper input")?.value;
 
-  // Moved on after the run, so the run gave 5. Undo takes back a person's
+  // Moved on after the run, so the run gave 5. Undo takes back a user's
   // edits, not what a run moved, as with a Generate's take.
   it("moves the value on once a run has used it, saved and shown on the card, as no Undo step", async () => {
     const { card, elements, saved, view } = keyedView([intNode("int-1", { value: "5", control: "increment" })]);
@@ -820,7 +820,7 @@ describe("flowView Disable", () => {
     targetPort: "text",
   });
 
-  // A person's edit, so saved and one Undo step; the card greys, a card it
+  // A user's edit, so saved and one Undo step; the card greys, a card it
   // feeds dims, and every wire touching either dashes.
   it("disables the selected node on Mod+M, marks what a run leaves out, and Undo takes it back", () => {
     const { card, click, elements, press, saved } = keyedView(

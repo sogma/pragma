@@ -25,7 +25,7 @@ export interface FlowSavesDeps {
 
 export interface FlowSaves {
   // After every change: the pane's problem report, then the debounced save,
-  // naming `source` when the change wasn't the writer's.
+  // naming `source` when the change wasn't the user's.
   //
   // The content is composed now, not when the queue writes it: the view
   // shows every Flow its group opens, so a later compose could write

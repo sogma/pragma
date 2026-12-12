@@ -146,7 +146,7 @@ export function createAppletPane(deps: AppletPaneDeps): AppletPane {
 
   // Saves first, as a Flow's Run does: a save that hasn't landed is the
   // status bar's to explain, and running the older file instead would show
-  // code the writer has already changed.
+  // code the user has already changed.
   async function reloadShown(): Promise<void> {
     const path = shownPath;
     if (path === undefined) return;

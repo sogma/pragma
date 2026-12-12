@@ -1,7 +1,7 @@
 // The files Pragma reads in a space beside its documents (docs/protocol.md's
 // "Space content and host state"). A leading underscore is a convention, not
 // a reservation, so a file is Pragma's only where Pragma reads it: a
-// `_tags.json` in a subfolder is the person's own.
+// `_tags.json` in a subfolder is the user's own.
 import { isNamed } from "./entryName.ts";
 import { LIBRARIES_FILENAME } from "./libraries.ts";
 import { PRESETS_FILENAME } from "./presets.ts";

@@ -191,7 +191,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
 
   // Every save goes through the check against dropped nodes (flowSaves.ts).
   // Under review a save writes the live graph, never the drawing, so the
-  // writer's rename or metadata edit still lands.
+  // user's rename or metadata edit still lands.
   const saves = createFlowSaves({
     graph: () => held ?? graph,
     file: () => activeFlow?.file,
@@ -526,7 +526,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     const flowNode = freshNode(definition, newNodeId(type, nextNodeSuffix++), { x, y }, seed);
     const added = withEnd(flowNode, () => newNodeId("forEachEnd", nextNodeSuffix++));
     graph.nodes.push(...added);
-    // A seeded path is a file the writer just dragged in. The grant and the
+    // A seeded path is a file the user just dragged in. The grant and the
     // picker's first read are both checked against the graph on disk, so the
     // file must name this node first; the drag is the consent (protocol.md).
     const dragged = seed !== undefined && (await saveGraphNow()) ? nodeCapabilities(flowNode) : [];

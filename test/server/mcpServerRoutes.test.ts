@@ -8,7 +8,7 @@ import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts"
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { type OAuthStandIn, startOAuthStandIn } from "../support/oauthStandIn.ts";
 
-// The MCP server routes on a host that is the writer's own machine: what the
+// The MCP server routes on a host that is the user's own machine: what the
 // Add form learns about a server it has just saved, and Remove, the one way
 // to sign out. The contract suite covers the remote-access posture, where
 // nothing signs in.

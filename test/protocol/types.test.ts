@@ -305,11 +305,11 @@ describe("dates and times", () => {
     expect(instant("2028-02-29T00:00:00Z")).toBe("2028-02-29T00:00:00.000Z"); // a leap day is a date
   });
 
-  it("writes a person's pick as clock time to the second, with no zone", () => {
+  it("writes a user's pick as clock time to the second, with no zone", () => {
     expect(formatDateTime(new Date(2026, 11, 11, 19, 0, 7, 900))).toBe("2026-12-11T19:00:07");
   });
 
-  it("writes a host's moment as the writer's clock time and offset, naming the same instant", () => {
+  it("writes a host's moment as the user's clock time and offset, naming the same instant", () => {
     const moment = new Date("2026-10-07T12:32:05Z");
     const written = formatDateTimeWithOffset(moment);
     expect(written).toMatch(/^2026-10-0\dT\d{2}:\d{2}:05[+-]\d{2}:\d{2}$/);

@@ -411,7 +411,7 @@ describe("editor area", () => {
     expect(columns().some((column) => column.querySelector(".stage-preview"))).toBe(false);
   });
 
-  it("flashes the tab a run opens beside, and leaves the writer's strip focused", async () => {
+  it("flashes the tab a run opens beside, and leaves the user's strip focused", async () => {
     const { tabs, workspace, strips } = await setup();
     await tabs.openEntry("a.md");
     await tabs.openBeside("b.md", workspace.focusedGroup().id);

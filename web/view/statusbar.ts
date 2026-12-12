@@ -128,7 +128,7 @@ export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
   // leave to a hover title.
   //
   // The queue keeps retrying on its own backoff either way. A conflict
-  // outranks a failure: retrying can't fix it, and only the writer can.
+  // outranks a failure: retrying can't fix it, and only the user can.
   function renderSave(state: SaveQueueState): void {
     const conflicts = state.conflictPaths.length;
     const count = state.failedPaths.length;
@@ -230,7 +230,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   let holding = false;
 
   // The strip rides the active pane's chrome, except when a save is failing:
-  // that indicator is the only notice the writer gets that their work isn't
+  // that indicator is the only notice the user gets that their work isn't
   // on disk, and a pane declaring no status bar (the empty tab) must not be
   // able to hide the bar holding it.
   function applyVisibility(): void {
@@ -284,7 +284,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   }
 
   // A rooted path is written `lib:<id>/…`, but that spelling is for storage
-  // and the wire, not for a person reading a breadcrumb. The scheme becomes
+  // and the wire, not for a user reading a breadcrumb. The scheme becomes
   // the Libraries icon and the id the library's own display name, so "this
   // file is somewhere else" reads the same way it does on a library tab.
   //

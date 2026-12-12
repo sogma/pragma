@@ -113,7 +113,7 @@ export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
    * the scope whose model they name, and the picker of an image card's model. */
   chatPick: Pick<ChatPick, "request" | "follow" | "imageModel" | "nameImageModel">;
-  /** What the writer sees: what the next turn is about, and which scope's
+  /** What the user sees: what the next turn is about, and which scope's
    * chat shows. */
   screen(): ChatScreen;
   /** Settles unsaved edits so the server reads the document as it looks on
@@ -137,7 +137,7 @@ export interface ChatDeps {
   dialog: DialogService;
   menus: Pick<MenuRegistry, "register">;
   /** Moves an entry the copilot created to the Trash, for its Undo: what a
-   * failed unpublish left queued, or undefined when the writer kept it. */
+   * failed unpublish left queued, or undefined when the user kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** Shows a chat's image over the open tab, at a size the chat has no
    * room for. */
@@ -158,7 +158,7 @@ export interface Chat {
 }
 
 // One chat of a scope. A turn keeps the chat it was sent from: its reply,
-// its cards and the notes on what the writer decided, in a card or in the
+// its cards and the notes on what the user decided, in a card or in the
 // editor, land there, whichever chat shows by then.
 interface Thread {
   // Where the host places the chat, which a turn or a gone folder can change.
@@ -173,12 +173,12 @@ interface Thread {
   // A scope's first chat this session, which gives way to the scope's latest
   // kept chat unless something lands in it first.
   reopens: boolean;
-  // Whether the writer sent from it or picked it, so it stays whatever the
+  // Whether the user sent from it or picked it, so it stays whatever the
   // tabs show.
   held: boolean;
   // Its turns' change cards, whose open tabs learn when the chat is deleted.
   readonly changeSets: ChangeSet[];
-  // The folders the writer let it change besides its own, as the host last
+  // The folders the user let it change besides its own, as the host last
   // said.
   allowed: ChatAllowance[];
 }
@@ -416,7 +416,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const scopeChats = (scope: string) => (chats ?? []).filter((chat) => chat.scope === scope);
 
   // The scope's latest kept chat takes the place of its first one, once read,
-  // unless the writer has started that one or moved on by then. A chat placed
+  // unless the user has started that one or moved on by then. A chat placed
   // here from a folder gone since is listed, never reopened.
   async function reopenLatest(thread: Thread): Promise<void> {
     thread.reopens = false;
@@ -774,7 +774,7 @@ export function wireChat(deps: ChatDeps): Chat {
 
   // The glide's clock is an animation with no keyframes, so the browser eases
   // its progress on the same curve CSS would. A wheel or a press on the
-  // transcript stops it, so it never fights the writer's own scrolling.
+  // transcript stops it, so it never fights the user's own scrolling.
   function glideToEnd(): void {
     stopGlide();
     const from = messages.scrollTop;
@@ -849,7 +849,7 @@ export function wireChat(deps: ChatDeps): Chat {
     });
   }
 
-  // The writer's message, with what it carried under its words.
+  // The user's message, with what it carried under its words.
   function userMessage(chat: string, text: string, attached: readonly ChatAttachment[]): HTMLElement {
     const message = messageElement({ role: "user", content: text });
     if (attached.length > 0) message.append(attachedRow(chat, attached, openAttached));
@@ -884,7 +884,7 @@ export function wireChat(deps: ChatDeps): Chat {
 
   // The reply, or why there was none, each image the copilot looked at,
   // since each one went to the model, each skill it read, each web page it
-  // read and each link it asked the writer for.
+  // read and each link it asked the user for.
   function answerElements(
     answer: Pick<
       ChatResponse,
@@ -922,7 +922,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // An asked-for link goes into the message as text, so once sent it is the
-  // writer's own words, which is what lets the copilot read it.
+  // user's own words, which is what lets the copilot read it.
   function attachLink(link: string): void {
     const gap = input.value === "" || /\s$/.test(input.value) ? "" : " ";
     input.value += `${gap}${link}`;
@@ -931,7 +931,7 @@ export function wireChat(deps: ChatDeps): Chat {
     input.setSelectionRange(input.value.length, input.value.length);
   }
 
-  // The copilot's image, made only once the writer generates it on the card:
+  // The copilot's image, made only once the user generates it on the card:
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
     const card = randomId();

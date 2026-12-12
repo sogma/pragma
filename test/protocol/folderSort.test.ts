@@ -9,7 +9,7 @@ import {
 } from "../../src/protocol/folderSort.ts";
 
 describe("compareEntryNames", () => {
-  it("puts folders first, then names as a person counts them, case aside but never tied", () => {
+  it("puts folders first, then names as a user counts them, case aside but never tied", () => {
     const entries = [
       { name: "take 10.md", type: "file" as const },
       { name: "b", type: "directory" as const },

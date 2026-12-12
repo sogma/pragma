@@ -148,7 +148,7 @@ function itsLink(linkTo: LinkTo, rootedPath: string, folder = false): string {
 
 // A turn asked its model for an effort level the model doesn't take.
 // Refused rather than sent without one: the reply would read as made at the
-// effort the writer picked.
+// effort the user picked.
 export class EffortLevelError extends Error {
   constructor(model: string, level: string) {
     super(`Model "${model}" takes no "${level}" effort level.`);
@@ -157,7 +157,7 @@ export class EffortLevelError extends Error {
 }
 
 // A proposal with problems records nothing, so the model can fix the file and
-// propose it again within the turn, rather than the writer accepting a file
+// propose it again within the turn, rather than the user accepting a file
 // that won't open as it says.
 function unproposed(target: string, problems: readonly string[], mode: ChatMode): string {
   return [
@@ -166,7 +166,7 @@ function unproposed(target: string, problems: readonly string[], mode: ChatMode)
   ].join("\n");
 }
 
-// Said when the writer sees other text than the model sent, so it doesn't
+// Said when the user sees other text than the model sent, so it doesn't
 // take what's shown for its own words.
 function filledIn(proposed: string, shown: string): string {
   return shown === proposed
@@ -192,7 +192,7 @@ function refusedRequest(error: unknown): error is APICallError {
 
 // The ceiling on model ↔ tool round-trips in one turn. A turn rarely
 // exceeds a handful of steps (read, search, read, edit); the ceiling exists
-// so a model that loops on a tool can't spend the writer's budget
+// so a model that loops on a tool can't spend the user's budget
 // indefinitely. The last step can call no tool, so a turn that reaches it
 // still ends in an answer rather than on a tool call.
 const MAX_CHAT_STEPS = 20;
@@ -311,24 +311,24 @@ function isPaneBackedView(context: EditorContext): context is Extract<EditorCont
 }
 
 // A change to an open Flow or Table reaches its pane instead, merged with
-// the writer's edits there.
+// the user's edits there.
 function refusesChat(context: EditorContext, mode: ChatMode): boolean {
   return isPaneBackedView(context) && mode === "viewing";
 }
 
 // Editing's one exception, in its prompt's, its tools' and their results' words.
 const RULES_WAIT =
-  "A change to your instructions, an `AGENTS.md` or a skill, waits for the writer to accept it in " +
+  "A change to your instructions, an `AGENTS.md` or a skill, waits for the user to accept it in " +
   "Editing too, and so does a change that needs one: nothing is written until they do.";
 
 function openPaneEdit(view: "flow" | "table", mode: ChatMode): string {
   const surface = view === "flow" ? "canvas" : "Table";
   const lands =
     mode !== "editing"
-      ? `the change is drawn on the writer's ${surface}, for them to accept or reject whole`
+      ? `the change is drawn on the user's ${surface}, for them to accept or reject whole`
       : view === "flow"
-        ? "the change lands on the writer's canvas as one step they can undo"
-        : "the change lands on the writer's Table, and they can undo it";
+        ? "the change lands on the user's canvas as one step they can undo"
+        : "the change lands on the user's Table, and they can undo it";
   const known =
     view === "table"
       ? " Keep each row's `data-id` and each column's `data-field` as they are, since the Table knows its " +
@@ -377,7 +377,7 @@ function heldByPane(relative: string, before: string, after: string): string[] {
 }
 
 // How much of a selection is quoted into the prompt before only its range
-// is named. A writer who selects a whole chapter shouldn't spend the turn's
+// is named. A user who selects a whole chapter shouldn't spend the turn's
 // budget re-sending it: the model can pull back exactly those lines through
 // read_current_document once it knows the selection matters.
 const MAX_INLINE_SELECTION_CHARS = 2000;
@@ -407,7 +407,7 @@ function sliceRange(content: string, range: SelectedRange): { text: string; line
   return { text: spanned.slice(range.startColumn - 1, spanned.length - last.length + range.endColumn - 1), lines };
 }
 
-/** What the writer has highlighted, named by its `path:line:column` range
+/** What the user has highlighted, named by its `path:line:column` range
  * and quoted while it's short. A part of one line comes with that whole
  * line while both fit, so the model sees the words in place. The quote is
  * what tells it which words: a model can't count its way to a column.
@@ -436,11 +436,11 @@ async function describeSelection(
   const hedge = "This may or may not be what they're asking about.";
   if (text.length > MAX_INLINE_SELECTION_CHARS) {
     return (
-      `The writer has ${reference} selected, too much to quote here. Call read_current_document with ` +
+      `The user has ${reference} selected, too much to quote here. Call read_current_document with ` +
       `startLine ${range.startLine} and endLine ${range.endLine} to read the lines it spans. ${hedge}`
     );
   }
-  const parts = [`The writer has ${reference} selected:\n\n\`\`\`\n${text}\n\`\`\``];
+  const parts = [`The user has ${reference} selected:\n\n\`\`\`\n${text}\n\`\`\``];
   const [line] = lines;
   if (lines.length === 1 && line !== text && line.length + text.length <= MAX_INLINE_SELECTION_CHARS) {
     parts.push(`It's part of line ${range.startLine}:\n\n\`\`\`\n${line}\n\`\`\``);
@@ -469,7 +469,7 @@ function describeWires(edges: readonly FlowEdgeInstance[], nodeId: string): stri
   ].join(" ");
 }
 
-/** The node the writer has selected on a Flow's canvas, quoted from the
+/** The node the user has selected on a Flow's canvas, quoted from the
  * saved file with its wires and hedged as a text selection is. Its layout
  * (position, size, colour, collapsed, App mode's order and tile) is left out.
  *
@@ -492,9 +492,9 @@ async function describeSelectedNode(
   const { position, size, color, collapsed, appModeOrder, appModeSize, ...kept } = node;
   const definition = FLOW_NODE_REGISTRY[node.type];
   const named = definition
-    ? `The writer has selected the ${definition.label} node \`${node.id}\` on the canvas` +
+    ? `The user has selected the ${definition.label} node \`${node.id}\` on the canvas` +
       (node.label ? `, labelled "${node.label}"` : "")
-    : `The writer has selected the node \`${node.id}\` on the canvas, of type \`${node.type}\`, which this ` +
+    : `The user has selected the node \`${node.id}\` on the canvas, of type \`${node.type}\`, which this ` +
       "version of Pragma doesn't have";
   const quoted = JSON.stringify(kept);
   const parts = [
@@ -511,7 +511,7 @@ async function describeSelectedNode(
 /** Describes the folder a gallery shows, for the copilot: its entries in
  * the folder's own order, each with its description where the folder keeps
  * a manual order, so the copilot's picture of "what's showing" matches what
- * the writer is looking at. A private document is left out, as it is from
+ * the user is looking at. A private document is left out, as it is from
  * every tree a model is handed.
  *
  * A library's folder, under the library's `rootDir`, keeps no order. */
@@ -610,7 +610,7 @@ async function lookAtGallery(
   return items.length > 0 ? items : [{ text: `There are no images or clips from position ${from} on.` }];
 }
 
-/** The tab the writer's other editor group shows. Named, never quoted: the
+/** The tab the user's other editor group shows. Named, never quoted: the
  * model reads it when a question needs it, as it reads the focused document,
  * so a private one is named as private and never read. */
 async function describeBeside(
@@ -633,7 +633,7 @@ async function describeBeside(
     table: `the Table ${named} as rows and columns`,
   }[beside.view];
   const sentences = [
-    `The writer's other editor group shows ${surface}.${itsLink(linkTo, relative, beside.view === "folder")}`,
+    `The user's other editor group shows ${surface}.${itsLink(linkTo, relative, beside.view === "folder")}`,
   ];
   if (beside.view === "image") sentences.push(howToSee(beside));
   const hidden = beside.view === "document" || beside.view === "applet" || isPaneBackedView(beside);
@@ -671,7 +671,7 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
         ? `the ${unreadable} ${named}, which you can't read`
         : `the file ${named}`;
   const sentences = [
-    `${selected.previewing ? "The writer is previewing" : "The writer has selected"} ${surface}.` +
+    `${selected.previewing ? "The user is previewing" : "The user has selected"} ${surface}.` +
       itsLink(linkTo, selected.path, folder),
   ];
   if (image) sentences.push(howToSee({ view: "image", filePath, path: selected.path }));
@@ -708,7 +708,7 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
     if (row.missing) return `${named} Its folder can't be reached right now.`;
     if (row.copilot === "read-write") return `${named} You may read it and change its files.${link}`;
     if (row.copilot === "read-only") return `${named} You may read it, but not change it.${link}`;
-    return `${named} You may not see it: the writer can let you in the library's Properties, under Copilot.`;
+    return `${named} You may not see it: the user can let you in the library's Properties, under Copilot.`;
   });
   const writable = changes && rows.some((row) => row.copilot === "read-write" && !row.missing);
   return [
@@ -718,7 +718,7 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
       "tools that read the space, passing its address, `lib:<id>/`, or a path inside it." +
       (writable
         ? " propose_create_document and propose_edit_file take a library's paths where you may change it. A " +
-          "change in a library past this chat's own folder waits for the writer, in Editing too, unless they've " +
+          "change in a library past this chat's own folder waits for the user, in Editing too, unless they've " +
           "let this chat change that folder: propose it all the same, and say in your reply that it waits."
         : ""),
     "",
@@ -811,7 +811,7 @@ async function buildSpaceContext(
       ? await describeFolder(library.path, context.dirPath, true)
       : await describeFolder(spaceRoot, context.dirPath);
     sections.push(
-      `The writer is currently viewing the folder \`${address || "."}\` in the gallery, as tiles or cards, ` +
+      `The user is currently viewing the folder \`${address || "."}\` in the gallery, as tiles or cards, ` +
         `not a single document — there is no "current document" open, so read_current_document and ` +
         `edit_current_document aren't available this turn.${itsLink(linkTo, address, true)} ${description}` +
         libraryNote(libraries, address),
@@ -826,7 +826,7 @@ async function buildSpaceContext(
           ? `the video \`${address}\` open in a player`
           : `the PDF \`${address}\` open in a read-only viewer, whose text you can't read`;
     sections.push(
-      `The writer currently has ${surface}, not a text ` +
+      `The user currently has ${surface}, not a text ` +
         `document — there is no "current document" open, so read_current_document and ` +
         `edit_current_document aren't available this turn.${itsLink(linkTo, address)}` +
         (context.view === "image" ? ` ${howToSee(context)}` : "") +
@@ -844,7 +844,7 @@ async function buildSpaceContext(
       : "Read its file with read_space_file when answering needs what it contains.";
     const change =
       refusesChat(context, mode) || openDocumentIsPrivate
-        ? "It can't be changed from chat while it's open: describe any change for the writer to make in the " +
+        ? "It can't be changed from chat while it's open: describe any change for the user to make in the " +
           "pane instead."
         : openPaneEdit(context.view, paneMode(context));
     // A private Flow's node is its content, which must not reach the model.
@@ -866,7 +866,7 @@ async function buildSpaceContext(
           `${node && context.node ? ` and node \`${context.node}\` for the selected node's calls` : ""}.`
         : "";
     sections.push(
-      `The writer currently has ${surface} — not a text document — so there is no "current document" ` +
+      `The user currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
         `${itsLink(linkTo, address)} ${read} ${change}${runs}${libraryNote(libraries, address)}`,
     );
@@ -875,14 +875,14 @@ async function buildSpaceContext(
   } else if (context.view === "applet") {
     const address = addressOf(spaceRoot, context);
     sections.push(
-      `The writer currently has the applet \`${address}\` open, running in its own sandboxed pane — not ` +
+      `The user currently has the applet \`${address}\` open, running in its own sandboxed pane — not ` +
         `a text document — there is no "current document" open, so read_current_document and ` +
         `edit_current_document aren't available this turn.${itsLink(linkTo, address)}`,
     );
     startDir = placed(address, path.dirname(context.filePath));
   } else {
     sections.push(
-      `The writer has no file open in the editor right now — there is no "current document", so ` +
+      `The user has no file open in the editor right now — there is no "current document", so ` +
         `read_current_document and edit_current_document aren't available this turn.`,
     );
     startDir = spaceRoot;
@@ -954,12 +954,12 @@ function describeExternalTools(
   const lines = [
     "",
     "",
-    "## External tools (MCP servers the writer connected)",
+    "## External tools (MCP servers the user connected)",
     "",
-    "Tools named `mcp_<server>_<tool>` come from MCP servers the writer configured, not from Pragma. " +
+    "Tools named `mcp_<server>_<tool>` come from MCP servers the user configured, not from Pragma. " +
       "They run outside the space with whatever access that server has, and their effects are immediate — " +
       "there is no confirm card — so say what you're about to do with one before calling it, and never " +
-      "pass the contents of a space file to one unless the writer asked for exactly that." +
+      "pass the contents of a space file to one unless the user asked for exactly that." +
       (readOnly ? " In Viewing mode only the tools that say they change nothing are offered." : ""),
   ];
   const byServer = new Map<string, string[]>();
@@ -987,7 +987,7 @@ export interface ExternalTools {
 
 /** How one turn runs: the model's effort, what the copilot may change
  * (absent is "suggesting"), the folder whose chat it is (absent is the
- * space's) and the folders the writer let it change besides, what the other
+ * space's) and the folders the user let it change besides, what the other
  * editor group shows, the file the focused pane points at, the chat's images
  * and added pictures, what this turn adds and the text of each text file. */
 /** What a turn's model calls came to: its steps, the tokens they took in
@@ -1130,7 +1130,7 @@ export async function runChatOn(
     return access === "space" || access === "read-write";
   };
   // A chat changes what its scope's folder holds, a scope inside it
-  // included, and what the folders the writer let it change hold. A
+  // included, and what the folders the user let it change hold. A
   // library's Copilot setting caps every chat, an allowance there included.
   const libraryChat = isLibraryPath(scope);
   if (libraryChat && copilotAccessOf(libraries, scope) === "none") {
@@ -1141,7 +1141,7 @@ export async function runChatOn(
     [scope, ...allowed].some((folder) => isWithinAddress(addressKey(folder), addressKey(address)));
   // A change past those folders is staged anyway, in the space or a library
   // it may change, marked with the scope it falls in: it waits for the
-  // writer, who alone may allow it.
+  // user, who alone may allow it.
   const outsideOf = (address: string): string | undefined =>
     mayChange(address) && !inScope(address) ? rootedScopeOf(rootScopesOnDisk(spaceRoot, address), address) : undefined;
   // What the panes on screen hold: a Flow or Table takes a change there,
@@ -1163,7 +1163,7 @@ export async function runChatOn(
   const promptRules = await rulesAround(spaceRoot, [scope, ...allowed]);
   const toldRules = new Set(promptRules.map((rules) => addressKey(rules.folder)));
   // Why the change staged for `target` waits. One outside the chat's
-  // folders names the scope the writer may allow, with the rules around it
+  // folders names the scope the user may allow, with the rules around it
   // the model hasn't been told yet.
   async function waitsWhy(target: string): Promise<string> {
     const why = waitsFor(target);
@@ -1172,13 +1172,13 @@ export async function runChatOn(
       // Suggesting's tools already say that every change waits.
       if (!editing) return "";
       if (why === "instructions" || why === "skill") return ` ${RULES_WAIT}`;
-      return why === "needs" ? " It waits for the writer, as a change it needs does." : "";
+      return why === "needs" ? " It waits for the user, as a change it needs does." : "";
     }
     const unread = (await scopeRules(spaceRoot, outside)).filter((rules) => !toldRules.has(addressKey(rules.folder)));
     for (const rules of unread) toldRules.add(addressKey(rules.folder));
     return (
       ` It's outside what this chat may change, in ${outside === "" ? "the space's own scope" : `the scope \`${outside}\``}, ` +
-      `so it waits for the writer${editing ? ", in Editing too" : ""}: they may accept it, and may let this chat ` +
+      `so it waits for the user${editing ? ", in Editing too" : ""}: they may accept it, and may let this chat ` +
       `change ${outside === "" ? "the whole space" : `\`${outside}\``} from now on. Say so in your reply.` +
       unread
         .map(
@@ -1260,7 +1260,7 @@ export async function runChatOn(
     const relativePath = addressOf(spaceRoot, context);
     documentTools.read_current_document = tool({
       description:
-        "Read the current text of the document the writer has open. Omit both line numbers for " +
+        "Read the current text of the document the user has open. Omit both line numbers for " +
         "the whole document, or pass them to read just that range — 1-based and inclusive, " +
         "counting from the file's first line, the same numbers a selection is reported in.",
       inputSchema: z.object({
@@ -1279,7 +1279,7 @@ export async function runChatOn(
           return content;
         }
         // Named rather than returned empty: a range past the end of a file
-        // the writer has since shortened would otherwise read as an empty
+        // the user has since shortened would otherwise read as an empty
         // document, which the model would happily "restore".
         return (
           sliceLines(content, startLine ?? 1, endLine ?? Number.MAX_SAFE_INTEGER) ||
@@ -1292,10 +1292,10 @@ export async function runChatOn(
       documentTools.edit_current_document = tool({
         description:
           (editsOpen
-            ? "Replace the text of the whole document the writer has open. The changes are applied in " +
-              "the writer's editor as soon as you call this, and they can undo them."
-            : "Propose new text for the whole document the writer has open. This writes nothing: the " +
-              "changes are shown in the writer's editor, where they accept or reject each one, and " +
+            ? "Replace the text of the whole document the user has open. The changes are applied in " +
+              "the user's editor as soon as you call this, and they can undo them."
+            : "Propose new text for the whole document the user has open. This writes nothing: the " +
+              "changes are shown in the user's editor, where they accept or reject each one, and " +
               "read_current_document returns the old text until they do.") +
           " Always read the whole " +
           "document first — read_current_document with no line numbers — so your edit is based on " +
@@ -1308,9 +1308,9 @@ export async function runChatOn(
           newContent: z.string().describe("The complete new text of the document"),
         }),
         // Recorded, never written here: the client draws it over the open
-        // document, where a change reaches the buffer once the writer accepts
+        // document, where a change reaches the buffer once the user accepts
         // it, or at once in Editing. The base is the model's own last full read
-        // rather than a fresh one, so what the writer typed meanwhile doesn't
+        // rather than a fresh one, so what the user typed meanwhile doesn't
         // read as the model deleting it.
         execute: async (input) => {
           const read = wholeReads.get(addressKey(relativePath));
@@ -1327,8 +1327,8 @@ export async function runChatOn(
           const replaced = staged.stage({ kind: "edit", ...edit }, checked.needs);
           return (
             (writesNow(relativePath)
-              ? "Changes applied to the document; the writer can undo them."
-              : `Changes shown to the writer for review; nothing is applied until they accept.${await waitsWhy(relativePath)}`) +
+              ? "Changes applied to the document; the user can undo them."
+              : `Changes shown to the user for review; nothing is applied until they accept.${await waitsWhy(relativePath)}`) +
             (replaced ? " They take the place of your earlier edit to it." : "") +
             filledIn(input.newContent, checked.content) +
             (await recheckStaged(relativePath))
@@ -1346,7 +1346,7 @@ export async function runChatOn(
       () => undefined,
     ));
 
-  // An image reaches the model only through this tool: one the writer has on
+  // An image reaches the model only through this tool: one the user has on
   // screen, for the turn that asks, since history carries text alone. A
   // provider whose tool results carry text only gets it in a message after.
   const onScreenImages: ImageView[] = [context, ...(beside ? [beside] : [])].flatMap((view) =>
@@ -1372,19 +1372,19 @@ export async function runChatOn(
   if (onScreenImages.length > 0 || gallery) {
     imageTools.look_at_image = tool({
       description:
-        "See an image the writer has on screen, by the path it's named by above. Each call " +
+        "See an image the user has on screen, by the path it's named by above. Each call " +
         "sends you the whole image, so call it only when the answer depends on what the image depicts: " +
         "never for what you're already told, such as its name or folder, nor for a task its content " +
         "doesn't change. You see it for this turn alone: for a later question about what it depicts, " +
         "look again." +
-        (gallery ? " Every image in the gallery the writer is viewing counts as on screen." : ""),
+        (gallery ? " Every image in the gallery the user is viewing counts as on screen." : ""),
       inputSchema: z.object({
-        path: z.string().describe("Path of an image the writer has on screen, as it's named above"),
+        path: z.string().describe("Path of an image the user has on screen, as it's named above"),
       }),
       execute: async (input) => {
         const { filePath } = resolveRootedPath(spaceRoot, input.path, "read");
         const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
-        if (!shown) throw new Error(`\`${input.path}\` isn't an image the writer has on screen.`);
+        if (!shown) throw new Error(`\`${input.path}\` isn't an image the user has on screen.`);
         const image = await pictureForModel(await readRasterImage(spaceRoot, shown.path));
         if (!lookedAt.includes(shown.path)) lookedAt.push(shown.path);
         if (!imagesInToolResults) {
@@ -1413,7 +1413,7 @@ export async function runChatOn(
     let sentThisTurn = 0;
     imageTools.look_at_gallery = tool({
       description:
-        "See the images and clips in the gallery the writer is viewing, as its thumbnails (at most 512 px), " +
+        "See the images and clips in the gallery the user is viewing, as its thumbnails (at most 512 px), " +
         `${GALLERY_LOOK_IMAGES} at a time in the folder's order, each after its position and path. Call it ` +
         "only when the answer depends on what they depict, and then without asking first. One turn sees at " +
         `most ${GALLERY_TURN_IMAGES}. For one image in full detail, use look_at_image.`,
@@ -1533,7 +1533,7 @@ export async function runChatOn(
       },
     });
   }
-  // A skill the writer named with `/name` is read before the turn starts, so
+  // A skill the user named with `/name` is read before the turn starts, so
   // the model never has to choose to read it.
   const namedReads: string[] = [];
   const named = skillsNamedIn(
@@ -1568,8 +1568,8 @@ export async function runChatOn(
   // Said to a path in a library the copilot may read but not change.
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
-    "describe the change for the writer to make instead.";
-  const insideScope = scope === "" ? "" : "; one outside what this chat may change waits for the writer";
+    "describe the change for the user to make instead.";
+  const insideScope = scope === "" ? "" : "; one outside what this chat may change waits for the user";
   // Where a path leads, as the create route resolves it: what the scope
   // check measures, so no spelling of `..` or a separator passes for a path
   // inside the chat's folder.
@@ -1657,19 +1657,19 @@ export async function runChatOn(
 
   // Never writes anything itself — it only records the proposal so the
   // caller can render an Accept/Reject card, and the write goes through the
-  // same /api/space/create the file tree's "New note" uses, once the writer
+  // same /api/space/create the file tree's "New note" uses, once the user
   // clicks Accept, or as the reply arrives in the Editing mode they picked.
-  // Either way the model can only ask; the writer's client commits it.
+  // Either way the model can only ask; the user's client commits it.
   const proposeCreateDocumentTool = tool({
     description:
       (editing
-        ? "Create a new file or directory in the space. It's created as your reply reaches the writer, " +
+        ? "Create a new file or directory in the space. It's created as your reply reaches the user, " +
           "who can undo it, which moves it to the Trash. Pass `content` when the new file should start " +
           `with text (scaffolding an \`.applet.html\`, say). ${RULES_WAIT} `
         : "Propose creating a new file or directory in the space. This creates nothing by itself: the " +
-          "writer reviews the turn's proposals once you reply, and an entry is created only if they " +
+          "user reviews the turn's proposals once you reply, and an entry is created only if they " +
           "accept it. Pass `content` when the new file should start with text (scaffolding an " +
-          "`.applet.html`, say) so the writer sees it. ") +
+          "`.applet.html`, say) so the user sees it. ") +
       "Call it once for each file the request needs, one call at a time, a file before one that names " +
       "it, such as a Table before the Flow that writes to it; calling it again for the same path " +
       "replaces the earlier one. A file's folders are made with it, so propose a folder only to leave " +
@@ -1684,7 +1684,7 @@ export async function runChatOn(
       (editing
         ? "Once you've made every change, say in your reply what you created and why."
         : "Once you've proposed every change, say in your reply what you're proposing and why. Never " +
-          "tell the writer something was created until they've accepted it."),
+          "tell the user something was created until they've accepted it."),
     inputSchema: z.object({
       parentPath: z
         .string()
@@ -1741,7 +1741,7 @@ export async function runChatOn(
       );
       return (
         (writesNow(target)
-          ? `Created \`${target}\`; the writer can undo it.`
+          ? `Created \`${target}\`; the user can undo it.`
           : `Proposed \`${target}\`.${await waitsWhy(target)}`) +
         (replaced ? " It takes the place of your earlier proposal for that path." : "") +
         filledIn(input.content ?? "", content ?? "") +
@@ -1785,14 +1785,14 @@ export async function runChatOn(
       ...problems.map((problem) => `- ${problem}`),
     ].join("\n");
 
-  // A new skill, or a new Markdown file in one, is a proposal the writer
+  // A new skill, or a new Markdown file in one, is a proposal the user
   // accepts, as an edit to a skill is. Its folders come with its files, a
   // new skill's SKILL.md first, so the skill is never made without one; a
-  // file of any other kind stays the writer's to add.
+  // file of any other kind stays the user's to add.
   const proposeSkillFile = async (written: string, type: "file" | "directory", content: string): Promise<string> => {
     const done = editing ? "created" : "proposed";
     if (!changesSkills) {
-      return `Nothing was ${done}: this space isn't trusted, so its skills don't reach you. Describe the skill for the writer to make.`;
+      return `Nothing was ${done}: this space isn't trusted, so its skills don't reach you. Describe the skill for the user to make.`;
     }
     let parsed: ReturnType<typeof parseSkillAddress>;
     try {
@@ -1805,7 +1805,7 @@ export async function runChatOn(
       return `Nothing was ${done}: a skill's folders come with the files in them. Propose the file itself, \`${head}\` first for a new skill.`;
     }
     if (!isMarkdownFile(parsed.path)) {
-      return `Nothing was ${done}: only Markdown files are added to a skill from chat. Describe this file for the writer to add.`;
+      return `Nothing was ${done}: only Markdown files are added to a skill from chat. Describe this file for the user to add.`;
     }
     const address = formatSkillAddress(parsed.skill, parsed.path);
     let filePath: string;
@@ -1857,7 +1857,7 @@ export async function runChatOn(
     );
   };
 
-  // A skill's file changes only by a proposal the writer accepts, from any
+  // A skill's file changes only by a proposal the user accepts, from any
   // chat, since a skill is the whole space's; only its Markdown files do, so
   // a script keeps what it is.
   const proposeSkillEdit = async (written: string, newContent: string): Promise<string> => {
@@ -1869,7 +1869,7 @@ export async function runChatOn(
     } catch {
       return absent;
     }
-    if (parsed.user) return "A user skill is only read in Pragma: describe the change for the writer to make.";
+    if (parsed.user) return "A user skill is only read in Pragma: describe the change for the user to make.";
     const address = formatSkillAddress(parsed.skill, parsed.path);
     // A file proposed this turn is made with the text the edit gives it.
     const creating = staged.at(address);
@@ -1887,13 +1887,13 @@ export async function runChatOn(
     }
     if (!skills.some((each) => !each.user && each.folder === parsed.skill)) return absent;
     if (!isMarkdownFile(parsed.path)) {
-      return `Nothing was ${done}: only a skill's Markdown files change from chat. Describe this change for the writer to make.`;
+      return `Nothing was ${done}: only a skill's Markdown files change from chat. Describe this change for the user to make.`;
     }
     const read = wholeReads.get(addressKey(address));
     if (!read) {
       return `Nothing was ${done}: read \`${address}\` whole first, with read_skill or read_space_file, so your edit is based on all of it.`;
     }
-    // Only what the edit breaks: a skill the writer left wanting stays theirs.
+    // Only what the edit breaks: a skill the user left wanting stays theirs.
     const was = parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, read.content).problems : [];
     const breaks =
       parsed.path === SKILL_FILE
@@ -1930,12 +1930,12 @@ export async function runChatOn(
   const proposeEditFileTool = tool({
     description:
       (editing
-        ? "Replace the entire contents of an existing space file that ISN'T the one the writer " +
+        ? "Replace the entire contents of an existing space file that ISN'T the one the user " +
           "currently has open (for that one, use edit_current_document). The new text is written as " +
-          `your reply reaches the writer, who can undo it. ${RULES_WAIT} `
+          `your reply reaches the user, who can undo it. ${RULES_WAIT} `
         : "Propose replacing the entire contents of an existing space file that ISN'T the one the " +
-          "writer currently has open (for that one, use edit_current_document). This writes nothing by " +
-          "itself — it shows the writer the change, over the file in their editor when it's open " +
+          "user currently has open (for that one, use edit_current_document). This writes nothing by " +
+          "itself — it shows the user the change, over the file in their editor when it's open " +
           "beside, for review with the turn's other proposals otherwise — and the file changes only if " +
           "they accept. ") +
       "Read the whole file first (read_space_file, no section) so your replacement is a complete, " +
@@ -1950,7 +1950,7 @@ export async function runChatOn(
         : "") +
       (editing
         ? "Once you've made every change, say what you changed."
-        : "Once you've proposed every change, explain what you're proposing. Never tell the writer a " +
+        : "Once you've proposed every change, explain what you're proposing. Never tell the user a " +
           "file was changed until they've accepted it."),
     inputSchema: z.object({
       path: z
@@ -1980,14 +1980,14 @@ export async function runChatOn(
       }
       if (context.view === "document" && resolved === context.filePath && documentTools.edit_current_document) {
         return (
-          "That's the document the writer currently has open — use edit_current_document for it, " +
+          "That's the document the user currently has open — use edit_current_document for it, " +
           "not propose_edit_file."
         );
       }
       if (heldByPanes.includes(resolved)) {
         return (
-          "That file is open in the writer's editor, which saves over it, so it can't be changed from " +
-          "chat while it's open. Describe the change for the writer to make there instead."
+          "That file is open in the user's editor, which saves over it, so it can't be changed from " +
+          "chat while it's open. Describe the change for the user to make there instead."
         );
       }
       // A file proposed this turn is made with the text the edit gives it.
@@ -2019,11 +2019,11 @@ export async function runChatOn(
       const held = inPanes.includes(resolved) ? heldByPane(relative, read.content, checked.content) : [];
       if (held.length > 0) {
         const pane = isFlowFile(relative)
-          ? "on the writer's canvas, which takes a change to its graph only"
-          : "as a Table in the writer's editor, which keeps its name, metadata, format version and column ids";
+          ? "on the user's canvas, which takes a change to its graph only"
+          : "as a Table in the user's editor, which keeps its name, metadata, format version and column ids";
         return (
           `Nothing was changed: \`${relative}\` is open ${pane}. Keep ${held.join(" and ")} unchanged, and ` +
-          "describe that change for the writer to make instead."
+          "describe that change for the user to make instead."
         );
       }
       const replaced = staged.stage(
@@ -2039,7 +2039,7 @@ export async function runChatOn(
       );
       return (
         (writesNow(relative)
-          ? `Written to \`${relative}\`; the writer can undo it.`
+          ? `Written to \`${relative}\`; the user can undo it.`
           : `Proposed the edit to \`${relative}\`.${await waitsWhy(relative)}`) +
         (replaced ? " It takes the place of your earlier edit to that file." : "") +
         filledIn(input.newContent, checked.content) +
@@ -2049,9 +2049,9 @@ export async function runChatOn(
   });
 
   // A reference the copilot names is one it could look at: an image on the
-  // writer's screen, one this chat keeps, or one the writer added to the
+  // user's screen, one this chat keeps, or one the user added to the
   // chat on any turn, unless its library has since shut the copilot out.
-  // The writer adds others on the card, where every reference shows before
+  // The user adds others on the card, where every reference shows before
   // anything is sent.
   const addedPaths = addedPictures.filter((each) => copilotAccessOf(libraries, each) !== "none");
   // Named to the copilot as written, so it copies a path rather than
@@ -2083,30 +2083,30 @@ export async function runChatOn(
     if (!shown) {
       const passable = [...new Set([...onScreenImages.map((view) => view.path), ...addedPaths])];
       throw new Error(
-        `\`${reference.path}\` isn't an image the writer has on screen or added to this chat.` +
+        `\`${reference.path}\` isn't an image the user has on screen or added to this chat.` +
           (passable.length ? ` Pass one of these exactly as written: ${pathList(passable)}.` : "") +
-          (gallery ? " Any image in the gallery the writer is viewing counts as on screen." : ""),
+          (gallery ? " Any image in the gallery the user is viewing counts as on screen." : ""),
       );
     }
     return { path: shown.path };
   };
 
-  // Records the image the copilot would make, for the card where the writer
+  // Records the image the copilot would make, for the card where the user
   // picks the model and decides. Making one costs money, so Editing shows the
   // card too rather than making it.
   const proposeImageTool = tool({
     description:
-      "Offer to generate an image the writer asks for. This makes nothing by itself: it shows the writer " +
+      "Offer to generate an image the user asks for. This makes nothing by itself: it shows the user " +
       "a card with your prompt, which they can change, where they pick the image model and the aspect " +
       "ratio and decide whether to generate it. The image is kept with this chat, not in the space, until " +
-      "the writer saves a copy. Call it at most once per turn, then say in your reply what the image is " +
-      "meant to show. Never say an image was made until the writer has generated it. To make it from " +
-      "images the writer has on screen, added to this chat or generated in it, a new take on one or a " +
+      "the user saves a copy. Call it at most once per turn, then say in your reply what the image is " +
+      "meant to show. Never say an image was made until the user has generated it. To make it from " +
+      "images the user has on screen, added to this chat or generated in it, a new take on one or a " +
       "mix of several, pass them as `references`; the prompt names the first as @image_1, the second as " +
-      "@image_2 and so on, whatever the writer's message called them. The writer can remove references " +
+      "@image_2 and so on, whatever the user's message called them. The user can remove references " +
       "on the card and add others." +
       (addedPaths.length
-        ? ` The pictures the writer added to this chat, to pass by \`path\` exactly as written: ${pathList(addedPaths)}.`
+        ? ` The pictures the user added to this chat, to pass by \`path\` exactly as written: ${pathList(addedPaths)}.`
         : ""),
     inputSchema: z.object({
       prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
@@ -2120,7 +2120,7 @@ export async function runChatOn(
             path: z
               .string()
               .optional()
-              .describe("An image the writer has on screen or added to this chat, by its path as named above"),
+              .describe("An image the user has on screen or added to this chat, by its path as named above"),
             chatImage: z
               .string()
               .optional()
@@ -2143,11 +2143,11 @@ export async function runChatOn(
         ...(aspectRatio && { aspectRatio }),
         ...(numbered.length && { references: numbered }),
       };
-      return "Card shown to the writer, who decides whether to generate the image. Don't call this again this turn.";
+      return "Card shown to the user, who decides whether to generate the image. Don't call this again this turn.";
     },
   });
 
-  // What the writer added to the turn is read before it starts, so the model
+  // What the user added to the turn is read before it starts, so the model
   // never has to choose to: a document whole, as read_space_file reads it,
   // which an edit to it is then based on; a folder as its list; an image
   // with the message, as one the copilot looked at.
@@ -2166,12 +2166,12 @@ export async function runChatOn(
       const named = regions.map((region, place) => ({ name: `@${mentions[at]?.regions[place]}`, box: region.box }));
       const marked = await markedRegions(image, named).catch(() => undefined);
       if (!marked) {
-        await addPicture(`${caption} The writer selected regions on it: ${regionWords[at]}.${REGION_BOXES}`, image);
+        await addPicture(`${caption} The user selected regions on it: ${regionWords[at]}.${REGION_BOXES}`, image);
         return;
       }
       const names = named.map((region) => region.name).join(", ");
       await addPicture(
-        `${caption} The regions the writer selected, ${names}, are drawn on it, each named under its box:`,
+        `${caption} The regions the user selected, ${names}, are drawn on it, each named under its box:`,
         marked.copy,
       );
       for (const [place, crop] of marked.crops.entries())
@@ -2183,36 +2183,36 @@ export async function runChatOn(
         const text = fileText(each.file);
         added.push(
           text === undefined
-            ? `(The writer added ${name}, which this chat doesn't keep.)`
-            : attachedText(`The file ${name} the writer added to this chat:`, text),
+            ? `(The user added ${name}, which this chat doesn't keep.)`
+            : attachedText(`The file ${name} the user added to this chat:`, text),
         );
         continue;
       }
       const image = await chatImages?.read(each.file).catch((error: Error) => error);
       if (!image || image instanceof Error) {
         const why = image ? `couldn't be read: ${image.message}` : "this chat doesn't keep";
-        added.push(`(The writer added the image ${name}${inMessage}, which ${why}.)`);
+        added.push(`(The user added the image ${name}${inMessage}, which ${why}.)`);
         continue;
       }
       if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
-      await addImage(`The image ${name} the writer added to this chat${inMessage}:`, image);
+      await addImage(`The image ${name} the user added to this chat${inMessage}:`, image);
       continue;
     }
     const link = itsLink(linkTo, each.path, each.folder);
     if (each.folder) {
-      const heading = `The writer attached the folder \`${each.path}\`.${link} It holds:`;
+      const heading = `The user attached the folder \`${each.path}\`.${link} It holds:`;
       added.push(attachedText(heading, await reader.list(each.path)));
     } else if (rasterImageMediaTypeForPath(each.path) && copilotAccessOf(libraries, each.path) !== "none") {
       const image = await readRasterImage(spaceRoot, each.path).catch((error: NodeJS.ErrnoException) => error);
       if (image instanceof Error) {
         const why = image.code === "ENOENT" ? "which isn't there" : `which couldn't be read: ${image.message}`;
-        added.push(`(The writer attached the image \`${each.path}\`${inMessage}, ${why}.)`);
+        added.push(`(The user attached the image \`${each.path}\`${inMessage}, ${why}.)`);
         continue;
       }
       if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
-      await addImage(`The writer attached the image \`${each.path}\`${inMessage}.${link}`, image);
+      await addImage(`The user attached the image \`${each.path}\`${inMessage}.${link}`, image);
     } else if (readTool) {
-      const heading = `The writer attached \`${each.path}\`.${link}`;
+      const heading = `The user attached \`${each.path}\`.${link}`;
       added.push(attachedText(heading, await readTool.run({ path: each.path })));
     }
   }
@@ -2251,7 +2251,7 @@ export async function runChatOn(
   const systemForView =
     context.view === "document"
       ? openDocumentIsPrivate
-        ? "You are a writing collaborator embedded in a text editor. The writer currently has a " +
+        ? "You are a writing collaborator embedded in a text editor. The user currently has a " +
           "document open that's marked `visibility: private` in its frontmatter, so its content " +
           "must never reach you — read_current_document and edit_current_document aren't available " +
           "this turn, and you have no way to see what the document contains. Say so plainly if asked " +
@@ -2262,21 +2262,21 @@ export async function runChatOn(
             ? "document, which you can read with read_current_document." +
               (openOutsideScope
                 ? " It's outside what this chat may change, so edit_current_document isn't offered: propose a " +
-                  "change to it with propose_edit_file, and it waits for the writer."
+                  "change to it with propose_edit_file, and it waits for the user."
                 : "")
             : editing
               ? "document. Call read_current_document before editing so your changes build on the latest " +
-                "text, and use edit_current_document to make the changes the writer asks for: they're " +
-                "applied to the document at once, and the writer can undo them."
+                "text, and use edit_current_document to make the changes the user asks for: they're " +
+                "applied to the document at once, and the user can undo them."
               : "document. Call read_current_document before editing so your changes build on the latest " +
-                "text, and use edit_current_document to propose changes the writer asks for — they review " +
+                "text, and use edit_current_document to propose changes the user asks for — they review " +
                 "each change in the editor, so treat it as not yet made until they accept.") +
           " You may also " +
           "consult the rest of the space — with list_space_files, search_space_files, and " +
           "read_space_file — when answering needs information beyond the open document (e.g. a " +
           "character's backstory living in a sibling file, or a related project's notes)."
       : context.view === "folder"
-        ? "You are a writing collaborator embedded in a text editor. The writer currently has a " +
+        ? "You are a writing collaborator embedded in a text editor. The user currently has a " +
           "folder open in the gallery rather than a single document — there is nothing open to " +
           "edit right now. Use list_space_files, search_space_files, and read_space_file to look " +
           "at its entries (or anything else in the space) when answering needs more than the " +
@@ -2285,7 +2285,7 @@ export async function runChatOn(
             ? " You know its images' names, not what they depict: call look_at_gallery when the answer " +
               "depends on what they show, and then without asking first."
             : "")
-        : "You are a writing collaborator embedded in a text editor. The writer doesn't have a text " +
+        : "You are a writing collaborator embedded in a text editor. The user doesn't have a text " +
           "document open right now — what they're looking at is described below — so there is " +
           "nothing open to edit. Use list_space_files, search_space_files, and read_space_file to " +
           "look at files in the space when answering needs more than what's already given to you " +
@@ -2302,22 +2302,22 @@ export async function runChatOn(
       ? (allowedNames[0] ?? "")
       : `${allowedNames.slice(0, -1).join(", ")} and ${allowedNames[allowedNames.length - 1]}`;
   const allowedWords = wholeSpace
-    ? `The writer let this chat change anything in the space${allowedNames.length > 0 ? `, and files in ${allowedList}` : ""}. `
+    ? `The user let this chat change anything in the space${allowedNames.length > 0 ? `, and files in ${allowedList}` : ""}. `
     : allowedNames.length > 0
-      ? `The writer let this chat change files in ${allowedList} too. `
+      ? `The user let this chat change files in ${allowedList} too. `
       : "";
   const systemCreation = !changes
     ? ""
-    : " If the writer wants a new file or directory added to the space, call propose_create_document " +
+    : " If the user wants a new file or directory added to the space, call propose_create_document " +
       "(pass `content` when the new file should start with text, e.g. scaffolding an Applet) " +
       "rather than trying to create one through edit_current_document. To change an existing file " +
       "that isn't the one currently open, call propose_edit_file. When a request needs several files " +
       "created or changed, call the tool once for each, one call at a time." +
       (editing
-        ? ` They apply as your reply arrives, and the writer can undo each. ${RULES_WAIT}`
-        : " The writer reviews them once you reply instead of their being written immediately, so " +
+        ? ` They apply as your reply arrives, and the user can undo each. ${RULES_WAIT}`
+        : " The user reviews them once you reply instead of their being written immediately, so " +
           "treat each change as not yet made until they accept it.") +
-      " If the writer asks for an image, call propose_image: they pick the model on its card and " +
+      " If the user asks for an image, call propose_image: they pick the model on its card and " +
       "generate it there." +
       (scope === ""
         ? ""
@@ -2329,26 +2329,26 @@ export async function runChatOn(
           "You may read the whole space." +
           (allowed.includes("")
             ? ""
-            : ` A change anywhere else in the space waits for the writer${editing ? ", in Editing too" : ""}: ` +
-              "propose it all the same, rather than asking first, and say in your reply that it waits. The writer " +
+            : ` A change anywhere else in the space waits for the user${editing ? ", in Editing too" : ""}: ` +
+              "propose it all the same, rather than asking first, and say in your reply that it waits. The user " +
               "may accept it, and may let this chat change that scope from now on.") +
           (changesSkills ? " Any chat may propose a new skill, or a change to one of yours." : ""));
 
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =
-    " When your reply names a file or folder in the space, write its link so the writer can open it " +
+    " When your reply names a file or folder in the space, write its link so the user can open it " +
     "from the chat: copy it exactly as a tool result gives it after `link`, or as this prompt gives it, " +
     "and never write a link yourself. Name anything you have no link for by its path in backticks.";
 
-  // The mode the writer picked, stated once so a refusal or an applied change
+  // The mode the user picked, stated once so a refusal or an applied change
   // doesn't surprise them.
   const systemMode =
     mode === "viewing"
-      ? " The writer has you in Viewing mode: you can read and answer, but nothing you can call " +
+      ? " The user has you in Viewing mode: you can read and answer, but nothing you can call " +
         "changes a file. If they ask for a change, write it out in your reply and tell them that " +
         "switching the composer to Suggesting or Editing lets you make it."
       : editing
-        ? " The writer has you in Editing mode: your changes land without a confirm step, so make " +
+        ? " The user has you in Editing mode: your changes land without a confirm step, so make " +
           "only the ones they asked for, and say what you changed."
         : "";
 
@@ -2368,7 +2368,7 @@ export async function runChatOn(
   // space.
   const web = pages && readWebpageTool(pages);
   const systemWeb = web
-    ? " When the writer's message holds a web link and your answer depends on that page, read it with " +
+    ? " When the user's message holds a web link and your answer depends on that page, read it with " +
       "read_webpage before answering about it."
     : "";
 
@@ -2376,12 +2376,12 @@ export async function runChatOn(
   const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemWeb}${systemExternal}\n\n${spaceContext}${systemNamed}`;
   const outputTokens = Math.max(reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS, maxTokensFloor);
   const systemLastStep =
-    " This is the turn's last step, so no tool can run now. Answer the writer: say what you did " +
+    " This is the turn's last step, so no tool can run now. Answer the user: say what you did " +
     "this turn and what's left to do.";
 
   // The tool loop: the SDK re-prompts with each step's tool results until
   // the model answers in text. Scoping is structural (only the tools handed
-  // in here can run), and the final step's text is the reply the writer sees.
+  // in here can run), and the final step's text is the reply the user sees.
   const result = await (async () => {
     try {
       // Streamed though only drained: the server's fetch gives up on a

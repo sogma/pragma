@@ -263,7 +263,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (!name) return c.text("Invalid name", 400);
 
     // The extension decides, and only media and LUTs pass. The bytes are never
-    // sniffed: a root is a folder of files a person also opens in other
+    // sniffed: a root is a folder of files a user also opens in other
     // tools, so a `.png` that isn't one is their file to keep, not this
     // route's to second-guess — and a permissive sniff is how an executable
     // gets written under a name the tree renders as a picture.
@@ -359,7 +359,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     // Only the last segment is new: a move's destination directories
     // already exist on disk, so they were named under whatever rule
     // applied when they were made, and re-judging them here would refuse
-    // a legal rename because of a folder the writer isn't touching.
+    // a legal rename because of a folder the user isn't touching.
     const illegal = illegalEntryNameReason(path.basename(toPath));
     if (illegal) return c.text(illegal, 400);
 
@@ -490,7 +490,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     // A rewritten document's content changed, so a published copy of it is
     // now out of date — the same reason an ordinary save queues one
-    // (routes/file.ts). Dates are deliberately not restamped: the writer
+    // (routes/file.ts). Dates are deliberately not restamped: the user
     // did not edit these files, and moving one document should not mark
     // twenty others as freshly updated.
     for (const rewrittenPath of references.rewritten) {

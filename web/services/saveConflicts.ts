@@ -1,5 +1,5 @@
 // What happens after the save queue holds a save as a conflict: the file
-// changed since the copy being saved was read, so the writer picks which
+// changed since the copy being saved was read, so the user picks which
 // version to keep. Nothing is merged or decided for them — a line-wise merge
 // of a serialized table or flow no longer parses, and a guess loses work.
 //

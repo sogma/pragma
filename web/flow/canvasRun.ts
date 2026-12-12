@@ -217,7 +217,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     report();
   }
 
-  // What a run wrote into a node, settled: Undo takes back a person's edits,
+  // What a run wrote into a node, settled: Undo takes back a user's edits,
   // not what a run moved.
   function settle(id: string): void {
     deps.history.settled(deps.graph());
@@ -388,7 +388,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         for (const id of zone.members) zoneOf.set(id, forEach);
         if (zone.end) afterZone.set(forEach, downstreamOf(target, zone.end));
       }
-      // What each zone's label shows: the item its cards show, the person's
+      // What each zone's label shows: the item its cards show, the user's
       // pick over the latest to finish, and the ask while one waits.
       const pinned = new Map<string, number>();
       const latestItem = new Map<string, number>();
@@ -396,7 +396,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       let latest: RunResult | undefined;
       let zonesRunning = true;
       // Whether this run is the newest to hold a node of the Flow, shown or not:
-      // a label waits for the person to come back to its Flow.
+      // a label waits for the user to come back to its Flow.
       const owns = (id: string) => !state.cancelled && claims.get(nodeKey(state.flowPath, id))?.at(-1) === state.id;
       const showZones = (progress: RunResult | undefined) => {
         for (const [forEach, zone] of progress?.zones ?? []) {
@@ -519,7 +519,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           glow(id);
           report();
           shown.add(id);
-          // A zone's card follows its items, unless the person picked one on
+          // A zone's card follows its items, unless the user picked one on
           // the zone's label.
           const lands = newest(id) && !(zone !== undefined && pinned.has(zone));
           if (lands) {

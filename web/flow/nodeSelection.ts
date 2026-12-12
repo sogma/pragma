@@ -39,7 +39,7 @@ export function createNodeSelection(
       // Only a press inside the canvas moves the selection. A toolbar, a
       // popover, the sidebar, the chat or a floating menu (all mounted
       // outside the pane) leave it alone, so the copilot still hears which
-      // node is selected while the writer types to it.
+      // node is selected while the user types to it.
       if (!pane.contains(target)) return;
       const card = target.closest(".flow-node");
       select(card instanceof HTMLElement ? (card.dataset.nodeId ?? null) : null);

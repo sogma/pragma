@@ -11,7 +11,7 @@ import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 // Conformance tests for docs/protocol.md's Context of a path, past its
 // starting files: what the model's tools let it see, in the scope's folder
-// only and never a private file, and what the trace tells the person.
+// only and never a private file, and what the trace tells the user.
 
 const WORLD_SCOPE = "---\npragma:\n  screenplay:\n    world: world/\n---\n\n";
 const TENT = "projects/story/screenplay/02 Tent.fountain";
@@ -143,7 +143,7 @@ describe("reading a file", () => {
     expect(look.trace.files).toEqual([]);
   });
 
-  it("finds no file outside the scope or private, as for a missing one, and tells the person which", async () => {
+  it("finds no file outside the scope or private, as for a missing one, and tells the user which", async () => {
     const look = await lookFrom(TENT);
     expect(await call(look, "read_space_file", { path: "/other/notes.md" })).toBe(
       "There's no file at /other/notes.md in /projects/story/.",

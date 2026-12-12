@@ -3,7 +3,7 @@ import { createScrollSync, type ScrollSync } from "../../web/scrollSync.ts";
 import type { DocumentPane, ScrollChange } from "../../web/view/panes/documentPane.ts";
 
 // A document pane as the sync sees it: a file, a mode, and a place. Moving
-// it records where it was sent; the test plays the writer by setting `line`
+// it records where it was sent; the test plays the user by setting `line`
 // and saying it scrolled.
 function pane(path: string, reading: boolean) {
   const listeners = new Set<(change: ScrollChange) => void>();
@@ -110,7 +110,7 @@ describe("scroll sync", () => {
     expect(right.moves).toEqual([]);
   });
 
-  it("follows whichever side the writer scrolls", () => {
+  it("follows whichever side the user scrolls", () => {
     const { left, right } = paired();
     nextFrame();
     now += 200;

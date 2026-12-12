@@ -364,7 +364,7 @@ function isNoteOnly(text: string, parts: readonly Span[]): boolean {
 // A synopsis, or a line of nothing but notes, is a paragraph Fountain never
 // prints, so reading view drops the line, and one blank line beside it, else
 // the blank lines on either side stack into a gap the printed page doesn't
-// have. Only that one blank goes: blank lines the writer typed stay.
+// have. Only that one blank goes: blank lines the user typed stay.
 //
 // Hiding a whole line takes a block decoration, which CodeMirror refuses
 // from a ViewPlugin, hence a state field beside the decorator below.
@@ -798,7 +798,7 @@ function buildFountainDecorations(view: EditorView): DecorationSet {
         // A number the margins hold leaves the text with the blank before
         // it. Where the selection touches it, it shows as written, faint,
         // Hide format syntax or not, as a link note does: it is no formatting,
-        // and the writer edits it there. One the margins can't hold stays.
+        // and the user edits it there. One the margins can't hold stays.
         if (number) {
           if (margins && (reading || !opens(line.from + number.from, line.from + number.to))) {
             hidden.push(numberWithBlank(line.text, number));

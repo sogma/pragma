@@ -33,7 +33,7 @@ export function brokerCapability(capability: FlowCapabilityDeclaration, flowPath
 }
 
 /** Each column grant with its column as its Table names it, so a prompt
- * draws the column's label and type rather than its id. Read as the person
+ * draws the column's label and type rather than its id. Read as the user
  * reads the space, not under the Flow's grants, which the prompt is about to
  * ask for; a Table that can't be read leaves the id. */
 export async function withColumnsShown(
@@ -71,7 +71,7 @@ export async function withColumnsShown(
   );
 }
 
-/** What the graph derives, then each wired path a person has allowed. */
+/** What the graph derives, then each wired path a user has allowed. */
 export function flowBrokerCapabilities(
   graph: FlowGraph,
   granted: ReadonlySet<string>,

@@ -82,7 +82,7 @@ export function signInAgain(service: string, page: string): string {
   }
 }
 
-/** Why a host whose sign-in page can't return to the person's browser
+/** Why a host whose sign-in page can't return to the user's browser
  * refuses to start a sign-in. */
 export const SIGN_IN_ELSEWHERE = `Signing in needs ${ON_THIS_MACHINE}: the sign-in page returns there.`;
 

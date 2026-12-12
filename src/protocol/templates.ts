@@ -88,7 +88,7 @@ export function countTemplates(entries: readonly TemplateEntry[]): number {
 }
 
 /** What a copy's placeholders take: `title` the title typed for it, `date`
- * the moment it is made, the writer's. A placeholder with no value stays as
+ * the moment it is made, the user's. A placeholder with no value stays as
  * written. */
 export interface TemplateValues {
   title?: string;
@@ -145,7 +145,7 @@ export function writesDate(fileName: string, content: string): boolean {
   return fillTemplate(fileName, content, { date: PROBE }) !== content;
 }
 
-/** The name a copy starts with, before its writer types one: the day, for a
+/** The name a copy starts with, before the user types one: the day, for a
  * template that writes a date and no `{{$title}}`, which has no title to ask
  * for. Otherwise none. */
 export function startingName(writes: { title: boolean; date: boolean }, day: string): string {

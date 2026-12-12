@@ -1,4 +1,4 @@
-// Where a frame saved from a clip goes unless the person picks another
+// Where a frame saved from a clip goes unless the user picks another
 // folder: the one picked last in the same context, else the clip's own
 // folder where Pragma may write there, else the space's top folder. Kept
 // per context (contextMemory.ts) so a frame from another project's clip

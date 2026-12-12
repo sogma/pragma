@@ -72,7 +72,7 @@ describe("context panel publish", () => {
     );
   });
 
-  // A publish takes a while, and the person may have moved to another tab.
+  // A publish takes a while, and the user may have moved to another tab.
   it("shows why a publish was refused, revealing itself, and clears it when tried again", async () => {
     let attempt = 0;
     const { element, onPublished, reveal } = setup(async () => {

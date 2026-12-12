@@ -4,7 +4,7 @@ import type { ChatViewContext, SelectedFile, Tab } from "./apiClient.ts";
 import { scopeOfTab } from "./tabContext.ts";
 import { activeTabOf, type EditorGroup } from "./workspace.ts";
 
-// What the copilot is told the writer is looking at. `activePath` is only
+// What the copilot is told the user is looking at. `activePath` is only
 // meaningful for a document or an applet in Source mode; every other tab that shows a
 // file is named from the tab itself. Falling through to activePath for media
 // or a running applet would let the copilot's edit tool treat it as a
@@ -69,7 +69,7 @@ export interface ScopesOnScreen {
   shown: readonly string[];
 }
 
-/** What the writer sees, as the chat reads it: the focused group's tab, the
+/** What the user sees, as the chat reads it: the focused group's tab, the
  * other group's while it shows another file the copilot is told of, and the
  * scopes shown. */
 export interface ChatScreen {
@@ -96,7 +96,7 @@ export function chatScreen(
   return { focused, beside, scopes };
 }
 
-/** Which scope's chat shows next. One the writer `held`, by sending from it
+/** Which scope's chat shows next. One the user `held`, by sending from it
  * or picking it, stays wherever the tabs go, so a conversation never leaves
  * on its own. Any other stays while its scope is on screen, so moving
  * between groups never swaps it, then follows the focused tab. A tab in no

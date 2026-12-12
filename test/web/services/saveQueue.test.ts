@@ -474,7 +474,7 @@ describe("createSaveQueue", () => {
 });
 
 describe("describeUnsaved", () => {
-  it("sends the writer to the status bar for a held conflict, by path", () => {
+  it("sends the user to the status bar for a held conflict, by path", () => {
     expect(describeUnsaved({ failedPaths: [], conflictPaths: ["blog/post.md"] }, "moving")).toBe(
       'blog/post.md has a save conflict. Resolve it from "Save conflict" in the status bar before moving.',
     );

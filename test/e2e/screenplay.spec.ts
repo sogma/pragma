@@ -68,7 +68,7 @@ test("keeps a screenplay's syntax hidden at the caret, as Hide format syntax doe
 });
 
 // Return and Tab write a screenplay's blank lines and cues: a scene typed
-// with no blank line of the writer's own, its second cue picked from the
+// with no blank line of the user's own, its second cue picked from the
 // script's names.
 test("writes a scene's blank lines and cues from Return and Tab", async ({ page, request }) => {
   const name = `typing-${Date.now()}.fountain`;

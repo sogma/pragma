@@ -27,7 +27,7 @@ export interface GrantRecord {
  * other storage installs its own before anything is granted. */
 export interface GrantStore {
   /** A document's record, or none; none too when the store can't be read,
-   * since a check then denies, the safe direction, and the person is asked
+   * since a check then denies, the safe direction, and the user is asked
    * again. */
   get(spaceId: string, path: string): Promise<GrantRecord | undefined>;
   /** Sets a document's record from the one stored now, as one step; a change

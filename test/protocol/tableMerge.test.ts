@@ -83,7 +83,7 @@ describe("mergeTableChange", () => {
     });
   });
 
-  it("keeps the writer's value for a cell they changed since the read, and applies the rest", () => {
+  it("keeps the user's value for a cell they changed since the read, and applies the rest", () => {
     const live = table([shot1A, set(shot1B, { status: "Shot" }), shot2A, shot3A, shot4A]);
     const { table: merged, changes, kept } = mergeTableChange(read, proposed, live);
     expect(byShot(merged, "1B")?.values.status).toBe("Shot");
@@ -95,7 +95,7 @@ describe("mergeTableChange", () => {
     expect(changes.map((change) => change.kind)).toEqual(["changed", "removed", "changed", "added"]);
   });
 
-  it("keeps a row the change removes when the writer edited it since the read", () => {
+  it("keeps a row the change removes when the user edited it since the read", () => {
     const reworded = set(shot2A, { action: "Rain on the empty alley" });
     const live = table([shot1A, shot1B, reworded, shot3A, shot4A]);
     const { table: merged, changes, kept } = mergeTableChange(read, proposed, live);
@@ -105,7 +105,7 @@ describe("mergeTableChange", () => {
     expect(changes.some((change) => change.kind === "removed")).toBe(false);
   });
 
-  it("leaves a row the writer removed removed, though the change changes it", () => {
+  it("leaves a row the user removed removed, though the change changes it", () => {
     const live = table([shot1A, shot2A, shot3A, shot4A]);
     const { table: merged, kept } = mergeTableChange(read, proposed, live);
     expect(shots(merged)).toEqual(["1A", "3A", "4A", "4B"]);
@@ -129,7 +129,7 @@ describe("mergeTableChange", () => {
     expect(shots(merged)).toEqual(["0A", "1A", "2A", "3A", "4A", "1C"]);
   });
 
-  it("takes the change's row order when the writer kept the read's", () => {
+  it("takes the change's row order when the user kept the read's", () => {
     const theirs = table([shot4A, shot3A, shot2A, shot1B, shot1A]);
     const { table: merged, changes, kept } = mergeTableChange(read, theirs, read);
     expect(shots(merged)).toEqual(["4A", "3A", "2A", "1B", "1A"]);
@@ -137,14 +137,14 @@ describe("mergeTableChange", () => {
     expect(kept).toEqual([]);
   });
 
-  it("puts a row only the writer has after the row it follows, in the change's order", () => {
+  it("puts a row only the user has after the row it follows, in the change's order", () => {
     const theirs = table([shot4A, shot3A, shot2A, shot1B, shot1A, shot4B]);
     const live = table([shot1A, shot1B, row("r_5a", "5A", "", "", "Draft"), shot2A, shot3A, shot4A]);
     const { table: merged } = mergeTableChange(read, theirs, live);
     expect(shots(merged)).toEqual(["4A", "3A", "2A", "1B", "5A", "1A", "4B"]);
   });
 
-  it("keeps the writer's row order when they reordered since the read", () => {
+  it("keeps the user's row order when they reordered since the read", () => {
     const reordered = table([shot2A, shot1A, shot1B, shot3A, shot4A]);
     const untouched = mergeTableChange(read, proposed, reordered);
     expect(shots(untouched.table)).toEqual(["1A", "1B", "3A", "4A", "4B"]);
@@ -156,7 +156,7 @@ describe("mergeTableChange", () => {
     expect(sorted.kept).toEqual([{ kind: "order" }]);
   });
 
-  it("gives an added row a fresh id when the writer used its id since for another row", () => {
+  it("gives an added row a fresh id when the user used its id since for another row", () => {
     const theirs = table([...read.rows, shot4B]);
     const mine = row("r_4b", "4C", "", "Mine", "Draft");
     const { table: merged, changes } = mergeTableChange(read, theirs, table([...read.rows, mine]));
@@ -167,7 +167,7 @@ describe("mergeTableChange", () => {
     expect(changes).toEqual([{ kind: "added", row: added, proposedId: "r_4b" }]);
   });
 
-  it("takes a row the writer added the same way since as there already", () => {
+  it("takes a row the user added the same way since as there already", () => {
     const theirs = table([...read.rows, shot4B]);
     const live = table([...read.rows, { ...shot4B, values: { ...shot4B.values } }]);
     const { table: merged, changes } = mergeTableChange(read, theirs, live);
@@ -241,13 +241,13 @@ describe("mergeTableChange: columns", () => {
     expect(columns.liveRows.get(columns.table.rows[0])?.values.lens).toBe("35mm");
   });
 
-  it("gives a row the writer added since an empty cell in an added column", () => {
+  it("gives a row the user added since an empty cell in an added column", () => {
     const mine = row("r_9a", "9A", "24mm", "Mine", "Draft");
     const { table: merged } = mergeTableChange(read, theirs, table([...read.rows, mine]));
     expect(byShot(merged, "9A")?.values).toEqual({ shot: "9A", action: "Mine", audio: "", status: "Draft" });
   });
 
-  it("keeps a column the change removes when the writer changed one of its cells since", () => {
+  it("keeps a column the change removes when the user changed one of its cells since", () => {
     const live = table([shot1A, set(shot1B, { lens: "40mm" }), shot2A, shot3A, shot4A]);
     const { table: merged, kept } = mergeTableChange(read, theirs, live);
     expect(merged.columns.map((each) => each.id)).toEqual(["shot", "lens", "action", "audio", "status"]);
@@ -255,7 +255,7 @@ describe("mergeTableChange: columns", () => {
     expect(kept).toEqual([{ kind: "column", column: "lens", yours: COLUMNS[1] }]);
   });
 
-  it("takes a column's settings whole, and keeps the writer's when they changed them too", () => {
+  it("takes a column's settings whole, and keeps the user's when they changed them too", () => {
     const wider = { ...STATUS, options: ["Draft", "Scheduled", "Shot", "Cut"] };
     const theirSettings = { ...read, columns: [...COLUMNS.slice(0, 3), wider] };
     const taken = mergeTableChange(read, theirSettings, read);
@@ -269,7 +269,7 @@ describe("mergeTableChange: columns", () => {
     expect(kept.kept).toEqual([{ kind: "column", column: "status", yours: mine, theirs: wider }]);
   });
 
-  it("leaves a column the writer removed removed, though the change changes its cells", () => {
+  it("leaves a column the user removed removed, though the change changes its cells", () => {
     const theirLens = table([set(shot1A, { lens: "28mm" }), shot1B, shot2A, shot3A, shot4A]);
     const live: TableFile = {
       ...read,
@@ -295,7 +295,7 @@ describe("mergeTableChange: columns", () => {
     expect(kept).toEqual([]);
   });
 
-  it("merges the cells of a column both added the same way, keeping the writer's", () => {
+  it("merges the cells of a column both added the same way, keeping the user's", () => {
     const added = (rows: TableRow[], audio: string[]): TableFile => ({
       ...read,
       columns: [...COLUMNS, AUDIO],
@@ -311,7 +311,7 @@ describe("mergeTableChange: columns", () => {
 });
 
 describe("mergeTableChange: the Table's own values", () => {
-  it("takes the layout, links and card as values, keeping the writer's where they changed them", () => {
+  it("takes the layout, links and card as values, keeping the user's where they changed them", () => {
     const theirs = { ...read, layout: "cards" as const, links: ["tools/shotcaller.flow.html"] };
     const live = { ...read, links: ["tools/mine.flow.html"] };
     const { table: merged, changes, kept } = mergeTableChange(read, theirs, live);

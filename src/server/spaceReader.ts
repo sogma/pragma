@@ -80,7 +80,7 @@ export interface SpaceReaderOptions {
   once?: boolean;
   /** Said after a search's matches. */
   afterSearch?: string;
-  /** Libraries the reads reach too, each whole: only those a person let the
+  /** Libraries the reads reach too, each whole: only those a user let the
    * model read. */
   libraries?: readonly ReaderLibrary[];
 }
@@ -661,7 +661,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       title: "List space files",
       description:
         `List the ${options.folders ? "files and folders" : "files"} in ${where}, or in one folder of it, in ` +
-        `the writer's order${extras ? `, each with ${extras}` : ""}.` +
+        `the user's order${extras ? `, each with ${extras}` : ""}.` +
         (inLibraries ? " Pass a library's address, `lib:<id>/`, or a folder in one, to list that." : ""),
       input: {
         folder: z

@@ -307,7 +307,7 @@ describe("a zone with a Generate node", () => {
     expect(result.errors.size).toBe(0);
   });
 
-  it("runs the rest once the person goes on", async () => {
+  it("runs the rest once the user goes on", async () => {
     const confirmRest = vi.fn(async () => true);
     const ctx = context(reads(["A", "B", "C"]), { confirmRest });
     const result = await runFlow(zone("title", generating), ctx);

@@ -10,11 +10,11 @@ import { UnreadablePage, type WebPage } from "../../src/server/webPages.ts";
 
 type Distilled = { system: string; content: string };
 
-function chat(writerTexts: string[], read: ReadPage[] = [], files = new Map<string, string>()) {
+function chat(userTexts: string[], read: ReadPage[] = [], files = new Map<string, string>()) {
   const distilled: Distilled[] = [];
   let answer = (_call: Distilled) => "## Prices\n\nPro is $9 a month.";
   const pages: ChatPages = {
-    writerTexts,
+    userTexts,
     read,
     readFile: async (name) => files.get(name),
     keepFile: async (name, text) => {
@@ -66,7 +66,7 @@ const longPage = (chars: number) => {
 };
 
 describe("read_webpage", () => {
-  it("reads the writer's link without asking, past a trailing period and a different fragment", async () => {
+  it("reads the user's link without asking, past a trailing period and a different fragment", async () => {
     const { pages, files } = chat(["Look at https://site.example/pricing.", "And https://site.example/docs#intro"]);
     const { fetched, fetchPage } = site({
       "https://site.example/pricing": { title: "Plans", markdown: SHORT },
@@ -89,7 +89,7 @@ describe("read_webpage", () => {
     expect(web.askedToRead).toEqual([]);
   });
 
-  it("refuses the writer's link with a query added, and a link found on a page, until the writer adds it", async () => {
+  it("refuses the user's link with a query added, and a link found on a page, until the user adds it", async () => {
     const { pages } = chat(["Read https://site.example/pricing"]);
     const { fetched, fetchPage } = site({
       "https://site.example/pricing": { title: "Plans", markdown: "See https://other.example/offer for more." },
@@ -98,18 +98,15 @@ describe("read_webpage", () => {
     const web = readWebpageTool(pages, fetchPage);
     await read(web, { urls: ["https://site.example/pricing"], query: "plans" });
     const refused = await read(web, {
-      urls: ["https://site.example/pricing?q=the-writer's-notes", "https://other.example/offer"],
+      urls: ["https://site.example/pricing?q=the-user's-notes", "https://other.example/offer"],
       query: "plans",
     });
-    expect(refused).toContain("Pragma didn't read https://site.example/pricing?q=the-writer's-notes");
+    expect(refused).toContain("Pragma didn't read https://site.example/pricing?q=the-user's-notes");
     expect(refused).toContain("Pragma didn't read https://other.example/offer");
     expect(fetched).toEqual(["https://site.example/pricing"]);
-    expect(web.askedToRead).toEqual([
-      "https://site.example/pricing?q=the-writer's-notes",
-      "https://other.example/offer",
-    ]);
+    expect(web.askedToRead).toEqual(["https://site.example/pricing?q=the-user's-notes", "https://other.example/offer"]);
 
-    // Attached, the link is in the writer's next message.
+    // Attached, the link is in the user's next message.
     const next = chat(["Read https://site.example/pricing", "https://other.example/offer"]);
     const attached = readWebpageTool(next.pages, fetchPage);
     expect(await read(attached, { urls: ["https://other.example/offer"], query: "offer" })).toContain("The offer.");

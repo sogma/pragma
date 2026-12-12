@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // The space tree draws only the rows near its viewport (fileTreeView.ts), so
 // a row far down a long tree is not on the page at all, and a click has
 // nothing to scroll to. The tree is scrolled a screen at a time from the top,
-// as a person looks for a row, until the row is drawn.
+// as a user looks for a row, until the row is drawn.
 export async function treeRow(page: Page, path: string): Promise<Locator> {
   const selector = `.node-label[data-path="${path}"]`;
   await expect

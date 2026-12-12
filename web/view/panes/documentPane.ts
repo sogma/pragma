@@ -261,7 +261,7 @@ export interface DocumentPaneDeps {
   // An app command run as a key would run it: the Format column's Source
   // mode, which is the group's.
   runCommand: (id: string, arg?: unknown) => void;
-  // The chord that runs a command, as a person reads it.
+  // The chord that runs a command, as a user reads it.
   shortcutFor: (id: string) => string | undefined;
 }
 
@@ -272,7 +272,7 @@ export interface DocumentPane extends EditorPane {
   // The open file's path — what a toolkit button clicked from this pane is
   // bound to.
   path(): string | undefined;
-  // What the writer has highlighted, in the file's real line numbers — the
+  // What the user has highlighted, in the file's real line numbers — the
   // ones the gutter shows — or undefined for a collapsed cursor.
   selectedRange(): SelectedRange | undefined;
   // Shows the Properties tab with a new row in it, focused and flashed.
@@ -287,7 +287,7 @@ export interface DocumentPane extends EditorPane {
   sourceGlyph(): string;
   // Opens find's card, with Replace showing for `replace`.
   openFind(replace: boolean): void;
-  // What the open file's format lets a person do to its text from the
+  // What the open file's format lets a user do to its text from the
   // Format column, the palette and their keys: undefined while its editor
   // isn't showing or can't change.
   formatActions(): FormatActions | undefined;
@@ -311,7 +311,7 @@ export interface DocumentPane extends EditorPane {
   revealMention(path: string): void;
   revealLine(line: number, text?: string): void;
   // Draws a proposed rewrite of the whole file over its text, out of reading
-  // view, for the writer to accept or reject change by change, or with
+  // view, for the user to accept or reject change by change, or with
   // `apply` accepts all of it at once, as one edit undo reverts. Returns how
   // many changes it shows, or undefined when `edit` is for a file this pane
   // isn't showing.
@@ -525,7 +525,7 @@ function splitForProposal(content: string, model: DocumentModel | undefined): Sp
 
 // The parts of a proposed rewrite that live outside the editor's text. Each
 // applies only what the proposal itself changed, so a property it left alone
-// keeps whatever the writer set meanwhile.
+// keeps whatever the user set meanwhile.
 function proposedExtras(model: DocumentModel, before: SplitContent, after: SplitContent): ProposalExtra[] {
   const extras: ProposalExtra[] = [];
   const title = after.title ?? "";
@@ -1725,7 +1725,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       // the word count reports, which has no single range.
       const { doc } = view.state;
       // Dragging through a line's end puts `to` on the next line's first
-      // character; counted in, that reports a line the writer sees
+      // character; counted in, that reports a line the user sees
       // unhighlighted (and, at the end of a paragraph, an empty one).
       const end = doc.lineAt(to).from === to ? to - 1 : to;
       const first = doc.lineAt(from);

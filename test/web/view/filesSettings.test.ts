@@ -61,7 +61,7 @@ describe("Settings → Files, History", () => {
     expect(root.querySelector("#setting-keep-history")?.getAttribute("aria-checked")).toBe("false");
   });
 
-  it("clears every version only once the writer confirms", async () => {
+  it("clears every version only once the user confirms", async () => {
     const asked = bound(false);
     asked.click("setting-clear-history");
     await vi.waitFor(() => expect(asked.confirm).toHaveBeenCalledOnce());

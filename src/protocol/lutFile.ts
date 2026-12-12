@@ -21,7 +21,7 @@ export interface LutFile extends Lut {
 }
 
 /** What reading a LUT file found: its table, or what stops it being
- * applied, as a sentence for the person looking at it. */
+ * applied, as a sentence for the user looking at it. */
 export type LutRead = { lut: LutFile } | { problem: string };
 
 /** The input range a cube spans unless its file says otherwise. */

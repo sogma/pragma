@@ -48,7 +48,7 @@ async function launch(tabs: Tabs): Promise<void> {
 }
 
 // Files served at once but for `slow`, which answers only once `arrive` is
-// called: a read still under way when the writer clicks.
+// called: a read still under way when the user clicks.
 function heldBack(slow: string) {
   let arrive: () => void = () => {};
   const arrived = new Promise<void>((resolve) => (arrive = resolve));
@@ -286,7 +286,7 @@ describe("restore", () => {
     expect(log).toEqual(["flush", "strip", "adopt b.md", "activate document", "strip", "mount document b.md"]);
   });
 
-  it("empties a tab whose file is gone as it shows, saying why only when the writer switched to it", async () => {
+  it("empties a tab whose file is gone as it shows, saying why only when the user switched to it", async () => {
     const gone = vi.fn(async (path: string): Promise<FileResponse> => {
       if (path.startsWith("gone")) throw new Error(`File not found: ${path}`);
       return noteFile(path);
@@ -1464,7 +1464,7 @@ describe("openBeside", () => {
     await tabs.openToSide("b.md");
     const [left, right] = workspace.groups();
 
-    // The writer clicked into the other group while the run went on.
+    // The user clicked into the other group while the run went on.
     await tabs.openBeside("c.md", left.id);
     expect(paths(right.tabs)).toEqual(["b.md", "c.md"]);
     expect(right.activeTabIndex).toBe(1);

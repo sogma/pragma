@@ -14,7 +14,7 @@
 }
 
 /* A stored model no provider lists any more: flagged, not swapped for
-   another, so the writer sees what they had and changes it deliberately. */
+   another, so the user sees what they had and changes it deliberately. */
 .model-picker.unconfigured {
   --provider-mark: var(--icon-triangle-alert);
   color: var(--color-warning);

@@ -54,7 +54,7 @@ describe("callImageModel", () => {
     expect(attempts).toBe(1);
   });
 
-  it("words every warning for a person", async () => {
+  it("words every warning for a user", async () => {
     const model = new MockImageModelV4({
       doGenerate: async () =>
         answer([

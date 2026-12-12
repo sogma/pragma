@@ -108,7 +108,7 @@ A space's opaque, immutable id lives in global config and keys approvals and API
 
 The permanent `spaces` registry maps ids to paths, labels and trust. The capped `recentSpaceIds` list controls only the switcher; management enumerates the full registry.
 
-Only a person's folder choice through Electron or local CLI commands can register a space. Remote access requires an existing entry. Moved folders remain unknown until deliberately repointed: a host that adopted unknown paths would turn a moved space into a new one, detaching its approvals and tokens.
+Only a user's folder choice through Electron or local CLI commands can register a space. Remote access requires an existing entry. Moved folders remain unknown until deliberately repointed: a host that adopted unknown paths would turn a moved space into a new one, detaching its approvals and tokens.
 
 For a missing folder, Electron and local servers may choose the most recent surviving registered space or first-run setup. Remote access and headless runs resolve only their configured space. Recovery never registers entries.
 
@@ -163,11 +163,11 @@ Trash stays in the entry's root. Other dot-prefixed writes are confined to serve
 
 ### Revisions and shared working copies
 
-Reads return opaque byte-derived revisions; editor saves echo them. Mismatches return 409 without writing or merging; the writer chooses a version. Writes on a human's grant or request remain unconditional. Editor-requested server writes return the next save's revision.
+Reads return opaque byte-derived revisions; editor saves echo them. Mismatches return 409 without writing or merging; the user chooses a version. Writes on a human's grant or request remain unconditional. Editor-requested server writes return the next save's revision.
 
 Open copies check revisions alongside tree versions. With no pending edit, changed files reload and deleted files clear their tabs; pending edits face save conflicts. Text reloads map selections, folds and history through the change; other panes remount.
 
-Every server write to a space document preserves replaced text and the write source through `src/server/history.ts`. A save the person didn't type names its writer (the copilot, a Flow, a restore), so History never credits them with another's change. Class values edit row notes through shared models. Tag and bookmark changes apply one entry to the file as it stands; unparseable files are reported, never overwritten.
+Every server write to a space document preserves replaced text and the write source through `src/server/history.ts`. A save the user didn't type names its writer (the copilot, a Flow, a restore), so History never credits them with another's change. Class values edit row notes through shared models. Tag and bookmark changes apply one entry to the file as it stands; unparseable files are reported, never overwritten.
 
 ### Moves and references
 
@@ -191,7 +191,7 @@ A tab's context is the scope its file sits in: its instructions and settings, it
 
 ### Files and views
 
-- Opens replace the focused group's current tab in place, with no preview tab; only an open of a surface a person returns to, such as "+", a new file, a version from History or Open in new tab, makes a new tab. A middle click or Mod+click on anything that opens a file makes a new tab, and Mod+Alt+click opens it in the other group, as Mod+Enter and Mod+Alt+Enter do from a list; where Mod+click selects, it still selects.
+- Opens replace the focused group's current tab in place, with no preview tab; only an open of a surface a user returns to, such as "+", a new file, a version from History or Open in new tab, makes a new tab. A middle click or Mod+click on anything that opens a file makes a new tab, and Mod+Alt+click opens it in the other group, as Mod+Enter and Mod+Alt+Enter do from a list; where Mod+click selects, it still selects.
 - A group has at most one tab per file; historical versions have separate identities. Renames repath tabs; the last group always retains a tab.
 - An open may ask for a view, like an Applet's Source mode; a new view joins an open's options, never a new way to open.
 - Document content, metadata and Undo are shared by path; selection, folds and scroll belong to each view.
@@ -208,7 +208,7 @@ Unsupported content stays in the file and becomes a notice, never silently disca
 
 API failures carry server messages to the invoking surface. Controls clear outcomes on retry and reveal results. Errors repairable in Settings name and link the requirement. An action that reveals an item in an unexpected place flashes it, with the one shared mark. The Console records consequential work not otherwise shown; it is neither an error fallback nor app-readable state.
 
-Every modal opens through the dialog service, which owns focus, scrims and stacking. Every popover opens through the shared flyout, which owns placement, dismissal and focus return and keeps one open at a time, besides one opened from inside it. A surface a person arranges by hand, such as App mode or a row's card, is built on the shared tile grid and its stylesheet, never on a grid of its own. Escape follows the shared control chain. Pane shortcuts and Undo require pane focus outside text fields. Menus restore focus on closing. A dialog asked from a pane's controls about what it shows opens over its group, as its permission dialogs do, one per broker; any other opens over the window. A default shortcut the browser keeps from the page, such as Mod+N, Mod+T or Mod+W, is bound in the desktop app alone.
+Every modal opens through the dialog service, which owns focus, scrims and stacking. Every popover opens through the shared flyout, which owns placement, dismissal and focus return and keeps one open at a time, besides one opened from inside it. A surface a user arranges by hand, such as App mode or a row's card, is built on the shared tile grid and its stylesheet, never on a grid of its own. Escape follows the shared control chain. Pane shortcuts and Undo require pane focus outside text fields. Menus restore focus on closing. A dialog asked from a pane's controls about what it shows opens over its group, as its permission dialogs do, one per broker; any other opens over the window. A default shortcut the browser keeps from the page, such as Mod+N, Mod+T or Mod+W, is bound in the desktop app alone.
 
 ## Flow execution
 
@@ -232,11 +232,11 @@ External harnesses use Pragma's MCP server to read the space and run permitted F
 
 The copilot runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` and `look_at_gallery` send image bytes, for that turn alone; history remains text.
 
-Chats belong to scopes. Outside its scope's folder, a chat's change waits for the writer, in Editing too, unless the writer has allowed that chat there; a library's Copilot level caps every chat. Replies and proposals remain with their originating chat. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the copilot is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
+Chats belong to scopes. Outside its scope's folder, a chat's change waits for the user, in Editing too, unless the user has allowed that chat there; a library's Copilot level caps every chat. Replies and proposals remain with their originating chat. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the copilot is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
 
-The server's tool list enforces modes: Viewing excludes native proposals and permits only external tools claiming to be read-only; Suggesting offers proposals; Editing applies them on reply. A copilot change to its instructions, an `AGENTS.md` or a skill's files, named in any case, is always a proposal: Editing draws it for the writer to accept, as Suggesting does.
+The server's tool list enforces modes: Viewing excludes native proposals and permits only external tools claiming to be read-only; Suggesting offers proposals; Editing applies them on reply. A copilot change to its instructions, an `AGENTS.md` or a skill's files, named in any case, is always a proposal: Editing draws it for the user to accept, as Suggesting does.
 
-**Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. A pane that holds its file in memory, as a Flow's or Table's does, takes an applied proposal into its live state, as one Undo step if it has Undo, and saves it itself: nothing writes the file under it. Every write of a proposal carries the revision the model read, so a file changed since is never written over. A turn's proposals form one set: a path one of them names resolves to another before the space, and the set is written dependencies first. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the writer's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
+**Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. A pane that holds its file in memory, as a Flow's or Table's does, takes an applied proposal into its live state, as one Undo step if it has Undo, and saves it itself: nothing writes the file under it. Every write of a proposal carries the revision the model read, so a file changed since is never written over. A turn's proposals form one set: a path one of them names resolves to another before the space, and the set is written dependencies first. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the user's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
 
 The copilot cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
 
@@ -244,13 +244,13 @@ The copilot cannot edit beneath an open Flow or Table's working copy in either g
 
 External MCP servers are separate from Pragma's own server. Off by default, they contribute namespaced tools and connect per turn. Unreachable servers are omitted with a prompt note. **External tools run outside native proposal acceptance**, subject to the turn's mode.
 
-OAuth uses the person's browser and a temporary loopback listener, on desktop and development hosts only. Sign-in takes precedence over a key; saving a key signs out. Refreshes are serialized per server. Server URLs are immutable, and credentials serve only their bound URL.
+OAuth uses the user's browser and a temporary loopback listener, on desktop and development hosts only. Sign-in takes precedence over a key; saving a key signs out. Refreshes are serialized per server. Server URLs are immutable, and credentials serve only their bound URL.
 
 ## Model providers and configuration
 
 Flow generation and the copilot share `ModelProvider`. Flow generation has one chokepoint; the copilot shares its resolver and owns its loop. Adapters translate provider-neutral text and image blocks.
 
-Providers use AI SDK text, image and video interfaces; video separates submission from status. Models must be resolved provider instances: an SDK bare string could select its hosted gateway, which Pragma reaches only as a provider the person adds. A provider that takes media only as links gets each one through Sharing, as a link that expires; without Sharing set up, such a request fails before anything is sent.
+Providers use AI SDK text, image and video interfaces; video separates submission from status. Models must be resolved provider instances: an SDK bare string could select its hosted gateway, which Pragma reaches only as a provider the user adds. A provider that takes media only as links gets each one through Sharing, as a link that expires; without Sharing set up, such a request fails before anything is sent.
 
 Reference limits and vocabulary come from [model support data](model-support.md). Unsupported effort is rejected; a node's choice moves to the nearest supported level. Failures, including empty replies, preserve SDK error types.
 
@@ -272,7 +272,7 @@ Private content is excluded from model-facing reads, search, ranking, selections
 
 Server model reads pass through one privacy doorway; tools share a reader presenting private or hidden paths as missing. Toolkit reads use an equivalent doorway over live editor state. Search and ranking skip private files rather than abort.
 
-A person may run a private Flow from the canvas or a toolkit, sending its prompts as part of that run. The copilot and agent API cannot list, read or run it.
+A user may run a private Flow from the canvas or a toolkit, sending its prompts as part of that run. The copilot and agent API cannot list, read or run it.
 
 Libraries carry no `visibility`. Space-wide search, ranking, agent, publishing and git surfaces must not consume them wholesale; the copilot reads or writes one as this host allows. Otherwise files leave only when named by a granted Flow read or a published embed.
 

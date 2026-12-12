@@ -92,7 +92,7 @@ export function spaceLibrary(spaceRoot: string, id: string): LibraryRow {
 
 /** Declares a library for a folder, under the id, label and description
  * `named` gives when that id is free here, else an id minted from the
- * folder's name, and locates it there, read-only until a person says
+ * folder's name, and locates it there, read-only until a user says
  * otherwise: it is someone's photo archive or a sibling repo. */
 export async function addSpaceLibrary(
   spaceRoot: string,
@@ -163,7 +163,7 @@ export async function addOfferedLibrary(
   return addSpaceLibrary(spaceRoot, offer.path, { id, label, description });
 }
 
-/** Points a library the space declares at a folder a person just picked,
+/** Points a library the space declares at a folder a user just picked,
  * keeping its id, which every `lib:<id>/…` path already written depends on,
  * its access and the copilot's. */
 export function locateSpaceLibrary(spaceRoot: string, id: string, folder: string): void {
@@ -193,7 +193,7 @@ export function setSpaceLibraryAccess(spaceRoot: string, id: string, access: unk
 export const COPILOT_ABOVE_ACCESS = "Set the library's access to Read & write first";
 
 /** Sets what the copilot may do in a library this host has located, never
- * more than the library's own access: a person widens that first. Checked
+ * more than the library's own access: a user widens that first. Checked
  * against the closed set for the reason the access is. */
 export function setSpaceLibraryCopilot(spaceRoot: string, id: string, copilot: unknown): void {
   const row = spaceLibrary(spaceRoot, id);

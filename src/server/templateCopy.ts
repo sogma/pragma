@@ -72,7 +72,7 @@ interface OpenedTemplate {
 
 // The template a request names, in a folder the space lists for templates or
 // with `source` "pragma" one of Pragma's own, read whole, and the moment its
-// date placeholders take: the writer's, sent with the request because the
+// date placeholders take: the user's, sent with the request because the
 // host may keep another time zone, else the host's own.
 async function openTemplate(
   spaceRoot: string,
@@ -121,8 +121,8 @@ function nameIn(template: OpenedTemplate["template"], file: CopiedFile): string 
   return file.relative ? path.posix.basename(file.relative) : template.name;
 }
 
-/** The name a copy of the template `request` names starts with, before its
- * writer types one. */
+/** The name a copy of the template `request` names starts with, before the
+ * user types one. */
 export async function templateStartingName(
   spaceRoot: string,
   request: { template?: unknown; source?: unknown; now?: unknown },

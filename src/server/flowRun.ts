@@ -180,7 +180,7 @@ export async function runFlowHeadless(
     spent: (_nodeId, spend) => spends.push(spend),
     signal: stop.signal,
     scopes: async (dir) => rootScopesOnDisk(spaceRoot, dir),
-    // The host's own clock: an outside caller's run has no writer's to send.
+    // The host's own clock: an outside caller's run has no user's to send.
     clock: readClock(new Date()),
   };
 

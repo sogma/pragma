@@ -32,7 +32,7 @@ export interface MoveUndoDeps {
   /** Runs the moves through the one move path. `failed` leads the report
    * of any that stayed where they were. */
   move(moves: readonly EntryMove[], failed: string): Promise<readonly (MoveEntryResponse | undefined)[]>;
-  /** Says what a step did, where the writer looks for it. */
+  /** Says what a step did, where the user looks for it. */
   announce(text: string): void;
   /** Called whenever what Undo or Redo would take back may have changed. */
   changed(): void;

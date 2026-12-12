@@ -2,7 +2,7 @@
 // pin sends with its call. Every read goes through the space's privacy
 // doorway. Outside the folder of the scope the path sits in, only what the
 // path names and the pictures sent files show may go, and only from a scope
-// the person allowed: each scope's folder is what a person allows.
+// the user allowed: each scope's folder is what a user allows.
 import path from "node:path";
 import type { RootPathsResponse } from "../protocol/api.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -44,7 +44,7 @@ import { readRasterImage, readRootedFile, readSpaceFile } from "./spaceFiles.ts"
 import { isPrivateFile, scopesOnDisk } from "./tree.ts";
 
 /** One file's longest share of a context, in characters, and the whole's. A
- * model on the writer's own machine may have a few thousand tokens in all. */
+ * model on the user's own machine may have a few thousand tokens in all. */
 export const CONTEXT_FILE_LIMIT = 8000;
 const CONTEXT_LIMIT = 32000;
 
@@ -76,7 +76,7 @@ export interface ContextPlace {
 }
 
 /** What a context sends: the files, and a message for each one cut or left
- * out, for the person who started the run. */
+ * out, for the user who started the run. */
 export interface ContextRead {
   files: ContextFile[];
   messages: ContextMessage[];
@@ -169,7 +169,7 @@ export async function readContext(
 /** Every scope the context of `place` would send from, as the address of its
  * folder, the path's own first: what a run asks for before its call, worked
  * out as if each were allowed. Only what the run starts from counts, since
- * a model can't wait on a person while it looks. */
+ * a model can't wait on a user while it looks. */
 export async function contextScopes(spaceRoot: string, listing: RootPathsResponse, place: ContextPlace) {
   const roots = contextRoots(spaceRoot, listing);
   const scopes = new Set([formatDeclaredPath({ root: "space", path: place.scope })]);

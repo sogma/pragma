@@ -1,7 +1,7 @@
 // A Table's markup as a parsed page holds it, whichever parser parsed it:
 // the server's, or a page's own when the Table pane reads a change made to
 // the Table it shows. The two must read one text alike, or the merge takes
-// a difference between the readers for an edit the writer made.
+// a difference between the readers for an edit the user made.
 import type {
   CardTile,
   FieldDefinition,
