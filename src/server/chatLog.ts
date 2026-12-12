@@ -21,6 +21,7 @@ import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import { attachmentMentions, isPictureRegions, type PictureMentions } from "../protocol/pictureRegions.ts";
 import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import { isReadPages, pagesHandedBack } from "./readPages.ts";
 
 /** One line of a chat's log. `at` is when it happened, in milliseconds since
  * the epoch. A card's latest words replace its earlier ones where the card
@@ -39,7 +40,14 @@ export type ChatEvent =
   | { type: "asked"; at: number; text: string; attached?: ChatAttachment[] }
   | ({ type: "answered"; at: number } & Pick<
       ChatResponse,
-      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
+      | "reply"
+      | "unanswered"
+      | "lookedAt"
+      | "lookedAtGallery"
+      | "lookedAtChatImages"
+      | "usedSkills"
+      | "readPages"
+      | "askedToRead"
     >)
   | { type: "failed"; at: number; message: string; need?: SetupNeed }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
@@ -175,6 +183,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
     case "answered": {
       if (typeof value.reply !== "string") return undefined;
       const { unanswered, lookedAt, lookedAtGallery: gallery, lookedAtChatImages: made, usedSkills } = value;
+      const { readPages, askedToRead } = value;
       return {
         type: "answered",
         at,
@@ -188,6 +197,8 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
           }),
         ...(isStrings(made) && { lookedAtChatImages: made }),
         ...(isStrings(usedSkills) && { usedSkills }),
+        ...(isReadPages(readPages) && { readPages }),
+        ...(isStrings(askedToRead) && { askedToRead }),
       };
     }
     case "failed": {
@@ -396,10 +407,11 @@ export function chatImageNames(events: readonly ChatEvent[]): string[] {
   });
 }
 
-/** The names of the text files added to the chat, which the model is
- * handed again on every turn. */
+/** The names of the text files added to the chat, and of the web pages read
+ * in it, which the model is handed again on every turn. */
 export function chatTextFileNames(events: readonly ChatEvent[]): string[] {
-  return addedFiles(events).filter(isChatTextFile);
+  const pages = events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : []));
+  return [...addedFiles(events).filter(isChatTextFile), ...pages.map((page) => page.file)];
 }
 
 /** The pictures added to the chat from the space or a library, by rooted
@@ -475,6 +487,7 @@ export function modelHistory(
   fileText: (name: string) => string | undefined = () => undefined,
 ): ChatMessage[] {
   const history: ChatMessage[] = [];
+  const carded = new Set<string>();
   const note = (text: string) => {
     const last = history[history.length - 1];
     if (last?.role === "assistant") history[history.length - 1] = { ...last, content: `${last.content}\n\n${text}` };
@@ -486,12 +499,20 @@ export function modelHistory(
         history.push({ role: "user", content: [event.text, ...added].join("\n\n") });
         break;
       }
-      case "answered":
+      case "answered": {
+        // The pages a turn read go with the message they were read for, as
+        // what it carried does: a reply follows the words it answered.
+        const asked = history[history.length - 1];
+        if (event.readPages?.length && asked?.role === "user") {
+          const pages = pagesHandedBack(event.readPages, fileText, carded);
+          history[history.length - 1] = { ...asked, content: `${asked.content}\n\n${pages}` };
+        }
         history.push({
           role: "assistant",
           content: event.unanswered ? `(${unansweredReason(event.unanswered).why})` : event.reply,
         });
         break;
+      }
       case "noted":
         note(event.note);
         break;

@@ -90,6 +90,7 @@ import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
+import { type ChatPages, readWebpageTool } from "./readWebpage.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveRootedPath } from "./rootedFiles.ts";
 import { skillFilePath } from "./skills.ts";
 import {
@@ -1009,6 +1010,8 @@ export interface ChatTurn {
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
   fileText?: (name: string) => string | undefined;
+  /** The chat's web pages; without them the copilot reads none. */
+  pages?: ChatPages;
   /** Told what the turn's calls came to, once its model has answered. */
   counted?: (counts: TurnCounts) => void;
 }
@@ -1091,6 +1094,7 @@ export async function runChatOn(
     addedPictures = [],
     attached = [],
     fileText = () => undefined,
+    pages,
     counted,
     contextSources,
     thumbnails,
@@ -2360,8 +2364,16 @@ export async function runChatOn(
   const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
   const systemExternal = describeExternalTools(mcp.described, mcp.failures, !changes);
 
+  // Offered in every mode: a page read is kept with the chat, never in the
+  // space.
+  const web = pages && readWebpageTool(pages);
+  const systemWeb = web
+    ? " When the writer's message holds a web link and your answer depends on that page, read it with " +
+      "read_webpage before answering about it."
+    : "";
+
   const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
-  const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemExternal}\n\n${spaceContext}${systemNamed}`;
+  const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemWeb}${systemExternal}\n\n${spaceContext}${systemNamed}`;
   const outputTokens = Math.max(reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS, maxTokensFloor);
   const systemLastStep =
     " This is the turn's last step, so no tool can run now. Answer the writer: say what you did " +
@@ -2386,6 +2398,7 @@ export async function runChatOn(
           ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { chats: true, answer: CHAT_ANSWER_LIMIT })]),
           ...specTools,
           ...skillTools,
+          ...(web && { read_webpage: web.read_webpage }),
           ...(changes && {
             propose_create_document: proposeCreateDocumentTool,
             propose_edit_file: proposeEditFileTool,
@@ -2481,6 +2494,8 @@ export async function runChatOn(
     lookedAtGallery,
     lookedAtChatImages: lookedAtChatImages.length > 0 ? lookedAtChatImages : undefined,
     usedSkills: usedSkills.length > 0 ? usedSkills : undefined,
+    readPages: web?.readPages.length ? web.readPages : undefined,
+    askedToRead: web?.askedToRead.length ? web.askedToRead : undefined,
     unanswered,
   };
 }

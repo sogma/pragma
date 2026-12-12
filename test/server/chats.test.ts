@@ -89,6 +89,47 @@ describe("a chat's turns", () => {
     expect(await listChats(root)).toEqual([expect.objectContaining({ id: A, scope: "projects/a", title: "Hi" })]);
   });
 
+  it("keeps the pages a turn read with the chat, for the next turn to read again", async () => {
+    const root = space();
+    const logs: ChatTurnLog[] = [];
+    let readAt = 0;
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "Read https://site.example/pricing" },
+      async (log) => {
+        logs.push(log);
+        const file = await log.pages.keepFile("Plans.md", "Pro is $9.");
+        readAt = Date.now();
+        return {
+          reply: "Pro is $9.",
+          readPages: [{ file, url: "https://site.example/pricing", title: "Plans", readAt }],
+        };
+      },
+      { title: untitled },
+    );
+    await runChatTurn(
+      root,
+      { chat: A, scope: "", message: "And Basic?" },
+      async (log) => {
+        logs.push(log);
+        return { reply: "Not on the page.", askedToRead: ["https://site.example/basic"] };
+      },
+      { title: untitled },
+    );
+    const [, second] = logs;
+    expect(second.pages.writerTexts).toEqual(["Read https://site.example/pricing", "And Basic?"]);
+    expect(second.pages.read).toEqual([
+      { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt },
+    ]);
+    expect(await second.pages.readFile("Plans.md")).toBe("Pro is $9.");
+    expect(second.history[0].content).toContain("as Markdown:\n\nPro is $9.");
+    const chat = await openChat(root, A);
+    expect(chat?.entries.filter((entry) => entry.kind === "answered")).toEqual([
+      expect.objectContaining({ readPages: second.pages.read }),
+      expect.objectContaining({ askedToRead: ["https://site.example/basic"] }),
+    ]);
+  });
+
   it("hands the model what the log says was said, a decision's note joined to the reply before it", async () => {
     const root = space();
     const seen: ChatMessage[][] = [];

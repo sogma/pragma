@@ -256,6 +256,41 @@
   min-width: 0;
 }
 
+/* A web page the copilot read opens in the browser, so it wears a link's
+   colour, as a reply's links do. */
+.chat-read-page {
+  color: var(--color-accent);
+}
+
+/* A link the copilot asked for, shown whole and broken anywhere, so nothing
+   added to it hides past the card's edge. Its Attach button reads as a word,
+   boxed only under the pointer, as the change card's Allow does. */
+.chat-asked-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-asked-link {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.chat-asked-link-url {
+  min-width: 0;
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+
+.chat-asked-link-attach {
+  flex: none;
+  padding: 0 3px;
+  border-radius: var(--code-chip-radius);
+  color: var(--color-accent);
+  font-size: inherit;
+}
+
 /* An empty chat's list of its scope's latest chats, at the foot of the
    transcript where its first message would be. */
 .chat-recent {

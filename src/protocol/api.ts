@@ -1787,8 +1787,26 @@ export interface ChatResponse {
   // Set when the copilot looked at a gallery's thumbnails this turn: the
   // folder, by space path ("" for the space's own), and how many were sent.
   lookedAtGallery?: { folder: string; images: number };
+  // The web pages the copilot read this turn, which the writer is shown
+  // under the reply and later turns are handed again.
+  readPages?: ReadPage[];
+  // The links the copilot asked to read that the writer never wrote in the
+  // chat, each shown to the writer to add.
+  askedToRead?: string[];
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
+}
+
+/** A web page the copilot read, kept with the chat as `file`, from the link
+ * it asked for, at `readAt` (ms since the epoch). A short page went to it
+ * whole; from a longer one, only the `answer` to its `query`. */
+export interface ReadPage {
+  file: string;
+  url: string;
+  title: string;
+  readAt: number;
+  query?: string;
+  answer?: string;
 }
 
 /** An image the copilot proposes: the prompt for an image model, and the
@@ -1945,7 +1963,14 @@ export type ChatEntry =
   | { kind: "asked"; text: string; attached?: ChatAttachment[] }
   | ({ kind: "answered" } & Pick<
       ChatResponse,
-      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
+      | "reply"
+      | "unanswered"
+      | "lookedAt"
+      | "lookedAtGallery"
+      | "lookedAtChatImages"
+      | "usedSkills"
+      | "readPages"
+      | "askedToRead"
     >)
   | { kind: "failed"; message: string; need?: SetupNeed }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };

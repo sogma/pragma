@@ -162,6 +162,7 @@ Pragma has no telemetry or analytics. It contacts other services in these cases:
 
 - **Services you add.** Model providers, MCP servers, publishers and the git remote you sync with each need your own account or key, so you accept that service's terms before Pragma sends it anything, and those terms govern what it keeps.
 - **Content you view.** Videos and images that a document embeds from the web load from the sites that host them.
+- **Links you give the copilot.** When a message to the copilot holds a web link, Pragma downloads that page from its site, which sees the request as it would a browser's.
 - **Updates.** The desktop app checks for updates at launch, unless you turn off Automatic updates.
 
 ## Security

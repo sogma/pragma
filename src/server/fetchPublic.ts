@@ -5,6 +5,11 @@ import { writeFileAtomic } from "./spaceFiles.ts";
 export interface PublicFetchOptions {
   maxBytes: number;
   signal?: AbortSignal;
+  /** Sent with every request, redirects included. */
+  headers?: Record<string, string>;
+  /** Handed the answer's media type before its body is read: throwing stops
+   * the download there, so a file of the wrong kind is never read whole. */
+  checkMediaType?: (mediaType: string) => void;
   // Stand-ins for tests: name resolution and the fetch itself.
   resolve?: (host: string) => Promise<string[]>;
   fetchFn?: typeof fetch;
@@ -13,6 +18,19 @@ export interface PublicFetchOptions {
 export interface PublicFile {
   bytes: Uint8Array;
   mediaType: string;
+  /** The charset the answer names, if any. */
+  charset?: string;
+  /** Where the file came from, once redirects were followed. */
+  url: string;
+}
+
+/** A download the server answered with an error status. */
+export class PublicFetchStatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
 
 const MAX_REDIRECTS = 3;
@@ -27,8 +45,14 @@ const MAX_REDIRECTS = 3;
  * under someone's control.
  */
 export async function fetchPublic(raw: string, options: PublicFetchOptions): Promise<PublicFile> {
-  const response = await openPublic(raw, options);
-  return { bytes: await readCapped(response, options.maxBytes), mediaType: mediaTypeOf(response) };
+  const { response, url } = await openPublic(raw, options);
+  const charset = charsetOf(response);
+  return {
+    bytes: await readCapped(response, options.maxBytes),
+    mediaType: mediaTypeOf(response),
+    ...(charset && { charset }),
+    url,
+  };
 }
 
 /** Downloads as fetchPublic does, into the file `target` names for the
@@ -39,27 +63,34 @@ export async function fetchPublicToFile(
   options: PublicFetchOptions,
   target: (mediaType: string) => string,
 ): Promise<string> {
-  const response = await openPublic(raw, options);
+  const { response } = await openPublic(raw, options);
   const filePath = target(mediaTypeOf(response));
   await writeFileAtomic(filePath, capped(response, options.maxBytes));
   return filePath;
 }
 
-async function openPublic(raw: string, options: PublicFetchOptions): Promise<Response> {
+async function openPublic(raw: string, options: PublicFetchOptions): Promise<{ response: Response; url: string }> {
   const resolve = options.resolve ?? (async (host) => (await lookup(host, { all: true })).map((a) => a.address));
   const fetchFn = options.fetchFn ?? fetch;
   let url = raw;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertPublic(url, resolve);
-    const response = await fetchFn(url, { redirect: "manual", signal: options.signal });
+    const response = await fetchFn(url, { redirect: "manual", signal: options.signal, headers: options.headers });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();
       url = new URL(location, url).href;
       continue;
     }
-    if (!response.ok) throw new Error(`Downloading ${url} answered ${response.status}.`);
-    return response;
+    if (!response.ok)
+      throw new PublicFetchStatusError(response.status, `Downloading ${url} answered ${response.status}.`);
+    try {
+      options.checkMediaType?.(mediaTypeOf(response));
+    } catch (error) {
+      await response.body?.cancel();
+      throw error;
+    }
+    return { response, url };
   }
   throw new Error(`Downloading ${raw} redirected more than ${MAX_REDIRECTS} times.`);
 }
@@ -139,4 +170,9 @@ async function readCapped(response: Response, maxBytes: number): Promise<Uint8Ar
 
 function mediaTypeOf(response: Response): string {
   return (response.headers.get("content-type") ?? "application/octet-stream").split(";")[0].trim();
+}
+
+function charsetOf(response: Response): string | undefined {
+  const match = response.headers.get("content-type")?.match(/;\s*charset\s*=\s*"?([^";\s]+)/i);
+  return match?.[1].toLowerCase();
 }

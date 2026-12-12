@@ -42,6 +42,7 @@ import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import { readLibraries } from "./libraries.ts";
+import type { ChatPages } from "./readWebpage.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
@@ -182,6 +183,7 @@ export interface ChatTurnLog {
   images: ChatImages;
   addedPictures: string[];
   fileText(name: string): string | undefined;
+  pages: Omit<ChatPages, "distill">;
   scope: string;
   allowed: string[];
 }
@@ -223,6 +225,15 @@ export async function runChatTurn(
       if (kept) texts.set(name, new TextDecoder().decode(kept.data));
     }
     const fileText = (name: string) => texts.get(name);
+    const pages: Omit<ChatPages, "distill"> = {
+      writerTexts: [...events, asked].flatMap((event) => (event.type === "asked" ? [event.text] : [])),
+      read: events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : [])),
+      readFile: async (name) => {
+        const kept = await store.readFile(spaceId, chat, name);
+        return kept && new TextDecoder().decode(kept.data);
+      },
+      keepFile: (name, text) => store.addFile(spaceId, chat, name, new TextEncoder().encode(text)),
+    };
     let response: ChatResponse;
     try {
       response = await run({
@@ -230,6 +241,7 @@ export async function runChatTurn(
         images,
         addedPictures: chatAddedPictures([...events, asked]),
         fileText,
+        pages,
         scope: chatScope([...events, ...started]),
         allowed: chatAllowances(events).filter(folderThere(spaceRoot)),
       });
@@ -239,7 +251,8 @@ export async function runChatTurn(
       await store.append(spaceId, chat, [{ type: "failed", at: Date.now(), message: failure, ...(need && { need }) }]);
       throw error;
     }
-    const { reply, unanswered, lookedAt, lookedAtGallery, lookedAtChatImages, usedSkills } = response;
+    const { reply, unanswered, lookedAt, lookedAtGallery, lookedAtChatImages, usedSkills, readPages, askedToRead } =
+      response;
     const answered: ChatEvent = {
       type: "answered",
       at: Date.now(),
@@ -249,6 +262,8 @@ export async function runChatTurn(
       ...(lookedAtGallery && { lookedAtGallery }),
       ...(lookedAtChatImages && { lookedAtChatImages }),
       ...(usedSkills && { usedSkills }),
+      ...(readPages && { readPages }),
+      ...(askedToRead && { askedToRead }),
     };
     await store.append(spaceId, chat, [answered]);
     if (!hasAnswer(events) && hasAnswer([answered])) {

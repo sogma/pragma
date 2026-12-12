@@ -72,6 +72,7 @@ import {
   wireComposerAttachments,
 } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
+import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
@@ -882,11 +883,19 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // The reply, or why there was none, each image the copilot looked at,
-  // since each one went to the model, and each skill it read.
+  // since each one went to the model, each skill it read, each web page it
+  // read and each link it asked the writer for.
   function answerElements(
     answer: Pick<
       ChatResponse,
-      "reply" | "unanswered" | "lookedAt" | "lookedAtGallery" | "lookedAtChatImages" | "usedSkills"
+      | "reply"
+      | "unanswered"
+      | "lookedAt"
+      | "lookedAtGallery"
+      | "lookedAtChatImages"
+      | "usedSkills"
+      | "readPages"
+      | "askedToRead"
     >,
   ): HTMLElement[] {
     const elements: HTMLElement[] = [];
@@ -907,7 +916,19 @@ export function wireChat(deps: ChatDeps): Chat {
       const names = answer.usedSkills.map((name) => el("span", "chat-skill-name", name));
       elements.push(lookCard(labeledPaths(words, names)));
     }
+    if (answer.readPages) elements.push(lookCard(readPagesRow(answer.readPages)));
+    if (answer.askedToRead) elements.push(lookCard(askedToReadRows(answer.askedToRead, attachLink)));
     return elements;
+  }
+
+  // An asked-for link goes into the message as text, so once sent it is the
+  // writer's own words, which is what lets the copilot read it.
+  function attachLink(link: string): void {
+    const gap = input.value === "" || /\s$/.test(input.value) ? "" : " ";
+    input.value += `${gap}${link}`;
+    syncSendButton();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
   }
 
   // The copilot's image, made only once the writer generates it on the card:

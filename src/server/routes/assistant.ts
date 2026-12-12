@@ -63,6 +63,7 @@ import {
 } from "../chats.ts";
 import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
+import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
 import { resolveWithinSpace } from "../spaceFiles.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
@@ -294,7 +295,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
       const result = await runChatTurn(
         spaceRoot,
         { ...body, attached },
-        ({ history, images, addedPictures, fileText, scope, allowed }) => {
+        ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
           let counts: TurnCounts | undefined;
           const turn = runChat(spaceRoot, context, history, body.message, model, {
             effort,
@@ -307,6 +308,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
             addedPictures,
             attached,
             fileText,
+            ...(model && { pages: { ...pages, distill: distillerOn(model, { spaceRoot, chat: body.chat, scope }) } }),
             contextSources,
             thumbnails,
             counted: (given) => {

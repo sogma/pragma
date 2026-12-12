@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vitest";
+import type { ReadPage } from "../../src/protocol/api.ts";
+import { type ChatEvent, chatTextFileNames, modelHistory, parseChatEvent } from "../../src/server/chatLog.ts";
+import { WHOLE_PAGE_CHARS } from "../../src/server/readPages.ts";
+import { type ChatPages, readWebpageTool } from "../../src/server/readWebpage.ts";
+import { UnreadablePage, type WebPage } from "../../src/server/webPages.ts";
+
+// The copilot's read_webpage tool, on a chat kept in memory, with the
+// download and the distilling call stood in for.
+
+type Distilled = { system: string; content: string };
+
+function chat(writerTexts: string[], read: ReadPage[] = [], files = new Map<string, string>()) {
+  const distilled: Distilled[] = [];
+  let answer = (_call: Distilled) => "## Prices\n\nPro is $9 a month.";
+  const pages: ChatPages = {
+    writerTexts,
+    read,
+    readFile: async (name) => files.get(name),
+    keepFile: async (name, text) => {
+      let kept = name;
+      for (let n = 2; files.has(kept); n++) kept = name.replace(/\.md$/, ` ${n}.md`);
+      files.set(kept, text);
+      return kept;
+    },
+    distill: async (call) => {
+      distilled.push(call);
+      return answer(call);
+    },
+  };
+  return {
+    pages,
+    files,
+    distilled,
+    answerWith: (given: (call: Distilled) => string) => {
+      answer = given;
+    },
+  };
+}
+
+function site(pages: Record<string, Partial<WebPage>>) {
+  const fetched: string[] = [];
+  const fetchPage = async (link: string): Promise<WebPage> => {
+    fetched.push(link);
+    const page = pages[link.replace(/#.*$/, "")];
+    if (!page) throw new UnreadablePage("The site has no page at this address (it answered 404).");
+    return { url: link, title: "", markdown: "", cut: false, ...page };
+  };
+  return { fetched, fetchPage };
+}
+
+async function read(
+  web: ReturnType<typeof readWebpageTool>,
+  input: { urls: string[]; query: string; fresh?: boolean },
+): Promise<string> {
+  const execute = web.read_webpage.execute;
+  if (!execute) throw new Error("read_webpage has no execute");
+  return (await execute(input, { toolCallId: "call", messages: [] } as never)) as string;
+}
+
+const SHORT = "A short page about plans.";
+// Headings, then filler to the length asked for.
+const longPage = (chars: number) => {
+  const head = "# Plans\n\nIntro.\n\n## Prices\n\nPro is $9 a month.\n\n```\n# not a heading\n```\n\n## Terms\n\n";
+  return head + "Filler words. ".repeat(Math.ceil(chars / 14)).slice(0, chars - head.length);
+};
+
+describe("read_webpage", () => {
+  it("reads the writer's link without asking, past a trailing period and a different fragment", async () => {
+    const { pages, files } = chat(["Look at https://site.example/pricing.", "And https://site.example/docs#intro"]);
+    const { fetched, fetchPage } = site({
+      "https://site.example/pricing": { title: "Plans", markdown: SHORT },
+      "https://site.example/docs": { title: "Docs", markdown: "Docs text." },
+    });
+    const web = readWebpageTool(pages, fetchPage);
+    const output = await read(web, {
+      urls: ["https://site.example/pricing", "https://site.example/docs#setup"],
+      query: "What does Pro cost?",
+    });
+    expect(fetched).toEqual(["https://site.example/pricing", "https://site.example/docs#setup"]);
+    expect(output).toMatch(
+      /^The page at https:\/\/site\.example\/pricing, read [\d-]+ [\d:]+ UTC, as Markdown:\n\nA short/,
+    );
+    expect(web.readPages.map(({ file, url, title }) => ({ file, url, title }))).toEqual([
+      { file: "Plans.md", url: "https://site.example/pricing", title: "Plans" },
+      { file: "Docs.md", url: "https://site.example/docs", title: "Docs" },
+    ]);
+    expect(files.get("Plans.md")).toBe(SHORT);
+    expect(web.askedToRead).toEqual([]);
+  });
+
+  it("refuses the writer's link with a query added, and a link found on a page, until the writer adds it", async () => {
+    const { pages } = chat(["Read https://site.example/pricing"]);
+    const { fetched, fetchPage } = site({
+      "https://site.example/pricing": { title: "Plans", markdown: "See https://other.example/offer for more." },
+      "https://other.example/offer": { title: "Offer", markdown: "The offer." },
+    });
+    const web = readWebpageTool(pages, fetchPage);
+    await read(web, { urls: ["https://site.example/pricing"], query: "plans" });
+    const refused = await read(web, {
+      urls: ["https://site.example/pricing?q=the-writer's-notes", "https://other.example/offer"],
+      query: "plans",
+    });
+    expect(refused).toContain("Pragma didn't read https://site.example/pricing?q=the-writer's-notes");
+    expect(refused).toContain("Pragma didn't read https://other.example/offer");
+    expect(fetched).toEqual(["https://site.example/pricing"]);
+    expect(web.askedToRead).toEqual([
+      "https://site.example/pricing?q=the-writer's-notes",
+      "https://other.example/offer",
+    ]);
+
+    // Attached, the link is in the writer's next message.
+    const next = chat(["Read https://site.example/pricing", "https://other.example/offer"]);
+    const attached = readWebpageTool(next.pages, fetchPage);
+    expect(await read(attached, { urls: ["https://other.example/offer"], query: "offer" })).toContain("The offer.");
+    expect(attached.askedToRead).toEqual([]);
+  });
+
+  it("hands a page under 10,000 characters back whole, and draws the answer from a longer one", async () => {
+    const { pages, distilled } = chat(["https://site.example/short https://site.example/long"]);
+    const { fetchPage } = site({
+      "https://site.example/short": { title: "Short", markdown: longPage(WHOLE_PAGE_CHARS - 1) },
+      "https://site.example/long": { title: "Long", markdown: longPage(WHOLE_PAGE_CHARS) },
+    });
+    const web = readWebpageTool(pages, fetchPage);
+    const short = await read(web, { urls: ["https://site.example/short"], query: "price" });
+    expect(distilled).toEqual([]);
+    expect(short).toContain("Filler words.");
+
+    const long = await read(web, { urls: ["https://site.example/long"], query: "What does Pro cost?" });
+    expect(distilled).toHaveLength(1);
+    expect(distilled[0].content).toMatch(
+      /^Query: What does Pro cost\?\n\nThe page "Long" at https:\/\/site\.example\/long:/,
+    );
+    expect(long).not.toContain("Filler words.");
+    expect(long).toContain('for the query "What does Pro cost?":\n\n## Prices\n\nPro is $9 a month.');
+    expect(long).toContain('The page "Long" is 10,000 characters, kept with this chat as "Long.md".');
+    expect(long).toContain("Its headings:\n- Plans\n  - Prices\n  - Terms");
+    expect(long).not.toContain("not a heading");
+    expect(web.readPages[1]).toMatchObject({
+      file: "Long.md",
+      query: "What does Pro cost?",
+      answer: "## Prices\n\nPro is $9 a month.",
+    });
+  });
+
+  it("passes on a page that doesn't answer, and a summary labeled as one", async () => {
+    const { pages, answerWith, distilled } = chat(["https://site.example/long"]);
+    const { fetchPage } = site({ "https://site.example/long": { title: "Long", markdown: longPage(20_000) } });
+    const web = readWebpageTool(pages, fetchPage);
+    answerWith(() => "The page doesn't answer what the office's hours are.");
+    expect(await read(web, { urls: ["https://site.example/long"], query: "office hours" })).toContain(
+      "The page doesn't answer what the office's hours are.",
+    );
+    answerWith(() => "Summary: plans, their prices and their terms.");
+    expect(await read(web, { urls: ["https://site.example/long"], query: "Summarize the page" })).toContain(
+      "Summary: plans, their prices and their terms.",
+    );
+    expect(distilled[0].system).toContain('begin it with "Summary:"');
+  });
+
+  it("reads a page past one call in parts, joining summaries but not passages that fit", async () => {
+    const { pages, answerWith, distilled } = chat(["https://site.example/huge"]);
+    const { fetchPage } = site({ "https://site.example/huge": { title: "Huge", markdown: longPage(120_000) } });
+    const web = readWebpageTool(pages, fetchPage);
+    answerWith(({ content }) =>
+      content.includes("part 2 of 3") ? "The page doesn't answer this." : `## Part\n\n${content.match(/part \d/)?.[0]}`,
+    );
+    const passages = await read(web, { urls: ["https://site.example/huge"], query: "prices" });
+    expect(distilled.map(({ content }) => content.match(/part \d of \d/)?.[0])).toEqual([
+      "part 1 of 3",
+      "part 2 of 3",
+      "part 3 of 3",
+    ]);
+    expect(passages).toContain("## Part\n\npart 1\n\n## Part\n\npart 3");
+
+    distilled.length = 0;
+    answerWith(({ system }) => (system.startsWith("You join") ? "Summary: the whole page." : "Summary: one part."));
+    const summary = await read(web, { urls: ["https://site.example/huge"], query: "Summarize it" });
+    expect(distilled).toHaveLength(4);
+    expect(distilled[3].content).toContain("Part 1:\n\nSummary: one part.");
+    expect(summary).toContain("Summary: the whole page.");
+  });
+
+  it("asks again of the copy the chat keeps, and downloads again only when fresh", async () => {
+    const kept: ReadPage = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1_000 };
+    const { pages, files } = chat(["https://site.example/pricing"], [kept], new Map([["Plans.md", SHORT]]));
+    const { fetched, fetchPage } = site({ "https://site.example/pricing": { title: "Plans", markdown: "Changed." } });
+    const web = readWebpageTool(pages, fetchPage);
+    expect(await read(web, { urls: ["https://site.example/pricing"], query: "plans" })).toContain(SHORT);
+    expect(fetched).toEqual([]);
+    expect(web.readPages).toEqual([kept]);
+
+    expect(await read(web, { urls: ["https://site.example/pricing"], query: "plans", fresh: true })).toContain(
+      "Changed.",
+    );
+    expect(fetched).toEqual(["https://site.example/pricing"]);
+    expect(files.get("Plans.md")).toBe(SHORT);
+    expect(files.get("Plans 2.md")).toBe("Changed.");
+  });
+
+  it("tells the copilot why a page couldn't be read", async () => {
+    const { pages } = chat(["https://site.example/gone"]);
+    const web = readWebpageTool(pages, site({}).fetchPage);
+    expect(await read(web, { urls: ["https://site.example/gone"], query: "x" })).toBe(
+      "Couldn't read https://site.example/gone: The site has no page at this address (it answered 404).",
+    );
+    expect(web.readPages).toEqual([]);
+  });
+});
+
+describe("pages read, on later turns", () => {
+  const short: ReadPage = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 0 };
+  const answered: ReadPage = {
+    file: "Long.md",
+    url: "https://site.example/long",
+    title: "Long",
+    readAt: 0,
+    query: "price",
+    answer: "Pro is $9.",
+  };
+  const events: ChatEvent[] = [
+    { type: "asked", at: 1, text: "Read https://site.example/pricing and https://site.example/long" },
+    { type: "answered", at: 2, reply: "Pro is $9.", readPages: [short, answered] },
+    { type: "asked", at: 3, text: "And the terms?" },
+    { type: "answered", at: 4, reply: "Monthly.", readPages: [{ ...answered, query: "terms", answer: "Monthly." }] },
+  ];
+  const files = new Map([
+    ["Plans.md", SHORT],
+    ["Long.md", longPage(12_000)],
+  ]);
+
+  it("go with the message they were read for: short pages whole, answers with the page's card once", () => {
+    const history = modelHistory(events, undefined, (name) => files.get(name));
+    expect(history.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(history[0].content).toMatch(/^Read https:\/\/site\.example\/pricing and https:\/\/site\.example\/long\n\n/);
+    expect(history[0].content).toContain(
+      "The page at https://site.example/pricing, read 1970-01-01 00:00 UTC, as Markdown:\n\nA short",
+    );
+    expect(history[0].content).toContain(
+      'for the query "price":\n\nPro is $9.\n\nThe page "Long" is 12,000 characters',
+    );
+    expect(history[2].content).toContain('for the query "terms":\n\nMonthly.');
+    expect(history[2].content).not.toContain("Its headings");
+    expect(chatTextFileNames(events)).toEqual(["Plans.md", "Long.md", "Long.md"]);
+  });
+
+  it("are kept by the log's parser, which drops a list it can't read and keeps the reply", () => {
+    const line = JSON.stringify({ ...events[1], askedToRead: ["https://other.example/"] });
+    expect(parseChatEvent(line)).toEqual({ ...events[1], askedToRead: ["https://other.example/"] });
+    const broken = JSON.stringify({
+      type: "answered",
+      at: 2,
+      reply: "Hi.",
+      readPages: [{ file: 3 }],
+      askedToRead: "x",
+    });
+    expect(parseChatEvent(broken)).toEqual({ type: "answered", at: 2, reply: "Hi." });
+  });
+});

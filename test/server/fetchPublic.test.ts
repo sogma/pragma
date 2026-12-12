@@ -41,7 +41,12 @@ describe("fetchPublic", () => {
       resolve: publicName,
       fetchFn: respond(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png; charset=binary" } }),
     });
-    expect(file).toEqual({ bytes: new Uint8Array([1, 2, 3]), mediaType: "image/png" });
+    expect(file).toEqual({
+      bytes: new Uint8Array([1, 2, 3]),
+      mediaType: "image/png",
+      charset: "binary",
+      url: "https://cdn.example/result.png",
+    });
   });
 
   it("refuses plain http", async () => {
@@ -92,6 +97,58 @@ describe("fetchPublic", () => {
     await expect(
       fetchPublic("https://cdn.example/x", { maxBytes: 100, resolve: publicName, fetchFn: respond(undeclared) }),
     ).rejects.toThrow(/over the 100-byte limit/);
+  });
+
+  it("sends its headers on every hop and says where the file came from", async () => {
+    const seen: [string, string | null][] = [];
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input);
+      seen.push([url, new Headers(init?.headers).get("user-agent")]);
+      return url.endsWith("/old")
+        ? new Response(null, { status: 301, headers: { location: "/new" } })
+        : new Response("hi", { headers: { "content-type": "text/plain" } });
+    };
+    const file = await fetchPublic("https://site.example/old", {
+      maxBytes: 100,
+      resolve: publicName,
+      fetchFn,
+      headers: { "User-Agent": "Test/1" },
+    });
+    expect(file.url).toBe("https://site.example/new");
+    expect(seen).toEqual([
+      ["https://site.example/old", "Test/1"],
+      ["https://site.example/new", "Test/1"],
+    ]);
+  });
+
+  it("stops before the body when the media type is refused, and names an error status", async () => {
+    let pulled = false;
+    const body = new ReadableStream(
+      {
+        pull() {
+          pulled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    await expect(
+      fetchPublic("https://site.example/x.pdf", {
+        maxBytes: 100,
+        resolve: publicName,
+        fetchFn: respond(body, { headers: { "content-type": "application/pdf" } }),
+        checkMediaType: (mediaType) => {
+          if (mediaType === "application/pdf") throw new Error("a PDF");
+        },
+      }),
+    ).rejects.toThrow("a PDF");
+    expect(pulled).toBe(false);
+    await expect(
+      fetchPublic("https://site.example/x", {
+        maxBytes: 100,
+        resolve: publicName,
+        fetchFn: respond("no", { status: 403 }),
+      }),
+    ).rejects.toMatchObject({ status: 403 });
   });
 });
 

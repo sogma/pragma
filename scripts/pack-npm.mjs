@@ -44,7 +44,13 @@ const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"
 rmSync(out, { recursive: true, force: true });
 
 await build({
-  entryPoints: [path.join(root, "bin", "pragma.ts")],
+  // The page converter's worker is loaded by URL, which esbuild doesn't
+  // follow, so it is an entry point of its own beside the command line
+  // (src/server/pageConverter.ts names the file it expects).
+  entryPoints: {
+    pragma: path.join(root, "bin", "pragma.ts"),
+    pageConverterWorker: path.join(root, "src", "server", "pageConverterWorker.ts"),
+  },
   outdir: path.join(out, "dist", "cli"),
   outExtension: { ".js": ".mjs" },
   bundle: true,

@@ -47,7 +47,11 @@ function memoryCache(): MediaCache {
 
 const download = async (url: string) => {
   const response = await fetch(url);
-  return { bytes: new Uint8Array(await response.arrayBuffer()), mediaType: response.headers.get("content-type") ?? "" };
+  return {
+    bytes: new Uint8Array(await response.arrayBuffer()),
+    mediaType: response.headers.get("content-type") ?? "",
+    url,
+  };
 };
 
 const model = (modelId = "soul_2") => higgsfieldImageModel(server, modelId, { mediaCache: memoryCache(), download });

@@ -166,6 +166,35 @@ describe("runChatOn", () => {
     expect(offeredTools(onFolder)).not.toContain("edit_current_document");
   });
 
+  it("reads web pages in every mode, and returns what it read and what it asked the writer for", async () => {
+    const kept = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1 };
+    const model = scripted([
+      { toolCall: { name: "read_webpage", input: { urls: [kept.url], query: "price" } } },
+      { toolCall: { name: "read_webpage", input: { urls: ["https://other.example/"], query: "price" } } },
+      { text: "Pro is $9." },
+    ]);
+    const response = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "price?", {
+      mode: "viewing",
+      pages: {
+        writerTexts: [`What does Pro cost? ${kept.url}`],
+        read: [kept],
+        readFile: async (name) => (name === "Plans.md" ? "Pro is $9 a month." : undefined),
+        keepFile: async () => {
+          throw new Error("nothing is downloaded");
+        },
+        distill: async () => {
+          throw new Error("a short page isn't distilled");
+        },
+      },
+    });
+    expect(offeredTools(model)).toContain("read_webpage");
+    expect(model.doStreamCalls[0].prompt[0].content).toContain("read it with read_webpage before answering");
+    expect(toolOutput(model, 1)).toContain("as Markdown:\n\nPro is $9 a month.");
+    expect(toolOutput(model, 2)).toContain("Pragma didn't read https://other.example/");
+    expect(response.readPages).toEqual([kept]);
+    expect(response.askedToRead).toEqual(["https://other.example/"]);
+  });
+
   it("lists a folder's entries in order with their descriptions, keeping private ones from the model", async () => {
     const board = path.join(spaceRoot, "board");
     await mkdir(path.join(board, "act-one"), { recursive: true });
