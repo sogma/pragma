@@ -28,6 +28,7 @@ import {
   rowValue,
   suggestedFields,
   tableRowValues,
+  takesComparisons,
   viewFields,
   viewRows,
 } from "../../src/protocol/class.ts";
@@ -334,6 +335,52 @@ describe("matchesRules", () => {
     expect(matchesRules(row("a.md", { frame: "a.png" }), [{ property: "frame", test: "not-empty", values: [] }])).toBe(
       true,
     );
+  });
+
+  it("at-least, at-most, above and below: numbers with numbers, text written as a number among them", () => {
+    const test = (name: string, value: unknown, wanted = "160") =>
+      matchesRules(row("a.md", { scene: value }), [{ property: "scene", test: name, values: [wanted] }]);
+    expect([120, 160, 172].map((scene) => test("at-most", scene))).toEqual([true, true, false]);
+    expect([120, 160, 172].map((scene) => test("below", scene))).toEqual([true, false, false]);
+    expect([120, 160, 172].map((scene) => test("at-least", scene))).toEqual([false, true, true]);
+    expect([120, 160, 172].map((scene) => test("above", scene))).toEqual([false, false, true]);
+    expect(test("at-most", " 145 ")).toBe(true);
+    expect(test("at-most", 2.5, "2.75")).toBe(true);
+    // Nothing to compare: no value, other text, a boolean, a rule value that isn't one.
+    for (const value of [undefined, "", "pilot", true, "1,000"]) expect(test("at-most", value)).toBe(false);
+    expect(test("at-most", 120, "soon")).toBe(false);
+  });
+
+  it("compares a list by its items and holds against any of the rule's values", () => {
+    const rule = (values: string[]) => [{ property: "scene", test: "at-most", values }];
+    expect(matchesRules(row("a.md", { scene: [200, 150] }), rule(["160"]))).toBe(true);
+    expect(matchesRules(row("a.md", { scene: [200, 180] }), rule(["160"]))).toBe(false);
+    expect(matchesRules(row("a.md", { scene: 170 }), rule(["100", "180"]))).toBe(true);
+  });
+
+  it("compares dates and times as instants, a rule naming a day by days, never with a number", () => {
+    const test = (name: string, value: unknown, wanted: string) =>
+      matchesRules(row("a.md", { due: value }), [{ property: "due", test: name, values: [wanted] }]);
+    expect(test("at-most", "2026-12-10", "2026-12-11")).toBe(true);
+    expect(test("below", "2026-12-11", "2026-12-11")).toBe(false);
+    expect(test("at-most", "2026-12-11T19:00:00", "2026-12-11")).toBe(true);
+    expect(test("above", "2026-12-12T08:00:00", "2026-12-11")).toBe(true);
+    expect(test("above", new Date("2026-12-11T19:00:00Z"), "2026-12-11")).toBe(false);
+    expect(test("below", "2026-12-11T09:00:00", "2026-12-11T10:00:00")).toBe(true);
+    expect(test("below", "2026-12-11T10:00:00-05:00", "2026-12-11T14:00:00Z")).toBe(false);
+    expect(test("at-most", 20261210, "2026-12-11")).toBe(false);
+    // A file's own facts compare too.
+    const modified = [{ property: "file.modified", test: "at-least", values: ["2026-10-12"] }];
+    expect(matchesRules(row("a.md", {}), modified)).toBe(true);
+    const size = [{ property: "file.size", test: "below", values: ["1"] }];
+    expect(matchesRules(row("a.md", {}), size)).toBe(true);
+  });
+
+  it("offers the comparisons on any key but tags and the facts that are names", () => {
+    for (const key of ["scene", "due", "file.size", "file.modified"]) expect(takesComparisons(key)).toBe(true);
+    for (const key of ["tags", "file.tags", "file.name", "file.folder", "file.kind", "file.ext"]) {
+      expect(takesComparisons(key)).toBe(false);
+    }
   });
 
   it("passes a test it doesn't know, and needs every rule", () => {

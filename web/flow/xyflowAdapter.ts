@@ -24,14 +24,7 @@ import {
   type FlowPortType,
   flowPortTypesCompatible,
 } from "../../src/protocol/types.ts";
-import {
-  type FlowFileResponse,
-  fetchFile,
-  type SandboxReadResult,
-  sandboxGrant,
-  sandboxRead,
-  sandboxRevoke,
-} from "../core/apiClient.ts";
+import { type FlowFileResponse, fetchFile, sandboxGrant, sandboxRevoke } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage, takesTyping } from "../lib/dom.ts";
 import { createCapabilityBroker } from "../services/capabilityBroker.ts";
@@ -42,6 +35,7 @@ import type { ModelLists } from "../services/modelLists.ts";
 import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
+import { editorReads } from "./browserEnvironment.ts";
 import { type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
 import { type CanvasRunHost, type CanvasRunInfo, createCanvasRun } from "./canvasRun.ts";
 import { createCanvasView } from "./canvasView.ts";
@@ -394,10 +388,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     });
   }
 
-  // A space read for the mounted flow — the capability-gated read the
-  // executor makes at Run time, here for the editor's own pickers.
-  const readForFlow = (targetPath: string): Promise<SandboxReadResult | undefined> =>
-    activeFlow ? sandboxRead("flow", activeFlow.file.path, targetPath) : Promise.resolve(undefined);
+  const reads = editorReads(() => activeFlow?.file.path);
   // The canvas's right-click menus (flowMenus.ts), over this view's graph,
   // node map and persistence. `cards` is a getter because the node cards,
   // created below, take these menus as their own deps.
@@ -426,7 +417,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     persistGraph,
     saveGraphNow,
     ensureCapability: ensureFlowCapability,
-    read: readForFlow,
+    ...reads,
     pickedImages,
     directoryChildren: findDirectoryChildren,
     flowPath,

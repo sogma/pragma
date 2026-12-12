@@ -42,6 +42,17 @@ The pick is weighted by an `integer` column when `weightColumn` names one by its
 
 Gives every row as one list, each row keyed by column **id** and its `media` and `path` values handed on from the root, as `loadRow`'s `row` is; no table configured gives `[]`.
 
+### `loadClass`
+
+**Load Class**: a Class's rows, narrowed, sorted and cut to a limit.
+
+- **Inputs:** `path: text` (optional)
+- **Outputs:** `rows: object` (a list of rows), `row: object`, `path: text`, `count: number`
+- **Config:** `classPath`, `filters`, `sortBy`, `sortOrder`, `limit`
+- **Capability:** readClass(`classPath`)
+
+Reads the rows a Class of the space holds and keeps those every line of `filters` holds for, each a rule of `property`, `test` and `values` read as the Class's own are (see [Membership](protocol.md#membership)), so a line only narrows. Each line also takes an optional input, `filter_<id>` by the line's `id`, of the type its `pin` names, `number` or `text`; a wired value replaces the line's `values`, a number as written, text split at its commas. The rows kept are sorted by `sortBy`, `asc` or `desc` by `sortOrder`, as a Class view sorts, else in the Class's order, then cut to `limit`, a whole number from 1; blank keeps all. A row is keyed by property, each value as text, a list's items joined with `, ` and `media` and `path` values handed on from the root, then its [Class values](protocol.md#class-values) under their `file.` keys. `row` is the first row, `path` its `file.path` rather than the Class's, and `count` how many matched before the cut; no match gives `[]`, `{}`, `""` and 0.
+
 ### `getField`
 
 **Get Field**: an object's top-level fields, as text.

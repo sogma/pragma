@@ -5,6 +5,7 @@ import { isNamed } from "./entryName.ts";
 import { compareSortValues, orderByProperty, toSortValue } from "./folderSort.ts";
 import { metadataProperties } from "./metadata.ts";
 import { hasFixedType, type PropertyTypes } from "./propertyTypes.ts";
+import { formatRootPath } from "./relativeReference.ts";
 import { basenameOf, formatRootedPath, parseRootedPath, sameRoot } from "./rootedPath.ts";
 import { settingFolderFor, WORLD_SETTING } from "./scopeSettings.ts";
 import { isAgentsFile, isReadme } from "./scopes.ts";
@@ -295,6 +296,7 @@ export const FILE_FIELDS: readonly TableColumn[] = [
   { id: "file.ext", type: "text", label: "Extension" },
   { id: "file.size", type: "integer", label: "Size" },
   { id: "file.modified", type: "datetime", label: "Modified" },
+  { id: "file.path", type: "text", label: "Path" },
   // Not "Tags", which a chip or menu would show the same as the `tags` key.
   { id: "file.tags", type: "text", label: "All tags" },
 ];
@@ -307,6 +309,25 @@ export function isFileField(key: string): boolean {
  * they have: a note's `tags`, and `file.tags`. */
 export function holdsTags(key: string): boolean {
   return key === "tags" || key === "file.tags";
+}
+
+/** The keys `rows` use, each once, and whether any row holds a list there. */
+export function rowKeys(rows: readonly ClassRow[]): { key: string; list: boolean }[] {
+  const keys = new Map<string, boolean>();
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row.properties)) {
+      keys.set(key, (keys.get(key) ?? false) || Array.isArray(value));
+    }
+  }
+  return [...keys].map(([key, list]) => ({ key, list }));
+}
+
+const NAME_FACTS: readonly string[] = ["file.name", "file.folder", "file.kind", "file.ext", "file.path"];
+
+/** Whether a filter offers the comparisons on a key: any but tags and the
+ * facts that are names, which never hold a number or a date. */
+export function takesComparisons(key: string): boolean {
+  return !holdsTags(key) && !NAME_FACTS.includes(key);
 }
 
 /** A field as a Class reads it: one of a file's facts keeps its own type
@@ -335,6 +356,8 @@ export function rowValue(row: ClassRow, key: string): unknown {
       return row.modified;
     case "file.tags":
       return fileTags(row);
+    case "file.path":
+      return formatRootPath(parseRootedPath(row.path));
   }
   if (isFileField(key)) return undefined;
   return row.properties[row.kind === "screenplay" ? key.toLowerCase() : key];
@@ -426,6 +449,64 @@ function folderHolds(value: string, row: ClassRow, below: boolean, place: ClassP
   });
 }
 
+// What a comparison reads: a number, or text written as one; else an
+// instant, as a sort reads one, with its day as written. Anything else,
+// other text included, is none, so it neither passes nor fails by spelling.
+type Measure = { number: number } | { instant: number; day: string; dayOnly: boolean };
+
+const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?$/;
+const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function measureOf(value: unknown): Measure | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? { number: value } : undefined;
+  if (value instanceof Date) {
+    const instant = value.getTime();
+    return Number.isNaN(instant) ? undefined : { instant, day: value.toISOString().slice(0, 10), dayOnly: false };
+  }
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (PLAIN_NUMBER.test(text)) return { number: Number(text) };
+  const instant = toSortValue(text);
+  if (typeof instant !== "number") return undefined;
+  return { instant, day: text.slice(0, 10), dayOnly: PLAIN_DAY.test(text) };
+}
+
+// A rule naming a day compares days, so "on or before 2026-12-11" keeps that
+// day's evening; one naming a time compares instants.
+function orderOf(value: Measure, wanted: Measure): number | undefined {
+  if ("number" in value && "number" in wanted) return value.number - wanted.number;
+  if ("instant" in value && "instant" in wanted) {
+    if (!wanted.dayOnly) return value.instant - wanted.instant;
+    return value.day < wanted.day ? -1 : value.day > wanted.day ? 1 : 0;
+  }
+  return undefined;
+}
+
+const HOLDS: Readonly<Record<string, (order: number) => boolean>> = {
+  "at-least": (order) => order >= 0,
+  "at-most": (order) => order <= 0,
+  above: (order) => order > 0,
+  below: (order) => order < 0,
+};
+
+// A comparison holds when the value, or one of a list's items, orders as the
+// test asks against one of the rule's values, numbers with numbers and
+// instants with instants.
+function compares(value: unknown, rule: ClassRule): boolean {
+  const holds = HOLDS[rule.test];
+  const wanted = rule.values.map(measureOf).filter((each) => each !== undefined);
+  return (Array.isArray(value) ? value : [value]).some((item) => {
+    const measure = measureOf(item);
+    return (
+      measure !== undefined &&
+      wanted.some((each) => {
+        const order = orderOf(measure, each);
+        return order !== undefined && holds(order);
+      })
+    );
+  });
+}
+
 /** Whether a row passes every rule. `has` finds one of the values in a
  * list, or as a lone value; `is` takes a lone value only, and on Folder a
  * pattern; `within`, on Folder alone, takes a folder or any below it;
@@ -462,6 +543,11 @@ export function matchesRules(row: ClassRow, rules: readonly ClassRule[], place?:
         return isEmpty(holdsTags(rule.property) ? items : value);
       case "not-empty":
         return !isEmpty(holdsTags(rule.property) ? items : value);
+      case "at-least":
+      case "at-most":
+      case "above":
+      case "below":
+        return compares(value, rule);
       default:
         return true;
     }

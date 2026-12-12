@@ -3,6 +3,7 @@ import type { SandboxReadResult } from "../../src/protocol/api.ts";
 import { columnAddresses, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import {
   columnCapabilityOfKey,
+  pathClasses,
   pathColumns,
   refusesWire,
   rowColumnUses,
@@ -35,6 +36,7 @@ function context(read: Read, overrides: Partial<NodeExecutionContext> = {}): Nod
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
       generateImage: vi.fn(),
+      classRows: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 1, height: 1 }),
@@ -534,5 +536,70 @@ describe("a column grant from a toolkit's Table", () => {
     for (const key of ["readColumn:space:s.table.html#Image", "readFile:space:s.table.html#image", "readColumn:x"]) {
       expect(columnCapabilityOfKey(key), key).toBeUndefined();
     }
+  });
+});
+
+describe("a Class's grant over the notes its Load Class hands on", () => {
+  const classZone = (field: string, target = "loadNote") => ({
+    nodes: [
+      node("class", "loadClass", { classPath: "lina.class.html" }),
+      node("each", "forEach"),
+      node("field", "getField", { field1Key: field }),
+      node("use", target),
+    ],
+    edges: [
+      wire("class", "rows", "each", "list"),
+      wire("each", "item", "field", "object"),
+      wire("field", "field_1", "use", "path"),
+    ],
+  });
+
+  it("is asked for a note a zone's item names by file.path, keyed as the Class's own grant", () => {
+    const needs = runCapabilities(classZone("file.path"), "tools/t.flow.html");
+    expect(needs).toEqual([
+      { nodeId: "class", capability: { type: "readClass", path: "space:tools/lina.class.html" } },
+      { nodeId: "use", capability: { type: "readClass", path: "space:tools/lina.class.html" } },
+    ]);
+  });
+
+  it("covers a Load Class's path and a Get Field on its row, but no other key, write or replaced Class", () => {
+    const straight: FlowGraph = {
+      nodes: [node("class", "loadClass", { classPath: "c.class.html" }), node("use", "loadImage")],
+      edges: [wire("class", "path", "use", "path")],
+    };
+    expect(pathClasses(straight).get("use")).toEqual({ type: "readClass", path: "c.class.html" });
+    const onRow: FlowGraph = {
+      nodes: [...straight.nodes, node("field", "getField", { field1Key: "file.path" })],
+      edges: [wire("class", "row", "field", "object"), wire("field", "field_1", "use", "path")],
+    };
+    expect(pathClasses(onRow).get("use")).toEqual({ type: "readClass", path: "c.class.html" });
+
+    expect(pathClasses(classZone("cover")).size).toBe(0);
+    expect(pathClasses(classZone("file.path", "writeNote")).size).toBe(0);
+    const replaced = classZone("file.path");
+    replaced.nodes.push(node("src", "prompt", { text: "other.class.html" }));
+    replaced.edges.push(wire("src", "text", "class", "path"));
+    expect(pathClasses(replaced).size).toBe(0);
+  });
+
+  it("is what the node asks for in place of the note's", async () => {
+    const graph: FlowGraph = {
+      nodes: [node("class", "loadClass", { classPath: "c.class.html" }), node("use", "loadNote")],
+      edges: [wire("class", "path", "use", "path")],
+    };
+    const ensureCapability = vi.fn(async (_capability: FlowCapabilityDeclaration) => true);
+    const classRows = vi.fn(async () => ({
+      rows: [{ "file.path": "/lina/frostbite.md" }],
+      matched: 1,
+      fields: [],
+      types: [],
+      keys: [],
+    }));
+    const read: Read = vi.fn(async () => ({ kind: "text" as const, content: "# Frostbite\n" }));
+    const base = context(read, { ensureCapability });
+    await runFlow(graph, { ...base, sandbox: { ...base.sandbox, classRows } });
+    const asked = ensureCapability.mock.calls.map(([capability]) => flowCapabilityKey(capability));
+    expect(asked).toEqual(["readClass:c.class.html", "readClass:space:c.class.html"]);
+    expect(read).toHaveBeenCalledWith("flow", "t.flow.html", "space:lina/frostbite.md");
   });
 });

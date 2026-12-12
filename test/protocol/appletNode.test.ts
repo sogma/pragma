@@ -46,6 +46,7 @@ function context(): NodeExecutionContext {
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
       generateImage: vi.fn(),
+      classRows: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 1, height: 1 }),

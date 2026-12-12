@@ -75,6 +75,7 @@
 @import "./styles/flow/ports.css" layer(components);
 @import "./styles/flow/zones.css" layer(components);
 @import "./styles/flow/config.css" layer(components);
+@import "./styles/flow/class-query.css" layer(components);
 @import "./styles/flow/model-settings.css" layer(components);
 @import "./styles/flow/widgets.css" layer(components);
 @import "./styles/flow/toolbar.css" layer(components);

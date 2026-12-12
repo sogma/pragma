@@ -35,6 +35,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
       generateImage: vi.fn(),
+      classRows: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 2, height: 2 }),
@@ -760,6 +761,96 @@ describe("Load Table and Chart", () => {
     expect(sandboxRead).not.toHaveBeenCalled();
   });
 
+  describe("loadClass", () => {
+    const loadClass = (config: Record<string, unknown>): FlowNodeInstance => ({
+      id: "loadClass-1",
+      type: "loadClass",
+      position: { x: 0, y: 0 },
+      config,
+    });
+    const frostbite = { scene: "145", "file.name": "frostbite", "file.path": "/characters/Lina/frostbite.md" };
+    const answer = { rows: [frostbite], matched: 2, fields: [], types: [], keys: [] };
+
+    it("asks for the Class, sends the query with a wired value in place of the typed one, and hands on the first row", async () => {
+      const classRows = vi.fn(async () => answer);
+      const ensureCapability = vi.fn(async () => true);
+      const base = context();
+      const outputs = await NODE_EXECUTORS.loadClass(
+        loadClass({
+          classPath: "tools/world-elements.class.html",
+          filters: [
+            { id: 1, property: "file.folder", test: "within", values: ["characters/Lina"] },
+            { id: 2, property: "scene", test: "at-most", values: ["100"], pin: "number" },
+            { id: 3, property: "mood", test: "is", values: [] },
+          ],
+          sortBy: "scene",
+          sortOrder: "desc",
+          limit: "1",
+        }),
+        { filter_2: { type: "number", value: 160 }, filter_3: { type: "text", value: "calm, cold ," } },
+        context({ ensureCapability, sandbox: { ...base.sandbox, classRows } }),
+      );
+      expect(ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "tools/world-elements.class.html" });
+      expect(classRows).toHaveBeenCalledWith("flow", "picture.flow.html", "tools/world-elements.class.html", {
+        filters: [
+          { property: "file.folder", test: "within", values: ["characters/Lina"] },
+          { property: "scene", test: "at-most", values: ["160"] },
+          { property: "mood", test: "is", values: ["calm", "cold"] },
+        ],
+        sort: { property: "scene", order: "desc" },
+        limit: 1,
+      });
+      expect(outputs).toEqual({
+        rows: { type: "object", value: [frostbite] },
+        row: { type: "object", value: frostbite },
+        path: { type: "text", value: "/characters/Lina/frostbite.md" },
+        count: { type: "number", value: 2 },
+      });
+    });
+
+    it("hands on empties, never a failure, when nothing matches or no Class is chosen", async () => {
+      const classRows = vi.fn(async () => ({ ...answer, rows: [], matched: 0 }));
+      const base = context();
+      const empty = {
+        rows: { type: "object", value: [] },
+        row: { type: "object", value: {} },
+        path: { type: "text", value: "" },
+        count: { type: "number", value: 0 },
+      };
+      expect(
+        await NODE_EXECUTORS.loadClass(
+          loadClass({ classPath: "c.class.html" }),
+          {},
+          context({ sandbox: { ...base.sandbox, classRows } }),
+        ),
+      ).toEqual(empty);
+      classRows.mockClear();
+      expect(
+        await NODE_EXECUTORS.loadClass(loadClass({}), {}, context({ sandbox: { ...base.sandbox, classRows } })),
+      ).toEqual(empty);
+      expect(classRows).not.toHaveBeenCalled();
+    });
+
+    it("asks for a wired Class as wired, and reads nothing when refused", async () => {
+      const classRows = vi.fn(async () => answer);
+      const ensureCapability = vi.fn(async () => false);
+      const base = context();
+      await expect(
+        NODE_EXECUTORS.loadClass(
+          loadClass({ classPath: "stored.class.html" }),
+          { path: { type: "text", value: "/tools/wired.class.html" } },
+          context({ ensureCapability, sandbox: { ...base.sandbox, classRows } }),
+        ),
+      ).rejects.toThrow('Permission denied to read "space:tools/wired.class.html"');
+      expect(ensureCapability).toHaveBeenCalledWith({
+        type: "readClass",
+        path: "space:tools/wired.class.html",
+        wired: true,
+      });
+      expect(classRows).not.toHaveBeenCalled();
+    });
+  });
+
   it("passes its rows through once the columns it charts exist", async () => {
     const value = [{ Scene: "One", Takes: "3" }];
     expect(await chart({ x: "Scene", y: "Takes" }, value)).toEqual(rows(value));
@@ -1129,6 +1220,7 @@ describe("Write Note", () => {
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
       generateImage: vi.fn(),
+      classRows: vi.fn(),
       generateVideo: vi.fn(),
     };
     const outputs = await NODE_EXECUTORS.writeNote(
@@ -1154,6 +1246,7 @@ describe("Write Note", () => {
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
       generateImage: vi.fn(),
+      classRows: vi.fn(),
       generateVideo: vi.fn(),
     };
     const denied = context({ sandbox, ensureCapability: vi.fn(async () => false) });
@@ -1194,6 +1287,7 @@ describe("Write Folder Note", () => {
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
     generateImage: vi.fn(),
+    classRows: vi.fn(),
     generateVideo: vi.fn(),
   });
   const say = (value: string) => ({ type: "text" as const, value });
@@ -1483,6 +1577,7 @@ describe("Add Row", () => {
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
     generateImage: vi.fn(),
+    classRows: vi.fn(),
     generateVideo: vi.fn(),
   });
   const row = (value: unknown) => ({ type: "object" as const, value });
@@ -1591,6 +1686,7 @@ describe("Update Row", () => {
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
     generateImage: vi.fn(),
+    classRows: vi.fn(),
     generateVideo: vi.fn(),
   });
   const object = (value: unknown) => ({ type: "object" as const, value });
@@ -1732,6 +1828,7 @@ describe("the Generate Image node", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage,
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
         ensureCapability,
@@ -1853,6 +1950,7 @@ describe("the Generate Image node", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage,
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
         report,
@@ -1884,6 +1982,7 @@ describe("the Generate Image node", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage,
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -1936,6 +2035,7 @@ describe("the Generate Image node", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage,
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2015,6 +2115,7 @@ describe("the Generate Image node", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage,
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2210,6 +2311,7 @@ describe("the Generate Text node's images", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage: vi.fn(),
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2258,6 +2360,7 @@ describe("the Generate Text node's images", () => {
           generateObjects: vi.fn(),
           writeTable: vi.fn(),
           generateImage: vi.fn(),
+          classRows: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2464,6 +2567,7 @@ describe("a text generation as it settles", () => {
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
     generateImage: vi.fn(),
+    classRows: vi.fn(),
     generateVideo: vi.fn(),
   });
 
@@ -2540,6 +2644,7 @@ describe("the Generate Video node", () => {
     generateObjects: vi.fn(),
     writeTable: vi.fn(),
     generateImage: vi.fn(),
+    classRows: vi.fn(),
     generateVideo,
   });
 

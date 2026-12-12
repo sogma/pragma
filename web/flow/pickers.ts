@@ -21,6 +21,7 @@ import {
   type FlowNodeInstance,
   type FlowPortType,
   isAppletFile,
+  isClassFile,
   isMarkdownFile,
   isTableFile,
   notARasterImage,
@@ -154,6 +155,7 @@ export interface Pickers {
   createWriteFolderPicker(node: FlowNodeInstance): PathPicker;
   createOpenToSidePicker(node: FlowNodeInstance): PathPicker;
   createLoadTableRowsPicker(node: FlowNodeInstance): PathPicker;
+  createClassPicker(node: FlowNodeInstance, chosen: () => void): ClassPicker;
   createMakeObjectPicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
   createTableShapePicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
   createAddRowPicker(node: FlowNodeInstance, onChosen: () => void): AddRowPicker;
@@ -193,6 +195,14 @@ export interface ClipPicker extends PathPicker {
 export interface PathPicker {
   el: HTMLDivElement;
   target: HTMLElement;
+}
+
+/** A Load Class's Class, and the line under the card saying what its query
+ * keeps, which the card places after its own controls. */
+export interface ClassPicker extends PathPicker {
+  detail: HTMLElement;
+  setDetail(text: string): void;
+  setMissing(message: string): void;
 }
 
 /** A Load Row's Table, and the dropdown picking its row, which the `row`
@@ -1426,6 +1436,34 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: target.elements[0] };
   }
 
+  // loadClass's Class: the drop target alone, `chosen` once a drop is saved.
+  // A drop asks for the grant rather than giving it: a Class holds an open
+  // set of files, as a folder does, which one drag can't consent to.
+  function createClassPicker(node: FlowNodeInstance, chosen: () => void): ClassPicker {
+    const wrap = document.createElement("div");
+    wrap.className = "flow-node-config";
+    const target = loaderTarget(node, "file", "Drag a Class from your space here");
+    target.setPath(typeof node.config.classPath === "string" ? node.config.classPath : "");
+    clearsTo(node, target, () => delete node.config.classPath);
+    target.onDrop((event) => {
+      const path = readDrop(event, target.showMessage);
+      if (path === undefined) return;
+      if (!isClassFile(path)) {
+        target.showMessage(`Not a Class: ${shown(path)}`);
+        return;
+      }
+      node.config.classPath = path;
+      target.setPath(path);
+      deps.persistGraph();
+      void (async () => {
+        if (await deps.saveGraphNow()) chosen();
+      })();
+    });
+    const [chip, detail] = target.elements;
+    wrap.append(chip);
+    return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
+  }
+
   // A folder loader's "Selected …" dropdown of its folder's direct children
   // the node takes (no recursion), the value Expose shows: App mode builds it
   // alone, the card over the chip naming the folder, which hears how many
@@ -1720,6 +1758,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     createWriteNotePicker,
     createOpenToSidePicker,
     createLoadTableRowsPicker,
+    createClassPicker,
     createMakeObjectPicker,
     createTableShapePicker,
     createAddRowPicker,

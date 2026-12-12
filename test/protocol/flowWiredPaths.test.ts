@@ -34,6 +34,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       generateObjects: vi.fn(),
       writeTable: vi.fn(),
       generateImage: vi.fn(),
+      classRows: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 2, height: 2 }),
@@ -521,6 +522,7 @@ describe("the pins", () => {
     expect(pins).toEqual([
       ["loadRandomRow", "path", "tablePath"],
       ["loadTableRows", "path", "tablePath"],
+      ["loadClass", "path", "classPath"],
       ["addRow", "path", "tablePath"],
       ["updateRow", "path", "tablePath"],
       ["writeTable", "path", "folderPath"],
@@ -625,6 +627,34 @@ describe("wired path access", () => {
     expect(rows).toEqual([
       { type: "readFile", path: "space:a/x.md" },
       { type: "readFile", path: "space:b/y.md", wired: true },
+    ]);
+  });
+
+  it("asks a wired Class for the rows of that Class alone, which no read grant covers", () => {
+    const g: FlowGraph = {
+      nodes: [
+        { ...node("loadClass", { classPath: "world.class.html" }), id: "stored" },
+        { ...node("loadClass"), id: "wired" },
+      ],
+      edges: [edge("wired", "path")],
+    };
+    const access = wiredPathAccess(g);
+    expect([...access]).toEqual(["class"]);
+    expect(wiredCapability(access, "class", "space:tools/world.class.html")).toEqual({
+      type: "readClass",
+      path: "space:tools/world.class.html",
+    });
+    expect(wiredCapability(access, "read", "space:tools/world.class.html")).toBeUndefined();
+    expect(wiredCapabilityOfKey(access, "readFile:space:tools/world.class.html")).toBeUndefined();
+    expect(
+      flowPermissionRows(
+        g,
+        ["readClass:space:tools/world.class.html", "readClass:space:x.class.html"],
+        "tools/f.flow.html",
+      ),
+    ).toEqual([
+      { type: "readClass", path: "space:tools/world.class.html" },
+      { type: "readClass", path: "space:x.class.html", wired: true },
     ]);
   });
 

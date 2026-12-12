@@ -5,20 +5,7 @@
 // the controls and hands each change back.
 
 import { cardWithField } from "../../src/protocol/card.ts";
-import {
-  canBeFieldKey,
-  FILE_FIELDS,
-  fieldLabel,
-  holdsTags,
-  isPlaceValue,
-  isThisFolder,
-  isWorldFolders,
-  KIND_NAMES,
-  ROW_KINDS,
-  THIS_FOLDER,
-  viewFields,
-  WORLD_FOLDERS,
-} from "../../src/protocol/class.ts";
+import { canBeFieldKey, FILE_FIELDS, fieldLabel, isPlaceValue, viewFields } from "../../src/protocol/class.ts";
 import { isNamed } from "../../src/protocol/entryName.ts";
 import { hasFixedType } from "../../src/protocol/propertyTypes.ts";
 import {
@@ -26,11 +13,21 @@ import {
   type ClassRule,
   type ClassView,
   FIELD_TYPES,
-  FILTER_TESTS,
   type TableColumn,
 } from "../../src/protocol/types.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
+import {
+  createFilterLines,
+  type FilterLine,
+  folderWordLabel,
+  iconButton,
+  lineOf,
+  lineValues,
+  ruleOf,
+  select,
+  textButton,
+} from "./classFilterLines.ts";
 import { el } from "./dom.ts";
 import { type Flyout, openFlyout } from "./flyout.ts";
 import { createLinksPopover, type LinksPopoverDeps } from "./linksPopover.ts";
@@ -92,33 +89,6 @@ export interface ClassToolbar {
 // beside the buttons, before they fold.
 const TITLE_ROOM = 320;
 
-const TEST_LABELS: Record<string, string> = {
-  has: "has",
-  is: "is",
-  contains: "contains",
-  empty: "is empty",
-  "not-empty": "is not empty",
-  within: "is within",
-};
-
-/** A rule as a person reads it, for a chip: "status is approved". A file's
- * own fact is named as its field is, field or not. */
-export function describeRule(rule: ClassRule, fields: readonly TableColumn[]): string {
-  const named = (each: TableColumn) => each.id === rule.property;
-  const property = fields.find(named)?.label ?? FILE_FIELDS.find(named)?.label ?? rule.property;
-  const test = TEST_LABELS[rule.test] ?? rule.test;
-  const values = rule.values.map((value) =>
-    rule.property === "file.folder" ? (folderWordLabel(value) ?? value) : value,
-  );
-  return values.length > 0 ? `${property} ${test} ${values.join(" or ")}` : `${property} ${test}`;
-}
-
-// What a Folder value that is a word, not a path, reads as.
-function folderWordLabel(value: string): string | undefined {
-  if (isThisFolder(value)) return "This folder";
-  return isWorldFolders(value) ? "World folders" : undefined;
-}
-
 // Two spellings of one Folder value: a trailing `/` and a leading `./` aside,
 // and names in any case, as Folder matches them. A word equals only itself,
 // since `./world` is the folder of that name.
@@ -132,81 +102,12 @@ function sameFolderValue(a: string, b: string): boolean {
   return isNamed(bare(a), bare(b));
 }
 
-// The tests a line offers on `property`: "is within" on Folder alone, and a
-// test this build doesn't offer kept as the file wrote it.
-function testsFor(property: string, current: string): { value: string; label: string }[] {
-  const offered: string[] = [...FILTER_TESTS];
-  if (property.trim() === "file.folder") offered.push("within");
-  if (!offered.includes(current)) offered.push(current);
-  return offered.map((test) => ({ value: test, label: TEST_LABELS[test] ?? test }));
-}
-
-// A filter line being edited. The Class holds a line only once it says
-// something — a property, and values unless its test needs none — so a line
-// just added, or emptied while typing, filters nothing rather than every row.
-interface Line {
-  property: string;
-  test: string;
-  values: string;
-}
-
-function lineOf(rule: ClassRule): Line {
-  return { property: rule.property, test: rule.test, values: rule.values.join(", ") };
-}
-
-function needsValues(test: string): boolean {
-  return test === "has" || test === "is" || test === "contains" || test === "within";
-}
-
-function ruleOf(line: Line): ClassRule | undefined {
-  const property = line.property.trim();
-  const values = line.values
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-  if (!property || (needsValues(line.test) && values.length === 0)) return undefined;
-  return { property, test: line.test, values: needsValues(line.test) ? values : [] };
-}
-
-function iconButton(label: string, icon: string): HTMLButtonElement {
-  const button = el("button", "icon-button class-icon-button");
-  button.type = "button";
-  button.setAttribute("aria-label", label);
-  button.appendChild(el("span", `class-icon class-icon-${icon}`));
-  return button;
-}
-
-function textButton(label: string, className = "class-popover-add"): HTMLButtonElement {
-  const button = el("button", className, label);
-  button.type = "button";
-  return button;
-}
-
-type SelectOption = { value: string; label: string };
-
-function setOptions(element: HTMLSelectElement, options: readonly SelectOption[], value: string): void {
-  element.replaceChildren(
-    ...options.map((option) => Object.assign(el("option", undefined, option.label), { value: option.value })),
-  );
-  element.value = value;
-}
-
-function select(label: string, options: readonly SelectOption[], value: string): HTMLSelectElement {
-  const element = el("select", "form-input popover-input");
-  element.setAttribute("aria-label", label);
-  setOptions(element, options, value);
-  return element;
-}
-
 function popover(label: string): HTMLElement {
   const element = el("div", "popover class-popover");
   element.setAttribute("role", "dialog");
   element.setAttribute("aria-label", label);
   return element;
 }
-
-// A datalist is tied to its input by id, so each needs one of its own.
-let datalistCount = 0;
 
 export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
   const element = el("div", "class-toolbar");
@@ -293,39 +194,16 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     close();
   }
 
-  // The Class's fields, the keys its rows use, then a file's own facts.
-  function keyList(): HTMLDataListElement {
-    const list = el("datalist");
-    list.id = `class-keys-${++datalistCount}`;
-    const state = deps.current();
-    const keys = new Set([
-      ...(state?.file.fields.map((field) => field.id) ?? []),
-      ...deps.keys().map((k) => k.key),
-      ...FILE_FIELDS.map((fact) => fact.id),
-    ]);
-    for (const key of keys) list.appendChild(Object.assign(el("option"), { value: key }));
-    return list;
-  }
-
   // ---- Filter ----
 
   function filterPanel(): HTMLElement {
     const panel = popover("Filter");
-    const lines = { view: [] as Line[], all: [] as Line[] };
+    const lines = { view: [] as FilterLine[], all: [] as FilterLine[] };
     const state = deps.current();
     if (state) {
       lines.view = state.view.filter.map(lineOf);
       lines.all = state.file.filter.map(lineOf);
     }
-    const datalist = keyList();
-    const folderValues = el("datalist");
-    folderValues.id = `class-folders-${++datalistCount}`;
-    for (const value of [THIS_FOLDER, WORLD_FOLDERS]) {
-      folderValues.appendChild(Object.assign(el("option"), { value, label: folderWordLabel(value) }));
-    }
-    const kindValues = el("datalist");
-    kindValues.id = `class-kinds-${++datalistCount}`;
-    for (const kind of ROW_KINDS) kindValues.appendChild(Object.assign(el("option"), { value: KIND_NAMES[kind] }));
 
     const commit = (scope: "view" | "all"): void => {
       const rules = lines[scope].map(ruleOf).filter((rule): rule is ClassRule => rule !== undefined);
@@ -377,92 +255,26 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     }
 
     const body = el("div", "class-popover-body");
-    panel.append(scopes, body, datalist, folderValues, kindValues);
+    panel.append(scopes, body);
 
-    function lineRow(scope: "view" | "all", line: Line, index: number): HTMLElement {
-      const row = el("div", "class-filter-line");
-      row.appendChild(el("span", "caption class-filter-lead", index === 0 ? "Where" : "and"));
-      const property = el("input", "form-input popover-input class-filter-property");
-      property.type = "text";
-      property.value = line.property;
-      property.placeholder = "Property";
-      property.setAttribute("aria-label", "Property");
-      property.setAttribute("list", datalist.id);
-      const test = select("Test", [], line.test);
-      const values = el("input", "form-input popover-input class-filter-values");
-      values.type = "text";
-      values.value = line.values;
-      values.placeholder = "Value, value";
-      values.setAttribute("aria-label", "Values");
-      values.hidden = !needsValues(line.test);
-      const remove = iconButton("Remove this filter", "x");
-
-      // A Folder line offers "is within" and the Class's own folder by name,
-      // and a Kind line the kinds, as the property is typed. Leaving Folder
-      // takes "is within" with it, which would hold on any other property.
-      const fitTests = (): void => {
-        const key = property.value.trim();
-        const onFolder = key === "file.folder";
-        if (!onFolder && line.test === "within") line.test = "is";
-        setOptions(test, testsFor(property.value, line.test), line.test);
-        const suggested = onFolder ? folderValues : key === "file.kind" ? kindValues : undefined;
-        if (suggested) values.setAttribute("list", suggested.id);
-        else values.removeAttribute("list");
-      };
-      fitTests();
-      property.addEventListener("input", fitTests);
-
-      // A view's own filter narrows rows already here, so it applies as it
-      // is typed; the Class's changes which rows the host reads, so it
-      // applies once a value is complete.
-      const live = scope === "view" ? "input" : "change";
-      property.addEventListener(live, () => {
-        line.property = property.value;
-        commit(scope);
+    // A view's own filter narrows rows already here, so it applies as it is
+    // typed; the Class's changes which rows the host reads, so it applies
+    // once a value is complete.
+    const editors = {
+      view: filterLinesOf("view"),
+      all: filterLinesOf("all"),
+    };
+    function filterLinesOf(scope: "view" | "all") {
+      return createFilterLines({
+        lines: lines[scope],
+        fieldIds: () => deps.current()?.file.fields.map((field) => field.id) ?? [],
+        keys: deps.keys,
+        types: deps.types,
+        live: scope === "view" ? "input" : "change",
+        changed: () => commit(scope),
+        redraw: draw,
+        newLine: () => ({ property: "", test: "is", values: "" }),
       });
-      values.addEventListener(live, () => {
-        line.values = values.value;
-        commit(scope);
-      });
-      test.addEventListener("change", () => {
-        line.test = test.value;
-        values.hidden = !needsValues(line.test);
-        commit(scope);
-      });
-      remove.addEventListener("click", () => {
-        lines[scope].splice(index, 1);
-        commit(scope);
-        draw();
-      });
-      row.append(property, test, values, remove);
-      return row;
-    }
-
-    function rulesSection(scope: "view" | "all"): HTMLElement[] {
-      const rows = lines[scope].map((line, index) => lineRow(scope, line, index));
-      const add = textButton("+ Add filter");
-      add.addEventListener("click", () => {
-        const known = deps.keys();
-        lines[scope].push({ property: "", test: "is", values: "" });
-        draw();
-        const inputs = body.querySelectorAll<HTMLInputElement>(".class-filter-property");
-        const input = inputs[inputs.length - 1];
-        input?.focus();
-        // A key holding tags or lists is filtered by what it has.
-        input?.addEventListener(
-          "change",
-          () => {
-            const line = lines[scope][lines[scope].length - 1];
-            const key = line?.property.trim() ?? "";
-            if (line && (holdsTags(key) || known.some((each) => each.key === key && each.list))) {
-              line.test = "has";
-              draw();
-            }
-          },
-          { once: true },
-        );
-      });
-      return [...rows, add];
     }
 
     // A folder dropped from the tree joins the first Folder line, or starts
@@ -473,10 +285,7 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
         (each) => each.property.trim() === "file.folder" && (each.test === "is" || each.test === "within"),
       );
       if (line) {
-        const values = line.values
-          .split(",")
-          .map((value) => value.trim())
-          .filter(Boolean);
+        const values = lineValues(line.values);
         if (values.some((each) => sameFolderValue(each, folder))) return;
         line.values = [...values, folder].join(", ");
       } else {
@@ -514,7 +323,7 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
       body.replaceChildren();
       if (filterScope === "all") {
         refusal.hidden = true;
-        body.append(...rulesSection("all"), refusal);
+        body.append(...editors.all.draw(), refusal);
         body.appendChild(
           el(
             "div",
@@ -523,7 +332,7 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
           ),
         );
       } else {
-        body.append(...rulesSection("view"));
+        body.append(...editors.view.draw());
       }
       updateScopeCounts();
       flyout?.reposition();

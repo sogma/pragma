@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
@@ -17,6 +18,7 @@ import {
   findReadCapability,
   performSandboxAddRow,
   performSandboxAddToNote,
+  performSandboxClassRows,
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
@@ -1308,5 +1310,186 @@ describe("a column a toolkit's Table hands a zone", () => {
     await grantCapability(space, flow.subject, "readColumn:space:shots.table.html#image");
     await expect(performSandboxRead(space, flow, "space:refs/a.png")).resolves.toMatchObject({ kind: "image" });
     expect(await statusOf(performSandboxRead(space, flow, "space:refs/b.png"))).toBe(403);
+  });
+});
+
+describe("reading a Class", () => {
+  const FLOW_PATH = "tools/lookup.flow.html";
+  const lookupFlow = (pathWired = false) =>
+    serializeFlowFile({
+      version: "1.0",
+      name: "Lookup",
+      graph: {
+        nodes: [
+          { id: "src", type: "prompt", position: { x: 0, y: 0 }, config: { text: "x" } },
+          {
+            id: "load",
+            type: "loadClass",
+            position: { x: 0, y: 0 },
+            config: pathWired ? {} : { classPath: "world.class.html" },
+          },
+        ],
+        edges: pathWired ? [{ id: "e1", source: "src", sourcePort: "text", target: "load", targetPort: "path" }] : [],
+      },
+    });
+  const doc = () => readSandboxDocument(space, "flow", FLOW_PATH);
+  const query = {
+    filters: [{ property: "scene", test: "at-most", values: ["160"] }],
+    sort: { property: "scene", order: "desc" as const },
+    limit: 1,
+  };
+
+  beforeEach(() => {
+    saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
+    mkdirSync(path.join(space, "tools"), { recursive: true });
+    mkdirSync(path.join(space, "characters", "Lina"), { recursive: true });
+    for (const [name, scene] of [
+      ["arrival", 120],
+      ["frostbite", 145],
+      ["thaw", 172],
+    ] as const) {
+      writeFileSync(path.join(space, "characters", "Lina", `${name}.md`), `---\nscene: ${scene}\n---\n# ${name}\n`);
+    }
+    writeFileSync(path.join(space, "characters", "Lina", "brainstorm.md"), "---\ntags: [idea, cold]\n---\n# B\n");
+    writeFileSync(
+      path.join(space, "tools", "world.class.html"),
+      serializeClassFile({
+        version: "1.0",
+        filter: [{ property: "file.folder", test: "within", values: ["characters"] }],
+        fields: [{ id: "scene", type: "number", label: "Scene" }],
+        views: [],
+        links: [],
+      }),
+    );
+  });
+
+  it("answers the query once the Class is granted, with what the node's editor offers", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    const flow = await doc();
+    expect(await statusOf(performSandboxClassRows(space, flow, "world.class.html", query))).toBe(403);
+
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    const found = await performSandboxClassRows(space, flow, "world.class.html", query);
+    expect(found.rows).toEqual([
+      expect.objectContaining({ scene: "145", "file.name": "frostbite", "file.path": "/characters/Lina/frostbite.md" }),
+    ]);
+    expect(found.matched).toBe(2);
+    expect(found.fields).toEqual([expect.objectContaining({ id: "scene", label: "Scene" })]);
+    expect(found.keys).toEqual(
+      expect.arrayContaining([
+        { key: "scene", list: false },
+        { key: "tags", list: true },
+      ]),
+    );
+    // Every spelling of the one Class.
+    expect((await performSandboxClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
+  });
+
+  it("reads only the Class it declares, never its folder or another file", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    writeFileSync(
+      path.join(space, "tools", "other.class.html"),
+      readFileSync(path.join(space, "tools", "world.class.html")),
+    );
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    for (const target of ["other.class.html", "/tools", "/characters/Lina/thaw.md"]) {
+      expect(await statusOf(performSandboxClassRows(space, flow, target, query)), target).toBe(400);
+    }
+  });
+
+  it("reads a wired Class a person allowed, and refuses a wired path that isn't a Class", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow(true));
+    const flow = await doc();
+    expect([...flow.wired]).toEqual(["class"]);
+    expect(declaresCapability(flow, "readClass:space:tools/world.class.html")).toBe(true);
+    expect(await statusOf(performSandboxClassRows(space, flow, "/tools/world.class.html", query))).toBe(403);
+
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    expect((await performSandboxClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
+
+    await grantCapability(space, flow.subject, "readClass:space:notes/a.md");
+    expect(await statusOf(performSandboxClassRows(space, flow, "/notes/a.md", query))).toBe(400);
+  });
+});
+
+describe("the notes a Load Class hands a node", () => {
+  const FLOW_PATH = "tools/notes.flow.html";
+  const doc = () => readSandboxDocument(space, "flow", FLOW_PATH);
+  const handingFlow = (getField = false) =>
+    serializeFlowFile({
+      version: "1.0",
+      name: "Notes",
+      graph: {
+        nodes: [
+          { id: "c", type: "loadClass", position: { x: 0, y: 0 }, config: { classPath: "lina.class.html" } },
+          ...(getField
+            ? [{ id: "g", type: "getField", position: { x: 0, y: 0 }, config: { field1Key: "file.path" } }]
+            : []),
+          { id: "n", type: "loadNote", position: { x: 0, y: 0 }, config: {} },
+        ],
+        edges: getField
+          ? [
+              { id: "e1", source: "c", sourcePort: "row", target: "g", targetPort: "object" },
+              { id: "e2", source: "g", sourcePort: "field_1", target: "n", targetPort: "path" },
+            ]
+          : [{ id: "e1", source: "c", sourcePort: "path", target: "n", targetPort: "path" }],
+      },
+    });
+
+  beforeEach(() => {
+    saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
+    mkdirSync(path.join(space, "tools"), { recursive: true });
+    mkdirSync(path.join(space, "lina"), { recursive: true });
+    writeFileSync(path.join(space, "lina", "frostbite.md"), "# Frostbite\n");
+    writeFileSync(
+      path.join(space, "tools", "lina.class.html"),
+      serializeClassFile({
+        version: "1.0",
+        filter: [{ property: "file.folder", test: "is", values: ["lina"] }],
+        fields: [],
+        views: [],
+        links: [],
+      }),
+    );
+  });
+
+  for (const getField of [false, true]) {
+    it(`reads a note the Class holds under its grant alone, ${getField ? "through a Get Field's file.path" : "from its path"}`, async () => {
+      writeFileSync(path.join(space, FLOW_PATH), handingFlow(getField));
+      const flow = await doc();
+      expect(flow.classNotes).toEqual(["space:tools/lina.class.html"]);
+      expect(await statusOf(performSandboxRead(space, flow, "/lina/frostbite.md"))).toBe(403);
+
+      await grantCapability(space, flow.subject, "readClass:space:tools/lina.class.html");
+      expect(await performSandboxRead(space, flow, "/lina/frostbite.md")).toEqual({
+        kind: "text",
+        content: "# Frostbite\n",
+      });
+      // A note outside the Class, and one that left it, are no longer reached.
+      expect(await statusOf(performSandboxRead(space, flow, "/notes/a.md"))).toBe(403);
+      renameSync(path.join(space, "lina", "frostbite.md"), path.join(space, "notes", "frostbite.md"));
+      expect(await statusOf(performSandboxRead(space, flow, "/notes/frostbite.md"))).toBe(403);
+    });
+  }
+
+  it("hands nothing on from a Class a wire replaces", async () => {
+    const wired = serializeFlowFile({
+      version: "1.0",
+      name: "Notes",
+      graph: {
+        nodes: [
+          { id: "p", type: "prompt", position: { x: 0, y: 0 }, config: { text: "x" } },
+          { id: "c", type: "loadClass", position: { x: 0, y: 0 }, config: { classPath: "lina.class.html" } },
+          { id: "n", type: "loadNote", position: { x: 0, y: 0 }, config: {} },
+        ],
+        edges: [
+          { id: "e0", source: "p", sourcePort: "text", target: "c", targetPort: "path" },
+          { id: "e1", source: "c", sourcePort: "path", target: "n", targetPort: "path" },
+        ],
+      },
+    });
+    writeFileSync(path.join(space, FLOW_PATH), wired);
+    expect((await doc()).classNotes).toEqual([]);
   });
 });

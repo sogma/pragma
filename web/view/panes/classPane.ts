@@ -29,6 +29,7 @@ import {
   noteFolderOf,
   type RowGroup,
   readsFolder,
+  rowKeys,
   rowValue,
   viewFields,
   viewRows,
@@ -87,7 +88,8 @@ import {
   servedPreviewSources,
 } from "../../filePreview.ts";
 import { createLayoutPanel } from "../../layoutPanel.ts";
-import { type ChangeScope, type ClassTool, createClassToolbar, describeRule } from "../../lib/classToolbar.ts";
+import { describeRule } from "../../lib/classFilterLines.ts";
+import { type ChangeScope, type ClassTool, createClassToolbar } from "../../lib/classToolbar.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import {
   cardParts,
@@ -597,15 +599,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
         },
         contextMenu: deps.contextMenu,
       }),
-    keys: () => {
-      const keys = new Map<string, boolean>();
-      for (const row of open?.rows ?? []) {
-        for (const [key, value] of Object.entries(row.properties)) {
-          keys.set(key, (keys.get(key) ?? false) || Array.isArray(value));
-        }
-      }
-      return [...keys].map(([key, list]) => ({ key, list }));
-    },
+    keys: () => rowKeys(open?.rows ?? []),
     change,
     droppedFolder: (event) => {
       if (!event.dataTransfer?.types.includes(DRAGGED_ENTRY_TYPE)) return undefined;
@@ -1483,7 +1477,7 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     view.filter.forEach((rule, index) => {
       chips.appendChild(
         chip(
-          describeRule(rule, file.fields),
+          describeRule(rule, file.fields, open?.file.propertyTypes ?? []),
           canChange ? () => toolbar.openFilter() : undefined,
           canChange ? () => change((_file, target) => target.filter.splice(index, 1), "view") : undefined,
         ),

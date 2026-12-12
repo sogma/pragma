@@ -146,6 +146,8 @@ import type {
   RunLogRequestBody,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
+  SandboxClassRowsRequestBody,
+  SandboxClassRowsResponse,
   SandboxContextScopesRequestBody,
   SandboxGenerateImageRequestBody,
   SandboxGenerateObjectsRequestBody,
@@ -220,6 +222,7 @@ import { besideParam, CHANGES_HEADER, readWrittenPaths, WRITTEN_HEADER } from ".
 import type { ClassRow } from "../../src/protocol/class.ts";
 import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import type { AffixMode } from "../../src/protocol/flowNodes.ts";
+import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
@@ -1524,6 +1527,26 @@ export async function sandboxRead(
     method: "POST",
     body: { kind, path, targetPath, ...(run !== undefined ? { run } : {}) } satisfies SandboxReadRequestBody,
     fallback: "Read failed",
+  });
+}
+
+export async function sandboxClassRows(
+  kind: SandboxKind,
+  path: string,
+  targetPath: string,
+  query: ClassQuery,
+  run?: string,
+): Promise<SandboxClassRowsResponse> {
+  return request<SandboxClassRowsResponse>("/api/sandbox/class-rows", {
+    method: "POST",
+    body: {
+      kind,
+      path,
+      targetPath,
+      query,
+      ...(run !== undefined ? { run } : {}),
+    } satisfies SandboxClassRowsRequestBody,
+    fallback: "Couldn't read the Class",
   });
 }
 

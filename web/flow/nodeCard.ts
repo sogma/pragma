@@ -12,6 +12,7 @@ import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
+import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   affixModeOf,
   blankAsDefault,
@@ -38,6 +39,7 @@ import {
 } from "../../src/protocol/flowNodes.ts";
 import { missingPortIds } from "../../src/protocol/flowProblems.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
+import { type ClassQuery, type ClassQueryResult, LOAD_CLASS_NODE_TYPE } from "../../src/protocol/loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
@@ -97,6 +99,7 @@ import type { FlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
+import { createLoadClassCard, type LoadClassCard } from "./loadClassCard.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createModelSettings, type ModelSettingsView } from "./modelSettings.ts";
 import {
@@ -309,6 +312,8 @@ export interface NodeCardDeps {
   saveGraphNow(): Promise<boolean>;
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
+  // A Class's rows as a Load Class's query keeps them, read as the run does.
+  classRows(targetPath: string, query: ClassQuery): Promise<ClassQueryResult | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
   // The open Flow's path, which every path a node stores is read from.
@@ -1300,6 +1305,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     else picker.describe(file.columns.length, file.rows.length);
     if (JSON.stringify(columns) === JSON.stringify(saved)) return;
     node.config.columns = columns;
+    redrawPins(node);
+  }
+
+  // The card drawn again for the pins its config gives now, with the wires
+  // into a pin it no longer has.
+  function redrawPins(node: FlowNodeInstance): void {
     const kept = new Set(nodePorts(node).inputs.map((port) => port.id));
     const graph = deps.graph();
     const dropped = graph.edges.filter((edge) => edge.target === node.id && !kept.has(edge.targetPort));
@@ -1307,6 +1318,43 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     persistGraph();
     deps.remount(node.id);
     for (const edge of dropped) updateOutputHandleVisibility(edge.source, edge.sourcePort);
+  }
+
+  // A Load Class's Class, then its filter chips, each beside its pin, Sort,
+  // Limit and the line saying what the query keeps. The query sits outside
+  // the Class's picker, so a wired Class hides only the dragged one.
+  function createLoadClassContent(
+    node: FlowNodeInstance,
+    pins: ReadonlyMap<string, PlacedPin>,
+  ): { picker: PathPicker; query: HTMLElement } {
+    let card: LoadClassCard | undefined;
+    const pathPort = FLOW_NODE_REGISTRY[node.type]?.pathInput?.portId;
+    const picker = pickers.createClassPicker(node, () => void card?.refresh());
+    card = createLoadClassCard(node, {
+      ensureCapability: deps.ensureCapability,
+      classRows: deps.classRows,
+      persistGraph,
+      pinsChanged: () => redrawPins(node),
+      sourceName: (portId) => {
+        const source = sourceIn(deps.graph(), node.id, portId);
+        return source && nodeLabel(source.node);
+      },
+      pathWired: () => deps.graph().edges.some((edge) => edge.target === node.id && edge.targetPort === pathPort),
+      setDetail: picker.setDetail,
+      setMissing: picker.setMissing,
+      layoutChanged: () => deps.onLayoutChange(node.id),
+    });
+    for (const [portId, chip] of card.chips) {
+      const pin = pins.get(portId);
+      if (!pin) continue;
+      pin.row.classList.add("flow-path-row");
+      chip.replaceWith(pin.row);
+      pin.row.appendChild(chip);
+      nameInTooltip(pin);
+    }
+    card.el.appendChild(picker.detail);
+    void card.refresh();
+    return { picker, query: card.el };
   }
 
   // A Table a node names, or nothing, with why on its stat line.
@@ -2519,6 +2567,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       spec ? Array.from({ length: spec.max }, (_, i) => spec.portId(i + 1)) : [];
     const referencePorts = new Set([...slotPorts(referenceSlots), ...slotPorts(definition.videoReferenceSlots)]);
     let pathPin: PlacedPin | undefined;
+    const filterPins = new Map<string, PlacedPin>();
     let promptTextPin: PlacedPin | undefined;
     let prefixRow: HTMLDivElement | undefined;
     const setOnceRows: HTMLDivElement[] = [];
@@ -2554,6 +2603,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const widget = definition.inputWidgets?.find((w) => w.portId === port.id);
       const row = widget ? createWidgetPortRow(flowNode, port, widget) : createPortRow(flowNode, port, "target");
       if (port.id === definition.pathInput?.portId) pathPin = { port, row };
+      if (flowNode.type === LOAD_CLASS_NODE_TYPE && port.id !== definition.pathInput?.portId) {
+        filterPins.set(port.id, { port, row });
+      }
       if (flowNode.type === "prompt" && port.id === "text") promptTextPin = { port, row };
       if (port.id === "prefix") prefixRow = row;
       if (SET_ONCE_PORTS.includes(port.id)) setOnceRows.push(row);
@@ -2699,6 +2751,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === "loadTableRows") {
       pathPicker = pickers.createLoadTableRowsPicker(flowNode);
       contentEl.appendChild(pathPicker.el);
+    } else if (flowNode.type === LOAD_CLASS_NODE_TYPE) {
+      const { picker, query } = createLoadClassContent(flowNode, filterPins);
+      pathPicker = picker;
+      contentEl.append(picker.el, query);
     } else if (flowNode.type === MAKE_OBJECT_NODE_TYPE) {
       contentEl.appendChild(createMakeObjectContent(flowNode));
     } else if (writerColumns(flowNode) !== undefined) {

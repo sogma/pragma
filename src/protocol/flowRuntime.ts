@@ -17,6 +17,7 @@ import {
   forEachEndListPort,
   nodePorts,
   nodesLeftOut,
+  pathClasses,
   pathColumns,
   resolveFlowCapability,
   wiredOutputs,
@@ -320,20 +321,20 @@ export async function runFlow(
     }
     waitsOn.set(zone.forEach, outside);
   }
-  // Each node a Table column hands its path to, asking for the column's
-  // grant in place of each file's.
-  const columns = new Map<string, FlowCapabilityDeclaration>();
-  for (const [id, capability] of pathColumns(graph, rowsTableOf(context.document))) {
+  // Each node a Table column or a Load Class hands its path to, asking for
+  // that grant in place of each file's.
+  const grants = new Map<string, FlowCapabilityDeclaration>();
+  for (const [id, capability] of [...pathColumns(graph, rowsTableOf(context.document)), ...pathClasses(graph)]) {
     try {
-      columns.set(id, resolveFlowCapability(capability, context.flowPath));
+      grants.set(id, resolveFlowCapability(capability, context.flowPath));
     } catch {
-      // A Table path that names nothing grants nothing; the Load Table fails.
+      // A path that names nothing grants nothing; the node reading it fails.
     }
   }
   const contextFor = (id: string): NodeExecutionContext => {
-    const column = columns.get(id);
-    return column?.type === "readColumn" || column?.type === "writeColumn"
-      ? { ...context, pathColumn: column }
+    const grant = grants.get(id);
+    return grant?.type === "readColumn" || grant?.type === "writeColumn" || grant?.type === "readClass"
+      ? { ...context, pathGrant: grant }
       : context;
   };
 

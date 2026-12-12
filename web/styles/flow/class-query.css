@@ -1,0 +1,69 @@
+/* A Load Class's query under its Class: its filter chips, + Add filter,
+   Sort and Limit, then the line saying what the query keeps. */
+.flow-class-query {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.flow-class-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* A filter line as a sentence, in the box a loaded chip draws; its pin sits
+   on the card's edge left of it, out of the 10px inset as a path pin's. */
+.flow-class-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--box-radius);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--small-font-size);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flow-class-filters > .flow-path-row {
+  margin-inline: -10px;
+}
+
+.flow-class-filters > .flow-path-row > .flow-class-filter {
+  margin: 0 10px;
+}
+
+/* The chip says what the pin takes. */
+.flow-class-filters > .flow-path-row > .flow-port-label {
+  display: none;
+}
+
+/* Sort's key and order, and Limit, beside their labels. */
+.flow-class-query-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.flow-class-query-row > .flow-config-label {
+  width: 32px;
+  flex-shrink: 0;
+}
+
+.flow-config-field.flow-class-query-row > select {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+/* The order keeps its whole word; the key takes what is left. */
+.flow-config-field.flow-class-query-row > .flow-class-order {
+  flex: 0 0 auto;
+}

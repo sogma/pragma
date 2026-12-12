@@ -16,17 +16,19 @@ import {
   namesWorldFolders,
   type ReadFolder,
   readsFolder,
+  rowKeys,
   rowKindOf,
   tableRowValues,
 } from "../protocol/class.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { isNamed } from "../protocol/entryName.ts";
 import { fountainTitlePage } from "../protocol/fountainLines.ts";
+import { type ClassQuery, type ClassQueryResult, classRowRecord, queryRows } from "../protocol/loadClassNode.ts";
 import { type PropertyTypes, propertyFields } from "../protocol/propertyTypes.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf } from "../protocol/scopes.ts";
-import { type ClassFile, formatUtcDateTime, splitDocumentName } from "../protocol/types.ts";
+import { type ClassFile, formatUtcDateTime, splitDocumentName, type TableColumn } from "../protocol/types.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
 import { propertyTypesAt, propertyTypesReader } from "./propertyTypes.ts";
@@ -51,21 +53,55 @@ function classPlaceOf(spaceRoot: string, classPath: string): ClassPlace {
  * names, else of its whole root, kept by its filter. A Class file that
  * can't be read gives none at all. */
 export async function classRows(spaceRoot: string, classPath: string): Promise<ClassRow[]> {
+  return (await readClassRows(spaceRoot, classPath)).rows;
+}
+
+/** The rows a Load Class query keeps of `classPath`'s, each as a Flow takes
+ * it, how many matched before its limit, and the files they were read from. */
+export async function queryClassRows(
+  spaceRoot: string,
+  classPath: string,
+  query: ClassQuery,
+): Promise<ClassQueryResult & { paths: string[] }> {
+  const read = await readClassRows(spaceRoot, classPath);
+  const kept = queryRows(read.rows, query, read.place);
+  return {
+    rows: kept.rows.map((row) => classRowRecord(row, row.types ?? read.types)),
+    matched: kept.matched,
+    fields: read.fields,
+    types: read.types,
+    keys: rowKeys(read.rows),
+    paths: kept.rows.map((row) => row.path),
+  };
+}
+
+// The Class's rows, its place, and the types its context gives: a row whose
+// own context gives others carries them.
+async function readClassRows(
+  spaceRoot: string,
+  classPath: string,
+): Promise<{ rows: ClassRow[]; place?: ClassPlace; fields: TableColumn[]; types: TableColumn[] }> {
   const resolved = resolveRootedPath(spaceRoot, classPath, "read");
   const file = parseClassFile(await readFile(resolved.filePath, "utf8"));
-  if (!file) return [];
-  const place = classPlaceOf(spaceRoot, formatRootedPath(resolved.rooted));
+  if (!file) return { rows: [], fields: [], types: [] };
+  const rooted = formatRootedPath(resolved.rooted);
+  const place = classPlaceOf(spaceRoot, rooted);
   if (namesWorldFolders(file.filter)) {
     Object.assign(place, classWorlds(place.folder, (await listRootPaths(resolved.rootDir)).settings ?? {}));
   }
   const types = propertyTypesReader(spaceRoot);
   const rows = await folderRows(spaceRoot, classFolders(place, file.filter), place.scope, types);
-  const context = types.contextOf(formatRootedPath(resolved.rooted));
-  return rows
-    .filter((row) => matchesRules(row, file.filter, place))
-    .map((row) =>
-      types.contextOf(row.path) === context ? row : { ...row, types: propertyFields(types.typesAt(row.path)) },
-    );
+  const context = types.contextOf(rooted);
+  return {
+    rows: rows
+      .filter((row) => matchesRules(row, file.filter, place))
+      .map((row) =>
+        types.contextOf(row.path) === context ? row : { ...row, types: propertyFields(types.typesAt(row.path)) },
+      ),
+    place,
+    fields: file.fields,
+    types: propertyFields(types.typesAt(rooted)),
+  };
 }
 
 /** The rows `folders` hold: each one's, by the tree's visibility and in the

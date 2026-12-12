@@ -45,6 +45,7 @@ import {
   computeFlowCapabilities,
   type GenerationUse,
   modelSettingValues,
+  pathClasses,
   rowColumnUses,
   seedForTake,
   type WiredAccess,
@@ -55,6 +56,7 @@ import {
 } from "../protocol/flowNodes.ts";
 import { callImageModel } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
+import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { stampTableDates } from "../protocol/metadata.ts";
 import { textCallOf } from "../protocol/modelProvider.ts";
@@ -84,10 +86,12 @@ import {
   type ContextSent,
   emptyTable,
   extensionForMediaType,
+  type FlowReadClassCapability,
   type FlowReadColumnCapability,
   type FlowWriteColumnCapability,
   flowCapabilityKey,
   holdsPath,
+  isClassFile,
   isColumnCapability,
   isFlowFile,
   isInlineImage,
@@ -110,6 +114,7 @@ import {
 import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
+import { classRows, queryClassRows } from "./classRows.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
 import { findResult, highestTake, resultStart, saveResult, takeOf } from "./generatedResults.ts";
 import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
@@ -163,6 +168,9 @@ export interface SandboxDocument {
   // The columns a Button's rows hand a node in a zone, by access: allowed
   // for whichever Table a toolkit runs in, which the graph never names.
   rowColumns: readonly { access: WiredAccess; column: string }[];
+  // The Classes, by address, whose notes a Load Class hands a node's wired
+  // path: a read of one of them is allowed by the Class's grant.
+  classNotes: readonly string[];
 }
 
 // A request the broker refuses before touching anything: a malformed body,
@@ -191,7 +199,21 @@ interface KindRow {
     capabilities: SandboxCapability[];
     wired: ReadonlySet<WiredPin>;
     rowColumns: readonly { access: WiredAccess; column: string }[];
+    classNotes: readonly string[];
   }>;
+}
+
+// Each Class's address, once; one whose path names nothing gives none.
+function classAddresses(capabilities: Iterable<FlowReadClassCapability>, docPath: string): string[] {
+  const addresses = new Set<string>();
+  for (const capability of capabilities) {
+    try {
+      addresses.add(formatDeclaredPath(resolveDeclaredPath(dirnameOf(docPath), capability.path)));
+    } catch {
+      // Its Load Class fails; it hands on nothing.
+    }
+  }
+  return [...addresses];
 }
 
 const KINDS: Record<SandboxKind, KindRow> = {
@@ -209,6 +231,7 @@ const KINDS: Record<SandboxKind, KindRow> = {
         })),
         wired: wiredPathAccess(graph),
         rowColumns: rowColumnUses(graph),
+        classNotes: classAddresses(pathClasses(graph).values(), docPath),
       };
     },
   },
@@ -232,9 +255,9 @@ export async function readSandboxDocument(
   if (!row.isFile(relativePath)) throw new SandboxRequestError(400, `Not a ${kind} document: ${relativePath}`);
   const filePath = resolveWithinSpace(spaceRoot, relativePath);
   const docPath = grantPath(spaceRoot, filePath);
-  const { contentHash, capabilities, wired, rowColumns } = await row.read(filePath, docPath);
+  const { contentHash, capabilities, wired, rowColumns, classNotes } = await row.read(filePath, docPath);
   const subject = { path: docPath, contentHash };
-  return { kind, path: docPath, subject, label: `This ${kind}`, capabilities, wired, rowColumns };
+  return { kind, path: docPath, subject, label: `This ${kind}`, capabilities, wired, rowColumns, classNotes };
 }
 
 /** The declaration of `type` a request for `target` falls under, if any:
@@ -373,7 +396,7 @@ function resolveDeclared(doc: SandboxDocument, declaredPath: string): RootedPath
  * allowing it. */
 function wiredRequest(
   doc: SandboxDocument,
-  access: WiredAccess | GenerationUse,
+  access: WiredAccess | GenerationUse | "class",
   target: RootedPath,
 ): SandboxCapability | undefined {
   const capability = wiredCapability(doc.wired, access, formatDeclaredPath(target));
@@ -440,6 +463,22 @@ async function columnGrantCovers(
   return false;
 }
 
+/** Whether a granted Class grant reaches `target`: a Class whose notes a
+ * Load Class hands a node holds it as the request comes, read on disk, so a
+ * note that left the Class since the run read it is reached no more. */
+async function classGrantCovers(spaceRoot: string, doc: SandboxDocument, target: RootedPath): Promise<boolean> {
+  if (target.root !== "space") return false;
+  const wanted = formatRootedPath(target);
+  for (const address of doc.classNotes) {
+    if (!(await isCapabilityGranted(spaceRoot, doc.subject, `readClass:${address}`))) continue;
+    const held = parseRootedPath(address);
+    if (held.root !== "space") continue;
+    const rows = await classRows(spaceRoot, held.path).catch(() => []);
+    if (rows.some((row) => row.path === wanted)) return true;
+  }
+  return false;
+}
+
 /** A column grant a Button's rows may ask for: a column the graph's Button
  * zones use with that access, in a Table of the space, by its address in
  * its one spelling. */
@@ -480,7 +519,10 @@ export async function performSandboxRead(
   const target = resolveDeclared(doc, targetPath);
   const declared = findReadCapability(doc, target);
   if (declared) await requireGranted(spaceRoot, doc, declared.key);
-  else if (!(await columnGrantCovers(spaceRoot, doc, "readColumn", target))) {
+  else if (
+    !(await columnGrantCovers(spaceRoot, doc, "readColumn", target)) &&
+    !(await classGrantCovers(spaceRoot, doc, target))
+  ) {
     const wired = wiredRequest(doc, "read", target);
     if (!wired) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of "${targetPath}"`);
     await requireGranted(spaceRoot, doc, wired.key);
@@ -489,6 +531,36 @@ export async function performSandboxRead(
   if (run !== undefined)
     await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path: formatRootedPath(target) });
   return read;
+}
+
+/** The rows of a Class the document declares a read of, or one a wire
+ * chose, and has been granted, as `query` keeps them. Only the Class itself
+ * is matched, never its folder: a grant reads one Class's notes. Each note
+ * handed on is recorded as a read of the run. */
+export async function performSandboxClassRows(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  targetPath: string,
+  query: ClassQuery,
+  run?: string,
+): Promise<ClassQueryResult> {
+  const target = resolveDeclared(doc, targetPath);
+  const address = formatDeclaredPath(target);
+  const asked =
+    doc.capabilities.find((capability) => capability.type === "readClass" && capability.path === address) ??
+    wiredRequest(doc, "class", target);
+  if (!asked) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of the Class "${targetPath}"`);
+  await requireGranted(spaceRoot, doc, asked.key);
+  if (target.root !== "space" || !isClassFile(target.path)) {
+    throw new SandboxRequestError(400, `"${targetPath}" isn't a Class of the space`);
+  }
+  const { paths, ...result } = await queryClassRows(spaceRoot, formatRootedPath(target), query);
+  if (run !== undefined) {
+    for (const path of [formatRootedPath(target), ...paths]) {
+      await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
+    }
+  }
+  return result;
 }
 
 /** Writes `content` over a target the document declares and has been

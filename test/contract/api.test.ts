@@ -1402,6 +1402,35 @@ describe("API contract — sandbox broker", () => {
     expect((await post("read", { kind: "flow", path: flow, targetPath: table })).status).toBe(403);
   });
 
+  it("a Class's rows need a declared, granted readClass and a query that reads as one", async () => {
+    await writeFile(
+      path.join(testServer.spaceRoot, "every.class.html"),
+      serializeClassFile({ version: "1.0", filter: [], fields: [], views: [], links: [] }),
+    );
+    const lookup = serializeFlowFile({
+      version: "1.0",
+      name: "Lookup",
+      graph: {
+        nodes: [{ id: "c", type: "loadClass", position: { x: 0, y: 0 }, config: { classPath: "every.class.html" } }],
+        edges: [],
+      },
+    });
+    await writeFile(path.join(testServer.spaceRoot, "lookup.flow.html"), lookup);
+    const body = { kind: "flow", path: "lookup.flow.html", targetPath: "every.class.html" };
+    const query = { filters: [{ property: "file.kind", test: "is", values: ["Note"] }], limit: 1 };
+    expect((await post("class-rows", { ...body, query })).status).toBe(403);
+    const grant = { kind: "flow", path: "lookup.flow.html", capabilityKey: "readClass:space:every.class.html" };
+    expect((await post("grant", grant)).status).toBe(204);
+    expect((await post("class-rows", body)).status).toBe(400);
+    expect((await post("class-rows", { ...body, query: { filters: [{ property: "x" }] } })).status).toBe(400);
+    const res = await post("class-rows", { ...body, query });
+    expect(res.status).toBe(200);
+    const found = await res.json();
+    expect(found.rows).toHaveLength(1);
+    expect(found.rows[0]["file.kind"]).toBe("Note");
+    expect(found.matched).toBeGreaterThan(1);
+  });
+
   // The copy's document-relative readFile names a different file from its own
   // folder, under another key, so the original's approval can't reach it.
   it("keys an approval by the file's path, not its id or the request's spelling", async () => {

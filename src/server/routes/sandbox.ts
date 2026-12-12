@@ -15,6 +15,8 @@ import type {
   ReferenceImagePayload,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
+  SandboxClassRowsRequestBody,
+  SandboxClassRowsResponse,
   SandboxGenerateImageRequestBody,
   SandboxGenerateObjectsRequestBody,
   SandboxGenerateOptionsRequestBody,
@@ -30,6 +32,7 @@ import type {
   WriteTableResponse,
 } from "../../protocol/api.ts";
 import { modelSettingValues, VIDEO_REFERENCES_MAX } from "../../protocol/flowNodes.ts";
+import { type ClassQuery, readClassQuery } from "../../protocol/loadClassNode.ts";
 import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
 import type { TableShape } from "../../protocol/types.ts";
 import { readTableShape } from "../../protocol/writeTableNode.ts";
@@ -41,6 +44,7 @@ import {
   declaresCapability,
   performSandboxAddRow,
   performSandboxAddToNote,
+  performSandboxClassRows,
   performSandboxContextScopes,
   performSandboxGenerate,
   performSandboxGenerateObjects,
@@ -65,6 +69,7 @@ type IncomingSandboxBody = Incoming<
     SandboxUpdateRowRequestBody &
     SandboxWriteTableRequestBody &
     SandboxAddToNoteRequestBody &
+    SandboxClassRowsRequestBody &
     SandboxGrantRequestBody &
     SandboxGenerateOptionsRequestBody &
     SandboxGenerateObjectsRequestBody &
@@ -180,6 +185,18 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
   sandboxRoute("read", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
     return c.json<SandboxReadResult>(await performSandboxRead(spaceRoot, doc, targetPath, traceOf(body).run));
+  });
+
+  sandboxRoute("class-rows", async (c, body, doc) => {
+    const targetPath = requireString(body.targetPath, "targetPath");
+    let query: ClassQuery;
+    try {
+      query = readClassQuery(body.query);
+    } catch (error) {
+      throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    }
+    const result = await performSandboxClassRows(spaceRoot, doc, targetPath, query, traceOf(body).run);
+    return c.json<SandboxClassRowsResponse>(result);
   });
 
   sandboxRoute("write", async (c, body, doc) => {

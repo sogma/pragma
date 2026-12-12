@@ -692,7 +692,30 @@ export function isTableFile(filePath: string): boolean {
 }
 
 /** The tests a Class's filter applies to one of a row's values. */
-export const FILTER_TESTS = ["has", "is", "contains", "empty", "not-empty"] as const;
+export const FILTER_TESTS = [
+  "has",
+  "is",
+  "contains",
+  "at-least",
+  "at-most",
+  "above",
+  "below",
+  "empty",
+  "not-empty",
+] as const;
+
+/** The tests that order a row's number or instant against the rule's. */
+export const COMPARISON_TESTS = ["at-least", "at-most", "above", "below"] as const;
+
+export function isComparisonTest(test: string): boolean {
+  return (COMPARISON_TESTS as readonly string[]).includes(test);
+}
+
+/** Whether a test reads the rule's values. A rule whose test does, with
+ * none, says nothing yet, so an editor keeps it out of what filters. */
+export function testTakesValues(test: string): boolean {
+  return test === "has" || test === "is" || test === "contains" || test === "within" || isComparisonTest(test);
+}
 
 /** One rule of a Class's filter. `test` is kept as written, so a test
  * a later format adds survives a save by this one; a test this build
@@ -1375,6 +1398,15 @@ export interface FlowWriteColumnCapability {
   shown?: ColumnShown;
 }
 
+/** Declares intent to read the rows of one Class, and the notes they are:
+ * derived from a Load Class node's configured Class. One consent covers the
+ * notes it holds, rows added later included, as a column grant does. */
+export interface FlowReadClassCapability {
+  type: "readClass";
+  path: string;
+  wired?: true;
+}
+
 /** A column's label and type, as a prompt draws a column grant. */
 export interface ColumnShown {
   label: string;
@@ -1390,7 +1422,8 @@ export type FlowCapabilityDeclaration =
   | FlowGenerateImageCapability
   | FlowGenerateVideoCapability
   | FlowReadColumnCapability
-  | FlowWriteColumnCapability;
+  | FlowWriteColumnCapability
+  | FlowReadClassCapability;
 
 /** Whether a capability grants a Table column's files. */
 export function isColumnCapability(

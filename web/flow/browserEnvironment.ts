@@ -17,12 +17,14 @@ import {
   type SandboxPort,
   type TextGeneration,
 } from "../../src/protocol/flowExecutors.ts";
+import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
 import {
   fetchFileRaw,
   sandboxAddRow,
   sandboxAddToNote,
+  sandboxClassRows,
   sandboxContextScopes,
   sandboxGenerate,
   sandboxGenerateImage,
@@ -146,6 +148,7 @@ async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: 
 
 const browserSandbox: SandboxPort = {
   read: sandboxRead,
+  classRows: sandboxClassRows,
   write: sandboxWrite,
   addRow: sandboxAddRow,
   updateRow: sandboxUpdateRow,
@@ -231,6 +234,7 @@ export function createFlowContext(
     sandbox: {
       ...browserSandbox,
       read: (kind, path, targetPath) => sandboxRead(kind, path, targetPath, run),
+      classRows: (kind, path, targetPath, query) => sandboxClassRows(kind, path, targetPath, query, run),
       generate: (kind, path, body, signal) => browserSandbox.generate(kind, path, traced(body), signal),
       generateOptions: (kind, path, body, signal) => browserSandbox.generateOptions(kind, path, traced(body), signal),
       generateObjects: (kind, path, body, signal) => browserSandbox.generateObjects(kind, path, traced(body), signal),
@@ -240,6 +244,21 @@ export function createFlowContext(
     decodeImageDimensions,
     scopes: async (dir) => scopesOf(dir),
     clock: readClock(new Date()),
+  };
+}
+
+/** The capability-gated reads a run makes, made as the open Flow for the
+ * editor's own pickers; nothing while no Flow is open. */
+export function editorReads(flowPath: () => string | undefined) {
+  return {
+    read: async (targetPath: string) => {
+      const path = flowPath();
+      return path === undefined ? undefined : sandboxRead("flow", path, targetPath);
+    },
+    classRows: async (targetPath: string, query: ClassQuery) => {
+      const path = flowPath();
+      return path === undefined ? undefined : sandboxClassRows("flow", path, targetPath, query);
+    },
   };
 }
 

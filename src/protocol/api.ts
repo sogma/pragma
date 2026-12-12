@@ -12,6 +12,7 @@ import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
 import type { AffixMode, FrameKind } from "./flowNodes.ts";
 import type { SortChoice, SortValue } from "./folderSort.ts";
+import type { ClassQuery, ClassQueryResult } from "./loadClassNode.ts";
 import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
@@ -2496,6 +2497,15 @@ export interface SandboxWriteRequestBody extends SandboxRequestBody {
   targetPath: string;
   content: string;
 }
+
+// A Class's rows, kept, sorted and cut by a Load Class node's query.
+export interface SandboxClassRowsRequestBody extends SandboxRequestBody {
+  targetPath: string;
+  query: ClassQuery;
+  run?: string;
+}
+
+export type SandboxClassRowsResponse = ClassQueryResult;
 
 // One row onto a Table the document declares a write of, its cells by column
 // id. A column `values` leaves out gets what a new row gets.

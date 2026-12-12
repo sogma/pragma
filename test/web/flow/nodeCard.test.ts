@@ -33,6 +33,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     saveGraphNow: vi.fn(async () => true),
     ensureCapability: vi.fn(async () => true),
     read: vi.fn(async () => undefined),
+    classRows: vi.fn(async () => undefined),
     pickedImages: new Map(),
     directoryChildren: vi.fn(() => undefined),
     flowPath: () => "story.flow.html",
@@ -2775,5 +2776,90 @@ describe("a card hiding its unused pins", () => {
     expect(deps.onLayoutChange).not.toHaveBeenCalled();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(deps.onLayoutChange).toHaveBeenCalledWith("joinText-1");
+  });
+});
+
+describe("a Load Class card", () => {
+  const answer = {
+    rows: [{ scene: "145", "file.name": "frostbite", "file.path": "/characters/Lina/frostbite.md" }],
+    matched: 2,
+    fields: [{ id: "scene", label: "Scene", type: "text" as const }],
+    types: [{ id: "due", label: "due", type: "date" as const }],
+    keys: [{ key: "scene", list: false }],
+  };
+  const config = () => ({
+    classPath: "world.class.html",
+    filters: [
+      { id: 1, property: "file.folder", test: "within", values: ["characters/Lina"] },
+      { id: 3, property: "scene", test: "at-most", values: [], pin: "number" },
+    ],
+    sortBy: "scene",
+    sortOrder: "desc",
+    limit: "1",
+  });
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("reads its query through the grant, a chip per line beside its pin, and says what it keeps", async () => {
+    const { cards, deps, graph } = setup([
+      { id: "e1", source: "int-1", sourcePort: "int", target: "loadClass-1", targetPort: "filter_3" },
+    ]);
+    vi.mocked(deps.classRows).mockResolvedValue(answer);
+    const flowNode = node("loadClass", config());
+    graph.nodes.push({ ...node("int"), label: "Scene" }, flowNode);
+    const el = cards.build(flowNode);
+    document.body.appendChild(el);
+    await flush();
+    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "world.class.html" }, false);
+    expect(deps.classRows).toHaveBeenCalledWith("world.class.html", {
+      filters: [{ property: "file.folder", test: "within", values: ["characters/Lina"] }],
+      sort: { property: "scene", order: "desc" },
+      limit: 1,
+    });
+    const chips = [...el.querySelectorAll<HTMLElement>(".flow-class-filter")];
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Folder is within characters/Lina",
+      "Scene is at most from Scene",
+    ]);
+    expect(chips.map((chip) => chip.parentElement?.querySelector<HTMLElement>(".handle")?.dataset.handleid)).toEqual([
+      "filter_1",
+      "filter_3",
+    ]);
+    expect(el.querySelector(".flow-node-detail")?.textContent).toBe("1 of 2 items · frostbite");
+    expect((el.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement).value).toBe("scene");
+    expect((el.querySelector('input[aria-label="Limit"]') as HTMLInputElement).value).toBe("1");
+    el.remove();
+  });
+
+  it("adds a line in the filter editor, its pin typed by its test, and draws the card again on closing", async () => {
+    const { cards, deps, graph } = setup();
+    vi.mocked(deps.classRows).mockResolvedValue(answer);
+    const flowNode = node("loadClass", { classPath: "world.class.html" });
+    graph.nodes.push(flowNode);
+    const el = cards.build(flowNode);
+    document.body.appendChild(el);
+    await flush();
+    (el.querySelector(".flow-class-add") as HTMLButtonElement).click();
+    const line = document.querySelector(".class-popover .class-filter-line") as HTMLElement;
+    const property = line.querySelector(".class-filter-property") as HTMLInputElement;
+    const test = line.querySelector("select") as HTMLSelectElement;
+    const values = line.querySelector(".class-filter-values") as HTMLInputElement;
+    property.value = "due";
+    property.dispatchEvent(new Event("input"));
+    property.dispatchEvent(new Event("change"));
+    test.value = "below";
+    test.dispatchEvent(new Event("change"));
+    expect(test.selectedOptions[0]?.textContent).toBe("is before");
+    values.value = "2026-12-12";
+    values.dispatchEvent(new Event("change"));
+    expect(flowNode.config.filters).toEqual([
+      { id: 1, property: "due", test: "below", values: ["2026-12-12"], pin: "text" },
+    ]);
+    // A click outside closes it, once it is armed.
+    await flush();
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(document.querySelector(".class-popover")).toBeNull();
+    expect(deps.remount).toHaveBeenCalledWith("loadClass-1");
+    el.remove();
   });
 });

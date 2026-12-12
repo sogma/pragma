@@ -661,6 +661,43 @@ describe("classPane: changed where it shows", () => {
     expect(saved()?.filter).toEqual([{ property: "take", test: "is", values: ["shots"] }]);
   });
 
+  it("offers the comparisons on a value's key, worded as dates on a date key, and never on a name", async () => {
+    const { pane, saved } = await setup(classFile({ propertyTypes: [{ id: "due", type: "date", label: "due" }] }));
+    toolbarButton(pane, "Filter").click();
+    popoverButton("This view").click();
+    popoverButton("+ Add filter").click();
+    const line = document.querySelector(".class-filter-line");
+    const property = line?.querySelector<HTMLInputElement>(".class-filter-property") ?? null;
+    const tests = () => [...(line?.querySelectorAll("option") ?? [])].map((option) => option.textContent);
+    type(property, "take");
+    expect(tests()).toEqual([
+      "has",
+      "is",
+      "contains",
+      "is at least",
+      "is at most",
+      "is above",
+      "is below",
+      "is empty",
+      "is not empty",
+    ]);
+    type(property, "due");
+    expect(tests()).toEqual(expect.arrayContaining(["is on or after", "is on or before", "is after", "is before"]));
+    type(property, "file.kind");
+    expect(tests()).not.toContain("is at most");
+
+    type(property, "take");
+    const test = line?.querySelector<HTMLSelectElement>("select");
+    if (!test) throw new Error("no test");
+    test.value = "at-most";
+    test.dispatchEvent(new Event("change"));
+    const values = line?.querySelector<HTMLInputElement>(".class-filter-values") ?? null;
+    expect(values?.hidden).toBe(false);
+    type(values, "2");
+    expect(saved()?.views[0].filter).toEqual([{ property: "take", test: "at-most", values: ["2"] }]);
+    expect(texts(pane.element, ".class-chip-label")).toEqual(["Take is at most 2"]);
+  });
+
   it("offers the kinds as a Kind line's values", async () => {
     const { pane } = await setup();
     toolbarButton(pane, "Filter").click();
@@ -729,6 +766,17 @@ describe("classPane: changed where it shows", () => {
         { property: "file.folder", test: "is", values: ["scenes"] },
       ]);
     });
+  });
+
+  it("words a comparison on a date key as dates in a chip", async () => {
+    const before = [{ property: "due", test: "at-most", values: ["2026-12-11"] }];
+    const { pane } = await setup(
+      classFile({
+        views: [{ name: "All", layout: "list", filter: before }],
+        propertyTypes: [{ id: "due", type: "date", label: "due" }],
+      }),
+    );
+    expect(texts(pane.element, ".class-chip-label")).toEqual(["due is on or before 2026-12-11"]);
   });
 
   it("names the Class's own folder This folder in a chip", async () => {
@@ -1438,11 +1486,11 @@ describe("classPane: screenplays, Tables and media as rows", () => {
       openAddField(pane);
       return factLabels();
     };
-    expect(offered()).toEqual(["Name", "Folder", "Kind", "Extension", "Size", "Modified", "All tags"]);
+    expect(offered()).toEqual(["Name", "Folder", "Kind", "Extension", "Size", "Modified", "Path", "All tags"]);
     fact("Modified").click();
     // A Class writes no type: a fact's comes from the file when it is read.
     expect(saved()?.fields.at(-1)).toMatchObject({ id: "file.modified", label: "Modified" });
-    expect(offered()).toEqual(["Name", "Folder", "Kind", "Extension", "Size", "All tags"]);
+    expect(offered()).toEqual(["Name", "Folder", "Kind", "Extension", "Size", "Path", "All tags"]);
   });
 
   it("gives a file's own fact no type of its own to change", async () => {

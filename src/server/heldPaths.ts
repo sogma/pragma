@@ -93,7 +93,8 @@ export async function readHeldPaths(file: string, absolute: string): Promise<Hel
     if (!flow) return undefined;
     for (const capability of computeFlowCapabilities(flow.graph, file)) {
       if (!("path" in capability)) continue;
-      hold(capability.path, "address", capability.type === "readFile" ? "flowRead" : "flowWrite");
+      const reads = capability.type === "readFile" || capability.type === "readClass";
+      hold(capability.path, "address", reads ? "flowRead" : "flowWrite");
     }
     for (const node of flow.graph.nodes) {
       if (node.type !== APPLET_NODE_TYPE) continue;

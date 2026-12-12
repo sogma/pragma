@@ -60,6 +60,7 @@ import {
 } from "./flowNodes.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
+import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClassNode.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
 import { embedPromptImages } from "./promptImages.ts";
@@ -83,6 +84,7 @@ import {
   type FieldValueType,
   type FlowCapabilityDeclaration,
   type FlowNodeInstance,
+  type FlowReadClassCapability,
   type FlowReadColumnCapability,
   type FlowWriteColumnCapability,
   holdsPath,
@@ -109,6 +111,8 @@ import { recordedShape } from "./writeTableNode.ts";
  * backs them with a direct in-process call to the same handlers. */
 export interface SandboxPort {
   read(kind: SandboxKind, path: string, targetPath: string): Promise<SandboxReadResult>;
+  // A Class's rows as `query` keeps them, each as text.
+  classRows(kind: SandboxKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
   write(kind: SandboxKind, path: string, targetPath: string, content: string): Promise<void>;
   // One row onto a Table, its cells by column id; a column left out gets what
   // a new row gets.
@@ -242,10 +246,10 @@ export interface NodeExecutionContext {
    * allowed. Absent where no one is present, and then the host sends only
    * from scopes allowed already. */
   ensureContext?: (address: string) => Promise<boolean>;
-  /** The Table column a node's wired path comes straight from, which a run
-   * sets for that node alone: the node asks for the column's grant, covering
-   * every file the column names, in place of the file's. */
-  pathColumn?: FlowReadColumnCapability | FlowWriteColumnCapability;
+  /** The grant a node's wired path is covered by, which a run sets for that
+   * node alone, asked for in place of the file's: a Table column's, covering
+   * every file the column names, or a Class's, covering every note it holds. */
+  pathGrant?: FlowReadColumnCapability | FlowWriteColumnCapability | FlowReadClassCapability;
   /** Asked once a For Each zone holding a Generate node has generated for an
    * item, before any other item starts (docs/protocol.md, For Each zones),
    * with the paths the item's Generate nodes handed on: true runs the rest.
@@ -465,15 +469,17 @@ export function columnAddresses(
   return addresses;
 }
 
-// A wired path a Table column handed on asks for the column's grant, which
-// covers every file the column names; any other asks for its own file.
+// A wired path a Table column or a Load Class handed on asks for that grant,
+// which covers every file the column names or the Class holds; any other
+// asks for its own file.
 function readCapability(context: NodeExecutionContext, path: string, wired: boolean): FlowCapabilityDeclaration {
-  if (wired && context.pathColumn?.type === "readColumn") return context.pathColumn;
+  const grant = context.pathGrant;
+  if (wired && (grant?.type === "readColumn" || grant?.type === "readClass")) return grant;
   return { type: "readFile", path, ...(wired ? { wired: true as const } : {}) };
 }
 
 function writeCapability(context: NodeExecutionContext, path: string, wired: boolean): FlowCapabilityDeclaration {
-  if (wired && context.pathColumn?.type === "writeColumn") return context.pathColumn;
+  if (wired && context.pathGrant?.type === "writeColumn") return context.pathGrant;
   return { type: "writeDocument", path, ...(wired ? { wired: true as const } : {}) };
 }
 
@@ -874,6 +880,41 @@ const loadTableRows: NodeExecutor = async (node, inputs, context) => {
     }
   }
   return { rows: { type: "object", value: rows }, path: readPath(context, tablePath) };
+};
+
+// A filter pin's value as its line's values: a number as written, a text split
+// on commas as a typed value is. Only a wired pin is here at all.
+function wiredLineValues(inputs: Record<string, PortValue>): Record<string, string[]> {
+  const wired: Record<string, string[]> = {};
+  for (const [portId, input] of Object.entries(inputs)) {
+    if (!/^filter_\d+$/.test(portId)) continue;
+    if (input.type === "number") wired[portId] = [String(input.value)];
+    else if (input.type === "text") {
+      wired[portId] = input.value
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => value !== "");
+    }
+  }
+  return wired;
+}
+
+const loadClass: NodeExecutor = async (node, inputs, context) => {
+  const { path: classPath, wired } = nodePath(node, inputs, context);
+  let found: Pick<ClassQueryResult, "rows" | "matched"> = { rows: [], matched: 0 };
+  if (classPath) {
+    const asked: FlowCapabilityDeclaration = { type: "readClass", path: classPath, ...(wired ? { wired: true } : {}) };
+    if (!(await context.ensureCapability(asked))) throw new Error(`Permission denied to read "${classPath}"`);
+    const query = classQueryOf(node.config, wiredLineValues(inputs));
+    found = await context.sandbox.classRows("flow", context.flowPath, classPath, query);
+  }
+  const first = found.rows[0];
+  return {
+    rows: { type: "object", value: found.rows },
+    row: { type: "object", value: first ?? {} },
+    path: { type: "text", value: first?.["file.path"] ?? "" },
+    count: { type: "number", value: found.matched },
+  };
 };
 
 // Drawing is the editor's; what can be checked without drawing fails here,
@@ -1895,6 +1936,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadRow,
   loadRandomRow,
   loadTableRows,
+  loadClass,
   makeObject,
   addRow,
   updateRow,

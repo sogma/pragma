@@ -4,6 +4,7 @@ import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
 import { columnIdOf } from "./columnId.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
+import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
@@ -16,6 +17,7 @@ import type {
   FlowNodeInstance,
   FlowPort,
   FlowPortType,
+  FlowReadClassCapability,
   FlowReadColumnCapability,
   FlowReadFileCapability,
   FlowSendContextCapability,
@@ -34,14 +36,14 @@ export type WiredAccess = "read" | "write";
 export type GenerationUse = "generateImage" | "generateVideo";
 
 /** What a wired pin may ask for: a read or a write of the file its path
- * names, a generation into its folder, or the context of the scope its path
- * sits in. */
-export type WiredPin = WiredAccess | GenerationUse | "context";
+ * names, a generation into its folder, the rows of the Class it names, or
+ * the context of the scope its path sits in. */
+export type WiredPin = WiredAccess | GenerationUse | "class" | "context";
 
 /** What a node does with the file its path names: reads or writes it,
- * generates into it, or only shows it to the person who started the run,
- * which asks for nothing. */
-export type PathUse = WiredAccess | GenerationUse | "show";
+ * generates into it, reads the rows of the Class it is, or only shows it to
+ * the person who started the run, which asks for nothing. */
+export type PathUse = WiredAccess | GenerationUse | "class" | "show";
 
 /** Where a node puts the text it adds: before what it adds it to, or after. */
 export type AffixMode = "prepend" | "append";
@@ -468,6 +470,43 @@ const loadTableRows = withPathInput(
   "tablePath",
   "read",
 );
+
+/** A Class's rows, narrowed by the node's own filter lines, sorted and cut
+ * to a limit, each a record of text keyed by property (loadClassNode.ts).
+ * A Class with no match hands on empties, never an error. Each line adds a
+ * pin from `portsFrom`, after the ones a new node has. */
+const loadClassBase = withPathInput(
+  {
+    type: LOAD_CLASS_NODE_TYPE,
+    label: "Load Class",
+    description: "A Class's rows, narrowed, sorted and cut to a limit.",
+    category: "Data",
+    keywords: ["query", "filter", "notes", "frontmatter", "properties", "sort", "limit", "rows"],
+    version: "1.0",
+    inputs: [],
+    outputs: [
+      objectPort("rows", "The rows kept, each keyed by property."),
+      objectPort("row", "The first row kept."),
+      textPort("path", "The first row's file."),
+      numberPort("count", "How many rows matched, before the limit."),
+    ],
+    configFields: [],
+    configKeys: ["classPath", "filters", "sortBy", "sortOrder", "limit"],
+    capabilityFor: (config) => {
+      const path = configString(config, "classPath");
+      return path ? { type: "readClass", path } : undefined;
+    },
+  },
+  "classPath",
+  "class",
+);
+const loadClass: FlowNodeTypeDefinition = {
+  ...loadClassBase,
+  portsFrom: (config) => ({
+    inputs: [...loadClassBase.inputs, ...classQueryPins(config)],
+    outputs: loadClassBase.outputs,
+  }),
+};
 
 /** Draws its rows as a chart, and passes them through as the Show nodes do.
  * Its config is a ChartSpec (types.ts); the editor renders it as pickers over
@@ -1800,6 +1839,7 @@ const REGISTERED = {
   loadRow,
   loadRandomRow,
   loadTableRows,
+  loadClass,
   makeObject,
   addRow,
   updateRow,
@@ -2017,7 +2057,7 @@ export function runCapabilities(
     const asks = nodeCapabilities(withoutReplacedPath(graph, node), wired.get(node.id) ?? new Set());
     for (const capability of asks) declared(node.id, capability);
   }
-  for (const [nodeId, capability] of pathColumns(graph, rowsTable)) {
+  for (const [nodeId, capability] of [...pathColumns(graph, rowsTable), ...pathClasses(graph)]) {
     if (!leftOut.has(nodeId) && !skip?.has(nodeId)) declared(nodeId, capability);
   }
   return needs;
@@ -2112,6 +2152,44 @@ export function pathColumns(
   return columns;
 }
 
+/** Each node a configured Load Class hands its wired path to, with that
+ * Class's grant in place of each note's (docs/protocol.md, Wired paths):
+ * wired from its `path`, or from a Get Field reading `file.path` on its
+ * `row`, or on a For Each item whose list is its `rows`, the Get Field and
+ * the node both in that zone. Only a read: the grant writes nothing. */
+export function pathClasses(graph: FlowGraph): Map<string, FlowReadClassCapability> {
+  const classes = new Map<string, FlowReadClassCapability>();
+  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const zones = flowZones(graph);
+  const into = (nodeId: string, portId: string) =>
+    graph.edges.find((edge) => edge.target === nodeId && edge.targetPort === portId);
+  // The Class a Load Class names, while no wire replaces it.
+  const classOf = (nodeId: string, port: string, sourcePort: string): string | undefined => {
+    const loader = nodesById.get(nodeId);
+    if (loader?.type !== LOAD_CLASS_NODE_TYPE || sourcePort !== port || into(loader.id, PATH_PORT)) return undefined;
+    return configString(loader.config, "classPath") || undefined;
+  };
+  for (const node of graph.nodes) {
+    const spec = FLOW_NODE_REGISTRY[node.type]?.pathInput;
+    const edge = spec?.access === "read" ? into(node.id, spec.portId) : undefined;
+    const source = edge && nodesById.get(edge.source);
+    if (!edge || !source) continue;
+    let path = classOf(source.id, "path", edge.sourcePort);
+    const slot = Number(/^field_(\d+)$/.exec(edge.sourcePort)?.[1]);
+    const object = source.type === "getField" && slot ? into(source.id, "object") : undefined;
+    if (object && configString(source.config, `field${slot}Key`) === "file.path") {
+      path = classOf(object.source, "row", object.sourcePort);
+      const zone = object.sourcePort === "item" ? zones.get(object.source) : undefined;
+      const list = zone && into(zone.forEach, "list");
+      if (list && zone.members.has(source.id) && zone.members.has(node.id)) {
+        path = classOf(list.source, "rows", list.sourcePort);
+      }
+    }
+    if (path) classes.set(node.id, { type: "readClass", path });
+  }
+  return classes;
+}
+
 /** What the graph's wired path pins may ask for: a read, a write, a
  * context, or several. Only a pin with a wire into it counts, so a Flow that
  * wires nothing can't be asked for a path no one chose, and only on a node a
@@ -2147,6 +2225,7 @@ type WiredCapability =
   | FlowWriteDocumentCapability
   | FlowGenerateImageCapability
   | FlowGenerateVideoCapability
+  | FlowReadClassCapability
   | FlowSendContextCapability;
 
 const WIRED_KEY_TYPES: Record<string, WiredPin> = {
@@ -2154,6 +2233,7 @@ const WIRED_KEY_TYPES: Record<string, WiredPin> = {
   writeDocument: "write",
   generateImage: "generateImage",
   generateVideo: "generateVideo",
+  readClass: "class",
   sendContext: "context",
 };
 
@@ -2181,12 +2261,14 @@ export function wiredCapability(
   if (kind === "context") return { type: "sendContext", path };
   if (kind === "write") return { type: "writeDocument", path };
   if (kind === "read") return { type: "readFile", path };
+  if (kind === "class") return { type: "readClass", path };
   return { type: kind, path };
 }
 
 /** `wiredCapability` for a key as it is granted: `readFile:<address>`,
  * `writeDocument:<address>`, `generateImage:<address>`,
- * `generateVideo:<address>` or `sendContext:<address>`. */
+ * `generateVideo:<address>`, `readClass:<address>` or
+ * `sendContext:<address>`. */
 export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string): WiredCapability | undefined {
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;
