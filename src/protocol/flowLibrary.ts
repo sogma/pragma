@@ -30,7 +30,7 @@ export {
   flowRunInputs,
   flowRunOutputs,
 } from "./flowInputs.ts";
-export { type FlowNodeCategory, type FlowNodeTypeDefinition, nodePorts } from "./flowNodes.ts";
+export { type FlowNodeCategory, type FlowNodeTypeDefinition, nodePorts, type UserNeed } from "./flowNodes.ts";
 export { type FlowProblem, type FlowProblemCode, problemLine } from "./flowProblems.ts";
 export { BUILT_IN_NODES, type FlowNodeEntry, type FlowNodeRegistry } from "./flowRegistry.ts";
 export {

@@ -139,6 +139,10 @@ export const FLOW_NODE_CATEGORIES = ["Text", "Image", "Video", "Data", "AI", "Ed
 
 export type FlowNodeCategory = (typeof FLOW_NODE_CATEGORIES)[number];
 
+/** What only a user gives a run: an image picked on the computer, or the
+ * document a toolkit button was clicked in. */
+export type UserNeed = "pickedImage" | "document";
+
 /** One built-in node type's metadata — pure data; running it is
  * flowExecutors.ts's job. `capabilityFor` is what lets a Flow's capability
  * set be *derived* rather than hand-authored; most node types return
@@ -192,6 +196,10 @@ export interface FlowNodeTypeDefinition {
   // a wired value wins over `config[configKey]`. The capability it asks for
   // is not derived from config but asked at run time, per resolved path.
   pathInput?: FlowNodePathInput;
+  // What a run of the node needs that only a user gives, by its config and
+  // the inputs that have a wire. A run with no one present fails the node,
+  // so a caller can know before it starts.
+  needsUser?: (config: Record<string, unknown>, wiredInputs: ReadonlySet<string>) => UserNeed | undefined;
   // An input whose wired path sends the files around it with the node's
   // model call (docs/protocol.md, Context of a path), asked for per scope at
   // run time. While it has a wire the node never reuses a result.
@@ -828,6 +836,12 @@ const loadImage = withPathInput(
       const path = configString(config, "imagePath");
       return path ? { type: "readFile", path } : undefined;
     },
+    // A path, stored or wired, needs no one, and an optional node gives
+    // nothing in place of a pick.
+    needsUser: (config, wiredInputs) =>
+      wiredInputs.has(PATH_PORT) || configString(config, "imagePath") || config.optional === "true"
+        ? undefined
+        : "pickedImage",
   },
   "imagePath",
   "read",
@@ -1658,6 +1672,7 @@ const currentDocument: FlowNodeTypeDefinition = {
   category: "Editor",
   keywords: ["selection", "open", "active", "editor", "toolkit"],
   version: "1.0",
+  needsUser: () => "document",
   inputs: [],
   outputs: [...NOTE_OUTPUTS, textPort("path"), textPort("selection"), booleanPort("has_selection")],
   configFields: [
@@ -1684,6 +1699,7 @@ const replaceSelection: FlowNodeTypeDefinition = {
   category: "Editor",
   keywords: ["write", "edit", "rewrite", "toolkit", "button", "action", "alternatives"],
   version: "1.0",
+  needsUser: () => "document",
   inputs: [
     { ...textPort("text"), required: false },
     { ...objectPort("options", "Alternatives to step through, keeping one. Wins over text."), required: false },
@@ -1724,6 +1740,7 @@ const button: FlowNodeTypeDefinition = {
   category: "Editor",
   keywords: ["trigger", "run", "click", "press", "action", "toolkit", "start", "selection"],
   version: "2.0",
+  needsUser: () => "document",
   inputs: [],
   outputs: [
     textPort("selection"),
@@ -2095,6 +2112,34 @@ export function runCapabilities(
     ...pathClasses(graph, definitions),
   ]) {
     if (!leftOut.has(nodeId) && !skip?.has(nodeId)) declared(nodeId, capability);
+  }
+  return needs;
+}
+
+/** Each node a run of `graph` will start that needs what only a user gives.
+ * A node in `skip` is answered from what the run is given, and a node the
+ * run leaves out never starts, so neither needs anyone. */
+export function runUserNeeds(
+  graph: FlowGraph,
+  skip?: { has(nodeId: string): boolean },
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): { nodeId: string; need: UserNeed }[] {
+  const leftOut = nodesLeftOut(graph);
+  const nodeIds = new Set(graph.nodes.map((node) => node.id));
+  // A wire from a node the Flow lacks brings nothing, so it leaves its pin
+  // to the node's own fallback.
+  const wiredInputs = new Map<string, Set<string>>();
+  for (const edge of graph.edges) {
+    if (!nodeIds.has(edge.source)) continue;
+    const ports = wiredInputs.get(edge.target) ?? new Set<string>();
+    ports.add(edge.targetPort);
+    wiredInputs.set(edge.target, ports);
+  }
+  const needs: { nodeId: string; need: UserNeed }[] = [];
+  for (const node of graph.nodes) {
+    if (leftOut.has(node.id) || skip?.has(node.id)) continue;
+    const need = definitionOf(node.type, definitions)?.needsUser?.(node.config, wiredInputs.get(node.id) ?? new Set());
+    if (need) needs.push({ nodeId: node.id, need });
   }
   return needs;
 }

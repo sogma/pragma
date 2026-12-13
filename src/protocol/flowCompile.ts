@@ -10,6 +10,8 @@ import {
   pathColumns,
   resolveFlowCapability,
   runCapabilities,
+  runUserNeeds,
+  type UserNeed,
   wiredOutputs,
 } from "./flowNodes.ts";
 import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
@@ -89,6 +91,8 @@ export interface PreparedRun {
   pathGrants: ReadonlyMap<string, FlowCapabilityDeclaration>;
   // What the run asks for, all at once, before any node starts.
   needs: readonly { nodeId: string; capability: FlowCapabilityDeclaration }[];
+  // What only a user gives it: a run with no one present fails these nodes.
+  userNeeds: readonly { nodeId: string; need: UserNeed }[];
 }
 
 // The nodes `from` holds and everything their inputs reach, transitively,
@@ -239,5 +243,6 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     waitsOn,
     pathGrants,
     needs: runCapabilities(part, invocation.flowPath, given, invocation.rowsTable, registry),
+    userNeeds: runUserNeeds(part, given, registry),
   };
 }

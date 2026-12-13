@@ -111,6 +111,7 @@ Raster images, video, PDFs and LUTs are listed but not readable as text, and a s
 - `nodes`, and the flow's `inputs` and `outputs` as `/runnable` lists them. An empty flow answers `nodes: 0` and no problems.
 - `problems`, each with a `code`, the `node`, `wire`, `pin` or `field` it is on, and a `message`. `appliesToRun` is false where a run leaves the node out because a node before it is disabled. A flow with problems still runs: a run fails only the nodes they stop, and what those feed.
 - `run`: an `inputError` where a run would refuse the inputs given, whether the flow may run `unattended`, and each permission it asks for under `capabilities`, with whether it is `granted`. A run checks these again as it goes, with what only arrives on its wires: values, and paths a wire brings.
+- `run.needsUser`: each `node` needing what only a user gives, by its `need`: `pickedImage`, an image picked on the computer, or `document`, the document a toolkit button was clicked in. A run through this API has neither, so it fails those nodes and what they feed.
 
 A file that isn't read as a Flow answers its `path` and one problem, `unreadable`. Codes keep their names: `unknownType`, `missingInput`, `missingOutput`, `missingNode`, `typeMismatch`, `zone` and `loop` are what a run fails a node for; `duplicateId`, `twoWires`, `unknownKey`, `checkbox` and `integer` are what only a file written as text holds.
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "flowFormat": "1.0",
   "cases": [
     "dependency-order.json",
@@ -10,6 +10,7 @@
     "loop.json",
     "missing-pin.json",
     "needs-user.json",
+    "no-document.json",
     "broken-zone.json",
     "disabled-branch.json",
     "given-outputs.json",

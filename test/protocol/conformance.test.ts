@@ -281,7 +281,7 @@ function outcomeOf(
 
 describe("the Flow conformance vectors", () => {
   it("are listed in their index, each with a version the runner reads", () => {
-    expect(index.version).toBe("1.0");
+    expect(index.version).toBe("1.1");
     expect(index.flowFormat).toBe("1.0");
     expect(index.cases.length).toBeGreaterThan(0);
   });

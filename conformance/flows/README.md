@@ -66,7 +66,7 @@ Messages are each host's own and never compared. A failure's reason is one of:
 | `notAList` | is a For Each given something other than a list. |
 | `loop` | never became runnable: it is in a loop or takes a wire from one. |
 | `zone` | is a For Each or End whose zone is malformed. |
-| `needsUser` | needs what only a user gives, such as a picked image, and was given none. |
+| `needsUser` | needs what only a user gives, such as a picked image or the document a Button is clicked in, and was given none. |
 | `stopped` | was still to run, or running, when the run stopped. |
 | `node` | failed by its own rule, such as Number to Text given no number. |
 

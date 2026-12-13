@@ -157,6 +157,7 @@ describe("inspecting a flow over MCP and REST", () => {
     expect(before).toEqual({
       unattended: { allowed: false },
       capabilities: [{ node: "write-1", type: "writeDocument", path: expect.any(String), granted: false }],
+      needsUser: [{ node: "img-1", need: "pickedImage" }],
     });
 
     const subject = await subjectOf("checked.flow.html");
@@ -166,6 +167,20 @@ describe("inspecting a flow over MCP and REST", () => {
     expect((await inspect("checked.flow.html")).run).toEqual({
       unattended: { allowed: true, until: "2999-01-01" },
       capabilities: [{ ...need, node: "write-1", granted: true }],
+      needsUser: [{ node: "img-1", need: "pickedImage" }],
+    });
+  });
+
+  it("names each node that needs what only a user gives", async () => {
+    writeFlow("toolkit.flow.html", {
+      nodes: [
+        { id: "doc-1", type: "currentDocument", position: at, config: {} },
+        { id: "show-1", type: "showText", position: at, config: {} },
+      ],
+      edges: [{ id: "e1", source: "doc-1", sourcePort: "selection", target: "show-1", targetPort: "text" }],
+    });
+    expect((await inspect("toolkit.flow.html")).run).toMatchObject({
+      needsUser: [{ node: "doc-1", need: "document" }],
     });
   });
 
@@ -186,7 +201,7 @@ describe("inspecting a flow over MCP and REST", () => {
       inputs: [],
       outputs: [],
       problems: [],
-      run: { unattended: { allowed: false }, capabilities: [] },
+      run: { unattended: { allowed: false }, capabilities: [], needsUser: [] },
     });
     expect(await inspect("broken.flow.html")).toEqual({
       path: "broken.flow.html",

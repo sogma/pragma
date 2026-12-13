@@ -1,0 +1,48 @@
+{
+  "description": "A node that acts on the document a Button is clicked in fails as needing a user when the run has no document, and so does what it feeds.",
+  "nodeTypes": ["currentDocument", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "doc",
+        "type": "currentDocument",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "show",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "doc",
+        "sourcePort": "selection",
+        "target": "show",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "doc": {
+        "failed": "needsUser"
+      },
+      "show": {
+        "failed": "upstream"
+      }
+    }
+  }
+}

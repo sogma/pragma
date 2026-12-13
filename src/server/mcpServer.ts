@@ -172,7 +172,7 @@ function createSpaceMcpServer(
     {
       title: "Inspect a flow",
       description:
-        "Checks a flow without running it: the problems its file holds, each with a code and the node, wire, pin or field it is on; whether the given inputs would be taken; and what a run would still be checked for: whether it may run unattended and each permission it needs. Starts no node and spends nothing.",
+        "Checks a flow without running it: the problems its file holds, each with a code and the node, wire, pin or field it is on; whether the given inputs would be taken; and what a run would still be checked for: whether it may run unattended, each permission it needs, and each node needing what only a user gives (a picked image, or the document a toolkit button was clicked in), which an unattended run fails. Starts no node and spends nothing.",
       inputSchema: {
         path: z.string().describe("Space-relative path of the flow."),
         inputs: flowInputs,

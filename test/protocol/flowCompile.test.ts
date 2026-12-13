@@ -152,3 +152,54 @@ describe("preparing a Button's click", () => {
     expect(click(toolkit, "stray")).toBeUndefined();
   });
 });
+
+describe("knowing before a run what only a user gives it", () => {
+  const all = (graph: FlowGraph) =>
+    prepareRun(analyzeFlow(graph), { flowPath: "t.flow.html", target: { kind: "all" } });
+  const needs = (graph: FlowGraph) => all(graph).userNeeds.map(({ nodeId, need }) => [nodeId, need]);
+
+  it("names a Load Image with nothing to read, and no other", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        node("pick", "loadImage"),
+        node("stored", "loadImage", { imagePath: "images/a.png" }),
+        node("maybe", "loadImage", { optional: "true" }),
+        node("where", "text", { text: "images/b.png" }),
+        node("wired", "loadImage"),
+      ],
+      edges: [wire("where", "text", "wired", "path")],
+    };
+    expect(needs(graph)).toEqual([["pick", "pickedImage"]]);
+  });
+
+  it("names what acts on the document a toolkit button was clicked in", () => {
+    const graph: FlowGraph = {
+      nodes: [node("doc", "currentDocument"), node("put", "replaceSelection"), node("go", "button")],
+      edges: [wire("doc", "selection", "put", "text")],
+    };
+    expect(needs(graph)).toEqual([
+      ["doc", "document"],
+      ["put", "document"],
+      ["go", "document"],
+    ]);
+  });
+
+  it("leaves out what the run never starts, and what it is given", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        { ...node("off", "loadImage"), mode: "disabled" },
+        node("fed", "showText"),
+        node("pick", "loadImage"),
+        node("ghost", "loadImage"),
+      ],
+      edges: [wire("off", "name", "fed", "text"), wire("nowhere", "text", "ghost", "path")],
+    };
+    expect(needs(graph)).toEqual([
+      ["pick", "pickedImage"],
+      ["ghost", "pickedImage"],
+    ]);
+    const given = new Map([["pick", { name: { type: "text" as const, value: "a" } }]]);
+    const prepared = prepareRun(analyzeFlow(graph), { flowPath: "t.flow.html", target: { kind: "all", given } });
+    expect(prepared.userNeeds).toEqual([{ nodeId: "ghost", need: "pickedImage" }]);
+  });
+});

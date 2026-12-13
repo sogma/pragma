@@ -5,6 +5,7 @@
 import { analyzeFlow, prepareRun } from "../protocol/flowCompile.ts";
 import { capabilityDigest, parseFlowFile } from "../protocol/flowFile.ts";
 import { applyRunInputs, FlowInputError } from "../protocol/flowInputs.ts";
+import type { UserNeed } from "../protocol/flowNodes.ts";
 import { type FlowProblem, problemLine } from "../protocol/flowProblems.ts";
 import { type FlowCapabilityDeclaration, flowCapabilityKey } from "../protocol/types.ts";
 import { readVisibleFile } from "./agentSurface.ts";
@@ -37,6 +38,9 @@ export interface FlowInspection extends Partial<FlowSignature> {
     inputError?: string;
     unattended: { allowed: boolean; until?: string };
     capabilities: InspectedCapability[];
+    // Each node needing what only a user gives, which no run through the
+    // agent API has, so such a run fails it.
+    needsUser: { node: string; need: UserNeed }[];
   };
 }
 
@@ -98,6 +102,7 @@ export async function inspectFlow(
       ...(inputError !== undefined ? { inputError } : {}),
       unattended: await unattendedStanding(spaceRoot, subject),
       capabilities,
+      needsUser: prepared.userNeeds.map(({ nodeId, need }) => ({ node: nodeId, need })),
     },
   };
 }

@@ -1724,8 +1724,9 @@ const joinText: NodeExecutor = async (node, inputs, context) => {
   return { text: { type: "text", value: [a, b, c].join(separator) } };
 };
 
-/** A node's failure for want of what only a user at the canvas gives, such
- * as a picked image: a run reports it apart from the node's own failures. */
+/** A node's failure for want of what only a user gives, a picked image or
+ * the document a toolkit button was clicked in: a run reports it apart from
+ * the node's own failures. */
 export class NeedsUserError extends Error {}
 
 /** The items a For Each runs its zone over: the list wired into it, which
@@ -1814,7 +1815,7 @@ const parentFolder: NodeExecutor = async (_node, inputs, context) => {
 // otherwise compute from nothing and look like it worked.
 function boundDocument(context: NodeExecutionContext): DocumentPort {
   if (!context.document) {
-    throw new Error("No document to act on. Run this flow from a document's Tools tab.");
+    throw new NeedsUserError("No document to act on. Run this flow from a document's Tools tab.");
   }
   return context.document;
 }
