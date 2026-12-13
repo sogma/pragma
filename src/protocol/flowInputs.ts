@@ -3,8 +3,10 @@
 // its form from, so a caller outside the canvas gets the signature a user
 // sees there rather than a second notion of what a flow takes.
 import {
+  definitionOf,
   FLOW_NODE_REGISTRY,
   type FlowNodeConfigFieldType,
+  type FlowNodeDefinitions,
   isFieldOutput,
   nodePorts,
   nodesLeftOut,
@@ -51,18 +53,23 @@ const PICKERS: Record<string, Record<string, string>> = {
  * type — refused before any node runs. */
 export class FlowInputError extends Error {}
 
-export function nodeLabel(node: FlowNodeInstance): string {
-  return node.label?.trim() || FLOW_NODE_REGISTRY[node.type]?.label || node.type;
+export function nodeLabel(node: FlowNodeInstance, definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY): string {
+  return node.label?.trim() || definitionOf(node.type, definitions)?.label || node.type;
 }
 
-function inputFor(graph: FlowGraph, node: FlowNodeInstance, id: string): FlowRunInput | undefined {
-  const definition = FLOW_NODE_REGISTRY[node.type];
+function inputFor(
+  graph: FlowGraph,
+  node: FlowNodeInstance,
+  id: string,
+  definitions: FlowNodeDefinitions,
+): FlowRunInput | undefined {
+  const definition = definitionOf(node.type, definitions);
   if (!definition) return undefined;
   const entry = (label: string, type: FlowRunInputType): FlowRunInput => ({
     name: `${node.id}.${id}`,
     nodeId: node.id,
     field: id,
-    label: `${nodeLabel(node)} · ${label}`,
+    label: `${nodeLabel(node, definitions)} · ${label}`,
     type,
   });
 
@@ -74,7 +81,7 @@ function inputFor(graph: FlowGraph, node: FlowNodeInstance, id: string): FlowRun
     return entry(port.label, type);
   }
   // A field output's value is config[id], so the input sets that key.
-  const fieldOutput = isFieldOutput(node, id, graph)
+  const fieldOutput = isFieldOutput(node, id, graph, definitions)
     ? definition.outputs.find((candidate) => candidate.id === id)
     : undefined;
   if (fieldOutput) return entry(fieldOutput.label, "text");
@@ -94,20 +101,25 @@ function exposedNodes(graph: FlowGraph): FlowNodeInstance[] {
     .sort((a, b) => (a.appModeOrder ?? Number.MAX_SAFE_INTEGER) - (b.appModeOrder ?? Number.MAX_SAFE_INTEGER));
 }
 
-export function flowRunInputs(graph: FlowGraph): FlowRunInput[] {
-  return exposedNodes(graph).flatMap((node) => (node.exposed ?? []).flatMap((id) => inputFor(graph, node, id) ?? []));
+export function flowRunInputs(graph: FlowGraph, definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY): FlowRunInput[] {
+  return exposedNodes(graph).flatMap((node) =>
+    (node.exposed ?? []).flatMap((id) => inputFor(graph, node, id, definitions) ?? []),
+  );
 }
 
-export function flowRunOutputs(graph: FlowGraph): FlowRunOutput[] {
+export function flowRunOutputs(
+  graph: FlowGraph,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): FlowRunOutput[] {
   const perItem = perItemNodes(graph);
   return exposedNodes(graph).flatMap((node) => {
     if (perItem.has(node.id)) return [];
-    const outputs = nodePorts(node).outputs;
+    const outputs = nodePorts(node, definitions).outputs;
+    const label = nodeLabel(node, definitions);
     return (node.exposed ?? []).flatMap((id) => {
-      const port = isFieldOutput(node, id, graph) ? undefined : outputs.find((candidate) => candidate.id === id);
-      return port
-        ? [{ name: `${node.id}.${id}`, nodeId: node.id, port: id, label: `${nodeLabel(node)} · ${port.label}` }]
-        : [];
+      const field = isFieldOutput(node, id, graph, definitions);
+      const port = field ? undefined : outputs.find((candidate) => candidate.id === id);
+      return port ? [{ name: `${node.id}.${id}`, nodeId: node.id, port: id, label: `${label} · ${port.label}` }] : [];
     });
   });
 }
@@ -117,8 +129,12 @@ export function flowRunOutputs(graph: FlowGraph): FlowRunOutput[] {
  * written back to the file. Every name must be an exposed run input; a
  * boolean input takes a boolean, an integer one a whole number, and every
  * other a string. */
-export function applyRunInputs(graph: FlowGraph, values: Record<string, unknown>): FlowGraph {
-  const inputs = new Map(flowRunInputs(graph).map((input) => [input.name, input]));
+export function applyRunInputs(
+  graph: FlowGraph,
+  values: Record<string, unknown>,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): FlowGraph {
+  const inputs = new Map(flowRunInputs(graph, definitions).map((input) => [input.name, input]));
   const overrides = new Map<string, Record<string, string>>();
   for (const [name, value] of Object.entries(values)) {
     const input = inputs.get(name);

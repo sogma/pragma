@@ -4,7 +4,7 @@
 // rules. Neither step reads a file, asks for a grant or starts a node.
 import type { PortValue } from "./flowExecutors.ts";
 import {
-  FLOW_NODE_REGISTRY,
+  definitionOf,
   nodesLeftOut,
   pathClasses,
   pathColumns,
@@ -13,6 +13,7 @@ import {
   wiredOutputs,
 } from "./flowNodes.ts";
 import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
+import { BUILT_IN_NODES, type FlowNodeRegistry } from "./flowRegistry.ts";
 import { type FlowZone, flowZones, zoneProblems } from "./flowZones.ts";
 import type { FlowCapabilityDeclaration, FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "./types.ts";
 
@@ -22,6 +23,8 @@ type Outputs = Record<string, PortValue>;
  * from. */
 export interface FlowAnalysis {
   graph: FlowGraph;
+  // The node types it was read against, which every run of it starts.
+  registry: FlowNodeRegistry;
   nodesById: ReadonlyMap<string, FlowNodeInstance>;
   // Each node a run leaves out, mapped to the disabled node it traces back to.
   leftOut: ReadonlyMap<string, string>;
@@ -31,13 +34,14 @@ export interface FlowAnalysis {
   problems: readonly FlowProblem[];
 }
 
-export function analyzeFlow(graph: FlowGraph): FlowAnalysis {
+export function analyzeFlow(graph: FlowGraph, registry: FlowNodeRegistry = BUILT_IN_NODES): FlowAnalysis {
   return {
     graph,
+    registry,
     nodesById: new Map(graph.nodes.map((node) => [node.id, node])),
     leftOut: nodesLeftOut(graph),
     zones: flowZones(graph),
-    problems: flowAuthoringProblems(graph),
+    problems: flowAuthoringProblems(graph, registry),
   };
 }
 
@@ -61,6 +65,7 @@ export interface RunInvocation {
  * about that part the run needs before its first node starts. */
 export interface PreparedRun {
   graph: FlowGraph;
+  registry: FlowNodeRegistry;
   nodesById: ReadonlyMap<string, FlowNodeInstance>;
   incoming: ReadonlyMap<string, readonly FlowEdgeInstance[]>;
   upstreamOf: ReadonlyMap<string, ReadonlySet<string>>;
@@ -144,7 +149,9 @@ function selected(
     return { part: upstreamGraph(analysis.graph, target.nodeId, new Set(given.keys())), given };
   }
   const button = analysis.nodesById.get(target.buttonId);
-  if (!button || !FLOW_NODE_REGISTRY[button.type]?.action || analysis.leftOut.has(button.id)) return undefined;
+  if (!button || !definitionOf(button.type, analysis.registry)?.action || analysis.leftOut.has(button.id)) {
+    return undefined;
+  }
   return { part: actionGraph(analysis.graph, button.id), given: new Map(), lead: button.id };
 }
 
@@ -159,6 +166,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
   const chosen = selected(analysis, invocation.target);
   if (!chosen) return undefined;
   const { part, given, lead } = chosen;
+  const { registry } = analysis;
   const whole = part === analysis.graph;
   const nodesById = whole ? analysis.nodesById : new Map(part.nodes.map((node) => [node.id, node]));
 
@@ -202,7 +210,10 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
   }
 
   const pathGrants = new Map<string, FlowCapabilityDeclaration>();
-  for (const [id, capability] of [...pathColumns(part, invocation.rowsTable), ...pathClasses(part)]) {
+  for (const [id, capability] of [
+    ...pathColumns(part, invocation.rowsTable, registry),
+    ...pathClasses(part, registry),
+  ]) {
     try {
       pathGrants.set(id, resolveFlowCapability(capability, invocation.flowPath));
     } catch {
@@ -212,6 +223,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
 
   return {
     graph: part,
+    registry,
     nodesById,
     incoming,
     upstreamOf,
@@ -226,6 +238,6 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     ownedBy,
     waitsOn,
     pathGrants,
-    needs: runCapabilities(part, invocation.flowPath, given, invocation.rowsTable),
+    needs: runCapabilities(part, invocation.flowPath, given, invocation.rowsTable, registry),
   };
 }

@@ -4,9 +4,10 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { credentialStore } from "../../src/config/credentials.ts";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { grantCapability } from "../../src/server/grants.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { type HiggsfieldStandIn, startHiggsfieldStandIn } from "../support/higgsfieldStandIn.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 

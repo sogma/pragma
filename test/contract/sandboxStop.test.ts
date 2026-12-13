@@ -4,9 +4,10 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { grantCapability } from "../../src/server/grants.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
 // A run stopped in the browser aborts its request to /api/sandbox/*, and the

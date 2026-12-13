@@ -2,12 +2,13 @@
 // unattended, each with the signature it exposes. Shared by the MCP tool and
 // the REST listing so the two encodings answer the same question the same way.
 import path from "node:path";
-import { capabilityDigest, readFlowFile } from "../protocol/flowFile.ts";
+import { capabilityDigest } from "../protocol/flowFile.ts";
 import { type FlowRunInput, type FlowRunOutput, flowRunInputs, flowRunOutputs } from "../protocol/flowInputs.ts";
 import { metadataText } from "../protocol/metadata.ts";
 import { type FlowGraph, isFlowFile } from "../protocol/types.ts";
 import { visiblePaths } from "./agentSurface.ts";
 import { isUnattendedGranted } from "./grants.ts";
+import { readFlowFile } from "./readFlowFile.ts";
 
 /** What a flow takes and gives, by the names a run's inputs and results use. */
 export interface FlowSignature {

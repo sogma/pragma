@@ -2,11 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { capabilityDigest, parseFlowFile, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { capabilityDigest, parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { NODE_FIELDS } from "../../src/protocol/flowGraph.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
 import type { FlowFile, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { tempDir } from "../support/isolation.ts";
 
 // Conformance tests for the `.flow.html` format itself (the reader's
@@ -542,5 +543,23 @@ describe("capabilityDigest", () => {
 
   it("changes when a node's type changes but its id does not", () => {
     expect(capabilityDigest(withNode({ type: "loadImage" }))).not.toBe(capabilityDigest(base));
+  });
+
+  // Every grant already stored is pinned to these values, so a new hash
+  // implementation must give them byte for byte, text beyond ASCII included.
+  it("gives the SHA-256 values grants were pinned to", () => {
+    expect(capabilityDigest({ nodes: [], edges: [] })).toBe(
+      "57501e5c6808b3e14852a4ea21dc7873abf9409032a06f9b740c973e83f62cf7",
+    );
+    expect(capabilityDigest(base)).toBe("9d90cb32094814a8f2ca849a6caf49a47730d0a3af51d92b097539cf766fa439");
+    const prompt: FlowNodeInstance = {
+      id: "p",
+      type: "prompt",
+      position: { x: 0, y: 0 },
+      config: { text: "Café ✓ 日本 🎬", n: 3, on: true },
+    };
+    expect(capabilityDigest({ nodes: [prompt], edges: [] })).toBe(
+      "ec4feaa07b3b9d6f2480e20700745032bb0e1d41baa52289aa1db22f184ef029",
+    );
   });
 });

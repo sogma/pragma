@@ -38,7 +38,7 @@ import {
 } from "../protocol/api.ts";
 import { generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
-import { capabilityDigest, readFlowFile } from "../protocol/flowFile.ts";
+import { capabilityDigest } from "../protocol/flowFile.ts";
 import type { AffixMode, FrameKind } from "../protocol/flowNodes.ts";
 import {
   columnCapabilityOfKey,
@@ -136,6 +136,7 @@ import {
   placeContext,
   readContext,
 } from "./pathContext.ts";
+import { readFlowFile } from "./readFlowFile.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";

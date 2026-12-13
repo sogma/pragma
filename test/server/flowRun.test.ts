@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
 import { localDay } from "../../src/protocol/localDay.ts";
@@ -17,6 +17,7 @@ import {
   UnattendedRunRefusedError,
 } from "../../src/server/flowRun.ts";
 import { grantCapability, setUnattended } from "../../src/server/grants.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { BROKEN_FLOW } from "../support/brokenFlow.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 import { copyTemplateSpace, type TemplateSpace } from "../support/templateSpace.ts";

@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
-import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
@@ -12,6 +12,7 @@ import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { formatDateTimeWithOffset } from "../../src/protocol/types.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { installImageProcessor } from "../../src/server/imageProcessor.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
 import {
   declaresCapability,

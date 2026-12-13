@@ -2,9 +2,10 @@ import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { capabilityDigest, readFlowFile } from "../../src/protocol/flowFile.ts";
+import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { grantCapability, setUnattended } from "../../src/server/grants.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
 
 // A Flow at `file` in `space` whose model endpoint never answers, so a run of
 // it is reliably in flight, granted to run unattended. It says whether the

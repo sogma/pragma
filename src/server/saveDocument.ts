@@ -3,11 +3,12 @@
 import path from "node:path";
 import type { PutFileResponse, SavedDocumentDates } from "../protocol/api.ts";
 import { appletCodeChanged } from "../protocol/appletNode.ts";
-import { capabilityDigest, readFlowFile } from "../protocol/flowFile.ts";
+import { capabilityDigest } from "../protocol/flowFile.ts";
 import { editFrontmatter, isPrivate, parseFrontmatter } from "../protocol/frontmatter.ts";
 import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
 import { grantPath, remapGrantHash } from "./grants.ts";
 import { type HistoryChange, noteKnown, writeDocument } from "./history.ts";
+import { readFlowFile } from "./readFlowFile.ts";
 import { addPendingEntry, resolveSiteForPath } from "./sites.ts";
 import { revisionOf, writeFileAtomic } from "./spaceFiles.ts";
 

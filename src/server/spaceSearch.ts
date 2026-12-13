@@ -12,11 +12,11 @@
 // So does privacy. The Search view is the user searching their own space,
 // private documents included; a model's search never shows one. Each search
 // holds its own rule rather than taking it as an option a caller could miss.
+
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { readClassFile } from "../protocol/classFile.ts";
-import { readFlowFile } from "../protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
 import { readTableFile } from "../protocol/tableFile.ts";
@@ -34,6 +34,7 @@ import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
+import { readFlowFile } from "./readFlowFile.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
 import { isSearchableFile, treeEntries } from "./tree.ts";
 

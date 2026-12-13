@@ -6,19 +6,13 @@ import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
   forEachItems,
   NeedsUserError,
-  NODE_EXECUTORS,
   type NodeExecutionContext,
   type NodeExecutor,
   type PortValue,
   rowsTableOf,
 } from "./flowExecutors.ts";
-import {
-  FLOW_NODE_REGISTRY,
-  FOR_EACH_END_SLOTS,
-  forEachEndCollect,
-  forEachEndListPort,
-  nodePorts,
-} from "./flowNodes.ts";
+import { definitionOf, FOR_EACH_END_SLOTS, forEachEndCollect, forEachEndListPort, nodePorts } from "./flowNodes.ts";
+import type { FlowNodeRegistry } from "./flowRegistry.ts";
 import { type FlowZone, itemWord } from "./flowZones.ts";
 import { type SetupNeed, setupNeedOf } from "./setupNeed.ts";
 import {
@@ -74,16 +68,17 @@ function missingPort(
   node: FlowNodeInstance,
   edges: readonly FlowEdgeInstance[],
   nodesById: ReadonlyMap<string, FlowNodeInstance>,
+  registry: FlowNodeRegistry,
 ): Failure | undefined {
   for (const edge of edges) {
-    if (!nodePorts(node).inputs.some((port) => port.id === edge.targetPort)) {
+    if (!nodePorts(node, registry).inputs.some((port) => port.id === edge.targetPort)) {
       return {
         reason: "missingInput",
         message: `A wire goes into "${edge.targetPort}", a port this node doesn't have. Disconnect it.`,
       };
     }
     const source = nodesById.get(edge.source);
-    if (source && !nodePorts(source).outputs.some((port) => port.id === edge.sourcePort)) {
+    if (source && !nodePorts(source, registry).outputs.some((port) => port.id === edge.sourcePort)) {
       return {
         reason: "missingOutput",
         message: `A wire comes from "${edge.sourcePort}", a port node "${edge.source}" doesn't have. Disconnect it.`,
@@ -178,8 +173,8 @@ function holds(node: FlowNodeInstance, context: NodeExecutionContext): boolean {
 }
 
 // A stored type may name no executor, or a key every object inherits.
-function executorOf(type: string): NodeExecutor | undefined {
-  return Object.hasOwn(NODE_EXECUTORS, type) ? NODE_EXECUTORS[type] : undefined;
+function executorOf(type: string, registry: FlowNodeRegistry): NodeExecutor | undefined {
+  return Object.hasOwn(registry, type) ? registry[type].execute : undefined;
 }
 
 // Why a stopped run stopped, as a node's error. The signal's reason when it
@@ -200,12 +195,13 @@ function gatherInputs(
   node: FlowNodeInstance,
   edges: readonly FlowEdgeInstance[],
   brought: (edge: FlowEdgeInstance) => PortValue | undefined,
+  registry: FlowNodeRegistry,
 ): { inputs: Record<string, PortValue>; mismatch?: string } {
   const inputs: Record<string, PortValue> = {};
   for (const edge of edges) {
     const value = brought(edge);
     if (!value) continue;
-    const targetType = nodePorts(node).inputs.find((p) => p.id === edge.targetPort)?.type;
+    const targetType = nodePorts(node, registry).inputs.find((p) => p.id === edge.targetPort)?.type;
     if (portTypeMismatch(value, targetType)) {
       const hint = targetType ? mismatchHint(value.type, targetType) : "";
       return {
@@ -289,7 +285,7 @@ export async function runPrepared(
   hooks?: RunHooks,
   recall?: Recall,
 ): Promise<RunResult> {
-  const { graph, incoming, wired, nodesById, upstreamOf, feedsLead, ownedBy, waitsOn, pathGrants } = prepared;
+  const { graph, registry, incoming, wired, nodesById, upstreamOf, feedsLead, ownedBy, waitsOn, pathGrants } = prepared;
   const { lead: leads, loops: zones, zoneProblems: problems } = prepared;
   const outputs = new Map<string, Record<string, PortValue>>();
   const errors = new Map<string, string>();
@@ -386,7 +382,8 @@ export async function runPrepared(
       settleOwned(zone, upstream(forEachId));
       hooks?.onNodeFinish?.(forEachId, progress());
     };
-    const problem = zoneProblem(forEachId) ?? missingPort(forEachNode, incoming.get(forEachId) ?? [], nodesById);
+    const problem =
+      zoneProblem(forEachId) ?? missingPort(forEachNode, incoming.get(forEachId) ?? [], nodesById, registry);
     if (problem) {
       failZone(problem);
       return;
@@ -462,17 +459,17 @@ export async function runPrepared(
           failed(id, upstream(failedUpstream), false);
           continue;
         }
-        const executor = executorOf(node.type);
+        const executor = executorOf(node.type, registry);
         const edges = incoming.get(id) ?? [];
-        const unrunnable = executor ? missingPort(node, edges, nodesById) : unknownType(node);
-        const gathered = unrunnable ? undefined : gatherInputs(node, edges, (edge) => valueIn(item, edge));
+        const unrunnable = executor ? missingPort(node, edges, nodesById, registry) : unknownType(node);
+        const gathered = unrunnable ? undefined : gatherInputs(node, edges, (edge) => valueIn(item, edge), registry);
         if (!executor || !gathered || gathered.mismatch) {
           failed(id, unrunnable ?? mismatched(gathered?.mismatch ?? ""), true);
           hooks?.onNodeFinish?.(id, progress(), index);
           continue;
         }
         const { inputs } = gathered;
-        const definition = FLOW_NODE_REGISTRY[node.type];
+        const definition = definitionOf(node.type, registry);
         const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
         const fingerprint =
           recall && definition?.reuse === "optional" && !readsContext ? fingerprintOf(node, inputs) : undefined;
@@ -526,7 +523,7 @@ export async function runPrepared(
     // before the rest start; without a Generate node they go side by side
     // from the first. With no one to ask, the rest go on.
     let next = 0;
-    const generators = order.filter((id) => FLOW_NODE_REGISTRY[nodesById.get(id)?.type ?? ""]?.category === "AI");
+    const generators = order.filter((id) => definitionOf(nodesById.get(id)?.type ?? "", registry)?.category === "AI");
     if (generators.length > 0) {
       let generated = false;
       while (!generated && next < items.length && !context.signal?.aborted) generated = await runItem(next++);
@@ -594,7 +591,7 @@ export async function runPrepared(
       if (reason) fail(end, reason);
       hooks?.onNodeFinish?.(end, progress());
     };
-    const unrunnable = zoneProblem(end) ?? missingPort(endNode, edges, nodesById);
+    const unrunnable = zoneProblem(end) ?? missingPort(endNode, edges, nodesById, registry);
     if (unrunnable) {
       finishEnd(unrunnable);
       return;
@@ -703,14 +700,14 @@ export async function runPrepared(
       }
 
       const problem = zoneProblem(node.id);
-      const executor = executorOf(node.type);
+      const executor = executorOf(node.type, registry);
       if (problem || !executor) {
         fail(node.id, problem ?? unknownType(node));
         done.add(node.id);
         continue;
       }
 
-      const missing = missingPort(node, incoming.get(node.id) ?? [], nodesById);
+      const missing = missingPort(node, incoming.get(node.id) ?? [], nodesById, registry);
       if (missing) {
         fail(node.id, missing);
         done.add(node.id);
@@ -721,6 +718,7 @@ export async function runPrepared(
         node,
         incoming.get(node.id) ?? [],
         (edge) => outputs.get(edge.source)?.[edge.sourcePort],
+        registry,
       );
       if (mismatch) {
         fail(node.id, mismatched(mismatch));
@@ -731,7 +729,7 @@ export async function runPrepared(
       // Fingerprinted only when a host can recall: a run with no memory pays
       // nothing for it. Nor while a context is wired: it sends files the node
       // never receives, so no fingerprint of its inputs says its reply repeats.
-      const definition = FLOW_NODE_REGISTRY[node.type];
+      const definition = definitionOf(node.type, registry);
       const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
       const fingerprint =
         recall && definition?.reuse === "optional" && !readsContext ? fingerprintOf(node, inputs) : undefined;

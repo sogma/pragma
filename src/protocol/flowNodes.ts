@@ -1890,6 +1890,19 @@ export type FlowNodeType = keyof typeof REGISTERED;
 // Looked up by any stored type, which may name none.
 export const FLOW_NODE_REGISTRY: Record<string, FlowNodeTypeDefinition> = REGISTERED;
 
+/** The definitions a graph's nodes are read against: the built-ins, or a
+ * host's registry, which binds each to the executor that runs it. */
+export type FlowNodeDefinitions = Readonly<Record<string, FlowNodeTypeDefinition>>;
+
+/** A stored type's definition, if `definitions` holds one. A type may name
+ * none, or a key every object inherits. */
+export function definitionOf(
+  type: string,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): FlowNodeTypeDefinition | undefined {
+  return Object.hasOwn(definitions, type) ? definitions[type] : undefined;
+}
+
 /** Where a node with an affix menu puts its text: its stored `affixMode`, or
  * its type's fallback for a blank or unknown one. */
 export function affixModeOf(node: FlowNodeInstance): AffixMode {
@@ -1922,8 +1935,13 @@ export function moveOnAfterRun(node: FlowNodeInstance): boolean {
 /** Whether exposing `portId` on this node makes a form field rather than a
  * result (FlowNodeTypeDefinition.fieldOutput): not once a wire into the
  * input of that id stands in for the value. */
-export function isFieldOutput(node: FlowNodeInstance, portId: string, graph: Pick<FlowGraph, "edges">): boolean {
-  if (FLOW_NODE_REGISTRY[node.type]?.fieldOutput !== portId) return false;
+export function isFieldOutput(
+  node: FlowNodeInstance,
+  portId: string,
+  graph: Pick<FlowGraph, "edges">,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): boolean {
+  if (definitionOf(node.type, definitions)?.fieldOutput !== portId) return false;
   return !graph.edges.some((edge) => edge.target === node.id && edge.targetPort === portId);
 }
 
@@ -1938,8 +1956,11 @@ export function choiceOptions(config: Record<string, unknown>): string[] {
 
 /** A node's ports: its type's, or those its config keeps of the file it
  * names, as the editor last read them. */
-export function nodePorts(node: FlowNodeInstance): { inputs: FlowPort[]; outputs: FlowPort[] } {
-  const definition = FLOW_NODE_REGISTRY[node.type];
+export function nodePorts(
+  node: FlowNodeInstance,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): { inputs: FlowPort[]; outputs: FlowPort[] } {
+  const definition = definitionOf(node.type, definitions);
   if (definition?.portsFrom) return definition.portsFrom(node.config);
   return { inputs: definition?.inputs ?? [], outputs: definition?.outputs ?? [] };
 }
@@ -2015,8 +2036,9 @@ export function resultPort(node: FlowNodeInstance): FlowPort | undefined {
 export function nodeCapabilities(
   node: Pick<FlowNodeInstance, "type" | "config">,
   wired?: ReadonlySet<string>,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): FlowCapabilityDeclaration[] {
-  const declared = FLOW_NODE_REGISTRY[node.type]?.capabilityFor?.(node.config, wired);
+  const declared = definitionOf(node.type, definitions)?.capabilityFor?.(node.config, wired);
   if (declared === undefined) return [];
   return Array.isArray(declared) ? declared : [declared];
 }
@@ -2026,9 +2048,15 @@ export function nodeCapabilities(
  * "Capabilities and grants" section). A path that names nothing asks for
  * nothing: its node fails with why when it runs. A node a run leaves out
  * asks for nothing either. */
-export function computeFlowCapabilities(graph: FlowGraph, flowPath: string): FlowCapabilityDeclaration[] {
+export function computeFlowCapabilities(
+  graph: FlowGraph,
+  flowPath: string,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): FlowCapabilityDeclaration[] {
   const byKey = new Map<string, FlowCapabilityDeclaration>();
-  for (const { capability } of runCapabilities(graph, flowPath)) byKey.set(flowCapabilityKey(capability), capability);
+  for (const { capability } of runCapabilities(graph, flowPath, undefined, undefined, definitions)) {
+    byKey.set(flowCapabilityKey(capability), capability);
+  }
   return Array.from(byKey.values());
 }
 
@@ -2041,6 +2069,7 @@ export function runCapabilities(
   flowPath: string,
   skip?: { has(nodeId: string): boolean },
   rowsTable?: string,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): { nodeId: string; capability: FlowCapabilityDeclaration }[] {
   const needs: { nodeId: string; capability: FlowCapabilityDeclaration }[] = [];
   const leftOut = nodesLeftOut(graph);
@@ -2054,10 +2083,17 @@ export function runCapabilities(
   };
   for (const node of graph.nodes) {
     if (leftOut.has(node.id) || skip?.has(node.id)) continue;
-    const asks = nodeCapabilities(withoutReplacedPath(graph, node), wired.get(node.id) ?? new Set());
+    const asks = nodeCapabilities(
+      withoutReplacedPath(graph, node, definitions),
+      wired.get(node.id) ?? new Set(),
+      definitions,
+    );
     for (const capability of asks) declared(node.id, capability);
   }
-  for (const [nodeId, capability] of [...pathColumns(graph, rowsTable), ...pathClasses(graph)]) {
+  for (const [nodeId, capability] of [
+    ...pathColumns(graph, rowsTable, definitions),
+    ...pathClasses(graph, definitions),
+  ]) {
     if (!leftOut.has(nodeId) && !skip?.has(nodeId)) declared(nodeId, capability);
   }
   return needs;
@@ -2066,8 +2102,12 @@ export function runCapabilities(
 // A wire into a node's path pin wins over the path its config stores, so the
 // stored one asks for nothing while the wire is there: a Table dragged onto
 // an Update Row only for its columns isn't asked to be written on every run.
-function withoutReplacedPath(graph: FlowGraph, node: FlowNodeInstance): FlowNodeInstance {
-  const spec = FLOW_NODE_REGISTRY[node.type]?.pathInput;
+function withoutReplacedPath(
+  graph: FlowGraph,
+  node: FlowNodeInstance,
+  definitions: FlowNodeDefinitions,
+): FlowNodeInstance {
+  const spec = definitionOf(node.type, definitions)?.pathInput;
   if (!spec || !graph.edges.some((edge) => edge.target === node.id && edge.targetPort === spec.portId)) return node;
   const { [spec.configKey]: _replaced, ...config } = node.config;
   return { ...node, config };
@@ -2084,7 +2124,7 @@ interface ColumnUse {
 
 // Each node a Table column hands its wired path, and where the zone's rows
 // come from: a Load Table whose Table the graph names, or a Button.
-function columnUses(graph: FlowGraph): ColumnUse[] {
+function columnUses(graph: FlowGraph, definitions: FlowNodeDefinitions): ColumnUse[] {
   const uses: ColumnUse[] = [];
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
   const into = (nodeId: string, portId: string) =>
@@ -2103,7 +2143,7 @@ function columnUses(graph: FlowGraph): ColumnUse[] {
         continue;
       const object = into(getter.id, "object");
       if (object?.source !== zone.forEach || object.sourcePort !== "item") continue;
-      const spec = FLOW_NODE_REGISTRY[target.type]?.pathInput;
+      const spec = definitionOf(target.type, definitions)?.pathInput;
       if (!spec || !isWiredAccess(spec.access) || spec.configKey === "folderPath" || edge.targetPort !== spec.portId)
         continue;
       const slot = Number(/^field_(\d+)$/.exec(edge.sourcePort)?.[1]);
@@ -2118,8 +2158,13 @@ function columnUses(graph: FlowGraph): ColumnUse[] {
 /** The columns a Button's selected rows hand a node in a zone, by the
  * access they're read or written with: the keys a host accepts for
  * whichever Table a toolkit runs in, though the graph names none. */
-export function rowColumnUses(graph: FlowGraph): { access: WiredAccess; column: string }[] {
-  return columnUses(graph).flatMap(({ access, column, table }) => (table === undefined ? [{ access, column }] : []));
+export function rowColumnUses(
+  graph: FlowGraph,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): { access: WiredAccess; column: string }[] {
+  return columnUses(graph, definitions).flatMap(({ access, column, table }) =>
+    table === undefined ? [{ access, column }] : [],
+  );
 }
 
 /** A column grant's key read back: `readColumn:<address>#<column id>` or
@@ -2143,9 +2188,10 @@ export function columnCapabilityOfKey(key: string): FlowReadColumnCapability | F
 export function pathColumns(
   graph: FlowGraph,
   rowsTable?: string,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): Map<string, FlowReadColumnCapability | FlowWriteColumnCapability> {
   const columns = new Map<string, FlowReadColumnCapability | FlowWriteColumnCapability>();
-  for (const { nodeId, access, column, table } of columnUses(graph)) {
+  for (const { nodeId, access, column, table } of columnUses(graph, definitions)) {
     const path = table ?? rowsTable;
     if (path) columns.set(nodeId, { type: access === "read" ? "readColumn" : "writeColumn", path, column });
   }
@@ -2157,7 +2203,10 @@ export function pathColumns(
  * wired from its `path`, or from a Get Field reading `file.path` on its
  * `row`, or on a For Each item whose list is its `rows`, the Get Field and
  * the node both in that zone. Only a read: the grant writes nothing. */
-export function pathClasses(graph: FlowGraph): Map<string, FlowReadClassCapability> {
+export function pathClasses(
+  graph: FlowGraph,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): Map<string, FlowReadClassCapability> {
   const classes = new Map<string, FlowReadClassCapability>();
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
   const zones = flowZones(graph);
@@ -2170,7 +2219,7 @@ export function pathClasses(graph: FlowGraph): Map<string, FlowReadClassCapabili
     return configString(loader.config, "classPath") || undefined;
   };
   for (const node of graph.nodes) {
-    const spec = FLOW_NODE_REGISTRY[node.type]?.pathInput;
+    const spec = definitionOf(node.type, definitions)?.pathInput;
     const edge = spec?.access === "read" ? into(node.id, spec.portId) : undefined;
     const source = edge && nodesById.get(edge.source);
     if (!edge || !source) continue;
@@ -2194,14 +2243,17 @@ export function pathClasses(graph: FlowGraph): Map<string, FlowReadClassCapabili
  * context, or several. Only a pin with a wire into it counts, so a Flow that
  * wires nothing can't be asked for a path no one chose, and only on a node a
  * run doesn't leave out. */
-export function wiredPathAccess(graph: FlowGraph): Set<WiredPin> {
+export function wiredPathAccess(
+  graph: FlowGraph,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): Set<WiredPin> {
   const access = new Set<WiredPin>();
   const leftOut = nodesLeftOut(graph);
   const wiredInto = (nodeId: string, portId: string) =>
     graph.edges.some((edge) => edge.target === nodeId && edge.targetPort === portId);
   for (const node of graph.nodes) {
     if (leftOut.has(node.id)) continue;
-    const definition = FLOW_NODE_REGISTRY[node.type];
+    const definition = definitionOf(node.type, definitions);
     const spec = definition?.pathInput;
     if (spec && spec.access !== "show" && wiredInto(node.id, spec.portId)) access.add(spec.access);
     if (definition?.contextPort && wiredInto(node.id, definition.contextPort)) access.add("context");
@@ -2286,10 +2338,11 @@ export function flowPermissionRows(
   graph: FlowGraph,
   granted: Iterable<string>,
   flowPath: string,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): FlowCapabilityDeclaration[] {
-  const rows = computeFlowCapabilities(graph, flowPath);
+  const rows = computeFlowCapabilities(graph, flowPath, definitions);
   const listed = new Set(rows.map(flowCapabilityKey));
-  const access = wiredPathAccess(graph);
+  const access = wiredPathAccess(graph, definitions);
   for (const key of granted) {
     const capability = listed.has(key) ? undefined : wiredCapabilityOfKey(access, key);
     if (capability) rows.push(capability.type === "sendContext" ? capability : { ...capability, wired: true });

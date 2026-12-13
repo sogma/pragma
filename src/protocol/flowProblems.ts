@@ -3,7 +3,14 @@
 // interaction), and the copilot's proposal check refuses what an edit adds.
 // A problem keeps its code and the node, wire, pin or setting it is on, so a
 // check tells one it saw before from a new one however either is worded.
-import { FLOW_NODE_REGISTRY, type FlowNodeTypeDefinition, intValue, nodePorts } from "./flowNodes.ts";
+import {
+  definitionOf,
+  FLOW_NODE_REGISTRY,
+  type FlowNodeDefinitions,
+  type FlowNodeTypeDefinition,
+  intValue,
+  nodePorts,
+} from "./flowNodes.ts";
 import { flowZones, zoneProblems } from "./flowZones.ts";
 import {
   type FlowEdgeInstance,
@@ -48,8 +55,10 @@ export function missingPortIds(
   node: FlowNodeInstance,
   edges: readonly FlowEdgeInstance[],
   type: "target" | "source",
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): string[] {
-  const ports = type === "target" ? nodePorts(node).inputs : nodePorts(node).outputs;
+  const { inputs, outputs } = nodePorts(node, definitions);
+  const ports = type === "target" ? inputs : outputs;
   const ids = new Set<string>();
   for (const edge of edges) {
     const [nodeId, portId] = type === "target" ? [edge.target, edge.targetPort] : [edge.source, edge.sourcePort];
@@ -64,9 +73,13 @@ export function nodeName(node: FlowNodeInstance, definition: FlowNodeTypeDefinit
 
 /** A problem as a listing shows it: after its node's name, when it is on a
  * node of a type this version has. */
-export function problemLine(problem: FlowProblem, nodesById: ReadonlyMap<string, FlowNodeInstance>): string {
+export function problemLine(
+  problem: FlowProblem,
+  nodesById: ReadonlyMap<string, FlowNodeInstance>,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): string {
   const node = problem.node === undefined ? undefined : nodesById.get(problem.node);
-  const definition = node && FLOW_NODE_REGISTRY[node.type];
+  const definition = node && definitionOf(node.type, definitions);
   return node && definition ? `${nodeName(node, definition)}: ${problem.message}` : problem.message;
 }
 
@@ -86,13 +99,13 @@ const endsOf = ({ source, sourcePort, target, targetPort }: FlowEdgeInstance): W
 /** What stops a run's node, by node in the graph's order, then each wire
  * naming a node the Flow doesn't have. A node of an unknown type has no pins
  * to check its wires against: the type is its problem. */
-export function flowProblems(graph: FlowGraph): FlowProblem[] {
+export function flowProblems(graph: FlowGraph, definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY): FlowProblem[] {
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
   const zones = zoneProblems(graph, flowZones(graph));
   const looped = nodesInLoops(graph, nodesById);
   const problems: FlowProblem[] = [];
   for (const node of graph.nodes) {
-    if (!FLOW_NODE_REGISTRY[node.type]) {
+    if (!definitionOf(node.type, definitions)) {
       problems.push({
         code: "unknownType",
         node: node.id,
@@ -100,7 +113,7 @@ export function flowProblems(graph: FlowGraph): FlowProblem[] {
       });
       continue;
     }
-    for (const pin of missingPortIds(node, graph.edges, "target")) {
+    for (const pin of missingPortIds(node, graph.edges, "target", definitions)) {
       problems.push({
         code: "missingInput",
         node: node.id,
@@ -108,7 +121,7 @@ export function flowProblems(graph: FlowGraph): FlowProblem[] {
         message: `a wire goes into "${pin}", a pin it doesn't have.`,
       });
     }
-    for (const pin of missingPortIds(node, graph.edges, "source")) {
+    for (const pin of missingPortIds(node, graph.edges, "source", definitions)) {
       problems.push({
         code: "missingOutput",
         node: node.id,
@@ -117,7 +130,7 @@ export function flowProblems(graph: FlowGraph): FlowProblem[] {
       });
     }
     for (const edge of graph.edges) {
-      if (edge.target === node.id) problems.push(...mismatch(edge, nodesById));
+      if (edge.target === node.id) problems.push(...mismatch(edge, nodesById, definitions));
     }
     const zone = zones.get(node.id);
     if (zone !== undefined) problems.push({ code: "zone", node: node.id, message: zone });
@@ -141,13 +154,17 @@ export function flowProblems(graph: FlowGraph): FlowProblem[] {
 
 // A wire between pins of two types: a run fails its node once a value of the
 // other type arrives on it.
-function mismatch(edge: FlowEdgeInstance, nodesById: ReadonlyMap<string, FlowNodeInstance>): FlowProblem[] {
+function mismatch(
+  edge: FlowEdgeInstance,
+  nodesById: ReadonlyMap<string, FlowNodeInstance>,
+  definitions: FlowNodeDefinitions,
+): FlowProblem[] {
   const source = nodesById.get(edge.source);
   const target = nodesById.get(edge.target);
-  const from = source && nodePorts(source).outputs.find((port) => port.id === edge.sourcePort);
-  const into = target && nodePorts(target).inputs.find((port) => port.id === edge.targetPort);
+  const from = source && nodePorts(source, definitions).outputs.find((port) => port.id === edge.sourcePort);
+  const into = target && nodePorts(target, definitions).inputs.find((port) => port.id === edge.targetPort);
   if (!source || !from || !into || flowPortTypesCompatible(from.type, into.type)) return [];
-  const sourceName = source.label || FLOW_NODE_REGISTRY[source.type]?.label;
+  const sourceName = source.label || definitionOf(source.type, definitions)?.label;
   return [
     {
       code: "typeMismatch",
@@ -215,8 +232,11 @@ function nodesInLoops(graph: FlowGraph, nodesById: ReadonlyMap<string, FlowNodeI
  *
  * A whole-number field holding anything but one written as text reads as
  * unset too, or fails its node. */
-export function flowAuthoringProblems(graph: FlowGraph): FlowProblem[] {
-  const problems = flowProblems(graph);
+export function flowAuthoringProblems(
+  graph: FlowGraph,
+  definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
+): FlowProblem[] {
+  const problems = flowProblems(graph, definitions);
   const nodesById = new Map<string, FlowNodeInstance>();
   for (const node of graph.nodes) {
     if (nodesById.has(node.id)) {
@@ -232,7 +252,7 @@ export function flowAuthoringProblems(graph: FlowGraph): FlowProblem[] {
   const wired = new Set<string>();
   for (const edge of graph.edges) {
     const target = nodesById.get(edge.target);
-    if (!nodesById.has(edge.source) || !target || !FLOW_NODE_REGISTRY[target.type]) continue;
+    if (!nodesById.has(edge.source) || !target || !definitionOf(target.type, definitions)) continue;
     const input = `${edge.target}\0${edge.targetPort}`;
     if (wired.has(input)) {
       problems.push({
@@ -246,7 +266,7 @@ export function flowAuthoringProblems(graph: FlowGraph): FlowProblem[] {
   }
 
   for (const node of graph.nodes) {
-    const definition = FLOW_NODE_REGISTRY[node.type];
+    const definition = definitionOf(node.type, definitions);
     if (!definition) continue;
     const widgets = definition.inputWidgets ?? [];
     for (const key of Object.keys(node.config)) {

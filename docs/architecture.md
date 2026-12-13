@@ -212,7 +212,7 @@ Every modal opens through the dialog service, which owns focus, scrims and stack
 
 ## Flow execution
 
-The scheduler and node executors belong to `src/protocol/`. Executors import neither DOM nor transport. Environmental operations arrive through the run context, including a `SandboxPort` for capabilities and an image decoder. New environmental needs extend that context.
+The Flow library is everything `src/protocol/flowLibrary.ts` reaches: parsing, analysis, preparation, execution and the built-in nodes. Neither its code nor its types reach the server, the UI, the DOM or a Node-only module. Disk, prompts, grants, model transport and image decoding stay with the host and arrive through the run context, including a `SandboxPort` for capabilities. New environmental needs extend that context. Analysis, preparation and the run read node types from the registry the analysis was given, never from the built-in table.
 
 The port is transport, **not a permission boundary**. The server enforces grants; the canvas prompts people. Headless callers use existing grants only.
 

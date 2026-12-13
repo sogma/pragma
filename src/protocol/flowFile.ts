@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { parse } from "node-html-parser";
 import { canonicalize } from "./canonical.ts";
 import { emptyGraph, readGraph } from "./flowGraph.ts";
@@ -8,23 +8,6 @@ import type { FlowFile, FlowGraph } from "./types.ts";
 
 export function emptyFlowFile(html: string): FlowFile {
   return { version: "1.0", graph: emptyGraph(), html };
-}
-
-/** Graceful-fallback reader: a missing, empty, or malformed `.flow.html` file
- * — or one missing its graph block — never throws, it just reads as an empty
- * graph.
- *
- * For callers that never save what they read. One that saves parses the
- * text itself, below, which tells blank from unreadable. */
-export async function readFlowFile(filePath: string): Promise<FlowFile> {
-  let html: string;
-  try {
-    html = await readFile(filePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return emptyFlowFile("");
-    throw error;
-  }
-  return parseFlowFile(html) ?? emptyFlowFile(html);
 }
 
 /** Blank text, or a blank graph block, is a new, empty graph; non-blank text
@@ -87,7 +70,8 @@ export function capabilityDigest(graph: FlowGraph): string {
     )
     .sort(byId);
   const { viewport, runAppModeOrder, runAppModeSize, appModeActive, ...rest } = graph;
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalize({ ...rest, nodes, edges: [...graph.edges].sort(byId) })))
-    .digest("hex");
+  // Not node:crypto, which a browser lacks, nor Web Crypto, which is async
+  // and missing from a page served over plain http.
+  const text = JSON.stringify(canonicalize({ ...rest, nodes, edges: [...graph.edges].sort(byId) }));
+  return bytesToHex(sha256(new TextEncoder().encode(text)));
 }
