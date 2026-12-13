@@ -21,6 +21,7 @@ import {
   visiblePropertyTypes,
 } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
+import { inspectFlow } from "./flowInspection.ts";
 import { FlowAlreadyRunningError, FlowUnreadableError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
 import { spaceIdOf } from "./generationLog.ts";
 import { readGenerations } from "./generationsTool.ts";
@@ -61,6 +62,8 @@ function decodeSpacePath(segments: string[]): string | undefined {
   }
   return decoded.length > 0 ? decoded.join("/") : undefined;
 }
+
+const RUN_BODY = 'The body must be JSON: { "inputs": { "<nodeId>.<field>": value } }.';
 
 /** A run's inputs from its JSON body, `{ "inputs": { … } }`. An empty body is
  * no inputs; anything else malformed is undefined, and refused. */
@@ -202,12 +205,13 @@ export async function handleRestRequest(
       return true;
     }
 
-    // POST <path>/run is the one action on a document. Writes will be PUT, so
-    // the method is what keeps this unambiguous on a variable-length path: a
-    // document literally named `run` is written at the same URL this runs
-    // `a/b` at, and only the verb tells them apart.
+    // POST <path>/run and POST <path>/inspect are the actions on a document.
+    // Writes will be PUT, so the method is what keeps this unambiguous on a
+    // variable-length path: a document literally named `run` is written at
+    // the same URL this runs `a/b` at, and only the verb tells them apart.
     const isRun = method === "POST" && segments.at(-1) === "run";
-    const relativePath = decodeSpacePath(segments.slice(1, isRun ? -1 : undefined));
+    const isInspect = method === "POST" && segments.at(-1) === "inspect";
+    const relativePath = decodeSpacePath(segments.slice(1, isRun || isInspect ? -1 : undefined));
 
     if (relativePath === undefined) {
       send(res, 400, { error: "Malformed path" });
@@ -237,6 +241,28 @@ export async function handleRestRequest(
       return true;
     }
 
+    // Inspecting reads, so a read-only token may, whatever the flow's leave
+    // to run unattended. It takes the body a run takes.
+    if (isInspect) {
+      if (!(await isVisible(spaceRoot, relativePath))) {
+        notFound(res, relativePath);
+        return true;
+      }
+      if (!isFlowFile(relativePath)) {
+        send(res, 400, { error: `${relativePath} is not a Flow.` });
+        return true;
+      }
+      const inputs = parseRunInputs(body);
+      if (!inputs) {
+        send(res, 400, { error: RUN_BODY });
+        return true;
+      }
+      const inspection = await inspectFlow(spaceRoot, relativePath, inputs);
+      if (!inspection) notFound(res, relativePath);
+      else send(res, 200, inspection);
+      return true;
+    }
+
     if (isRun) {
       // Running is not reading: a flow can spend model budget and, with
       // Write Note or Add Row nodes, change the space.
@@ -256,7 +282,7 @@ export async function handleRestRequest(
       }
       const inputs = parseRunInputs(body);
       if (!inputs) {
-        send(res, 400, { error: 'The body must be JSON: { "inputs": { "<nodeId>.<field>": value } }.' });
+        send(res, 400, { error: RUN_BODY });
         return true;
       }
       // A client that disconnects before the answer stops the run with it.

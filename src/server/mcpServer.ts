@@ -15,6 +15,7 @@ import { FlowInputError } from "../protocol/flowInputs.ts";
 import { isFlowFile } from "../protocol/types.ts";
 import { agentReader, isVisible, visiblePaths, visiblePropertyTypes } from "./agentSurface.ts";
 import type { AuthorizedRequest } from "./apiServer.ts";
+import { inspectFlow } from "./flowInspection.ts";
 import {
   FlowAlreadyRunningError,
   type FlowRunOutcome,
@@ -37,6 +38,15 @@ import { pragmaVersion } from "./version.ts";
 // these produce, rather than the surface inventing a second encoding.
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 const refusal = (value: string) => ({ ...text(value), isError: true });
+
+// One input shape for a run and its inspection, so an inspection takes
+// exactly what the run would.
+const flowInputs = z
+  .record(z.string(), z.union([z.string(), z.boolean(), z.number().int()]))
+  .optional()
+  .describe(
+    "Values by input name (<nodeId>.<field>). A boolean input takes true or false, an integer input a whole number; the rest take strings.",
+  );
 
 // A run's results as MCP content: the JSON summary, with each image result,
 // a prompt's images included, replaced by a pointer to an image block after
@@ -157,6 +167,23 @@ function createSpaceMcpServer(
     async () => text(JSON.stringify(await runnableFlows(spaceRoot), null, 2)),
   );
 
+  server.registerTool(
+    "inspect_flow",
+    {
+      title: "Inspect a flow",
+      description:
+        "Checks a flow without running it: the problems its file holds, each with a code and the node, wire, pin or field it is on; whether the given inputs would be taken; and what a run would still be checked for: whether it may run unattended and each permission it needs. Starts no node and spends nothing.",
+      inputSchema: {
+        path: z.string().describe("Space-relative path of the flow."),
+        inputs: flowInputs,
+      },
+    },
+    async ({ path: relativePath, inputs }) => {
+      const inspection = isFlowFile(relativePath) ? await inspectFlow(spaceRoot, relativePath, inputs) : undefined;
+      return inspection ? text(JSON.stringify(inspection, null, 2)) : refusal(`No such flow: ${relativePath}`);
+    },
+  );
+
   if (spec) {
     server.registerTool(
       "read_pragma_spec",
@@ -181,12 +208,7 @@ function createSpaceMcpServer(
           "Runs a flow listed by list_runnable_flows and returns its outputs. Inputs apply to this run only and are never saved. A run stops after five minutes.",
         inputSchema: {
           path: z.string().describe("Space-relative path of the flow, as listed by list_runnable_flows."),
-          inputs: z
-            .record(z.string(), z.union([z.string(), z.boolean(), z.number().int()]))
-            .optional()
-            .describe(
-              "Values by input name (<nodeId>.<field>). A boolean input takes true or false, an integer input a whole number; the rest take strings.",
-            ),
+          inputs: flowInputs,
         },
       },
       // An SDK client gives up after 60 s by default; either way it goes —

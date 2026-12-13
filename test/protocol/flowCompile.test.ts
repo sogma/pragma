@@ -46,6 +46,23 @@ const item: Record<string, PortValue> = {
 
 const ids = (graph: FlowGraph) => graph.nodes.map((each) => each.id).sort();
 
+describe("analyzing a document", () => {
+  // Found, not refused: a run fails only the nodes it reaches.
+  it("holds every problem the file has, a disabled branch's and a text-only one's included", () => {
+    const graph: FlowGraph = {
+      nodes: [{ ...node("off", "showText"), mode: "disabled" }, node("ghost", "futureNode"), node("off", "text")],
+      edges: [],
+    };
+    const analysis = analyzeFlow(graph);
+    expect(analysis.problems.map(({ code, node }) => [code, node])).toEqual([
+      ["unknownType", "ghost"],
+      ["duplicateId", "off"],
+    ]);
+    expect(analysis.leftOut.has("off")).toBe(true);
+    expect(analyzeFlow(zoned).problems).toEqual([]);
+  });
+});
+
 describe("preparing every node's run", () => {
   it("runs the whole document, its zone looping", () => {
     const prepared = prepareRun(analyzeFlow(zoned), { flowPath: "t.flow.html", target: { kind: "all" } });

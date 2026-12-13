@@ -91,6 +91,7 @@ describe("the space's MCP surface", () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "describe_space",
+      "inspect_flow",
       "list_runnable_flows",
       "list_space_file_links",
       "list_space_files",

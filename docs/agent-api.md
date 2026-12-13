@@ -63,12 +63,13 @@ MCP is for agent harnesses. A caller that is not one — a script, a workflow to
 | `GET /spec` | The sections of Pragma's spec, and its node categories |
 | `GET /spec/<section>` | One section of it, by heading anchor |
 | `POST /files/<path>/run` | Run a runnable document, returning its results |
+| `POST /files/<path>/inspect` | Check a flow without running it: its problems, and what a run of it would meet |
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4319/files/README.md
 ```
 
-One namespace: a flow *is* a file, so it runs at its own path rather than through a parallel `/flows/`. **Running is not reading** — a flow can spend model budget and, with Write Note, Add to Note or Add Row nodes, change the space — so `/run` refuses a read-only token, while every `GET` serves one. A document that exists but cannot be run is refused with a 400 naming that, rather than a 404 pretending it is absent.
+One namespace: a flow *is* a file, so it runs at its own path rather than through a parallel `/flows/`. **Running is not reading** — a flow can spend model budget and, with Write Note, Add to Note or Add Row nodes, change the space — so `/run` refuses a read-only token, while every `GET` and `/inspect` serve one. A document that exists but cannot be run is refused with a 400 naming that, rather than a 404 pretending it is absent.
 
 A flow also has to be **allowed to run unattended** — Allow in that flow's Permissions, in the editor — or `/run` refuses it with a 403. That leave is per flow, lasts the number of days picked when allowing it or until revoked, and is withdrawn by any change to what the flow does. After its last day `/run` refuses the flow the same way, naming that day. A run stops after five minutes, or as soon as its caller disconnects or cancels; nodes still running then fail naming why. A flow runs once at a time: a second run while one is going is a 409.
 
@@ -79,6 +80,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   -d '{"inputs": {"join-1.text_1": "hello"}}' \
   http://127.0.0.1:4319/files/greet.flow.html/run
 ```
+
+`/inspect` takes the same body and runs nothing: see **Inspecting a flow**, under Tools.
 
 ## Tools
 
@@ -94,6 +97,7 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 | `list_runnable_flows` | The flows allowed to run unattended, with their inputs and outputs |
 | `read_generations` | The generation log's recent Flow runs, as text, for one Flow or node, or only those that failed |
 | `read_pragma_spec` | One section of Pragma's spec, by heading anchor |
+| `inspect_flow` | Checks one without running it: its problems, whether given inputs would be taken, and what a run would still be checked for |
 | `run_flow` | Runs one, with optional inputs, returning its outputs; image outputs come back as images |
 
 **Visible** is narrower than "inside the space", and the same in every tool. A dot-prefixed folder never appears — so `.trash/` and `.git/` are not listed — and a document with `visibility: private` in its frontmatter, or frontmatter that doesn't parse, is excluded from listing, search, and reading alike. What a tool will not list it will not read: naming such a path directly answers the same "no such document" as naming one that does not exist.
@@ -101,6 +105,14 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 Raster images, video, PDFs and LUTs are listed but not readable as text, and a search returns a bounded number of matches. A `tag:name` term in a search keeps the documents carrying that tag or one nested under it; a query of tags alone returns where each document writes them, a tag among its properties as `{ "path", "tag" }` in place of a line. Files in a folder the space lists as presets, such as templates, are listed and read but never searched. A note's section is named by its heading or that heading's anchor and comes with its subsections; a link is counted only between visible files.
 
 **The generation log** is what the space's Flows sent to their models and got back over the last 7 days, kept on this machine and never in the space: each run's start and end, each call's prompt, values, settings, files sent, reply or files made, errors, cost and time, and the files the run read. A Flow's runs are listed only where the Flow is visible, and a run that read a file this token can't see, or a call that sent one, comes without its prompts and replies. Keys and tokens in a provider's error are taken out before a line is kept. The copilot's own calls are not served here. The log is turned off with Log generations in Settings → AI Models: while it is off nothing is kept, the tool says so, `GET /generations` answers `keeping: false`, and nothing kept before is served.
+
+**Inspecting a flow** reads it as a run would and runs nothing: no node starts, nothing is spent or written, no run is logged and no permission is asked for, so any token may inspect a visible flow, allowed to run unattended or not. The answer is the same in both encodings:
+
+- `nodes`, and the flow's `inputs` and `outputs` as `/runnable` lists them. An empty flow answers `nodes: 0` and no problems.
+- `problems`, each with a `code`, the `node`, `wire`, `pin` or `field` it is on, and a `message`. `appliesToRun` is false where a run leaves the node out because a node before it is disabled. A flow with problems still runs: a run fails only the nodes they stop, and what those feed.
+- `run`: an `inputError` where a run would refuse the inputs given, whether the flow may run `unattended`, and each permission it asks for under `capabilities`, with whether it is `granted`. A run checks these again as it goes, with what only arrives on its wires: values, and paths a wire brings.
+
+A file that isn't read as a Flow answers its `path` and one problem, `unreadable`. Codes keep their names: `unknownType`, `missingInput`, `missingOutput`, `missingNode`, `typeMismatch`, `zone` and `loop` are what a run fails a node for; `duplicateId`, `twoWires`, `unknownKey`, `checkbox` and `integer` are what only a file written as text holds.
 
 **The spec** is `protocol.md` and its Flow node catalog, `flow-nodes.md`, as this install ships them — the formats and rules a space's documents follow — not space content, so it reads the same to every token. A section comes with its subsections, and any heading's anchor names one, a node type's being its type id, so a model can follow the spec's own links.
 

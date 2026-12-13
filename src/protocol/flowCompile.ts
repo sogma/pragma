@@ -12,6 +12,7 @@ import {
   runCapabilities,
   wiredOutputs,
 } from "./flowNodes.ts";
+import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
 import { type FlowZone, flowZones, zoneProblems } from "./flowZones.ts";
 import type { FlowCapabilityDeclaration, FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "./types.ts";
 
@@ -25,6 +26,9 @@ export interface FlowAnalysis {
   // Each node a run leaves out, mapped to the disabled node it traces back to.
   leftOut: ReadonlyMap<string, string>;
   zones: ReadonlyMap<string, FlowZone>;
+  // Every problem the file holds, a disabled branch's included; a run still
+  // fails only the nodes it reaches, so none of these refuses a run.
+  problems: readonly FlowProblem[];
 }
 
 export function analyzeFlow(graph: FlowGraph): FlowAnalysis {
@@ -33,6 +37,7 @@ export function analyzeFlow(graph: FlowGraph): FlowAnalysis {
     nodesById: new Map(graph.nodes.map((node) => [node.id, node])),
     leftOut: nodesLeftOut(graph),
     zones: flowZones(graph),
+    problems: flowAuthoringProblems(graph),
   };
 }
 

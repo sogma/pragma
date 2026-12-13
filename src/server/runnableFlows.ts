@@ -5,16 +5,27 @@ import path from "node:path";
 import { capabilityDigest, readFlowFile } from "../protocol/flowFile.ts";
 import { type FlowRunInput, type FlowRunOutput, flowRunInputs, flowRunOutputs } from "../protocol/flowInputs.ts";
 import { metadataText } from "../protocol/metadata.ts";
-import { isFlowFile } from "../protocol/types.ts";
+import { type FlowGraph, isFlowFile } from "../protocol/types.ts";
 import { visiblePaths } from "./agentSurface.ts";
 import { isUnattendedGranted } from "./grants.ts";
 
-export interface RunnableFlow {
+/** What a flow takes and gives, by the names a run's inputs and results use. */
+export interface FlowSignature {
+  inputs: Omit<FlowRunInput, "nodeId" | "field">[];
+  outputs: Omit<FlowRunOutput, "nodeId" | "port">[];
+}
+
+export interface RunnableFlow extends FlowSignature {
   path: string;
   name: string;
   description: string;
-  inputs: Omit<FlowRunInput, "nodeId" | "field">[];
-  outputs: Omit<FlowRunOutput, "nodeId" | "port">[];
+}
+
+export function flowSignature(graph: FlowGraph): FlowSignature {
+  return {
+    inputs: flowRunInputs(graph).map(({ name, label, type }) => ({ name, label, type })),
+    outputs: flowRunOutputs(graph).map(({ name, label }) => ({ name, label })),
+  };
 }
 
 export async function runnableFlows(spaceRoot: string): Promise<RunnableFlow[]> {
@@ -30,8 +41,7 @@ export async function runnableFlows(spaceRoot: string): Promise<RunnableFlow[]> 
       path: relativePath,
       name: flow.name ?? "",
       description: metadataText(flow.metadata, "description") ?? "",
-      inputs: flowRunInputs(flow.graph).map(({ name, label, type }) => ({ name, label, type })),
-      outputs: flowRunOutputs(flow.graph).map(({ name, label }) => ({ name, label })),
+      ...flowSignature(flow.graph),
     });
   }
   return runnable;
