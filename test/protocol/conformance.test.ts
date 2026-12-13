@@ -1,19 +1,28 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { SandboxReadResult } from "../../src/protocol/api.ts";
-import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
-import type { NodeExecutionContext, PortValue, SandboxPort } from "../../src/protocol/flowExecutors.ts";
-import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
-import { fingerprintOf, type RunResult, runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
-import { flowZones } from "../../src/protocol/flowZones.ts";
-import { formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import {
+  analyzeFlow,
+  BUILT_IN_NODES,
+  type FlowGraph,
+  fingerprintOf,
+  formatRootedPath,
+  type NodeExecutionContext,
+  type PortValue,
+  parseRootedPath,
+  prepareRun,
+  type RunResult,
+  runPrepared,
+  type SandboxPort,
+  type SandboxReadResult,
+} from "../../src/protocol/flowLibrary.ts";
+// The host's own Table reader: a Table's format is outside the Flow library.
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
-import type { FlowGraph } from "../../src/protocol/types.ts";
 
 // Every case in conformance/flows/ run through Pragma's own runner, with a
 // host built from the case as its README says: the reference must pass every
-// vector it publishes.
+// vector it publishes. The runner is reached through the library's public
+// entry alone, so a host embedding it can run every vector too.
 
 const FOLDER = path.join(import.meta.dirname, "..", "..", "conformance", "flows");
 
@@ -226,7 +235,11 @@ async function run(spec: Case) {
           ]),
         )
       : undefined;
-    result = await runFlow(graph, host.context, undefined, given, host.recall);
+    const prepared = prepareRun(analyzeFlow(graph), {
+      flowPath: host.context.flowPath,
+      target: { kind: "all", ...(given ? { given } : {}) },
+    });
+    result = await runPrepared(prepared, host.context, undefined, host.recall);
   } else {
     const target =
       spec.run.target === "node"
@@ -277,7 +290,9 @@ describe("the Flow conformance vectors", () => {
     const spec = JSON.parse(readFileSync(path.join(FOLDER, file), "utf8")) as Case;
 
     it(`${file}: ${spec.description}`, async () => {
-      const used = new Set(spec.graph.nodes.map((node) => node.type).filter((type) => FLOW_NODE_REGISTRY[type]));
+      const used = new Set(
+        spec.graph.nodes.map((node) => node.type).filter((type) => Object.hasOwn(BUILT_IN_NODES, type)),
+      );
       expect([...used].sort()).toEqual([...spec.nodeTypes].sort());
 
       const { result, calls, most } = await run(spec);
@@ -289,7 +304,8 @@ describe("the Flow conformance vectors", () => {
       if (!result) throw new Error("The run was declined");
 
       // A zone's nodes are given per item, unless the zone ran none.
-      const ran = [...flowZones(spec.graph).values()].filter((zone) => result.zones?.has(zone.forEach));
+      const { zones } = analyzeFlow(spec.graph);
+      const ran = [...zones.values()].filter((zone) => result.zones?.has(zone.forEach));
       const members = new Set(ran.flatMap((zone) => [...zone.members]));
       const nodes: Record<string, Outcome | undefined> = {};
       for (const node of spec.graph.nodes) {
@@ -301,7 +317,7 @@ describe("the Flow conformance vectors", () => {
 
       const items: Record<string, (Record<string, Outcome> | null)[]> = {};
       for (const [forEach, expected] of Object.entries(spec.expect.items ?? {})) {
-        const zone = flowZones(spec.graph).get(forEach);
+        const zone = zones.get(forEach);
         items[forEach] = (result.zones?.get(forEach)?.items ?? []).map((item, at) => {
           if (!item) return null;
           const shown: Record<string, Outcome> = {};

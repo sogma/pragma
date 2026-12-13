@@ -111,6 +111,26 @@ try {
   for (const file of [...READ_LATER, ...NOTICES])
     check(existsSync(path.join(installed, file)), `The package has no ${file}.`);
 
+  // The spec sends a runner's author to the Flow conformance vectors by a
+  // relative link, so the installed spec's link has to land on them, and every
+  // case their index lists has to ship beside it.
+  const spec = readFileSync(path.join(installed, "docs", "protocol.md"), "utf8");
+  const links = [...spec.matchAll(/\]\((\.\.\/conformance\/[^)#\s]+)/g)].map((match) => match[1]);
+  check(links.length > 0, "The installed spec links to no conformance vectors.");
+  for (const link of links)
+    check(
+      existsSync(path.join(installed, "docs", link)),
+      `The installed spec links to ${link}, which the package lacks.`,
+    );
+  const vectors = path.join(installed, "conformance", "flows");
+  const { cases } = JSON.parse(readFileSync(path.join(vectors, "index.json"), "utf8"));
+  check(cases.length > 0, "The package's Flow conformance vectors list no case.");
+  for (const file of cases)
+    check(
+      existsSync(path.join(vectors, file)),
+      `The package's Flow conformance vectors lack ${file}, which their index lists.`,
+    );
+
   console.log(`${NAME}@${version} installs, reports its version, makes a space, serves the app and its routes.`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

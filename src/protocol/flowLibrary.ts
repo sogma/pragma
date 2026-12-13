@@ -3,6 +3,7 @@
 // stay with the host, which reaches a run through its context, so nothing
 // this module reaches may import the server, the UI or a Node-only module
 // (test/protocol/flowLibrary.test.ts enforces it).
+export type { SandboxReadResult } from "./api.ts";
 export {
   analyzeFlow,
   type FlowAnalysis,
@@ -33,6 +34,7 @@ export { type FlowNodeCategory, type FlowNodeTypeDefinition, nodePorts } from ".
 export { type FlowProblem, type FlowProblemCode, problemLine } from "./flowProblems.ts";
 export { BUILT_IN_NODES, type FlowNodeEntry, type FlowNodeRegistry } from "./flowRegistry.ts";
 export {
+  fingerprintOf,
   type ItemRun,
   type Recall,
   type RunFailureReason,
@@ -41,6 +43,8 @@ export {
   runPrepared,
   type ZoneRun,
 } from "./flowRuntime.ts";
+export type { FlowZone } from "./flowZones.ts";
+export { formatRootedPath, parseRootedPath, type RootedPath } from "./rootedPath.ts";
 export {
   type FlowCapabilityDeclaration,
   type FlowEdgeInstance,
