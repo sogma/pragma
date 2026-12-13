@@ -2,7 +2,7 @@
 
 Pragma's protocol defines document formats, path and context resolution, the `pragma` client, execution, and authority across independent hosts. The [Flow node catalog](flow-nodes.md) is part of the same contract. Every statement in either should hold for a second implementation written from scratch.
 
-Sections specify required behavior, defaults, choices, and refusals. Examples illustrate storage. [Reference implementation](#reference-implementation) maps Pragma's own source; [Architecture](architecture.md) describes its boundaries.
+Sections specify required behavior, defaults, choices, and refusals. Examples illustrate storage. [Reference implementation](#reference-implementation) maps Pragma's own source; [Architecture](https://github.com/sogma/pragma/blob/main/docs/architecture.md) describes its boundaries.
 
 Copyright © 2026 SGM DevNet LLC and contributors. This document and the Flow node catalog are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and their examples are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
@@ -51,7 +51,7 @@ Open tabs, folder folds, grants, and library locations are host state and stay o
 
 - In each directory: `_structure.json` for manual order and `_properties.json` for [folder order](#folder-order) and, in a scope's folder, [property types](#property-types).
 - At the space root: `_tags.json` for [declared tags](#declared-tags), `_libraries.json` for [libraries](#addresses-and-libraries), and `_presets.json` for [presets](#presets).
-- In each site folder: `_site.json` and `_queue.json` (see [Publishing](publishing.md)).
+- In each site folder: `_site.json` and `_queue.json` (see [Publishing](https://github.com/sogma/pragma/blob/main/docs/publishing.md)).
 
 A leading underscore marks a name Pragma gives meaning, visible where a dot would hide it. This is a convention, not a reserved namespace.
 
@@ -1089,7 +1089,7 @@ Two mechanisms touch a document, deliberately unrelated:
 
 This section describes Pragma's own implementation. Source locations and configuration choices guide readers of that implementation; another host may organize its internals differently.
 
-Pragma's text editor uses CodeMirror. Its provider connections use the kinds `anthropic`, `openai`, `google`, `vercel`, and `chatgpt`, with a base URL and a key or sign-in. The `openai` kind also serves compatible endpoints such as LM Studio and Ollama; `google` is Gemini. Provider configuration is documented in the [configuration reference](../README.md#configuration), and bare-model-id resolution in [Model providers and configuration](architecture.md#model-providers-and-configuration).
+Pragma's text editor uses CodeMirror. Its provider connections use the kinds `anthropic`, `openai`, `google`, `vercel`, and `chatgpt`, with a base URL and a key or sign-in. The `openai` kind also serves compatible endpoints such as LM Studio and Ollama; `google` is Gemini. Provider configuration is documented in the [configuration reference](../README.md#configuration), and bare-model-id resolution in [Model providers and configuration](https://github.com/sogma/pragma/blob/main/docs/architecture.md#model-providers-and-configuration).
 
 The source map below is the only part of this document that names implementation files.
 
