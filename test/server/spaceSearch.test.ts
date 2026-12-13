@@ -1,8 +1,10 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { installPdfTextReader, PdfPasswordError, type PdfTextReader, pdfTextReader } from "../../src/server/pdfText.ts";
 import { searchSpaceContent } from "../../src/server/spaceSearch.ts";
 import { tempDir } from "../support/isolation.ts";
+import { pdfOf } from "../support/pdf.ts";
 
 let space: string;
 
@@ -28,5 +30,93 @@ describe("searchSpaceContent's cap", () => {
   it("says a full cap left lines out without listing a file it shows none of", async () => {
     expect(await shown(5)).toEqual({ files: ["fox-1.md 0", "fox-2.md 0", "a.md 3"], truncated: true });
     expect(await shown(6)).toEqual({ files: ["fox-1.md 0", "fox-2.md 0", "a.md 3", "b.md 1"], truncated: false });
+  });
+});
+
+describe("searchSpaceContent on a PDF", () => {
+  const real = pdfTextReader();
+  afterEach(() => installPdfTextReader(real));
+
+  let pdfSpace: string;
+  beforeEach(() => {
+    pdfSpace = tempDir("pragma-search-pdf-");
+  });
+  const write = (name: string, pages: string[][]) => writeFileSync(path.join(pdfSpace, name), pdfOf(pages));
+  const search = async (query: string) => (await searchSpaceContent(pdfSpace, query, { maxMatches: 100 })).files;
+  // Counts the reads of the real reader, or answers in its place.
+  const counting = (read: PdfTextReader["read"] = real.read) => {
+    const reads: string[] = [];
+    installPdfTextReader({
+      read: (data, options) => {
+        reads.push(String(data.length));
+        return read(data, options);
+      },
+    });
+    return reads;
+  };
+
+  it("matches the lines of its pages, each by its page", async () => {
+    write("paper.pdf", [["An introduction"], ["The otter swam", "nothing here"], [], ["Another OTTER"]]);
+    expect(await search("otter")).toEqual([
+      {
+        path: "paper.pdf",
+        type: "file",
+        named: false,
+        matches: [
+          { page: 2, text: "The otter swam" },
+          { page: 4, text: "Another OTTER" },
+        ],
+      },
+    ]);
+    expect(await search("paper")).toEqual([{ path: "paper.pdf", type: "file", named: true, matches: [] }]);
+  });
+
+  it("reads a PDF once while it is unchanged, and again once it changes", async () => {
+    const reads = counting();
+    write("paper.pdf", [["The otter swam"]]);
+    await search("otter");
+    await search("swam");
+    expect(reads).toHaveLength(1);
+    write("paper.pdf", [["The otter swam away"]]);
+    expect((await search("away"))[0]?.matches).toEqual([{ page: 1, text: "The otter swam away" }]);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("finds a PDF it can't read by its name alone, and reads it again only once it changes", async () => {
+    const reads = counting(async () => {
+      throw new PdfPasswordError();
+    });
+    write("otter.pdf", [["The otter swam"]]);
+    expect(await search("otter")).toEqual([{ path: "otter.pdf", type: "file", named: true, matches: [] }]);
+    await search("swam");
+    expect(reads).toHaveLength(1);
+  });
+
+  it("reads a PDF that timed out again on the next search", async () => {
+    let first = true;
+    const reads = counting(async (data, options) => {
+      if (!first) return real.read(data, options);
+      first = false;
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    });
+    write("paper.pdf", [["The otter swam"]]);
+    expect(await search("otter")).toEqual([]);
+    expect((await search("otter"))[0]?.matches).toEqual([{ page: 1, text: "The otter swam" }]);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("reads no more than a few PDFs at once", async () => {
+    let reading = 0;
+    let most = 0;
+    counting(async () => {
+      reading++;
+      most = Math.max(most, reading);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      reading--;
+      return { pages: ["otter"], pageCount: 1 };
+    });
+    for (const name of ["a", "b", "c", "d", "e", "f", "g"]) write(`${name}.pdf`, [["otter"]]);
+    expect(await search("otter")).toHaveLength(7);
+    expect(most).toBe(4);
   });
 });

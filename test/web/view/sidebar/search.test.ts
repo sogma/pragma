@@ -46,6 +46,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
   const menus = createMenus(commands);
   const search = vi.fn(async (_query: string, _dir: string | undefined) => response);
   const revealLine = vi.fn();
+  const revealPage = vi.fn();
   let activePath: string | undefined;
   const openPath = vi.fn(async (path: string, _options?: OpenOptions) => {
     activePath = path;
@@ -59,7 +60,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
     search,
     show,
     tabs: () => ({ openSpacePath: openPath, openFolder, activePath: () => activePath }),
-    activePane: () => ({ revealLine }) as unknown as EditorPane,
+    activePane: () => ({ revealLine, revealPage }) as unknown as EditorPane,
     showExtensions: () => showExtensions,
   });
   document.body.append(view.panel);
@@ -70,7 +71,7 @@ function setup(response: SpaceSearchResponse = RESPONSE, { showExtensions = fals
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await flush();
   };
-  return { view, commands, menus, search, show, openPath, openFolder, revealLine, input, type };
+  return { view, commands, menus, search, show, openPath, openFolder, revealLine, revealPage, input, type };
 }
 
 const q = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
@@ -227,6 +228,22 @@ describe("search view", () => {
     q(".search-match")[2].click();
     await flush();
     expect(openPath).toHaveBeenCalledWith("cast.table.html", { place: undefined });
+    expect(revealLine).not.toHaveBeenCalled();
+  });
+
+  it("labels a PDF's match by its page, and opens it there with the query found", async () => {
+    const { type, openPath, revealLine, revealPage } = setup({
+      files: [
+        { path: "refs/paper.pdf", type: "file", named: false, matches: [{ page: 2, text: "a fox in the margin" }] },
+      ],
+      truncated: false,
+    });
+    await type("fox");
+    expect(q(".search-match-label").map((label) => label.textContent)).toEqual(["Page 2"]);
+    q(".search-match")[0].click();
+    await flush();
+    expect(openPath).toHaveBeenCalledWith("refs/paper.pdf", { place: undefined });
+    expect(revealPage).toHaveBeenCalledWith("refs/paper.pdf", 2, "fox");
     expect(revealLine).not.toHaveBeenCalled();
   });
 

@@ -327,6 +327,12 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   let zoom = { percent: 100, fit: true };
   // Session memory only: where the reader left each document.
   const locations = new Map<string, PdfLocation>();
+  // The tab the pane was last handed, before its bytes have come.
+  let shownPath: string | undefined;
+  // A page to go to and find on, asked of a document still opening. Applied
+  // only once PDF.js has opened its pages: before that, the place the reader
+  // left the document is still to be restored, and would move the view off it.
+  let reveal: { path: string; page: number; text: string } | undefined;
 
   function command(data: Record<string, unknown>, transfer: Transferable[] = []): void {
     frame.contentWindow?.postMessage({ source: "pragma-host", ...data }, "*", transfer);
@@ -335,6 +341,14 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
   function showMessage(text: string | undefined): void {
     message.textContent = text ?? "";
     message.hidden = text === undefined;
+  }
+
+  function applyReveal(): void {
+    if (!reveal || reveal.path !== current?.path || page === 0) return;
+    const { page: target, text } = reveal;
+    reveal = undefined;
+    command({ type: "page", page: target });
+    find.open(text);
   }
 
   function drawReadout(): void {
@@ -455,6 +469,7 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
         page = data.page as number;
         pageCard.follow(page);
         drawReadout();
+        applyReveal();
         return;
       case "scale":
         if (typeof data.scale === "number")
@@ -501,6 +516,7 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
       }
       case "error":
         if (!current) return;
+        reveal = undefined;
         showMessage(
           data.reason === "password"
             ? "This PDF is password-protected, which the viewer doesn't support yet."
@@ -536,6 +552,8 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
     inspector: details.section,
     async setInput(tab, ctx) {
       if (tab.kind !== "pdf") throw new Error(`the PDF pane can't show a "${tab.kind}" tab`);
+      if (tab.path !== shownPath) reveal = undefined;
+      shownPath = tab.path;
       current = undefined;
       resetView();
       find.show(tab.path);
@@ -560,6 +578,8 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
     },
     clearInput() {
       current = undefined;
+      shownPath = undefined;
+      reveal = undefined;
       find.show(undefined);
       resetView();
       showMessage(undefined);
@@ -585,6 +605,11 @@ export function createPdfPane(deps: PdfPaneDeps): PdfPane {
     },
     canGoToPage: () => pages > 0,
     goToPage: () => pageCard.open(page || 1, pages),
+    revealPage(path, target, text) {
+      if (path !== shownPath) return;
+      reveal = { path, page: target, text };
+      applyReveal();
+    },
     findable: () => (pages > 0 ? "find" : undefined),
     openFind: () => find.open(),
     hasTransient: () => pageCard.isOpen() || find.isOpen(),

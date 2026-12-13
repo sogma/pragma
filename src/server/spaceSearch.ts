@@ -22,6 +22,7 @@ import { readSearchQuery } from "../protocol/searchQuery.ts";
 import { readTableFile } from "../protocol/tableFile.ts";
 import { isTagOrNested } from "../protocol/tags.ts";
 import {
+  fileKindForPath,
   hasKnownKind,
   isClassFile,
   isFlowFile,
@@ -31,6 +32,7 @@ import {
 } from "../protocol/types.ts";
 import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
 import { isSearchableFile, treeEntries } from "./tree.ts";
@@ -111,6 +113,12 @@ export function matchingLines(content: string, needle: string): { line: number; 
   return content
     .split("\n")
     .flatMap((text, index) => (text.toLowerCase().includes(lowered) ? [{ line: index + 1, text: text.trim() }] : []));
+}
+
+async function pdfHits(filePath: string, needle: string): Promise<SpaceSearchHit[]> {
+  return (await pdfPages(filePath)).flatMap((text, index) =>
+    matchingLines(text, needle).map((line) => ({ page: index + 1, text: line.text })),
+  );
 }
 
 async function textHits(filePath: string, needle: string): Promise<SpaceSearchHit[]> {
@@ -212,7 +220,9 @@ export async function searchSpaceContent(
   const named = entries.filter(isNamed);
   const unnamed = entries.filter((entry) => entry.type === "file" && kept(entry) && !isNamed(entry));
 
+  const isPdf = (entry: SpaceTreeNode) => entry.type === "file" && fileKindForPath(entry.path) === "pdf";
   const hitsOf = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
+    if (isPdf(entry)) return needle ? pdfHits(path.join(spaceRoot, entry.path), needle) : [];
     if (entry.type === "directory" || !isSearchableFile(entry.path)) return [];
     const tags = tagged?.get(entry.path);
     return tags && !needle
@@ -230,6 +240,12 @@ export async function searchSpaceContent(
     if (hits.length > taken.length) truncated = true;
     return taken;
   };
+
+  // Every PDF starts reading now, a few at a time, rather than one by one as
+  // the walk reaches it.
+  for (const entry of [...shownNamed, ...unnamed]) {
+    if (isPdf(entry) && needle) void pdfPages(path.join(spaceRoot, entry.path));
+  }
 
   const files: SpaceSearchFile[] = [];
   for (const entry of shownNamed) {

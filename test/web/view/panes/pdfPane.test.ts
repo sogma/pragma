@@ -419,3 +419,55 @@ describe("the PDF pane's Go to page", () => {
     expect(pane.hasTransient?.()).toBe(false);
   });
 });
+
+describe("the PDF pane's reveal of a Search match", () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  // The page command, then each find, in the order the frame was sent them.
+  const revealed = (posted: ReturnType<typeof setup>["posted"]) =>
+    posted.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.type === "page" || message.type === "find")
+      .map((message) => (message.type === "page" ? `page ${message.page}` : `find ${message.query}`));
+
+  it("waits for the document to open its pages, then goes to the page and finds from there", async () => {
+    const { pane, send, posted } = setup();
+    document.body.append(pane.toolbarAside as HTMLElement);
+    await pane.setInput(tab, current);
+    pane.revealPage?.(tab.path, 7, "otter");
+    await boot(send);
+    send({ type: "loaded", pages: 12, title: "", author: "" });
+    expect(revealed(posted)).toEqual([]);
+    // Where the reader left it is restored first, then the reveal moves on.
+    send({ type: "page", page: 3 });
+    expect(revealed(posted)).toEqual(["page 7", "find otter"]);
+    send({ type: "page", page: 7 });
+    expect(revealed(posted)).toEqual(["page 7", "find otter"]);
+  });
+
+  it("goes at once in a document already open, and never in another file's", async () => {
+    const { pane, send, posted } = setup();
+    document.body.append(pane.toolbarAside as HTMLElement);
+    await pane.setInput(tab, current);
+    await boot(send);
+    send({ type: "loaded", pages: 12, title: "", author: "" });
+    send({ type: "page", page: 1 });
+    pane.revealPage?.("refs/other.pdf", 2, "otter");
+    expect(revealed(posted)).toEqual([]);
+    pane.revealPage?.(tab.path, 2, "otter");
+    expect(revealed(posted)).toEqual(["page 2", "find otter"]);
+  });
+
+  it("drops a reveal when another document opens before it applies", async () => {
+    const { pane, send, posted } = setup();
+    await pane.setInput(tab, current);
+    pane.revealPage?.(tab.path, 7, "otter");
+    await pane.setInput({ kind: "pdf", path: "refs/other.pdf" }, current);
+    await boot(send);
+    send({ type: "loaded", pages: 12, title: "", author: "" });
+    send({ type: "page", page: 1 });
+    expect(revealed(posted)).toEqual([]);
+  });
+});

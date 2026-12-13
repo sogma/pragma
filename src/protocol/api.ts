@@ -601,8 +601,12 @@ export interface LayoutResponse {
 
 /** One match. A text file matches by line — 1-based, counting the whole
  * file, frontmatter included. A Table, Class or Flow matches by value, named
- * by what holds it (a column, a field, a node), since its lines are markup. */
-export type SpaceSearchHit = { line: number; text: string } | { label: string; text: string };
+ * by what holds it (a column, a field, a node), since its lines are markup.
+ * A PDF matches by a line of its text, on its page counted from 1. */
+export type SpaceSearchHit =
+  | { line: number; text: string }
+  | { label: string; text: string }
+  | { page: number; text: string };
 
 /** One entry's matches. `named` when its name, as the tree shows it with
  * extensions hidden, holds the query's text: those entries come first, the

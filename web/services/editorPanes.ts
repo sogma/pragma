@@ -72,6 +72,11 @@ export interface EditorPane {
   // does, else its first occurrence on the line, else puts the cursor at its
   // start, flashing either. Absent for a kind with no lines.
   revealLine?(line: number, text?: string, at?: number): void;
+  // Goes to a page, 1-based, and finds `text` from there, once the document
+  // has opened its pages. Ignored unless the pane shows `path`, so a reveal
+  // after an open that failed lands in no other file. Absent for a kind with
+  // no pages.
+  revealPage?(path: string, page: number, text: string): void;
   // Re-render in place after the group's reading view or Source mode flips.
   // Absent for a kind with neither.
   refresh?(): void;

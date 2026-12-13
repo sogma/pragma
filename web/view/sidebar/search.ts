@@ -1,7 +1,7 @@
 // The Search view: every file and folder the space tree shows, searched by
 // name and by text as you type, results grouped by file. A line match opens
 // its file and selects the match, an Applet's in Source mode, since the
-// running applet shows none of its source.
+// running applet shows none of its source. A PDF's match finds it on its page.
 //
 // Private documents are included: this is the user searching their own
 // space, and nothing reaches a model.
@@ -102,6 +102,11 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
 
   async function openMatch(path: string, hit: SpaceSearchHit, place?: OpenPlace): Promise<void> {
     const tabs = deps.tabs();
+    if ("page" in hit) {
+      await tabs.openSpacePath(path, { place });
+      deps.activePane()?.revealPage?.(path, hit.page, marked);
+      return;
+    }
     if (!("line" in hit)) return tabs.openSpacePath(path, { place });
     await tabs.openSpacePath(path, { view: "code", place });
     if (tabs.activePath() === path) deps.activePane()?.revealLine?.(hit.line, marked);
@@ -162,7 +167,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
       const row = el("button", "search-match");
       row.type = "button";
       if ("line" in match) row.dataset.tooltip = `Line ${match.line}`;
-      else row.append(el("span", "caption search-match-label", match.label));
+      else row.append(el("span", "caption search-match-label", "page" in match ? `Page ${match.page}` : match.label));
       const text = el("span", "search-match-text");
       text.append(highlightedSnippet(match.text, marked));
       row.append(text);
