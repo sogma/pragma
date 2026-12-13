@@ -47,6 +47,27 @@
     inset 0 3px 0 var(--node-color);
 }
 
+/* A node of a type this version doesn't have (nodeCard.ts): dashed, with no
+   color edge, and a hollow dot for the glyph its type would give it. One
+   class, so .running and .selected outrank its border. */
+.flow-node-stand-in {
+  border-style: dashed;
+  border-color: var(--text-faint);
+  box-shadow: var(--shadow-card);
+}
+
+.flow-node-stand-in .flow-node-dot {
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  margin: 0 2.5px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: none;
+  mask: none;
+  opacity: 0.6;
+}
+
 /* The node currently executing during a Run; only one carries this at a time.
    Full-strength accent, unlike .selected: a Run in progress is worth being
    bold about. */

@@ -359,13 +359,13 @@
   user-select: text;
 }
 
-.flow-node-error {
+.flow-node :is(.flow-node-error, .flow-node-problem) {
   margin: 4px 10px 8px;
 }
 
-/* An inline error at a node card's size: a run's failure, a chart that can't
-   draw, an Applet that can't load (styles/inline-error.css). */
-.flow-node .inline-error {
+/* An inline box at a node card's size: a run's failure, a chart that can't
+   draw, an Applet that can't load, and, amber, a problem in the graph. */
+.flow-node :is(.inline-error, .flow-node-problem > .inline-warning) {
   gap: 3px;
   padding: 6px 8px 7px 7px;
   font-size: 11.5px;
@@ -380,7 +380,7 @@
    copied, past .flow-node's user-select: none. Each also carries `nodrag`;
    without it the card's drag takes the mousedown and the selection never
    starts. */
-.flow-node-error,
+.flow-node :is(.flow-node-error, .flow-node-problem),
 .flow-node-report,
 .flow-chart.error,
 .flow-applet-status.error {

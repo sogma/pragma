@@ -298,6 +298,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   });
   const zones = createZones({ viewport: elements.viewport, graph: () => graph, nodeLookup, flowPath });
   const renderEdges = (): void => {
+    for (const id of cards.showProblems()) measureNode(id);
     markLeftOut(nodeEls, wires.render());
     zones.render();
   };
@@ -491,7 +492,6 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // Mounts a FlowNodeInstance, fresh or loaded from disk: places the card nodeCard.ts builds,
   // records it for xyflow, measures it, and wires XYDrag.
   function mountNode(flowNode: FlowNodeInstance): void {
-    if (!FLOW_NODE_REGISTRY[flowNode.type]) return;
     flowNodeById.set(flowNode.id, flowNode);
 
     const internal: InternalNodeBase = {

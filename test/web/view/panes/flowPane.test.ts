@@ -321,13 +321,14 @@ describe("flowPane", () => {
     const reportProblems = vi.fn();
     const pane = setup(reportProblems);
     const node = { id: "show-1", type: "showText", position: { x: 0, y: 0 }, config: {} };
-    const wire = { id: "e", source: "show-1", sourcePort: "reply", target: "show-1", targetPort: "text" };
-    await pane.setInput(tab, current, file({ graph: { nodes: [node], edges: [wire] } }));
+    const next = { ...node, id: "show-2" };
+    const wire = { id: "e", source: "show-1", sourcePort: "reply", target: "show-2", targetPort: "text" };
+    await pane.setInput(tab, current, file({ graph: { nodes: [node, next], edges: [wire] } }));
     expect(reportProblems).toHaveBeenCalledWith("flows/update.flow.html", [
       'Show Text "show-1": a wire comes out of "reply", a pin it doesn\'t have.',
     ]);
 
-    canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [node], edges: [] });
+    canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [node, next], edges: [] });
     expect(reportProblems).toHaveBeenLastCalledWith("flows/update.flow.html", []);
   });
 

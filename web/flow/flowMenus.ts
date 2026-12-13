@@ -190,25 +190,35 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     if (deps.locked()) return;
     const flowNode = deps.flowNodeById.get(nodeId);
     const definition = flowNode ? FLOW_NODE_REGISTRY[flowNode.type] : undefined;
+    // A stand-in for a type this version doesn't have offers only what
+    // leaves the node as it was read: a run around it, or its removal.
+    const styling: MenuItem[] = definition
+      ? [
+          {
+            label: definition.label.toUpperCase(),
+            className: "node-name-label",
+            icon: true,
+            data: flowNode ? { nodeType: flowNode.type } : undefined,
+            style: flowNode?.color ? { color: flowNode.color } : undefined,
+          },
+          { label: "Color…", glyph: "var(--icon-droplet)", run: onColor },
+          { label: "Rename…", glyph: "var(--icon-text-cursor)", run: onRename },
+          { label: "Comment…", glyph: "var(--icon-comment)", run: onComment },
+          {
+            label: flowNode?.unusedPinsHidden ? "Show unused pins" : "Hide unused pins",
+            glyph: flowNode?.unusedPinsHidden ? "var(--icon-eye)" : "var(--icon-eye-off)",
+            run: () => toggleUnusedPins(nodeId),
+          },
+        ]
+      : [];
+    const clone: MenuItem[] = definition
+      ? [{ label: "Clone", group: "graph", glyph: "var(--icon-copy-plus)", run: () => deps.cloneNode(nodeId) }]
+      : [];
     deps.contextMenu.open({
       at: { x: clientX, y: clientY },
       ariaLabel: "Node",
       items: [
-        {
-          label: (definition?.label ?? "").toUpperCase(),
-          className: "node-name-label",
-          icon: true,
-          data: flowNode ? { nodeType: flowNode.type } : undefined,
-          style: flowNode?.color ? { color: flowNode.color } : undefined,
-        },
-        { label: "Color…", glyph: "var(--icon-droplet)", run: onColor },
-        { label: "Rename…", glyph: "var(--icon-text-cursor)", run: onRename },
-        { label: "Comment…", glyph: "var(--icon-comment)", run: onComment },
-        {
-          label: flowNode?.unusedPinsHidden ? "Show unused pins" : "Hide unused pins",
-          glyph: flowNode?.unusedPinsHidden ? "var(--icon-eye)" : "var(--icon-eye-off)",
-          run: () => toggleUnusedPins(nodeId),
-        },
+        ...styling,
         {
           label: "Show info",
           group: "info",
@@ -225,14 +235,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
           glyph: flowNode?.mode === "disabled" ? "var(--icon-circle-check)" : "var(--icon-ban)",
           run: () => toggleDisabled(nodeId),
         },
-        {
-          label: "Clone",
-          group: "graph",
-          glyph: "var(--icon-copy-plus)",
-          run: () => {
-            deps.cloneNode(nodeId);
-          },
-        },
+        ...clone,
         {
           label: "Remove",
           group: "graph",
@@ -259,7 +262,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   // (nodeCard.ts), and the run is the same either way.
   function toggleUnusedPins(nodeId: string): void {
     const flowNode = deps.flowNodeById.get(nodeId);
-    if (!flowNode || deps.locked()) return;
+    if (!flowNode || !FLOW_NODE_REGISTRY[flowNode.type] || deps.locked()) return;
     if (flowNode.unusedPinsHidden) delete flowNode.unusedPinsHidden;
     else flowNode.unusedPinsHidden = true;
     deps.cards().syncUnusedPins(nodeId);

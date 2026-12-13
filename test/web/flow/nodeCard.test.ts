@@ -2863,3 +2863,45 @@ describe("a Load Class card", () => {
     el.remove();
   });
 });
+
+// What the graph gets wrong on a node, before any run (flowProblems.ts).
+describe("a card's foot", () => {
+  const foot = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-node-content > :last-child") as HTMLElement;
+  const loop = "Its wires lead back into it, so a run never starts it.";
+  // A Show Text wired into itself: a loop, and, by `into`, a missing pin.
+  const looped = (into: string) =>
+    setup([{ id: "e", source: "showText-1", sourcePort: "text", target: "showText-1", targetPort: into }]);
+
+  it("says a problem in amber, a run's failure over it in red, and the problem again once the run is cleared", () => {
+    const { cards, graph } = looped("text");
+    const show = node("showText");
+    graph.nodes.push(show);
+    const el = cards.build(show);
+
+    expect(cards.showProblems()).toEqual(["showText-1"]);
+    expect(foot(el).hidden).toBe(false);
+    expect(foot(el).querySelector(".inline-warning")?.textContent).toBe(loop);
+    expect(cards.showProblems()).toEqual([]);
+
+    cards.showRunResult({ outputs: new Map(), errors: new Map([["showText-1", "it failed"]]) });
+    expect(foot(el).querySelector(".inline-warning")).toBeNull();
+    expect(foot(el).querySelector(".inline-error")?.textContent).toBe("it failed");
+
+    cards.clearRunState();
+    expect(foot(el).querySelector(".inline-warning")?.textContent).toBe(loop);
+
+    graph.edges.length = 0;
+    expect(cards.showProblems()).toEqual(["showText-1"]);
+    expect(foot(el).hidden).toBe(true);
+  });
+
+  // A missing pin has its own red row, and a problem found before the card
+  // is built shows once it is.
+  it("leaves a missing pin to its row, and shows what came before the card", () => {
+    const { cards, graph } = looped("txt");
+    const show = node("showText");
+    graph.nodes.push(show);
+    cards.showProblems();
+    expect(foot(cards.build(show)).textContent).toBe(loop);
+  });
+});

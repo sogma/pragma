@@ -1,10 +1,10 @@
 // What's wrong with the open Flow, reported to its pane (docs/architecture.md,
-// Feedback and interaction): what its graph can't show as written (flowProblems.ts),
-// and each file a node names that its card found gone, which the run would
-// fail on. The canvas feeds both: its saves after every change, its cards as
-// they check their files.
+// Feedback and interaction): what its graph says that a run can't do as
+// written (flowProblems.ts), and each file a node names that its card found
+// gone, which the run would fail on. The canvas feeds both: its saves after
+// every change, its cards as they check their files.
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
-import { flowProblems, nodeName } from "../../src/protocol/flowProblems.ts";
+import { flowProblems, nodeName, problemLine } from "../../src/protocol/flowProblems.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 
 export interface FlowProblemReport {
@@ -28,13 +28,14 @@ export function createFlowProblemReport(
   // graph's node order so the list holds still while the checks come in.
   function send(): void {
     if (path === undefined) return;
-    const problems = flowProblems(graph);
+    const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+    const lines = flowProblems(graph).map((problem) => problemLine(problem, nodesById));
     for (const node of graph.nodes) {
       const message = missing.get(node.id);
       const definition = FLOW_NODE_REGISTRY[node.type];
-      if (message !== undefined && definition) problems.push(`${nodeName(node, definition)}: ${message}`);
+      if (message !== undefined && definition) lines.push(`${nodeName(node, definition)}: ${message}`);
     }
-    report(path, problems);
+    report(path, [...new Set(lines)]);
   }
 
   return {

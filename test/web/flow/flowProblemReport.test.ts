@@ -16,15 +16,18 @@ describe("createFlowProblemReport", () => {
       nodes: [node("show-1", "showText"), node("load-2", "loadNote", { label: "Scene" }), node("load-1", "loadNote")],
       edges: [{ id: "e", source: "show-1", sourcePort: "reply", target: "show-1", targetPort: "text" }],
     };
-    problems.opened(PATH, graph);
-    expect(report).toHaveBeenLastCalledWith(PATH, [
+    // The wire also runs from the node back into itself, a loop.
+    const own = [
       'Show Text "show-1": a wire comes out of "reply", a pin it doesn\'t have.',
-    ]);
+      'Show Text "show-1": Its wires lead back into it, so a run never starts it.',
+    ];
+    problems.opened(PATH, graph);
+    expect(report).toHaveBeenLastCalledWith(PATH, own);
 
     problems.fileMissing("load-1", 'No file at "flows/a.md"');
     problems.fileMissing("load-2", 'No file at "flows/b.md"');
     expect(report).toHaveBeenLastCalledWith(PATH, [
-      'Show Text "show-1": a wire comes out of "reply", a pin it doesn\'t have.',
+      ...own,
       'Scene "load-2": No file at "flows/b.md"',
       'Load Note "load-1": No file at "flows/a.md"',
     ]);

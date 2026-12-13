@@ -39,9 +39,9 @@
   stroke-width: 3;
 }
 
-/* A wire into or out of a pin its node lacks. Wins over the type's colour
-   by source order. */
-.edge-path.missing {
+/* A wire into or out of a pin its node lacks, or joining pins of two types.
+   Wins over the type's colour by source order. */
+.edge-path:is(.missing, .mismatched) {
   stroke: var(--color-danger);
   stroke-dasharray: 6 4;
 }

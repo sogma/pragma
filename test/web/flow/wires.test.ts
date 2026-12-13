@@ -48,7 +48,7 @@ function setup(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[], locked?: Do
   view.render(file);
   const looseEnds = () => Array.from(elements.viewport.querySelectorAll<HTMLElement>(".flow-loose-end"));
   const lastSave = () => parseFlowFile(scheduleSave.mock.calls.at(-1)?.[1])?.graph;
-  return { contextMenu, elements, looseEnds, lastSave };
+  return { contextMenu, elements, looseEnds, lastSave, view };
 }
 
 // The row a loose end's pin sits on, from where it was placed. Read back, a
@@ -79,11 +79,8 @@ describe("wires: loose ends", () => {
     expect(first).not.toBe(second);
   });
 
-  it("draws none for a node that is in the file but of a type this build lacks, or with neither end drawn", () => {
-    const { elements, looseEnds } = setup(
-      [node("showText-1", "showText"), node("future-1", "noSuchType")],
-      [wire("showText-1", "text", "future-1", "text"), wire("gone-1", "text", "gone-2", "text")],
-    );
+  it("draws none for a wire with neither end drawn", () => {
+    const { elements, looseEnds } = setup([node("showText-1", "showText")], [wire("gone-1", "text", "gone-2", "text")]);
     expect(looseEnds()).toHaveLength(0);
     expect(elements.edgeGroup.querySelectorAll(".edge-path")).toHaveLength(0);
   });
@@ -140,5 +137,72 @@ describe("wires: loose ends", () => {
     const [end] = looseEnds();
     expect(end.classList.contains("inert")).toBe(true);
     expect(end.dataset.tooltip).toBe('This Flow has no node "gone-1".');
+  });
+});
+
+// What the graph gets wrong, drawn where it is (flowProblems.ts).
+describe("wires: problems on the canvas", () => {
+  const card = (elements: { viewport: HTMLElement }, id: string) =>
+    elements.viewport.querySelector<HTMLElement>(`.flow-node[data-node-id="${id}"]`) as HTMLElement;
+  const footLine = (el: HTMLElement) => el.querySelector(".flow-node-problem .inline-warning")?.textContent;
+
+  // The node stays as it was read: a save writes back what this version
+  // can't read.
+  it("stands in for a node of a type this build lacks, its wires each on a red pin", () => {
+    const future: FlowNodeInstance = { ...node("future-1", "noSuchType"), config: { strength: 3 }, collapsed: true };
+    const { contextMenu, elements, looseEnds, lastSave, view } = setup(
+      [node("showText-1", "showText"), future, node("showText-2", "showText")],
+      [wire("showText-1", "text", "future-1", "prompt"), wire("future-1", "image", "showText-2", "text")],
+    );
+    const standIn = card(elements, "future-1");
+    expect(standIn.classList.contains("flow-node-stand-in")).toBe(true);
+    expect(standIn.querySelector(".flow-node-name")?.textContent).toBe("future-1");
+    const pins = (side: string) =>
+      [...standIn.querySelectorAll(`.flow-node-${side} .flow-port-row.missing`)].map((row) => row.textContent);
+    expect([pins("inputs"), pins("outputs")]).toEqual([["prompt"], ["image"]]);
+    expect(footLine(standIn)).toBe(
+      "This version of Pragma doesn't have a noSuchType node. A run fails it and what it feeds.",
+    );
+    expect(looseEnds()).toHaveLength(0);
+    expect(elements.edgeGroup.querySelectorAll(".edge-path.missing")).toHaveLength(2);
+
+    standIn
+      .querySelector(".flow-node-title")
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const items: { label: string }[] = contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    expect(items.map((item) => item.label)).toEqual(["Show info", "Disable", "Remove"]);
+
+    view.setMetadata([]);
+    expect(lastSave()?.nodes[1]).toEqual(future);
+  });
+
+  it("dashes a wire joining two types in red and says so on its node, until it goes", () => {
+    const { contextMenu, elements } = setup(
+      [node("loadImage-1", "loadImage"), node("showText-1", "showText")],
+      [wire("loadImage-1", "image", "showText-1", "text")],
+    );
+    expect(elements.edgeGroup.querySelectorAll(".edge-path.mismatched")).toHaveLength(1);
+    expect(footLine(card(elements, "showText-1"))).toBe(
+      "Load Image's image is wired into text, a pin of another type.",
+    );
+
+    // A rename draws no wire, but the line names the node renamed.
+    card(elements, "loadImage-1")
+      .querySelector(".flow-node-title")
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const nodeItems: { label: string; run?: () => void }[] = contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    nodeItems.find((item) => item.label === "Rename…")?.run?.();
+    const name = card(elements, "loadImage-1").querySelector(".flow-node-name-input") as HTMLInputElement;
+    name.value = "Still";
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(footLine(card(elements, "showText-1"))).toBe("Still's image is wired into text, a pin of another type.");
+
+    card(elements, "showText-1")
+      .querySelector('.handle.target[data-handleid="text"]')
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const items: { label: string; run?: () => void }[] = contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    items.find((item) => item.label === "Disconnect")?.run?.();
+    expect(elements.edgeGroup.querySelectorAll(".edge-path")).toHaveLength(0);
+    expect(footLine(card(elements, "showText-1"))).toBeUndefined();
   });
 });

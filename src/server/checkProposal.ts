@@ -21,7 +21,7 @@ import {
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../protocol/flowNodes.ts";
-import { flowAuthoringProblems, nodeName } from "../protocol/flowProblems.ts";
+import { flowAuthoringProblems, nodeName, problemKey, problemLine } from "../protocol/flowProblems.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../protocol/makeObjectNode.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
@@ -62,7 +62,22 @@ export interface CheckedProposal {
   needs: string[];
 }
 
-type Checked = Omit<CheckedProposal, "needs">;
+// A problem as the model reads it, and what it is: an edit that renames a
+// node keeps the problem that node already had, which a comparison of the
+// words would count as new.
+interface Found {
+  line: string;
+  key: string;
+}
+
+interface Checked {
+  content: string;
+  problems: Found[];
+}
+
+// A problem that is its words, as every one outside a Flow's graph is.
+const said = (lines: readonly string[]): Found[] => lines.map((line) => ({ line, key: line }));
+const lines = (found: readonly Found[]): string[] => [...new Set(found.map((problem) => problem.line))];
 
 // Where a proposal's paths lead: to an entry proposed with it first, then
 // to the space. Each proposed entry found is one it needs.
@@ -85,18 +100,29 @@ export async function checkProposal(
   const lookup: Lookup = { spaceRoot, proposed, needs: new Set() };
   const checked = await checkKind(lookup, relativePath, content, before);
   const needs = [...lookup.needs];
-  if (before === undefined || checked.problems.length === 0) return { ...checked, needs };
-  const had = new Set((await checkKind({ ...lookup, needs: new Set() }, relativePath, before)).problems);
-  return { ...checked, problems: checked.problems.filter((problem) => !had.has(problem)), needs };
+  if (before === undefined || checked.problems.length === 0) {
+    return { content: checked.content, problems: lines(checked.problems), needs };
+  }
+  const was = await checkKind({ ...lookup, needs: new Set() }, relativePath, before);
+  const had = new Set(was.problems.map((problem) => problem.key));
+  return {
+    content: checked.content,
+    problems: lines(checked.problems.filter((problem) => !had.has(problem.key))),
+    needs,
+  };
 }
 
 // A blank file is a new, empty document of any kind, and passes.
 async function checkKind(lookup: Lookup, relativePath: string, content: string, before?: string): Promise<Checked> {
   if (!content.trim()) return { content, problems: [] };
   if (isFlowFile(relativePath)) return checkFlow(lookup, relativePath, content);
-  if (isTableFile(relativePath)) return checkTable(content, before);
-  if (isClassFile(relativePath)) return { content, problems: classProblems(content) };
-  if (isAppletFile(relativePath)) return { content, problems: await appletProblems(lookup, relativePath, content) };
+  if (isTableFile(relativePath)) {
+    const table = checkTable(content, before);
+    return { content: table.content, problems: said(table.problems) };
+  }
+  if (isClassFile(relativePath)) return { content, problems: said(classProblems(content)) };
+  if (isAppletFile(relativePath))
+    return { content, problems: said(await appletProblems(lookup, relativePath, content)) };
   return { content, problems: [] };
 }
 
@@ -108,7 +134,9 @@ async function checkFlow(lookup: Lookup, relativePath: string, content: string):
   if (!file) {
     return {
       content,
-      problems: ['It isn\'t a Flow Pragma can read: it needs <html data-format="flow">, and a graph block of JSON.'],
+      problems: said([
+        'It isn\'t a Flow Pragma can read: it needs <html data-format="flow">, and a graph block of JSON.',
+      ]),
     };
   }
   const flowDir = dirnameOf(relativePath);
@@ -120,12 +148,17 @@ async function checkFlow(lookup: Lookup, relativePath: string, content: string):
     if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(lookup, flowDir, node, graph)));
     fillSlots(node, graph);
   }
-  problems.push(...(await pathProblems(lookup, flowDir, graph)), ...flowAuthoringProblems(graph));
+  problems.push(...(await pathProblems(lookup, flowDir, graph)));
+  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const found = flowAuthoringProblems(graph).map((problem) => ({
+    line: problemLine(problem, nodesById),
+    key: problemKey(problem),
+  }));
 
   const { version, name, metadata } = file;
   return {
     content: serializeFlowFile({ version, name, metadata, graph }),
-    problems: [...new Set(problems)],
+    problems: [...said(problems), ...found],
   };
 }
 
@@ -337,7 +370,7 @@ async function pathProblems(lookup: Lookup, flowDir: string, graph: FlowGraph): 
 // it carries, or one with the same cells as a row of the file that has none.
 // A proposal given ids is written as the Table's editor writes one; one given
 // none is shown as the model wrote it.
-function checkTable(content: string, before: string | undefined): Checked {
+function checkTable(content: string, before: string | undefined): { content: string; problems: string[] } {
   const problems = tableProblems(content);
   const proposed = parseTableFile(content);
   if (problems.length > 0 || !proposed) return { content, problems };

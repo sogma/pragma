@@ -37,7 +37,12 @@ import {
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../../src/protocol/flowNodes.ts";
-import { missingPortIds } from "../../src/protocol/flowProblems.ts";
+import {
+  type FlowProblem,
+  type FlowProblemCode,
+  flowProblems,
+  missingPortIds,
+} from "../../src/protocol/flowProblems.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
 import { type ClassQuery, type ClassQueryResult, LOAD_CLASS_NODE_TYPE } from "../../src/protocol/loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
@@ -126,6 +131,10 @@ import { textDrop } from "./textDrop.ts";
 export const NODE_WIDTH = 240;
 // An Applet brings its own interface, which needs the room.
 const APPLET_NODE_WIDTH = 720;
+
+// The problems a card's foot leaves to another mark: a missing pin has its
+// red row, and a wire naming a missing node its loose end.
+const DRAWN_ELSEWHERE: ReadonlySet<FlowProblemCode> = new Set(["missingInput", "missingOutput", "missingNode"]);
 
 // A Generate Video's model inputs, set once per Flow, which its settings
 // group folds together with the model's own settings.
@@ -415,6 +424,11 @@ export interface NodeCards {
   // Each result textbox from its one output, each chart from its rows, each
   // error box from its node's failure. Every node's, or only these nodes'.
   showRunResult(outcome: NodeRunOutcome, only?: readonly string[]): void;
+  // What the live graph gets wrong (flowProblems.ts), each on its node's card
+  // until a run's failure there says more. Read again wherever the wires are
+  // drawn, the two marks of one graph; the cards whose foot changed are handed
+  // back to be measured again, as a zone's frame goes by a card's height.
+  showProblems(): string[];
   // A node's Generate reads Stop while the run it started goes.
   showGenerating(nodeId: string, going: boolean): void;
   // Drops a removed node's registrations.
@@ -578,17 +592,69 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     showPinValues,
   });
 
-  // A node's error line: a run's failure, or a loader's missing file before
-  // any run. One writer, so the two never look different.
-  // A failure as an inline error, or, `skipped`, why a disabled node left this
-  // one out, which is no failure.
-  function showError(nodeId: string, message: string | undefined, skipped = false, need?: SetupNeed): void {
+  // A node's foot box: a run's failure or a loader's missing file, red; why
+  // a disabled node left it out, `skipped`, which is no failure; or, with
+  // neither, what the Flow's graph gets wrong there, amber. One writer, so
+  // the three never look different.
+  const footFailures = new Map<string, { message: string; skipped: boolean; need?: SetupNeed }>();
+  const footProblems = new Map<string, string>();
+
+  function paintFoot(nodeId: string): void {
     const el = resultEls.get(nodeId);
     if (!el) return;
-    el.hidden = message === undefined;
-    el.className =
-      message === undefined ? "flow-node-result" : skipped ? "flow-node-skipped nodrag" : "flow-node-error nodrag";
-    el.replaceChildren(message === undefined || skipped ? (message ?? "") : createInlineError({ message, need }));
+    const failure = footFailures.get(nodeId);
+    const problem = footProblems.get(nodeId);
+    el.hidden = failure === undefined && problem === undefined;
+    if (failure) {
+      el.className = failure.skipped ? "flow-node-skipped nodrag" : "flow-node-error nodrag";
+      el.replaceChildren(
+        failure.skipped ? failure.message : createInlineError({ message: failure.message, need: failure.need }),
+      );
+    } else if (problem !== undefined) {
+      el.className = "flow-node-problem nodrag";
+      const box = document.createElement("div");
+      box.className = "inline-warning";
+      box.textContent = problem;
+      el.replaceChildren(box);
+    } else {
+      el.className = "flow-node-result";
+      el.replaceChildren();
+    }
+  }
+
+  function showError(nodeId: string, message: string | undefined, skipped = false, need?: SetupNeed): void {
+    if (message === undefined) footFailures.delete(nodeId);
+    else footFailures.set(nodeId, { message, skipped, ...(need ? { need } : {}) });
+    paintFoot(nodeId);
+  }
+
+  // What a card's foot says of a problem on its node, if anything.
+  function footLine(problem: FlowProblem, node: FlowNodeInstance): string | undefined {
+    if (problem.code === "unknownType") {
+      return `This version of Pragma doesn't have a ${node.type} node. A run fails it and what it feeds.`;
+    }
+    return DRAWN_ELSEWHERE.has(problem.code) ? undefined : problem.message;
+  }
+
+  function showProblems(): string[] {
+    const graph = deps.graph();
+    const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+    const lines = new Map<string, string[]>();
+    const changed: string[] = [];
+    for (const problem of flowProblems(graph)) {
+      const node = problem.node === undefined ? undefined : nodesById.get(problem.node);
+      const line = node && footLine(problem, node);
+      if (node && line !== undefined) lines.set(node.id, [...(lines.get(node.id) ?? []), line]);
+    }
+    for (const id of new Set([...footProblems.keys(), ...lines.keys()])) {
+      const line = lines.get(id)?.join("\n");
+      if (footProblems.get(id) === line) continue;
+      if (line === undefined) footProblems.delete(id);
+      else footProblems.set(id, line);
+      paintFoot(id);
+      changed.push(id);
+    }
+    return changed;
   }
 
   // isValidHandle (called during the connection drag) hit-tests via
@@ -636,7 +702,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // the run, so the card draws it a pin to be seen and disconnected from.
   // Nothing may connect to that pin: it isn't `connectable`, and a drag
   // never starts from it.
-  function createMissingPinRows(node: FlowNodeInstance, type: XYHandleType): HTMLDivElement[] {
+  // `named`: the label says the pin is missing, which a stand-in's every pin is.
+  function createMissingPinRows(node: FlowNodeInstance, type: XYHandleType, named = true): HTMLDivElement[] {
     for (const key of Array.from(missingPinEls.keys())) {
       if (key.startsWith(`${node.id}:${type}:`)) missingPinEls.delete(key);
     }
@@ -648,7 +715,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         : `This node has no "${portId}" pin. Right-click the pin to disconnect its wire.`;
       const label = document.createElement("span");
       label.className = "flow-port-label";
-      label.textContent = `${portId} (missing)`;
+      label.textContent = named ? `${portId} (missing)` : portId;
       const handle = document.createElement("div");
       handle.className = `handle nodrag missing ${type}`;
       handle.dataset.handleid = portId;
@@ -2384,10 +2451,61 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return handle;
   }
 
+  // A node of a type this version doesn't have: a stand-in under its id, its
+  // wires each ending on a pin of their own, so the node and its wires can be
+  // seen, moved, disconnected and removed. Nothing else of it is drawn, and
+  // nothing of it changes: a save writes it back as it was read.
+  function buildStandIn(flowNode: FlowNodeInstance): HTMLDivElement {
+    const el = document.createElement("div");
+    el.className = "flow-node flow-node-stand-in nopan";
+    el.classList.toggle("disabled", flowNode.mode === "disabled");
+    el.dataset.nodeId = flowNode.id;
+    el.style.width = `${NODE_WIDTH}px`;
+    const titleEl = document.createElement("div");
+    titleEl.className = "flow-node-title";
+    titleEl.dataset.tooltip = `A ${flowNode.type} node`;
+    const dotEl = document.createElement("span");
+    dotEl.className = "flow-node-dot";
+    const nameEl = document.createElement("span");
+    nameEl.className = "flow-node-name";
+    nameEl.textContent = flowNode.id;
+    const disabledTag = document.createElement("span");
+    disabledTag.className = "flow-node-disabled-tag";
+    disabledTag.textContent = "Disabled";
+    titleEl.append(dotEl, nameEl, disabledTag);
+    titleEl.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const none = () => {};
+      deps.menus.openNodeMenu(event.clientX, event.clientY, flowNode.id, none, none, none);
+    });
+    const bodyEl = document.createElement("div");
+    bodyEl.className = "flow-node-body";
+    const inputsEl = document.createElement("div");
+    inputsEl.className = "flow-node-inputs";
+    inputsEl.append(...createMissingPinRows(flowNode, "target", false));
+    const outputsEl = document.createElement("div");
+    outputsEl.className = "flow-node-outputs";
+    outputsEl.append(...createMissingPinRows(flowNode, "source", false));
+    bodyEl.append(inputsEl, outputsEl);
+    const contentEl = document.createElement("div");
+    contentEl.className = "flow-node-content";
+    const resultEl = document.createElement("div");
+    resultEl.className = "flow-node-result";
+    resultEl.hidden = true;
+    contentEl.appendChild(resultEl);
+    resultEls.set(flowNode.id, resultEl);
+    paintFoot(flowNode.id);
+    el.append(titleEl, bodyEl, contentEl);
+    return el;
+  }
+
   // Builds the DOM card from the built-in registry's port/config metadata.
   function build(flowNode: FlowNodeInstance): HTMLDivElement {
+    // A rebuilt card checks its files again, and a run's failure was the old card's.
+    footFailures.delete(flowNode.id);
     const definition = FLOW_NODE_REGISTRY[flowNode.type];
-    if (!definition) throw new Error(`Unknown node type "${flowNode.type}"`);
+    if (!definition) return buildStandIn(flowNode);
 
     const el = document.createElement("div");
     el.className = "flow-node nopan";
@@ -2452,12 +2570,15 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       describeTitle();
     });
 
+    // A collapsed card is as wide as its name, and a problem on another card
+    // may name this node: both are read again with the wires.
     function commitRename(rawValue: string): void {
       const trimmed = rawValue.trim();
       flowNode.label = trimmed && trimmed !== definition.label ? trimmed : undefined;
       nameEl.textContent = flowNode.label || definition.label;
       describeTitle();
       persistGraph();
+      deps.onLayoutChange(flowNode.id);
     }
 
     function startRename(): void {
@@ -2808,6 +2929,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       resultEl.hidden = true;
       contentEl.appendChild(resultEl);
       resultEls.set(flowNode.id, resultEl);
+      paintFoot(flowNode.id);
     }
     // The card's last row, under any failure.
     if (definition.reuse) {
@@ -2923,6 +3045,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         if (included(id)) showError(id, skippedText(deps.graph(), disabled), true);
       }
     },
+    showProblems,
     showGenerating(nodeId, going) {
       const entry = generateButtons.get(nodeId);
       if (entry) setGenerating(entry.button, entry.type, going);
@@ -2948,6 +3071,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       heldViews.delete(nodeId);
       contextReports.delete(nodeId);
       resultEls.delete(nodeId);
+      footFailures.delete(nodeId);
+      footProblems.delete(nodeId);
       textboxEls.delete(nodeId);
       sourceDependentEls.delete(nodeId);
       sourceRefreshers.delete(nodeId);
@@ -2989,6 +3114,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         contextReports,
         unusedSyncers,
         generateButtons,
+        footFailures,
+        footProblems,
       ]) {
         map.clear();
       }

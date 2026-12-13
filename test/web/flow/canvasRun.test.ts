@@ -9,6 +9,7 @@ import {
   sandboxRead,
 } from "../../../web/core/apiClient.ts";
 import { type CanvasRunDeps, type CanvasRunInfo, createCanvasRun } from "../../../web/flow/canvasRun.ts";
+import { createFlowProblemReport } from "../../../web/flow/flowProblemReport.ts";
 import type { ZoneView } from "../../../web/flow/zones.ts";
 import { sweep } from "../../../web/lib/sweep.ts";
 import type { RunAsk } from "../../../web/services/capabilityBroker.ts";
@@ -422,6 +423,29 @@ describe("canvasRun Generate", () => {
     replies[0]("done");
     await running;
     expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("generate-2", false);
+  });
+
+  // Problems stay with their nodes: the report names another branch's, and
+  // a Generate whose own branch is sound runs as before.
+  it("runs a node beside a branch the Flow's report names", async () => {
+    const sent = echo();
+    const graph = twoGenerates("a kite");
+    graph.nodes.push(node("future-5", "noSuchType"), node("still-6", "loadImage"), node("show-7", "showText"));
+    graph.edges.push(
+      { id: "e4", source: "still-6", sourcePort: "image", target: "future-5", targetPort: "image" },
+      { id: "e5", source: "still-6", sourcePort: "image", target: "show-7", targetPort: "text" },
+    );
+    const report = vi.fn();
+    createFlowProblemReport(report).opened("flows/a.flow.html", graph);
+    expect(report.mock.calls.at(-1)?.[1]).toEqual([
+      '"future-5" is a noSuchType node, a type this version of Pragma doesn\'t have.',
+      'Show Text "show-7": Load Image\'s image is wired into text, a pin of another type.',
+    ]);
+
+    const { canvasRun, deps } = setUp(graph);
+    await canvasRun.generate("writer-2");
+    expect(sent()).toEqual(["a kite"]);
+    expect(shownReplies(deps.cards.showRunResult, "writer-2")).toEqual(["re: a kite"]);
   });
 
   it("runs nothing for a disabled node or one it feeds", async () => {

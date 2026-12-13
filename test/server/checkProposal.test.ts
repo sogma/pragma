@@ -119,7 +119,7 @@ describe("checkProposal", () => {
     });
     expect(await checkProposal(space, "story.flow.html", proposal)).toEqual({
       content: proposal,
-      problems: ['Show Text "s": a wire brings object into "text", which takes text; a wire joins pins of one type.'],
+      problems: ['Show Text "s": Load Note\'s properties is wired into text, a pin of another type.'],
       needs: [],
     });
   });
@@ -152,6 +152,33 @@ describe("checkProposal", () => {
     expect((await checkProposal(space, "story.flow.html", adds, before)).problems).toEqual([
       'Show Text "s": its config has "colour", which a Show Text node doesn\'t.',
     ]);
+  });
+
+  // A problem is what it is, not how it reads: a rename changes the words,
+  // and a second bad wire is a new problem worded like the first.
+  it("knows a problem the file had by what it is, whatever an edit renamed", async () => {
+    const graph = (label: string | undefined, edges: FlowEdgeInstance[]) =>
+      flow({
+        nodes: [
+          { ...node("n", "loadNote", { notePath: "notes/idea.md" }), label },
+          node("s", "showText"),
+          node("t", "showText"),
+        ],
+        edges,
+      });
+    const bad = wire("n", "properties", "s", "text");
+    const before = graph(undefined, [bad]);
+    expect((await checkProposal(space, "story.flow.html", graph("Idea", [bad]), before)).problems).toEqual([]);
+    expect(
+      (
+        await checkProposal(
+          space,
+          "story.flow.html",
+          graph("Idea", [bad, wire("n", "properties", "t", "text")]),
+          before,
+        )
+      ).problems,
+    ).toEqual(['Show Text "t": Idea\'s properties is wired into text, a pin of another type.']);
   });
 
   // Every copilot listing leaves out private and hidden entries, so a check
@@ -367,6 +394,22 @@ describe("checkProposal", () => {
       version: "1.0",
       columns: [{ id: "role", type: "text", label: "Role" }],
       rows: [],
+    });
+
+    // The Applet's pins are read from the proposed file before any wire is
+    // checked: unread, the node would have no pin for the wire at all.
+    it("checks a wire against the pins a proposed Applet gives", async () => {
+      const proposal = flow({
+        nodes: [node("dials", "applet", { appletPath: "new.applet.html" }), node("s", "showText")],
+        edges: [wire("dials", "direction", "s", "text")],
+      });
+      const check = async (applet: string) =>
+        (await checkProposal(space, "story.flow.html", proposal, undefined, proposed({ "new.applet.html": applet })))
+          .problems;
+      expect(await check(APPLET)).toEqual([]);
+      expect(await check(APPLET.replace('"type":"text"', '"type":"number"'))).toEqual([
+        'Show Text "s": Story Dials\'s direction is wired into text, a pin of another type.',
+      ]);
     });
 
     it("reads a proposed Table, Applet and import in place of the space's", async () => {

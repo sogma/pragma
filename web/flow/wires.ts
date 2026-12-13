@@ -1,10 +1,8 @@
-// The canvas's wires: a path for each wire whose two nodes are drawn, a loose
-// end for a wire naming a node the Flow doesn't have, so the wire can be seen
-// and fixed where it is (docs/architecture.md, Feedback and interaction), and the
+// The canvas's wires: a path for each wire whose two nodes are drawn, in red
+// dashes where it joins a pin its node lacks or pins of two types, a loose end
+// for a wire naming a node the Flow doesn't have, so the wire can be seen and
+// fixed where it is (docs/architecture.md, Feedback and interaction), and the
 // line a connection drag draws.
-//
-// A wire into a node of a type this build doesn't know draws nothing: that
-// node is in the file, just not drawn, and the wire isn't loose.
 import {
   type ConnectionState,
   getBezierPath,
@@ -16,7 +14,12 @@ import {
   type HandleType as XYHandleType,
 } from "@xyflow/system";
 import { nodesLeftOut } from "../../src/protocol/flowNodes.ts";
-import type { FlowEdgeInstance, FlowGraph, FlowPortType } from "../../src/protocol/types.ts";
+import {
+  type FlowEdgeInstance,
+  type FlowGraph,
+  type FlowPortType,
+  flowPortTypesCompatible,
+} from "../../src/protocol/types.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 // How far a loose end reaches from its pin, and how far it drops below one it
@@ -165,14 +168,11 @@ export function createWires(deps: WiresDeps): Wires {
       const target = pinAt(edge.target, edge.targetPort, "target");
       if (source && target) {
         const pinType = deps.portTypeOf(edge.source, edge.sourcePort, "source");
-        const missing = !pinType || !deps.portTypeOf(edge.target, edge.targetPort, "target");
+        const intoType = deps.portTypeOf(edge.target, edge.targetPort, "target");
+        const flaw =
+          !pinType || !intoType ? " missing" : flowPortTypesCompatible(pinType, intoType) ? "" : " mismatched";
         const idle = leftOut.has(edge.source) || leftOut.has(edge.target);
-        drawPath(
-          source,
-          target,
-          `edge-path type-${pinType ?? "text"}${missing ? " missing" : ""}${idle ? " left-out" : ""}`,
-          edge.id,
-        );
+        drawPath(source, target, `edge-path type-${pinType ?? "text"}${flaw}${idle ? " left-out" : ""}`, edge.id);
         continue;
       }
       const type =
