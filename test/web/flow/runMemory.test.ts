@@ -12,6 +12,7 @@ function ran(entries: Array<[string, string, string?]>): RunResult {
   return {
     outputs: new Map(entries.map(([id, value]) => [id, text(value)])),
     errors: new Map(),
+    reasons: new Map(),
     needs: new Map(),
     fingerprints: new Map(entries.flatMap(([id, , fingerprint]) => (fingerprint ? [[id, fingerprint]] : []))),
     skipped: new Map(),
@@ -25,6 +26,7 @@ describe("runMemory", () => {
     const item = (value: string, fingerprint: string) => ({
       outputs: new Map([["gen-1", text(value)]]),
       errors: new Map(),
+      reasons: new Map(),
       fingerprints: new Map([["gen-1", fingerprint]]),
       done: true,
     });

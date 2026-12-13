@@ -1,0 +1,102 @@
+{
+  "description": "A node's Generate runs the node and every node wired into it, however far, and nothing after it.",
+  "nodeTypes": ["loadNote", "showText", "text", "writeNote"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "load",
+        "type": "loadNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "notePath": "in.md"
+        }
+      },
+      {
+        "id": "middle",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "write",
+        "type": "writeNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "notePath": "out.md"
+        }
+      },
+      {
+        "id": "words",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "elsewhere"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "load",
+        "sourcePort": "raw",
+        "target": "middle",
+        "targetPort": "text"
+      },
+      {
+        "id": "e2",
+        "source": "middle",
+        "sourcePort": "text",
+        "target": "write",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "node",
+    "node": "middle"
+  },
+  "host": {
+    "files": {
+      "in.md": "read"
+    }
+  },
+  "expect": {
+    "nodes": {
+      "load": {
+        "outputs": {
+          "raw": {
+            "type": "text",
+            "value": "read"
+          }
+        }
+      },
+      "middle": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "read"
+          }
+        }
+      }
+    },
+    "calls": [
+      {
+        "id": "read",
+        "call": "readFile",
+        "path": "in.md"
+      }
+    ]
+  }
+}

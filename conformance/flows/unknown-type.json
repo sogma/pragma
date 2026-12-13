@@ -1,0 +1,27 @@
+{
+  "description": "A node of a type the host lacks fails, and so does every node it feeds; a branch beside it still runs.",
+  "nodeTypes": ["loadNote", "showText"],
+  "graph": {
+    "nodes": [
+      { "id": "future", "type": "futureNode", "position": { "x": 0, "y": 0 }, "config": {} },
+      { "id": "fed", "type": "showText", "position": { "x": 0, "y": 0 }, "config": {} },
+      { "id": "load", "type": "loadNote", "position": { "x": 0, "y": 0 }, "config": { "notePath": "n.md" } },
+      { "id": "shown", "type": "showText", "position": { "x": 0, "y": 0 }, "config": {} }
+    ],
+    "edges": [
+      { "id": "e1", "source": "future", "sourcePort": "out", "target": "fed", "targetPort": "text" },
+      { "id": "e2", "source": "load", "sourcePort": "raw", "target": "shown", "targetPort": "text" }
+    ]
+  },
+  "run": { "target": "all" },
+  "host": { "files": { "n.md": "beside" } },
+  "expect": {
+    "nodes": {
+      "future": { "failed": "unknownType" },
+      "fed": { "failed": "upstream" },
+      "load": { "outputs": { "raw": { "type": "text", "value": "beside" } } },
+      "shown": { "outputs": { "text": { "type": "text", "value": "beside" } } }
+    },
+    "calls": [{ "id": "read", "call": "readFile", "path": "n.md" }]
+  }
+}

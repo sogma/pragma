@@ -1,0 +1,253 @@
+{
+  "description": "An image a Generate Image finds among its own results counts for none: the ask comes after the first item that makes one.",
+  "nodeTypes": ["forEach", "forEachEnd", "generateImage", "getField", "loadTableRows", "prompt"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "rows",
+        "type": "loadTableRows",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "tablePath": "titles.table.html"
+        }
+      },
+      {
+        "id": "each",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "field",
+        "type": "getField",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "field1Key": "title"
+        }
+      },
+      {
+        "id": "ask",
+        "type": "prompt",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "gen",
+        "type": "generateImage",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "outputFolderPath": "renders"
+        }
+      },
+      {
+        "id": "end",
+        "type": "forEachEnd",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "forEach": "each"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "rows",
+        "sourcePort": "rows",
+        "target": "each",
+        "targetPort": "list"
+      },
+      {
+        "id": "e2",
+        "source": "each",
+        "sourcePort": "item",
+        "target": "field",
+        "targetPort": "object"
+      },
+      {
+        "id": "e3",
+        "source": "field",
+        "sourcePort": "field_1",
+        "target": "ask",
+        "targetPort": "text"
+      },
+      {
+        "id": "e4",
+        "source": "ask",
+        "sourcePort": "prompt",
+        "target": "gen",
+        "targetPort": "prompt"
+      },
+      {
+        "id": "e5",
+        "source": "gen",
+        "sourcePort": "path",
+        "target": "end",
+        "targetPort": "value_1"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "user": true,
+    "files": {
+      "titles.table.html": "<!DOCTYPE html>\n<html data-format=\"table\" data-format-version=\"1.0\">\n<body>\n<table data-role=\"data\"><thead><tr><th data-field=\"title\" data-type=\"text\">title</th></tr></thead><tbody><tr data-id=\"r1\"><td>A</td></tr><tr data-id=\"r2\"><td>B</td></tr><tr data-id=\"r3\"><td>C</td></tr></tbody></table>\n</body>\n</html>\n"
+    },
+    "replies": {
+      "ask": [true],
+      "generateImage": [
+        {
+          "prompt": "A",
+          "found": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "nodes": {
+      "rows": {
+        "outputs": {}
+      },
+      "each": {
+        "outputs": {}
+      },
+      "end": {
+        "outputs": {
+          "list_1": {
+            "type": "object",
+            "value": ["/renders/A.png", "/renders/B.png", "/renders/C.png"]
+          }
+        }
+      }
+    },
+    "items": {
+      "each": [
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "A"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "image": {
+                "type": "image",
+                "image": "image of A"
+              },
+              "path": {
+                "type": "text",
+                "value": "/renders/A.png"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "B"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "image": {
+                "type": "image",
+                "image": "image of B"
+              },
+              "path": {
+                "type": "text",
+                "value": "/renders/B.png"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "C"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "image": {
+                "type": "image",
+                "image": "image of C"
+              },
+              "path": {
+                "type": "text",
+                "value": "/renders/C.png"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "calls": [
+      {
+        "id": "table",
+        "call": "readFile",
+        "path": "titles.table.html"
+      },
+      {
+        "id": "A",
+        "call": "generateImage",
+        "prompt": "A",
+        "after": ["table"]
+      },
+      {
+        "id": "B",
+        "call": "generateImage",
+        "prompt": "B",
+        "after": ["A"]
+      },
+      {
+        "id": "ask",
+        "call": "ask",
+        "forEach": "each",
+        "after": ["B"]
+      },
+      {
+        "id": "C",
+        "call": "generateImage",
+        "prompt": "C",
+        "after": ["ask"]
+      }
+    ]
+  }
+}

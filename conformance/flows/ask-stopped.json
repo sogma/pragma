@@ -1,0 +1,195 @@
+{
+  "description": "Stopping at the ask ends the run there: what the first item made stays, the End and what it feeds are skipped, and nothing fails.",
+  "nodeTypes": ["forEach", "forEachEnd", "generateText", "getField", "loadTableRows", "prompt", "showObject"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "rows",
+        "type": "loadTableRows",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "tablePath": "titles.table.html"
+        }
+      },
+      {
+        "id": "each",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "field",
+        "type": "getField",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "field1Key": "title"
+        }
+      },
+      {
+        "id": "ask",
+        "type": "prompt",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "gen",
+        "type": "generateText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "end",
+        "type": "forEachEnd",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "forEach": "each"
+        }
+      },
+      {
+        "id": "after",
+        "type": "showObject",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "rows",
+        "sourcePort": "rows",
+        "target": "each",
+        "targetPort": "list"
+      },
+      {
+        "id": "e2",
+        "source": "each",
+        "sourcePort": "item",
+        "target": "field",
+        "targetPort": "object"
+      },
+      {
+        "id": "e3",
+        "source": "field",
+        "sourcePort": "field_1",
+        "target": "ask",
+        "targetPort": "text"
+      },
+      {
+        "id": "e4",
+        "source": "ask",
+        "sourcePort": "prompt",
+        "target": "gen",
+        "targetPort": "prompt"
+      },
+      {
+        "id": "e5",
+        "source": "gen",
+        "sourcePort": "text",
+        "target": "end",
+        "targetPort": "value_1"
+      },
+      {
+        "id": "e6",
+        "source": "end",
+        "sourcePort": "list_1",
+        "target": "after",
+        "targetPort": "object"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "user": true,
+    "files": {
+      "titles.table.html": "<!DOCTYPE html>\n<html data-format=\"table\" data-format-version=\"1.0\">\n<body>\n<table data-role=\"data\"><thead><tr><th data-field=\"title\" data-type=\"text\">title</th></tr></thead><tbody><tr data-id=\"r1\"><td>A</td></tr><tr data-id=\"r2\"><td>B</td></tr><tr data-id=\"r3\"><td>C</td></tr></tbody></table>\n</body>\n</html>\n"
+    },
+    "replies": {
+      "ask": [false]
+    }
+  },
+  "expect": {
+    "nodes": {
+      "rows": {
+        "outputs": {}
+      },
+      "each": {
+        "outputs": {}
+      },
+      "end": {
+        "skipped": "each"
+      },
+      "after": {
+        "skipped": "each"
+      }
+    },
+    "items": {
+      "each": [
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "A"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "text": {
+                "type": "text",
+                "value": "made A"
+              }
+            }
+          }
+        },
+        null,
+        null
+      ]
+    },
+    "calls": [
+      {
+        "id": "table",
+        "call": "readFile",
+        "path": "titles.table.html"
+      },
+      {
+        "id": "A",
+        "call": "generateText",
+        "prompt": "A",
+        "after": ["table"]
+      },
+      {
+        "id": "ask",
+        "call": "ask",
+        "forEach": "each",
+        "after": ["A"]
+      }
+    ]
+  }
+}

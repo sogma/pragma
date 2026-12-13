@@ -30,3 +30,7 @@ dedicated to the public domain under CC0 1.0 Universal,
 The templates Pragma copies into spaces, in templates/space/ and
 templates/builtin/, are not covered by the notice above either. They are
 dedicated to the public domain under CC0 1.0 Universal.
+
+The Flow conformance vectors in conformance/flows/ are not covered by the
+notice above either. They are dedicated to the public domain under CC0 1.0
+Universal.

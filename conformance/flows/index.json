@@ -1,0 +1,26 @@
+{
+  "version": "1.0",
+  "flowFormat": "1.0",
+  "cases": [
+    "dependency-order.json",
+    "unknown-type.json",
+    "absent-value.json",
+    "value-of-another-type.json",
+    "not-a-list.json",
+    "loop.json",
+    "missing-pin.json",
+    "needs-user.json",
+    "broken-zone.json",
+    "disabled-branch.json",
+    "given-outputs.json",
+    "items-at-once.json",
+    "failed-item.json",
+    "ask-after-first-generation.json",
+    "ask-after-text-memory.json",
+    "ask-after-found-image.json",
+    "ask-stopped.json",
+    "generate-node.json",
+    "generate-declined.json",
+    "button-click.json"
+  ]
+}

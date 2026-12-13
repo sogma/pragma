@@ -1,0 +1,86 @@
+{
+  "description": "A node a value of another type arrives at fails, and so does what it feeds.",
+  "nodeTypes": ["loadImage", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "image",
+        "type": "loadImage",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "imagePath": "a.png"
+        }
+      },
+      {
+        "id": "shown",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "after",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "image",
+        "sourcePort": "image",
+        "target": "shown",
+        "targetPort": "text"
+      },
+      {
+        "id": "e2",
+        "source": "shown",
+        "sourcePort": "text",
+        "target": "after",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "images": {
+      "a.png": "picture"
+    }
+  },
+  "expect": {
+    "nodes": {
+      "image": {
+        "outputs": {
+          "image": {
+            "type": "image",
+            "image": "picture"
+          }
+        }
+      },
+      "shown": {
+        "failed": "typeMismatch"
+      },
+      "after": {
+        "failed": "upstream"
+      }
+    },
+    "calls": [
+      {
+        "id": "read",
+        "call": "readFile",
+        "path": "a.png"
+      }
+    ]
+  }
+}

@@ -1111,7 +1111,8 @@ const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
     data = result.data;
     name = stripExtension(fileNameOf(imagePath));
   } else {
-    if (!picked) throw new Error(wired ? "Nothing reached its path input" : `No image picked for node "${node.id}"`);
+    if (wired) throw new Error("Nothing reached its path input");
+    if (!picked) throw new NeedsUserError(`No image picked for node "${node.id}"`);
     mediaType = picked.mediaType;
     data = picked.data;
     name = stripExtension(picked.name);
@@ -1722,6 +1723,10 @@ const joinText: NodeExecutor = async (node, inputs, context) => {
   const c = resolveTextInput(inputs, node, "text_3", context);
   return { text: { type: "text", value: [a, b, c].join(separator) } };
 };
+
+/** A node's failure for want of what only a user at the canvas gives, such
+ * as a picked image: a run reports it apart from the node's own failures. */
+export class NeedsUserError extends Error {}
 
 /** The items a For Each runs its zone over: the list wired into it, which
  * must be one. */

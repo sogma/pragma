@@ -1,0 +1,93 @@
+{
+  "description": "Nodes whose wires lead back into themselves never start, nor does what they feed; each fails as never runnable.",
+  "nodeTypes": ["showText", "text"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "first",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "second",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "after",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "words",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "beside"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "first",
+        "sourcePort": "text",
+        "target": "second",
+        "targetPort": "text"
+      },
+      {
+        "id": "e2",
+        "source": "second",
+        "sourcePort": "text",
+        "target": "first",
+        "targetPort": "text"
+      },
+      {
+        "id": "e3",
+        "source": "second",
+        "sourcePort": "text",
+        "target": "after",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "first": {
+        "failed": "loop"
+      },
+      "second": {
+        "failed": "loop"
+      },
+      "after": {
+        "failed": "loop"
+      },
+      "words": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "beside"
+          }
+        }
+      }
+    }
+  }
+}

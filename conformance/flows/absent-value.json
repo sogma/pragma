@@ -1,0 +1,74 @@
+{
+  "description": "A wire between pins of two types that brings no value fails nothing: each node applies its own rule for a missing input.",
+  "nodeTypes": ["loadImage", "numberToText", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "image",
+        "type": "loadImage",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "optional": "true"
+        }
+      },
+      {
+        "id": "shown",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "number",
+        "type": "numberToText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "image",
+        "sourcePort": "image",
+        "target": "shown",
+        "targetPort": "text"
+      },
+      {
+        "id": "e2",
+        "source": "image",
+        "sourcePort": "image",
+        "target": "number",
+        "targetPort": "number"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "image": {
+        "outputs": {}
+      },
+      "shown": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": ""
+          }
+        }
+      },
+      "number": {
+        "failed": "node"
+      }
+    }
+  }
+}

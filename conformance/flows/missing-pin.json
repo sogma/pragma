@@ -1,0 +1,93 @@
+{
+  "description": "A node with a wire into a pin it lacks fails, and so does one with a wire from a pin its source lacks.",
+  "nodeTypes": ["showText", "text"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "words",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "in"
+        }
+      },
+      {
+        "id": "into",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "more",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "out"
+        }
+      },
+      {
+        "id": "from",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "words",
+        "sourcePort": "text",
+        "target": "into",
+        "targetPort": "nope"
+      },
+      {
+        "id": "e2",
+        "source": "more",
+        "sourcePort": "gone",
+        "target": "from",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "words": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "in"
+          }
+        }
+      },
+      "into": {
+        "failed": "missingInput"
+      },
+      "more": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "out"
+          }
+        }
+      },
+      "from": {
+        "failed": "missingOutput"
+      }
+    }
+  }
+}

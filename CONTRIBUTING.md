@@ -43,4 +43,4 @@ The README's "From source" section covers creating a space and the desktop app. 
 
 ## License
 
-Anything you send, in an issue or otherwise, comes under Pragma's own license, the [GNU General Public License v3.0 or later](LICENSE). A change to the protocol documents or the templates comes under their licenses instead, which [COPYRIGHT](COPYRIGHT) lists. Nothing further is asked of you: there is no contributor agreement to sign.
+Anything you send, in an issue or otherwise, comes under Pragma's own license, the [GNU General Public License v3.0 or later](LICENSE). A change to the protocol documents, the Flow conformance vectors or the templates comes under their licenses instead, which [COPYRIGHT](COPYRIGHT) lists. Nothing further is asked of you: there is no contributor agreement to sign.

@@ -21,6 +21,7 @@ const out = path.join(root, "dist", "npm");
 
 // What the engine reads at run time, at its path from the package root;
 // electron-builder.yml's `files` ships the same in the desktop app. Then the
+// Flow conformance vectors the spec links, which the app never reads, and the
 // readme and the licence files.
 const SHIPPED = [
   "dist/web",
@@ -29,6 +30,7 @@ const SHIPPED = [
   "docs/protocol.md",
   "docs/flow-nodes.md",
   "src/server/modelSupport.json",
+  "conformance/flows",
   "README.md",
   "LICENSE",
   "COPYRIGHT",

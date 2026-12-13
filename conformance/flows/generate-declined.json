@@ -1,0 +1,50 @@
+{
+  "description": "A node's Generate runs nothing when a disabled node leaves the node out.",
+  "nodeTypes": ["loadNote", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "load",
+        "type": "loadNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "notePath": "in.md"
+        },
+        "mode": "disabled"
+      },
+      {
+        "id": "middle",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "load",
+        "sourcePort": "raw",
+        "target": "middle",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "node",
+    "node": "middle"
+  },
+  "host": {
+    "files": {
+      "in.md": "read"
+    }
+  },
+  "expect": {
+    "declined": true
+  }
+}

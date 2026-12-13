@@ -1,0 +1,247 @@
+{
+  "description": "An item a host answers from its memory of the node's last run counts for none: the ask comes after the first item that generates.",
+  "nodeTypes": ["forEach", "forEachEnd", "generateText", "getField", "loadTableRows", "prompt"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "rows",
+        "type": "loadTableRows",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "tablePath": "titles.table.html"
+        }
+      },
+      {
+        "id": "each",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "field",
+        "type": "getField",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "field1Key": "title"
+        }
+      },
+      {
+        "id": "ask",
+        "type": "prompt",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "gen",
+        "type": "generateText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "reuse": "true"
+        }
+      },
+      {
+        "id": "end",
+        "type": "forEachEnd",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "forEach": "each"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "rows",
+        "sourcePort": "rows",
+        "target": "each",
+        "targetPort": "list"
+      },
+      {
+        "id": "e2",
+        "source": "each",
+        "sourcePort": "item",
+        "target": "field",
+        "targetPort": "object"
+      },
+      {
+        "id": "e3",
+        "source": "field",
+        "sourcePort": "field_1",
+        "target": "ask",
+        "targetPort": "text"
+      },
+      {
+        "id": "e4",
+        "source": "ask",
+        "sourcePort": "prompt",
+        "target": "gen",
+        "targetPort": "prompt"
+      },
+      {
+        "id": "e5",
+        "source": "gen",
+        "sourcePort": "text",
+        "target": "end",
+        "targetPort": "value_1"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "user": true,
+    "files": {
+      "titles.table.html": "<!DOCTYPE html>\n<html data-format=\"table\" data-format-version=\"1.0\">\n<body>\n<table data-role=\"data\"><thead><tr><th data-field=\"title\" data-type=\"text\">title</th></tr></thead><tbody><tr data-id=\"r1\"><td>A</td></tr><tr data-id=\"r2\"><td>B</td></tr><tr data-id=\"r3\"><td>C</td></tr></tbody></table>\n</body>\n</html>\n"
+    },
+    "replies": {
+      "ask": [true]
+    },
+    "memory": [
+      {
+        "node": "gen",
+        "inputs": {
+          "prompt": {
+            "type": "prompt",
+            "text": "A",
+            "images": []
+          }
+        },
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "remembered"
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "nodes": {
+      "rows": {
+        "outputs": {}
+      },
+      "each": {
+        "outputs": {}
+      },
+      "end": {
+        "outputs": {
+          "list_1": {
+            "type": "object",
+            "value": ["remembered", "made B", "made C"]
+          }
+        }
+      }
+    },
+    "items": {
+      "each": [
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "A"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "text": {
+                "type": "text",
+                "value": "remembered"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "B"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "text": {
+                "type": "text",
+                "value": "made B"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "C"
+              }
+            }
+          },
+          "ask": {
+            "outputs": {}
+          },
+          "gen": {
+            "outputs": {
+              "text": {
+                "type": "text",
+                "value": "made C"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "calls": [
+      {
+        "id": "table",
+        "call": "readFile",
+        "path": "titles.table.html"
+      },
+      {
+        "id": "B",
+        "call": "generateText",
+        "prompt": "B",
+        "after": ["table"]
+      },
+      {
+        "id": "ask",
+        "call": "ask",
+        "forEach": "each",
+        "after": ["B"]
+      },
+      {
+        "id": "C",
+        "call": "generateText",
+        "prompt": "C",
+        "after": ["ask"]
+      }
+    ]
+  }
+}

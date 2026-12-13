@@ -461,6 +461,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         const denied: RunResult = {
           outputs: new Map(),
           errors: new Map(ids.map((id) => [id, "Permission denied, so nothing ran."])),
+          reasons: new Map(),
           needs: new Map(),
           fingerprints: new Map(),
           skipped: new Map(),

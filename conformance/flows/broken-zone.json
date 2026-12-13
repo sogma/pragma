@@ -1,0 +1,93 @@
+{
+  "description": "A zone that holds another For Each fails at its For Each, with every node it holds; nothing in it runs.",
+  "nodeTypes": ["forEach", "showObject", "text"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "words",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "a list"
+        }
+      },
+      {
+        "id": "outer",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "inner",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "shown",
+        "type": "showObject",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "words",
+        "sourcePort": "text",
+        "target": "outer",
+        "targetPort": "list"
+      },
+      {
+        "id": "e2",
+        "source": "outer",
+        "sourcePort": "item",
+        "target": "inner",
+        "targetPort": "list"
+      },
+      {
+        "id": "e3",
+        "source": "inner",
+        "sourcePort": "item",
+        "target": "shown",
+        "targetPort": "object"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "words": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "a list"
+          }
+        }
+      },
+      "outer": {
+        "failed": "zone"
+      },
+      "inner": {
+        "failed": "upstream"
+      },
+      "shown": {
+        "failed": "upstream"
+      }
+    }
+  }
+}

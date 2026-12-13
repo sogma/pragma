@@ -1,0 +1,48 @@
+{
+  "description": "A node that needs what only a user gives, here a picked image, fails when nothing was given, and so does what it feeds.",
+  "nodeTypes": ["loadImage", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "image",
+        "type": "loadImage",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "name",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "image",
+        "sourcePort": "name",
+        "target": "name",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "image": {
+        "failed": "needsUser"
+      },
+      "name": {
+        "failed": "upstream"
+      }
+    }
+  }
+}

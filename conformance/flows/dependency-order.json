@@ -1,0 +1,31 @@
+{
+  "description": "A node's calls start after the calls of every node it takes a wire from are answered; nodes with no wire between them are in no order.",
+  "nodeTypes": ["loadNote", "text", "writeNote"],
+  "graph": {
+    "nodes": [
+      { "id": "load", "type": "loadNote", "position": { "x": 0, "y": 0 }, "config": { "notePath": "in.md" } },
+      { "id": "copy", "type": "writeNote", "position": { "x": 0, "y": 0 }, "config": { "notePath": "out.md" } },
+      { "id": "words", "type": "text", "position": { "x": 0, "y": 0 }, "config": { "text": "beside" } },
+      { "id": "aside", "type": "writeNote", "position": { "x": 0, "y": 0 }, "config": { "notePath": "aside.md" } }
+    ],
+    "edges": [
+      { "id": "e1", "source": "load", "sourcePort": "raw", "target": "copy", "targetPort": "text" },
+      { "id": "e2", "source": "words", "sourcePort": "text", "target": "aside", "targetPort": "text" }
+    ]
+  },
+  "run": { "target": "all" },
+  "host": { "files": { "in.md": "# In\n\nThe note." } },
+  "expect": {
+    "nodes": {
+      "load": { "outputs": { "raw": { "type": "text", "value": "# In\n\nThe note." } } },
+      "copy": { "outputs": { "path": { "type": "text", "value": "/out.md" } } },
+      "words": { "outputs": { "text": { "type": "text", "value": "beside" } } },
+      "aside": { "outputs": { "path": { "type": "text", "value": "/aside.md" } } }
+    },
+    "calls": [
+      { "id": "read", "call": "readFile", "path": "in.md" },
+      { "id": "copy", "call": "writeDocument", "path": "out.md", "after": ["read"] },
+      { "id": "aside", "call": "writeDocument", "path": "aside.md" }
+    ]
+  }
+}

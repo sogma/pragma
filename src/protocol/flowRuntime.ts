@@ -5,6 +5,7 @@ import { shortDigest } from "./canonical.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
   forEachItems,
+  NeedsUserError,
   NODE_EXECUTORS,
   type NodeExecutionContext,
   type NodeExecutor,
@@ -38,20 +39,55 @@ function portTypeMismatch(value: PortValue, targetType: FlowPortType | undefined
   return targetType !== undefined && !flowPortTypesCompatible(value.type, targetType);
 }
 
+/** Why a node failed, as a code another host can match whatever its own
+ * words (conformance/flows/README.md). A code that shares its name with a
+ * Flow's problem is that problem as a run meets it. */
+export type RunFailureReason =
+  | "upstream"
+  | "unknownType"
+  | "missingInput"
+  | "missingOutput"
+  | "typeMismatch"
+  | "notAList"
+  | "loop"
+  | "zone"
+  | "needsUser"
+  | "stopped"
+  | "node";
+
+interface Failure {
+  reason: RunFailureReason;
+  message: string;
+}
+
+const upstream = (id: string): Failure => ({ reason: "upstream", message: `upstream node "${id}" failed` });
+const NEVER_RUNNABLE: Failure = { reason: "loop", message: "cyclic dependency: never became runnable" };
+const unknownType = (node: FlowNodeInstance): Failure => ({
+  reason: "unknownType",
+  message: `unknown node type "${node.type}"`,
+});
+const mismatched = (wire: string): Failure => ({ reason: "typeMismatch", message: `edge type mismatch: ${wire}` });
+
 // A saved wire naming a port its node lacks, as after a port is renamed. Run
 // as unwired, the node would quietly work on less than the graph says.
 function missingPort(
   node: FlowNodeInstance,
   edges: readonly FlowEdgeInstance[],
   nodesById: ReadonlyMap<string, FlowNodeInstance>,
-): string | undefined {
+): Failure | undefined {
   for (const edge of edges) {
     if (!nodePorts(node).inputs.some((port) => port.id === edge.targetPort)) {
-      return `A wire goes into "${edge.targetPort}", a port this node doesn't have. Disconnect it.`;
+      return {
+        reason: "missingInput",
+        message: `A wire goes into "${edge.targetPort}", a port this node doesn't have. Disconnect it.`,
+      };
     }
     const source = nodesById.get(edge.source);
     if (source && !nodePorts(source).outputs.some((port) => port.id === edge.sourcePort)) {
-      return `A wire comes from "${edge.sourcePort}", a port node "${edge.source}" doesn't have. Disconnect it.`;
+      return {
+        reason: "missingOutput",
+        message: `A wire comes from "${edge.sourcePort}", a port node "${edge.source}" doesn't have. Disconnect it.`,
+      };
     }
   }
   return undefined;
@@ -63,6 +99,7 @@ function missingPort(
 export interface ItemRun {
   outputs: Map<string, Record<string, PortValue>>;
   errors: Map<string, string>;
+  reasons: Map<string, RunFailureReason>;
   fingerprints: Map<string, string>;
   done: boolean;
 }
@@ -78,6 +115,8 @@ export interface ZoneRun {
 export interface RunResult {
   outputs: Map<string, Record<string, PortValue>>;
   errors: Map<string, string>;
+  // Each failed node's reason, beside its message in `errors`.
+  reasons: Map<string, RunFailureReason>;
   // Each failed node a setting would fix, mapped to what it needs.
   needs: Map<string, SetupNeed>;
   // The fingerprint behind each output of a node that reuses on request,
@@ -125,7 +164,7 @@ const ITEMS_AT_ONCE = 4;
 // but `reuse`, and the values on its inputs. Never config alone, since an
 // edited note upstream changes an input with no config touched; and `reuse`
 // stays out, so switching it on matches the result already stored.
-function fingerprintOf(node: FlowNodeInstance, inputs: Record<string, PortValue>): string {
+export function fingerprintOf(node: FlowNodeInstance, inputs: Record<string, PortValue>): string {
   const config = Object.fromEntries(Object.entries(node.config).filter(([key]) => key !== "reuse"));
   return shortDigest({ type: node.type, config, inputs });
 }
@@ -145,8 +184,14 @@ function executorOf(type: string): NodeExecutor | undefined {
 
 // Why a stopped run stopped, as a node's error. The signal's reason when it
 // carries one, since that names the limit that tripped.
-function stoppedReason(signal: AbortSignal): string {
-  return signal.reason instanceof Error ? signal.reason.message : "the run was stopped";
+function stopped(signal: AbortSignal): Failure {
+  return { reason: "stopped", message: signal.reason instanceof Error ? signal.reason.message : "the run was stopped" };
+}
+
+// An executor's own failure, or the user it needed when none was present.
+function thrown(error: unknown): Failure {
+  const message = error instanceof Error ? error.message : String(error);
+  return { reason: error instanceof NeedsUserError ? "needsUser" : "node", message };
 }
 
 // A node's inputs from the values its wires bring, or the edge whose value
@@ -248,6 +293,16 @@ export async function runPrepared(
   const { lead: leads, loops: zones, zoneProblems: problems } = prepared;
   const outputs = new Map<string, Record<string, PortValue>>();
   const errors = new Map<string, string>();
+  const reasons = new Map<string, RunFailureReason>();
+  // Every failure goes through here, so no message is kept without its reason.
+  const fail = (id: string, { reason, message }: Failure) => {
+    errors.set(id, message);
+    reasons.set(id, reason);
+  };
+  const zoneProblem = (id: string): Failure | undefined => {
+    const message = problems.get(id);
+    return message === undefined ? undefined : { reason: "zone", message };
+  };
   const needs = new Map<string, SetupNeed>();
   const fingerprints = new Map<string, string>();
   const skipped = new Map<string, string>();
@@ -265,6 +320,7 @@ export async function runPrepared(
   const progress = (): RunResult => ({
     outputs,
     errors,
+    reasons,
     needs,
     fingerprints,
     skipped,
@@ -295,11 +351,11 @@ export async function runPrepared(
 
   // Each node the zone owns, settled with what stopped the zone, a zone held
   // inside it included: the scan never reaches a node a zone owns.
-  function settleOwned(zone: FlowZone, reason: string, seen = new Set<string>()): void {
+  function settleOwned(zone: FlowZone, reason: Failure, seen = new Set<string>()): void {
     seen.add(zone.forEach);
     for (const id of [...zone.members, ...(zone.end ? [zone.end] : [])]) {
       if (!done.has(id)) {
-        errors.set(id, reason);
+        fail(id, reason);
         done.add(id);
       }
       const inner = zones.get(id);
@@ -324,15 +380,15 @@ export async function runPrepared(
   async function runZone(zone: FlowZone): Promise<void> {
     const forEachId = zone.forEach;
     const forEachNode = nodesById.get(forEachId) as FlowNodeInstance;
-    const fail = (reason: string) => {
-      errors.set(forEachId, reason);
+    const failZone = (reason: Failure) => {
+      fail(forEachId, reason);
       done.add(forEachId);
-      settleOwned(zone, `upstream node "${forEachId}" failed`);
+      settleOwned(zone, upstream(forEachId));
       hooks?.onNodeFinish?.(forEachId, progress());
     };
-    const problem = problems.get(forEachId) ?? missingPort(forEachNode, incoming.get(forEachId) ?? [], nodesById);
+    const problem = zoneProblem(forEachId) ?? missingPort(forEachNode, incoming.get(forEachId) ?? [], nodesById);
     if (problem) {
-      fail(problem);
+      failZone(problem);
       return;
     }
     const listEdge = (incoming.get(forEachId) ?? []).find((edge) => edge.targetPort === "list");
@@ -340,7 +396,7 @@ export async function runPrepared(
     try {
       items = forEachItems(listEdge && outputs.get(listEdge.source)?.[listEdge.sourcePort]);
     } catch (error) {
-      fail(error instanceof Error ? error.message : String(error));
+      failZone({ reason: "notAList", message: error instanceof Error ? error.message : String(error) });
       return;
     }
 
@@ -375,7 +431,13 @@ export async function runPrepared(
     // One item through the zone's nodes. True when a Generate node ran for
     // it rather than being answered from memory.
     async function runItem(index: number): Promise<boolean> {
-      const item: ItemRun = { outputs: new Map(), errors: new Map(), fingerprints: new Map(), done: false };
+      const item: ItemRun = {
+        outputs: new Map(),
+        errors: new Map(),
+        reasons: new Map(),
+        fingerprints: new Map(),
+        done: false,
+      };
       run.items[index] = item;
       item.outputs.set(forEachId, {
         item: { type: "object", value: items[index] },
@@ -383,28 +445,29 @@ export async function runPrepared(
       });
       // A node's own failure shows on it, named by its row; one that only
       // follows a failure upstream drops the item without saying so twice.
-      const failed = (id: string, reason: string, shown: boolean) => {
-        item.errors.set(id, reason);
-        if (shown && !errors.has(id)) errors.set(id, `${word} ${index + 1}: ${reason}`);
+      const failed = (id: string, { reason, message }: Failure, shown: boolean) => {
+        item.errors.set(id, message);
+        item.reasons.set(id, reason);
+        if (shown && !errors.has(id)) fail(id, { reason, message: `${word} ${index + 1}: ${message}` });
       };
       let generated = false;
       for (const id of order) {
         const node = nodesById.get(id) as FlowNodeInstance;
         if (context.signal?.aborted) {
-          failed(id, stoppedReason(context.signal), false);
+          failed(id, stopped(context.signal), false);
           continue;
         }
         const failedUpstream = [...(upstreamOf.get(id) ?? [])].find((dep) => item.errors.has(dep));
         if (failedUpstream) {
-          failed(id, `upstream node "${failedUpstream}" failed`, false);
+          failed(id, upstream(failedUpstream), false);
           continue;
         }
         const executor = executorOf(node.type);
         const edges = incoming.get(id) ?? [];
-        const unrunnable = executor ? missingPort(node, edges, nodesById) : `unknown node type "${node.type}"`;
+        const unrunnable = executor ? missingPort(node, edges, nodesById) : unknownType(node);
         const gathered = unrunnable ? undefined : gatherInputs(node, edges, (edge) => valueIn(item, edge));
         if (!executor || !gathered || gathered.mismatch) {
-          failed(id, unrunnable ?? `edge type mismatch: ${gathered?.mismatch}`, true);
+          failed(id, unrunnable ?? mismatched(gathered?.mismatch ?? ""), true);
           hooks?.onNodeFinish?.(id, progress(), index);
           continue;
         }
@@ -445,9 +508,9 @@ export async function runPrepared(
           }
           if (definition?.category === "AI" && reusedOnly !== true) generated = true;
         } catch (error) {
-          if (context.signal?.aborted) failed(id, stoppedReason(context.signal), false);
+          if (context.signal?.aborted) failed(id, stopped(context.signal), false);
           else {
-            failed(id, error instanceof Error ? error.message : String(error), true);
+            failed(id, thrown(error), true);
             const need = setupNeedOf(error);
             if (need && !needs.has(id)) needs.set(id, need);
           }
@@ -492,11 +555,11 @@ export async function runPrepared(
       if (shown) outputs.set(id, shown);
       const fingerprint = last?.fingerprints.get(id);
       if (fingerprint) fingerprints.set(id, fingerprint);
-      if (context.signal?.aborted && !outputs.has(id) && !errors.has(id)) errors.set(id, stoppedReason(context.signal));
+      if (context.signal?.aborted && !outputs.has(id) && !errors.has(id)) fail(id, stopped(context.signal));
       done.add(id);
     }
     for (const id of zone.members) {
-      if (!done.has(id)) errors.set(id, "cyclic dependency: never became runnable");
+      if (!done.has(id)) fail(id, NEVER_RUNNABLE);
       done.add(id);
     }
     const forEachOutputs = last?.outputs.get(forEachId);
@@ -517,7 +580,7 @@ export async function runPrepared(
     if (end === undefined || done.has(end)) return;
     done.add(end);
     if (context.signal?.aborted) {
-      errors.set(end, stoppedReason(context.signal));
+      fail(end, stopped(context.signal));
       return;
     }
     if (run.stopped) {
@@ -527,11 +590,11 @@ export async function runPrepared(
     }
     const endNode = nodesById.get(end) as FlowNodeInstance;
     const edges = incoming.get(end) ?? [];
-    const finishEnd = (reason?: string) => {
-      if (reason) errors.set(end, reason);
+    const finishEnd = (reason?: Failure) => {
+      if (reason) fail(end, reason);
       hooks?.onNodeFinish?.(end, progress());
     };
-    const unrunnable = problems.get(end) ?? missingPort(endNode, edges, nodesById);
+    const unrunnable = zoneProblem(end) ?? missingPort(endNode, edges, nodesById);
     if (unrunnable) {
       finishEnd(unrunnable);
       return;
@@ -554,7 +617,7 @@ export async function runPrepared(
         const value = (owned ? item.outputs.get(edge.source) : outputs.get(edge.source))?.[edge.sourcePort];
         if (value && value.type !== "text") {
           finishEnd(
-            `edge type mismatch: ${edge.source}.${edge.sourcePort} (${value.type}) is wired to ${edge.targetPort} (text)`,
+            mismatched(`${edge.source}.${edge.sourcePort} (${value.type}) is wired to ${edge.targetPort} (text)`),
           );
           return;
         }
@@ -586,11 +649,11 @@ export async function runPrepared(
   // Why a node can't run though all it waits on finished: a wire into it,
   // or into a zone it opens, from an output its node failed to give while
   // giving the rest.
-  function failedFeed(ids: readonly string[]): string | undefined {
+  function failedFeed(ids: readonly string[]): Failure | undefined {
     for (const id of ids) {
       for (const edge of incoming.get(id) ?? []) {
         const reason = failedOutputs.get(edge.source)?.get(edge.sourcePort);
-        if (reason) return `upstream node "${edge.source}" failed: ${reason}`;
+        if (reason) return { reason: "upstream", message: `upstream node "${edge.source}" failed: ${reason}` };
       }
     }
     return undefined;
@@ -615,21 +678,21 @@ export async function runPrepared(
       // the reason rather than reading as "upstream failed", which would
       // point at a node that never went wrong.
       if (context.signal?.aborted) {
-        errors.set(node.id, stoppedReason(context.signal));
+        fail(node.id, stopped(context.signal));
         done.add(node.id);
-        if (zone) settleOwned(zone, stoppedReason(context.signal));
+        if (zone) settleOwned(zone, stopped(context.signal));
         continue;
       }
       const failedUpstream = [...deps].find((depId) => errors.has(depId));
       if (failedUpstream) {
-        errors.set(node.id, `upstream node "${failedUpstream}" failed`);
+        fail(node.id, upstream(failedUpstream));
         done.add(node.id);
-        if (zone) settleOwned(zone, `upstream node "${node.id}" failed`);
+        if (zone) settleOwned(zone, upstream(node.id));
         continue;
       }
       const unfed = failedFeed(zone ? [node.id, ...zone.members, ...(zone.end ? [zone.end] : [])] : [node.id]);
       if (unfed) {
-        errors.set(node.id, unfed);
+        fail(node.id, unfed);
         done.add(node.id);
         if (zone) settleOwned(zone, unfed);
         continue;
@@ -639,17 +702,17 @@ export async function runPrepared(
         continue;
       }
 
-      const problem = problems.get(node.id);
+      const problem = zoneProblem(node.id);
       const executor = executorOf(node.type);
       if (problem || !executor) {
-        errors.set(node.id, problem ?? `unknown node type "${node.type}"`);
+        fail(node.id, problem ?? unknownType(node));
         done.add(node.id);
         continue;
       }
 
       const missing = missingPort(node, incoming.get(node.id) ?? [], nodesById);
       if (missing) {
-        errors.set(node.id, missing);
+        fail(node.id, missing);
         done.add(node.id);
         continue;
       }
@@ -660,7 +723,7 @@ export async function runPrepared(
         (edge) => outputs.get(edge.source)?.[edge.sourcePort],
       );
       if (mismatch) {
-        errors.set(node.id, `edge type mismatch: ${mismatch}`);
+        fail(node.id, mismatched(mismatch));
         done.add(node.id);
         continue;
       }
@@ -687,9 +750,9 @@ export async function runPrepared(
         outputs.set(node.id, await executor(node, inputs, contextFor(node.id), wired.get(node.id) ?? new Set()));
         if (fingerprint) fingerprints.set(node.id, fingerprint);
       } catch (error) {
-        if (context.signal?.aborted) errors.set(node.id, stoppedReason(context.signal));
+        if (context.signal?.aborted) fail(node.id, stopped(context.signal));
         else {
-          errors.set(node.id, error instanceof Error ? error.message : String(error));
+          fail(node.id, thrown(error));
           const need = setupNeedOf(error);
           if (need) needs.set(node.id, need);
         }
@@ -704,7 +767,7 @@ export async function runPrepared(
   // of a cycle (or depends on one) — mark it rather than silently skipping.
   if (leads === undefined || !errors.has(leads)) {
     for (const node of graph.nodes) {
-      if (!done.has(node.id)) errors.set(node.id, "cyclic dependency: never became runnable");
+      if (!done.has(node.id)) fail(node.id, NEVER_RUNNABLE);
     }
   }
 

@@ -1,0 +1,73 @@
+{
+  "description": "A node whose outputs a run is given is not run; what it feeds takes the given outputs.",
+  "nodeTypes": ["loadNote", "showText"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "load",
+        "type": "loadNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "notePath": "in.md"
+        }
+      },
+      {
+        "id": "shown",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "load",
+        "sourcePort": "raw",
+        "target": "shown",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all",
+    "given": {
+      "load": {
+        "raw": {
+          "type": "text",
+          "value": "given"
+        }
+      }
+    }
+  },
+  "host": {
+    "files": {
+      "in.md": "on disk"
+    }
+  },
+  "expect": {
+    "nodes": {
+      "load": {
+        "outputs": {
+          "raw": {
+            "type": "text",
+            "value": "given"
+          }
+        }
+      },
+      "shown": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "given"
+          }
+        }
+      }
+    }
+  }
+}

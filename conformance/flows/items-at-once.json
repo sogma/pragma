@@ -1,0 +1,279 @@
+{
+  "description": "A For Each runs at most four items at once, and its End collects their values in item order, whatever order they finish in.",
+  "nodeTypes": ["forEach", "forEachEnd", "getField", "loadNote", "loadTableRows"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "rows",
+        "type": "loadTableRows",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "tablePath": "notes.table.html"
+        }
+      },
+      {
+        "id": "each",
+        "type": "forEach",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "field",
+        "type": "getField",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "field1Key": "note"
+        }
+      },
+      {
+        "id": "load",
+        "type": "loadNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "end",
+        "type": "forEachEnd",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "forEach": "each"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "rows",
+        "sourcePort": "rows",
+        "target": "each",
+        "targetPort": "list"
+      },
+      {
+        "id": "e2",
+        "source": "each",
+        "sourcePort": "item",
+        "target": "field",
+        "targetPort": "object"
+      },
+      {
+        "id": "e3",
+        "source": "field",
+        "sourcePort": "field_1",
+        "target": "load",
+        "targetPort": "path"
+      },
+      {
+        "id": "e4",
+        "source": "load",
+        "sourcePort": "raw",
+        "target": "end",
+        "targetPort": "value_1"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "files": {
+      "notes.table.html": "<!DOCTYPE html>\n<html data-format=\"table\" data-format-version=\"1.0\">\n<body>\n<table data-role=\"data\"><thead><tr><th data-field=\"note\" data-type=\"text\">note</th></tr></thead><tbody><tr data-id=\"r1\"><td>a.md</td></tr><tr data-id=\"r2\"><td>b.md</td></tr><tr data-id=\"r3\"><td>c.md</td></tr><tr data-id=\"r4\"><td>d.md</td></tr><tr data-id=\"r5\"><td>e.md</td></tr><tr data-id=\"r6\"><td>f.md</td></tr></tbody></table>\n</body>\n</html>\n",
+      "a.md": "A",
+      "b.md": "B",
+      "c.md": "C",
+      "d.md": "D",
+      "e.md": "E",
+      "f.md": "F"
+    }
+  },
+  "expect": {
+    "nodes": {
+      "rows": {
+        "outputs": {}
+      },
+      "each": {
+        "outputs": {}
+      },
+      "end": {
+        "outputs": {
+          "list_1": {
+            "type": "object",
+            "value": ["A", "B", "C", "D", "E", "F"]
+          }
+        }
+      }
+    },
+    "items": {
+      "each": [
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "a.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "A"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "b.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "B"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "c.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "C"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "d.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "D"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "e.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "E"
+              }
+            }
+          }
+        },
+        {
+          "field": {
+            "outputs": {
+              "field_1": {
+                "type": "text",
+                "value": "f.md"
+              }
+            }
+          },
+          "load": {
+            "outputs": {
+              "raw": {
+                "type": "text",
+                "value": "F"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "calls": [
+      {
+        "id": "table",
+        "call": "readFile",
+        "path": "notes.table.html"
+      },
+      {
+        "id": "a.md",
+        "call": "readFile",
+        "path": "a.md",
+        "after": ["table"]
+      },
+      {
+        "id": "b.md",
+        "call": "readFile",
+        "path": "b.md",
+        "after": ["table"]
+      },
+      {
+        "id": "c.md",
+        "call": "readFile",
+        "path": "c.md",
+        "after": ["table"]
+      },
+      {
+        "id": "d.md",
+        "call": "readFile",
+        "path": "d.md",
+        "after": ["table"]
+      },
+      {
+        "id": "e.md",
+        "call": "readFile",
+        "path": "e.md",
+        "after": ["table"]
+      },
+      {
+        "id": "f.md",
+        "call": "readFile",
+        "path": "f.md",
+        "after": ["table"]
+      }
+    ],
+    "inFlight": {
+      "readFile": 4
+    }
+  }
+}

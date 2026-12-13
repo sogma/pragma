@@ -1002,6 +1002,8 @@ Built-in nodes are host-trusted code. The host enforces [capabilities and grants
 
 A run follows [order and failure rules](#run-order-and-failure), [disabled-node propagation](#disabled-node-propagation), [For Each zones](#for-each-zones), [result reuse](#run-result-reuse), [node value updates](#node-value-updates), [unattended-run requirements](#unattended-runs), and [input and result rules](#run-inputs-and-results). A toolkit button also follows [Actions](#actions).
 
+[Flow conformance vectors](../conformance/flows/README.md), version 1.0, check a runner against these rules: each case gives a Flow, what its run is for, how the host answers, and what the run must end with, a failure by its reason rather than its words.
+
 #### Run order and failure
 
 Order is topological: a node runs once every upstream node has finished. These rules apply to the nodes included in a run (see [Execution](#execution) and [Disabled-node propagation](#disabled-node-propagation)):

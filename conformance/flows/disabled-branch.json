@@ -1,0 +1,112 @@
+{
+  "description": "Every node a disabled node feeds is left out, never failed; the disabled node itself has no result, and a branch beside it runs.",
+  "nodeTypes": ["showText", "text", "writeNote"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "off",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "off"
+        },
+        "mode": "disabled"
+      },
+      {
+        "id": "shown",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      },
+      {
+        "id": "write",
+        "type": "writeNote",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "notePath": "out.md"
+        }
+      },
+      {
+        "id": "words",
+        "type": "text",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "on"
+        }
+      },
+      {
+        "id": "beside",
+        "type": "showText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "off",
+        "sourcePort": "text",
+        "target": "shown",
+        "targetPort": "text"
+      },
+      {
+        "id": "e2",
+        "source": "shown",
+        "sourcePort": "text",
+        "target": "write",
+        "targetPort": "text"
+      },
+      {
+        "id": "e3",
+        "source": "words",
+        "sourcePort": "text",
+        "target": "beside",
+        "targetPort": "text"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "expect": {
+    "nodes": {
+      "shown": {
+        "skipped": "off"
+      },
+      "write": {
+        "skipped": "off"
+      },
+      "words": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "on"
+          }
+        }
+      },
+      "beside": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "on"
+          }
+        }
+      }
+    }
+  }
+}
