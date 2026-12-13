@@ -123,20 +123,31 @@ export function skippedText(graph: FlowGraph, disabledId: string): string {
 // A Generate node's Generate, on its card and beside its result in App mode.
 // Its tooltip names what it makes: a take, for a type that finds its results
 // by its inputs and take, or a result.
+/** A node's Generate, or a Button's Run, which tries the Button's branch on
+ * the document beside the Flow. */
 export function createGenerateButton(type: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "btn btn-generate flow-generate nodrag";
+  const look = FLOW_NODE_REGISTRY[type]?.action ? "flow-node-run" : "btn-generate";
+  button.className = `btn ${look} flow-generate nodrag`;
   button.addEventListener("click", onClick);
   setGenerating(button, type, false);
   return button;
 }
 
-/** Turns a Generate into the Stop of the run it started, and back. */
+/** Turns a Generate or a Run into the Stop of the run it started, and back. */
 export function setGenerating(button: HTMLButtonElement, type: string, going: boolean): void {
-  const key = FLOW_NODE_REGISTRY[type]?.regenerate?.key ?? "result";
-  button.textContent = going ? "Stop" : "Generate";
+  const definition = FLOW_NODE_REGISTRY[type];
   button.classList.toggle("going", going);
+  if (definition?.action) {
+    button.textContent = going ? "Stop" : "Run";
+    button.dataset.tooltip = going
+      ? "Stop this run"
+      : "Runs this Button's branch on the document open beside the Flow, as its button in the Tools tab would.";
+    return;
+  }
+  const key = definition?.regenerate?.key ?? "result";
+  button.textContent = going ? "Stop" : "Generate";
   button.dataset.tooltip = going
     ? "Stop this generation"
     : `A new ${key} from this node. What feeds it runs too, reusing each result whose inputs repeat.`;

@@ -13,12 +13,13 @@ import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { isTableFile } from "../../src/protocol/types.ts";
 import { displayName } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
-import type { ToolkitInvocation, ToolkitRow, ToolkitSource } from "../flow/toolkitAction.ts";
+import type { ToolkitInvocation, ToolkitRow } from "../flow/toolkitAction.ts";
 import { createToolkitRuns } from "../flow/toolkitRuns.ts";
 import { readableTextColor } from "../lib/color.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import { createOutcomeLine } from "../lib/outcomeLine.ts";
 import type { DialogService } from "../services/dialog.ts";
+import type { DocumentBinding } from "../services/documentBinding.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import * as settings from "../services/settings.ts";
@@ -39,7 +40,7 @@ export interface ToolkitPanelDeps {
    * captured at the click, so the run keeps acting on that document (or
    * fails) wherever focus goes. Undefined when no text document or Table is
    * open. */
-  target(): { path: string; source: ToolkitSource; group: string } | undefined;
+  target(): DocumentBinding | undefined;
   /** The open document's or Table's path in `group` now, checked after a run
    * so a stale run's failure can't overwrite what that group shows. */
   activePath(group: string): string | undefined;

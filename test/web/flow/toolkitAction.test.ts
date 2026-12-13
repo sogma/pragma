@@ -6,9 +6,10 @@ import type { FlowFileResponse } from "../../../src/protocol/api.ts";
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import { acceptAll, editProposal, pendingChanges } from "../../../web/editProposal.ts";
-import { runToolkitAction, type TableAtClick, type ToolkitAsk } from "../../../web/flow/toolkitAction.ts";
+import { runToolkitAction, type ToolkitAsk } from "../../../web/flow/toolkitAction.ts";
 import type { BrokerCapability, CapabilityBroker } from "../../../web/services/capabilityBroker.ts";
 import { createDocumentAccess } from "../../../web/services/documentAccess.ts";
+import type { TableAtClick } from "../../../web/services/documentBinding.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 
 polyfillRangeRects();

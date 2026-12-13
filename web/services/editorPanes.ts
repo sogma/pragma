@@ -6,6 +6,7 @@
 import type { FileResponse, SelectedFile, Tab } from "../core/apiClient.ts";
 import type { Disposable } from "../lib/disposable.ts";
 import type { CommandRegistry } from "./commands.ts";
+import type { BesideDocument } from "./documentBinding.ts";
 import type { FileNotices } from "./fileNotices.ts";
 import type { KeybindingRegistry } from "./keybindings.ts";
 
@@ -208,6 +209,12 @@ export interface PaneGroup {
   // Opens a file in the group beside this one, focus staying here: what a
   // run in this group opens to the side. Rejects when it can't be opened.
   openToSide(path: string): Promise<void>;
+  // The text document or Table the other group shows, taken as a toolkit
+  // button clicked there takes it; undefined while it shows neither.
+  besideDocument(): BesideDocument | undefined;
+  // Hears that what the other group shows may have changed: a tab activated
+  // or opened there, or the group gone.
+  onBesideChange(listener: () => void): () => void;
   // A file's trash as its tree row's menu offers it, named by the trash
   // setting, for a button of the pane's own to run.
   fileRemoval(path: string): { label: string; run(): void };

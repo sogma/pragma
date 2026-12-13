@@ -31,7 +31,7 @@ Open [[sample-scene]], select a sentence or two in the story, and click **Tighte
 
 In Story Expander, the toolbar's **Switch to Graph mode** toggle, left of `⋮`, shows the wiring. The starter and the dials' direction fill the Scene prompt's placeholders through Template Variables, then go through a Prompt to Generate and Show Text. Edit the Scene prompt's text to change what the AI is told.
 
-In the toolkit, a click starts at its Button and runs only the branch wired after it. Each Button's comment appears on hover; right-click its node title and pick **Comment…** to edit it.
+In the toolkit, a click starts at its Button and runs only the branch wired after it. To try a change without leaving the Flow, open [[sample-scene]] beside it, select a sentence, and click **Run** on the Button's card. Each Button's comment appears on hover; right-click its node title and pick **Comment…** to edit it.
 
 In the form, drag a tile by its title to move it or by its corner to resize it. With a title focused, Alt+Arrow and Alt+Shift+Arrow do the same.
 

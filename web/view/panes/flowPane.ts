@@ -24,6 +24,7 @@ import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
 import { createFlowProposals, type FlowProposals } from "../../flow/flowProposals.ts";
 import { createSelectedNodeSection } from "../../flow/selectedNodeSection.ts";
+import { createTryOn } from "../../flow/tryOn.ts";
 import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyflowAdapter.ts";
 import { flash } from "../../lib/flash.ts";
 import { bindFrameStats } from "../../lib/frameStats.ts";
@@ -110,6 +111,8 @@ export type FlowPaneWiring = Omit<
   | "previewSources"
   | "openPath"
   | "openToSide"
+  | "besideDocument"
+  | "onBesideChange"
   | "saveAppMode"
 > & { tabs: () => Pick<Tabs, "openSpacePath"> };
 
@@ -137,6 +140,8 @@ export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescripto
         announce: (text) => void group.announce(text),
         notices: group.notices,
         openToSide: group.openToSide,
+        besideDocument: group.besideDocument,
+        onBesideChange: group.onBesideChange,
       }),
   };
 }
@@ -242,6 +247,9 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     openPath,
   });
   const problems = createFlowProblemReport(reportProblems);
+  // Before zoom, while the Flow has a Button to try.
+  const tryOn = createTryOn({ ...viewDeps, announce });
+  elements.canvasToolbar.prepend(tryOn.element);
   const jobs = createFlowJobs({
     notices,
     openPath,
@@ -271,7 +279,13 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     ...viewDeps,
     previewResult: (path) => results.show([path], 0),
     viewContext: () => context,
-    problems,
+    problems: {
+      ...problems,
+      onGraphChange: (path, graph) => {
+        problems.onGraphChange(path, graph);
+        tryOn.show({ path, graph });
+      },
+    },
     onRunsChange: (runs) => {
       const now = new Set(runs.map((run) => run.flowPath));
       for (const path of now) if (!going.has(path)) notices.begin(path, "run");
@@ -343,6 +357,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       shownTab = tab;
       jobs.show(file.path);
       flowView.render(file, { viewport: tab.viewport, appMode: appModes.get(file.path) ?? file.localAppMode });
+      tryOn.show({ path: file.path, graph: file.graph });
       proposals.shownChanged();
       // Once per open: the view keeps this file, and each edit saves through it.
       properties.show(file.path, file.metadata, {
@@ -354,6 +369,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       shownTab = undefined;
       results.close(false);
       flowView.clear();
+      tryOn.show(undefined);
       proposals.shownChanged();
       properties.clear();
       jobs.clear();
@@ -381,6 +397,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     selectedFile: () => previewedFile(results.shownPath()),
     dispose() {
       jobs.dispose();
+      tryOn.dispose();
       results.dispose();
       stats.dispose();
       flowView.clear();

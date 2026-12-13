@@ -19,6 +19,37 @@
   z-index: var(--z-pane-toolbar);
 }
 
+/* The Try on chip and the line after it, before zoom while the Flow has a
+   Button to try. */
+.flow-try-on {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Names the document beside, cut short with an ellipsis rather than
+   pushing zoom out of a narrow group. Muted while nothing is beside. */
+.flow-try-on-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 4px 8px;
+  font-size: var(--small-font-size);
+  color: var(--text-primary);
+}
+
+.flow-try-on-chip[data-empty] {
+  color: var(--text-secondary);
+}
+
+.flow-try-on-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Opens the zoom popover on click: a plain button, not a <select>, since a
    slider beats fixed presets. Keeps a background-image chevron rather than a
    mask: a mask needs a child element a button's text can't host, and its

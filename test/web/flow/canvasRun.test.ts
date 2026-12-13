@@ -4,16 +4,24 @@ import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts
 import {
   cancelJob,
   type FlowFileResponse,
+  logRun,
   sandboxGenerate,
   sandboxGenerateVideo,
   sandboxRead,
 } from "../../../web/core/apiClient.ts";
-import { type CanvasRunDeps, type CanvasRunInfo, createCanvasRun } from "../../../web/flow/canvasRun.ts";
+import {
+  type CanvasRunDeps,
+  type CanvasRunInfo,
+  createCanvasRun,
+  NOTHING_BESIDE,
+} from "../../../web/flow/canvasRun.ts";
 import { createFlowProblemReport } from "../../../web/flow/flowProblemReport.ts";
 import type { ZoneView } from "../../../web/flow/zones.ts";
 import { sweep } from "../../../web/lib/sweep.ts";
 import type { RunAsk } from "../../../web/services/capabilityBroker.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
+import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
+import type { BesideDocument } from "../../../web/services/documentBinding.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 
 // Runs side by side on the canvas: each on the Flow as it was saved when it
@@ -26,6 +34,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   sandboxGenerateVideo: vi.fn(),
   sandboxRead: vi.fn(),
   cancelJob: vi.fn(async () => undefined),
+  logRun: vi.fn(async () => undefined),
   fetchJobs: vi.fn(async () => ({ jobs: [] })),
   markJobsShown: vi.fn(async () => undefined),
 }));
@@ -100,6 +109,8 @@ const flowOf = (path: string, graph: FlowGraph): { file: FlowFileResponse } => (
 
 function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
   let flow = flowOf(path, graph);
+  let beside: BesideDocument | undefined;
+  const besideListeners = new Set<() => void>();
   let shown = graph;
   const nodeEls = new Map<string, HTMLElement>();
   const draw = () => {
@@ -135,6 +146,11 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     ensureCapability: vi.fn(async () => true),
     ensureCapabilities: vi.fn(async (): Promise<RunAsk> => ({ allowed: true, asked: [] })),
     openToSide: vi.fn(async () => {}),
+    besideDocument: () => beside,
+    onBesideChange: (listener: () => void) => {
+      besideListeners.add(listener);
+      return () => besideListeners.delete(listener);
+    },
     dialog: createDialogService(),
     zones: { show: vi.fn() },
   } satisfies CanvasRunDeps;
@@ -144,6 +160,12 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     deps,
     nodeEls,
     lastRuns: () => onRunsChange.mock.calls.at(-1)?.[0] ?? [],
+    // The other group showing `next`, or nothing, as its tab session tells it.
+    showBeside(next: BesideDocument | undefined) {
+      beside = next;
+      for (const listener of [...besideListeners]) listener();
+    },
+    besideListeners,
     // The view moving to another Flow, whose cards are drawn afresh.
     open(next: FlowGraph, nextPath: string) {
       shown = next;
@@ -457,6 +479,121 @@ describe("canvasRun Generate", () => {
     await canvasRun.generate("answer-3");
     expect(sent()).toEqual([]);
     expect(lastRuns()).toEqual([]);
+  });
+});
+
+// A note open in the other group, its selection "two" unless it says, as a
+// click takes it.
+function noteBeside(path = "draft.md", from = 4, to = 7): BesideDocument {
+  const text = "one two three";
+  const access: DocumentAccess = {
+    assertAccessible: () => {},
+    snapshot: () => ({ content: text, text, from, to, readOnly: false }),
+    editor: () => {
+      throw new Error("No editor in this test");
+    },
+  };
+  return { path, group: "beside", source: { kind: "text", access }, openToSide: vi.fn(async () => {}) };
+}
+
+const wire = (source: string, sourcePort: string, target: string, targetPort: string) => ({
+  id: `${source}-${target}`,
+  source,
+  sourcePort,
+  target,
+  targetPort,
+});
+
+// A Button whose selection a Show Text shows, beside a branch of its own.
+function buttonBesideBranch(config: Record<string, unknown> = {}): FlowGraph {
+  const other = promptToText("a kite");
+  return {
+    nodes: [node("btn", "button", config), node("show", "showText"), ...other.nodes],
+    edges: [wire("btn", "selection", "show", "text"), ...other.edges],
+  };
+}
+
+describe("canvasRun Button's Run", () => {
+  it("runs the Button's branch on the document beside, and nothing else", async () => {
+    heldReplies();
+    vi.mocked(logRun).mockClear();
+    const { canvasRun, deps, showBeside } = setUp(buttonBesideBranch());
+    showBeside(noteBeside());
+    await canvasRun.generate("btn");
+    expect(shownReplies(deps.cards.showRunResult, "show")).toEqual(["two"]);
+    expect(sandboxGenerate).not.toHaveBeenCalled();
+    expect(vi.mocked(logRun).mock.calls[0][0]).toMatchObject({
+      event: "start",
+      started: "toolkit",
+      node: "btn",
+      document: "draft.md",
+    });
+  });
+
+  it("says on its card that nothing is beside, and saves and runs nothing", async () => {
+    const { canvasRun, deps } = setUp(buttonBesideBranch());
+    await canvasRun.generate("btn");
+    const errors = new Map([["btn", NOTHING_BESIDE]]);
+    expect(deps.cards.showRunResult).toHaveBeenCalledWith({ outputs: new Map(), errors }, ["btn"]);
+    expect(deps.saveNow).not.toHaveBeenCalled();
+  });
+
+  it("stops at the Button when its own check fails, before asking for any grant", async () => {
+    const { canvasRun, deps, showBeside } = setUp(buttonBesideBranch({ requireSelection: "true" }));
+    showBeside(noteBeside("draft.md", 4, 4));
+    await canvasRun.generate("btn");
+    const errors = new Map([["btn", "Select some text first"]]);
+    expect(deps.cards.showRunResult).toHaveBeenCalledWith({ outputs: new Map(), errors }, ["btn"]);
+    expect(deps.ensureCapabilities).not.toHaveBeenCalled();
+    expect(deps.saveNow).not.toHaveBeenCalled();
+  });
+
+  it("stops its run once the other group shows another document, and only then", async () => {
+    const { replies, instructions } = heldReplies();
+    const graph: FlowGraph = {
+      nodes: [node("btn", "button"), node("say", "prompt"), node("gen", "generateText")],
+      edges: [wire("btn", "selection", "say", "text"), wire("say", "prompt", "gen", "prompt")],
+    };
+    const { canvasRun, deps, showBeside, lastRuns, besideListeners } = setUp(graph);
+    const draft = noteBeside();
+    showBeside(draft);
+    const run = canvasRun.generate("btn");
+    await vi.waitFor(() => expect(instructions()).toHaveLength(1));
+    showBeside(draft);
+    expect(lastRuns()).toHaveLength(1);
+    showBeside(noteBeside("other.md"));
+    expect(lastRuns()).toEqual([]);
+    expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("btn", false);
+    replies[0]("late");
+    await run;
+    expect(shownReplies(deps.cards.showRunResult, "gen")).toEqual([]);
+    expect(besideListeners.size).toBe(0);
+  });
+
+  it("opens a file beside the document it is bound to, not beside the Flow", async () => {
+    const graph: FlowGraph = {
+      nodes: [node("btn", "button"), node("open", "openToSide")],
+      edges: [wire("btn", "path", "open", "path")],
+    };
+    const { canvasRun, deps, showBeside } = setUp(graph);
+    const draft = noteBeside();
+    showBeside(draft);
+    await canvasRun.generate("btn");
+    expect(draft.openToSide).toHaveBeenCalledWith("draft.md");
+    expect(deps.openToSide).not.toHaveBeenCalled();
+  });
+
+  it("leaves the toolbar's Run unbound: the Button fails, and the other branch runs", async () => {
+    const { replies, instructions } = heldReplies();
+    const { canvasRun, deps, showBeside } = setUp(buttonBesideBranch());
+    showBeside(noteBeside());
+    const run = canvasRun.run();
+    await vi.waitFor(() => expect(instructions()).toHaveLength(1));
+    replies[0]("a reply");
+    await run;
+    const shown = deps.cards.showRunResult.mock.calls.map(([outcome]) => outcome as { errors: Map<string, string> });
+    expect(shown.some(({ errors }) => errors.has("btn"))).toBe(true);
+    expect(shownReplies(deps.cards.showRunResult, "generate-2")).toEqual(["a reply"]);
   });
 });
 

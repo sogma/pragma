@@ -1,11 +1,12 @@
-// The canvas's Run, started from the toolbar, App mode's Run item or a
-// node's Generate. Runs go side by side, each on a snapshot of the Flow
-// saved as it starts: it shows each node's result as that node finishes,
-// unless a newer run has reached the node, and moves on a node's value once
-// the node has run (docs/protocol.md, Execution).
+// The canvas's Run, started from the toolbar, App mode's Run item, a node's
+// Generate or a Button card's Run. Runs go side by side, each on a snapshot
+// of the Flow saved as it starts: it shows each node's result as that node
+// finishes, unless a newer run has reached the node, and moves on a node's
+// value once the node has run (docs/protocol.md, Execution).
 //
 // A cancelled run shows nothing more, and cancels the async jobs it started.
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
+import { rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY, moveOnAfterRun, writeTake } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { type FlowZone, itemWord } from "../../src/protocol/flowZones.ts";
@@ -21,6 +22,7 @@ import { formatVersionPhrase } from "../lib/dom.ts";
 import { randomId } from "../lib/randomId.ts";
 import { sweep } from "../lib/sweep.ts";
 import type { RunAsk } from "../services/capabilityBroker.ts";
+import type { BesideDocument } from "../services/documentBinding.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
@@ -28,6 +30,7 @@ import { withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import { createRunMemory } from "./runMemory.ts";
+import { bindDocument, clickStop } from "./toolkitAction.ts";
 import type { FlowViewDeps } from "./xyflowAdapter.ts";
 import type { Zones, ZoneView } from "./zones.ts";
 
@@ -73,15 +76,24 @@ export interface CanvasRunDeps
   ensureCapabilities(needs: readonly FlowCapabilityDeclaration[]): Promise<RunAsk>;
   // A file a run opens to the side, in the group beside the Flow's.
   openToSide(path: string): Promise<void>;
+  // The document the other group shows, which a Button card's Run binds its
+  // run to, and what hears that it may have changed.
+  besideDocument(): BesideDocument | undefined;
+  onBesideChange(listener: () => void): () => void;
 }
 
 /** What a canvas run takes from the group the Flow is open in. */
-export type CanvasRunHost = Pick<CanvasRunDeps, "openToSide">;
+export type CanvasRunHost = Pick<CanvasRunDeps, "openToSide" | "besideDocument" | "onBesideChange">;
+
+/** What a Button card's Run says with no document beside the Flow. */
+export const NOTHING_BESIDE = "Nothing to try it on. Open a document beside this Flow.";
 
 export interface CanvasRun {
   run(): Promise<void>;
-  // A node's Generate (docs/protocol.md, Run result reuse). Pressed again
-  // while the run it started goes, it stops that run.
+  // A node's Generate (docs/protocol.md, Run result reuse), or a Button
+  // card's Run, which runs the Button's branch on the document beside as its
+  // button in the Tools tab would. Pressed again while the run it started
+  // goes, it stops that run.
   generate(nodeId: string): Promise<void>;
   // A card drawn afresh glows again while a run is in its node, and its
   // Generate reads Stop again while its run goes.
@@ -103,7 +115,7 @@ interface RunState {
   claimed: string[];
   controller: AbortController;
   cancelled: boolean;
-  // The node whose Generate started it.
+  // The node whose Generate, or Button card's Run, started it.
   generating?: string;
 }
 
@@ -220,15 +232,29 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     }
   }
 
+  // A press that stops before anything runs: the reason on its card.
+  function stopAt(id: string, message: string): void {
+    deps.cards.clearRunState([id]);
+    deps.cards.showRunResult({ outputs: new Map(), errors: new Map([[id, message]]) }, [id]);
+  }
+
   function generate(nodeId: string): Promise<void> {
     const flow = deps.flow();
     const going = flow && generates.get(nodeKey(flow.file.path, nodeId));
-    if (!going) return run(nodeId);
-    cancel(going);
+    if (going) {
+      cancel(going);
+      return Promise.resolve();
+    }
+    if (!FLOW_NODE_REGISTRY[deps.node(nodeId)?.type ?? ""]?.action) return run(nodeId);
+    // Taken at the press, before anything awaits, as a click in the Tools
+    // tab takes its document.
+    const beside = deps.besideDocument();
+    if (beside) return run(nodeId, beside);
+    stopAt(nodeId, NOTHING_BESIDE);
     return Promise.resolve();
   }
 
-  async function run(generating?: string): Promise<void> {
+  async function run(generating?: string, beside?: BesideDocument): Promise<void> {
     const flow = deps.flow();
     if (!flow) return;
     // A locked flow can't run, because running writes: the pre-flight save
@@ -248,19 +274,26 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     // never reaches it.
     const graph = structuredClone(deps.graph());
     const memory = runMemory(flow.file.path);
+    const bound = beside && bindDocument(beside.path, flow.file.path, beside.source, []);
     // A node's Generate runs it and what feeds it. In a For Each zone the
     // For Each is given the item the zone's last run ended with, so one item
     // runs; before any run reaches the zone, the whole list runs. A node a
-    // run leaves out runs nothing, so its Generate makes no take.
+    // run leaves out runs nothing, so its Generate makes no take. A Button's
+    // Run runs its branch, as its button in the Tools tab does.
     const prepared = prepareRun(analyzeFlow(graph), {
       flowPath: flow.file.path,
       target:
         generating === undefined
           ? { kind: "all" }
-          : { kind: "node", nodeId: generating, remembered: (forEach) => memory.outputs(forEach) },
+          : bound
+            ? { kind: "button", buttonId: generating }
+            : { kind: "node", nodeId: generating, remembered: (forEach) => memory.outputs(forEach) },
+      rowsTable: rowsTableOf(bound?.port),
     });
     if (!prepared) return;
     const { graph: target, given: known } = prepared;
+    const stop = bound && generating !== undefined && clickStop(prepared, generating, bound);
+    if (generating !== undefined && stop) return stopAt(generating, stop.message);
 
     const number = (counted.get(flow.file.path) ?? 0) + 1;
     counted.set(flow.file.path, number);
@@ -291,6 +324,13 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     // The generation log's id for the run, once it has started, and how it ended.
     let logged: string | undefined;
     let ended: RunResult | undefined;
+    // Bound to the document beside, it stops once the other group shows
+    // another, as a toolkit run stops when its document's group does.
+    const unwatch = beside
+      ? deps.onBesideChange(() => {
+          if (deps.besideDocument()?.path !== beside.path) cancel(state);
+        })
+      : undefined;
     try {
       const only = generating === undefined ? undefined : target.nodes.map((node) => node.id);
       deps.cards.clearRunState(only);
@@ -311,13 +351,20 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         state.labels.set(node.id, node.label || FLOW_NODE_REGISTRY[node.type]?.label || node.type);
       }
       logged = randomId();
-      const started = generating !== undefined ? "generate" : deps.appMode.isActive() ? "app" : "canvas";
+      const started = beside
+        ? "toolkit"
+        : generating !== undefined
+          ? "generate"
+          : deps.appMode.isActive()
+            ? "app"
+            : "canvas";
       void logRun({
         path: flow.file.path,
         run: logged,
         event: "start",
         started,
         ...(generating !== undefined ? { node: generating } : {}),
+        ...(beside ? { document: beside.path } : {}),
       }).catch(() => undefined);
 
       const reports = new Map<string, string[]>();
@@ -342,13 +389,14 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           deps.spent(flow.file.path, spend);
         },
         wrote: deps.documentWritten,
-        openToSide: deps.openToSide,
+        document: bound?.port,
+        openToSide: beside?.openToSide ?? deps.openToSide,
         // On the zone's label, where its first item's results already show;
         // App mode keeps the canvas out of sight, so it asks above its results.
         confirmRest: (ask) =>
           deps.appMode.isActive() ? askInAppMode(ask) : latest ? askOnLabel(ask) : askInDialog(ask),
         signal: state.controller.signal,
-        regenerating: generating,
+        regenerating: bound ? undefined : generating,
         lastRow: (id) => {
           const row = memory.outputs(id)?.row;
           return row?.type === "object" ? rowPlace(row.value) : undefined;
@@ -539,6 +587,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       deps.appMode.showResults(ran, rest);
       release(state, (id) => id >= state.id);
     } finally {
+      unwatch?.();
       if (logged !== undefined) {
         const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
         const outcome = state.cancelled ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";

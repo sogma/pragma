@@ -61,6 +61,7 @@ import { formatColumn, type Setting } from "./services/settings.ts";
 import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
 import { guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
+import { bindingIn } from "./toolkitTargets.ts";
 import type { Inspector } from "./view/assistantPanel.ts";
 import { CHAT_LINK_MENU } from "./view/chat.ts";
 import type { ContextMenu } from "./view/contextMenu.ts";
@@ -245,6 +246,11 @@ function targetOf(arg: unknown): string | undefined {
 export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   const { panes, tabs } = deps;
   const parts = new Map<string, GroupParts>();
+  // Every group's hearers of what its other group shows, all told at once.
+  const besideListeners = new Set<() => void>();
+  const besideChanged = () => {
+    for (const listener of [...besideListeners]) listener();
+  };
 
   const isFocused = (group: EditorGroup) => group === workspace.focusedGroup();
   const isLive = (group: EditorGroup) => workspace.groupById(group.id) === group;
@@ -474,6 +480,15 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       placeChanged: () => tabs.placeChanged(),
       viewChanged: () => chrome.viewChanged(),
       openToSide: (path) => tabs.openBeside(path, group.id),
+      besideDocument: () => {
+        const other = workspace.groups().find((each) => each.id !== group.id);
+        const bound = other && bindingIn(other.id, parts.get(other.id)?.view.activePane(), tabs);
+        return bound && { ...bound, openToSide: (path) => tabs.openBeside(path, bound.group) };
+      },
+      onBesideChange: (listener) => {
+        besideListeners.add(listener);
+        return () => besideListeners.delete(listener);
+      },
       fileRemoval: (path) => fileRemoval(path, element),
     };
     const view = createEditorGroupView({
@@ -1196,6 +1211,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     placeIndicators();
   });
   tabs.onGroupClosed(dropGroup);
+  // A pane binds what its group shows only once it has opened it: an
+  // activation says what is leaving, the open after it what came.
+  tabs.onActivate(besideChanged);
+  tabs.onGroupClosed(besideChanged);
   // A run put the file there, not the user, so its tab flashes
   // (architecture.md, Feedback and interaction).
   tabs.onOpenedBeside((group) => {
@@ -1279,7 +1298,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
 
   return {
     async mount(group, tab, prefetched) {
-      if (isLive(group)) await partsFor(group).view.open(tab, prefetched);
+      if (!isLive(group)) return;
+      try {
+        await partsFor(group).view.open(tab, prefetched);
+      } finally {
+        besideChanged();
+      }
     },
     renderStrip,
     focusedPane,

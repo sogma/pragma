@@ -22,6 +22,8 @@ export function fakePaneGroup(overrides: Partial<PaneGroup> = {}): PaneGroup {
     placeChanged: vi.fn(),
     viewChanged: vi.fn(),
     openToSide: vi.fn(async () => {}),
+    besideDocument: () => undefined,
+    onBesideChange: () => () => {},
     fileRemoval: vi.fn(() => ({ label: "Move to trash", run: vi.fn() })),
     ...overrides,
   };

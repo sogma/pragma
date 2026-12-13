@@ -7,8 +7,8 @@
 // only after focus moved to its tab: until then the Tools tab lists none.
 import type { TextToolkitInfo } from "../src/protocol/api.ts";
 import * as workspace from "./core/workspace.ts";
-import type { ToolkitSource } from "./flow/toolkitAction.ts";
 import { createDocumentAccess } from "./services/documentAccess.ts";
+import type { DocumentBinding } from "./services/documentBinding.ts";
 import type { EditorPane } from "./services/editorPanes.ts";
 import type { Tabs } from "./services/tabs.ts";
 import { isDocumentPane } from "./view/panes/documentPane.ts";
@@ -23,7 +23,7 @@ export interface ToolkitTargetsDeps {
 
 export interface ToolkitTargets {
   /** The document a click acts on, taken at the click, and its group. */
-  target(): { path: string; source: ToolkitSource; group: string } | undefined;
+  target(): DocumentBinding | undefined;
   /** The text document's or Table's path `group` shows now. */
   activePath(group: string): string | undefined;
   /** Lists the focused tab's toolkits: on focus, and once `from`, a Table's
@@ -31,28 +31,39 @@ export interface ToolkitTargets {
   follow(from?: EditorPane): void;
 }
 
+/** The text document or Table `group` shows, as a click there takes it:
+ * undefined while it shows neither, or while its pane still holds the file
+ * before, as it does between a tab's activation and its open. A model has
+ * frontmatter only for a note (.md): exactly the scope `visibility: private`
+ * applies to (docs/architecture.md, Privacy). */
+export function bindingIn(
+  group: string,
+  pane: EditorPane | undefined,
+  tabs: Pick<Tabs, "activePath" | "activeDocument">,
+): DocumentBinding | undefined {
+  if (pane && isTablePane(pane)) {
+    const shown = workspace.groupById(group);
+    const tab = shown && workspace.activeTabOf(shown);
+    const at = pane.atClick();
+    return at && tab?.kind === "table" && tab.path === at.path
+      ? { path: at.path, source: { kind: "table", at }, group }
+      : undefined;
+  }
+  const path = tabs.activePath(group);
+  const model = tabs.activeDocument(group);
+  if (!pane || !isDocumentPane(pane) || !path || pane.path() !== path) return undefined;
+  const access = createDocumentAccess({
+    getView: () => pane.view,
+    getActivePath: () => pane.path(),
+    getActiveDocument: () => model,
+    getContent: () => model?.content() ?? pane.view.state.doc.toString(),
+  });
+  return { path, source: { kind: "text", access }, group };
+}
+
 export function createToolkitTargets(deps: ToolkitTargetsDeps): ToolkitTargets {
   return {
-    // A model has frontmatter only for a note (.md): exactly the scope
-    // `visibility: private` applies to (docs/architecture.md, Privacy).
-    target() {
-      const group = workspace.focusedGroup().id;
-      const pane = deps.focusedPane();
-      if (pane && isTablePane(pane)) {
-        const at = pane.atClick();
-        return at && { path: at.path, source: { kind: "table", at }, group };
-      }
-      const path = deps.tabs().activePath();
-      const model = deps.tabs().activeDocument();
-      if (!pane || !isDocumentPane(pane) || !path) return undefined;
-      const access = createDocumentAccess({
-        getView: () => pane.view,
-        getActivePath: () => pane.path(),
-        getActiveDocument: () => model,
-        getContent: () => model?.content() ?? pane.view.state.doc.toString(),
-      });
-      return { path, source: { kind: "text", access }, group };
-    },
+    target: () => bindingIn(workspace.focusedGroup().id, deps.focusedPane(), deps.tabs()),
     activePath(group) {
       const shown = workspace.groupById(group);
       const tab = shown && workspace.activeTabOf(shown);

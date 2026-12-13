@@ -102,10 +102,11 @@ export interface Tabs {
    * without one; undefined for every other kind. A Source mode tab counts:
    * it is an editable file behind a CodeMirror view. */
   activePath(groupId?: string): string | undefined;
-  /** The model behind the focused document tab, undefined for every other
-   * kind. A Map lookup, so a per-call read costs nothing and cannot go stale
-   * the way a stored copy does when a move re-points the tab. */
-  activeDocument(): DocumentModel | undefined;
+  /** The model behind `groupId`'s document tab, or the focused group's
+   * without one; undefined for every other kind. A Map lookup, so a per-call
+   * read costs nothing and cannot go stale the way a stored copy does when a
+   * move re-points the tab. */
+  activeDocument(groupId?: string): DocumentModel | undefined;
   /** Paths most recently shown, newest first: every tab restored at launch,
    * then each activation and focus since. Held for the session only. */
   recentPaths(): readonly string[];
@@ -339,9 +340,10 @@ export function createTabs(deps: TabsDeps): Tabs {
     return tab?.kind === "document" || tab?.kind === "applet-source" ? tab.path : undefined;
   }
 
-  function activeDocument(): DocumentModel | undefined {
-    const tab = workspace.activeTab();
-    return tab.kind === "document" ? deps.documents.get(tab.path) : undefined;
+  function activeDocument(groupId?: string): DocumentModel | undefined {
+    const group = groupId === undefined ? workspace.focusedGroup() : workspace.groupById(groupId);
+    const tab = group && activeTabOf(group);
+    return tab?.kind === "document" ? deps.documents.get(tab.path) : undefined;
   }
 
   // A failed save costs only what the next load restores.

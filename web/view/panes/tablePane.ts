@@ -38,7 +38,6 @@ import {
   type SelectedReads,
   servedPreviewSources,
 } from "../../filePreview.ts";
-import type { TableAtClick } from "../../flow/toolkitAction.ts";
 import { createLayoutPanel } from "../../layoutPanel.ts";
 import {
   cardParts,
@@ -65,6 +64,7 @@ import { createPageFind } from "../../pageFind.ts";
 import { createRowCard } from "../../rowCard.ts";
 import { contextCardMode } from "../../services/contextPicks.ts";
 import { type DialogHandle, type DialogService, dialogsOver } from "../../services/dialog.ts";
+import type { TableAtClick } from "../../services/documentBinding.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import { fieldSettingItems } from "../../services/fieldSettings.ts";
 import type { FormatRegistry } from "../../services/formats.ts";

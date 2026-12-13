@@ -662,6 +662,50 @@ describe("editor area", () => {
     );
   });
 
+  it("gives a group the document the other group shows, says when that changes, and opens beside it", async () => {
+    const harness = await setup();
+    let group: PaneGroup | undefined;
+    harness.panes.register({
+      kind: "flow",
+      chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
+      create: (created) => {
+        group = created;
+        return {
+          kind: "flow" as const,
+          element: document.createElement("div"),
+          setInput: async () => undefined,
+          clearInput: () => undefined,
+          title: () => "a",
+          dispose: () => undefined,
+        } as unknown as EditorPane;
+      },
+    });
+    await harness.tabs.openEntry("flows/a.flow.html");
+    const flow = group as PaneGroup;
+    expect(flow.besideDocument()).toBeUndefined();
+    // What a hearer reads as each change lands: the file the other group's
+    // pane has opened, once it has.
+    const seen: (string | undefined)[] = [];
+    flow.onBesideChange(() => seen.push(flow.besideDocument()?.path));
+
+    await harness.tabs.openToSide("a.md");
+    expect(seen.at(-1)).toBe("a.md");
+    const side = harness.workspace.groups()[1].id;
+    expect(flow.besideDocument()).toMatchObject({ path: "a.md", group: side, source: { kind: "text" } });
+    await harness.tabs.openEntry("b.md");
+    expect(seen.at(-1)).toBe("b.md");
+
+    // A run bound to it opens beside it, in the Flow's group, leaving it bound.
+    await flow.besideDocument()?.openToSide("a.md");
+    expect(harness.workspace.activeTabOf(harness.workspace.groups()[0])).toMatchObject({ path: "a.md" });
+    expect(flow.besideDocument()?.path).toBe("b.md");
+
+    seen.length = 0;
+    await harness.tabs.closeAll(side);
+    expect(seen).toContain(undefined);
+    expect(flow.besideDocument()).toBeUndefined();
+  });
+
   // The flyout's rows read the menu's own argument, which names the tab, so
   // each carries the tab's entry itself.
   it("holds Copy path as a flyout, each row naming the tab's entry", async () => {

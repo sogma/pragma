@@ -4,39 +4,24 @@
 // reads it, and its grants are asked for as it starts through the toolkit
 // runner's broker, as the canvas asks through its own.
 import type { FileResponse } from "../../src/protocol/api.ts";
-import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
+import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { buttonStop, type DocumentPort, type PortValue, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { flowRunOutputs, nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
-import type { FlowGraph, TableColumn, TableRow } from "../../src/protocol/types.ts";
+import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { logRun } from "../core/apiClient.ts";
 import { proposeReplacement } from "../editProposal.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { BrokerSubject, CapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DocumentAccess } from "../services/documentAccess.ts";
+import type { TableAtClick, ToolkitSource } from "../services/documentBinding.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
 import { failedCallEntry, type ModelConsole } from "../services/modelConsole.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { brokerCapability, flowBrokerCapabilities, withColumnsShown } from "./flowPermissions.ts";
-
-/** A Table as a click in it leaves it: the whole file as a save would write
- * it, its columns, the rows ticked, copied in the Table's order, and whether
- * it is private. */
-export interface TableAtClick {
-  content: string;
-  columns: readonly TableColumn[];
-  rows: readonly TableRow[];
-  // Each row's place in the Table, from 0, as Update Row finds it again.
-  places: readonly number[];
-  private: boolean;
-}
-
-/** Where a button was clicked: a text document, read through its live
- * editor, or a Table, as its pane held it at the click. */
-export type ToolkitSource = { kind: "text"; access: DocumentAccess } | { kind: "table"; at: TableAtClick };
 
 export interface ToolkitInvocation {
   flow: { path: string; name: string };
@@ -85,9 +70,9 @@ export interface ToolkitActionDeps {
   notices: Pick<FileNotices, "begin" | "add">;
 }
 
-// The document a run reads, and why a Replace Selection in it is refused
-// before anything runs or asks, when it is.
-interface BoundDocument {
+/** The document a run reads, and why a Replace Selection in it is refused
+ * before anything runs or asks, when it is. */
+export interface BoundDocument {
   port: DocumentPort;
   refusesProposal?: string;
 }
@@ -140,6 +125,29 @@ function tablePort(path: string, at: TableAtClick, shown: string[]): BoundDocume
     },
   };
   return { port, refusesProposal: "needs a text document, and this button is a Table's." };
+}
+
+/** Binds a run to the document a click took, as it stood then. What its
+ * Show Result nodes show is collected into `shown`. */
+export function bindDocument(path: string, flowPath: string, source: ToolkitSource, shown: string[]): BoundDocument {
+  return source.kind === "text" ? textPort(path, flowPath, source.access, shown) : tablePort(path, source.at, shown);
+}
+
+/** Why a click on `buttonId` stops before anything runs or asks, when it
+ * does: a Replace Selection the document can't take, or the Button's own
+ * check, which names the Button as `at`. */
+export function clickStop(
+  prepared: PreparedRun,
+  buttonId: string,
+  bound: BoundDocument,
+): { message: string; at?: FlowNodeInstance } | undefined {
+  const { replaceSelection } = FLOW_NODE_REGISTRY;
+  if (bound.refusesProposal && prepared.graph.nodes.some((node) => node.type === replaceSelection.type)) {
+    return { message: `${replaceSelection.label} ${bound.refusesProposal}` };
+  }
+  const clicked = prepared.graph.nodes.find((node) => node.id === buttonId);
+  const stop = clicked && buttonStop(clicked, bound.port, prepared.wired.get(buttonId) ?? new Set());
+  return clicked && stop ? { message: stop, at: clicked } : undefined;
 }
 
 // A node whose own inputs all ran is where the run went wrong; everything
@@ -217,10 +225,7 @@ export async function runToolkitAction(
   // Taken at the click, before anything awaits.
   const { path, source } = invocation;
   const { ask, running } = row;
-  const bound =
-    source.kind === "text"
-      ? textPort(path, invocation.flow.path, source.access, shown)
-      : tablePort(path, source.at, shown);
+  const bound = bindDocument(path, invocation.flow.path, source, shown);
   const document = bound.port;
   deps.notices.begin(path, "toolkit");
   const file = await deps.loadFile(invocation.flow.path);
@@ -241,14 +246,9 @@ export async function runToolkitAction(
     throw new Error("This Flow no longer has that button. Reopen the document to refresh its buttons.");
   }
   const { graph } = prepared;
-  const { replaceSelection } = FLOW_NODE_REGISTRY;
-  if (bound.refusesProposal && graph.nodes.some((node) => node.type === replaceSelection.type)) {
-    throw new Error(`${replaceSelection.label} ${bound.refusesProposal}`);
-  }
   // A click about to stop asks for nothing, as the Button checks before any grant.
-  const clicked = graph.nodes.find((node) => node.id === actionId);
-  const stop = clicked && buttonStop(clicked, document, prepared.wired.get(actionId) ?? new Set());
-  if (clicked && stop) throw new Error(`${nodeLabel(clicked)}: ${stop}`);
+  const stop = clickStop(prepared, actionId, bound);
+  if (stop) throw new Error(stop.at ? `${nodeLabel(stop.at)}: ${stop.message}` : stop.message);
   const granted = new Set(file.grantedCapabilities);
   const subject: BrokerSubject = {
     kind: "flow",

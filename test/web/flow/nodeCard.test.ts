@@ -1262,6 +1262,24 @@ describe("an Applet node's card", () => {
     expect([generate?.textContent, generate?.classList.contains("going")]).toEqual(["Generate", false]);
   });
 
+  it("a Button card ends in a Run that tries its branch, and reads Stop while that run goes", () => {
+    const { cards, deps } = setup();
+    const flowNode = node("button");
+    const el = cards.build(flowNode);
+    const run = el.querySelector<HTMLButtonElement>(".flow-node-content > .flow-node-generate:last-child > button");
+    expect([run?.textContent, run?.classList.contains("flow-node-run")]).toEqual(["Run", true]);
+    expect(run?.classList.contains("btn-generate")).toBe(false);
+    expect(run?.dataset.tooltip).toBe(
+      "Runs this Button's branch on the document open beside the Flow, as its button in the Tools tab would.",
+    );
+    run?.click();
+    expect(deps.generate).toHaveBeenCalledWith(flowNode.id);
+    cards.showGenerating(flowNode.id, true);
+    expect([run?.textContent, run?.dataset.tooltip]).toEqual(["Stop", "Stop this run"]);
+    cards.showGenerating(flowNode.id, false);
+    expect(run?.textContent).toBe("Run");
+  });
+
   it("a Generate Video card takes a results folder, picks video models, and plays its last clip", () => {
     // jsdom plays no media.
     const media = [

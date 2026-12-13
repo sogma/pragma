@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TextToolkitInfo } from "../../src/protocol/api.ts";
 import type { Tab } from "../../web/core/apiClient.ts";
 import * as workspace from "../../web/core/workspace.ts";
-import type { TableAtClick } from "../../web/flow/toolkitAction.ts";
+import type { TableAtClick } from "../../web/services/documentBinding.ts";
 import type { EditorPane } from "../../web/services/editorPanes.ts";
 import { createToolkitTargets } from "../../web/toolkitTargets.ts";
 import type { TablePane } from "../../web/view/panes/tablePane.ts";
@@ -86,6 +86,7 @@ describe("createToolkitTargets", () => {
   });
 
   it("acts on the Table the focused pane shows, as it stood at the click", () => {
+    focus({ kind: "table", path: "shots.table.html" });
     const { targets } = setup(tablePane("shots.table.html"));
     expect(targets.target()).toEqual({
       path: "shots.table.html",
@@ -93,6 +94,17 @@ describe("createToolkitTargets", () => {
       group: workspace.focusedGroup().id,
     });
     expect(setup(tablePane(undefined)).targets.target()).toBeUndefined();
+  });
+
+  it("acts on nothing while the pane still holds what its group showed before", () => {
+    // A tab activates before its pane opens it.
+    focus({ kind: "table", path: "shots.table.html" });
+    expect(setup(tablePane("other.table.html")).targets.target()).toBeUndefined();
+    focus({ kind: "document", path: "draft.md", documentType: "note" } as Tab);
+    const before = { kind: "document", path: () => "old.md", view: {} } as unknown as EditorPane;
+    expect(setup(before).targets.target()).toBeUndefined();
+    const opened = { kind: "document", path: () => "draft.md", view: {} } as unknown as EditorPane;
+    expect(setup(opened).targets.target()).toMatchObject({ path: "draft.md", source: { kind: "text" } });
   });
 
   it("acts on nothing in a pane that is neither a text document nor a Table", () => {

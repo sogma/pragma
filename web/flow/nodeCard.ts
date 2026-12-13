@@ -330,7 +330,8 @@ export interface NodeCardDeps {
   modelFields: ModelFields;
   // The menu a select widget's picker opens.
   contextMenu: ContextMenuService;
-  // A Generate node's Generate, or the Stop of the run it started.
+  // A Generate node's Generate or a Button's Run, or the Stop of the run it
+  // started.
   generate(nodeId: string): void;
   zoom(): number;
   // A left-drag from a pin starts drawing a connection on the canvas.
@@ -2931,8 +2932,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       resultEls.set(flowNode.id, resultEl);
       paintFoot(flowNode.id);
     }
-    // The card's last row, under any failure.
-    if (definition.reuse) {
+    // The card's last row, under any failure: a Generate, or a Button's Run.
+    if (definition.reuse || definition.action) {
       const row = document.createElement("div");
       row.className = "flow-node-generate";
       const button = createGenerateButton(flowNode.type, () => deps.generate(flowNode.id));

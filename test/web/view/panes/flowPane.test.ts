@@ -82,6 +82,8 @@ function setup(reportProblems = vi.fn(), hooks: Record<string, unknown> = {}) {
     dialog: createDialogService(),
     openPath: vi.fn(),
     onViewChange: vi.fn(),
+    besideDocument: () => undefined,
+    onBesideChange: () => () => {},
     ...hooks,
   } as never);
 }
@@ -330,6 +332,36 @@ describe("flowPane", () => {
 
     canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [node, next], edges: [] });
     expect(reportProblems).toHaveBeenLastCalledWith("flows/update.flow.html", []);
+  });
+
+  it("offers Try on before zoom only while the Flow has a Button, naming the document beside", async () => {
+    let beside: { path: string } | undefined;
+    const listeners = new Set<() => void>();
+    const pane = setup(vi.fn(), {
+      besideDocument: () => beside,
+      onBesideChange: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    });
+    const tryOn = pane.element.querySelector<HTMLElement>(".flow-try-on");
+    const button = { id: "btn", type: "button", position: { x: 0, y: 0 }, config: {} };
+    await pane.setInput(tab, current, file());
+    expect(tryOn?.hidden).toBe(true);
+
+    canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [button], edges: [] });
+    expect([tryOn?.hidden, tryOn?.textContent]).toEqual([false, "Try on…"]);
+    expect(tryOn?.nextElementSibling?.classList.contains("flow-canvas-toolbar-zoom")).toBe(true);
+    beside = { path: "notes/sample-scene.md" };
+    for (const listener of listeners) listener();
+    expect(tryOn?.textContent).toBe("Try on sample-scene");
+
+    pane.clearInput();
+    expect(tryOn?.hidden).toBe(true);
+    await pane.setInput(tab, current, file({ graph: { nodes: [button], edges: [] } }));
+    expect(tryOn?.hidden).toBe(false);
+    pane.dispose();
+    expect(listeners.size).toBe(0);
   });
 
   it("counts a file a card found gone with the flow's problems, until it's found again or the flow reopens", async () => {
