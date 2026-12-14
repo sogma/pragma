@@ -90,6 +90,29 @@ describe("an <img> tag in reading view", () => {
   });
 });
 
+describe("an embedded space image in reading view", () => {
+  const drawn = (markdown: string) => {
+    const host = document.createElement("div");
+    const image = (href: string) => (href.endsWith(".png") ? `/raw/${href}` : undefined);
+    host.appendChild(renderMarkdown(markdown, { ...resolvers, image, link: (href: string) => `notes/${href}` }));
+    return host;
+  };
+  const pathsOf = (host: HTMLElement) => [...host.querySelectorAll("img")].map((img) => img.dataset.spacePath);
+
+  it("names its file, written as Markdown or as a tag", () => {
+    expect(pathsOf(drawn('![Cover](cover.png) and <img src="still.png">'))).toEqual([
+      "notes/cover.png",
+      "notes/still.png",
+    ]);
+  });
+
+  it("names none from the web, nor inside a link, which keeps the link's menu", () => {
+    const host = drawn("![Web](https://example.com/a.png) [![Cover](cover.png)](plan.md)");
+    expect(pathsOf(host)).toEqual([undefined, undefined]);
+    expect(host.querySelector<HTMLElement>("a")?.dataset.spacePath).toBe("notes/plan.md");
+  });
+});
+
 describe("a web link in reading view", () => {
   it("links a bare URL, and a www. address over https, in a new window", () => {
     const host = render("see https://www.google.com/, and www.a.com.");

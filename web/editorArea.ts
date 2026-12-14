@@ -40,6 +40,7 @@ import { GRAPH_NODE_MENU } from "./graph/graphView.ts";
 import { copyPathItem } from "./lib/copyPath.ts";
 import { ROW_MENU } from "./lib/dataGrid.ts";
 import { DisposableStore, listen } from "./lib/disposable.ts";
+import { EMBEDDED_IMAGE_MENU } from "./lib/embeddedImageMenu.ts";
 import { flash } from "./lib/flash.ts";
 import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
@@ -805,6 +806,8 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "editor.showInLinks", group: "links", glyph: "var(--icon-link)" },
   ]);
   deps.menus.register(CHAT_LINK_MENU, clicking(NEW_TAB_CLICKS_WHERE_CLICK_DOES));
+  // A click on an embedded image opens nothing, so its menu names no clicks.
+  deps.menus.register(EMBEDDED_IMAGE_MENU, opens);
   deps.menus.register(LINKS_POPOVER_MENU, linkOpens);
   deps.menus.register(TOOLKIT_FILE_MENU, linkOpens);
   deps.commands.register({

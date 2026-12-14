@@ -434,6 +434,12 @@ function appendEmbed(
   img.alt = alt;
   if (size?.width) img.setAttribute("width", size.width);
   if (size?.height) img.setAttribute("height", size.height);
+  // A space image names its file as a link does, for the right-click menu.
+  // One a link holds is the link's: its click follows the link, so its menu
+  // and its hover page must be the link's too.
+  const spacePath = SAFE_URL.test(href) ? undefined : resolvers.link(href);
+  const inLink = container instanceof Element && container.closest("a") !== null;
+  if (spacePath !== undefined && !inLink) img.dataset.spacePath = spacePath;
   container.appendChild(img);
 }
 

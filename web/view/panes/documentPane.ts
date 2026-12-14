@@ -128,6 +128,7 @@ import { activeLineHighlight } from "../../lib/activeLine.ts";
 import { completionFollowsPointer } from "../../lib/completionPointer.ts";
 import { type Disposable, DisposableStore, listen, toDisposable } from "../../lib/disposable.ts";
 import { createTitleBar, el } from "../../lib/dom.ts";
+import { embeddedImageLead } from "../../lib/embeddedImageMenu.ts";
 import { editorFlash, flash, flashRange } from "../../lib/flash.ts";
 import { indentGuides, wrappedLineIndent } from "../../lib/indentGuides.ts";
 import { listenForOpens } from "../../lib/openPlace.ts";
@@ -1644,16 +1645,23 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     ),
   );
   // A right-click on a link, edited or read and in every format, puts the
-  // link's menu above the text menu's items. Left uncancelled for the text
-  // menu to open.
-  const linkAt = (target: EventTarget | null): string | undefined => {
+  // link's menu above the text menu's items, and on an image reading view
+  // embeds, the image's. Left uncancelled for the text menu to open.
+  const linkAt = (target: EventTarget | null): HTMLElement | undefined => {
     const link = target instanceof Element ? target.closest<HTMLElement>("[data-space-path]") : null;
-    return link && (cm.contains(link) || readingContent.contains(link)) ? link.dataset.spacePath : undefined;
+    return link && (cm.contains(link) || readingContent.contains(link)) ? link : undefined;
   };
   store.add(
     listen(element, "contextmenu", (event) => {
-      const path = linkAt(event.target);
-      if (path) leadTextMenu(event, { menu: LINKED_NAME_MENU, arg: linkedEntry(path), ariaLabel: "Link actions" });
+      const link = linkAt(event.target);
+      const path = link?.dataset.spacePath;
+      if (!path) return;
+      const lead = embeddedImageLead(link) ?? {
+        menu: LINKED_NAME_MENU,
+        arg: linkedEntry(path),
+        ariaLabel: "Link actions",
+      };
+      leadTextMenu(event, lead);
     }),
   );
   // Its press leaves the caret where it was: a caret put in the link would

@@ -14,6 +14,7 @@ import {
 } from "../../../../web/core/apiClient.ts";
 import type { DocumentLinks } from "../../../../web/core/spaceTree.ts";
 import { acceptAll, proposeReplacement } from "../../../../web/editProposal.ts";
+import { EMBEDDED_IMAGE_MENU } from "../../../../web/lib/embeddedImageMenu.ts";
 import type { TagSource } from "../../../../web/lib/tagSuggestions.ts";
 import { installTextMenu } from "../../../../web/lib/textMenu.ts";
 import type { CommandContext } from "../../../../web/services/commands.ts";
@@ -534,6 +535,26 @@ describe("documentPane", () => {
     expect(lastMenu()).toMatchObject({ menu: "editor.linkedName", arg: { file: "resolved/other.md" } });
     rightClick(q(pane.element, ".editor-reading-content .wikilink-unresolved"));
     expect(deps.contextMenu.open).toHaveBeenCalledTimes(3);
+  });
+
+  // A click on the image opens nothing, so its menu is not the link's,
+  // which names the clicks that open one.
+  it("puts an embedded image's menu above the text menu's on a right-click in reading view", async () => {
+    const { pane, documents, deps, setReadingView } = setup();
+    textMenus.push(installTextMenu(deps.contextMenu));
+    documents.adopt(noteFile({ content: "# Song\n\n![Cover](cover.png)\n" }));
+    setReadingView(true);
+    await pane.setInput(songTab(), current);
+
+    const rightClick = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 7, clientY: 8 });
+    q(pane.element, ".editor-reading-content img").dispatchEvent(rightClick);
+    expect(rightClick.defaultPrevented).toBe(true);
+    expect(deps.contextMenu.open.mock.calls.at(-1)?.[0]).toMatchObject({
+      menu: EMBEDDED_IMAGE_MENU,
+      arg: { file: "notes/cover.png" },
+      at: { x: 7, y: 8 },
+      ariaLabel: "Image actions",
+    });
   });
 
   it("a space link clicked in reading view opens that path", async () => {

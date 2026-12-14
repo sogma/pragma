@@ -27,6 +27,7 @@ import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import type { ProposalOutcome } from "../../../web/editProposal.ts";
+import { EMBEDDED_IMAGE_MENU } from "../../../web/lib/embeddedImageMenu.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
 import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
@@ -2123,6 +2124,20 @@ describe("links in a reply", () => {
     folder.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     expect(deps.contextMenu.open).toHaveBeenLastCalledWith(
       expect.objectContaining({ menu: CHAT_LINK_MENU, arg: { folder: "projects" } }),
+    );
+    textMenu.dispose();
+  });
+
+  it("puts an embedded image's menu above the text menu's on a right-click", async () => {
+    const deps = setup();
+    const textMenu = installTextMenu(deps.contextMenu);
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here: ![Cover](projects/cover.png)" });
+    await sendTurn();
+
+    const image = document.querySelector(".chat-message.assistant img") as HTMLImageElement;
+    image.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(deps.contextMenu.open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ menu: EMBEDDED_IMAGE_MENU, arg: { file: "projects/cover.png" } }),
     );
     textMenu.dispose();
   });

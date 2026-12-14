@@ -51,6 +51,7 @@ import {
 } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
+import { embeddedImageLead } from "../lib/embeddedImageMenu.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -820,8 +821,11 @@ export function wireChat(deps: ChatDeps): Chat {
     },
   );
   // A right-click on a link puts the link's menu above the text menu's
-  // items, so it is left uncancelled for the text menu to open.
+  // items, and on an image a reply embeds, the image's, so it is left
+  // uncancelled for the text menu to open.
   messages.addEventListener("contextmenu", (event) => {
+    const image = embeddedImageLead(event.target);
+    if (image) return leadTextMenu(event, image);
     const link = event.target instanceof Element ? event.target.closest<HTMLElement>("a[data-space-path]") : null;
     const path = link?.dataset.spacePath;
     if (path) leadTextMenu(event, { menu: CHAT_LINK_MENU, arg: linkedEntry(path), ariaLabel: "Link actions" });
