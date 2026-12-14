@@ -616,7 +616,7 @@ export function createTabs(deps: TabsDeps): Tabs {
   // pane to read the bytes of.
   async function openMedia(
     group: EditorGroup,
-    kind: "image" | "video" | "pdf" | "lut",
+    kind: "image" | "video" | "audio" | "pdf" | "lut",
     filePath: string,
     token: number,
     beside: boolean,
@@ -908,6 +908,8 @@ export function createTabs(deps: TabsDeps): Tabs {
         return { kind: "image", path };
       case "video":
         return { kind: "video", path };
+      case "audio":
+        return { kind: "audio", path };
       case "pdf":
         return { kind: "pdf", path };
       case "lut":

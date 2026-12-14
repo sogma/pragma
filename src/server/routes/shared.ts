@@ -10,6 +10,7 @@ import { EntryListFileError } from "../entryListFile.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
+import type { WaveformStore } from "../waveformStore.ts";
 
 // Lets a route hand "switch which space this process serves" to whoever owns
 // the running server; routes hold only the spaceRoot they were built for,
@@ -33,6 +34,7 @@ export interface RouteContext {
   // since its redirect to 127.0.0.1 reaches only a browser on this machine.
   ownMachine: boolean;
   thumbnails: ThumbnailStore;
+  waveforms: WaveformStore;
   /** Whether the space's or a library's folders changed: the host's to
    * supply, since what can follow a tree depends on where it is stored. */
   changes: ChangeFeeds;
@@ -41,14 +43,15 @@ export interface RouteContext {
 }
 
 // RouteContext's host-supplied fields: what this host is allowed or able to
-// offer, never per-request state. A host that names no thumbnail store gets
-// one on this machine's disk, one that names no change feeds follows this
+// offer, never per-request state. A host that names no thumbnail or waveform
+// store gets one on this machine's disk, one that names no change feeds follows this
 // machine's folders, and one that names no context sources gets those of the
 // modules Pragma ships.
 export interface RouteOptions {
   agentEndpoint?: AgentEndpoint;
   ownMachine: boolean;
   thumbnails?: ThumbnailStore;
+  waveforms?: WaveformStore;
   changes?: ChangeFeeds;
   contextSources?: ContextSourceRegistry;
 }

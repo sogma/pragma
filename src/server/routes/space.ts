@@ -63,7 +63,13 @@ import { parseSortChoice } from "../../protocol/folderSort.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { formatRootedPath } from "../../protocol/rootedPath.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
-import { isFlowFile, isTableFile, isTableLayout, thumbnailKindForPath } from "../../protocol/types.ts";
+import {
+  audioMediaTypeForPath,
+  isFlowFile,
+  isTableFile,
+  isTableLayout,
+  thumbnailKindForPath,
+} from "../../protocol/types.ts";
 import { classRows, folderRows, scopeFolderOf } from "../classRows.ts";
 import { changeColumnIdInFlows } from "../columnIds.ts";
 import { contextPicksFor, readContext, rememberContextPicks } from "../contextMemory.ts";
@@ -146,7 +152,7 @@ async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promi
 
 export function mountSpaceRoutes(
   app: Hono,
-  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, changes }: RouteContext,
+  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, waveforms, changes }: RouteContext,
 ): void {
   // A target serving other devices serves one space (docs/architecture.md's
   // Runtime and hosting section), so the rest of the registry is unknown to
@@ -455,6 +461,10 @@ export function mountSpaceRoutes(
           const version = fileVersion(stats);
           const thumbnailed = type === "file" && thumbnailKindForPath(name) !== undefined;
           const facts = thumbnailed ? await thumbnails.facts({ root: resolved.rootDir, file, version }) : undefined;
+          const sound =
+            type === "file" && audioMediaTypeForPath(name)
+              ? await waveforms.facts({ root: resolved.rootDir, file, version })
+              : undefined;
           const description = entryDescription(resolved.filePath, name, type);
           const excerpt = entryExcerpt(resolved.filePath, name, type);
           const picture =
@@ -477,6 +487,7 @@ export function mountSpaceRoutes(
             version,
             thumbnail: facts !== undefined && facts.thumbnail !== false,
             ...listed,
+            ...(sound ? { waveform: sound.waveform === false ? "none" : "held", audio: sound.audio } : {}),
             ...(description ? { description } : {}),
             ...(excerpt ? { excerpt } : {}),
             ...(picture ? { notePicture: picture } : {}),
@@ -596,6 +607,7 @@ export function mountSpaceRoutes(
     "gallery",
     "image",
     "video",
+    "audio",
     "pdf",
     "lut",
     "table",

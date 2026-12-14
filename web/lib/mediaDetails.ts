@@ -1,7 +1,7 @@
 // What a media file's header says beyond its size and length, worded once:
-// the Info rows of the video tab, the image tab and a gallery's selection.
+// the Info rows of the media tabs and a gallery's selection.
 // A fact the header doesn't give gets no row.
-import type { ClipDetails, PictureDetails, PixelFormat } from "../../src/protocol/api.ts";
+import type { AudioFormatResponse, ClipDetails, PictureDetails, PixelFormat } from "../../src/protocol/api.ts";
 import { countText, formatFrameRate } from "./dom.ts";
 
 export interface DetailRow {
@@ -107,4 +107,36 @@ export function clipFormatText(clip: ClipDetails): string {
 
 export function pictureDetailRows(picture: Pick<PictureDetails, "sourceType">): DetailRow[] {
   return picture.sourceType === null ? [] : [{ label: "Source", value: sourceTypeText(picture.sourceType) }];
+}
+
+/** `Mono`, `Stereo`, or how many channels. */
+export function channelsText(channels: number): string {
+  return channels === 1 ? "Mono" : channels === 2 ? "Stereo" : countText(channels, "channel");
+}
+
+/** An audio file's header in one line, as a bar shows it:
+ * `MP3 · 44.1 kHz · Stereo · 320 kbps`, a fact the header lacks left out. */
+export function audioFormatText(format: AudioFormatResponse): string {
+  return [
+    format.codec,
+    format.sampleRate && `${format.sampleRate / 1000} kHz`,
+    format.bitDepth && `${format.bitDepth}-bit`,
+    format.channels && channelsText(format.channels),
+    format.bitrate && `${Math.round(format.bitrate / 1000)} kbps`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** An audio file's Info rows past its length; Unknown where the header gave none.
+ * Bit depth is left out instead: a lossy codec stores no sample depth, so a
+ * missing one is a fact of the format, not a gap in the reading. */
+export function audioDetailRows(format: AudioFormatResponse | undefined, unknown = "Unknown"): DetailRow[] {
+  return [
+    { label: "Codec", value: format?.codec ?? unknown },
+    { label: "Sample rate", value: format?.sampleRate ? `${format.sampleRate / 1000} kHz` : unknown },
+    ...(format?.bitDepth ? [{ label: "Bit depth", value: countText(format.bitDepth, "bit") }] : []),
+    { label: "Channels", value: format?.channels ? channelsText(format.channels) : unknown },
+    { label: "Bitrate", value: format?.bitrate ? `${Math.round(format.bitrate / 1000)} kbps` : unknown },
+  ];
 }

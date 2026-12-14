@@ -11,7 +11,8 @@
 //
 // `context` is the one the viewer's tab is seen in: Guides and Looks set
 // that context's, and Save frame offers its folder. A player adds `frame`
-// once a frame is on screen, for Save frame to take.
+// once a frame is on screen, for Save frame to take. An audio tab passes
+// `lanes: true` for its channel checkbox.
 import { vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
 import type { ContextView, LookChoice } from "../lib/contextView.ts";
 import type { BadgeMenu } from "../lib/mediaHud.ts";
@@ -30,6 +31,7 @@ import type { FrameGrab } from "../lib/videoPlayer.ts";
 import { contextView } from "./contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
 import { managePresetsItem, type PresetRow, presetMenuItems, presetSearch, presetSources } from "./presetMenu.ts";
+import { audioChannels, type Setting } from "./settings.ts";
 
 // Each frame's glyph: its shape cut from a wider box. 1.77 is 16:9.
 const FRAME_GLYPHS: Record<GuideFrame, string> = {
@@ -226,6 +228,19 @@ function missingLook(lut: LookChoice): MenuItem[] {
   return [{ ...row, group: "missing", className: "is-missing" }];
 }
 
+/** An audio tab's lanes: one merged waveform, or each channel in its own
+ * lane, in every audio tab. */
+export function channelsMenuItem(lanes: Setting<boolean> = audioChannels): MenuItem {
+  return {
+    label: "Show each channel",
+    group: "guides",
+    glyph: "var(--icon-audio)",
+    when: (_, arg) => typeof arg === "object" && arg !== null && (arg as { lanes?: unknown }).lanes === true,
+    checked: () => lanes.get(),
+    run: () => lanes.set(!lanes.get()),
+  };
+}
+
 // Whether a menu's argument comes from a viewer that draws guides.
 function drawsGuides(arg: unknown): boolean {
   return typeof arg !== "object" || arg === null || (arg as { guides?: unknown }).guides !== false;
@@ -253,6 +268,7 @@ interface MoreOptions {
   menu?: string;
   looks?: boolean;
   guides?: boolean;
+  lanes?: boolean;
 }
 
 /** Opens `menu` for the file at `path` under its ⋮, or closes it there; at
@@ -263,9 +279,15 @@ interface MoreOptions {
 export function moreOptionsMenu(
   contextMenu: ContextMenuService,
   path: string,
-  { context, menu = MEDIA_MENU, looks = true, guides = true }: MoreOptions,
+  { context, menu = MEDIA_MENU, looks = true, guides = true, lanes = false }: MoreOptions,
 ): (anchor: HTMLElement, frame?: () => FrameGrab, at?: { x: number; y: number }) => void {
-  const base = { file: path, bookmark: path, ...(looks ? {} : { looks: false }), ...(guides ? {} : { guides: false }) };
+  const base = {
+    file: path,
+    bookmark: path,
+    ...(looks ? {} : { looks: false }),
+    ...(guides ? {} : { guides: false }),
+    ...(lanes ? { lanes: true } : {}),
+  };
   return (anchor, frame, at) => {
     if (!at && contextMenu.isOpen(anchor)) contextMenu.close();
     else {

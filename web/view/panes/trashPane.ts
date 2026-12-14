@@ -1,8 +1,8 @@
 // A file at the top of the trash, there to be looked at before moving it out,
 // so nothing on it edits. A note, a Table or a screenplay is drawn as a link's
 // preview draws it, and a link on it opens nothing: the trash keeps no record
-// of the folder its links were written from. A picture, a clip or a PDF shows
-// in its own kind's pane, handed in already reading the trash.
+// of the folder its links were written from. A picture, a clip, a sound or a
+// PDF shows in its own kind's pane, handed in already reading the trash.
 import { fetchTrashFile, type Tab } from "../../core/apiClient.ts";
 import { mediaTabKind, pageKind, trashedPath } from "../../core/paths.ts";
 import { el } from "../../lib/dom.ts";
@@ -10,7 +10,7 @@ import { createInlineError } from "../../lib/inlineError.ts";
 import { createPage, loadPage, type PageSource, releasePage } from "../../notePreview.ts";
 import type { EditorPane, EditorPaneDescriptor, PaneGroup } from "../../services/editorPanes.ts";
 
-type MediaKind = "image" | "video" | "pdf";
+type MediaKind = "image" | "video" | "audio" | "pdf";
 
 export interface TrashPaneDeps extends Omit<PageSource, "loadFile" | "openPath"> {
   /** Each media kind's pane, reading a file at the top of the trash by the

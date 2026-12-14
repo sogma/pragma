@@ -8,6 +8,7 @@ import type { Context, Hono } from "hono";
 import { isSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AppletFileResponse,
+  AudioFormatResponse,
   BacklinksResponse,
   ClassFileResponse,
   ClipDetails,
@@ -39,6 +40,7 @@ import { propertyFields, typedFields } from "../../protocol/propertyTypes.ts";
 import { dirnameOf, formatRootedPath, isLibraryRoot } from "../../protocol/rootedPath.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
+  audioMediaTypeForPath,
   documentTypeFor,
   emptyClass,
   emptyTable,
@@ -54,7 +56,9 @@ import {
   vectorImageMediaTypeForPath,
   videoMediaTypeForPath,
 } from "../../protocol/types.ts";
+import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
+import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
 import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
@@ -85,6 +89,7 @@ import {
   thumbnailMediaType,
 } from "../thumbnailStore.ts";
 import { type ClipHeader, readClipHeader, UnreadableVideoFormat } from "../videoFormat.ts";
+import type { WaveformFacts } from "../waveformStore.ts";
 import type { RouteContext } from "./shared.ts";
 
 const NO_CLIP_DETAILS: ClipDetails = {
@@ -225,7 +230,27 @@ export async function answerVideoFormat(c: Context, filePath: string): Promise<R
   }
 }
 
-export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteContext): void {
+// What a header gives none of, for a file whose header won't read: its
+// waveform is still kept, and it plays if the browser decodes it.
+const NO_AUDIO_FORMAT: AudioFormatResponse = {
+  codec: null,
+  duration: null,
+  sampleRate: null,
+  bitDepth: null,
+  channels: null,
+  bitrate: null,
+};
+
+/** An audio file's header facts, or none of them where it won't read. */
+export async function audioFormatOf(filePath: string): Promise<AudioFormatResponse> {
+  const mediaType = audioMediaTypeForPath(filePath);
+  if (!mediaType) return NO_AUDIO_FORMAT;
+  return withHeaderReader(filePath, (read, size) => readAudioHeader(mediaType, read, size)).catch(
+    () => NO_AUDIO_FORMAT,
+  );
+}
+
+export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms }: RouteContext): void {
   // Binary counterpart to /api/file, read-only, and never decoded as utf8 —
   // a text decode corrupts an image's, a video's or a PDF's bytes. The media
   // panes and reading view's inline embeds point their src here, and a LUT's
@@ -384,13 +409,78 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails }: RouteConte
     }
   });
 
-  // What the install's thumbnails take, for Settings, and clearing them all.
+  // An audio file's waveform, from the host's cache, as a thumbnail is: GET
+  // answers the one made from the file as it is now, PUT stores one a client
+  // made from the version it names, or word that none can be made, with what
+  // the host reads of the file's header. A stale one is refused.
+  app.all("/api/file/waveform", async (c) => {
+    const method = c.req.method;
+    if (method !== "GET" && method !== "PUT") return c.body(null, 405);
+    const target = c.req.query("path");
+    if (!target) return c.text("Missing path query parameter", 400);
+    const resolved = resolveRootedPath(spaceRoot, target, "read");
+    if (!audioMediaTypeForPath(resolved.filePath)) return c.text("Only an audio file has a waveform", 400);
+    const stats = await stat(resolved.filePath);
+    if (!stats.isFile()) return c.text("Not a file", 400);
+    const key = { root: resolved.rootDir, file: resolved.filePath, version: fileVersion(stats) };
+
+    if (method === "GET") {
+      const facts = await waveforms.facts(key);
+      const versioned = { "cache-control": "no-store", [FILE_VERSION_HEADER]: key.version };
+      if (facts?.waveform === false) return c.body(null, 204, versioned);
+      const bytes = facts && (await waveforms.read(key));
+      if (!bytes) return c.body(null, 404, versioned);
+      const etag = `"${key.version}"`;
+      const headers = { etag, "cache-control": "no-cache", "content-security-policy": "sandbox" };
+      if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
+      return c.body(Buffer.from(bytes), 200, { ...headers, "content-type": "application/octet-stream" });
+    }
+
+    const version = c.req.query("version");
+    if (!version || !isFileVersion(version)) return c.text("Missing or malformed version query parameter", 400);
+    if (version !== key.version) return c.text("The file has changed since this waveform was made", 409);
+    const none = c.req.query("none") === "1";
+    if (Number(c.req.header("content-length")) > MAX_WAVEFORM_BYTES) return c.text("Waveform too large", 413);
+    const bytes = none ? null : new Uint8Array(await c.req.arrayBuffer());
+    if (bytes && !decodeWaveform(bytes)) return c.text("Not a usable waveform", 422);
+    const facts: WaveformFacts = {
+      audio: await audioFormatOf(resolved.filePath),
+      ...(none ? { waveform: false } : {}),
+    };
+    await waveforms.write(key, bytes, facts);
+    return c.body(null, 204);
+  });
+
+  // An audio file's header facts, for its tab's Info and the decode its
+  // waveform needs: the rate to decode at, and the length the cap reads.
+  app.get("/api/file/audio-format", async (c) => {
+    const relativePath = c.req.query("path");
+    if (!relativePath) return c.text("Missing path query parameter", 400);
+    const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
+    const mediaType = audioMediaTypeForPath(filePath);
+    if (!mediaType) return c.text("Not an audio file", 400);
+    try {
+      return c.json<AudioFormatResponse>(
+        await withHeaderReader(filePath, (read, size) => readAudioHeader(mediaType, read, size)),
+      );
+    } catch (error) {
+      if (error instanceof UnreadableAudioFormat) return c.text(error.message, 422);
+      throw error;
+    }
+  });
+
+  // What the install's thumbnails and waveforms take, for Settings, and
+  // clearing them all: one cache to the user, two stores to the host.
   app.get("/api/thumbnails", async (c) => {
-    return c.json<ThumbnailUsageResponse>(await thumbnails.usage());
+    const [pictures, sounds] = await Promise.all([thumbnails.usage(), waveforms.usage()]);
+    return c.json<ThumbnailUsageResponse>({
+      bytes: pictures.bytes + sounds.bytes,
+      count: pictures.count + sounds.count,
+    });
   });
   app.all("/api/thumbnails/clear", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
-    await thumbnails.clear();
+    await Promise.all([thumbnails.clear(), waveforms.clear()]);
     return c.body(null, 204);
   });
 

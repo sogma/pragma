@@ -66,7 +66,7 @@
   --mat-shadow: var(--shadow-menu);
 }
 
-html[data-theme="dark"] :is(.editor-image-frame, .editor-video-stage).has-mat {
+html[data-theme="dark"] :is(.editor-image-frame, .editor-video-stage, .editor-audio-stage).has-mat {
   --mat-width: 0px;
   --mat-fill: transparent;
   --mat-shadow: none;
@@ -121,7 +121,10 @@ html[data-theme="dark"] :is(.editor-image-frame, .editor-video-stage).has-mat {
    a hidden guides' switch the muted one, and an on LOOK's white pill an
    outline. */
 html[data-theme="dark"]
-  :is(.editor-image-frame, .editor-video-stage).has-bands:not(:fullscreen, .is-actual-size .media-frame)
+  :is(.editor-image-frame, .editor-video-stage, .editor-audio-stage).has-bands:not(
+    :fullscreen,
+    .is-actual-size .media-frame
+  )
   > .media-hud:not(.is-bare) {
   & > .media-hud-bar {
     color: var(--text-primary);

@@ -26,7 +26,17 @@ import { walkSpace } from "./spaceWalk.ts";
 import { readStructure } from "./structure.ts";
 
 // Flows and applets are out because their panes have no reading view.
-const LIBRARY_KINDS = new Set<FileKind>(["note", "screenplay", "table", "class", "image", "video", "pdf", "lut"]);
+const LIBRARY_KINDS = new Set<FileKind>([
+  "note",
+  "screenplay",
+  "table",
+  "class",
+  "image",
+  "video",
+  "audio",
+  "pdf",
+  "lut",
+]);
 
 /** What a library tree lists, which is narrower than what a space tree
  * does: only kinds whose pane can render the document non-editably, since a

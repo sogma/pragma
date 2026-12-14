@@ -58,6 +58,7 @@ import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { readSkillHead, SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
+  audioMediaTypeForPath,
   type FlowEdgeInstance,
   type FlowGraph,
   imageMediaTypeForPath,
@@ -665,7 +666,13 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
   const { filePath, folder } = selected;
   const named = `\`${selected.path}\``;
   const image = !folder && imageMediaTypeForPath(filePath) !== undefined;
-  const unreadable = videoMediaTypeForPath(filePath) ? "video" : pdfMediaTypeForPath(filePath) ? "PDF" : undefined;
+  const unreadable = videoMediaTypeForPath(filePath)
+    ? "video"
+    : audioMediaTypeForPath(filePath)
+      ? "audio file"
+      : pdfMediaTypeForPath(filePath)
+        ? "PDF"
+        : undefined;
   const surface = folder
     ? `the folder ${named}`
     : image

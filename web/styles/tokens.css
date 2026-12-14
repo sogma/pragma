@@ -226,8 +226,7 @@
   --syntax-control: #af00db;
   --syntax-variable: #001080;
   --syntax-type: #267f99;
-  /* A play button over a video thumbnail. One value for both themes: it
-     sits on the photo, never on a theme surface. */
+  /* A play button over a video thumbnail. One value for both themes: it sits on the photo, never on a theme surface. */
   --video-play-bg: rgba(0, 0, 0, 0.6);
   --video-play-fg: #fff;
   /* The media overlay's bars and badges and a player's on mark, on the picture for the same reason. */
@@ -244,12 +243,13 @@
   /* The frame markers' green, where the other guides are white: the cross whole, the level's horizon and indicator. The level's other marks are white. */
   --media-guide-marker: #b0ffa8;
   --media-guide-level-mark: #fff;
-  /* One dark grey for both themes, behind what must look the same in either:
-     a screenplay's link glyph, whose lime is one value in both themes too. */
+  /* One dark grey for both themes, behind what must look the same in either: a screenplay's link glyph, whose lime is one value in both themes too. */
   --neutral-bg: #252525;
   /* A previewed picture's mat and its bands, one near-black for both themes,
      so a picture looks the same in either. */
   --preview-mat-bg: #151515;
+  /* A waveform on the light theme's white track (waveform.css); on a dark ground it takes --media-hud-fg. */
+  --waveform-ink: #3557d4;
   --link-note-glyph: #e3ff39;
   /* A highlight's fill and text, the same in both themes: the dark theme's
      own text is too light to read on the fill. */

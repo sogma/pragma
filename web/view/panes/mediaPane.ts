@@ -1,16 +1,20 @@
-// The media panes: an image preview and a video player, one family whose
-// content is bytes, pointed straight at the raw-file route instead of
-// fetched as JSON. Neither is editable, and neither has a reading view to
-// toggle: the reading view *is* what they render.
+// The media panes: an image preview, a video player and an audio player, one
+// family whose content is bytes, pointed straight at the raw-file route
+// instead of fetched as JSON. None is editable, and none has a reading view
+// to toggle: the reading view *is* what they render.
 //
 // The hover overlay of glanceable facts is two bars, in bands above and
 // below the media, clear of the controls a player lays over a clip's foot;
 // the player sits in a stage element its overlay is positioned against.
+
+import type { AudioFormatResponse } from "../../../src/protocol/api.ts";
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import { rasterImageMediaTypeForPath } from "../../../src/protocol/types.ts";
+import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipHeaderResponse,
   fetchFileRaw,
+  getAudioFormat,
   getPixelFormat,
   getVideoFormat,
   headFileRaw,
@@ -31,6 +35,8 @@ import {
   must,
 } from "../../lib/dom.ts";
 import {
+  audioDetailRows,
+  audioFormatText,
   clipDetailRows,
   clipFormatText,
   pictureDetailRows,
@@ -55,11 +61,13 @@ import { describeLoaded, readSvgStandInSize } from "../../lib/svgSize.ts";
 import { type GuidesChoice, toggleGuides } from "../../lib/videoGuides.ts";
 import { type LutChoice, toggleLook } from "../../lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "../../lib/videoPlayer.ts";
+import { createWaveformView, type LanesChoice, type WaveformView } from "../../lib/waveformView.ts";
 import { contextView } from "../../services/contextPicks.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
-import { videoLoop, videoVolume } from "../../services/settings.ts";
+import { audioChannels, videoLoop, videoVolume } from "../../services/settings.ts";
 import { type BadgeMenus, badgeMenus, moreOptionsMenu, TRASH_MEDIA_MENU } from "../../services/videoMenu.ts";
+import { audioWaveforms, makeWaveform } from "../../services/waveforms.ts";
 
 export interface MediaPaneDeps {
   // The raw-file route: a `src` for the bytes, and a HEAD against the same
@@ -93,6 +101,18 @@ export interface VideoPaneDeps extends MediaPaneDeps {
   // Each context's guides and look; the pane shows its tab's.
   views: (context: string) => ContextView;
   // Where the player's More options menu opens.
+  contextMenu: ContextMenuService;
+}
+
+export interface AudioPaneDeps extends MediaPaneDeps {
+  // Codec, rate, depth, channels and length, read from the header by the server.
+  audioFormat: (path: string) => Promise<AudioFormatResponse>;
+  // The file's waveform, or undefined where none can be made.
+  waveform: (path: string) => Promise<Waveform | undefined>;
+  loop: LoopChoice;
+  volume: VolumeChoice;
+  lanes: LanesChoice;
+  views: (context: string) => ContextView;
   contextMenu: ContextMenuService;
 }
 
@@ -159,22 +179,59 @@ export function imagePane(contextMenu: ContextMenuService): EditorPaneDescriptor
   return { kind: "image", chrome: CHROME, create: () => createImagePane(deps) };
 }
 
-/** The image and video panes reading a file at the top of the trash, handed
- * its name as their tab's path. */
+function audioDeps(contextMenu: ContextMenuService): AudioPaneDeps {
+  return {
+    rawFileUrl,
+    headFile: headFileRaw,
+    audioFormat: getAudioFormat,
+    waveform: (path) => audioWaveforms().load(path),
+    loop: videoLoop,
+    volume: videoVolume,
+    lanes: audioChannels,
+    views: contextView,
+    contextMenu,
+  };
+}
+
+const NO_AUDIO_FORMAT: AudioFormatResponse = {
+  codec: null,
+  duration: null,
+  sampleRate: null,
+  bitDepth: null,
+  channels: null,
+  bitrate: null,
+};
+
+/** The image, video and audio panes reading a file at the top of the trash,
+ * handed its name as their tab's path. A trashed file's waveform is made
+ * for the look and kept nowhere: the host keeps them by a file's path. */
 export function trashedMediaPanes(contextMenu: ContextMenuService): {
   image(): EditorPane;
   video(): EditorPane;
+  audio(): EditorPane;
 } {
   const trashed = { ...trashMediaReads, pathless: { menu: TRASH_MEDIA_MENU } };
   return {
     image: () => createImagePane({ ...imageDeps(contextMenu), ...trashed }),
     video: () => createVideoPane({ ...videoDeps(contextMenu), ...trashed }),
+    audio: () =>
+      createAudioPane({
+        ...audioDeps(contextMenu),
+        ...trashed,
+        audioFormat: () => Promise.reject(new Error("No header read in the trash")),
+        waveform: (name) => makeWaveform(trashMediaReads.rawFileUrl(name), name, NO_AUDIO_FORMAT),
+      }),
   };
 }
 
-/** The image and video panes, whose overlays open their menus in `contextMenu`. */
+/** The media panes, whose overlays open their menus in `contextMenu`. */
 export function mediaPanes(contextMenu: ContextMenuService): EditorPaneDescriptor[] {
-  return [imagePane(contextMenu), videoPane(contextMenu)];
+  return [imagePane(contextMenu), videoPane(contextMenu), audioPane(contextMenu)];
+}
+
+export function audioPane(contextMenu: ContextMenuService): EditorPaneDescriptor {
+  const deps = audioDeps(contextMenu);
+  return { kind: "audio", chrome: CHROME, create: () => createAudioPane(deps) };
 }
 
 export function videoPane(contextMenu: ContextMenuService): EditorPaneDescriptor {
@@ -632,6 +689,175 @@ export function createVideoPane(deps: VideoPaneDeps): EditorPane {
       stopMenu();
       hud.look.dispose();
       hud.guides.dispose();
+      element.remove();
+    },
+  };
+}
+
+export function createAudioPane(deps: AudioPaneDeps): EditorPane {
+  const element = document.createElement("div");
+  element.className = "editor-audio";
+  const details = detailsSection("Audio");
+  const view = createViewBinding(deps.views);
+  const [facts, size] = hudCells(2);
+  facts.className = "media-hud-details";
+  const hud = hudRoot([facts, size]);
+  let mounted: HTMLAudioElement | undefined;
+  let player: VideoPlayer | undefined;
+  let wave: WaveformView | undefined;
+
+  // The player's keys go to the pane, as the video pane's do.
+  element.tabIndex = 0;
+  element.addEventListener("pointerdown", () => element.focus({ preventScroll: true }));
+  element.addEventListener("keydown", (event) => {
+    if (event.target !== element || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (player?.key(event.key)) event.preventDefault();
+  });
+  // A right-click on the waveform opens the player's ⋮ where it lands.
+  element.addEventListener("contextmenu", (event) => {
+    if (!wave?.element.contains(event.target as Node)) return;
+    event.preventDefault();
+    player?.openMenuAt({ x: event.clientX, y: event.clientY });
+  });
+
+  // As the video pane's: dropping the source is what stops the sound and
+  // releases the connection, where taking the element out does not.
+  function stop(): void {
+    player?.dispose();
+    player = undefined;
+    wave?.dispose();
+    wave = undefined;
+    if (!mounted) return;
+    mounted.pause();
+    mounted.removeAttribute("src");
+    mounted.load();
+    mounted = undefined;
+  }
+
+  return {
+    kind: "audio",
+    element,
+    inspector: details.section,
+    async setInput(tab, ctx) {
+      if (tab.kind !== "audio") throw new Error(`the audio pane can't show a "${tab.kind}" tab`);
+      stop();
+      element.replaceChildren();
+      view.bind(scopeOfTab(tab) ?? "");
+
+      const values = fillDetails(details.body, [
+        "Duration",
+        "Codec",
+        "Sample rate",
+        "Bit depth",
+        "Channels",
+        "Bitrate",
+      ]);
+      details.section.hidden = false;
+      hud.hidden = false;
+      facts.textContent = "";
+      size.textContent = "";
+
+      const audio = document.createElement("audio");
+      audio.preload = "metadata";
+      audio.src = deps.rawFileUrl(tab.path);
+      mounted = audio;
+      const shown = createVideoPlayer(audio, {
+        layout: "review",
+        loop: deps.loop,
+        volume: deps.volume,
+        rangeKey: deps.pathless ? undefined : tab.path,
+        moreOptions: moreOptionsMenu(deps.contextMenu, tab.path, {
+          context: view.context,
+          menu: deps.pathless?.menu,
+          looks: false,
+          guides: false,
+          lanes: true,
+        }),
+      });
+      player = shown;
+      const waveform = createWaveformView({
+        media: audio,
+        seek: (seconds) => shown.seek(seconds),
+        lanes: deps.lanes,
+        rulers: true,
+      });
+      wave = waveform;
+      const body = document.createElement("div");
+      body.className = "editor-audio-body";
+      body.append(waveform.element, shown.element, audio);
+      element.append(mediaFrame(body, hud, "editor-audio-stage has-bands has-mat"));
+
+      const failure = document.createElement("p");
+      failure.className = "editor-audio-error inline-error";
+      failure.hidden = true;
+      element.append(failure);
+      let codec: string | null = null;
+      // Each placeholder row takes the header's value, or goes where the
+      // format has no such fact.
+      const showHeaderRows = (format: AudioFormatResponse | undefined) => {
+        const shown = new Map(audioDetailRows(format).map((row) => [row.label, row.value]));
+        for (const [label, cell] of values) {
+          if (label === "Duration") continue;
+          const value = shown.get(label);
+          if (value === undefined) cell.parentElement?.remove();
+          else cell.textContent = value;
+        }
+      };
+      const unplayableText = () =>
+        `This browser can't play ${codec ? `${codec} audio` : "this audio's format"}. The file itself is untouched.`;
+      audio.addEventListener("loadedmetadata", () => {
+        const duration = values.get("Duration");
+        if (ctx.isCurrent() && duration) duration.textContent = formatDuration(audio.duration);
+      });
+      audio.addEventListener("error", () => {
+        if (!ctx.isCurrent() || !failure.hidden) return;
+        failure.textContent = unplayableText();
+        failure.hidden = false;
+      });
+
+      deps.audioFormat(tab.path).then(
+        (format) => {
+          if (!ctx.isCurrent()) return;
+          codec = format.codec;
+          facts.textContent = audioFormatText(format);
+          const duration = values.get("Duration");
+          if (duration && duration.textContent === "…") {
+            duration.textContent = format.duration ? formatDuration(format.duration) : "Unknown";
+          }
+          showHeaderRows(format);
+          if (!failure.hidden) failure.textContent = unplayableText();
+        },
+        () => {
+          if (ctx.isCurrent()) showHeaderRows(undefined);
+        },
+      );
+      deps.waveform(tab.path).then(
+        (made) => {
+          if (ctx.isCurrent() && wave === waveform) waveform.show(made ?? "none");
+        },
+        () => {
+          if (ctx.isCurrent() && wave === waveform) waveform.show("none");
+        },
+      );
+
+      const head = await headOf(deps, tab.path);
+      if (!ctx.isCurrent()) return;
+      const length = head?.ok ? head.headers.get("content-length") : null;
+      if (length !== null) size.textContent = formatFileSize(Number(length));
+      if (head && !head.ok) {
+        failure.textContent = "This file isn't there any more. It may have been moved or deleted.";
+        failure.hidden = false;
+      }
+    },
+    clearInput: () => {
+      stop();
+      element.replaceChildren();
+      details.body.replaceChildren();
+      details.section.hidden = true;
+    },
+    title: () => undefined, // the tab names it; no title bar
+    dispose: () => {
+      stop();
       element.remove();
     },
   };

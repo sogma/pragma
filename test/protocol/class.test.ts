@@ -656,7 +656,7 @@ describe("a row's own facts", () => {
       id: "file.kind",
       type: "select",
       label: "What",
-      options: ["Note", "Screenplay", "Table", "Image", "Video", "PDF"],
+      options: ["Note", "Screenplay", "Table", "Image", "Video", "Audio", "PDF"],
     });
     const rows = [
       row("b.png", {}, "image"),

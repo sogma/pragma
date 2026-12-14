@@ -20,6 +20,28 @@
   box-shadow: var(--shadow-menu);
 }
 
+/* A sound's waveform with its pill under it, in the mat. Never wider than
+   960 pixels, nor taller than the stage leaves room for. */
+.file-preview-audio {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 100cqw - 2 * var(--mat-width, 0px));
+  pointer-events: auto;
+}
+
+.file-preview-audio > .audio-track {
+  height: min(300px, 100cqh - 2 * var(--band-height, 32px) - 2 * var(--mat-width, 0px) - 64px);
+}
+
+.file-preview-audio > .video-player.is-pill > .video-player-bar {
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+
+.file-preview-audio-frame:hover > .media-hud {
+  --hud-shown: 1;
+}
+
 /* The frame's own media, never a picture inside a previewed note. */
 .file-preview-frame > :is(img, video) {
   max-width: 100cqw;

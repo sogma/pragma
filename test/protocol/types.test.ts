@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  audioMediaTypeForPath,
   DOCUMENT_FORMAT_MAJOR,
   dateTimeInstant,
   emptyFieldValue,
@@ -62,6 +63,7 @@ describe("document kinds", () => {
       "Still.JPG",
       "Logo.SVG",
       "Take.MOV",
+      "Mix.WAV",
       "Script.PDF",
       "Print.CUBE",
       "archive.zip",
@@ -77,6 +79,7 @@ describe("document kinds", () => {
       "image",
       "image",
       "video",
+      "audio",
       "pdf",
       "lut",
       undefined,
@@ -116,6 +119,28 @@ describe("videoMediaTypeForPath", () => {
   it("only reads an extension that comes after the last slash", () => {
     expect(videoMediaTypeForPath("shots.mp4/take")).toBeUndefined();
     expect(videoMediaTypeForPath("shots.v2/take.mp4")).toBe("video/mp4");
+  });
+});
+
+describe("audioMediaTypeForPath", () => {
+  it("maps each listed format to the type the route serves it as, in any case", () => {
+    const paths = ["a.mp3", "a.WAV", "a.m4a", "a.aac", "a.flac", "a.ogg", "a.opus"];
+    expect(paths.map((path) => audioMediaTypeForPath(path))).toEqual([
+      "audio/mpeg",
+      "audio/wav",
+      "audio/mp4",
+      "audio/aac",
+      "audio/flac",
+      "audio/ogg",
+      "audio/ogg",
+    ]);
+  });
+
+  // No browser here decodes AIFF, so it stays a file of no kind.
+  it("answers nothing for a format no browser would decode, or a video", () => {
+    for (const path of ["a.aiff", "a.aif", "a.wma", "a.mp4", "sounds.wav/take"]) {
+      expect(audioMediaTypeForPath(path), path).toBeUndefined();
+    }
   });
 });
 

@@ -145,11 +145,15 @@ function createListSetting(key: string): Setting<readonly string[]> {
 // The Links tab lists by folder until this is set, then each side as one list.
 export const linksOneList = createBooleanSetting("pragma:links-one-list", (stored) => stored === "true");
 
-// Off until a player's Loop turns it on: one choice for every video player,
-// the gallery's preview and the video tab alike.
+// Off until a player's Loop turns it on: one choice for every player, video
+// and audio, the gallery's preview and the media tabs alike.
 export const videoLoop = createBooleanSetting("pragma:video-loop", (stored) => stored === "true");
 
-// One volume for every video player too, full and unmuted until a player
+// An audio tab draws one merged waveform until its ⋮ turns this on: then each
+// channel in its own lane, in every audio tab.
+export const audioChannels = createBooleanSetting("pragma:audio-channels", (stored) => stored === "true");
+
+// One volume for every player too, full and unmuted until a player
 // changes it. A stored level outside 0 to 1 reads as full: a player hands
 // the level to its clip, which refuses one out of range.
 const VIDEO_VOLUME_KEY = "pragma:video-volume";

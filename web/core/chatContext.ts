@@ -31,6 +31,8 @@ function paneView(
   if (activeTab.kind === "gallery") return { view: "folder", path: activeTab.path };
   if (activeTab.kind === "image") return { view: "image", path: activeTab.path };
   if (activeTab.kind === "video") return { view: "video", path: activeTab.path };
+  // No view of its own: the copilot hears of the file, which it can't read.
+  if (activeTab.kind === "audio") return { view: "none", file: { path: activeTab.path, previewing: false } };
   if (activeTab.kind === "pdf") return { view: "pdf", path: activeTab.path };
   if (activeTab.kind === "applet") return { view: "applet", path: activeTab.path };
   if (activeTab.kind === "flow") return { view: "flow", path: activeTab.path, node: selection?.node };

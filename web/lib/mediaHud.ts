@@ -9,10 +9,11 @@
 //
 // A thumbnail's bars are the small form, on a gallery tile and a media
 // field alike, holding what their box's width has room for.
-import type { VideoFormatResponse } from "../../src/protocol/api.ts";
+import type { AudioFormatResponse, VideoFormatResponse } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { rasterImageMediaTypeForPath, vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
 import { formatDimensions, formatDuration, formatFileSize, formatFrameRate } from "./dom.ts";
+import { channelsText } from "./mediaDetails.ts";
 import { shownPercent } from "./pictureZoom.ts";
 import { anyGuide, type GuidesChoice, toggleGuides } from "./videoGuides.ts";
 import { type LutChoice, lookLabel, toggleLook } from "./videoLut.ts";
@@ -282,6 +283,9 @@ export interface ThumbnailFacts {
   duration?: number;
   /** What a clip's header says, which gives its frame rate. */
   clip?: VideoFormatResponse;
+  /** What an audio file's header says: its codec and rate along the top in
+   * place of a picture's dimensions, its channels in place of the scale. */
+  audio?: AudioFormatResponse;
 }
 
 export interface ThumbnailHud {
@@ -325,23 +329,35 @@ export function thumbnailHud(box: HTMLElement): ThumbnailHud {
   // Once the picture has been measured, facts that arrive later, while its
   // bars may be up, are measured at once rather than at the next hover.
   let scaled = false;
+  // Sound has no picture to measure: its channels hold the scale's cell.
+  let sound = false;
   // Every thumbnail box with room for the bars contains its picture whole.
   const measure = () => {
     scaled = true;
-    scale.textContent = containedScale(box, width, height);
+    if (!sound) scale.textContent = containedScale(box, width, height);
   };
   return {
     fill(facts) {
+      const audio = facts.audio;
+      sound = audio !== undefined;
       width = facts.width ?? 0;
       height = facts.height ?? 0;
       const measured = width > 0 && height > 0;
       dimensions.textContent = measured ? formatDimensions(width, height, "") : "";
       if (scaled) measure();
       ratio.textContent = measured ? formatAspectRatio(width, height) : "";
-      duration.textContent = facts.duration === undefined ? "" : formatDuration(facts.duration);
+      const seconds = facts.duration ?? audio?.duration ?? undefined;
+      duration.textContent = seconds === undefined ? "" : formatDuration(seconds);
       rate.textContent = facts.clip ? (formatFrameRate(facts.clip) ?? "") : "";
       size.textContent = facts.size === undefined ? "" : formatFileSize(facts.size);
       top.hidden = !measured;
+      if (audio) {
+        const rate = audio.sampleRate ? `${audio.sampleRate / 1000} kHz` : undefined;
+        dimensions.textContent = [audio.codec, rate].filter(Boolean).join(" · ");
+        scale.textContent = audio.channels ? channelsText(audio.channels) : "";
+        ratio.textContent = audio.codec ?? "";
+        top.hidden = !dimensions.textContent && !scale.textContent;
+      }
       bottom.hidden = !duration.textContent && !rate.textContent && !size.textContent;
     },
     measure,

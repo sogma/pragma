@@ -822,6 +822,7 @@ export type FileKind =
   | "applet"
   | "image"
   | "video"
+  | "audio"
   | "pdf"
   | "lut";
 
@@ -838,6 +839,7 @@ export function fileKindForPath(filePath: string): FileKind | undefined {
   if (isAppletFile(filePath)) return "applet";
   if (imageMediaTypeForPath(filePath)) return "image";
   if (videoMediaTypeForPath(filePath)) return "video";
+  if (audioMediaTypeForPath(filePath)) return "audio";
   if (pdfMediaTypeForPath(filePath)) return "pdf";
   return isLutFile(filePath) ? "lut" : undefined;
 }
@@ -925,6 +927,22 @@ export const VIDEO_EXTENSIONS: Record<string, SpaceVideoMediaType> = {
   ".mov": "video/quicktime",
 };
 
+/** What an `<audio>` element is pointed at, under the rule video's list
+ * keeps: a format earns a place only if a browser decodes it, so AIFF, which
+ * Chromium can't, is out. An Ogg file holds Vorbis or Opus, `.opus` included. */
+export type SpaceAudioMediaType = "audio/mpeg" | "audio/wav" | "audio/mp4" | "audio/aac" | "audio/flac" | "audio/ogg";
+
+// Case-insensitive for the same reason RASTER_IMAGE_EXTENSIONS is.
+export const AUDIO_EXTENSIONS: Record<string, SpaceAudioMediaType> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+};
+
 export type SpacePdfMediaType = "application/pdf";
 
 // Case-insensitive for the same reason RASTER_IMAGE_EXTENSIONS is.
@@ -977,6 +995,10 @@ export function extensionForMediaType(
     ?.slice(1);
 }
 
+export function audioMediaTypeForPath(filePath: string): SpaceAudioMediaType | undefined {
+  return extensionMediaType(AUDIO_EXTENSIONS, filePath);
+}
+
 export function notAVideo(rootedPath: string): string {
   return `"${rootedPath}" is not a video clip: an MP4, M4V, MOV or WebM file`;
 }
@@ -985,7 +1007,7 @@ export function pdfMediaTypeForPath(filePath: string): SpacePdfMediaType | undef
   return extensionMediaType(PDF_EXTENSIONS, filePath);
 }
 
-export type SpaceMediaType = ImageMediaType | SpaceVideoMediaType | SpacePdfMediaType;
+export type SpaceMediaType = ImageMediaType | SpaceVideoMediaType | SpaceAudioMediaType | SpacePdfMediaType;
 
 /** Any kind of media, for the callers that serve, list or refuse every
  * kind — the raw-file route, the tree walks, the desktop drop.
@@ -995,7 +1017,12 @@ export type SpaceMediaType = ImageMediaType | SpaceVideoMediaType | SpacePdfMedi
  * drop-to-attach — asks exactly that, or a video or a PDF becomes a
  * candidate wherever an image is expected. */
 export function mediaTypeForPath(filePath: string): SpaceMediaType | undefined {
-  return imageMediaTypeForPath(filePath) ?? videoMediaTypeForPath(filePath) ?? pdfMediaTypeForPath(filePath);
+  return (
+    imageMediaTypeForPath(filePath) ??
+    videoMediaTypeForPath(filePath) ??
+    audioMediaTypeForPath(filePath) ??
+    pdfMediaTypeForPath(filePath)
+  );
 }
 
 /** A LUT, a color lookup table (docs/protocol.md's LUTs section), is neither

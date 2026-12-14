@@ -116,6 +116,52 @@
 /* A play glyph on a dark disc in the corner, as the reading view marks a
    video: a frame alone reads as a still. A shadow on the masked glyph itself
    would be masked away with it. */
+/* An audio file's waveform frame: a strip shaped as a clip's frame,
+   contained in the square as a clip's thumbnail is, so sound and footage sit
+   alike in a folder. Dark as a clip's mat, and in the light theme white with
+   the waveform blue, as the audio tab's track (waveform.css). Its icon
+   stands in where no waveform can be made. */
+.gallery-tile-wave {
+  position: absolute;
+  inset: 0;
+  margin: auto 0;
+  aspect-ratio: 16 / 9;
+  background: var(--preview-mat-bg);
+  fill: color-mix(in srgb, var(--media-hud-fg) 70%, transparent);
+}
+
+html[data-theme="light"] .gallery-tile-wave {
+  --media-hud-fg: var(--text-primary);
+  background: var(--bg-primary);
+  box-shadow:
+    inset 0 1px var(--border-color),
+    inset 0 -1px var(--border-color);
+  fill: var(--waveform-ink);
+}
+
+.gallery-tile-wave > svg {
+  position: absolute;
+  inset: 8% 4%;
+  width: 92%;
+  height: 84%;
+  shape-rendering: crispEdges;
+}
+
+.gallery-tile-wave.is-none > svg {
+  display: none;
+}
+
+.gallery-tile-wave.is-none::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 32px;
+  height: 32px;
+  background-color: color-mix(in srgb, var(--media-hud-fg) 50%, transparent);
+  mask: var(--icon-audio) center / contain no-repeat;
+}
+
 .gallery-tile-badge {
   position: absolute;
   left: 6px;

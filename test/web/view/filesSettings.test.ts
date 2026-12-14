@@ -85,7 +85,7 @@ describe("Settings → Files, Thumbnails", () => {
     files.refresh();
     await vi.waitFor(() =>
       expect(usageText(root)).toBe(
-        "3,100 thumbnails, 93 MB. Galleries make them again as they show your images and clips.",
+        "3,100 files, 93 MB. Galleries make them again as they show your images, clips and audio files.",
       ),
     );
     expect(clear(root)?.disabled).toBe(false);
@@ -100,7 +100,7 @@ describe("Settings → Files, Thumbnails", () => {
     click("setting-clear-thumbnails");
 
     await vi.waitFor(() =>
-      expect(usageText(root)).toBe("None kept. Galleries make them as they show your images and clips."),
+      expect(usageText(root)).toBe("None kept. Galleries make them as they show your images, clips and audio files."),
     );
     expect(api.postClearThumbnails).toHaveBeenCalledOnce();
     expect(confirm).not.toHaveBeenCalled();

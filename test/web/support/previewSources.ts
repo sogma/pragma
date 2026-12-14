@@ -25,6 +25,15 @@ export function testPreviewSources(held = memoryViews()): PreviewSources & Selec
       height: 1080,
       duration: 12,
     })),
+    audioFormat: vi.fn(async () => ({
+      codec: "MP3",
+      duration: 222.4,
+      sampleRate: 44_100,
+      bitDepth: null,
+      channels: 2,
+      bitrate: 320_000,
+    })),
+    waveform: vi.fn(async () => undefined),
     fileInfo: vi.fn(async (path: string) => ({
       kind: "file" as const,
       name: basenameOf(path),

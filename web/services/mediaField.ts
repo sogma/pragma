@@ -16,10 +16,17 @@ import {
   type RootedPath,
   sameRoot,
 } from "../../src/protocol/rootedPath.ts";
-import { imageMediaTypeForPath, vectorImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
+import {
+  audioMediaTypeForPath,
+  imageMediaTypeForPath,
+  vectorImageMediaTypeForPath,
+  videoMediaTypeForPath,
+} from "../../src/protocol/types.ts";
+import type { Waveform } from "../../src/protocol/waveform.ts";
 import {
   ApiError,
   fetchFileRaw,
+  getAudioFormat,
   getFileInfo,
   postCreateEntry,
   postUploadFile,
@@ -41,8 +48,10 @@ import { createInlineError } from "../lib/inlineError.ts";
 import { type ThumbnailFacts, type ThumbnailHud, thumbnailHud } from "../lib/mediaHud.ts";
 import { describeLoaded, readSvgStandInSize } from "../lib/svgSize.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
+import { createWaveformSvg, drawWaveform } from "../lib/waveformView.ts";
 import type { DialogHandle, DialogService } from "./dialog.ts";
 import { type DroppedImportResult, describeImportProblems, importDroppedFiles } from "./mediaImport.ts";
+import { audioWaveforms } from "./waveforms.ts";
 
 /** Where a stored value points, as a rooted path, or undefined for an empty
  * or unreadable one — resolved exactly as an image embed in a note is.
@@ -342,7 +351,8 @@ export function isMediaFieldThumb(element: Element): boolean {
 function clearLabel(target: string | undefined): string {
   if (target === undefined) return "Clear path";
   const type = fileTypeClass(target);
-  const kind = type === "image" || type === "vector-image" || type === "video" ? fileTypeLabel(type) : undefined;
+  const drawn = type === "image" || type === "vector-image" || type === "video" || type === "audio";
+  const kind = drawn ? fileTypeLabel(type) : undefined;
   return `Clear ${kind?.toLowerCase() ?? "file"}`;
 }
 
@@ -440,9 +450,43 @@ export function createMediaField(spec: MediaFieldSpec): HTMLElement {
         const duration = Number.isFinite(video.duration) ? video.duration : undefined;
         learn(shown, { width: video.videoWidth, height: video.videoHeight, duration });
       });
+    } else if (audioMediaTypeForPath(target)) {
+      showWaveform(target);
     } else {
       thumb.innerHTML = FILE_GLYPH;
     }
+  }
+
+  // A sound's picture is its waveform, in a strip as a gallery tile's, or
+  // its icon where none can be made.
+  function showWaveform(target: string): void {
+    const strip = document.createElement("div");
+    strip.className = "media-field-picture media-field-wave";
+    const svg = createWaveformSvg();
+    strip.append(svg);
+    thumb.append(strip);
+    const shown = barsOn(target);
+    let made: Waveform | undefined;
+    const resize = new ResizeObserver(() => {
+      if (bars !== shown) resize.disconnect();
+      else if (made && svg.clientWidth > 0) drawWaveform(svg, made);
+    });
+    resize.observe(svg);
+    audioWaveforms()
+      .load(target)
+      .then(
+        (waveform) => {
+          if (bars !== shown) return;
+          made = waveform;
+          if (!waveform) strip.classList.add("is-none");
+          else if (svg.clientWidth > 0) drawWaveform(svg, waveform);
+        },
+        () => strip.classList.add("is-none"),
+      );
+    getAudioFormat(target).then(
+      (audio) => learn(shown, { audio, ...(audio.duration === null ? {} : { duration: audio.duration }) }),
+      () => undefined,
+    );
   }
 
   // The thumbnail filled in the editor's offline slate, its name staying as

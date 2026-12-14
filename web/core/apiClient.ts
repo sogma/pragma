@@ -15,6 +15,7 @@ import type {
   ApiSettingsRequestBody,
   ApiSettingsResponse,
   AppletInfoResponse,
+  AudioFormatResponse,
   Backlink,
   BacklinksResponse,
   ChatAllowance,
@@ -218,7 +219,13 @@ import type {
   VideoModelsResponse,
   WriteTableResponse,
 } from "../../src/protocol/api.ts";
-import { besideParam, CHANGES_HEADER, readWrittenPaths, WRITTEN_HEADER } from "../../src/protocol/api.ts";
+import {
+  besideParam,
+  CHANGES_HEADER,
+  FILE_VERSION_HEADER,
+  readWrittenPaths,
+  WRITTEN_HEADER,
+} from "../../src/protocol/api.ts";
 import type { ClassRow } from "../../src/protocol/class.ts";
 import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import type { AffixMode } from "../../src/protocol/flowNodes.ts";
@@ -355,6 +362,7 @@ export type Tab = (
   | { kind: "gallery"; path: string }
   | { kind: "image"; path: string }
   | { kind: "video"; path: string }
+  | { kind: "audio"; path: string }
   | { kind: "pdf"; path: string }
   // A LUT's facts and a test strip shown through it.
   | { kind: "lut"; path: string }
@@ -1463,6 +1471,48 @@ export async function putThumbnail(
     body: image,
   });
   if (!response.ok) throw await readError(response, { fallback: "Thumbnail upload failed" });
+}
+
+export function waveformUrl(path: string): string {
+  return `/api/file/waveform?path=${encodeURIComponent(path)}`;
+}
+
+/** What the host keeps of an audio file's waveform: its bytes, word that
+ * none can be made, or nothing yet, with the version a new one is made from. */
+export type HeldWaveform =
+  | { state: "held"; bytes: Uint8Array; version: string | undefined }
+  | { state: "none" }
+  | { state: "absent"; version: string };
+
+export async function fetchWaveform(path: string): Promise<HeldWaveform> {
+  const response = await fetch(waveformUrl(path));
+  if (response.status === 204) return { state: "none" };
+  if (response.ok) {
+    // Its entity tag is the version it was made from.
+    const version = response.headers.get("etag")?.replaceAll('"', "") || undefined;
+    return { state: "held", bytes: new Uint8Array(await response.arrayBuffer()), version };
+  }
+  const version = response.headers.get(FILE_VERSION_HEADER);
+  if (response.status === 404 && version) return { state: "absent", version };
+  throw await readError(response, { fallback: "Couldn't read the waveform" });
+}
+
+/** Stores a waveform made from the file at `version`, or with `null` word
+ * that none can be made. A 409 means the file changed since. */
+export async function putWaveform(path: string, version: string, bytes: Uint8Array | null): Promise<void> {
+  const query = `${waveformUrl(path)}&version=${encodeURIComponent(version)}${bytes ? "" : "&none=1"}`;
+  const response = await fetch(query, {
+    method: "PUT",
+    headers: { "content-type": "application/octet-stream" },
+    body: bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : null,
+  });
+  if (!response.ok) throw await readError(response, { fallback: "Waveform upload failed" });
+}
+
+export async function getAudioFormat(path: string): Promise<AudioFormatResponse> {
+  return request<AudioFormatResponse>(`/api/file/audio-format?path=${encodeURIComponent(path)}`, {
+    fallback: "Header read failed",
+  });
 }
 
 export async function getFileSha256(path: string): Promise<string> {

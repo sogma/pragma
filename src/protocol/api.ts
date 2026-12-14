@@ -379,6 +379,11 @@ export interface FolderEntry {
   duration?: number;
   clip?: ClipDetails;
   picture?: PictureDetails;
+  // An audio file's waveform: "held" when the host keeps one, "none" when it
+  // keeps word that none can be made (past the decode cap, or undecodable),
+  // with its header's facts either way. Absent until a view makes one.
+  waveform?: "held" | "none";
+  audio?: AudioFormatResponse;
   // Its description (docs/protocol.md's Descriptions), for its card or its
   // tile's tooltip.
   description?: string;
@@ -513,6 +518,7 @@ export interface LayoutTab {
     | "gallery"
     | "image"
     | "video"
+    | "audio"
     | "pdf"
     | "lut"
     | "table"
@@ -827,6 +833,7 @@ export type GraphNodeKind =
   | "applet"
   | "image"
   | "video"
+  | "audio"
   | "pdf"
   | "file"
   | "folder"
@@ -1158,6 +1165,28 @@ export interface ClipDetails extends VideoFormatResponse {
   startTimecode: string | null;
 }
 
+// GET /api/file/waveform?path= — an audio file's waveform, in the version 2
+// layout of src/protocol/waveform.ts: 200 with its bytes, 204 where the
+// host keeps word that none can be made, else 404 naming the file's version
+// in FILE_VERSION_HEADER. PUT ?path=&version= stores one a client made from
+// that version, or with ?none=1 and no body, word that none can be.
+
+// GET /api/file/audio-format — what the host reads of an audio file's
+// header, without decoding it. Each fact is null where the header doesn't
+// give it: a lossy codec has no bit depth.
+export interface AudioFormatResponse {
+  /** The codec's short name: `MP3`, `MP2`, `AAC`, `ALAC`, `FLAC`, `PCM`, `ADPCM`, `Opus`, `Vorbis`. */
+  codec: string | null;
+  /** Seconds. */
+  duration: number | null;
+  /** Hz, the rate the samples are stored at. */
+  sampleRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+  /** Bits per second, an average where the rate varies. */
+  bitrate: number | null;
+}
+
 /** A clip's details with the displayed size and the length its header
  * gives, which stand in for the browser's where it can't decode the clip. */
 export interface ClipHeaderResponse extends ClipDetails {
@@ -1191,8 +1220,8 @@ export interface ClipFactsResponse {
 // and uploads it under that version, as a gallery does with its listing's.
 export const FILE_VERSION_HEADER = "X-Pragma-File-Version";
 
-// GET /api/thumbnails — what the install's thumbnails take; POST
-// /api/thumbnails/clear drops them all, to be made again as galleries show
+// GET /api/thumbnails — what the install's thumbnails and waveforms take;
+// POST /api/thumbnails/clear drops them all, to be made again as views show
 // their files.
 export interface ThumbnailUsageResponse {
   bytes: number;

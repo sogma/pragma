@@ -713,6 +713,7 @@ describe("classPane: changed where it shows", () => {
       "Table",
       "Image",
       "Video",
+      "Audio",
       "PDF",
     ]);
   });

@@ -40,6 +40,7 @@ import { mountTrashRoutes } from "./routes/trash.ts";
 import { mountUpdateRoutes } from "./routes/updates.ts";
 import type { ServedSpace } from "./servedSpace.ts";
 import { createDiskThumbnailStore } from "./thumbnailStore.ts";
+import { createDiskWaveformStore } from "./waveformStore.ts";
 import { nameWrites } from "./writtenPaths.ts";
 
 export type { RouteContext, RouteOptions, SpaceSwitcher } from "./routes/shared.ts";
@@ -89,6 +90,7 @@ export function createSpaceApiRoutes(
     agentEndpoint: options.agentEndpoint,
     ownMachine: options.ownMachine,
     thumbnails: options.thumbnails ?? createDiskThumbnailStore(),
+    waveforms: options.waveforms ?? createDiskWaveformStore(),
     changes: options.changes ?? createLocalChangeFeeds(),
     contextSources: options.contextSources ?? shippedContextSources(),
   };

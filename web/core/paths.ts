@@ -16,6 +16,7 @@ import {
 import { isAgentsFile, isReadme } from "../../src/protocol/scopes.ts";
 import { SKILL_FILE } from "../../src/protocol/skills.ts";
 import {
+  audioMediaTypeForPath,
   documentTypeFor,
   fileKindForPath,
   fileMediaTypeForPath,
@@ -201,16 +202,17 @@ export function flattenTreeFilePaths(nodes: SpaceTreeNode[]): string[] {
  * straight to a pane, which reads the bytes from the raw-file route. The
  * tree's icon names the same kind, or a vector image for an SVG, so the two
  * can never disagree about what a given extension is. */
-export function mediaTabKind(path: string): "image" | "video" | "pdf" | undefined {
+export function mediaTabKind(path: string): "image" | "video" | "audio" | "pdf" | undefined {
   if (imageMediaTypeForPath(path)) return "image";
   if (videoMediaTypeForPath(path)) return "video";
+  if (audioMediaTypeForPath(path)) return "audio";
   if (pdfMediaTypeForPath(path)) return "pdf";
   return undefined;
 }
 
 /** The tab kind a file opens as when its pane reads it from the raw-file
  * route itself: media, or a LUT. */
-export function rawTabKind(path: string): "image" | "video" | "pdf" | "lut" | undefined {
+export function rawTabKind(path: string): "image" | "video" | "audio" | "pdf" | "lut" | undefined {
   return mediaTabKind(path) ?? (isLutFile(path) ? "lut" : undefined);
 }
 
@@ -238,6 +240,7 @@ export type FileType =
   | "image"
   | "vector-image"
   | "video"
+  | "audio"
   | "pdf"
   | "lut"
   | "markdown"
@@ -329,6 +332,7 @@ const FILE_TYPE_LABELS: Record<FileType, string> = {
   image: "Image",
   "vector-image": "Vector image",
   video: "Video",
+  audio: "Audio",
   pdf: "PDF",
   lut: "LUT",
   markdown: "Note",

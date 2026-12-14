@@ -55,6 +55,10 @@
   --entry-glyph: var(--icon-video);
 }
 
+[data-entry-icon="audio"] {
+  --entry-glyph: var(--icon-audio);
+}
+
 [data-entry-icon="pdf"] {
   --entry-glyph: var(--icon-pdf);
 }

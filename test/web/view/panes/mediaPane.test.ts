@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AudioFormatResponse } from "../../../../src/protocol/api.ts";
 import type { ClipHeaderResponse, PixelFormatResponse } from "../../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../../../web/core/paths.ts";
 import type { EditorPane } from "../../../../web/services/editorPanes.ts";
 import { MEDIA_MENU, menuContext, TRASH_MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
-import { createImagePane, createVideoPane, imagePane, videoPane } from "../../../../web/view/panes/mediaPane.ts";
+import {
+  createAudioPane,
+  createImagePane,
+  createVideoPane,
+  imagePane,
+  videoPane,
+} from "../../../../web/view/panes/mediaPane.ts";
 import { fireDrag } from "../../support/drag.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { fakeContextMenu } from "../../support/fakeContextMenu.ts";
@@ -1286,5 +1293,41 @@ describe("videoPane", () => {
   it("refuses a tab of another kind", async () => {
     const { pane } = videoSetup();
     await expect(pane.setInput({ kind: "image", path: "a.png" }, current)).rejects.toThrow(/can't show an? "image"/);
+  });
+});
+
+function audioSetup(format: AudioFormatResponse) {
+  const pane = createAudioPane({
+    rawFileUrl: (path) => `/raw?path=${path}`,
+    headFile: sized,
+    audioFormat: async () => format,
+    waveform: async () => undefined,
+    loop: memorySetting(false),
+    volume: memorySetting({ level: 1, muted: false }),
+    lanes: memorySetting(false),
+    views: memoryViews().views,
+    contextMenu: fakeContextMenu(),
+  });
+  document.body.append(pane.element);
+  return pane;
+}
+
+describe("audioPane", () => {
+  const header = { duration: 222.4, sampleRate: 44_100, channels: 2, bitrate: 320_000 };
+
+  it("drops the Bit depth row once the header shows a lossy codec", async () => {
+    const pane = audioSetup({ ...header, codec: "MP3", bitDepth: null });
+    await pane.setInput({ kind: "audio", path: "sounds/song.mp3" }, current);
+    await settle();
+    expect(Object.keys(rows(pane))).toEqual(["Duration", "Codec", "Sample rate", "Channels", "Bitrate"]);
+    expect(rows(pane)).toMatchObject({ Codec: "MP3", "Sample rate": "44.1 kHz", Bitrate: "320 kbps" });
+  });
+
+  it("fills it in for a sampled codec", async () => {
+    const pane = audioSetup({ ...header, codec: "FLAC", bitDepth: 24 });
+    await pane.setInput({ kind: "audio", path: "sounds/song.flac" }, current);
+    await settle();
+    expect(Object.keys(rows(pane))).toEqual(["Duration", "Codec", "Sample rate", "Bit depth", "Channels", "Bitrate"]);
+    expect(rows(pane)).toMatchObject({ Codec: "FLAC", "Bit depth": "24 bits" });
   });
 });

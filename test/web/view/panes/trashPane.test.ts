@@ -30,7 +30,13 @@ function setup() {
   const image = fakeMedia("image");
   const video = fakeMedia("video");
   const pdf = fakeMedia("pdf");
-  const made = { image: vi.fn(() => image), video: vi.fn(() => video), pdf: vi.fn(() => pdf) };
+  const audio = fakeMedia("audio");
+  const made = {
+    image: vi.fn(() => image),
+    video: vi.fn(() => video),
+    audio: vi.fn(() => audio),
+    pdf: vi.fn(() => pdf),
+  };
   const group = fakePaneGroup();
   const pane = createTrashPane(
     {

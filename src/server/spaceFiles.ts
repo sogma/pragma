@@ -11,6 +11,7 @@ import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/fro
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
+  audioMediaTypeForPath,
   isLutFile,
   isMarkdownFile,
   notARasterImage,
@@ -376,6 +377,9 @@ async function readContentFile(rootDir: string, relativePath: string, escapeMess
   }
   if (videoMediaTypeForPath(onDisk) !== undefined) {
     throw new Error("This is a video file. Its contents can't be read as text.");
+  }
+  if (audioMediaTypeForPath(onDisk) !== undefined) {
+    throw new Error("This is an audio file. Its contents can't be read as text.");
   }
   if (pdfMediaTypeForPath(onDisk) !== undefined) {
     throw new Error("This is a PDF file. Its text can't be read yet.");

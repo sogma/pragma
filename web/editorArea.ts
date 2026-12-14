@@ -60,7 +60,7 @@ import { saveFrameMenuItem } from "./services/saveFrame.ts";
 import { formatColumn, type Setting } from "./services/settings.ts";
 import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
-import { guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
+import { channelsMenuItem, guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
 import { bindingIn } from "./toolkitTargets.ts";
 import type { Inspector } from "./view/assistantPanel.ts";
 import { CHAT_LINK_MENU } from "./view/chat.ts";
@@ -842,10 +842,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "editor.openToSide", group: "open", glyph: SIDE },
     guidesMenuItem(),
     lutsMenuItem(),
+    channelsMenuItem(),
     saveFrameMenuItem({ dialog: deps.dialog, hostOf: groupHostOf }),
     ...previewedFileItems,
   ]);
-  deps.menus.register(TRASH_MEDIA_MENU, [guidesMenuItem(), lutsMenuItem()]);
+  deps.menus.register(TRASH_MEDIA_MENU, [guidesMenuItem(), lutsMenuItem(), channelsMenuItem()]);
   deps.menus.register(PREVIEW_PAGE_MENU, [
     { command: "editor.open", group: "open", glyph: OPEN },
     { command: "editor.openInNewTab", group: "open", glyph: TAB },

@@ -48,19 +48,22 @@ export interface ThumbnailUsage {
   count: number;
 }
 
-/** Where thumbnails are kept. The default is a directory on this machine;
- * a host with other storage supplies its own. `facts` answers only while
- * the thumbnail itself is held, or facts kept in its place, so it is also
- * the "is there one" check. */
-export interface ThumbnailStore {
-  facts(key: ThumbnailKey): Promise<ThumbnailFacts | undefined>;
+/** Where data made from a file is kept, a thumbnail or a waveform, with the
+ * facts read beside it. The default is a directory on this machine; a host
+ * with other storage supplies its own. `facts` answers only while the data
+ * itself is held, or facts kept in its place, so it is also the "is there
+ * one" check. */
+export interface DerivedStore<Facts> {
+  facts(key: ThumbnailKey): Promise<Facts | undefined>;
   read(key: ThumbnailKey): Promise<Uint8Array | undefined>;
-  /** A thumbnail and its facts, or with `null` the facts alone. */
-  write(key: ThumbnailKey, bytes: Uint8Array | null, facts: ThumbnailFacts): Promise<void>;
+  /** The data and its facts, or with `null` the facts alone. */
+  write(key: ThumbnailKey, bytes: Uint8Array | null, facts: Facts): Promise<void>;
   usage(): Promise<ThumbnailUsage>;
-  /** Drops every thumbnail; galleries make them again as they show files. */
+  /** Drops every entry; the views make them again as they show files. */
   clear(): Promise<void>;
 }
+
+export type ThumbnailStore = DerivedStore<ThumbnailFacts>;
 
 /** A token that changes whenever a file's bytes may have: its modified time
  * and size. Handed out by the folder listing and named back by an upload, so
@@ -76,14 +79,20 @@ export function isFileVersion(value: string): boolean {
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
-/** One directory per root, so a library's thumbnails can go with it; inside,
+export function createDiskThumbnailStore(dir = path.join(globalCacheDir(), "thumbnails")): ThumbnailStore {
+  return createDiskStore(dir, parseFacts);
+}
+
+/** One directory per root, so a library's entries can go with it; inside,
  * a two-character shard keeps any one directory small on a large library.
- * Each thumbnail's facts sit beside it as JSON, written after it, so facts
- * that read back have their thumbnail unless they say they stand alone.
+ * Each entry's facts sit beside it as JSON, written after it, so facts that
+ * read back have their data unless they say they stand alone.
  *
  * A file's older versions are deleted as a new one lands. Nothing else
- * evicts: a thumbnail whose file is gone stays until the cache is cleared. */
-export function createDiskThumbnailStore(dir = path.join(globalCacheDir(), "thumbnails")): ThumbnailStore {
+ * evicts: an entry whose file is gone stays until the cache is cleared.
+ *
+ * Its facts read back through `parse`, which refuses any that don't read. */
+export function createDiskStore<Facts>(dir: string, parse: (value: unknown) => Facts | undefined): DerivedStore<Facts> {
   function locate(key: ThumbnailKey): { shard: string; prefix: string; name: string } {
     const fileDigest = digest(key.file);
     const shard = path.join(dir, digest(key.root).slice(0, 16), fileDigest.slice(0, 2));
@@ -94,7 +103,7 @@ export function createDiskThumbnailStore(dir = path.join(globalCacheDir(), "thum
     async facts(key) {
       const { shard, name } = locate(key);
       try {
-        return parseFacts(JSON.parse(await readFile(path.join(shard, `${name}.json`), "utf8")));
+        return parse(JSON.parse(await readFile(path.join(shard, `${name}.json`), "utf8")));
       } catch {
         return undefined;
       }

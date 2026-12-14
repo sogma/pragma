@@ -1239,7 +1239,8 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
   // A card's picture: a media file's own, beside the picture field's values
   // or with none (no field's key is empty), else the picture field's value.
   function cardPicture(row: ClassRow, picture: TableColumn | undefined, locked = false): HTMLElement | undefined {
-    if (row.kind === "image" || row.kind === "video" || row.kind === "pdf") return ownPicture(row, picture?.id ?? "");
+    const media = row.kind === "image" || row.kind === "video" || row.kind === "audio" || row.kind === "pdf";
+    if (media) return ownPicture(row, picture?.id ?? "");
     return picture && buildCell(picture, row, { locked, inPlace: true });
   }
 

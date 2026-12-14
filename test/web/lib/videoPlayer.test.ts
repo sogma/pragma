@@ -7,6 +7,7 @@ import {
   type FrameGrab,
   type LoopChoice,
   type PlayerLayout,
+  soundClock,
   timecode,
   type VolumeChoice,
 } from "../../../web/lib/videoPlayer.ts";
@@ -15,7 +16,10 @@ import { memoryLook, memorySetting } from "../support/editorLayout.ts";
 // jsdom ships no media pipeline, so the clip is stood in for: its length,
 // where it stands, and whether it plays, each as the element reports them.
 function clip(duration = 64) {
-  const video = document.createElement("video");
+  return standIn(document.createElement("video"), duration);
+}
+
+function standIn<Media extends HTMLMediaElement>(video: Media, duration: number): Media {
   let at = 0;
   let paused = true;
   Object.defineProperty(video, "duration", { value: duration, configurable: true });
@@ -98,6 +102,76 @@ describe("timecode", () => {
   // Non-drop: 23.976 counts 24 frames to its second, as an editor's does.
   it("counts a fractional rate's nominal frames", () => {
     expect(timecode(24 / 23.976, 23.976)).toBe("00:00:01:00");
+  });
+});
+
+describe("soundClock", () => {
+  it("counts minutes, seconds and hundredths, and hours past the first", () => {
+    expect(soundClock(0)).toBe("0:00.00");
+    expect(soundClock(64.5)).toBe("1:04.50");
+    expect(soundClock(3600 + 61.07)).toBe("1:01:01.07");
+  });
+
+  // A hundredth never reads as the one before it for a float just under it.
+  it("holds a whole hundredth that floating point lands just short of", () => {
+    expect(soundClock(0.29)).toBe("0:00.29");
+  });
+});
+
+// A sound plays in the same player, with what a picture needs left out.
+describe("createVideoPlayer for a sound", () => {
+  function sound() {
+    const audio = standIn(document.createElement("audio"), 64);
+    const volume = memorySetting({ level: 1, muted: false });
+    const player = createVideoPlayer(audio, {
+      layout: "review",
+      loop: memorySetting(false),
+      volume,
+      guides: undefined,
+      lut: undefined,
+      moreOptions: vi.fn(),
+    });
+    players.push(player);
+    document.body.append(audio, player.element);
+    const labels = (selector: string) =>
+      [...(player.element.querySelector(selector) as HTMLElement).children].map(
+        (child) => child.getAttribute("aria-label") ?? child.className,
+      );
+    return { audio, player, labels };
+  }
+
+  it("skips 5 seconds in place of a frame step, and offers no full screen", () => {
+    const { player, labels } = sound();
+    expect(player.element.classList.contains("is-sound")).toBe(true);
+    expect(labels(".video-player-transport")).toEqual([
+      "Set In point",
+      "Back 5 seconds",
+      "Play",
+      "Forward 5 seconds",
+      "Set Out point",
+    ]);
+    expect(labels(".video-player-end")).toEqual(["video-player-volume", "More options"]);
+  });
+
+  it("skips with the arrow keys and keeps playing, counting in hundredths", async () => {
+    const { audio, player } = sound();
+    await audio.play();
+    audio.currentTime = 10;
+    expect(player.key("ArrowRight")).toBe(true);
+    expect(audio.currentTime).toBe(15);
+    expect(audio.pause).not.toHaveBeenCalled();
+    player.key("ArrowLeft");
+    player.key("ArrowLeft");
+    expect(audio.currentTime).toBe(5);
+    expect(player.element.querySelector(".video-player-time")?.textContent).toBe("0:05.00");
+  });
+
+  it("seeks where its caller asks, held to the sound's length", () => {
+    const { audio, player } = sound();
+    player.seek(30);
+    expect(audio.currentTime).toBe(30);
+    player.seek(90);
+    expect(audio.currentTime).toBe(64);
   });
 });
 

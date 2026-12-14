@@ -13,6 +13,8 @@
 // arranges while that is manual order. A drop on the gallery or a folder
 // tile does what one on that folder's tree row does: entries from the tree
 // or another gallery move in, files from outside Pragma are copied in.
+
+import type { AudioFormatResponse } from "../../../src/protocol/api.ts";
 import { type GalleryLayout, isGalleryLayout } from "../../../src/protocol/api.ts";
 import {
   basenameOf,
@@ -25,6 +27,7 @@ import {
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
 import { documentTypeFor, hasKnownKind } from "../../../src/protocol/types.ts";
+import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipFactsResponse,
   type ClipHeaderResponse,
@@ -36,6 +39,7 @@ import {
   fetchFile,
   fetchFileRaw,
   fetchFolder,
+  getAudioFormat,
   getFileInfo,
   getPixelFormat,
   getVideoFormat,
@@ -85,6 +89,7 @@ import { createInlineError } from "../../lib/inlineError.ts";
 import { type ThumbnailHud, thumbnailHud } from "../../lib/mediaHud.ts";
 import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
+import { createWaveformSvg, drawWaveform } from "../../lib/waveformView.ts";
 import { saveChatImageCopy } from "../../services/chatImageCopies.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { type ContextGalleryLayout, contextGalleryLayout, contextView } from "../../services/contextPicks.ts";
@@ -104,6 +109,7 @@ import {
   type ThumbnailRenderer,
 } from "../../services/thumbnails.ts";
 import type { TreeActions, TreeTarget } from "../../services/treeActions.ts";
+import { audioWaveforms, type Waveforms } from "../../services/waveforms.ts";
 
 // The narrowest a tile may get at each size; the columns that fit are then
 // widened to fill the row, so a resize never leaves a ragged gap at the right.
@@ -307,6 +313,10 @@ export interface GalleryPaneDeps {
   clipFacts(path: string, version: string): Promise<ClipFactsResponse>;
   /** A previewed clip's header, read by the server. */
   videoFormat(path: string): Promise<ClipHeaderResponse>;
+  /** An audio file's header, read by the server, for one listed without it. */
+  audioFormat(path: string): Promise<AudioFormatResponse>;
+  /** Audio files' waveforms: the host's, else made here and handed to it. */
+  waveforms: Waveforms;
   /** For a still listed without its header's facts, as one whose thumbnail
    * this browser made is: its color mode, bit depth and source, read from
    * its header by the server when the Info tab first shows it. */
@@ -453,6 +463,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     fetchFile: deps.fetchFile,
     fileInfo: deps.fileInfo,
     videoFormat: deps.videoFormat,
+    audioFormat: deps.audioFormat,
+    waveform: (path) => deps.waveforms.load(path, entries.find((entry) => entry.path === path)?.version),
     loadFile: deps.loadFile,
     readingResolvers: deps.readingResolvers,
     formats: deps.formats,
@@ -679,7 +691,15 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
         );
       }
     }
-    if (kind === "video") {
+    let stopWave: (() => void) | undefined;
+    if (kind === "audio")
+      stopWave = showWaveform(
+        entry,
+        frame,
+        () => !disposed,
+        () => hud?.fill(entry),
+      );
+    if (kind === "video" || kind === "audio") {
       const badge = document.createElement("span");
       badge.className = "gallery-tile-badge";
       frame.append(badge);
@@ -687,7 +707,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     // Last in the square, over the picture and the badge. Its scale is
     // measured as the pointer enters the tile, whose hover shows the bars:
     // the square follows the pane's width.
-    if (kind === "image" || kind === "svg" || kind === "video") {
+    if (kind === "image" || kind === "svg" || kind === "video" || kind === "audio") {
       hud = thumbnailHud(frame);
       hud.fill(entry);
       tile.addEventListener("pointerenter", () => hud?.measure());
@@ -697,12 +717,60 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       element: tile,
       dispose() {
         disposed = true;
+        stopWave?.();
         job?.cancel();
         image?.removeAttribute("src");
         if (made) URL.revokeObjectURL(made);
         tile.remove();
       },
     };
+  }
+
+  // An audio tile's waveform frame: a strip shaped as a clip's frame, the
+  // file's waveform merged at true level across it, or its icon where none
+  // can be made. A file listed without its header's facts reads them, for
+  // its bars and the Info tab.
+  function showWaveform(entry: FolderEntry, frame: HTMLElement, live: () => boolean, filled: () => void) {
+    const strip = document.createElement("div");
+    strip.className = "gallery-tile-wave";
+    const svg = createWaveformSvg();
+    strip.append(svg);
+    frame.append(strip);
+    frame.closest(".gallery-tile")?.classList.add("has-thumbnail");
+    let waveform: Waveform | undefined;
+    const draw = () => {
+      if (waveform && svg.clientWidth > 0) drawWaveform(svg, waveform);
+    };
+    const resize = new ResizeObserver(draw);
+    resize.observe(svg);
+    const none = () => strip.classList.add("is-none");
+    if (entry.waveform === "none") none();
+    else {
+      deps.waveforms.load(entry.path, entry.version).then(
+        (made) => {
+          if (!live()) return;
+          waveform = made;
+          if (made) draw();
+          else none();
+        },
+        () => {
+          if (live()) none();
+        },
+      );
+    }
+    if (!entry.audio) {
+      deps.audioFormat(entry.path).then(
+        (format) => {
+          entry.audio = format;
+          if (entry.duration === undefined && format.duration !== null) entry.duration = format.duration;
+          if (!live()) return;
+          filled();
+          if (selected !== undefined && entries[selected] === entry) renderDetails();
+        },
+        () => undefined,
+      );
+    }
+    return () => resize.disconnect();
   }
 
   function clearTiles(): void {
@@ -1518,6 +1586,8 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     fetchFile: fetchFileRaw,
     clipFacts: postClipFacts,
     videoFormat: getVideoFormat,
+    audioFormat: getAudioFormat,
+    waveforms: audioWaveforms(),
     pixelFormat: getPixelFormat,
     fileInfo: getFileInfo,
     folderTotals: folderTotalsAt,

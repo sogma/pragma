@@ -1,0 +1,355 @@
+/* An audio file's waveform (web/lib/waveformView.ts) and the audio tab that
+   holds it: the video pane's column, with the waveform where the picture
+   goes and the player's review bar under it rather than over it, both inside
+   the frame's mat and bands (media-bands.css). */
+.editor-audio {
+  --hud-stick: 24px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: stretch;
+  gap: 12px;
+  overflow: auto;
+  padding: var(--hud-stick);
+  background: var(--bg-primary);
+  container-type: size;
+  outline: none;
+}
+
+.editor-audio-body {
+  display: flex;
+  flex-direction: column;
+  width: calc(100cqw - 2 * var(--mat-width, 0px));
+}
+
+/* The bar always stands under the waveform: nothing to uncover by hiding it. */
+.video-player.is-sound {
+  container-type: inline-size;
+}
+
+/* Shown on hover, as a still's facts are. */
+.editor-audio-stage:hover > .media-hud {
+  --hud-shown: 1;
+}
+
+.editor-audio-error {
+  margin: 0;
+}
+
+/* Tall enough to read, never so tall that the bar falls out of the pane. */
+.editor-audio-body > .audio-track {
+  height: clamp(120px, 100cqh - 2 * var(--band-height, 32px) - 2 * var(--mat-width, 0px) - 72px, 380px);
+}
+
+/* On a dark ground, the waveform alone in the overlay's ink: the dark
+   theme's tab, and a preview in either theme. The light theme's tab below
+   restates these values and shows the rulers. */
+.audio-track {
+  --wave-rest: color-mix(in srgb, var(--media-hud-fg) 30%, transparent);
+  --wave-played: var(--media-hud-fg);
+  --wave-ground: transparent;
+  --wave-zero: color-mix(in srgb, var(--media-hud-fg) 12%, transparent);
+  --wave-divider: transparent;
+  --ruler-width: 44px;
+  --ruler-height: 22px;
+  display: grid;
+  grid-template: "wave" minmax(0, 1fr) / minmax(0, 1fr);
+  box-sizing: border-box;
+}
+
+.audio-ruler-corner,
+.audio-ruler-time,
+.audio-ruler-level {
+  display: none;
+}
+
+/* The light theme's tab: a white track with rulers in a grey frame, and the
+   overlay's tokens turned dark for the whole tab, so its facts, playhead,
+   hover line and player bar take dark ink on light fills. */
+html[data-theme="light"] .editor-audio {
+  --media-hud-bg: var(--bg-secondary);
+  --media-hud-fg: var(--text-primary);
+  --media-hud-accent: var(--color-accent);
+
+  & .editor-audio-stage.has-mat {
+    --mat-fill: color-mix(in srgb, var(--bg-primary), var(--text-primary) 7%);
+  }
+
+  & .audio-track {
+    --wave-rest: var(--waveform-ink);
+    --wave-played: var(--waveform-ink);
+    --wave-ground: color-mix(in srgb, var(--waveform-ink) 12%, var(--bg-primary));
+    --wave-zero: var(--border-color);
+    --wave-divider: var(--border-color);
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+  }
+
+  & .audio-track.has-rulers {
+    grid-template:
+      "corner time" var(--ruler-height)
+      "level wave" minmax(0, 1fr)
+      / var(--ruler-width) minmax(0, 1fr);
+
+    & > :is(.audio-ruler-time, .audio-ruler-level) {
+      display: block;
+    }
+
+    & > .audio-ruler-corner {
+      display: flex;
+    }
+
+    & .audio-wave-names {
+      display: none;
+    }
+  }
+
+  & .audio-wave-lanes.is-merged {
+    display: flex;
+  }
+
+  & .audio-wave-time {
+    background: var(--tooltip-bg);
+    color: var(--bg-primary);
+  }
+
+  & .video-player.is-review > .video-player-bar {
+    box-shadow:
+      inset 1px 0 var(--border-color),
+      inset -1px 0 var(--border-color),
+      inset 0 -1px var(--border-color);
+  }
+}
+
+/* The rulers: seconds along the top, dB down the side at each lane's scale. */
+.audio-ruler-corner,
+.audio-ruler-time,
+.audio-ruler-level {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-hud);
+  font-size: var(--small-font-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.audio-ruler-corner {
+  grid-area: corner;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset -1px -1px var(--border-color);
+}
+
+.audio-ruler-time {
+  grid-area: time;
+  box-shadow: inset 0 -1px var(--border-color);
+}
+
+.audio-ruler-level {
+  grid-area: level;
+  box-shadow: inset -1px 0 var(--border-color);
+}
+
+/* A tick is a line up from the bottom, a labelled one taller, with its time
+   just right of it. */
+.audio-ruler-tick {
+  --tick: 4px;
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--at) * 100%);
+  padding: 2px 0 0 4px;
+  background: linear-gradient(var(--text-faint), var(--text-faint)) left bottom / 1px var(--tick) no-repeat;
+}
+
+.audio-ruler-tick.is-labelled {
+  --tick: 9px;
+}
+
+.audio-ruler-head {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--played, 0) * 100%);
+  z-index: 1;
+  width: 10px;
+  height: 7px;
+  margin-left: -5px;
+  background: var(--media-hud-fg);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.audio-track:has(> .audio-wave.is-empty) .audio-ruler-head {
+  display: none;
+}
+
+.audio-ruler-mark {
+  position: absolute;
+  right: 0;
+  width: 4px;
+  height: 1px;
+  background: var(--text-faint);
+}
+
+.audio-ruler-label,
+.audio-ruler-lane {
+  position: absolute;
+  transform: translateY(-50%);
+}
+
+.audio-ruler-label {
+  right: 7px;
+}
+
+.audio-ruler-lane {
+  left: 5px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.audio-wave {
+  grid-area: wave;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.audio-wave-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--wave-rest);
+  shape-rendering: crispEdges;
+}
+
+.audio-wave-ground,
+.audio-wave-played {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--played, 0) * 100%);
+  overflow: hidden;
+}
+
+.audio-wave-ground {
+  background: var(--wave-ground);
+}
+
+.audio-wave-played > .audio-wave-svg {
+  fill: var(--wave-played);
+}
+
+.audio-wave-head,
+.audio-wave-hover {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.audio-wave-head {
+  left: calc(var(--played, 0) * 100%);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--media-hud-fg);
+}
+
+.audio-wave-hover {
+  left: calc(var(--hover, 0) * 100%);
+  width: 1px;
+  background: color-mix(in srgb, var(--media-hud-fg) 55%, transparent);
+}
+
+.audio-wave-time {
+  position: absolute;
+  top: 6px;
+  left: calc(var(--hover, 0) * 100%);
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: var(--control-radius);
+  background: var(--media-hud-bg);
+  color: var(--media-hud-fg);
+  font-family: var(--font-hud);
+  font-size: var(--control-font-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.audio-wave:not(.is-hovered) :is(.audio-wave-hover, .audio-wave-time),
+.audio-wave.is-empty :is(.audio-wave-ground, .audio-wave-head, .audio-wave-hover, .audio-wave-time) {
+  display: none;
+}
+
+/* Each lane's middle line, and a divider between lanes, under the waveform;
+   its name over it at its left. The merged waveform on a dark ground has
+   neither. */
+.audio-wave-lanes,
+.audio-wave-names {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.audio-wave-lanes.is-merged {
+  display: none;
+}
+
+.audio-wave-lane {
+  flex: 1;
+  background: linear-gradient(var(--wave-zero), var(--wave-zero)) center / 100% 1px no-repeat;
+}
+
+.audio-wave-lane + .audio-wave-lane {
+  box-shadow: inset 0 1px var(--wave-divider);
+}
+
+.audio-wave-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+  color: color-mix(in srgb, var(--media-hud-fg) 50%, transparent);
+  font-size: var(--small-font-size);
+}
+
+/* No waveform can be made: past the decode cap, or undecodable. */
+.audio-wave-icon {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 48px;
+  height: 48px;
+  background-color: color-mix(in srgb, var(--media-hud-fg) 50%, transparent);
+  mask: var(--icon-audio) center / contain no-repeat;
+  pointer-events: none;
+}
+
+.audio-wave:not(.is-none) > .audio-wave-icon {
+  display: none;
+}
+
+.audio-wave.is-none {
+  cursor: default;
+}
+
+/* A sound's 5-second skips, in the frame steps' place. */
+.video-player-skip.is-back {
+  --glyph: var(--icon-skip-back-5);
+}
+
+.video-player-skip.is-forward {
+  --glyph: var(--icon-skip-forward-5);
+}
+
+@container video-player (width < 400px) {
+  .video-player-skip {
+    display: none;
+  }
+}

@@ -27,7 +27,7 @@ import {
 import { worldFolders } from "./worldNames.ts";
 
 /** What a row's file is, in the order a group by kind lists them. */
-export const ROW_KINDS = ["note", "screenplay", "table", "image", "video", "pdf"] as const;
+export const ROW_KINDS = ["note", "screenplay", "table", "image", "video", "audio", "pdf"] as const;
 export type RowKind = (typeof ROW_KINDS)[number];
 
 /** Each kind as `file.kind` reads it, the name a user sees: a rule
@@ -38,6 +38,7 @@ export const KIND_NAMES: Readonly<Record<RowKind, string>> = {
   table: "Table",
   image: "Image",
   video: "Video",
+  audio: "Audio",
   pdf: "PDF",
 };
 
@@ -258,7 +259,12 @@ export function viewFields(fields: readonly TableColumn[], view: Pick<ClassView,
 export function rowKindOf(name: string): RowKind | undefined {
   const kind = fileKindForPath(name);
   if (kind === "note") return isNamed(name, "index.md") || isReadme(name) || isAgentsFile(name) ? undefined : "note";
-  return kind === "screenplay" || kind === "table" || kind === "image" || kind === "video" || kind === "pdf"
+  return kind === "screenplay" ||
+    kind === "table" ||
+    kind === "image" ||
+    kind === "video" ||
+    kind === "audio" ||
+    kind === "pdf"
     ? kind
     : undefined;
 }

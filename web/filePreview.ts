@@ -7,18 +7,22 @@
 // The Info tab's "Selected …" section is built here too, one for every pane:
 // a gallery fills it with its selected entry, and a pane with no selection
 // of its own hands it to its preview, which keeps it on the file shown.
+import type { AudioFormatResponse } from "../src/protocol/api.ts";
 import { basenameOf } from "../src/protocol/rootedPath.ts";
 import {
+  audioMediaTypeForPath,
   rasterImageMediaTypeForPath,
   thumbnailKindForPath,
   vectorImageMediaTypeForPath,
 } from "../src/protocol/types.ts";
+import type { Waveform } from "../src/protocol/waveform.ts";
 import {
   type ClipHeaderResponse,
   type FileInfoResponse,
   type FileResponse,
   type FolderEntry,
   fetchFileRaw,
+  getAudioFormat,
   getFileInfo,
   getPixelFormat,
   getVideoFormat,
@@ -40,7 +44,14 @@ import {
   formatFrameRate,
   must,
 } from "./lib/dom.ts";
-import { clipDetailRows, clipFormatText, pictureDetailRows, pixelFormatRows } from "./lib/mediaDetails.ts";
+import {
+  audioDetailRows,
+  audioFormatText,
+  clipDetailRows,
+  clipFormatText,
+  pictureDetailRows,
+  pixelFormatRows,
+} from "./lib/mediaDetails.ts";
 import {
   fitHud,
   type GuidesSwitch,
@@ -64,6 +75,7 @@ import { describeLoaded, readSvgStandInSize } from "./lib/svgSize.ts";
 import { toggleGuides } from "./lib/videoGuides.ts";
 import { toggleLook } from "./lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "./lib/videoPlayer.ts";
+import { createWaveformView, type WaveformView } from "./lib/waveformView.ts";
 import { createPage, fitPage, loadPage, PAGE_PREVIEW_SCALE, releasePage } from "./notePreview.ts";
 import { contextView } from "./services/contextPicks.ts";
 import type { DialogService } from "./services/dialog.ts";
@@ -72,15 +84,16 @@ import { focusMediaField, mediaFieldPath, mediaStrip } from "./services/mediaFie
 import type { ContextMenuService } from "./services/menus.ts";
 import { readableLineLength, type Setting, videoLoop, videoVolume } from "./services/settings.ts";
 import { badgeMenus, MEDIA_MENU, moreOptionsMenu } from "./services/videoMenu.ts";
+import { audioWaveforms } from "./services/waveforms.ts";
 
-export type PreviewKind = "image" | "svg" | "video" | PageKind;
+export type PreviewKind = "image" | "svg" | "video" | "audio" | PageKind;
 
 /** How the file at `path` previews, or undefined for a kind that doesn't. */
 export function previewKind(path: string): PreviewKind | undefined {
   const page = pageKind(path);
   if (page) return page;
   if (vectorImageMediaTypeForPath(path)) return "svg";
-  return thumbnailKindForPath(path);
+  return thumbnailKindForPath(path) ?? (audioMediaTypeForPath(path) ? "audio" : undefined);
 }
 
 const isPageKind = (kind: PreviewKind): kind is PageKind => kind === "note" || kind === "table" || kind === "editor";
@@ -106,6 +119,10 @@ export interface PreviewSources {
   /** A clip's header as the server reads it: what its bottom bar says of its
    * picture, and the rest its Info section lists. */
   videoFormat(path: string): Promise<ClipHeaderResponse>;
+  /** An audio file's header as the server reads it, for its bar and Info. */
+  audioFormat(path: string): Promise<AudioFormatResponse>;
+  /** An audio file's waveform, or undefined where none can be made. */
+  waveform(path: string): Promise<Waveform | undefined>;
   /** Where the links and embeds in a previewed note at `docPath` lead. */
   readingResolvers: typeof readingResolvers;
   /** Settings → Editor's, which a previewed page is laid out by. */
@@ -138,6 +155,8 @@ export function servedPreviewSources(): PreviewSources & SelectedReads {
     rawFileUrl,
     fetchFile: fetchFileRaw,
     videoFormat: getVideoFormat,
+    audioFormat: getAudioFormat,
+    waveform: (path) => audioWaveforms().load(path),
     fileInfo: getFileInfo,
     pixelFormat: getPixelFormat,
     folderTotals: folderTotalsAt,
@@ -155,7 +174,7 @@ export function servedPreviewSources(): PreviewSources & SelectedReads {
  * gets no row, but its folder, and a raster still's color mode and bit
  * depth, read "…" until they arrive. */
 export type SelectedEntry = Pick<FolderEntry, "path" | "name" | "type"> &
-  Partial<Pick<FolderEntry, "size" | "modified" | "width" | "height" | "duration" | "clip" | "picture">> & {
+  Partial<Pick<FolderEntry, "size" | "modified" | "width" | "height" | "duration" | "clip" | "picture" | "audio">> & {
     systemFolder?: string | null;
   };
 
@@ -192,16 +211,20 @@ export function createSelectedSection(reads: SelectedReads): SelectedSection {
     if (entry.width && entry.height) appendMetaRow(body, "Dimensions", formatDimensions(entry.width, entry.height));
     if (entry.duration !== undefined) appendMetaRow(body, "Duration", formatDuration(entry.duration));
     const still = isRasterStill(entry);
-    const rows = entry.clip
-      ? [
-          ...(entry.clip.frameRate === null ? [] : [{ label: "Frame rate", value: formatFrameRate(entry.clip) ?? "" }]),
-          ...(entry.clip.codec === null ? [] : [{ label: "Codec", value: entry.clip.codec }]),
-          ...clipDetailRows(entry.clip),
-        ]
-      : [
-          ...(still ? pixelFormatRows(entry.picture?.pixels ?? null, entry.picture ? "Unknown" : "…") : []),
-          ...(entry.picture ? pictureDetailRows(entry.picture) : []),
-        ];
+    const rows = entry.audio
+      ? audioDetailRows(entry.audio)
+      : entry.clip
+        ? [
+            ...(entry.clip.frameRate === null
+              ? []
+              : [{ label: "Frame rate", value: formatFrameRate(entry.clip) ?? "" }]),
+            ...(entry.clip.codec === null ? [] : [{ label: "Codec", value: entry.clip.codec }]),
+            ...clipDetailRows(entry.clip),
+          ]
+        : [
+            ...(still ? pixelFormatRows(entry.picture?.pixels ?? null, entry.picture ? "Unknown" : "…") : []),
+            ...(entry.picture ? pictureDetailRows(entry.picture) : []),
+          ];
     for (const row of rows) appendMetaRow(body, row.label, row.value);
     if (entry.type === "file" && entry.size !== undefined) appendMetaRow(body, "Size", formatFileSize(entry.size));
     const totals = entry.type === "directory" ? reads.folderTotals(entry.path) : undefined;
@@ -334,7 +357,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       zoomPreview = () => false;
       described = undefined;
       deps.details?.show(undefined);
-      for (const video of previewStage.querySelectorAll("video")) video.pause();
+      for (const media of previewStage.querySelectorAll<HTMLMediaElement>("video, audio")) media.pause();
     },
     refocus: () => deps.refocus(),
   });
@@ -344,6 +367,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   const view = createViewBinding(deps.views);
   const previewBadgeMenus = badgeMenus(deps.contextMenu, view.context, deps.views);
   let previewPlayer: VideoPlayer | undefined;
+  let previewWave: WaveformView | undefined;
   let previewLook: LookBadge | undefined;
   let previewGuides: GuidesSwitch | undefined;
   let previewMore: MoreOptionsButton | undefined;
@@ -384,6 +408,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     zoomPreview = () => false;
     previewPlayer?.dispose();
     previewPlayer = undefined;
+    previewWave?.dispose();
+    previewWave = undefined;
     previewLook?.dispose();
     previewLook = undefined;
     previewGuides?.dispose();
@@ -395,10 +421,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     previewLayers = undefined;
     previewRegions?.dispose();
     previewRegions = undefined;
-    for (const video of previewStage.querySelectorAll("video")) {
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
+    for (const media of previewStage.querySelectorAll<HTMLMediaElement>("video, audio")) {
+      media.pause();
+      media.removeAttribute("src");
+      media.load();
     }
     for (const page of previewStage.querySelectorAll<HTMLElement>(".preview-page")) releasePage(page);
     previewStage.replaceChildren();
@@ -439,6 +465,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     view.bind(deps.context());
     const learn = describe(shown.file);
     if (isPageKind(shown.kind)) return pagePreview(shown.file, shown.kind);
+    if (shown.kind === "audio") return audioPreview(shown.file, learn);
     return mediaPreview(shown.file, shown.kind, learn, deps.regions?.(index));
   }
 
@@ -604,6 +631,62 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     media.addEventListener("pointerenter", () => fitPreview());
     media.src = deps.rawFileUrl(file.path);
     return frame;
+  }
+
+  // A sound: its waveform in the mat, merged at true level, with the pill
+  // under it, and its header's facts and size in the band above on hover.
+  // It plays as a clip does when shown.
+  function audioPreview(file: PreviewFile, learn: Learn): HTMLElement {
+    const [details, size] = hudCells(2);
+    details.className = "media-hud-details";
+    const hud = hudRoot([details, size]);
+    hud.hidden = false;
+    const audio = document.createElement("audio");
+    audio.autoplay = true;
+    audio.preload = "metadata";
+    const player = createVideoPlayer(audio, {
+      layout: "pill",
+      loop: deps.videoLoop,
+      volume: deps.videoVolume,
+      moreOptions: moreOptionsMenu(deps.contextMenu, file.path, { context: view.context, looks: false, guides: false }),
+    });
+    previewPlayer = player;
+    previewMenuAt = (at) => player.openMenuAt(at);
+    const wave = createWaveformView({
+      media: audio,
+      seek: (seconds) => player.seek(seconds),
+      lanes: { get: () => false, subscribe: () => () => undefined },
+    });
+    previewWave = wave;
+    const body = document.createElement("div");
+    body.className = "file-preview-audio";
+    body.append(wave.element, player.element, audio);
+    deps.waveform(file.path).then(
+      (made) => {
+        if (previewWave === wave) wave.show(made ?? "none");
+      },
+      () => {
+        if (previewWave === wave) wave.show("none");
+      },
+    );
+    deps.audioFormat(file.path).then(
+      (format) => {
+        if (previewWave !== wave) return;
+        details.textContent = audioFormatText(format);
+        learn((entry) => {
+          entry.audio = format;
+          if (entry.duration === undefined && format.duration !== null) entry.duration = format.duration;
+        });
+      },
+      () => undefined,
+    );
+    if (file.size !== undefined) size.textContent = formatFileSize(file.size);
+    audio.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(audio.duration)) learn((entry) => Object.assign(entry, { duration: audio.duration }));
+    });
+    audio.src = deps.rawFileUrl(file.path);
+    fitPreview = () => {};
+    return mediaFrame(body, hud, "file-preview-frame file-preview-audio-frame has-bands has-mat");
   }
 
   // A document or a Table as its reading view, on a page that scrolls on its

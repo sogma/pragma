@@ -4,6 +4,10 @@
 // The preview takes the pill, a quick look's few controls; the video tab
 // takes the review layout, with a timecode, frame steps and an In/Out range.
 //
+// Sound takes the same controls under its waveform, less what only a picture
+// has: 5-second skips stand in for frame steps, minutes and hundredths for
+// the timecode, and there is no full screen.
+//
 // They lie in the media's frame with its hud (mediaHud.ts), so they cover
 // the picture's own box and never size it.
 import { DisposableStore, listen } from "./disposable.ts";
@@ -70,6 +74,8 @@ export interface FrameGrab {
 export interface VideoPlayer {
   /** Goes in the media's frame, after its hud. */
   readonly element: HTMLElement;
+  /** Moves playback to `seconds`, as a click on the seek bar does. */
+  seek(seconds: number): void;
   /** The clip's frames per second, once its header read names them: what
    * the review layout's timecode counts and its steps move by. */
   setFrameRate(fps: number | null): void;
@@ -82,6 +88,8 @@ export interface VideoPlayer {
 }
 
 const SPEEDS = [0.5, 1, 1.5, 2];
+// How far a sound's skip moves, in seconds.
+const SKIP_SECONDS = 5;
 // What a timecode counts and a step moves by until the header read names
 // the clip's own rate, or where it names none.
 export const FALLBACK_FPS = 30;
@@ -108,6 +116,18 @@ export function timecode(seconds: number, fps: number): string {
   return `${pad(Math.floor(whole / 3600))}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}:${pad(frames % nominal)}`;
 }
 
+/** `3:42.07`: minutes, seconds and hundredths, with hours ahead where there
+ * are any. */
+export function soundClock(seconds: number): string {
+  const hundredths = Math.floor(seconds * 100 + 1e-6);
+  const whole = Math.floor(hundredths / 100);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const hours = Math.floor(whole / 3600);
+  const tail = `${pad(whole % 60)}.${pad(hundredths % 100)}`;
+  const minutes = Math.floor(whole / 60) % 60;
+  return hours > 0 ? `${hours}:${pad(minutes)}:${tail}` : `${minutes}:${tail}`;
+}
+
 function controlButton(className: string, label: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
@@ -123,9 +143,13 @@ function box(className: string, ...children: HTMLElement[]): HTMLDivElement {
   return div;
 }
 
-export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerOptions): VideoPlayer {
+export function createVideoPlayer(
+  video: HTMLVideoElement | HTMLAudioElement,
+  options: VideoPlayerOptions,
+): VideoPlayer {
   const { layout, loop, volume, rangeKey } = options;
   const review = layout === "review";
+  const picture = video instanceof HTMLVideoElement ? video : undefined;
   const store = new DisposableStore();
 
   const play = controlButton("video-player-play", "Play");
@@ -150,8 +174,12 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
   const fullScreen = controlButton("video-player-full-screen", "Full screen");
   const markIn = controlButton("video-player-mark is-in", "Set In point");
   const markOut = controlButton("video-player-mark is-out", "Set Out point");
-  const previous = controlButton("video-player-step is-previous", "Previous frame");
-  const next = controlButton("video-player-step is-next", "Next frame");
+  const previous = picture
+    ? controlButton("video-player-step is-previous", "Previous frame")
+    : controlButton("video-player-skip is-back", `Back ${SKIP_SECONDS} seconds`);
+  const next = picture
+    ? controlButton("video-player-step is-next", "Next frame")
+    : controlButton("video-player-skip is-forward", `Forward ${SKIP_SECONDS} seconds`);
   const rangeToggle = controlButton("video-player-range-toggle", "In & Out");
   const current = document.createElement("span");
   current.className = "video-player-time";
@@ -165,8 +193,9 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
 
   const bar = box("video-player-bar");
   const guides = options.guides === undefined ? undefined : createGuidesOverlay(options.guides);
-  const lut = options.lut === undefined ? undefined : createLutLayer(video, options.lut);
-  const element = box(`video-player is-${layout}`, bar);
+  const lut = options.lut === undefined || !picture ? undefined : createLutLayer(picture, options.lut);
+  const element = box(`video-player is-${layout}${picture ? "" : " is-sound"}`, bar);
+  const screen = picture ? [fullScreen] : [];
   if (guides) element.prepend(guides.element);
   if (lut) element.prepend(lut.element);
   if (review) {
@@ -176,7 +205,7 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
         "video-player-buttons",
         box("video-player-start", loopButton, rangeToggle, speed),
         box("video-player-transport", markIn, previous, play, next, markOut),
-        box("video-player-end", volumeBox, fullScreen, more),
+        box("video-player-end", volumeBox, ...screen, more),
       ),
     );
     const keys: [HTMLButtonElement, string][] = [
@@ -190,7 +219,7 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
     // The preview's own keys step it from file to file, so its controls
     // never take focus from the pane those keys go to.
     for (const button of [play, loopButton, mute, more, fullScreen]) button.tabIndex = -1;
-    bar.append(play, current, seek, total, loopButton, volumeBox, fullScreen, more);
+    bar.append(play, current, seek, total, loopButton, volumeBox, ...screen, more);
   }
   // A press leaves focus where it was, on the surface whose keys the player
   // takes; the click still presses the button.
@@ -215,20 +244,23 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
   // Taking the frame pauses on it, so the picture left on screen is the one
   // taken, not one a few frames on.
   const frameGrab = (): (() => FrameGrab) | undefined => {
-    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth === 0) return undefined;
+    if (!picture || picture.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || picture.videoWidth === 0) {
+      return undefined;
+    }
     return () => {
-      video.pause();
+      picture.pause();
       const canvas = document.createElement("canvas");
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      canvas.getContext("2d")?.drawImage(video, 0, 0);
-      return { canvas, seconds: video.currentTime };
+      canvas.width = picture.videoWidth;
+      canvas.height = picture.videoHeight;
+      canvas.getContext("2d")?.drawImage(picture, 0, 0);
+      return { canvas, seconds: picture.currentTime };
     };
   };
 
   const rate = () => fps ?? FALLBACK_FPS;
   const length = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0);
-  const clock = (seconds: number) => (review ? timecode(seconds, rate()) : formatDuration(seconds));
+  const clock = (seconds: number) =>
+    !review ? formatDuration(seconds) : picture ? timecode(seconds, rate()) : soundClock(seconds);
   const hasRange = () => inPoint !== undefined || outPoint !== undefined;
   const rangeActive = () => rangeOn && hasRange();
   const inFullScreen = () => document.fullscreenElement !== null && document.fullscreenElement === video.parentElement;
@@ -358,6 +390,10 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
     seekTo((Math.floor(video.currentTime * rate() + 1e-6) + frames + 0.5) / rate());
   }
 
+  // A skip keeps playing, where a frame step stops on its frame.
+  const back = () => (picture ? step(-1) : seekTo(video.currentTime - SKIP_SECONDS));
+  const forward = () => (picture ? step(1) : seekTo(video.currentTime + SKIP_SECONDS));
+
   function keepRange(): void {
     if (rangeKey !== undefined) {
       if (hasRange()) ranges.set(rangeKey, { in: inPoint, out: outPoint, on: rangeOn });
@@ -470,18 +506,18 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
   on(fullScreen, "click", toggleFullScreen);
   on(markIn, "click", setIn);
   on(markOut, "click", setOut);
-  on(previous, "click", () => step(-1));
-  on(next, "click", () => step(1));
+  on(previous, "click", back);
+  on(next, "click", forward);
   on(rangeToggle, "click", () => {
     if (!hasRange()) return;
     rangeOn = !rangeOn;
     keepRange();
   });
 
-  if (options.pictureClick) on(video, "click", options.pictureClick);
-  else {
-    on(video, "click", toggle);
-    on(video, "dblclick", toggleFullScreen);
+  if (picture && options.pictureClick) on(picture, "click", options.pictureClick);
+  else if (picture) {
+    on(picture, "click", toggle);
+    on(picture, "dblclick", toggleFullScreen);
   }
   // Played again from where a range stopped it, the range starts over.
   on(video, "play", () => {
@@ -500,13 +536,13 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
     on(video, type, draw);
   }
   // Sized by the clip's header, and again when a stream changes its frame size mid-clip.
-  if (guides) {
-    const sizeGuides = () => guides.setSize(video.videoWidth, video.videoHeight);
+  if (guides && picture) {
+    const sizeGuides = () => guides.setSize(picture.videoWidth, picture.videoHeight);
     on(video, "loadedmetadata", sizeGuides);
     on(video, "resize", sizeGuides);
     sizeGuides();
-    store.add(() => guides.dispose());
   }
+  store.add(() => guides?.dispose());
   store.add(() => lut?.dispose());
   on(document, "fullscreenchange", drawState);
   store.add(() => cancelAnimationFrame(frameRequest));
@@ -530,6 +566,7 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
 
   return {
     element,
+    seek: seekTo,
     setFrameRate(rateNow) {
       fps = rateNow !== null && rateNow > 0 ? rateNow : null;
       drawTime();
@@ -537,8 +574,8 @@ export function createVideoPlayer(video: HTMLVideoElement, options: VideoPlayerO
     key(key) {
       if (!review) return false;
       if (key === " ") toggle();
-      else if (key === "ArrowLeft") step(-1);
-      else if (key === "ArrowRight") step(1);
+      else if (key === "ArrowLeft") back();
+      else if (key === "ArrowRight") forward();
       else if (key === "i" || key === "I") setIn();
       else if (key === "o" || key === "O") setOut();
       else if ((key === "g" || key === "G") && options.guides) toggleGuides(options.guides);

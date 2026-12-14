@@ -143,9 +143,9 @@ Library ids in `lib:<id>/…` are readable and immutable through renames or remo
 
 ### Derived data and unfinished work
 
-Derived data is rebuildable host cache outside every root. The browser decodes thumbnails; the server keys them by path and version, rejecting changed-source results.
+Derived data is rebuildable host cache outside every root. The browser decodes thumbnails and waveforms; the server keys them by path and version, rejecting changed-source results.
 
-Each root's index trusts content only while modification time, size and inode match. Queries check one file, or refresh and check the whole root for root-wide queries. Links resolve against that listing. A host with other storage installs its own index before anything asks.
+Each root's index trusts content only while mtime, size and inode match. Root-wide queries refresh and check the whole root; others check one file. Links resolve against that listing. A host with other storage installs its own index before anything asks.
 
 Async jobs are recorded at submission and resume at startup without resubmission. Unless canceled, results save into the approved folder, or the chat that asked, even after the initiating run ends.
 

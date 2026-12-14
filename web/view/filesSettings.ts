@@ -86,7 +86,7 @@ export function createFilesSettings({ alert, bindToggle, dialog }: FilesSettings
   let usage: HTMLElement | undefined;
   let clearThumbnails: HTMLButtonElement | undefined;
 
-  // What the thumbnails take, said beside the Clear that frees it. Nothing is
+  // What the thumbnails and waveforms take, said beside the Clear that frees it. Nothing is
   // lost to a clear, so it asks nothing first.
   async function showUsage(): Promise<void> {
     const measured = await fetchThumbnailUsage().catch(() => undefined);
@@ -94,8 +94,8 @@ export function createFilesSettings({ alert, bindToggle, dialog }: FilesSettings
     const { bytes, count } = measured;
     usage.textContent =
       count > 0
-        ? `${count.toLocaleString()} thumbnails, ${formatFileSize(bytes)}. Galleries make them again as they show your images and clips.`
-        : "None kept. Galleries make them as they show your images and clips.";
+        ? `${count.toLocaleString()} files, ${formatFileSize(bytes)}. Galleries make them again as they show your images, clips and audio files.`
+        : "None kept. Galleries make them as they show your images, clips and audio files.";
     clearThumbnails.disabled = count === 0;
   }
 

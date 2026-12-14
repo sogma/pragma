@@ -29,6 +29,7 @@ import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { localDayAfter } from "../../src/protocol/localDay.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { encodeWaveform } from "../../src/protocol/waveform.ts";
 import { keepChatImage } from "../../src/server/chats.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../../src/server/launchTokenAuth.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -54,6 +55,25 @@ function webpHeader(width: number, height: number): Buffer {
   bytes.writeUInt32LE(10, 16);
   bytes.writeUIntLE(width - 1, 24, 3);
   bytes.writeUIntLE(height - 1, 27, 3);
+  return bytes;
+}
+
+// A 16-bit PCM WAV of silence, read by the host for its header alone.
+function wavBytes(rate: number, channels: number, frames: number): Buffer {
+  const data = frames * channels * 2;
+  const bytes = Buffer.alloc(44 + data);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(36 + data, 4);
+  bytes.write("WAVEfmt ", 8, "ascii");
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(channels, 22);
+  bytes.writeUInt32LE(rate, 24);
+  bytes.writeUInt32LE(rate * channels * 2, 28);
+  bytes.writeUInt16LE(channels * 2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36, "ascii");
+  bytes.writeUInt32LE(data, 40);
   return bytes;
 }
 
@@ -2714,6 +2734,83 @@ describe("API contract — libraries", () => {
       expect((await facts("lib:lib/stills/frame.png", "1-2")).status).toBe(400);
       expect((await facts("lib:lib/takes/take.mp4", (await listed("lib:lib/takes")).version)).status).toBe(422);
       expect((await facts("lib:lib/prores/take.mov", before.version, "GET")).status).toBe(405);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  // Waveforms are host state too, kept beside the thumbnails, with what the
+  // host read of the file's header listed alongside.
+  it("keeps a client-made waveform outside the library and serves it back", async () => {
+    const folder = path.join(libraryRoot, "sounds");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "take.wav"), wavBytes(48_000, 2, 4_800));
+    await writeFile(path.join(folder, "noise.mp3"), Buffer.from("not an mpeg stream"));
+    try {
+      const target = "lib:lib/sounds/take.wav";
+      const url = (rooted: string, query = "") =>
+        `${testServer.baseUrl}/api/file/waveform?path=${encodeURIComponent(rooted)}${query}`;
+      const listed = async (name: string) => {
+        const response = await fetch(
+          `${testServer.baseUrl}/api/space/folder?path=${encodeURIComponent("lib:lib/sounds")}`,
+        );
+        return ((await response.json()) as FolderListingResponse).entries.find((entry) => entry.name === name);
+      };
+      const put = (version: string, bytes: Uint8Array | null, rooted = target) =>
+        fetch(url(rooted, `&version=${encodeURIComponent(version)}${bytes ? "" : "&none=1"}`), {
+          method: "PUT",
+          body: bytes ? new Uint8Array(bytes) : null,
+        });
+      const peaks = encodeWaveform({
+        sampleRate: 48_000,
+        samplesPerBlock: 5,
+        channels: 2,
+        length: 2,
+        data: Int16Array.from([-100, 100, -200, 200, -300, 300, -400, 400]),
+      });
+
+      const missed = await fetch(url(target));
+      expect(missed.status).toBe(404);
+      const version = (await listed("take.wav"))?.version ?? "";
+      expect(missed.headers.get(FILE_VERSION_HEADER)).toBe(version);
+      expect(await listed("take.wav")).not.toHaveProperty("waveform");
+
+      expect((await put(version, peaks)).status).toBe(204);
+      const served = await fetch(url(target));
+      expect(served.status).toBe(200);
+      expect(new Uint8Array(await served.arrayBuffer())).toEqual(peaks);
+      const etag = served.headers.get("etag") ?? "";
+      expect((await fetch(url(target), { headers: { "if-none-match": etag } })).status).toBe(304);
+      expect(await listed("take.wav")).toMatchObject({
+        waveform: "held",
+        audio: { codec: "PCM", duration: 0.1, sampleRate: 48_000, bitDepth: 16, channels: 2 },
+      });
+      expect(existsSync(path.join(testServer.configDir, "cache", "waveforms"))).toBe(true);
+
+      // Word that none can be made: no waveform, the header's facts still listed.
+      const noise = (await listed("noise.mp3"))?.version ?? "";
+      expect((await put(noise, null, "lib:lib/sounds/noise.mp3")).status).toBe(204);
+      expect((await fetch(url("lib:lib/sounds/noise.mp3"))).status).toBe(204);
+      expect(await listed("noise.mp3")).toMatchObject({ waveform: "none", audio: { codec: null } });
+
+      // Made from bytes since changed, not a waveform, a file with none, a version that isn't one.
+      expect((await put("1-2", peaks)).status).toBe(409);
+      expect((await put(version, peaks.subarray(0, 30))).status).toBe(422);
+      expect((await put(version, peaks, "lib:lib/stills/frame.png")).status).toBe(400);
+      expect((await put("latest", peaks)).status).toBe(400);
+      expect((await fetch(url(target), { method: "POST" })).status).toBe(405);
+
+      const format = (rooted: string) =>
+        fetch(`${testServer.baseUrl}/api/file/audio-format?path=${encodeURIComponent(rooted)}`);
+      expect(await (await format(target)).json()).toMatchObject({ codec: "PCM", sampleRate: 48_000, channels: 2 });
+      expect((await format("lib:lib/sounds/noise.mp3")).status).toBe(422);
+      expect((await format("lib:lib/stills/frame.png")).status).toBe(400);
+
+      // A changed file has no waveform until one is made from it.
+      const later = new Date(Date.now() + 60_000);
+      await utimes(path.join(folder, "take.wav"), later, later);
+      expect((await fetch(url(target))).status).toBe(404);
+      expect(await listed("take.wav")).not.toHaveProperty("waveform");
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

@@ -23,7 +23,7 @@ The shared model consists of [document kinds](#document-kinds), [portable tools]
 
 A **space** is a directory tree containing the work and the tools that act on it. A **library** is another root declared by the space and located by the host; its addressing and boundaries are defined in [Addresses and libraries](#addresses-and-libraries).
 
-**Files, documents and notes.** Anything in a space or library is a **file**: a **document** when of a kind below, **media** when an image, video or PDF, a **LUT** when a `.cube` color lookup table (see [LUTs](#luts)). A Fountain text document is a **screenplay**, any other a **note**.
+**Files, documents and notes.** Anything in a space or library is a **file**: a **document** when of a kind below, **media** when an image, video, audio file or PDF, a **LUT** when a `.cube` color lookup table (see [LUTs](#luts)). A Fountain text document is a **screenplay**, any other a **note**.
 
 A file's **document kind** is decided by extension alone, in any case, never by frontmatter or any in-file marker. Compound suffixes are matched whole (`.table.html`, not the last extension segment).
 
@@ -318,7 +318,7 @@ A reference survives the move of either entry it joins. A host that moves an ent
 
 #### World names
 
-A screenplay links the names it already spells, with nothing written into the file, so it prints unchanged in any Fountain app. Its **world** is every file under the folder its `screenplay.world` setting names (see [Scopes](#scopes)), except media — images, video and PDFs — and LUTs, so a picture kept beside the note it illustrates never shares that note's name; a screenplay no scope gives that setting has none. A name is compared, folding case and Unicode, with each world file's basename less its extension (a compound one like `.table.html` whole), and exactly one match links it; anything else stays plain text. Names are read from three kinds of line:
+A screenplay links the names it already spells, with nothing written into the file, so it prints unchanged in any Fountain app. Its **world** is every file under the folder its `screenplay.world` setting names (see [Scopes](#scopes)), except media and LUTs, so a picture kept beside the note it illustrates never shares that note's name; a screenplay no scope gives that setting has none. A name is compared, folding case and Unicode, with each world file's basename less its extension (a compound one like `.table.html` whole), and exactly one match links it; anything else stays plain text. Names are read from three kinds of line:
 
 - a **character cue**: the whole cue, less a forced cue's `@`, a dual cue's `^` and any extension such as `(V.O.)`;
 - a **scene heading**: the text between the `INT.`/`EXT.` prefix (or a forced heading's `.`) and any scene number (a `#`, letters, digits, `-` or `.`, and a `#`, ending the line but for its notes, as in `#110A#`), read outside any note as parts separated by ` - `. Two or more leading parts that resolve together link whole, the most parts first, so `INT. VOSTOK STATION - KITCHEN - DAY` links a room's `Vostok Station - Kitchen` file before the station's own. Otherwise the location is the first part alone; a later part never links on its own;
@@ -649,7 +649,7 @@ A **Class** defines a group of files, the fields they share, and the views and t
 
 - **A Class's rows come from its root**, the space or its library, as a host's tree lists it: no dot entry, and nothing reached through a symbolic link. Its filter keeps the rows it holds, so a Class with no filter holds every one.
 - **Its Folder rule says which folders they come from**: the first rule of its own filter on `file.folder` that tests `is` or `within`. A host may read only the folders it names, and below a pattern's first `*`, since every row it holds is among them.
-- **A row is** a Markdown note other than a folder's own `index.md`, `README.md` or `AGENTS.md`; a Fountain screenplay; a Table; an image, video or PDF; or a folder holding an `index.md`, read through that file and held by the folder above it. A Class, Flow or Applet is never a row, and a file reached twice is one row.
+- **A row is** a Markdown note other than a folder's own `index.md`, `README.md` or `AGENTS.md`; a Fountain screenplay; a Table; an image, video, audio file or PDF; or a folder holding an `index.md`, read through that file and held by the folder above it. A Class, Flow or Applet is never a row, and a file reached twice is one row.
 - **[Presets](#presets) are no rows** unless the Folder rule names a folder among them.
 - **The Class's filter keeps a row when every rule holds**; a view's narrows only what that view shows. Each rule tests one of the row's values against its own: `has`, that one of the rule's values is the row's value or one of its items; `is`, that the row's value, not a list, is one of them; `within`, on `file.folder` alone, that the row's folder is one of them or below one; `contains`, that one of them is inside the value's text or an item's, ignoring case; `at-least`, `at-most`, `above` and `below`, that the value or an item orders so against one of them, a number against a number, text written as one too, or an [instant](#folder-order) against an instant, by day when the rule names a day; `empty` and `not-empty`, where absent, blank and an empty list are empty. A test a reader doesn't know holds, so a newer one hides nothing.
 
@@ -660,7 +660,7 @@ A **Class** defines a group of files, the fields they share, and the views and t
 - **A key starting with `file.` names one of the file's own facts**, never a property, and no Class sets one:
   - `file.name`: its name without extension; a folder row's is the folder's.
   - `file.folder`: the folder it sits in, written from the Class's [scope](#scopes): `.` for the scope's folder, `album/lyrics` below it, and from the root, `/…`, outside it. A folder row's is the folder holding it.
-  - `file.kind`: `Note`, `Screenplay`, `Table`, `Image`, `Video` or `PDF`; a folder row's is `Note`.
+  - `file.kind`: `Note`, `Screenplay`, `Table`, `Image`, `Video`, `Audio` or `PDF`; a folder row's is `Note`.
   - `file.ext`: its extension in lower case, without its dot, such as `fountain` or a Table's `table.html`; a folder row's is `md`.
   - `file.size`, in bytes, and `file.modified`, the instant it last changed.
   - `file.path`: its address from the root, `/…`.

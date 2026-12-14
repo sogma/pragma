@@ -172,6 +172,15 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
       duration: null,
     })),
     pixelFormat: vi.fn(async () => ({ colorModel: "rgb" as const, alpha: true, bitDepth: 8, sourceType: null })),
+    audioFormat: vi.fn(async () => ({
+      codec: "MP3",
+      duration: 222.4,
+      sampleRate: 44_100,
+      bitDepth: null,
+      channels: 2,
+      bitrate: 320_000,
+    })),
+    waveforms: { peek: () => undefined, load: vi.fn(async () => undefined) },
     fileInfo: vi.fn(async (path: string) => ({
       kind: "file" as const,
       name: path,

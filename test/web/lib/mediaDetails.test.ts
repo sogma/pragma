@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  audioDetailRows,
+  audioFormatText,
   bitDepthText,
   clipDetailRows,
   clipFormatText,
@@ -127,5 +129,36 @@ describe("pixelFormatText", () => {
     expect(pixelFormatText({ colorModel: "rgb", alpha: true, bitDepth: 8 })).toBe("RGBA 8-bit");
     expect(pixelFormatText({ colorModel: "grayscale", alpha: true, bitDepth: 16 })).toBe("Grayscale + alpha 16-bit");
     expect(pixelFormatText({ colorModel: "indexed", alpha: false, bitDepth: 4 })).toBe("Indexed 4-bit");
+  });
+});
+
+const wav = { codec: "PCM", duration: 12, sampleRate: 48_000, bitDepth: 24, channels: 2, bitrate: 2_304_000 };
+const mp3 = { codec: "MP3", duration: 222.4, sampleRate: 44_100, bitDepth: null, channels: 2, bitrate: 320_000 };
+
+// An audio tab's Info rows and a gallery selection's.
+describe("audioDetailRows", () => {
+  it("lists the depth a sampled codec stores", () => {
+    expect(audioDetailRows(wav)).toEqual([
+      { label: "Codec", value: "PCM" },
+      { label: "Sample rate", value: "48 kHz" },
+      { label: "Bit depth", value: "24 bits" },
+      { label: "Channels", value: "Stereo" },
+      { label: "Bitrate", value: "2304 kbps" },
+    ]);
+  });
+
+  it("leaves out the depth a lossy codec has none of, and says Unknown for any other missing fact", () => {
+    expect(audioDetailRows(mp3).map((row) => row.label)).toEqual(["Codec", "Sample rate", "Channels", "Bitrate"]);
+    const opus = { ...mp3, codec: "Opus", sampleRate: 48_000, channels: 1, bitrate: null };
+    expect(audioDetailRows(opus).at(-1)).toEqual({ label: "Bitrate", value: "Unknown" });
+    expect(audioDetailRows(undefined, "…").map((row) => row.value)).toEqual(["…", "…", "…", "…"]);
+  });
+});
+
+// The audio tab's bottom bar: the header in one line.
+describe("audioFormatText", () => {
+  it("joins the facts the header gave", () => {
+    expect(audioFormatText(wav)).toBe("PCM · 48 kHz · 24-bit · Stereo · 2304 kbps");
+    expect(audioFormatText(mp3)).toBe("MP3 · 44.1 kHz · Stereo · 320 kbps");
   });
 });

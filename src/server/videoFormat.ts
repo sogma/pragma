@@ -75,7 +75,7 @@ const DOLBY_VISION = new Set(["dvh1", "dvhe"]);
 // Baseline, Main, Extended and High are 8-bit profiles of H.264.
 const AVC_EIGHT_BIT_PROFILES = new Set([66, 77, 88, 100]);
 
-const ISO_AUDIO_CODECS: Record<string, string> = {
+export const ISO_AUDIO_CODECS: Record<string, string> = {
   mp4a: "AAC",
   ".mp3": "MP3",
   "ac-3": "AC-3",
@@ -93,13 +93,13 @@ const ISO_AUDIO_CODECS: Record<string, string> = {
   "raw ": "PCM",
 };
 
-interface Box {
+export interface Box {
   type: string;
   payload: number;
   end: number;
 }
 
-async function boxAt(read: ByteReader, offset: number, limit: number): Promise<Box | undefined> {
+export async function boxAt(read: ByteReader, offset: number, limit: number): Promise<Box | undefined> {
   if (offset + 8 > limit) return undefined;
   const head = await read(offset, 16);
   if (head.length < 8) return undefined;
@@ -116,7 +116,7 @@ async function boxAt(read: ByteReader, offset: number, limit: number): Promise<B
   return { type: head.toString("latin1", 4, 8), payload, end: Math.min(offset + size, limit) };
 }
 
-async function childBox(read: ByteReader, parent: Box, type: string): Promise<Box | undefined> {
+export async function childBox(read: ByteReader, parent: Box, type: string): Promise<Box | undefined> {
   for (let offset = parent.payload; offset < parent.end; ) {
     const box = await boxAt(read, offset, parent.end);
     if (!box) return undefined;
@@ -126,7 +126,7 @@ async function childBox(read: ByteReader, parent: Box, type: string): Promise<Bo
   return undefined;
 }
 
-async function boxPath(read: ByteReader, parent: Box, types: readonly string[]): Promise<Box | undefined> {
+export async function boxPath(read: ByteReader, parent: Box, types: readonly string[]): Promise<Box | undefined> {
   let box: Box | undefined = parent;
   for (const type of types) {
     if (!box) return undefined;
@@ -136,7 +136,7 @@ async function boxPath(read: ByteReader, parent: Box, types: readonly string[]):
 }
 
 // The boxes inside bytes already read, such as a sample entry's.
-function* boxesIn(bytes: Buffer, from: number): Generator<{ type: string; payload: Buffer }> {
+export function* boxesIn(bytes: Buffer, from: number): Generator<{ type: string; payload: Buffer }> {
   for (let at = from; at + 8 <= bytes.length; ) {
     const size = bytes.readUInt32BE(at);
     if (size < 8 || at + size > bytes.length) return;
