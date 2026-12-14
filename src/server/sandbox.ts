@@ -117,7 +117,7 @@ import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
 import { classRows, queryClassRows } from "./classRows.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
-import { findResult, highestTake, resultStart, saveResult, takeOf } from "./generatedResults.ts";
+import { findResult, highestTake, pickTake, resultStart, saveResult } from "./generatedResults.ts";
 import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
 import { type GrantSubject, grantedCapabilities, grantPath, isCapabilityGranted } from "./grants.ts";
 import { withHeaderReader } from "./headerReader.ts";
@@ -1361,11 +1361,11 @@ export type StartedImage =
  * granted, or hands back the one already there for the same inputs and take.
  * The inputs are the resolved model ref, the prompt, the reference images'
  * bytes, the aspect ratio and the seed; a result is found by their digest
- * and its take in its name, so nothing about a run is written into the Flow.
+ * and its take in its name, so each set of inputs counts its own takes.
  *
  * The `prefix` is not one of the inputs: a new prefix on the same inputs
- * copies the image to it rather than paying again. `newTake` asks for one
- * past the highest take of these inputs in the folder.
+ * copies the image to it rather than paying again. `take` asks for one
+ * past the highest take of these inputs in the folder, or that highest.
  *
  * A model whose provider makes each image as a job has the job recorded and
  * followed, as a clip's is; any other makes it within the request. */
@@ -1433,9 +1433,8 @@ export async function startSandboxGenerateImage(
   // the image. Keyed by the digest, not the name, since a new prefix on the
   // same inputs copies rather than pays.
   return withFileLock(path.join(folderPath, digest), async (): Promise<StartedImage> => {
-    const take = body.newTake
-      ? 1 + Math.max(await highestTake(folderPath, digest), jobs ? await runner.highestTake(key) : 0)
-      : takeOf(body.take);
+    const highest = Math.max(await highestTake(folderPath, digest), jobs ? await runner.highestTake(key) : 0);
+    const take = pickTake(body.take, highest);
     const existing = await findResult(folderPath, digest, take, start);
     if (existing) {
       // Copied to this prefix's name when its own doesn't carry the prefix.
@@ -1623,7 +1622,7 @@ export type StartedVideo =
  * granted for the same inputs and take, or starts the job that makes it: the
  * resolved model ref, the prompt, the frames' or references' bytes, the
  * aspect ratio, the resolution and the duration. As for an image, a new
- * `prefix` copies the clip, and `newTake` asks for the next take.
+ * `prefix` copies the clip, and `take` asks for the next take or the newest.
  *
  * A job outlives the request that started it. It is recorded as it starts,
  * and the host saves its clip whether or not the request still waits, so a
@@ -1726,9 +1725,8 @@ export async function startSandboxGenerateVideo(
   // One request for these inputs at a time, as for an image, so two new takes
   // never pick the same number.
   return withFileLock(path.join(folderPath, digest), async (): Promise<StartedVideo> => {
-    const take = body.newTake
-      ? 1 + Math.max(await highestTake(folderPath, digest), await runner.highestTake(key))
-      : takeOf(body.take);
+    const highest = Math.max(await highestTake(folderPath, digest), await runner.highestTake(key));
+    const take = pickTake(body.take, highest);
     const existing = await findResult(folderPath, digest, take, start);
     if (existing) {
       const { found, carried } = existing;

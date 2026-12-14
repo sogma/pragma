@@ -1851,7 +1851,7 @@ describe("the Generate Image node", () => {
         resolution: "2k",
         seed: "7",
         // A Run makes every node anew.
-        newTake: true,
+        take: "new",
         // A wired prefix wins over the widget's, as on every widget input.
         prefix: "shot-12",
       },
@@ -1907,43 +1907,18 @@ describe("the Generate Image node", () => {
     );
   });
 
-  it("asks for a new take on a Run and on its own Generate, and sends the take it holds when held", async () => {
-    const generateImage = vi.fn(async (..._args: unknown[]) => ({ ...answer, take: 4 }));
-    const madeTake = vi.fn();
+  // Each item of a For Each counts its own takes, so the node names no
+  // number: the host finds the newest for the inputs it is sent.
+  it("asks for a new take on a Run and on its own Generate, and for its newest when a Generate holds it", async () => {
+    const generateImage = vi.fn(async (..._args: unknown[]) => answer);
     const sandbox = { ...context().sandbox, generateImage };
-    for (const regenerating of [undefined, "gen-1"]) {
-      madeTake.mockClear();
-      await NODE_EXECUTORS.generateImage(
-        imageNode({ take: "2" }),
-        prompt,
-        context({ sandbox, madeTake, regenerating }),
-      );
-      expect(generateImage.mock.lastCall?.[2]).toMatchObject({ newTake: true });
-      expect(generateImage.mock.lastCall?.[2]).not.toHaveProperty("take");
-      expect(madeTake).toHaveBeenCalledWith("gen-1", 4);
-    }
-
-    madeTake.mockClear();
-    await NODE_EXECUTORS.generateImage(
-      imageNode({ take: "2" }),
-      prompt,
-      context({ sandbox, madeTake, regenerating: "gen-2" }),
-    );
-    expect(generateImage.mock.lastCall?.[2]).toMatchObject({ take: "2" });
-    expect(generateImage.mock.lastCall?.[2]).not.toHaveProperty("newTake");
-    expect(madeTake).not.toHaveBeenCalled();
-  });
-
-  it("fails a take that isn't a whole number before asking for its folder", async () => {
-    const ensureCapability = vi.fn(async () => true);
-    await expect(
-      NODE_EXECUTORS.generateImage(
-        imageNode({ take: "two" }),
-        prompt,
-        context({ ensureCapability, regenerating: "gen-2" }),
-      ),
-    ).rejects.toThrow('Take "two" isn\'t a whole number, such as 2');
-    expect(ensureCapability).not.toHaveBeenCalled();
+    const asked = async (regenerating?: string) => {
+      await NODE_EXECUTORS.generateImage(imageNode(), prompt, context({ sandbox, regenerating }));
+      return generateImage.mock.lastCall?.[2];
+    };
+    expect(await asked()).toMatchObject({ take: "new" });
+    expect(await asked("gen-1")).toMatchObject({ take: "new" });
+    expect(await asked("gen-2")).toMatchObject({ take: "newest" });
   });
 
   it("says when a result was found again rather than generated", async () => {
@@ -2424,7 +2399,7 @@ describe("a Generate node's details", () => {
       id: "gen-1",
       type: "generateImage",
       position: { x: 0, y: 0 },
-      config: { outputFolderPath: "art", take: "3" },
+      config: { outputFolderPath: "art" },
     };
     const generateImage = vi.fn(async () => ({
       image: { mediaType: "image/png" as const, data: PNG_BASE64 },
@@ -2673,7 +2648,6 @@ describe("the Generate Video node", () => {
         aspect_ratio: "21:9",
         resolution: "1080p",
         duration: "4",
-        take: "3",
         prefix: "shot-12",
       }),
       { ...prompt, start_frame: frame, end_frame: { ...frame, mediaType: "image/jpeg" } },
@@ -2694,7 +2668,7 @@ describe("the Generate Video node", () => {
         aspectRatio: "21:9",
         resolution: "1080p",
         duration: "4",
-        newTake: true,
+        take: "new",
         prefix: "shot-12",
         prefixTyped: "shot-12",
       },
@@ -2788,7 +2762,7 @@ describe("the Generate Video node", () => {
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
       "picture.flow.html",
-      expect.objectContaining({ startFrame: undefined, endFrame: undefined, newTake: true }),
+      expect.objectContaining({ startFrame: undefined, endFrame: undefined, take: "new" }),
       undefined,
     );
     expect(report).toHaveBeenCalledWith("clip-1", [
@@ -2797,17 +2771,18 @@ describe("the Generate Video node", () => {
     ]);
   });
 
-  it("asks for a new take on Generate, whatever take it holds, and hands back the one it got", async () => {
-    const generateVideo = vi.fn(async (..._args: unknown[]) => ({ ...answer, take: 7 }));
-    const madeTake = vi.fn();
-    await NODE_EXECUTORS.generateVideo(
-      videoNode({ take: "not a take" }),
-      prompt,
-      context({ sandbox: sandbox(generateVideo), madeTake, regenerating: "clip-1" }),
-    );
-    expect(generateVideo.mock.lastCall?.[2]).toMatchObject({ newTake: true });
-    expect(generateVideo.mock.lastCall?.[2]).not.toHaveProperty("take");
-    expect(madeTake).toHaveBeenCalledWith("clip-1", 7);
+  it("asks for a new take on its own Generate, and for its newest when a Generate holds it", async () => {
+    const generateVideo = vi.fn(async (..._args: unknown[]) => answer);
+    const asked = async (regenerating: string) => {
+      await NODE_EXECUTORS.generateVideo(
+        videoNode(),
+        prompt,
+        context({ sandbox: sandbox(generateVideo), regenerating }),
+      );
+      return generateVideo.mock.lastCall?.[2];
+    };
+    expect(await asked("clip-1")).toMatchObject({ take: "new" });
+    expect(await asked("clip-2")).toMatchObject({ take: "newest" });
   });
 
   it("sends the node's model settings, and none when it keeps none", async () => {
@@ -2886,7 +2861,7 @@ describe("the Generate Video node", () => {
     expect(report).toHaveBeenCalledWith("clip-1", [`Reused ${answer.path}: these inputs were generated before.`]);
   });
 
-  it("refuses to run without its folder, a prompt, a readable ratio, resolution, duration or take, or the grant", async () => {
+  it("refuses to run without its folder, a prompt, a readable ratio, resolution or duration, or the grant", async () => {
     const run = (node: FlowNodeInstance, overrides: Partial<NodeExecutionContext> = {}) =>
       NODE_EXECUTORS.generateVideo(
         node,
@@ -2905,9 +2880,6 @@ describe("the Generate Video node", () => {
     );
     await expect(run(videoNode({ duration: "4.5" }))).rejects.toThrow(
       'Duration "4.5" isn\'t a whole number of seconds, such as 5',
-    );
-    await expect(run(videoNode({ take: "0" }), { regenerating: "clip-2" })).rejects.toThrow(
-      'Take "0" isn\'t a whole number, such as 2',
     );
     await expect(run(videoNode(), { ensureCapability: async () => false })).rejects.toThrow(
       'Permission denied to generate videos into "clips"',

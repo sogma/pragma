@@ -146,7 +146,7 @@ export function setGenerating(button: HTMLButtonElement, type: string, going: bo
       : "Runs this Button's branch on the document open beside the Flow, as its button in the Tools tab would.";
     return;
   }
-  const key = definition?.regenerate?.key ?? "result";
+  const key = definition?.reuse === "found" ? "take" : "result";
   button.textContent = going ? "Stop" : "Generate";
   button.dataset.tooltip = going
     ? "Stop this generation"

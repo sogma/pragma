@@ -77,7 +77,7 @@ describe("API contract: what a job's start carries", () => {
     const response = await fetch(`${testServer.baseUrl}/api/sandbox/${route}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind: "flow", path: FLOW, folder: "renders", ...fields }),
+      body: JSON.stringify({ kind: "flow", path: FLOW, folder: "renders", take: "new", ...fields }),
     });
     expect([response.status, response.status === 200 ? "" : await response.text()]).toEqual([200, ""]);
     const { job } = (await response.json()) as { job?: string };
@@ -86,6 +86,18 @@ describe("API contract: what a job's start carries", () => {
     const { jobs } = (await listed.json()) as JobsResponse;
     return jobs.find((each) => each.id === job);
   }
+
+  // A take is asked for by name, never a number a node kept.
+  it("refuses a generation that asks for no take, or a numbered one", async () => {
+    for (const take of [undefined, "2"]) {
+      const response = await fetch(`${testServer.baseUrl}/api/sandbox/generate-image`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "flow", path: FLOW, folder: "renders", prompt: "A kite", references: [], take }),
+      });
+      expect([response.status, await response.text()]).toEqual([400, expect.stringContaining('"new" or "newest"')]);
+    }
+  });
 
   it("hands a clip's start id back on its job", async () => {
     const job = await start("generate-video", {

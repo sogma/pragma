@@ -27,6 +27,7 @@ import type {
   SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
   SandboxWriteTableRequestBody,
+  TakeAsked,
   UpdateRowResponse,
   VideoReferencePayload,
   WriteTableResponse,
@@ -110,6 +111,11 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
 
   function requireString(value: unknown, name: string): string {
     if (typeof value !== "string") throw new SandboxRequestError(400, `Missing ${name}`);
+    return value;
+  }
+
+  function requireTake(value: unknown): TakeAsked {
+    if (value !== "new" && value !== "newest") throw new SandboxRequestError(400, 'take must be "new" or "newest"');
     return value;
   }
 
@@ -315,8 +321,7 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
         aspectRatio: typeof request.aspectRatio === "string" ? request.aspectRatio : undefined,
         resolution: typeof request.resolution === "string" ? request.resolution : undefined,
         seed: typeof request.seed === "string" ? request.seed : undefined,
-        take: typeof request.take === "string" ? request.take : undefined,
-        newTake: request.newTake === true || undefined,
+        take: requireTake(request.take),
         prefix: typeof request.prefix === "string" ? request.prefix : undefined,
         prefixTyped: typeof request.prefixTyped === "string" ? request.prefixTyped : undefined,
         startId: readStartId(request.startId),
@@ -355,8 +360,7 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
       aspectRatio: optional(request.aspectRatio),
       resolution: optional(request.resolution),
       duration: optional(request.duration),
-      take: optional(request.take),
-      newTake: request.newTake === true || undefined,
+      take: requireTake(request.take),
       prefix: optional(request.prefix),
       prefixTyped: optional(request.prefixTyped),
       modelSettings: modelSettingValues(request.modelSettings),

@@ -26,6 +26,7 @@ import type {
   SandboxKind,
   SandboxReadResult,
   SandboxUpdateRowRequestBody,
+  TakeAsked,
   UpdateRowResponse,
   VideoReferencePayload,
   WriteTableResponse,
@@ -297,10 +298,8 @@ export interface NodeExecutionContext {
   clock: ClockReading;
   /** The node a Generate runs for. Only a Generate holds a node (see
    * `isHeld`); with none, every node runs anew. A type that finds its own
-   * results asks the host for a new take whenever it isn't held, and hands
-   * the take it got to `madeTake`, for an editor to write into the node. */
+   * results asks for a new take unless held, and for its newest when held. */
   regenerating?: string;
-  madeTake?: (nodeId: string, take: number) => void;
   /** Where the row a node handed on in its last run was read, from the
    * host's memory: what a Generate's run keeps a random pick to. */
   lastRow?: (nodeId: string) => RowPlace | undefined;
@@ -588,8 +587,6 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   }
   const { references, brought } = imageReferences(inputs);
   checkMentions(prompt, "image", references, brought);
-  const newTake = !isHeld(node, context);
-  const take = newTake ? undefined : configuredTake(node);
 
   const granted = await context.ensureCapability({
     type: "generateImage",
@@ -608,14 +605,13 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
     aspectRatio: aspectRatio || undefined,
     resolution: resolution || undefined,
     seed: configString(node, "seed").trim() || undefined,
-    ...(newTake ? { newTake } : { take }),
+    take: takeAsked(node, context),
     prefix: resolveTextInput(inputs, node, "prefix", context).trim() || undefined,
     prefixTyped: typedPrefix(node, inputs),
   };
   context.beginLlmActivity(model ?? "");
   try {
     const result = await context.sandbox.generateImage("flow", context.flowPath, request, context.signal);
-    if (newTake) context.madeTake?.(node.id, result.take);
     const notes = [...result.warnings, ...(result.notes ?? [])];
     context.spent?.(node.id, {
       media: "image",
@@ -680,13 +676,12 @@ export function isHeld(node: FlowNodeInstance, context: Pick<NodeExecutionContex
   return context.regenerating !== undefined && context.regenerating !== node.id;
 }
 
-// The take a held node asks for, none for take 1.
-function configuredTake(node: FlowNodeInstance): string | undefined {
-  const take = configString(node, "take").trim();
-  if (take && !(WHOLE_NUMBER.test(take) && Number(take) > 0)) {
-    throw new Error(`Take "${take}" isn't a whole number, such as 2`);
-  }
-  return take || undefined;
+// The take a node that finds its own results asks for: its newest while a
+// Generate holds it, so each For Each item finds the take its own inputs
+// last made, else a new one. Never a number kept on the node, which one
+// node's items, each counting its own takes, would share.
+function takeAsked(node: FlowNodeInstance, context: NodeExecutionContext): TakeAsked {
+  return isHeld(node, context) ? "newest" : "new";
 }
 
 const generateVideo: NodeExecutor = async (node, inputs, context) => {
@@ -702,8 +697,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
     throw new Error(`Resolution "${resolution}" isn't a video size, such as 720p`);
   }
   const duration = videoDuration(inputs, node);
-  const newTake = !isHeld(node, context);
-  const take = newTake ? undefined : configuredTake(node);
+
   const frame = (portId: string) => {
     const port = inputs[portId];
     return port?.type === "image" ? { mediaType: port.mediaType, data: port.data } : undefined;
@@ -750,7 +744,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
     aspectRatio: aspectRatio || undefined,
     resolution: resolution || undefined,
     duration: duration || undefined,
-    ...(newTake ? { newTake } : { take }),
+    take: takeAsked(node, context),
     prefix: resolveTextInput(inputs, node, "prefix", context).trim() || undefined,
     prefixTyped: typedPrefix(node, inputs),
   };
@@ -758,7 +752,6 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   context.beginLlmActivity(model ?? "");
   try {
     const result = await context.sandbox.generateVideo("flow", context.flowPath, request, context.signal);
-    if (newTake) context.madeTake?.(node.id, result.take);
     const notes = [...result.warnings, ...(result.notes ?? [])];
     context.spent?.(node.id, {
       media: "video",

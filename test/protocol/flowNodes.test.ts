@@ -18,7 +18,6 @@ import {
   stepInt,
   TEMPLATE_VARIABLES_MAX,
   wiredPathAccess,
-  writeTake,
 } from "../../src/protocol/flowNodes.ts";
 import type { FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
 import { flowCapabilityKey, flowPortTypesCompatible, mismatchHint } from "../../src/protocol/types.ts";
@@ -134,12 +133,11 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
     ]);
   });
 
-  // A type that finds its own results is asked for another as a new take,
-  // which it keeps in its config.
-  it("gives every type that finds its own results a take Generate writes, and no other", () => {
+  // Each set of inputs counts its own takes in the folder, so a node keeps
+  // none: one number would be shared by a For Each's items.
+  it("keeps no take on any node", () => {
     for (const definition of Object.values(FLOW_NODE_REGISTRY)) {
-      expect(definition.regenerate !== undefined, definition.type).toBe(definition.reuse === "found");
-      if (definition.regenerate) expect(definition.configKeys).toContain(definition.regenerate.key);
+      expect(definition.configKeys, definition.type).not.toContain("take");
     }
   });
 });
@@ -197,38 +195,6 @@ describe("holdsNewNodeValue", () => {
   it("holds nothing for a port with no field", () => {
     expect(holdsNewNodeValue("generateVideo", "prompt", {})).toBe(false);
     expect(holdsNewNodeValue("noSuchType", "duration", {})).toBe(false);
-  });
-});
-
-describe("writeTake", () => {
-  const node = (type: string, config: Record<string, unknown> = {}): FlowNodeInstance => ({
-    id: `${type}-1`,
-    type,
-    position: { x: 0, y: 0 },
-    config,
-  });
-
-  it("writes the take a Generate made into a video or an image, leaving the seed", () => {
-    const video = node("generateVideo");
-    expect(writeTake(video, 4)).toBe(true);
-    expect(video.config.take).toBe("4");
-    const image = node("generateImage", { seed: "7", take: "2" });
-    expect(writeTake(image, 3)).toBe(true);
-    expect(image.config).toEqual({ seed: "7", take: "3" });
-  });
-
-  it("writes take 1 blank, and says when the node holds the take already", () => {
-    const video = node("generateVideo", { take: "3" });
-    expect(writeTake(video, 1)).toBe(true);
-    expect(video.config).toEqual({});
-    expect(writeTake(video, 1)).toBe(false);
-    expect(writeTake(node("generateVideo", { take: "5" }), 5)).toBe(false);
-  });
-
-  it("changes nothing on a node that holds its result instead", () => {
-    const held = node("generateText", { effort: "low" });
-    expect(writeTake(held, 2)).toBe(false);
-    expect(held.config).toEqual({ effort: "low" });
   });
 });
 

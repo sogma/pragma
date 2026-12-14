@@ -2664,9 +2664,9 @@ export interface JobStartRequestBody extends GenerationTrace {
 // mentions of them for the model. `prefix` starts the result's file name.
 //
 // `seed` is part of the result's digest whether or not the model takes one;
-// take N sends it plus N - 1, and a blank one sends none. `take` ends the
-// name, blank for take 1; `newTake` asks for one past the highest take of
-// these inputs instead.
+// take N sends it plus N - 1, and a blank one sends none. `take` picks the
+// take that ends the name: "new" is one past the highest these inputs have
+// in the folder or a running job, "newest" that highest, or 1 with none.
 export interface GenerateImageRequestBody extends JobStartRequestBody {
   folder: string;
   prompt: string;
@@ -2677,8 +2677,7 @@ export interface GenerateImageRequestBody extends JobStartRequestBody {
   // model's own.
   resolution?: string;
   seed?: string;
-  take?: string;
-  newTake?: boolean;
+  take: TakeAsked;
   prefix?: string;
   // The prefix as typed on the node, placeholders and all, when no wire
   // brought it: what a result already made is matched against.
@@ -2709,11 +2708,14 @@ export interface GenerateImageResponse {
   cost?: GenerationCost;
 }
 
+/** Which take a generation asks for (GenerateImageRequestBody). */
+export type TakeAsked = "new" | "newest";
+
 // A video generation into `folder`, the folder the document declares. The
 // frames are the clip's first and last; `references` go as an image
 // generation's do, and `videoReferences` beside them, never beside a frame. `resolution` is a size such as
-// `720p`, `duration` whole seconds; `take` and `newTake` name the result as an
-// image's do and never reach the model, and `prefix` starts its file name.
+// `720p`, `duration` whole seconds; `take` names the result as an
+// image's does and never reach the model, and `prefix` starts its file name.
 //
 // `modelSettings` are the chosen model's own settings, by the names its
 // catalog gives them (ModelSetting).
@@ -2728,8 +2730,7 @@ export interface GenerateVideoRequestBody extends JobStartRequestBody {
   aspectRatio?: string;
   resolution?: string;
   duration?: string;
-  take?: string;
-  newTake?: boolean;
+  take: TakeAsked;
   prefix?: string;
   prefixTyped?: string;
   modelSettings?: Record<string, ModelSettingValue>;

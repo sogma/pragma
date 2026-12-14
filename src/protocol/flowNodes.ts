@@ -214,13 +214,10 @@ export interface FlowNodeTypeDefinition {
   action?: boolean;
   // A Generate of a node this one feeds may hand back its earlier result;
   // a Run never does. "found": the type finds its own results by inputs and
-  // take, and asks for a new take whenever it isn't held. "remembered": a
+  // take, its newest when held and a new take otherwise. "remembered": a
   // host that remembers runs keeps the last result. A host offers Generate
   // by this flag, never by type name.
   reuse?: "found" | "remembered";
-  // A "found" type's config key holding its take, where an editor writes
-  // the take a run it started made.
-  regenerate?: { key: string };
   // A config value an editor moves on once a run it started has run the
   // node, to what `next` gives; undefined leaves it. A run started anywhere
   // else moves nothing (docs/protocol.md, Execution).
@@ -1025,15 +1022,8 @@ const generateImage = withPathInput(
         description:
           "A number the model draws from for take 1, one more for each later take. Blank lets the model pick.",
       },
-      {
-        key: "take",
-        label: "Take",
-        type: "text",
-        description: "Which take of the image. Each run makes the next; a Generate further on reuses this one.",
-      },
     ],
-    configKeys: ["outputFolderPath", "seed", "take", IMAGE_REFERENCE_SLOTS.slotsKey],
-    regenerate: { key: "take" },
+    configKeys: ["outputFolderPath", "seed", IMAGE_REFERENCE_SLOTS.slotsKey],
     inputWidgets: [
       { portId: "model", type: "imageModel" },
       { portId: "aspect_ratio", type: "select", options: IMAGE_ASPECT_RATIOS, defaultValue: "1:1" },
@@ -1096,24 +1086,14 @@ const generateVideo = withPathInput(
     referenceSlots: IMAGE_REFERENCE_SLOTS,
     videoReferenceSlots: VIDEO_REFERENCE_SLOTS,
     framePorts: { start: "start_frame", end: "end_frame" },
-    configFields: [
-      {
-        key: "take",
-        label: "Take",
-        type: "text",
-        description:
-          "Which take of the clip, never sent to the model. Each run makes the next; a Generate further on reuses this one.",
-      },
-    ],
+    configFields: [],
     configKeys: [
       "outputFolderPath",
-      "take",
       IMAGE_REFERENCE_SLOTS.slotsKey,
       VIDEO_REFERENCE_SLOTS.slotsKey,
       "removedFrames",
       "modelSettings",
     ],
-    regenerate: { key: "take" },
     inputWidgets: [
       { portId: "model", type: "videoModel" },
       { portId: "aspect_ratio", type: "select", options: VIDEO_ASPECT_RATIOS, defaultValue: "1:1" },
@@ -1916,17 +1896,6 @@ export function affixModeOf(node: FlowNodeInstance): AffixMode {
   const stored = node.config.affixMode;
   if (stored === "prepend" || stored === "append") return stored;
   return FLOW_NODE_REGISTRY[node.type]?.affix?.fallback ?? "prepend";
-}
-
-/** Writes the take a Generate made into its node, so the next Run finds
- * that take; take 1 goes blank, as clearing the take finds the first. False
- * for a type with no take, or when the node holds that take already. */
-export function writeTake(node: FlowNodeInstance, take: number): boolean {
-  const key = FLOW_NODE_REGISTRY[node.type]?.regenerate?.key;
-  if (!key || configString(node.config, key).trim() === (take > 1 ? String(take) : "")) return false;
-  if (take > 1) node.config[key] = String(take);
-  else delete node.config[key];
-  return true;
 }
 
 /** Moves a node's value on once a run an editor started has run it, as its

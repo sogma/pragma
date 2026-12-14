@@ -7,7 +7,7 @@
 // A cancelled run shows nothing more, and cancels the async jobs it started.
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { rowsTableOf } from "../../src/protocol/flowExecutors.ts";
-import { FLOW_NODE_REGISTRY, moveOnAfterRun, writeTake } from "../../src/protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, moveOnAfterRun } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { type FlowZone, itemWord } from "../../src/protocol/flowZones.ts";
 import { rowPlace } from "../../src/protocol/rowPlaces.ts";
@@ -400,10 +400,6 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         lastRow: (id) => {
           const row = memory.outputs(id)?.row;
           return row?.type === "object" ? rowPlace(row.value) : undefined;
-        },
-        madeTake: (id, take) => {
-          const node = deps.flow() === flow ? deps.node(id) : undefined;
-          if (node && writeTake(node, take)) settle(id);
         },
         jobStarting: (startId) => {
           state.starting++;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  copyFileSync,
   ftruncateSync,
   mkdirSync,
   openSync,
@@ -102,6 +103,7 @@ const body = (fields: Partial<GenerateVideoRequestBody> = {}): GenerateVideoRequ
   prompt: "Steam rises from the red cup",
   aspectRatio: "16:9",
   duration: "7",
+  take: "newest",
   ...fields,
 });
 
@@ -303,26 +305,26 @@ describe("performSandboxGenerateVideo", () => {
     expect(starts).toHaveLength(1);
   });
 
-  it("makes a new file for a new take, and finds the first again at take 1 or a blank one", async () => {
+  it("makes a new file for a new take, and finds the newest again", async () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");
     const first = await run();
-    const second = await run({ take: "2" });
+    const second = await run({ take: "new" });
     expect(second).toMatchObject({ take: 2, path: first.path.replace(/_0001\.mp4$/, "_0002.mp4") });
-    expect(await run({ take: "1" })).toMatchObject({ reused: true, path: first.path });
+    expect(await run()).toMatchObject({ reused: true, path: second.path });
     expect(starts).toHaveLength(2);
     // The take names the result; the model never sees it.
     expect(starts[1]).toEqual(expect.objectContaining({ prompt: starts[0].prompt, seed: undefined }));
   });
 
-  // Generate asks for a new take: one past the highest of these inputs in
-  // the folder or still being made, whatever take the node holds.
+  // A new take is one past the highest of these inputs in the folder or
+  // still being made, read from the numbers in the names.
   it("makes a new take one past the highest in the folder, counting one still being made", async () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");
     const first = await run();
-    await run({ take: "3" });
+    copyFileSync(path.join(space, first.path), path.join(space, first.path.replace(/_0001\.mp4$/, "_0003.mp4")));
     status = async () => ({ status: "pending", response });
-    const next = await startSandboxGenerateVideo(space, flow, body({ take: "1", newTake: true }), runner);
-    const after = await startSandboxGenerateVideo(space, flow, body({ newTake: true }), runner);
+    const next = await startSandboxGenerateVideo(space, flow, body({ take: "new" }), runner);
+    const after = await startSandboxGenerateVideo(space, flow, body({ take: "new" }), runner);
     if ("found" in next || "found" in after) throw new Error("expected jobs");
     expect([next.take, after.take]).toEqual([4, 5]);
     expect([next.job.take, after.job.take]).toEqual([4, 5]);
@@ -362,7 +364,7 @@ describe("performSandboxGenerateVideo", () => {
       .digest("hex")
       .slice(0, 12);
     expect((await run()).path).toBe(`clips/_${digest}_0001.mp4`);
-    expect((await run({ take: "2" })).path).toBe(`clips/_${digest}_0002.mp4`);
+    expect((await run({ take: "new" })).path).toBe(`clips/_${digest}_0002.mp4`);
   });
 
   it("copies the clip to a new prefix on the same inputs, without a job", async () => {

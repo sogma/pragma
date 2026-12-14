@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import type { TakeAsked } from "../protocol/api.ts";
 import { fileStemFor, isHiddenName } from "../protocol/entryName.ts";
 import { refuseLink } from "./rootedFiles.ts";
 
@@ -56,11 +57,12 @@ function startPattern(typed: string): string {
   return pattern + escapeRegExp(text.slice(from));
 }
 
-/** A request's take as a whole number: blank, or anything but a whole
- * number from 1, is take 1. */
-export function takeOf(text: string | undefined): number {
-  const take = text && /^\d+$/.test(text) ? Number(text) : 1;
-  return Number.isSafeInteger(take) && take >= 1 ? take : 1;
+/** The take a request asks for, given the highest these inputs have in the
+ * folder or a running job: "new" is one past it, "newest" is it. Read from
+ * the highest number in the names, never a count of files, so a take deleted
+ * between them never sends a new take onto one that exists. */
+export function pickTake(asked: TakeAsked, highest: number): number {
+  return asked === "newest" && highest > 0 ? highest : highest + 1;
 }
 
 // The end of a result's name for these inputs: `_`, the digest, `_`, the

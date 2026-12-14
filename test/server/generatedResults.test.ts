@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { findResult, highestTake, resultStart, saveResult, takeOf } from "../../src/server/generatedResults.ts";
+import { findResult, highestTake, pickTake, resultStart, saveResult } from "../../src/server/generatedResults.ts";
 import { tempDir } from "../support/isolation.ts";
 
 // A generated result's name: its start (the node's prefix, its dates
@@ -39,13 +39,10 @@ describe("resultStart", () => {
   });
 });
 
-describe("takeOf", () => {
-  it("reads a whole number from 1 as its take, and anything else as take 1", () => {
-    expect(takeOf("3")).toBe(3);
-    expect([takeOf(undefined), takeOf(""), takeOf("0"), takeOf("2.5"), takeOf("-2"), takeOf("x")]).toEqual([
-      1, 1, 1, 1, 1, 1,
-    ]);
-    expect(takeOf("9".repeat(20))).toBe(1);
+describe("pickTake", () => {
+  it("asks one past the highest for a new take, and the highest, or take 1 with none, for the newest", () => {
+    expect([pickTake("new", 0), pickTake("new", 3)]).toEqual([1, 4]);
+    expect([pickTake("newest", 0), pickTake("newest", 3)]).toEqual([1, 3]);
   });
 });
 

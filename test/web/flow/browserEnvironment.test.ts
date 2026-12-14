@@ -52,7 +52,7 @@ describe("the browser's flow environment", () => {
         endLlmActivity: () => {},
         generations: unrecorded,
       });
-      const result = sandbox.generateVideo("flow", "f.flow.html", { folder: "clips", prompt: "a cup" });
+      const result = sandbox.generateVideo("flow", "f.flow.html", { folder: "clips", prompt: "a cup", take: "new" });
       await vi.advanceTimersByTimeAsync(11_000);
       await expect(result).resolves.toEqual({
         path: "clips/video-a.mp4",
@@ -110,7 +110,12 @@ describe("the browser's flow environment", () => {
         endLlmActivity: () => {},
         generations: unrecorded,
       });
-      const result = sandbox.generateImage("flow", "f.flow.html", { folder: "art", prompt: "a cup", references: [] });
+      const result = sandbox.generateImage("flow", "f.flow.html", {
+        folder: "art",
+        prompt: "a cup",
+        references: [],
+        take: "new",
+      });
       await vi.advanceTimersByTimeAsync(11_000);
       await expect(result).resolves.toEqual({
         image: { mediaType: "image/png", data: "AQID" },
@@ -152,7 +157,12 @@ describe("the browser's flow environment", () => {
       signal: run.signal,
       jobStarting,
     });
-    const result = sandbox.generateVideo("flow", "f.flow.html", { folder: "clips", prompt: "a cup" }, run.signal);
+    const result = sandbox.generateVideo(
+      "flow",
+      "f.flow.html",
+      { folder: "clips", prompt: "a cup", take: "new" },
+      run.signal,
+    );
     expect(jobStarting).toHaveBeenCalledTimes(1);
     const [startId] = jobStarting.mock.calls[0];
     expect(startId).toMatch(/^[0-9a-f]{32}$/);
@@ -273,7 +283,12 @@ describe("the browser's flow environment", () => {
     });
     await sandbox.write("flow", "f.flow.html", "stills/notes.md", "text");
     expect(spaceTree.listedAsGone("stills/new.png")).toBe(false);
-    await sandbox.generateImage("flow", "f.flow.html", { prompt: "p", references: [], folder: "lib:refs/Tests" });
+    await sandbox.generateImage("flow", "f.flow.html", {
+      prompt: "p",
+      references: [],
+      folder: "lib:refs/Tests",
+      take: "new",
+    });
     await vi.waitFor(() => expect(told.flat()).toEqual(["stills", "lib:refs/Tests"]));
   });
 });

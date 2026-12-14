@@ -1110,19 +1110,14 @@ describe("an exposed Int in App mode", () => {
     expect(opened[0].items?.map((item) => item.label)).toEqual(["fixed", "increment", "decrement", "randomize"]);
   });
 
-  // A run moves a value on under the form's own control: an Int's value
-  // after the run, a Generate Image's take on Generate.
+  // A run moves an Int's value on under the form's own control.
   it("shows a value a run moved on, from the node's config", () => {
     const int = node("int", { value: "4" }, ["value"]);
-    const image = { ...node("generateImage", { take: "2" }, ["take"]), id: "generateImage-2" };
-    const { appMode, elements } = setup([int, image]);
+    const { appMode, elements } = setup([int]);
     appMode.setActive(true);
     int.config.value = "9";
-    image.config.take = "5";
-    appMode.showConfig(["int-1", "generateImage-2"]);
+    appMode.showConfig(["int-1"]);
     expect(elements.appModePane.querySelector<HTMLInputElement>(".flow-int-stepper input")?.value).toBe("9");
-    const take = elements.appModePane.querySelector<HTMLInputElement>('[data-node-id="generateImage-2"] input');
-    expect(take?.value).toBe("5");
   });
 });
 

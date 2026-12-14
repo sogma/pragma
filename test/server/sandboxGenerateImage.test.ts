@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -68,6 +69,7 @@ const body = (fields: Partial<GenerateImageRequestBody> = {}): GenerateImageRequ
   prompt: "A neon city at dusk, rain on the glass",
   references: [],
   aspectRatio: "16:10",
+  take: "newest",
   ...fields,
 });
 
@@ -209,33 +211,34 @@ describe("performSandboxGenerateImage", () => {
 
   // Take N sends the node's seed plus N - 1, so a model that follows a seed
   // makes each take differently, and each take is its own file.
-  it("makes take 2 a file of its own with the next seed, and finds each take again", async () => {
+  it("makes take 2 a file of its own with the next seed, and finds the newest again", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     const one = await performSandboxGenerateImage(space, flow, body({ seed: "40" }), undefined, resolve);
-    const two = await performSandboxGenerateImage(space, flow, body({ seed: "40", take: "2" }), undefined, resolve);
+    const two = await performSandboxGenerateImage(space, flow, body({ seed: "40", take: "new" }), undefined, resolve);
 
     expect([one.take, two.take]).toEqual([1, 2]);
     expect(two.path).toBe(one.path.replace(/_0001\.png$/, "_0002.png"));
     expect(calls.map((call) => call.seed)).toEqual([40, 41]);
     const again = await performSandboxGenerateImage(space, flow, body({ seed: "40" }), undefined, resolve);
-    expect(again).toMatchObject({ reused: true, take: 1, path: one.path });
+    expect(again).toMatchObject({ reused: true, take: 2, path: two.path });
     expect(calls).toHaveLength(2);
   });
 
-  // Generate asks for a new take: one past the highest of these inputs in
-  // the folder, whatever take the node holds, so going back to take 1 first
-  // never hands back take 2.
-  it("makes a new take one past the highest of these inputs in the folder", async () => {
+  // Takes are read from the numbers in the names, never counted: with take 2
+  // gone, the newest is still 3 and a new take is 4, not a repeat of 3.
+  it("reads the newest and the next take from the highest number in the folder", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     const seeded = (fields: Partial<GenerateImageRequestBody>) =>
       performSandboxGenerateImage(space, flow, body({ seed: "10", ...fields }), undefined, resolve);
     const one = await seeded({});
-    await seeded({ take: "3" });
-    const next = await seeded({ take: "1", newTake: true });
+    const three = path.join(space, one.path.replace(/_0001\.png$/, "_0003.png"));
+    copyFileSync(path.join(space, one.path), three);
 
+    expect(await seeded({})).toMatchObject({ reused: true, take: 3 });
+    const next = await seeded({ take: "new" });
     expect(next).toMatchObject({ reused: false, take: 4 });
     expect(next.path).toBe(one.path.replace(/_0001\.png$/, "_0004.png"));
-    expect(calls.map((call) => call.seed)).toEqual([10, 12, 13]);
+    expect(calls.map((call) => call.seed)).toEqual([10, 13]);
   });
 
   // A blank seed sends none: the provider picks its own each time, so each
@@ -243,7 +246,7 @@ describe("performSandboxGenerateImage", () => {
   it("sends no seed for a node without one, take after take", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     const one = await performSandboxGenerateImage(space, flow, body(), undefined, resolve);
-    const two = await performSandboxGenerateImage(space, flow, body({ take: "2" }), undefined, resolve);
+    const two = await performSandboxGenerateImage(space, flow, body({ take: "new" }), undefined, resolve);
     expect(two.path).toBe(one.path.replace(/_0001\.png$/, "_0002.png"));
     expect(calls.map((call) => call.seed)).toEqual([undefined, undefined]);
   });
@@ -251,7 +254,7 @@ describe("performSandboxGenerateImage", () => {
   it("gives new takes asked for at once different numbers", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     const takes = await Promise.all(
-      [1, 2, 3].map(() => performSandboxGenerateImage(space, flow, body({ newTake: true }), undefined, resolve)),
+      [1, 2, 3].map(() => performSandboxGenerateImage(space, flow, body({ take: "new" }), undefined, resolve)),
     );
     expect(takes.map((result) => result.take).sort()).toEqual([1, 2, 3]);
     expect(readdirSync(path.join(space, "art"))).toHaveLength(3);
@@ -599,23 +602,21 @@ describe("an image a provider makes as a job", () => {
     expect(result.path).toMatch(/^art\/_[0-9a-f]{12}_0001\.png$/);
   });
 
-  // A job still being made holds its take, so the next new take passes it.
-  it("counts a take still being made as a job when picking a new take", async () => {
+  // A job still being made holds its take: the next new take passes it, and
+  // the newest is that job, waited on rather than an older file.
+  it("counts a take still being made as a job, for a new take and the newest", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     const { resolveJobs, runner } = jobProvider(() => false);
-    const first = await startSandboxGenerateImage(space, flow, body({ newTake: true }), undefined, resolveJobs, runner);
-    const second = await startSandboxGenerateImage(
-      space,
-      flow,
-      body({ newTake: true }),
-      undefined,
-      resolveJobs,
-      runner,
-    );
-    if ("found" in first || "found" in second) throw new Error("expected jobs");
-    expect([first.take, second.take]).toEqual([1, 2]);
+    const start = (take: "new" | "newest") =>
+      startSandboxGenerateImage(space, flow, body({ take }), undefined, resolveJobs, runner);
+    const first = await start("new");
+    const second = await start("new");
+    const newest = await start("newest");
+    if ("found" in first || "found" in second || "found" in newest) throw new Error("expected jobs");
+    expect([first.take, second.take, newest.take]).toEqual([1, 2, 2]);
     expect([first.job.take, second.job.take]).toEqual([1, 2]);
     expect(second.job.id).not.toBe(first.job.id);
+    expect(newest.job.id).toBe(second.job.id);
     await Promise.all([runner.cancel(first.job.id), runner.cancel(second.job.id)]);
   });
 

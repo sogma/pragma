@@ -258,3 +258,40 @@ describe("a zone's ask before spending on the rest", () => {
     expect(spent.mock.calls.map(([, spend]) => spend.reused)).toEqual([true, true, true]);
   });
 });
+
+// Each row of a zone has inputs of its own, so each counts its own takes,
+// and a Generate after the zone reuses each row's newest.
+describe("a zone's takes", () => {
+  it("lets a Generate after the zone reuse each row's newest take, though the rows' takes differ", async () => {
+    // A folder's takes by prompt: A has two, B one, C is a new row.
+    const disk = new Map<string, number>([
+      ["A", 2],
+      ["B", 1],
+    ]);
+    const asked: string[] = [];
+    const { context } = traced();
+    context.sandbox.generateImage = (async (_kind: string, _flow: string, body: GenerateImageRequestBody) => {
+      const highest = disk.get(body.prompt) ?? 0;
+      const take = body.take === "newest" && highest > 0 ? highest : highest + 1;
+      disk.set(body.prompt, Math.max(highest, take));
+      asked.push(`${body.prompt} ${take}${take <= highest ? " reused" : ""}`);
+      return {
+        image: { mediaType: "image/png", data: "" },
+        path: `renders/${body.prompt}_${take}.png`,
+        model: "m",
+        take,
+        reused: take <= highest,
+        warnings: [],
+      };
+    }) as never;
+    const graph = zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" }));
+
+    await runFlow(graph, context);
+    expect(asked.sort()).toEqual(["A 3", "B 2", "C 1"]);
+
+    asked.length = 0;
+    await runFlow(graph, { ...context, regenerating: "after" });
+    expect(asked.sort()).toEqual(["A 3 reused", "B 2 reused", "C 1 reused"]);
+    expect(graph.nodes.find((each) => each.id === "gen")?.config).toEqual({ outputFolderPath: "renders" });
+  });
+});

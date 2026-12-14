@@ -17,11 +17,11 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchModelOptions: vi.fn(async () => []),
   fetchImageModelOptions: vi.fn(async () => []),
   sandboxGenerate: vi.fn(async () => ({ reply: "a reply", model: "test/text" })),
-  sandboxGenerateImage: vi.fn(async (_kind: string, _path: string, body: { newTake?: boolean }) => ({
+  sandboxGenerateImage: vi.fn(async (_kind: string, _path: string, body: { take: string }) => ({
     image: { mediaType: "image/png", data: "" },
     path: "out/result.png",
     model: "test/image",
-    take: body.newTake ? 3 : 1,
+    take: body.take === "new" ? 3 : 1,
     reused: false,
     warnings: [],
   })),
@@ -360,20 +360,17 @@ describe("flowView Generate", () => {
     expect(await generate()).toBe("edited since");
   });
 
-  // The host picks the new take, one past the highest in the folder, and the
-  // node then holds it, for a Generate further on to find.
-  it("asks the host for a new take on every Run and Generate, and writes the one it made into the node", async () => {
+  // The host picks the new take, one past the highest in the folder, and
+  // the folder keeps the count: nothing is written into the node.
+  it("asks the host for a new take on every Run and Generate, writing none into the node", async () => {
     const { view, generate } = runnableView();
     const file = imageFlow("a fox");
     view.render(file);
     await view.run();
-    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ newTake: true });
-    expect(file.graph.nodes[1].config.take).toBe("3");
-    delete file.graph.nodes[1].config.take;
-
+    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "new" });
     await generate();
-    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ newTake: true });
-    expect(file.graph.nodes[1].config.take).toBe("3");
+    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "new" });
+    expect(file.graph.nodes[1].config).toEqual({ outputFolderPath: "out" });
   });
 });
 
