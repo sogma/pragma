@@ -126,11 +126,11 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
       .map((definition) => [definition.type, definition.reuse])
       .sort();
     expect(reusing).toEqual([
-      ["generateImage", "always"],
-      ["generateObjects", "optional"],
-      ["generateOptions", "optional"],
-      ["generateText", "optional"],
-      ["generateVideo", "always"],
+      ["generateImage", "found"],
+      ["generateObjects", "remembered"],
+      ["generateOptions", "remembered"],
+      ["generateText", "remembered"],
+      ["generateVideo", "found"],
     ]);
   });
 
@@ -138,7 +138,7 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
   // which it keeps in its config.
   it("gives every type that finds its own results a take Generate writes, and no other", () => {
     for (const definition of Object.values(FLOW_NODE_REGISTRY)) {
-      expect(definition.regenerate !== undefined, definition.type).toBe(definition.reuse === "always");
+      expect(definition.regenerate !== undefined, definition.type).toBe(definition.reuse === "found");
       if (definition.regenerate) expect(definition.configKeys).toContain(definition.regenerate.key);
     }
   });
@@ -226,9 +226,9 @@ describe("writeTake", () => {
   });
 
   it("changes nothing on a node that holds its result instead", () => {
-    const held = node("generateText", { reuse: "true" });
+    const held = node("generateText", { effort: "low" });
     expect(writeTake(held, 2)).toBe(false);
-    expect(held.config).toEqual({ reuse: "true" });
+    expect(held.config).toEqual({ effort: "low" });
   });
 });
 

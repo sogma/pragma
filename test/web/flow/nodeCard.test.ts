@@ -2127,151 +2127,44 @@ describe("a Load node's path output", () => {
   });
 });
 
-describe("nodeCard Reuse result on repeat", () => {
-  // The switch, and under it the held view: the held output with its label
-  // and note.
-  function heldParts(el: HTMLElement) {
-    const toggle = [...el.querySelectorAll<HTMLElement>(".flow-config-field.checkbox")].find(
-      (field) => field.textContent === "Reuse result on repeat",
-    );
-    const held = el.querySelector<HTMLElement>(".flow-node-held");
-    const result = held?.querySelector<HTMLElement>(".flow-config-field");
-    return {
-      checkbox: toggle?.querySelector<HTMLInputElement>('input[type="checkbox"]'),
-      toggle,
-      held,
-      result,
-      label: result?.querySelector("label"),
-      text: result?.querySelector("textarea"),
-      note: result?.querySelector("p"),
-    };
-  }
-
-  const reply = (id: string, value: string) => new Map([[id, { text: { type: "text" as const, value } }]]);
-
-  it("shows the held output once a run gives a result, while the switch is on", () => {
+describe("nodeCard Generate Text", () => {
+  // A Run makes it anew and a Generate further on holds it, so it has no
+  // switch, and its Generate is the card's own row.
+  it("has no reuse switch, and Generate on its own row", () => {
     const { cards, deps } = setup();
     const flowNode = node("generateText");
     const el = cards.build(flowNode);
-    const { checkbox, toggle, held, label, text, note } = heldParts(el);
-    expect(toggle?.dataset.tooltip).toBe("Reuse the last result generated when its inputs and settings repeat.");
-    expect(held?.hidden).toBe(true);
-
-    (checkbox as HTMLInputElement).checked = true;
-    checkbox?.dispatchEvent(new Event("change"));
-    expect(flowNode.config.reuse).toBe("true");
-    // Nothing to show yet.
-    expect(held?.hidden).toBe(true);
-    expect(deps.onLayoutChange).toHaveBeenCalledWith(flowNode.id);
-
-    cards.showRunResult({ outputs: reply(flowNode.id, "the reply"), errors: new Map() });
-    expect(held?.hidden).toBe(false);
-    expect([label?.textContent, text?.value]).toEqual(["Last result", "the reply"]);
-
-    // A run's start leaves it in place; the run's result replaces it.
-    cards.clearRunState();
-    expect([held?.hidden, text?.value]).toEqual([false, "the reply"]);
-    cards.showRunResult({
-      outputs: reply(flowNode.id, "the reply"),
-      errors: new Map(),
-      reports: new Map([[flowNode.id, ["Held: its inputs and settings repeated."]]]),
-    });
-    expect(note?.textContent).toBe("Held: its inputs and settings repeated.");
-    // Generate is the card's own row, not the held view's.
-    expect(held?.querySelector("button")).toBeNull();
+    expect(el.querySelector(".flow-config-field.checkbox")).toBeNull();
     const generate = el.querySelector<HTMLButtonElement>(".flow-node-generate > .flow-generate");
     expect(generate?.dataset.tooltip).toBe(
       "A new result from this node. What feeds it runs too, reusing each result whose inputs repeat.",
     );
     generate?.click();
     expect(deps.generate).toHaveBeenCalledWith(flowNode.id);
-
-    cards.showRunResult({ outputs: new Map(), errors: new Map([[flowNode.id, "the model refused"]]) });
-    expect(held?.hidden).toBe(true);
-  });
-
-  it("draws a reply handed on with images where the reply names each, saying where it came from", () => {
-    const { cards, deps } = setup();
-    const flowNode = node("generateText", { reuse: "true" });
-    const el = cards.build(flowNode);
-    const prompt = {
-      type: "prompt" as const,
-      text: "@image_1 climbs past @image_2 into @image_3",
-      images: [
-        { mediaType: "image/png", data: "AAAA", path: "/art/keeper.png" },
-        { mediaType: "image/png", data: "BBBB", pin: 3 },
-        { mediaType: "image/png", data: "CCCC", path: "/world/lighthouse.png", note: "/world/Lighthouse.md" },
-      ],
-    };
-    const outputs = { prompt, text: { type: "text" as const, value: "@image_1 climbs past @image_3" } };
-    cards.showRunResult({ outputs: new Map([[flowNode.id, outputs]]), errors: new Map() });
-    const pictured = el.querySelector<HTMLElement>(".flow-node-held-reply");
-    expect(heldParts(el).text?.hidden).toBe(true);
-    expect(pictured?.hidden).toBe(false);
-    const chips = [...(pictured?.querySelectorAll<HTMLElement>(".flow-prompt-chip") ?? [])];
-    expect(chips.map((chip) => [chip.textContent, chip.dataset.tooltip])).toEqual([
-      ["keeper", "From the prompt\n/art/keeper.png"],
-      ["image_3", "Wired into image_3"],
-      ["lighthouse", "From context, in Lighthouse.md\n/world/lighthouse.png"],
-    ]);
-    expect(pictured?.textContent).toBe("keeper climbs past image_3 into lighthouse");
-    // One read from a file opens it; one given on a pin has none to open.
-    chips[0].click();
-    chips[1].click();
-    expect(vi.mocked(deps.previewResult).mock.calls).toEqual([["art/keeper.png"]]);
-    expect(chips[1].classList.contains("is-previewable")).toBe(false);
-  });
-
-  // A run fills the view while the switch hides it.
-  it("shows a result an earlier run gave as soon as the switch goes on", () => {
-    const { cards } = setup();
-    const flowNode = node("generateText");
-    const el = cards.build(flowNode);
-    cards.showRunResult({ outputs: reply(flowNode.id, "already here"), errors: new Map() });
-    const { checkbox, held, text } = heldParts(el);
-    (checkbox as HTMLInputElement).checked = true;
-    checkbox?.dispatchEvent(new Event("change"));
-    expect([held?.hidden, text?.value]).toEqual([false, "already here"]);
-  });
-
-  it("shows a held list one entry a line", () => {
-    const { cards } = setup();
-    const flowNode = node("generateOptions", { reuse: "true" });
-    const el = cards.build(flowNode);
-    cards.showRunResult({
-      outputs: new Map([[flowNode.id, { options: { type: "object", value: ["one", "two"] } }]]),
-      errors: new Map(),
-    });
-    expect(heldParts(el).text?.value).toBe("one\ntwo");
   });
 });
 
 describe("nodeCard context pin", () => {
-  it("hides Reuse result on repeat and the held result while the pin is wired, and shows what a run sent", () => {
+  it("shows what a run sent while the pin is wired, and nothing before", () => {
     const { cards, graph } = setup();
-    const flowNode = node("generateText", { reuse: "true" });
+    const flowNode = node("generateText");
     graph.nodes.push(flowNode);
     const el = cards.build(flowNode);
     cards.syncWiring(flowNode);
-    const toggle = [...el.querySelectorAll<HTMLElement>(".flow-config-field.checkbox")].find(
-      (field) => field.textContent === "Reuse result on repeat",
-    );
-    const held = el.querySelector<HTMLElement>(".flow-node-held");
     const report = el.querySelector<HTMLElement>(".flow-node-config > .flow-node-report");
     const outputs = new Map([[flowNode.id, { text: { type: "text" as const, value: "Shot 1" } }]]);
     cards.showRunResult({ outputs, errors: new Map() });
-    expect([toggle?.hidden, held?.hidden, report?.hidden]).toEqual([false, false, true]);
+    expect(report?.hidden).toBe(true);
 
     graph.edges.push({ id: "e1", source: "go", sourcePort: "path", target: flowNode.id, targetPort: "context" });
     cards.updateSourceDependents(flowNode.id);
-    expect([toggle?.hidden, held?.hidden]).toEqual([true, true]);
     const sent = ["Sent as context:", "/projects/story/README.md"];
     cards.showRunResult({ outputs, errors: new Map(), reports: new Map([[flowNode.id, sent]]) });
     expect([report?.hidden, report?.textContent]).toEqual([false, "Sent as context:\n/projects/story/README.md"]);
 
     graph.edges.length = 0;
     cards.updateSourceDependents(flowNode.id);
-    expect([toggle?.hidden, held?.hidden, report?.hidden]).toEqual([false, false, true]);
+    expect(report?.hidden).toBe(true);
   });
 });
 

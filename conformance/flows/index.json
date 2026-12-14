@@ -1,5 +1,5 @@
 {
-  "version": "1.1",
+  "version": "2.0",
   "flowFormat": "1.0",
   "cases": [
     "dependency-order.json",
@@ -17,6 +17,7 @@
     "items-at-once.json",
     "failed-item.json",
     "ask-after-first-generation.json",
+    "run-holds-nothing.json",
     "ask-after-text-memory.json",
     "ask-after-found-image.json",
     "ask-stopped.json",

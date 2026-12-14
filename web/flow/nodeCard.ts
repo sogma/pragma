@@ -33,7 +33,6 @@ import {
   intValue,
   isFieldOutput,
   nodePorts,
-  resultPort,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../../src/protocol/flowNodes.ts";
@@ -101,7 +100,6 @@ import {
   skippedText,
 } from "./controls.ts";
 import type { FlowMenus } from "./flowMenus.ts";
-import { flowTreePath } from "./flowPaths.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 import { createLoadClassCard, type LoadClassCard } from "./loadClassCard.ts";
@@ -125,7 +123,7 @@ import {
   promptPins,
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
-import { createPromptImages, heldImageCount, type PromptImages, renderPromptText } from "./promptImages.ts";
+import { createPromptImages, heldImageCount, type PromptImages } from "./promptImages.ts";
 import { textDrop } from "./textDrop.ts";
 
 export const NODE_WIDTH = 240;
@@ -391,21 +389,6 @@ export interface NodeRunOutcome {
   outputFailures?: Map<string, string>;
 }
 
-// A reusing node's held result on its card.
-interface HeldView {
-  // Shows or hides it as the node's `reuse` now reads.
-  sync(): void;
-  show(outputs: Record<string, PortValue | undefined> | undefined, lines: string[]): void;
-}
-
-// A held result as a card shows it: the reply, or a list one entry a line.
-function heldText(node: FlowNodeInstance, outputs: Record<string, PortValue | undefined> | undefined): string {
-  const value = outputs?.[resultPort(node)?.id ?? ""];
-  if (value?.type === "text") return value.value;
-  if (value?.type === "object" && Array.isArray(value.value)) return value.value.join("\n");
-  return value?.type === "object" ? JSON.stringify(value.value, null, 2) : "";
-}
-
 export interface NodeCards {
   // The card for a node, sized and collapsed as persisted, not yet placed.
   build(flowNode: FlowNodeInstance): HTMLDivElement;
@@ -503,7 +486,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // picked model, the node's removals and its wires.
   const frameRows = new Map<string, Map<FrameKind, HTMLDivElement>>();
   const frameSyncers = new Map<string, () => void>();
-  const heldViews = new Map<string, HeldView>();
   // Under a generation with a `context` pin, what its last run sent.
   const contextReports = new Map<string, HTMLParagraphElement>();
   // Pins drawn for wires naming a port their node lacks, keyed
@@ -889,7 +871,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       input.addEventListener("change", () => {
         node.config[field.key] = input.checked ? "true" : "false";
         persistGraph();
-        heldViews.get(node.id)?.sync();
       });
       wrap.append(input, label);
       if (field.description) wrap.dataset.tooltip = field.description;
@@ -1016,7 +997,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (measure) deps.onLayoutChange(nodeId);
   }
 
-  // Whether a wire goes into the node's `context` pin, which turns reuse off.
+  // Whether a wire goes into the node's `context` pin.
   function contextWired(node: FlowNodeInstance): boolean {
     const port = FLOW_NODE_REGISTRY[node.type]?.contextPort;
     return port !== undefined && deps.graph().edges.some((e) => e.target === node.id && e.targetPort === port);
@@ -2347,68 +2328,16 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return wrap;
   }
 
-  // Under a reusing node's switch, once a run gives the node a result: that
-  // result and a note when a Run held it. Every run fills it and the switch
-  // only shows it, so turning Reuse result on repeat on shows the result
-  // already there.
-  function createHeldView(node: FlowNodeInstance): HTMLDivElement {
-    const wrap = document.createElement("div");
-    wrap.className = "flow-node-held";
-    const result = document.createElement("div");
-    result.className = "flow-config-field";
-    const label = document.createElement("label");
-    label.className = "flow-config-label";
-    label.textContent = "Last result";
-    const textarea = document.createElement("textarea");
-    textarea.className = "form-input nodrag";
-    textarea.readOnly = true;
-    // A reply handed on with images shows each where it names it.
-    const pictured = document.createElement("div");
-    pictured.className = "form-input flow-node-held-reply nodrag";
-    pictured.hidden = true;
-    const report = document.createElement("p");
-    report.className = "flow-node-report nodrag";
-    report.hidden = true;
-    result.append(label, textarea, pictured, report);
-    wrap.append(result);
-    let held = false;
-    const refresh = () => {
-      wrap.hidden = node.config.reuse !== "true" || !held || contextWired(node);
-      deps.onLayoutChange(node.id);
-    };
-    wrap.hidden = true;
-    heldViews.set(node.id, {
-      sync: refresh,
-      show(outputs, lines) {
-        held = outputs !== undefined;
-        textarea.value = heldText(node, outputs);
-        const handed = outputs?.prompt;
-        const withImages = handed?.type === "prompt" && handed.images.length > 0;
-        textarea.hidden = withImages;
-        pictured.hidden = !withImages;
-        const open = (path: string) => deps.previewResult(flowTreePath(deps.flowPath(), path));
-        pictured.replaceChildren(...(withImages ? renderPromptText(handed, open) : []));
-        report.hidden = lines.length === 0;
-        report.textContent = lines.join("\n");
-        refresh();
-      },
-    });
-    return wrap;
-  }
-
   // What the model couldn't have through the node's `context` pin, shown
-  // while the pin is wired, where Reuse result on repeat goes: the files
-  // aren't inputs, so no repeat of its inputs says the reply would repeat.
-  function createContextReport(node: FlowNodeInstance, reuseEl: HTMLElement | undefined): HTMLParagraphElement {
+  // while the pin is wired.
+  function createContextReport(node: FlowNodeInstance): HTMLParagraphElement {
     const report = document.createElement("p");
     report.className = "flow-node-report nodrag";
     report.hidden = true;
     contextReports.set(node.id, report);
     sourceRefreshers.set(node.id, () => {
-      const wired = contextWired(node);
-      if (reuseEl) reuseEl.hidden = wired;
-      if (!wired) report.hidden = true;
-      heldViews.get(node.id)?.sync();
+      if (!contextWired(node)) report.hidden = true;
+      deps.onLayoutChange(node.id);
     });
     return report;
   }
@@ -2899,15 +2828,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (promptTextPin && promptTextOutput) placePromptTextPins(flowNode, field, promptTextPin, promptTextOutput);
     } else if (flowNode.type === "text") {
       contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
-    } else if (definition.configFields.length > 0) {
+    } else if (definition.configFields.length > 0 || definition.contextPort) {
       const configEl = document.createElement("div");
       configEl.className = "flow-node-config";
-      const fieldEls = definition.configFields.map((field) => configEl.appendChild(createConfigField(flowNode, field)));
-      if (definition.reuse === "optional") configEl.appendChild(createHeldView(flowNode));
-      if (definition.contextPort) {
-        const reuseEl = fieldEls[definition.configFields.findIndex((field) => field.key === "reuse")];
-        configEl.appendChild(createContextReport(flowNode, reuseEl));
-      }
+      for (const field of definition.configFields) configEl.appendChild(createConfigField(flowNode, field));
+      if (definition.contextPort) configEl.appendChild(createContextReport(flowNode));
       contentEl.appendChild(configEl);
     }
 
@@ -2994,8 +2919,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const [id, textbox] of textboxEls) if (included(id)) textbox.value = "";
       for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
       for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
-      // Not the held views: emptied here, a held result would vanish and come
-      // back on every Run, resizing its card each time. A run replaces it.
     },
     showRunResult(outcome, only) {
       const included = (id: string) => !only || only.includes(id);
@@ -3019,10 +2942,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         if (rows?.type === "object" && Array.isArray(rows.value)) view.show(rows.value);
       }
       for (const [id, view] of generationViews) {
-        if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
-        view.show(outcome.outputs.get(id), outcome.reports?.get(id) ?? []);
-      }
-      for (const [id, view] of heldViews) {
         if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
         view.show(outcome.outputs.get(id), outcome.reports?.get(id) ?? []);
       }
@@ -3069,7 +2988,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       promptImageViews.get(nodeId)?.dispose();
       promptImageViews.delete(nodeId);
       tablePickers.delete(nodeId);
-      heldViews.delete(nodeId);
       contextReports.delete(nodeId);
       resultEls.delete(nodeId);
       footFailures.delete(nodeId);
@@ -3111,7 +3029,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         frameRows,
         frameSyncers,
         titleDescribers,
-        heldViews,
         contextReports,
         unusedSyncers,
         generateButtons,

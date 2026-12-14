@@ -1,6 +1,6 @@
 {
-  "description": "An image a Generate Image finds among its own results counts for none: the ask comes after the first item that makes one.",
-  "nodeTypes": ["forEach", "forEachEnd", "generateImage", "getField", "loadTableRows", "prompt"],
+  "description": "In a Generate of a node after a zone, an image a Generate Image finds among its own results counts for none: the ask comes after the first item that makes one.",
+  "nodeTypes": ["forEach", "forEachEnd", "generateImage", "getField", "loadTableRows", "prompt", "showObject"],
   "graph": {
     "nodes": [
       {
@@ -64,6 +64,15 @@
         "config": {
           "forEach": "each"
         }
+      },
+      {
+        "id": "show",
+        "type": "showObject",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
       }
     ],
     "edges": [
@@ -101,11 +110,19 @@
         "sourcePort": "path",
         "target": "end",
         "targetPort": "value_1"
+      },
+      {
+        "id": "e6",
+        "source": "end",
+        "sourcePort": "list_1",
+        "target": "show",
+        "targetPort": "object"
       }
     ]
   },
   "run": {
-    "target": "all"
+    "target": "node",
+    "node": "show"
   },
   "host": {
     "user": true,
@@ -133,6 +150,14 @@
       "end": {
         "outputs": {
           "list_1": {
+            "type": "object",
+            "value": ["/renders/A.png", "/renders/B.png", "/renders/C.png"]
+          }
+        }
+      },
+      "show": {
+        "outputs": {
+          "object": {
             "type": "object",
             "value": ["/renders/A.png", "/renders/B.png", "/renders/C.png"]
           }

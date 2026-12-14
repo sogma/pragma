@@ -285,11 +285,11 @@ describe("the finish hook", () => {
 
 describe("holding a result", () => {
   // A Prompt feeding a Generate Text, as the canvas would run it.
-  function promptToGenerate(text: string, reuse: string): FlowGraph {
+  function promptToGenerate(text: string): FlowGraph {
     return {
       nodes: [
         { id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text } },
-        { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: { reuse } },
+        { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: {} },
       ],
       edges: [{ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" }],
     };
@@ -317,26 +317,21 @@ describe("holding a result", () => {
   // What a host would remember of a first run, recalled by fingerprint.
   async function firstRun(text: string) {
     const { sandbox } = generating("first");
-    const ran = await runFlow(
-      promptToGenerate(text, "true"),
-      context({ sandbox }),
-      undefined,
-      undefined,
-      () => undefined,
-    );
+    const ran = await runFlow(promptToGenerate(text), context({ sandbox }), undefined, undefined, () => undefined);
     const fingerprint = ran.fingerprints.get("gen-1");
     const outputs = ran.outputs.get("gen-1");
     return (nodeId: string, seen: string) => (nodeId === "gen-1" && seen === fingerprint ? outputs : undefined);
   }
 
-  it("answers a held node from the host's memory when its fingerprint repeats, without running it", async () => {
+  // A Generate of a node further on: a new answer keeps its prompt.
+  it("answers a node a Generate holds from the host's memory when its fingerprint repeats, without running it", async () => {
     const recall = await firstRun("a");
     const { generate, sandbox } = generating("second");
     const report = vi.fn();
     const onNodeStart = vi.fn();
     const ran = await runFlow(
-      promptToGenerate("a", "true"),
-      context({ sandbox, report }),
+      promptToGenerate("a"),
+      context({ sandbox, report, regenerating: "answer-2" }),
       { onNodeStart },
       undefined,
       recall,
@@ -350,13 +345,7 @@ describe("holding a result", () => {
 
   it("fingerprints a node by the prompt its wire brings", async () => {
     const { sandbox } = generating("first");
-    const ran = await runFlow(
-      promptToGenerate("a", "true"),
-      context({ sandbox }),
-      undefined,
-      undefined,
-      () => undefined,
-    );
+    const ran = await runFlow(promptToGenerate("a"), context({ sandbox }), undefined, undefined, () => undefined);
     const inputs = { prompt: { type: "prompt", text: "a", images: [] } };
     expect(ran.fingerprints.get("gen-1")).toBe(shortDigest({ type: "generateText", config: {}, inputs }));
   });
@@ -364,7 +353,7 @@ describe("holding a result", () => {
   // A saved one breaks the editor's rule; the node fails, saying what to wire.
   it("fails a node a text wire goes into the prompt pin of, naming what to wire instead", async () => {
     const { generate, sandbox } = generating("first");
-    const graph = promptToGenerate("a", "false");
+    const graph = promptToGenerate("a");
     graph.edges[0].sourcePort = "text";
     const ran = await runFlow(graph, context({ sandbox }));
     expect(generate).not.toHaveBeenCalled();
@@ -377,42 +366,34 @@ describe("holding a result", () => {
   it("runs a held node again when what arrives on a wire changes", async () => {
     const recall = await firstRun("a");
     const { generate, sandbox } = generating("second");
-    const ran = await runFlow(promptToGenerate("b", "true"), context({ sandbox }), undefined, undefined, recall);
-
-    expect(generate).toHaveBeenCalledTimes(1);
-    expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
-  });
-
-  it("runs a node with hold off, fingerprinting it all the same", async () => {
-    const recall = await firstRun("a");
-    const { generate, sandbox } = generating("second");
-    const ran = await runFlow(promptToGenerate("a", "false"), context({ sandbox }), undefined, undefined, recall);
-
-    expect(generate).toHaveBeenCalledTimes(1);
-    expect(ran.fingerprints.has("gen-1")).toBe(true);
-  });
-
-  // A Generate's run: a new answer keeps its prompt, though the user's reuse is off.
-  it("holds every other node that reuses on request in a Generate's run, reuse on or not", async () => {
-    const recall = await firstRun("a");
-    const { generate, sandbox } = generating("second");
     const ran = await runFlow(
-      promptToGenerate("a", "false"),
+      promptToGenerate("b"),
       context({ sandbox, regenerating: "answer-2" }),
       undefined,
       undefined,
       recall,
     );
 
-    expect(generate).not.toHaveBeenCalled();
-    expect(ran.outputs.get("gen-1")).toEqual(reply("first"));
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
   });
 
-  it("never holds the node a Generate makes anew, though its reuse is on", async () => {
+  // A Run makes every node anew, so a repeated Run asks the model again.
+  it("holds nothing in a Run, fingerprinting each node all the same", async () => {
+    const recall = await firstRun("a");
+    const { generate, sandbox } = generating("second");
+    const ran = await runFlow(promptToGenerate("a"), context({ sandbox }), undefined, undefined, recall);
+
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
+    expect(ran.fingerprints.has("gen-1")).toBe(true);
+  });
+
+  it("never holds the node a Generate makes anew", async () => {
     const recall = await firstRun("a");
     const { generate, sandbox } = generating("second");
     const ran = await runFlow(
-      promptToGenerate("a", "true"),
+      promptToGenerate("a"),
       context({ sandbox, regenerating: "gen-1" }),
       undefined,
       undefined,
@@ -423,31 +404,15 @@ describe("holding a result", () => {
     expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
   });
 
-  // Turning Reuse result on repeat on must match the result already stored.
-  it("leaves reuse out of the fingerprint", async () => {
-    const fingerprintWith = async (reuse: string) =>
-      (
-        await runFlow(
-          promptToGenerate("a", reuse),
-          context({ sandbox: generating("r").sandbox }),
-          undefined,
-          undefined,
-          () => undefined,
-        )
-      ).fingerprints.get("gen-1");
-
-    expect(await fingerprintWith("true")).toBe(await fingerprintWith("false"));
-  });
-
   // The files a context sends aren't inputs, so nothing the node receives
   // could say its reply would repeat.
   it("never holds or fingerprints a node while its context is wired", async () => {
-    const graph = promptToGenerate("a", "true");
+    const graph = promptToGenerate("a");
     graph.edges.push({ id: "e2", source: "prompt-1", sourcePort: "text", target: "gen-1", targetPort: "context" });
     const recall = vi.fn<Recall>(() => ({ text: { type: "text", value: "held" } }));
     const { generate, sandbox } = generating("fresh");
 
-    const ran = await runFlow(graph, context({ sandbox }), undefined, undefined, recall);
+    const ran = await runFlow(graph, context({ sandbox, regenerating: "answer-2" }), undefined, undefined, recall);
 
     expect(recall).not.toHaveBeenCalled();
     expect(generate).toHaveBeenCalledTimes(1);
@@ -455,14 +420,14 @@ describe("holding a result", () => {
     expect(ran.outputs.get("gen-1")).toEqual(reply("fresh"));
   });
 
-  it("fingerprints nothing for a run with no memory, and asks only about nodes that reuse on request", async () => {
-    const plain = await runFlow(promptToGenerate("a", "true"), context({ sandbox: generating("r").sandbox }));
+  it("fingerprints nothing for a run with no memory, and asks only about nodes the host remembers", async () => {
+    const plain = await runFlow(promptToGenerate("a"), context({ sandbox: generating("r").sandbox }));
     expect(plain.fingerprints.size).toBe(0);
 
     const recall = vi.fn<Recall>(() => undefined);
     await runFlow(
-      promptToGenerate("a", "true"),
-      context({ sandbox: generating("r").sandbox }),
+      promptToGenerate("a"),
+      context({ sandbox: generating("r").sandbox, regenerating: "answer-2" }),
       undefined,
       undefined,
       recall,

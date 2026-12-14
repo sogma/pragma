@@ -349,12 +349,10 @@
   display: none !important;
 }
 
-/* Reuse result on repeat's last result, under the switch, spaced like the
-   fields above it. */
-.flow-node-held {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* A block whose every part is hidden, such as a Generate Text's report
+   before a run sends context, draws no divider and takes no room. */
+.flow-node-config:not(:has(> :not([hidden]))) {
+  display: none;
 }
 
 /* A Generate node's last row, its button the card's width. */

@@ -273,18 +273,17 @@ describe("appMode", () => {
   it("names each switch for its field, a widget's and a config field's alike", () => {
     const { appMode, elements } = setup([
       node("toggleText", { true: "true" }, ["true", "on_true"]),
-      node("generateText", { reuse: "false" }, ["reuse", "text"]),
+      node("loadImage", { optional: "false" }, ["optional"]),
     ]);
     appMode.setActive(true);
     const name = (nodeId: string) =>
       elements.appModePane.querySelector(`[data-node-id="${nodeId}"] .toggle-switch`)?.getAttribute("aria-label");
-    expect([name("toggleText-1"), name("generateText-1")]).toEqual(["true", "Reuse result on repeat"]);
+    expect([name("toggleText-1"), name("loadImage-1")]).toEqual(["true", "Optional"]);
   });
 
-  // Its reuse off or on: the form's Run asks again for every reply, Generate
-  // for this one alone.
-  it("puts Generate on a text node's result once it has one, whatever its switch says", () => {
-    const node1 = node("generateText", { reuse: "false" }, ["reuse", "text"]);
+  // The form's Run asks again for every reply, Generate for this one alone.
+  it("puts Generate on a text node's result once it has one", () => {
+    const node1 = node("generateText", {}, ["text"]);
     const { appMode, deps, elements } = setup([node1]);
     appMode.setActive(true);
     const generate = [...elements.appModePane.querySelectorAll("button")].find(

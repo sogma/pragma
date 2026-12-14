@@ -1,0 +1,83 @@
+{
+  "description": "A Run holds nothing: a node the host remembers, receiving exactly what it received before, is called again.",
+  "nodeTypes": ["generateText", "prompt"],
+  "graph": {
+    "nodes": [
+      {
+        "id": "ask",
+        "type": "prompt",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {
+          "text": "A"
+        }
+      },
+      {
+        "id": "gen",
+        "type": "generateText",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "ask",
+        "sourcePort": "prompt",
+        "target": "gen",
+        "targetPort": "prompt"
+      }
+    ]
+  },
+  "run": {
+    "target": "all"
+  },
+  "host": {
+    "memory": [
+      {
+        "node": "gen",
+        "inputs": {
+          "prompt": {
+            "type": "prompt",
+            "text": "A",
+            "images": []
+          }
+        },
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "remembered"
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "nodes": {
+      "ask": {
+        "outputs": {}
+      },
+      "gen": {
+        "outputs": {
+          "text": {
+            "type": "text",
+            "value": "made A"
+          }
+        }
+      }
+    },
+    "calls": [
+      {
+        "id": "A",
+        "call": "generateText",
+        "node": "gen",
+        "prompt": "A"
+      }
+    ]
+  }
+}

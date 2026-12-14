@@ -292,17 +292,19 @@ describe("canvasRun side by side", () => {
 
   it("sweeps no result held from the last run, nor a clip found on disk", async () => {
     const { replies, instructions } = heldReplies();
-    const held = promptToText("a kite");
-    held.nodes[1].config.reuse = "true";
-    const repeat = setUp(held);
-    vi.mocked(sweep).mockClear();
+    const repeat = setUp(twoGenerates("a kite"));
     const first = repeat.canvasRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     replies[0]("a red kite");
+    await vi.waitFor(() => expect(instructions()).toHaveLength(2));
+    replies[1]("an answer");
     await first;
-    await repeat.canvasRun.run();
-    expect(instructions()).toHaveLength(1);
-    expect(sweep).toHaveBeenCalledTimes(1);
+    vi.mocked(sweep).mockClear();
+    const again = repeat.canvasRun.generate("answer-3");
+    await vi.waitFor(() => expect(instructions()).toHaveLength(3));
+    replies[2]("another answer");
+    await again;
+    expect(vi.mocked(sweep).mock.calls).toEqual([[repeat.nodeEls.get("answer-3")]]);
 
     const clip = { path: "clips/kite.mp4", model: "test/video", take: 1, resumed: false, warnings: [] };
     vi.mocked(sandboxGenerateVideo).mockReset();
@@ -396,8 +398,8 @@ describe("canvasRun Generate", () => {
     expect(deps.cards.showRunResult.mock.calls.some(([, ids]) => (ids as string[]).includes("show-4"))).toBe(false);
   });
 
-  // A new answer keeps its prompt: the user is held though its reuse is
-  // off, until what it receives changes.
+  // A new answer keeps its prompt: the writer is held until what it
+  // receives changes.
   it("makes the node anew and holds a Generate above it while what that receives repeats", async () => {
     const sent = echo();
     const graph = twoGenerates("a kite");
@@ -412,7 +414,7 @@ describe("canvasRun Generate", () => {
     await canvasRun.generate("answer-3");
     expect(sent().slice(3)).toEqual(["a boat", "re: a boat"]);
 
-    // The toolbar's Run holds nothing with reuse off.
+    // The toolbar's Run holds nothing.
     await canvasRun.run();
     expect(sent().slice(5)).toEqual(["a boat", "re: a boat"]);
   });

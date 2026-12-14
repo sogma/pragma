@@ -1,7 +1,7 @@
 // What a Flow view remembers of each Flow's runs: every node's last outputs,
 // which a node's Generate keeps a For Each's item and a random pick to, and
-// beside a node that reuses on request the fingerprint its outputs answer,
-// for Reuse result on repeat and the nodes a Generate holds.
+// beside a node the host remembers the fingerprint its outputs answer, for
+// the nodes a Generate holds.
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import type { Recall, RunResult } from "../../src/protocol/flowRuntime.ts";
 

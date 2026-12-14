@@ -1,6 +1,6 @@
 {
-  "description": "An item a host answers from its memory of the node's last run counts for none: the ask comes after the first item that generates.",
-  "nodeTypes": ["forEach", "forEachEnd", "generateText", "getField", "loadTableRows", "prompt"],
+  "description": "In a Generate of a node after a zone, an item the host answers from its memory of the node's last run counts for none: the ask comes after the first item that generates.",
+  "nodeTypes": ["forEach", "forEachEnd", "generateText", "getField", "loadTableRows", "prompt", "showObject"],
   "graph": {
     "nodes": [
       {
@@ -50,9 +50,7 @@
           "x": 0,
           "y": 0
         },
-        "config": {
-          "reuse": "true"
-        }
+        "config": {}
       },
       {
         "id": "end",
@@ -64,6 +62,15 @@
         "config": {
           "forEach": "each"
         }
+      },
+      {
+        "id": "show",
+        "type": "showObject",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "config": {}
       }
     ],
     "edges": [
@@ -101,11 +108,19 @@
         "sourcePort": "text",
         "target": "end",
         "targetPort": "value_1"
+      },
+      {
+        "id": "e6",
+        "source": "end",
+        "sourcePort": "list_1",
+        "target": "show",
+        "targetPort": "object"
       }
     ]
   },
   "run": {
-    "target": "all"
+    "target": "node",
+    "node": "show"
   },
   "host": {
     "user": true,
@@ -145,6 +160,14 @@
       "end": {
         "outputs": {
           "list_1": {
+            "type": "object",
+            "value": ["remembered", "made B", "made C"]
+          }
+        }
+      },
+      "show": {
+        "outputs": {
+          "object": {
             "type": "object",
             "value": ["remembered", "made B", "made C"]
           }

@@ -1002,7 +1002,7 @@ Built-in nodes are host-trusted code. The host enforces [capabilities and grants
 
 A run follows [order and failure rules](#run-order-and-failure), [disabled-node propagation](#disabled-node-propagation), [For Each zones](#for-each-zones), [result reuse](#run-result-reuse), [node value updates](#node-value-updates), [unattended-run requirements](#unattended-runs), and [input and result rules](#run-inputs-and-results). A toolkit button also follows [Actions](#actions).
 
-[Flow conformance vectors](../conformance/flows/README.md), version 1.1, check a runner against these rules: each case gives a Flow, what its run is for, how the host answers, and what the run must end with, a failure by its reason rather than its words.
+[Flow conformance vectors](../conformance/flows/README.md), version 2.0, check a runner against these rules: each case gives a Flow, what its run is for, how the host answers, and what the run must end with, a failure by its reason rather than its words.
 
 #### Run order and failure
 
@@ -1030,9 +1030,9 @@ Order is topological: a node runs once every upstream node has finished. These r
 
 #### Run result reuse
 
-**A node may hand back a result it already has for exactly what it receives, instead of running.** Only a type whose entry says so does: [`generateImage`](flow-nodes.md#generateimage) and [`generateVideo`](flow-nodes.md#generatevideo) find their own results in their folders, and [`generateText`](flow-nodes.md#generatetext) or [`generateOptions`](flow-nodes.md#generateoptions) with `reuse` set may be answered from the host's memory of its last run. That memory is the host's and never written into the Flow; a host that keeps none calls a held node on every run. A node that reads a document or writes one never reuses: running it again is how an edit is noticed, and the write is its point.
+**In a Generate, a node may hand back a result it already has for exactly what it receives, instead of running.** Only a type whose entry says so does: [`generateImage`](flow-nodes.md#generateimage) and [`generateVideo`](flow-nodes.md#generatevideo) find their own results in their folders, and [`generateText`](flow-nodes.md#generatetext), [`generateOptions`](flow-nodes.md#generateoptions) and [`generateObjects`](flow-nodes.md#generateobjects) may be answered from the host's memory of their last run. That memory is the host's, never written into the Flow. A node that reads a document or writes one never reuses: running it again is how an edit is noticed, and the write is its point. Every other run makes each node anew.
 
-**A node's Generate, in an editor, makes that node anew and what feeds it as cheaply as it can.** It runs the node and every node wired into it, however far, and nothing after it. The node never reuses, and one that finds its own results asks for a new take. Every other node that may be answered from the host's memory is, `reuse` set or not, while what it receives repeats, and a [`loadRandomRow`](flow-nodes.md#loadrandomrow) reads its Table again but keeps the row it last picked while that row is still one it could pick. In a [For Each zone](#for-each-zones), the For Each is given the item the zone's last run ended with, so one item runs.
+**A node's Generate, in an editor, makes that node anew and what feeds it as cheaply as it can.** It runs the node and every node wired into it, however far, and nothing after it. The node never reuses, and one that finds its own results asks for a new take. Every other node that may reuse does while what it receives repeats, and a [`loadRandomRow`](flow-nodes.md#loadrandomrow) reads its Table again but keeps the row it last picked while that row is still one it could pick. In a [For Each zone](#for-each-zones), the For Each is given the item the zone's last run ended with, so one item runs.
 
 #### Node value updates
 

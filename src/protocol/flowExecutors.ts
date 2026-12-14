@@ -295,9 +295,10 @@ export interface NodeExecutionContext {
   /** The run's one clock reading, taken as it starts, which every date
    * placeholder it fills reads: a run across midnight names one day. */
   clock: ClockReading;
-  /** The node a Generate runs for: a type that finds its own results asks
-   * the host for a new take, and hands the take it got to `madeTake`, for an
-   * editor to write into the node. */
+  /** The node a Generate runs for. Only a Generate holds a node (see
+   * `isHeld`); with none, every node runs anew. A type that finds its own
+   * results asks the host for a new take whenever it isn't held, and hands
+   * the take it got to `madeTake`, for an editor to write into the node. */
   regenerating?: string;
   madeTake?: (nodeId: string, take: number) => void;
   /** Where the row a node handed on in its last run was read, from the
@@ -587,7 +588,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   }
   const { references, brought } = imageReferences(inputs);
   checkMentions(prompt, "image", references, brought);
-  const newTake = context.regenerating === node.id;
+  const newTake = !isHeld(node, context);
   const take = newTake ? undefined : configuredTake(node);
 
   const granted = await context.ensureCapability({
@@ -671,7 +672,15 @@ function videoDuration(inputs: Record<string, PortValue>, node: FlowNodeInstance
   return duration;
 }
 
-// The take a node asks for, none for take 1.
+/** Whether a node hands back a result it already has rather than running
+ * anew: only in a Generate, and never the node it makes anew. A Run holds
+ * nothing, so a repeated Run pays again (docs/protocol.md, Run result
+ * reuse). */
+export function isHeld(node: FlowNodeInstance, context: Pick<NodeExecutionContext, "regenerating">): boolean {
+  return context.regenerating !== undefined && context.regenerating !== node.id;
+}
+
+// The take a held node asks for, none for take 1.
 function configuredTake(node: FlowNodeInstance): string | undefined {
   const take = configString(node, "take").trim();
   if (take && !(WHOLE_NUMBER.test(take) && Number(take) > 0)) {
@@ -693,7 +702,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
     throw new Error(`Resolution "${resolution}" isn't a video size, such as 720p`);
   }
   const duration = videoDuration(inputs, node);
-  const newTake = context.regenerating === node.id;
+  const newTake = !isHeld(node, context);
   const take = newTake ? undefined : configuredTake(node);
   const frame = (portId: string) => {
     const port = inputs[portId];

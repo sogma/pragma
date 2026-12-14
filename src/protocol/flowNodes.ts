@@ -212,14 +212,14 @@ export interface FlowNodeTypeDefinition {
   // click starts there (flowActions.ts). Part of the type, never the
   // instance, so no saved graph can promote a node to a button.
   action?: boolean;
-  // A run may hand back the node's earlier result instead of running it
-  // again. "always": the type finds its own earlier results by its inputs
-  // and take, so Generate asks the host for a new take. "optional": a host
-  // that remembers runs keeps the last result, and the node's `reuse` turns
-  // reuse on. A host offers Generate by this flag, never by type name.
-  reuse?: "always" | "optional";
-  // An "always" type's config key holding its take, where an editor writes
-  // the take a Generate made.
+  // A Generate of a node this one feeds may hand back its earlier result;
+  // a Run never does. "found": the type finds its own results by inputs and
+  // take, and asks for a new take whenever it isn't held. "remembered": a
+  // host that remembers runs keeps the last result. A host offers Generate
+  // by this flag, never by type name.
+  reuse?: "found" | "remembered";
+  // A "found" type's config key holding its take, where an editor writes
+  // the take a run it started made.
   regenerate?: { key: string };
   // A config value an editor moves on once a run it started has run the
   // node, to what `next` gives; undefined leaves it. A run started anywhere
@@ -921,16 +921,6 @@ const CONTEXT_PORT = "context";
 /** The config key of a Generate node's effort, set from its model menu. */
 export const EFFORT_KEY = "effort";
 
-// Generate Text's and Generate Options' switch. Its description says inputs
-// and settings, never parameters: a value arriving on a wire counts too, and
-// an edited note upstream changes it with no setting touched.
-const reuseField: FlowNodeConfigField = {
-  key: "reuse",
-  label: "Reuse result on repeat",
-  type: "checkbox",
-  description: "Reuse the last result generated when its inputs and settings repeat.",
-};
-
 /** Calls the model through the host's generation call
  * (docs/flow-nodes.md's "generateText" section). Each image port's id
  * (`image_1`…), counted after the images a prompt brings, is also the
@@ -946,7 +936,7 @@ const generateText: FlowNodeTypeDefinition = {
   category: "AI",
   keywords: ["ai", "llm", "model", "claude"],
   version: "1.0",
-  reuse: "optional",
+  reuse: "remembered",
   inputs: [
     promptPort("prompt", "It can name an image as @image_1."),
     {
@@ -962,8 +952,8 @@ const generateText: FlowNodeTypeDefinition = {
     detailsPort(TEXT_DETAILS),
   ],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
-  configFields: [reuseField],
-  configKeys: ["reuse", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  configFields: [],
+  configKeys: [IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
   capabilityFor: () => ({ type: "generateText" }),
   contextPort: CONTEXT_PORT,
@@ -998,9 +988,10 @@ function randomSeed(): string {
  * Folder Note's grant spend credits. `prefix` may arrive on a wire because
  * it only starts a file name inside that folder, never a path.
  *
- * A result's name ends in a digest of its inputs and its take, so an
- * unchanged Run finds it instead of paying again, and Generate asks for
- * the next take. A random id there would pay on every Run. */
+ * A result's name ends in a digest of its inputs and its take, so a node a
+ * Generate holds finds its result instead of paying again, and every other
+ * run asks for the next take. A random id there would pay on every
+ * Generate. */
 const generateImage = withPathInput(
   {
     type: "generateImage",
@@ -1009,7 +1000,7 @@ const generateImage = withPathInput(
     category: "AI",
     keywords: ["ai", "image", "picture", "illustration", "higgsfield", "art"],
     version: "1.0",
-    reuse: "always",
+    reuse: "found",
     inputs: [
       promptPort("prompt", "It can name a reference as @image_1."),
       ...imageReferencePorts(),
@@ -1038,7 +1029,7 @@ const generateImage = withPathInput(
         key: "take",
         label: "Take",
         type: "text",
-        description: "Which take of the image. Generate makes the next.",
+        description: "Which take of the image. Each run makes the next; a Generate further on reuses this one.",
       },
     ],
     configKeys: ["outputFolderPath", "seed", "take", IMAGE_REFERENCE_SLOTS.slotsKey],
@@ -1083,7 +1074,7 @@ const generateVideo = withPathInput(
     category: "AI",
     keywords: ["ai", "video", "clip", "movie", "animation", "higgsfield"],
     version: "1.0",
-    reuse: "always",
+    reuse: "found",
     inputs: [
       promptPort("prompt", "It can name a reference as @image_1 or @video_1."),
       { ...imagePort("start_frame"), required: false },
@@ -1110,7 +1101,8 @@ const generateVideo = withPathInput(
         key: "take",
         label: "Take",
         type: "text",
-        description: "Which take of the clip, never sent to the model. Generate makes the next.",
+        description:
+          "Which take of the clip, never sent to the model. Each run makes the next; a Generate further on reuses this one.",
       },
     ],
     configKeys: [
@@ -1800,7 +1792,7 @@ const generateOptions: FlowNodeTypeDefinition = {
   category: "AI",
   keywords: ["ai", "llm", "model", "claude", "alternatives", "list", "choices", "variations"],
   version: "1.0",
-  reuse: "optional",
+  reuse: "remembered",
   inputs: generateText.inputs,
   outputs: [objectPort("options"), detailsPort(TEXT_DETAILS)],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
@@ -1811,9 +1803,8 @@ const generateOptions: FlowNodeTypeDefinition = {
       type: "text",
       description: `How many to ask for: ${GENERATE_OPTIONS_DEFAULT} by default, at most ${GENERATE_OPTIONS_MAX}.`,
     },
-    reuseField,
   ],
-  configKeys: ["count", "reuse", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  configKeys: ["count", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
   capabilityFor: () => ({ type: "generateText" }),
   contextPort: CONTEXT_PORT,
@@ -1833,7 +1824,7 @@ const generateObjects: FlowNodeTypeDefinition = {
   category: "AI",
   keywords: ["ai", "llm", "model", "records", "rows", "fields", "json", "structured", "list"],
   version: "1.0",
-  reuse: "optional",
+  reuse: "remembered",
   inputs: generateText.inputs,
   outputs: [objectPort("objects"), detailsPort(TEXT_DETAILS)],
   referenceSlots: IMAGE_REFERENCE_SLOTS,
@@ -1844,9 +1835,8 @@ const generateObjects: FlowNodeTypeDefinition = {
       type: "text",
       description: `How many to ask for: blank for as many as the prompt asks, at most ${GENERATE_OBJECTS_MAX}.`,
     },
-    reuseField,
   ],
-  configKeys: ["count", "reuse", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  configKeys: ["count", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
   capabilityFor: () => ({ type: "generateText" }),
   contextPort: CONTEXT_PORT,

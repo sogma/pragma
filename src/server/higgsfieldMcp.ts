@@ -474,7 +474,7 @@ const REFERENCE_ROLES: Record<string, string> = {
 };
 
 // What each video model's catalog entry declares, kept a while: a run asks
-// before it names its result, and an unchanged Run otherwise asks nothing.
+// before it names its result, so a held node's Generate asks nothing new.
 const DECLARED_TTL_MS = 10 * 60_000;
 const declaredInputs = new Map<string, { at: number; inputs: DeclaredVideoInputs }>();
 

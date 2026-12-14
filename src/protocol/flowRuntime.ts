@@ -5,6 +5,7 @@ import { shortDigest } from "./canonical.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
   forEachItems,
+  isHeld,
   NeedsUserError,
   type NodeExecutionContext,
   type NodeExecutor,
@@ -114,7 +115,7 @@ export interface RunResult {
   reasons: Map<string, RunFailureReason>;
   // Each failed node a setting would fix, mapped to what it needs.
   needs: Map<string, SetupNeed>;
-  // The fingerprint behind each output of a node that reuses on request,
+  // The fingerprint behind each output of a node the host remembers,
   // taken only when the run was given a recall: what a host keeps beside
   // the outputs to recall them on a later run.
   fingerprints: Map<string, string>;
@@ -131,7 +132,7 @@ export interface RunResult {
   outputFailures?: Map<string, string>;
 }
 
-/** A host's memory of a node that reuses on request: the outputs it gave
+/** A host's memory of a node it remembers: the outputs it gave
  * for exactly this fingerprint, if the host still holds them. */
 export type Recall = (nodeId: string, fingerprint: string) => Record<string, PortValue> | undefined;
 
@@ -155,21 +156,11 @@ const HELD = "Held: its inputs and settings repeated.";
 // every generation at once.
 const ITEMS_AT_ONCE = 4;
 
-// What a node that reuses on request is compared by: its type, its config
-// but `reuse`, and the values on its inputs. Never config alone, since an
-// edited note upstream changes an input with no config touched; and `reuse`
-// stays out, so switching it on matches the result already stored.
+// What a node the host remembers is compared by: its type, its config and
+// the values on its inputs. Never config alone, since an edited note
+// upstream changes an input with no config touched.
 export function fingerprintOf(node: FlowNodeInstance, inputs: Record<string, PortValue>): string {
-  const config = Object.fromEntries(Object.entries(node.config).filter(([key]) => key !== "reuse"));
-  return shortDigest({ type: node.type, config, inputs });
-}
-
-// Whether a fingerprinted node is answered from memory. A node's Generate
-// makes that node anew and every other node that reuses on request is held,
-// `reuse` on or not, so a new image doesn't also pay for a new prompt.
-function holds(node: FlowNodeInstance, context: NodeExecutionContext): boolean {
-  if (context.regenerating === undefined) return node.config.reuse === "true";
-  return node.id !== context.regenerating;
+  return shortDigest({ type: node.type, config: node.config, inputs });
 }
 
 // A stored type may name no executor, or a key every object inherits.
@@ -273,9 +264,9 @@ export function runFlow(
 
 /** Runs a prepared run. A node it is given is not executed again, which is
  * how a node in a For Each zone runs on the item its last run ended with.
- * With `recall`, a node that reuses on request is fingerprinted, and one
- * held (`reuse` on, or any but the node a Generate makes anew) is answered
- * from the host's memory when its fingerprint repeats.
+ * With `recall`, a node the host remembers is fingerprinted, and one a
+ * Generate holds is answered from the host's memory when its fingerprint
+ * repeats.
  *
  * A lead runs before any other node starts, and if it fails, nothing else
  * does. */
@@ -472,8 +463,8 @@ export async function runPrepared(
         const definition = definitionOf(node.type, registry);
         const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
         const fingerprint =
-          recall && definition?.reuse === "optional" && !readsContext ? fingerprintOf(node, inputs) : undefined;
-        const held = fingerprint && holds(node, context) ? recall?.(id, fingerprint) : undefined;
+          recall && definition?.reuse === "remembered" && !readsContext ? fingerprintOf(node, inputs) : undefined;
+        const held = fingerprint && isHeld(node, context) ? recall?.(id, fingerprint) : undefined;
         if (held && fingerprint) {
           item.outputs.set(id, held);
           item.fingerprints.set(id, fingerprint);
@@ -732,8 +723,8 @@ export async function runPrepared(
       const definition = definitionOf(node.type, registry);
       const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
       const fingerprint =
-        recall && definition?.reuse === "optional" && !readsContext ? fingerprintOf(node, inputs) : undefined;
-      const held = fingerprint && holds(node, context) ? recall?.(node.id, fingerprint) : undefined;
+        recall && definition?.reuse === "remembered" && !readsContext ? fingerprintOf(node, inputs) : undefined;
+      const held = fingerprint && isHeld(node, context) ? recall?.(node.id, fingerprint) : undefined;
       if (held && fingerprint) {
         outputs.set(node.id, held);
         fingerprints.set(node.id, fingerprint);

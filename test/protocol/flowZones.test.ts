@@ -323,16 +323,17 @@ describe("a zone with a Generate node", () => {
     expect(ctx.sandbox.generate).toHaveBeenCalledTimes(3);
   });
 
+  // In a Generate of a node after the End, the only run that holds one.
   it("counts a row answered from memory as no generation", async () => {
     const graph = zone("title", generating);
-    (graph.nodes.find((each) => each.id === "gen") as FlowNodeInstance).config.reuse = "true";
     let first: string | undefined;
     const recall = (_id: string, fingerprint: string) => {
       first ??= fingerprint;
       return fingerprint === first ? { text: { type: "text" as const, value: "held" } } : undefined;
     };
     const confirmRest = vi.fn(async () => true);
-    await runFlow(graph, context(reads(["A", "B", "C"]), { confirmRest }), undefined, undefined, recall);
+    const ctx = context(reads(["A", "B", "C"]), { confirmRest, regenerating: "after" });
+    await runFlow(graph, ctx, undefined, undefined, recall);
     expect(confirmRest).toHaveBeenCalledWith({ forEach: "each", done: 2, rest: 1, word: "Row", files: [] });
   });
 

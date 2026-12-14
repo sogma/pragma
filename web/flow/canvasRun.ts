@@ -134,7 +134,7 @@ function downstreamOf(graph: FlowGraph, from: string): string[] {
 }
 
 export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
-  // Each Flow's runs, for Generate and Reuse result on repeat. Not reset
+  // Each Flow's runs, for the nodes a Generate holds. Not reset
   // when the graph clears: every tab switch renders the Flow afresh, and
   // Generate after a glance at another tab still needs them.
   const runMemory = createRunMemory(() => `${deps.modelLists.defaultOf("text")} ${deps.modelLists.defaultEffort()}`);

@@ -204,7 +204,8 @@ function zoneGenerating(generation: FlowNodeInstance): FlowGraph {
 }
 
 // When a zone holding a generation asks before the rest: after its first
-// row that generated, a row answered by reuse counting for none.
+// row that generated, a row answered by reuse counting for none. Only a
+// Generate holds a node, here one of a node after the End.
 describe("a zone's ask before spending on the rest", () => {
   const asked = () => vi.fn(async (_ask: { done: number; rest: number }) => true);
 
@@ -217,25 +218,19 @@ describe("a zone's ask before spending on the rest", () => {
 
   it("comes after the second row when the first was answered from memory", async () => {
     const confirmRest = asked();
-    const { context } = traced({ confirmRest });
+    const { context } = traced({ confirmRest, regenerating: "after" });
     let first: string | undefined;
     const recall: Recall = (_id, fingerprint) => {
       first ??= fingerprint;
       return fingerprint === first ? { text: { type: "text", value: "held" } } : undefined;
     };
-    await runFlow(
-      zoneGenerating(node("gen", "generateText", { reuse: "true" })),
-      context,
-      undefined,
-      undefined,
-      recall,
-    );
+    await runFlow(zoneGenerating(node("gen", "generateText")), context, undefined, undefined, recall);
     expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
   });
 
   it("comes after the second row when the first row's image was found on disk", async () => {
     const confirmRest = asked();
-    const { context } = traced({ confirmRest });
+    const { context } = traced({ confirmRest, regenerating: "after" });
     const fresh = context.sandbox.generateImage;
     let calls = 0;
     context.sandbox.generateImage = async (...args) => {
@@ -249,7 +244,7 @@ describe("a zone's ask before spending on the rest", () => {
 
   it("never comes when every row's image was found on disk, and the rows run on", async () => {
     const confirmRest = asked();
-    const { context } = traced({ confirmRest });
+    const { context } = traced({ confirmRest, regenerating: "after" });
     const fresh = context.sandbox.generateImage;
     context.sandbox.generateImage = async (...args) => ({ ...(await fresh(...args)), reused: true });
     const spent = vi.fn();

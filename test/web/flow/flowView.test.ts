@@ -174,22 +174,27 @@ function flowFile(path: string, nodes: FlowNodeInstance[], edges: FlowEdgeInstan
   };
 }
 
+// A Prompt into a Generate Text into a Generate Image.
 function heldFlow(prompt: string): FlowFileResponse {
   const generate: FlowNodeInstance = {
     id: "generate-2",
     type: "generateText",
     typeVersion: "1.0",
     position: { x: 300, y: 0 },
-    config: { reuse: "true" },
+    config: {},
   };
-  const wire: FlowEdgeInstance = {
-    id: "e1",
-    source: "prompt-1",
-    sourcePort: "prompt",
-    target: "generate-2",
-    targetPort: "prompt",
+  const image: FlowNodeInstance = {
+    id: "generateImage-3",
+    type: "generateImage",
+    typeVersion: "1.0",
+    position: { x: 600, y: 0 },
+    config: { outputFolderPath: "out" },
   };
-  return flowFile("flows/held.flow.html", [promptNode(prompt), generate], [wire]);
+  const wires: FlowEdgeInstance[] = [
+    { id: "e1", source: "prompt-1", sourcePort: "prompt", target: "generate-2", targetPort: "prompt" },
+    { id: "e2", source: "generate-2", sourcePort: "prompt", target: "generateImage-3", targetPort: "prompt" },
+  ];
+  return flowFile("flows/held.flow.html", [promptNode(prompt), generate, image], wires);
 }
 
 function runnableView() {
@@ -211,11 +216,12 @@ function runnableView() {
     documentWritten: vi.fn(),
     openToSide,
   } as unknown as Parameters<typeof createFlowView>[1]);
-  // Clicks the Generate node's Generate and resolves the prompt its image
-  // call was sent, once the run has ended.
+  // Clicks the Generate Image node's Generate and resolves the prompt its
+  // image call was sent, once the run has ended.
   async function generate(): Promise<string | undefined> {
     const reports = onRunsChange.mock.calls.length;
-    const button = [...elements.pane.querySelectorAll("button")].find((b) => b.textContent === "Generate");
+    const card = elements.pane.querySelector('[data-node-id^="generateImage-"]');
+    const button = [...(card?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Generate");
     button?.click();
     await vi.waitFor(() => {
       expect(onRunsChange.mock.calls.length).toBeGreaterThan(reports);
@@ -355,58 +361,51 @@ describe("flowView Generate", () => {
   });
 
   // The host picks the new take, one past the highest in the folder, and the
-  // node then holds it, so the next Run finds that take.
-  it("asks the host for a new take and writes the one it made into the node", async () => {
+  // node then holds it, for a Generate further on to find.
+  it("asks the host for a new take on every Run and Generate, and writes the one it made into the node", async () => {
     const { view, generate } = runnableView();
     const file = imageFlow("a fox");
     view.render(file);
     await view.run();
-    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).not.toHaveProperty("newTake");
+    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ newTake: true });
+    expect(file.graph.nodes[1].config.take).toBe("3");
+    delete file.graph.nodes[1].config.take;
+
     await generate();
     expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ newTake: true });
     expect(file.graph.nodes[1].config.take).toBe("3");
-
-    await view.run();
-    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "3" });
   });
 });
 
-describe("flowView Reuse result on repeat", () => {
-  // The memory outlives a tab switch, and only a change in what the node
-  // receives sends it to the model again.
-  it("asks the model once while a held node's inputs repeat, and again when they change", async () => {
-    const calls = () => vi.mocked(sandboxGenerate).mock.calls.length;
+describe("flowView holding a node", () => {
+  const calls = () => vi.mocked(sandboxGenerate).mock.calls.length;
+
+  it("asks the model on every Run", async () => {
     const before = calls();
     const { view } = runnableView();
     view.render(heldFlow("a brief"));
     await view.run();
     await view.run();
-    expect(calls()).toBe(before + 1);
-
-    view.render(flowFile("flows/other.flow.html", [promptNode("elsewhere")]));
-    view.render(heldFlow("a brief"));
-    await view.run();
-    expect(calls()).toBe(before + 1);
-
-    view.render(heldFlow("another brief"));
-    await view.run();
     expect(calls()).toBe(before + 2);
   });
 
-  // Generate asks for a new reply though the inputs repeat, and the next
-  // Run holds that one. Only a type that finds its own results has a take.
-  it("Generate on a held node asks the model again, and the next Run holds the new reply", async () => {
-    const calls = () => vi.mocked(sandboxGenerate).mock.calls.length;
+  // The memory outlives a tab switch, and only a change in what the node
+  // receives sends it to the model again.
+  it("holds a node a Generate further on is fed by while its inputs repeat, and asks again when they change", async () => {
     const { view, generate } = runnableView();
-    const file = heldFlow("a brief");
-    view.render(file);
+    view.render(heldFlow("a brief"));
     await view.run();
     const before = calls();
-    await generate();
-    expect(calls()).toBe(before + 1);
-    expect(file.graph.nodes[1].config.take).toBeUndefined();
+    expect(await generate()).toBe("a reply");
+    expect(calls()).toBe(before);
 
-    await view.run();
+    view.render(flowFile("flows/other.flow.html", [promptNode("elsewhere")]));
+    view.render(heldFlow("a brief"));
+    await generate();
+    expect(calls()).toBe(before);
+
+    view.render(heldFlow("another brief"));
+    await generate();
     expect(calls()).toBe(before + 1);
   });
 });
