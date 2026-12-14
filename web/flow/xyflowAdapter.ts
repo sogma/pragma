@@ -15,7 +15,7 @@ import {
 } from "@xyflow/system";
 import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
 import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
-import { FLOW_NODE_REGISTRY, nodeCapabilities, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
+import { FLOW_NODE_REGISTRY, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowEdgeInstance,
@@ -36,7 +36,7 @@ import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
 import { editorReads } from "./browserEnvironment.ts";
-import { type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
+import { dragConsents, type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
 import { type CanvasRunHost, type CanvasRunInfo, createCanvasRun } from "./canvasRun.ts";
 import { createCanvasView } from "./canvasView.ts";
 import { createCanvasZoom } from "./canvasZoom.ts";
@@ -529,7 +529,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     // A seeded path is a file the user just dragged in. The grant and the
     // picker's first read are both checked against the graph on disk, so the
     // file must name this node first; the drag is the consent (protocol.md).
-    const dragged = seed !== undefined && (await saveGraphNow()) ? nodeCapabilities(flowNode) : [];
+    const dragged = seed !== undefined && (await saveGraphNow()) ? dragConsents(flowNode) : [];
     for (const capability of dragged) await ensureFlowCapability(capability, true);
     for (const node of added) mountNode(node);
     renderEdges();

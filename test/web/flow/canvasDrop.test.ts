@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { wireCanvasDrop } from "../../../web/flow/canvasDrop.ts";
+import { dragConsents, wireCanvasDrop } from "../../../web/flow/canvasDrop.ts";
 
 function drop(pane: HTMLElement, path: string): void {
   const event = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent;
@@ -39,5 +39,29 @@ describe("a tree drop onto empty canvas", () => {
     expect(createNode).toHaveBeenCalledExactlyOnceWith("loadVideo", expect.any(Number), expect.any(Number), {
       videoPath: "lib:footage/take.mp4",
     });
+  });
+
+  // Load Class reads no library's Class.
+  it("makes a Load Class node for a space's Class, and nothing for a library's", () => {
+    const pane = document.createElement("div");
+    const createNode = vi.fn();
+    wireCanvasDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "tools/story.flow.html", createNode });
+
+    drop(pane, "tools/movie/world-elements.class.html");
+    expect(createNode).toHaveBeenCalledExactlyOnceWith("loadClass", expect.any(Number), expect.any(Number), {
+      classPath: "movie/world-elements.class.html",
+    });
+    createNode.mockClear();
+    drop(pane, "lib:kit/shots.class.html");
+    expect(createNode).not.toHaveBeenCalled();
+  });
+});
+
+describe("what a drag consents to", () => {
+  it("is the read of the one file dragged, never a Class's rows", () => {
+    expect(dragConsents({ type: "loadNote", config: { notePath: "notes/a.md" } })).toEqual([
+      { type: "readFile", path: "notes/a.md" },
+    ]);
+    expect(dragConsents({ type: "loadClass", config: { classPath: "movie/world-elements.class.html" } })).toEqual([]);
   });
 });

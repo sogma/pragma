@@ -4,9 +4,14 @@
 // that pointer land" and "what does dropping this file mean."
 
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
+import { nodeCapabilities } from "../../src/protocol/flowNodes.ts";
+import { LOAD_CLASS_NODE_TYPE } from "../../src/protocol/loadClassNode.ts";
 import { isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import {
+  type FlowCapabilityDeclaration,
+  type FlowNodeInstance,
   isAppletFile,
+  isClassFile,
   isMarkdownFile,
   isTableFile,
   rasterImageMediaTypeForPath,
@@ -49,7 +54,15 @@ function loadNodeForDroppedFile(dragged: RootedPath): { type: string; configKey:
   if (isTableFile(path)) return { type: "loadRow", configKey: "tablePath" };
   if (isMarkdownFile(path)) return { type: "loadNote", configKey: "notePath" };
   if (isAppletFile(path)) return { type: APPLET_NODE_TYPE, configKey: "appletPath" };
+  if (isClassFile(path)) return { type: LOAD_CLASS_NODE_TYPE, configKey: "classPath" };
   return undefined;
+}
+
+/** What dragging a file in consents to for the node it makes: the read of
+ * that one file, never a Class's open set of rows, whose read asks
+ * (protocol.md's "A drag is consent"). */
+export function dragConsents(node: Pick<FlowNodeInstance, "type" | "config">): FlowCapabilityDeclaration[] {
+  return nodeCapabilities(node).filter((capability) => capability.type === "readFile");
 }
 
 /** A node's config bag, as node creation seeds it and a picker later edits it. */
