@@ -56,6 +56,10 @@ It moves `spacePath` too if that named the old folder; then restart the service.
 "spaces": { "main": { "path": "/path/to/your-space", "trusted": true } }
 ```
 
+### Libraries
+
+This target has no folder picker, so offer a library's folder from the command line, as the service account: `pragma library add /mnt/data/footage`. Any device can then add it from the **+** in the Libraries panel. Only folders offered this way appear here, never another space's libraries on this machine.
+
 ## HTTPS proxy
 
 The proxy terminates HTTPS — browsers withhold APIs Pragma uses from a plain-HTTP page — and forwards to `http://127.0.0.1:14319`, keeping the request's `Host`: Pragma answers only on loopback names and the external URL's host, and refuses proxied requests without `--external-url`.

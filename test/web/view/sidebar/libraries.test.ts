@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-import { type LibraryRow, postCreateEntry, type SpaceTreeNode } from "../../../../web/core/apiClient.ts";
+import {
+  type LibraryEntry,
+  type LibraryOffer,
+  type LibraryRow,
+  postCreateEntry,
+  type SpaceTreeNode,
+} from "../../../../web/core/apiClient.ts";
 import { isWritableRoot } from "../../../../web/core/libraries.ts";
 import { must } from "../../../../web/lib/dom.ts";
 import type { ListItemTarget } from "../../../../web/lib/listItemMenu.ts";
@@ -264,9 +270,6 @@ describe("createLibrariesView", () => {
     ]);
   });
 
-  // Adding a library means picking a folder outside the space, which
-  // only the Electron shell can do — so the button exists exactly when that
-  // capability does, rather than being drawn and then failing.
   it("offers the add button only when a way to add one was supplied", async () => {
     const withAdd = await shown(deps({ addLibrary: vi.fn(async () => undefined) }));
     expect(withAdd.view.panel.querySelector(".sidebar-title-action")).not.toBeNull();
@@ -848,10 +851,19 @@ describe("createLibraryManager", () => {
     const setLibraryLabel = vi.fn(async () => undefined);
     const setLibraryDescription = vi.fn(async () => undefined);
     const bridge: LibraryLocationBridge = {
-      libraryOffers: vi.fn(async () => []),
       addLibrary: vi.fn(async () => undefined),
       relocateLibrary: vi.fn(async () => undefined),
     };
+    const libraryOffers = vi.fn(async (): Promise<LibraryOffer[]> => []);
+    const addOfferedLibrary = vi.fn(
+      async (offer: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry> => ({
+        id: offer.id,
+        label: offer.id,
+        path: `/media/${offer.id}`,
+        access: "read-only",
+        copilot: "none",
+      }),
+    );
     const contextMenu = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
     const setLibraryAccess = vi.fn(async (_id: string, _access: string) => undefined);
     const setLibraryCopilot = vi.fn(async (_id: string, _copilot: string) => undefined);
@@ -867,6 +879,8 @@ describe("createLibraryManager", () => {
       dialog: () => ({ open, confirm, prompt }) as unknown as DialogService,
       bridge: withBridge ? bridge : undefined,
       contextMenu,
+      libraryOffers,
+      addOfferedLibrary,
       setLibraryAccess,
       setLibraryCopilot,
       setLibraryLabel,
@@ -896,37 +910,34 @@ describe("createLibraryManager", () => {
       reveal,
       bridge,
       contextMenu,
+      libraryOffers,
+      addOfferedLibrary,
       addLibrary,
     };
   }
 
-  // A folder another space uses is one click away; a menu holding only
+  // A folder this computer offers is one click away; a menu holding only
   // Choose folder… would stand between the button and the picker.
   describe("adding from the button", () => {
     const button = () => document.createElement("button");
-    const offer = (space: string, id: string, label: string) => ({ space, id, label, path: `/media/${id}` });
+    const offer = (space: string | undefined, id: string, label: string): LibraryOffer => ({
+      ...(space === undefined ? {} : { space }),
+      id,
+      label,
+      path: `/media/${id}`,
+    });
 
-    it("opens the picker straight away when no other space has a folder to offer", async () => {
-      const { bridge, contextMenu, addLibrary } = manager();
+    it("opens the picker straight away when nothing is on offer", async () => {
+      const { bridge, contextMenu, libraryOffers, addLibrary } = manager();
       await addLibrary(button());
-      expect(bridge.libraryOffers).toHaveBeenCalledOnce();
+      expect(libraryOffers).toHaveBeenCalledOnce();
       expect(contextMenu.open).not.toHaveBeenCalled();
       expect(bridge.addLibrary).toHaveBeenCalledWith();
     });
 
-    it("offers the folders other spaces use above Choose folder…, adding a pick by its space and id", async () => {
-      const { bridge, contextMenu, addLibrary, reveal } = manager();
-      vi.mocked(bridge.libraryOffers).mockResolvedValueOnce([
-        offer("spc_a", "personas", "Personas"),
-        offer("spc_b", "art", "Art"),
-      ]);
-      vi.mocked(bridge.addLibrary).mockResolvedValueOnce({
-        id: "personas",
-        label: "Personas",
-        path: "/media/personas",
-        access: "read-only",
-        copilot: "none",
-      });
+    it("offers this computer's folders above Choose folder…, adding a pick by its space and id", async () => {
+      const { bridge, contextMenu, addOfferedLibrary, libraryOffers, addLibrary, reveal } = manager();
+      libraryOffers.mockResolvedValueOnce([offer("spc_a", "personas", "Personas"), offer(undefined, "art", "Art")]);
       const anchor = button();
       await addLibrary(anchor);
 
@@ -941,29 +952,50 @@ describe("createLibraryManager", () => {
       ]);
 
       await items[0].run?.(context, undefined);
-      expect(bridge.addLibrary).toHaveBeenLastCalledWith({ space: "spc_a", id: "personas" });
+      expect(addOfferedLibrary).toHaveBeenLastCalledWith({ space: "spc_a", id: "personas" });
       expect(reveal).toHaveBeenCalledWith("personas");
+      await items[1].run?.(context, undefined);
+      expect(addOfferedLibrary).toHaveBeenLastCalledWith({ space: undefined, id: "art" });
+      expect(bridge.addLibrary).not.toHaveBeenCalled();
       await items[2].run?.(context, undefined);
       expect(bridge.addLibrary).toHaveBeenLastCalledWith();
     });
 
+    // A browser has no picker: the menu offers what this computer knows,
+    // and with nothing says how to put a folder on offer.
+    it("offers only this computer's folders with no bridge, and says how to add one when there are none", async () => {
+      const withOffers = manager({ withBridge: false });
+      withOffers.libraryOffers.mockResolvedValueOnce([offer(undefined, "art", "Art")]);
+      await withOffers.addLibrary(button());
+      const offered = (withOffers.contextMenu.open.mock.calls[0][0] as MenuOpenOptions).items ?? [];
+      expect(offered.map((item) => item.label)).toEqual(["Art"]);
+
+      const none = manager({ withBridge: false });
+      await none.addLibrary(button());
+      const hint = (none.contextMenu.open.mock.calls[0][0] as MenuOpenOptions).items ?? [];
+      expect(hint).toEqual([
+        { label: "No folders to add yet", description: "Add one with pragma library add <folder>" },
+      ]);
+      expect(none.bridge.addLibrary).not.toHaveBeenCalled();
+    });
+
     it("closes its menu when the button is clicked again, asking for nothing", async () => {
-      const { bridge, contextMenu, addLibrary } = manager();
+      const { bridge, contextMenu, libraryOffers, addLibrary } = manager();
       contextMenu.isOpen.mockReturnValueOnce(true);
       await addLibrary(button());
       expect(contextMenu.close).toHaveBeenCalledOnce();
-      expect(bridge.libraryOffers).not.toHaveBeenCalled();
+      expect(libraryOffers).not.toHaveBeenCalled();
       expect(bridge.addLibrary).not.toHaveBeenCalled();
     });
 
     it("says why an offer couldn't be added", async () => {
-      const { bridge, contextMenu, addLibrary, confirm } = manager();
-      vi.mocked(bridge.libraryOffers).mockResolvedValueOnce([offer("spc_a", "art", "Art")]);
-      vi.mocked(bridge.addLibrary).mockRejectedValueOnce(new Error("No other space on this computer has that library"));
+      const { contextMenu, libraryOffers, addOfferedLibrary, addLibrary, confirm } = manager();
+      libraryOffers.mockResolvedValueOnce([offer("spc_a", "art", "Art")]);
+      addOfferedLibrary.mockRejectedValueOnce(new Error("This computer has no such library to add"));
       await addLibrary(button());
       await (contextMenu.open.mock.calls[0][0] as MenuOpenOptions).items?.[0].run?.(context, undefined);
       expect(confirm).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Add library", message: "No other space on this computer has that library" }),
+        expect.objectContaining({ title: "Add library", message: "This computer has no such library to add" }),
       );
     });
   });

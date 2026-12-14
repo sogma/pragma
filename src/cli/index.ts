@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { pragmaVersion } from "../server/version.ts";
 import { registerDevCommand } from "./commands/dev.ts";
 import { registerInitCommand } from "./commands/init.ts";
+import { registerLibraryCommand } from "./commands/library.ts";
 import { registerPassphraseCommand } from "./commands/passphrase.ts";
 import { registerRunCommand } from "./commands/run.ts";
 import { registerSpaceCommand } from "./commands/space.ts";
@@ -17,6 +18,7 @@ export function createProgram(): Command {
 
   registerDevCommand(program);
   registerInitCommand(program);
+  registerLibraryCommand(program);
   registerPassphraseCommand(program);
   registerRunCommand(program);
   registerSpaceCommand(program);

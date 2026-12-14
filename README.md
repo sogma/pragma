@@ -74,6 +74,9 @@ Run each command as `pragma <command>`, or from a clone as `npm run pragma -- <c
 | `space add <folder>` | Add an existing folder to your spaces without changing it |
 | `space locate <id> <folder>` | Point a space at the folder it moved to, keeping its approvals and API tokens |
 | `space list` | List known spaces with their ids and folders |
+| `library add <folder>` | Offer a folder to every space's Add library menu, in the Libraries panel; `--label` names it |
+| `library list` | List the folders the Add library menu offers, with the spaces that use each |
+| `library remove <folder>` | Stop offering a folder you added; spaces that use it keep it |
 | `start [spacePath]` | Start the editor on the space you last opened, or ask you to create or open one; `--external-url` enables access through an HTTPS proxy, behind a passphrase |
 | `passphrase` | Save the passphrase for `start --external-url` |
 | `run <flow>` | Run a `.flow.html` graph without the editor and print its results; `--json` prints the whole run |

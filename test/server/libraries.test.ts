@@ -4,6 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type LibraryLocation, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { isAccess, libraryRows, mintLibraryId, readLibraries } from "../../src/server/libraries.ts";
+import { listLibraryFolder } from "../../src/server/libraryFolders.ts";
 import {
   addOfferedLibrary,
   addSpaceLibrary,
@@ -15,6 +16,7 @@ import {
   removeSpaceLibrary,
   setSpaceLibraryAccess,
   setSpaceLibraryCopilot,
+  UnofferedLibraryError,
 } from "../../src/server/spaceLibraries.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
@@ -255,8 +257,66 @@ describe("offering other spaces' libraries", () => {
     const otherId = register(other, { stills: { path: stills, access: "read-only" } });
     register(space);
     for (const from of [{ space: otherId, id: "nope" }, { space: "spc_nope", id: "stills" }, { path: stills }, {}]) {
-      await expect(addOfferedLibrary(space, from)).rejects.toThrow(/No other space on this computer has that library/);
+      await expect(addOfferedLibrary(space, from)).rejects.toThrow(/This computer has no such library to add/);
     }
+    expect(existsSync(path.join(space, "_libraries.json"))).toBe(false);
+  });
+});
+
+// What `pragma library add` puts on offer to every space, the remote-access
+// target's included, where other spaces' folders stay off the menu.
+describe("offering the folders on this computer's list", () => {
+  it("offers a listed folder with no space, its label winning over another space's for the same folder", () => {
+    listLibraryFolder(stills, "Stills");
+    const other = tempDir("pragma-libraries-other-");
+    declare(other, {
+      libraries: [
+        { id: "frames", label: "Frames" },
+        { id: "reels", label: "Reels" },
+      ],
+    });
+    const otherId = register(other, {
+      frames: { path: stills, access: "read-only" },
+      reels: { path: footage, access: "read-only" },
+    });
+    register(space);
+
+    expect(libraryOffers(space)).toEqual([
+      { space: otherId, id: "reels", label: "Reels", path: footage },
+      { id: "stills", label: "Stills", path: stills },
+    ]);
+    expect(libraryOffers(space, { otherSpaces: false })).toEqual([{ id: "stills", label: "Stills", path: stills }]);
+  });
+
+  it("leaves out a listed folder this space has, or that isn't there", () => {
+    listLibraryFolder(stills, "Stills");
+    listLibraryFolder(path.join(tmpdir(), "pragma-libraries-not-there"), "Gone");
+    declare(space, { libraries: [{ id: "mine", label: "Mine" }] });
+    register(space, { mine: { path: stills, access: "read-only" } });
+    expect(libraryOffers(space)).toEqual([]);
+  });
+
+  it("adds a listed folder read-only under the id the list gave it, named by that id alone", async () => {
+    listLibraryFolder(stills, "Film stills");
+    const spaceId = register(space);
+    expect(await addOfferedLibrary(space, { id: "film-stills" }, { otherSpaces: false })).toEqual({
+      id: "film-stills",
+      label: "Film stills",
+      path: stills,
+      access: "read-only",
+      copilot: "none",
+    });
+    expect(locations(spaceId)).toEqual({ "film-stills": { path: stills, access: "read-only" } });
+  });
+
+  it("refuses another space's folder where other spaces' folders aren't offered", async () => {
+    const other = tempDir("pragma-libraries-other-");
+    declare(other, { libraries: [{ id: "stills", label: "Stills" }] });
+    const otherId = register(other, { stills: { path: stills, access: "read-only" } });
+    register(space);
+    await expect(addOfferedLibrary(space, { space: otherId, id: "stills" }, { otherSpaces: false })).rejects.toThrow(
+      UnofferedLibraryError,
+    );
     expect(existsSync(path.join(space, "_libraries.json"))).toBe(false);
   });
 });

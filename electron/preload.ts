@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type {
   LibraryEntry,
-  LibraryOffer,
   LinkRequest,
   ListedSpace,
   MenuBarMenu,
@@ -45,14 +44,12 @@ contextBridge.exposeInMainWorld("pragmaElectron", {
   listSpaces: (): Promise<ListedSpace[]> => invoke("pragma:list-spaces"),
   appVersion: (): Promise<string> => invoke("pragma:app-version"),
   openSpace: (id: string): Promise<void> => invoke("pragma:open-space", id),
-  // Libraries. Adding or locating one names an absolute path outside the
-  // space, so — exactly like the space channels above — the folder only ever
-  // comes from the main process, never an HTTP route: a native picker, or an
-  // offer named by its space and library id. Permission, label and removal
-  // name no path and are routes instead.
-  libraryOffers: (): Promise<LibraryOffer[]> => invoke("pragma:library-offers"),
-  addLibrary: (from?: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry | undefined> =>
-    invoke("pragma:add-library", from),
+  // Libraries. Picking or locating one's folder names an absolute path
+  // outside the space, so, exactly like the space channels above, the folder
+  // comes from the main process's native picker, never an HTTP route. Adding
+  // an offered one, permission, label and removal name no path and are
+  // routes instead.
+  addLibrary: (): Promise<LibraryEntry | undefined> => invoke("pragma:add-library"),
   relocateLibrary: (id: string): Promise<string | undefined> => invoke("pragma:relocate-library", id),
   // The window's own controls, which Electron draws over the header on
   // Windows/Linux in the colours and height the page reports. The theme

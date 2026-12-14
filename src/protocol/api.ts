@@ -468,17 +468,22 @@ export interface LibraryRow extends Omit<LibraryEntry, "path"> {
   missing: boolean;
 }
 
-// A folder this computer located for another space's library: what adding a
-// library offers besides a picker, desktop app only. Picking one names it
-// back by `space` and `id`, never by its path, so a folder still reaches a
-// space only from the main process.
+// One of GET /api/space/library-offers: what adding a library offers besides
+// a picker. A folder on this computer's list of library folders, or, except
+// on the remote-access target, one this computer located for another
+// `space`'s library. Picking one names it back by `space` and `id`, never by
+// its path, so no request names a folder.
 export interface LibraryOffer {
-  space: string;
+  // Absent for a folder on this computer's list.
+  space?: string;
   id: string;
   label: string;
   description?: string;
   path: string;
 }
+
+// POST /api/space/libraries: the offer to add.
+export type AddLibraryRequestBody = Pick<LibraryOffer, "space" | "id">;
 
 // GET /api/space/libraries. `problem` says why a `_libraries.json` that
 // exists declares none.

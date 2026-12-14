@@ -32,7 +32,7 @@ import {
   updatesAutomatically,
   windowTheme,
 } from "../src/config/loadConfig.ts";
-import type { LibraryEntry, LibraryOffer, LinkRequest, Misspelling, SpellcheckLanguages } from "../src/protocol/api.ts";
+import type { LibraryEntry, LinkRequest, Misspelling, SpellcheckLanguages } from "../src/protocol/api.ts";
 import { hasPragmaScheme } from "../src/protocol/pragmaUrl.ts";
 import { scaffoldSpace } from "../src/protocol/scaffoldSpace.ts";
 import { type AgentEndpoint, createAgentEndpoint } from "../src/server/apiServer.ts";
@@ -46,9 +46,7 @@ import { newSpaceFolderIn } from "../src/server/rootedFiles.ts";
 import { startScheduledTasks } from "../src/server/scheduledTasks.ts";
 import { createServedSpace, type ServedSpace } from "../src/server/servedSpace.ts";
 import {
-  addOfferedLibrary,
   addSpaceLibrary,
-  libraryOffers,
   locateSpaceLibrary,
   moveLibrariesOntoSpaces,
   spaceLibrary,
@@ -405,34 +403,23 @@ ipcMain.handle("pragma:take-link", (event): LinkRequest | null => {
 
 // ---- Libraries
 //
-// Adding or locating a library names an absolute path outside the space, so
-// it happens here, from a native picker or a folder this host located for
-// another space, never in a route the remote-access target serves. Its other
-// writes — permission, label, removal — name no path and are ordinary routes
-// on every target. See docs/architecture.md's Document writes and reference integrity.
+// Picking or locating a library's folder names an absolute path outside the
+// space, so it happens here, from a native picker, never in a route the
+// remote-access target serves. Adding an offered one and its other writes,
+// permission, label, removal, name no path and are ordinary routes. See
+// docs/architecture.md's Document writes and reference integrity.
 
 async function pickLibraryFolder(): Promise<string | undefined> {
   const result = await dialog.showOpenDialog({ properties: ["openDirectory"] });
   return result.canceled ? undefined : result.filePaths[0];
 }
 
-ipcMain.handle("pragma:library-offers", (): LibraryOffer[] => {
+ipcMain.handle("pragma:add-library", async (): Promise<LibraryEntry | undefined> => {
   const spaceRoot = served?.root();
-  return spaceRoot === undefined ? [] : libraryOffers(spaceRoot);
+  if (spaceRoot === undefined) throw new Error("No space is open");
+  const picked = await pickLibraryFolder();
+  return picked ? addSpaceLibrary(spaceRoot, picked) : undefined;
 });
-
-// With `from`, the offer it names, looked up here again: the page names a
-// library another space has, never a folder.
-ipcMain.handle(
-  "pragma:add-library",
-  async (_event, from?: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry | undefined> => {
-    const spaceRoot = served?.root();
-    if (spaceRoot === undefined) throw new Error("No space is open");
-    if (from) return addOfferedLibrary(spaceRoot, from);
-    const picked = await pickLibraryFolder();
-    return picked ? addSpaceLibrary(spaceRoot, picked) : undefined;
-  },
-);
 
 // Points one of the space's libraries at its folder on this computer, keeping
 // its id, which every `lib:<id>/…` reference already written in the space is

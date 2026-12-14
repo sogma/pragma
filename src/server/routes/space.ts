@@ -14,6 +14,7 @@ import {
 } from "../../config/loadConfig.ts";
 import { isSkillAddress, isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
+  AddLibraryRequestBody,
   ClassRowsResponse,
   ContextPicksRequestBody,
   ContextPicksResponse,
@@ -30,7 +31,9 @@ import type {
   LibraryAccessRequestBody,
   LibraryCopilotRequestBody,
   LibraryDescriptionRequestBody,
+  LibraryEntry,
   LibraryLabelRequestBody,
+  LibraryOffer,
   LocalSortRequestBody,
   RootPathsResponse,
   SpaceChangesResponse,
@@ -98,14 +101,17 @@ import { listSites } from "../sites.ts";
 import { skillFilePath } from "../skills.ts";
 import { currentRevision } from "../spaceFiles.ts";
 import {
+  addOfferedLibrary,
   COPILOT_ABOVE_ACCESS,
   describeSpaceLibrary,
+  libraryOffers,
   relabelSpaceLibrary,
   removeSpaceLibrary,
   setSpaceLibraryAccess,
   setSpaceLibraryCopilot,
   spaceLibrary,
   UnknownLibraryError,
+  UnofferedLibraryError,
 } from "../spaceLibraries.ts";
 import { registeredSpaces, spaceRef } from "../spaceList.ts";
 import { searchSpaceContent } from "../spaceSearch.ts";
@@ -344,18 +350,46 @@ export function mountSpaceRoutes(
     return c.json<SpaceSiteEntry[]>(sites);
   });
 
-  // The Libraries panel's list. No route here adds or locates a library:
-  // both name a filesystem path, which the remote-access target must never
-  // accept (docs/architecture.md's Document writes and reference integrity).
-  app.all("/api/space/libraries", (c) => {
-    // Explicitly GET-only, unlike the read-only routes above it that leave
-    // app.all unguarded: a write arriving at the listing has to be refused
-    // outright rather than silently answered with it.
+  // A refusal from the space's libraries, as the status that says why.
+  const libraryRefusal = (c: Context, error: unknown) => {
+    const message = error instanceof Error ? error.message : "Internal error";
+    if (error instanceof UnknownLibraryError || error instanceof UnofferedLibraryError) return c.text(message, 404);
+    if (error instanceof EntryListFileError) return c.text(message, 409);
+    return c.text(message, 500);
+  };
+
+  // Other spaces' folders stay on this computer: the remote-access target
+  // offers only those its user listed for every space.
+  const offering = { otherSpaces: ownMachine };
+
+  // The Libraries panel's list, and adding a library from an offer. No route
+  // takes a folder: picking or locating one names a filesystem path, which
+  // the remote-access target must never accept (docs/architecture.md's
+  // Document writes and reference integrity).
+  app.all("/api/space/libraries", async (c) => {
+    if (c.req.method === "POST") {
+      const body = (await c.req.json().catch(() => ({}))) as Incoming<AddLibraryRequestBody>;
+      if (typeof body.id !== "string" || (body.space !== undefined && typeof body.space !== "string")) {
+        return c.text("Expected an offer's id, and its space's when it has one", 400);
+      }
+      try {
+        return c.json<LibraryEntry>(await addOfferedLibrary(spaceRoot, body, offering), 201);
+      } catch (error) {
+        return libraryRefusal(c, error);
+      }
+    }
+    // A write arriving at the listing has to be refused outright rather than
+    // silently answered with it.
     if (c.req.method !== "GET") return c.body(null, 405);
 
     // An unreachable root is a state, not an error: the row still lists,
     // so its ⋮ menu and Locate stay reachable.
     return c.json<SpaceLibrariesResponse>(libraryRows(spaceRoot));
+  });
+
+  app.all("/api/space/library-offers", (c) => {
+    if (c.req.method !== "GET") return c.body(null, 405);
+    return c.json<LibraryOffer[]>(libraryOffers(spaceRoot, offering));
   });
 
   // One library's tree. `:id` is looked up among the space's libraries
@@ -501,14 +535,6 @@ export function mountSpaceRoutes(
       throw error;
     }
   });
-
-  // A refusal from the space's libraries, as the status that says why.
-  const libraryRefusal = (c: Context, error: unknown) => {
-    const message = error instanceof Error ? error.message : "Internal error";
-    if (error instanceof UnknownLibraryError) return c.text(message, 404);
-    if (error instanceof EntryListFileError) return c.text(message, 409);
-    return c.text(message, 500);
-  };
 
   // Sets one library's access. Takes an id the space declares and one of
   // two words, never a path, so it is safe on every target — the footing

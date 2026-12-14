@@ -23,6 +23,7 @@ import {
   type CopilotAccess,
   deleteLibrary,
   fetchLibraryFolder,
+  fetchLibraryOffers,
   fetchLibraryTree,
   type LibraryEntry,
   type LibraryOffer,
@@ -30,6 +31,7 @@ import {
   postLibraryCopilot,
   postLibraryDescription,
   postLibraryLabel,
+  postLibraryOffer,
   type SpaceLibrariesResponse,
   type SpaceTreeNode,
 } from "../../core/apiClient.ts";
@@ -99,11 +101,9 @@ export interface LibrariesViewDeps {
   createTree: (listPath: string) => TreeView;
   showExtensions: () => boolean;
   createMenuButton: (label: string, target: ListItemTarget) => HTMLButtonElement;
-  // Adds a library from the button it is handed, which a menu of the folders
-  // other spaces use opens under. Injected rather than imported because
-  // adding one means picking a
-  // folder outside the space, which only the Electron shell can do — absent
-  // here on every other target, which is what leaves the button off.
+  // Adds a library from the button it is handed, which the add menu opens
+  // under. Injected, so the panel's tests drive it without a server; absent,
+  // the button isn't drawn.
   addLibrary?: (anchor: HTMLElement) => Promise<void>;
   // Shared with the space tree: one store, keyed by rooted path, which is
   // also what knows a library folder starts collapsed.
@@ -602,8 +602,7 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
 // The Electron preload bridge's library half, when running in the desktop
 // app; absent everywhere else, which is what leaves these actions off.
 export interface LibraryLocationBridge {
-  libraryOffers(): Promise<LibraryOffer[]>;
-  addLibrary(from?: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry | undefined>;
+  addLibrary(): Promise<LibraryEntry | undefined>;
   relocateLibrary(id: string): Promise<string | undefined>;
 }
 
@@ -617,9 +616,11 @@ export interface LibraryManagerDeps {
   bridge?: LibraryLocationBridge;
   // Opens the add button's menu.
   contextMenu: Pick<ContextMenuService, "open" | "close" | "isOpen">;
-  // The writes that name no path — routes on every target.
-  // Injected like the library list fetch, so the panel's tests drive them
-  // without a server.
+  // The add menu's folders, and the writes that name no path: routes on
+  // every target. Injected like the library list fetch, so the panel's tests
+  // drive them without a server.
+  libraryOffers(): Promise<LibraryOffer[]>;
+  addOfferedLibrary(offer: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry>;
   setLibraryAccess(id: string, access: Access): Promise<void>;
   setLibraryCopilot(id: string, copilot: CopilotAccess): Promise<void>;
   setLibraryLabel(id: string, label: string): Promise<void>;
@@ -640,11 +641,11 @@ export interface LibraryManagerDeps {
 }
 
 export interface LibraryManager {
-  /** Adds a library, then shows it open in the panel: one another space
-   * uses, from a menu under `anchor`, or a folder from the native picker,
-   * which opens straight away when no other space has one to offer. The
-   * Libraries panel's add button runs this; a no-op with no bridge, which is
-   * also when the button isn't drawn. */
+  /** Adds a library, then shows it open in the panel: a folder this
+   * computer offers, from a menu under `anchor`, or one from the native
+   * picker, which opens straight away when nothing is on offer. With no
+   * bridge there is no picker, and the menu says how to put a folder on
+   * offer. The Libraries panel's add button runs this. */
   addLibrary(anchor?: HTMLElement): Promise<void>;
 }
 
@@ -683,26 +684,28 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
   }
 
   async function addLibrary(anchor?: HTMLElement): Promise<void> {
-    const bridge = deps.bridge;
-    if (!bridge) return;
     if (anchor && deps.contextMenu.isOpen(anchor)) return deps.contextMenu.close();
+    const bridge = deps.bridge;
+    const pick = bridge && (() => add(() => bridge.addLibrary()));
+    const offers = anchor ? await deps.libraryOffers().catch((): LibraryOffer[] => []) : [];
     // A menu of one choice would only stand between the button and the
     // picker, so with nothing on offer the picker opens straight away.
-    const offers = anchor ? await bridge.libraryOffers().catch((): LibraryOffer[] => []) : [];
-    if (!anchor || offers.length === 0) return add(() => bridge.addLibrary());
+    if (pick && (!anchor || offers.length === 0)) return pick();
+    if (!anchor) return;
+    const offered = offers.map((offer) => ({
+      label: offer.label,
+      description: offer.path,
+      group: "offers",
+      run: () => add(() => deps.addOfferedLibrary({ space: offer.space, id: offer.id })),
+    }));
+    const choose = pick ? [{ label: "Choose folder…", group: "picker", run: pick }] : [];
+    // With no picker, a folder is put on offer only at the command line.
+    const hint = { label: "No folders to add yet", description: "Add one with pragma library add <folder>" };
     deps.contextMenu.open({
       anchor,
       align: "end",
       ariaLabel: "Add library",
-      items: [
-        ...offers.map((offer) => ({
-          label: offer.label,
-          description: offer.path,
-          group: "offers",
-          run: () => add(() => bridge.addLibrary({ space: offer.space, id: offer.id })),
-        })),
-        { label: "Choose folder…", group: "picker", run: () => add(() => bridge.addLibrary()) },
-      ],
+      items: offers.length > 0 ? [...offered, ...choose] : [hint],
     });
   }
 
@@ -857,6 +860,8 @@ export interface LibrariesPanelDeps
       | "reveal"
       | "revealFolder"
       | "revealFile"
+      | "libraryOffers"
+      | "addOfferedLibrary"
       | "setLibraryAccess"
       | "setLibraryCopilot"
       | "setLibraryLabel"
@@ -874,8 +879,9 @@ export interface LibrariesPanelDeps
  * action re-reads the panel.
  *
  * With no bridge there is no native picker to name a folder outside the
- * space, so the add button isn't drawn and Locate doesn't apply; Properties
- * and Remove need no path and are offered everywhere. */
+ * space, so the add menu offers only folders this computer already knows and
+ * Locate doesn't apply; Properties and Remove need no path and are offered
+ * everywhere. */
 export function createLibrariesPanel(deps: LibrariesPanelDeps): LibrariesView {
   const view = createLibrariesView({
     ...deps,
@@ -901,10 +907,12 @@ export function createLibrariesPanel(deps: LibrariesPanelDeps): LibrariesView {
     // action's own menu is gone by the time the call settles, so there is
     // nowhere in the panel to put it.
     notify: (message) => window.alert(message),
-    addLibrary: deps.bridge && ((anchor) => manager.addLibrary(anchor)),
+    addLibrary: (anchor) => manager.addLibrary(anchor),
   });
   const manager = createLibraryManager({
     ...deps,
+    libraryOffers: fetchLibraryOffers,
+    addOfferedLibrary: postLibraryOffer,
     setLibraryAccess: postLibraryAccess,
     setLibraryCopilot: postLibraryCopilot,
     setLibraryLabel: postLibraryLabel,

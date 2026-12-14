@@ -25,6 +25,10 @@ export interface PragmaGlobalConfig {
   // An install-wide list of libraries, which no host writes: a host moves
   // each onto the spaces that name it before serving one (spaceLibraries.ts).
   libraries?: Pick<LibraryEntry, "id" | "label" | "path" | "access">[];
+  // Folders any space may add as a library from its Add library menu, kept
+  // by `pragma library add`. Unlike `libraries` above, a folder here is in no
+  // space until one adds it.
+  libraryFolders?: LibraryFolder[];
   // Electron-only; the CLI never reads it. The window's normal size and
   // place, kept while it is maximized or full screen, and whether it was.
   windowBounds?: { width: number; height: number; x?: number; y?: number; maximized?: true; fullScreen?: true };
@@ -136,14 +140,23 @@ export interface SpaceRecord {
   libraries?: Record<string, LibraryLocation>;
 }
 
-// One library's folder on this machine, and what Pragma may do there.
-// Locating or relocating one is Electron-only (docs/architecture.md's Document
-// writes and reference integrity).
+// One library's folder on this machine, and what Pragma may do there. Only
+// a native picker or a folder this host already knows locates one
+// (docs/architecture.md's Document writes and reference integrity).
 export interface LibraryLocation {
   path: string;
   access: Access;
   // What the copilot may do there. Absent is none, never read as a default.
   copilot?: Access;
+}
+
+// One folder on this computer's list of library folders. A space adding it
+// keeps `id` where that is free there, so a `lib:` link copied between two
+// spaces that added it still resolves.
+export interface LibraryFolder {
+  id: string;
+  label: string;
+  path: string;
 }
 
 // One entry in PragmaGlobalConfig.modelProviders: a connection (kind + endpoint +

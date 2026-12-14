@@ -3157,12 +3157,14 @@ describe("API contract — libraries", () => {
     }
   });
 
-  it("refuses every method but GET on the library routes", async () => {
-    for (const url of [
-      `${testServer.baseUrl}/api/space/libraries`,
-      `${testServer.baseUrl}/api/space/libraries/lib/tree`,
-    ]) {
-      for (const method of ["POST", "PUT", "DELETE"]) {
+  // A POST to the list adds an offered library; nothing else writes there.
+  it("refuses every method but GET on the library routes, and POST on the list", async () => {
+    for (const [url, methods] of [
+      [`${testServer.baseUrl}/api/space/libraries`, ["PUT", "DELETE"]],
+      [`${testServer.baseUrl}/api/space/libraries/lib/tree`, ["POST", "PUT", "DELETE"]],
+      [`${testServer.baseUrl}/api/space/library-offers`, ["POST", "PUT", "DELETE"]],
+    ] as const) {
+      for (const method of methods) {
         const res = await fetch(url, { method, body: method === "DELETE" ? undefined : "{}" });
         expect(res.status, `${method} ${url}`).toBe(405);
       }

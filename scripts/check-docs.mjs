@@ -33,7 +33,7 @@ const SIZE_LIMITS = {
   "protocol.md": 120_081,
   "flow-nodes.md": 46_804,
   "publishing.md": 17_900,
-  "deployment.md": 10_660,
+  "deployment.md": 10_980,
   "README.md": 6_000,
 };
 const DEFAULT_LIMIT = 24_000;

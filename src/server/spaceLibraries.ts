@@ -2,9 +2,10 @@
 // time against the file as it stands, as `_tags.json` is, and each library's
 // folder and access on the space's registry entry.
 //
-// A folder comes only from Electron's main process, picked there or one this
-// host located for another space, never from a request (docs/architecture.md's
-// Document writes and reference integrity).
+// A folder comes only from Electron's main process's picker, this computer's
+// list of library folders, or another space this host located it for, never
+// from a request (docs/architecture.md's Document writes and reference
+// integrity).
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -31,11 +32,15 @@ import {
   readLibraries,
   readLibrariesFile,
 } from "./libraries.ts";
+import { byLabel, listedLibraryFolders } from "./libraryFolders.ts";
 import { changeEntryListFile } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 
 /** A library id the space doesn't declare. */
 export class UnknownLibraryError extends Error {}
+
+/** An offer to add a library that this host isn't making. */
+export class UnofferedLibraryError extends Error {}
 
 function declaredLibraries(spaceRoot: string) {
   const { file, problem } = readLibrariesFile(spaceRoot);
@@ -126,39 +131,44 @@ export async function addSpaceLibrary(
   return library;
 }
 
-/** The folders this host located for other spaces' libraries, each once and
- * there now, that the space at `spaceRoot` hasn't got: what adding a library
- * offers besides a picker, by label. Each keeps the id, label and
- * description it has in the first space found holding it. */
-export function libraryOffers(spaceRoot: string): LibraryOffer[] {
+/** What adding a library offers besides a picker, by label: each folder there
+ * now that the space at `spaceRoot` hasn't got, once, from this computer's
+ * list under its label there, then, unless `otherSpaces` is false, from the
+ * libraries this host located for other spaces, under the id, label and
+ * description of the first space found holding it. */
+export function libraryOffers(spaceRoot: string, { otherSpaces = true } = {}): LibraryOffer[] {
   const config = loadGlobalConfig();
   const here = findSpaceId(config, spaceRoot);
   const held = new Set(readLibraries(spaceRoot).map((library) => library.path));
   const offers: LibraryOffer[] = [];
-  for (const [space, record] of Object.entries(config.spaces ?? {})) {
+  const offer = (candidate: LibraryOffer) => {
+    if (held.has(candidate.path) || offers.some(({ path: offered }) => offered === candidate.path)) return;
+    if (existsSync(candidate.path)) offers.push(candidate);
+  };
+  for (const { id, label, path: folder } of listedLibraryFolders(config)) offer({ id, label, path: folder });
+  for (const [space, record] of otherSpaces ? Object.entries(config.spaces ?? {}) : []) {
     if (space === here || !existsSync(record.path)) continue;
     for (const { id, label, description, path: folder } of readLibraries(record.path)) {
-      if (held.has(folder) || offers.some((offer) => offer.path === folder) || !existsSync(folder)) continue;
-      offers.push({ space, id, label, ...(description ? { description } : {}), path: folder });
+      offer({ space, id, label, ...(description ? { description } : {}), path: folder });
     }
   }
-  return offers.sort(
-    (a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }) || a.path.localeCompare(b.path),
-  );
+  return offers.sort(byLabel);
 }
 
-/** Adds the library an offer names, by its space's id and its own: the same
- * folder, label and description, and the same id where that is free here, so
- * a link copied from the other space still resolves. Read-only, as any new
- * library starts, whatever the other space allows. */
+/** Adds the library an offer names, by its space's id, none for one on this
+ * computer's list, and its own: the same folder, label and description, and
+ * the same id where that is free here, so a link copied from another space
+ * that has it still resolves. Read-only, as any new library starts, whatever
+ * another space allows. */
 export async function addOfferedLibrary(
   spaceRoot: string,
   from: { space?: unknown; id?: unknown },
+  { otherSpaces = true } = {},
 ): Promise<LibraryEntry> {
-  const offer = libraryOffers(spaceRoot).find(
+  const offer = libraryOffers(spaceRoot, { otherSpaces }).find(
     (candidate) => candidate.space === from.space && candidate.id === from.id,
   );
-  if (offer === undefined) throw new Error("No other space on this computer has that library");
+  if (offer === undefined) throw new UnofferedLibraryError("This computer has no such library to add");
   const { id, label, description } = offer;
   return addSpaceLibrary(spaceRoot, offer.path, { id, label, description });
 }

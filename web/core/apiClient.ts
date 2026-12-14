@@ -10,6 +10,7 @@ import { isSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   Access,
   ActivityResponse,
+  AddLibraryRequestBody,
   AddRowResponse,
   AdoptSkillRequest,
   ApiSettingsRequestBody,
@@ -619,9 +620,22 @@ export async function fetchLibraryFolder(
   };
 }
 
+/** What adding a library offers besides a picker. */
+export async function fetchLibraryOffers(): Promise<LibraryOffer[]> {
+  return request<LibraryOffer[]>("/api/space/library-offers", { fallback: "Failed to load the libraries to add" });
+}
+
 // The library writes that name no path, so they are routes on every
 // target rather than Electron channels, like the space registry's own label
-// and forget routes.
+// and forget routes. An offer is named by its space and id, never its folder.
+export async function postLibraryOffer(offer: AddLibraryRequestBody): Promise<LibraryEntry> {
+  return request<LibraryEntry>("/api/space/libraries", {
+    method: "POST",
+    body: { space: offer.space, id: offer.id } satisfies AddLibraryRequestBody,
+    fallback: "Failed to add the library",
+  });
+}
+
 export async function postLibraryAccess(id: string, access: Access): Promise<void> {
   await requestVoid(`/api/space/libraries/${encodeURIComponent(id)}/access`, {
     method: "POST",
@@ -689,12 +703,11 @@ export interface PragmaElectronBridge {
   appVersion(): Promise<string>;
   openSpace(id: string): Promise<void>;
   // The Libraries panel's folder-naming actions: a library's folder is a
-  // path outside the space, so adding or locating one happens in the main
-  // process, from a native picker or, with `from`, the offer it names.
-  // Permission, label and removal name no path and are HTTP routes instead.
-  // Each resolves to undefined when the picker is cancelled.
-  libraryOffers(): Promise<LibraryOffer[]>;
-  addLibrary(from?: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry | undefined>;
+  // path outside the space, so picking or locating one happens in the main
+  // process, from a native picker. Adding an offered one, permission, label
+  // and removal name no path and are HTTP routes instead. Each resolves to
+  // undefined when the picker is cancelled.
+  addLibrary(): Promise<LibraryEntry | undefined>;
   relocateLibrary(id: string): Promise<string | undefined>;
   // The header's colours (CSS rgb()) and height in DIPs, for the window's own
   // controls that Electron draws over it on Windows and Linux.
