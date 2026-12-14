@@ -89,6 +89,7 @@ describe("document kinds", () => {
 
   it("splits a compound extension whatever its case, keeping it as written", () => {
     expect(splitDocumentName("Budget.Table.HTML")).toEqual({ stem: "Budget", extension: ".Table.HTML" });
+    expect(splitDocumentName("poster.canvas.html")).toEqual({ stem: "poster", extension: ".canvas.html" });
   });
 });
 

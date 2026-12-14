@@ -564,8 +564,8 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       }
       return { links: entry.links.map(({ form, raw }) => ({ form, raw })), embeds: entry.embeds ?? [] };
     },
-    // A note's entry is as the check just read it; a Table's, Class's or
-    // Flow's tags are read here, as no other question needs them.
+    // A note's entry is as the check just read it; a Table's, Class's,
+    // Flow's or Canvas's tags are read here, as no other question needs them.
     async tagged(root) {
       const state = await checked(root).state;
       const found: TaggedDocument[] = [];

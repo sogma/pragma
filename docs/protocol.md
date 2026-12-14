@@ -11,7 +11,7 @@ Copyright © 2026 SGM DevNet LLC and contributors. This document and the Flow no
 | [Scope and foundations](#scope-and-foundations) | Document identity, portable tools, host state, and model independence |
 | [Shared document rules](#shared-document-rules) | Safe writes, names, frontmatter, titles, descriptions, tags, and folder order |
 | [Addressing and context](#addressing-and-context) | Spaces and libraries, links, scopes, project context, presets, and templates |
-| [Document formats](#document-formats) | HTML storage, Text, Tables, Classes, Applets, and Flows |
+| [Document formats](#document-formats) | HTML storage, Text, Tables, Classes, Applets, Flows, and Canvases |
 | [Execution and authority](#execution-and-authority) | Grants, capability digests, wired access, execution, toolkits, and document writes |
 | [Reference implementation](#reference-implementation) | Configuration choices and the source map for Pragma's own host |
 
@@ -34,6 +34,7 @@ A file's **document kind** is decided by extension alone, in any case, never by 
 | Class | `.class.html` | HTML | host-rendered views of its rows |
 | Applet | `.applet.html` | HTML + embedded manifest | the Applet's own sandboxed markup |
 | Flow | `.flow.html` | HTML + embedded graph | host-rendered node graph |
+| Canvas | `.canvas.html` | HTML + linked images | host-drawn stack of layers |
 
 ### Document identity
 
@@ -79,13 +80,15 @@ These rules apply across document kinds. The sections cover [versions and safe w
 
 ### Format versions and safe writes
 
-Each format carries a version field — `data-format-version` on the root element where Pragma owns the markup (`.table.html`, `.class.html`, `.flow.html`), manifest `version` where the author does (`.applet.html`). A missing value defaults to `1.0`. An author's own version for a document, distinct from the format's, exists only as an Applet's manifest `meta.version`.
+Each format carries a version field — `data-format-version` on the root element where Pragma owns the markup (`.table.html`, `.class.html`, `.flow.html`, `.canvas.html`), manifest `version` where the author does (`.applet.html`). A missing value defaults to `1.0`. An author's own version for a document, distinct from the format's, exists only as an Applet's manifest `meta.version`.
 
 The version check protecting a write is distinct from migration. No automatic migration is defined; a Flow's `typeVersion` records its node type's version (see [Graph shape](#graph-shape)).
 
 #### Reading and write protection
 
 A reader never rejects an unrecognized version — the format degrades gracefully, and a file from a newer implementation stays readable. But Table, Class and Flow are re-serialized whole on every save, from a model built out of what the writer could parse, so writing one back silently discards the rest. A host therefore **must not save over a document it could not fully read** — present it read-only instead. That is one whose major exceeds the one the host writes, or a non-blank file it cannot parse at all: no `data-format` root naming its kind, or a Flow graph block that is not valid JSON. Compare **majors only** — a newer minor is additive, and a version that doesn't parse as a number is not newer. A blank file is a new document and opens editable. An Applet needs no guard, since its save persists the author's raw HTML rather than re-serializing a parsed model.
+
+A Canvas is patched, never re-serialized, and [Writing a canvas](#writing-a-canvas) says when one is read-only.
 
 #### Empty and malformed files
 
@@ -131,7 +134,7 @@ A host that shows a document's title derives it by these rules, so independent i
 | Kind | Title | Fallback |
 |---|---|---|
 | Markdown | Plain text of an opening level-1 heading, ATX or Setext, after any frontmatter | Base filename without its extension |
-| Table, Class, Flow | `<head><title>` | Base filename without its extension |
+| Table, Class, Flow, Canvas | `<head><title>` | Base filename without its extension |
 | Applet | Manifest `meta.name` | Base filename without its extension |
 | Other text kinds | The kind's own title convention, such as a Fountain title page | The kind's convention applies |
 
@@ -145,7 +148,7 @@ A **description** is a one-line account a host may show beside a file's or libra
 
 - Markdown: a non-empty string in frontmatter `description`.
 - Fountain: the first `=` synopsis line containing text outside a boneyard, note, or title page. Insert a new synopsis at the top, below any title page.
-- Table, Class, Flow: [metadata](#metadata) `description`.
+- Table, Class, Flow, Canvas: [metadata](#metadata) `description`.
 - Applet: manifest `meta.description`.
 - Library: its `_libraries.json` entry's `description`.
 - Folder: its `README.md`'s description. Other files have none.
@@ -166,7 +169,7 @@ Two tags that differ only by case or by canonically equivalent Unicode are one t
 
 - **Document tags** — the open document's frontmatter `tags:` field: a list's text items, or a lone text value. `tags` is the one key a host may treat as list-shaped regardless of its current value; that is a rendering hint only, and the frontmatter parser stays schema-less.
 - **Inline tags** — the `#tags` a Markdown document writes in its text, which with its frontmatter's are one list, no record kept of which is which. A tag is `#` and a name, at the start of a line or after whitespace, the name running on while its characters are a name's. A tag is kept as written. A `#` in code, math, a link, a wikilink, a URL or HTML starts no tag, and frontmatter is not text. A Fountain screenplay has none, since its `#` opens a section.
-- **Table, Class and Flow tags** — the `tags` in its [metadata](#metadata).
+- **Table, Class, Flow and Canvas tags** — the `tags` in its [metadata](#metadata).
 
 A declared tag is suggested, never required: any tag name can be written.
 
@@ -404,7 +407,7 @@ The shared envelope and each document kind define what is stored, how it is read
 
 ### Pragma Open Document Format
 
-[Tables](#tables), [Classes](#classes), and [Flows](#flows) use a shared HTML envelope with semantic markup, typed data, and metadata. Additional kinds needing structured, diffable storage should use this format before defining another. Its text remains inspectable and editable, and its semantic HTML remains legible in a browser or preview without a Pragma handler. HTML parsing tolerates imperfect markup; native elements such as `<table>` and `<dl>` retain their ordinary meaning.
+[Tables](#tables), [Classes](#classes), [Flows](#flows), and [Canvases](#canvases) use a shared HTML envelope with semantic markup, typed data, and metadata. Additional kinds needing structured, diffable storage should use this format before defining another. Its text remains inspectable and editable, and its semantic HTML remains legible in a browser or preview without a Pragma handler. HTML parsing tolerates imperfect markup; native elements such as `<table>` and `<dl>` retain their ordinary meaning.
 
 Types and metadata use `data-*` attributes. Embedded JSON, including an Applet's manifest and a Flow's graph, lives in an inert `<script type="application/json">` block: it is parsed, never executed. A literal `</script>` inside the JSON is stored as `<\/script`.
 
@@ -412,7 +415,7 @@ The [format-version and safe-write rules](#format-versions-and-safe-writes) appl
 
 #### Metadata
 
-A Table, Class or Flow says what it is about in a `<dl data-role="metadata">` block in its `<body>`, as a Markdown document does in its frontmatter:
+A Table, Class, Flow or Canvas says what it is about in a `<dl data-role="metadata">` block in its `<body>`, as a Markdown document does in its frontmatter:
 
 ```html
 <dl data-role="metadata">
@@ -942,6 +945,66 @@ A Flow has two views over the same graph: the **graph** and **App mode**, a form
 - The host determines cell heights, gaps, and defaults, and may cap `rows`. A host presenting App mode as a list may ignore sizes.
 - Sizes never reorder a run's inputs or results.
 
+### Canvases
+
+A **Canvas** is a layered picture: images stacked over one another, each linked from a file elsewhere in the space or a library. The file draws itself in a browser, and a host flattens it into one picture.
+
+#### Canvas storage
+
+`.canvas.html`, one file per Canvas.
+
+```html
+<!DOCTYPE html>
+<html data-format="canvas" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Poster</title>
+  <style>
+ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; isolation: isolate; }
+ol[data-role="layers"] > li { position: absolute; margin: 0; padding: 0; }
+ol[data-role="layers"] > li > img { display: block; max-width: none; }
+</style>
+</head>
+<body>
+
+  <dl data-role="metadata">
+  </dl>
+
+  <ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px">
+    <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>
+    <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>
+  </ol>
+
+</body>
+</html>
+```
+
+- **`<html data-format>`** must be `"canvas"`; otherwise the file reads as empty and, unless blank, read-only. `data-format-version` follows [Format versions and safe writes](#format-versions-and-safe-writes). A blank file is a new canvas with no layers, its size the host's to pick.
+- **`<head><title>`** is its display name, and **`<dl data-role="metadata">`** holds its [metadata](#metadata).
+- **The first `<style>` in `<head>`** is the stylesheet above, the same text in every canvas.
+- **`<ol data-role="layers">`** is the canvas: `data-width` and `data-height` its size in whole pixels, each `<li>` a layer, top layer first.
+
+#### Canvas layers
+
+A layer is an image drawn at its own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`. The canvas crops what lies outside its size, and keeps it.
+
+- **`data-src`** is a raster image's path, written as any [link](#links) is and read from the canvas's folder. A layer whose image isn't there draws as nothing.
+- **`data-name`** is the layer's name; without one, its image's file name without the extension.
+- **`data-x`** and **`data-y`** are whole pixels, may be negative, and default to `0`; **`data-opacity`** runs from `0` to `1` and defaults to `1`.
+- **`data-kind`**, when written, is `image`.
+
+Layers composite bottom first, each over what lies beneath with normal blending at its opacity, in 8-bit sRGB, over transparency.
+
+**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites each layer's `style` (`left`, `top`, `opacity` below 1, and `z-index` counting from 1 at the bottom), its `<img src>` (relative from the canvas's folder for an image in the canvas's own root, absent for a library's) and the list's `style` (its size). A reader never reads them, and editing them by hand does nothing.
+
+#### Writing a canvas
+
+**A save patches the file and re-serializes nothing.** What a save didn't change keeps its bytes: an untouched element keeps its text, and an edited one keeps every attribute it didn't change, unknown ones included, where and as written. A changed value is replaced where it stands; an added `data-*` goes before `style`.
+
+**What a host can't draw opens the canvas read-only**, with a notice naming the layer: a `data-*` name this section doesn't define, or a value it doesn't allow, on the layer list or a layer; a `data-kind` other than `image`; a size that isn't two whole numbers; a newer major version. Any other attribute, and any metadata key, leaves it editable and survives. So does a layer whose image is missing.
+
+**Export names what it leaves out.** Before a host writes a picture of a canvas, it names each visible layer it can't draw or can't find.
+
 ### LUTs
 
 A LUT is a 3D color lookup table in the Cube format. Keyword lines come first: `LUT_3D_SIZE` gives the points along each axis, `TITLE` a name, and `DOMAIN_MIN` and `DOMAIN_MAX` each channel's input range, 0 to 1 unless given (`LUT_3D_INPUT_RANGE` gives one range for all three). Then comes one row of three numbers, red, green and blue, per point of the cube, red changing fastest, then green, then blue. A line starting `#` is a comment, and a keyword a host doesn't read is passed over.
@@ -1113,6 +1176,7 @@ The source map below is the only part of this document that names implementation
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
+| Canvas read, patching write, derived `style` and `src` | `src/protocol/canvasFile.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |

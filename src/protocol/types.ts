@@ -1497,12 +1497,18 @@ export function isFlowFile(filePath: string): boolean {
   return hasExtension(filePath, FLOW_EXTENSION);
 }
 
+export const CANVAS_EXTENSION = ".canvas.html";
+
+export function isCanvasFile(filePath: string): boolean {
+  return hasExtension(filePath, CANVAS_EXTENSION);
+}
+
 // Longest-lived halves of a filename, in one place because there are only
 // two ways to get this wrong and both of them are silent: split on the last
 // dot and a table's stem keeps a stranded ".table", or match a kind suffix
 // that isn't the whole suffix and the rebuilt name stops being a table at
 // all.
-const COMPOUND_EXTENSIONS = [TABLE_EXTENSION, CLASS_EXTENSION, APPLET_EXTENSION, FLOW_EXTENSION];
+const COMPOUND_EXTENSIONS = [TABLE_EXTENSION, CLASS_EXTENSION, APPLET_EXTENSION, FLOW_EXTENSION, CANVAS_EXTENSION];
 
 /** Splits a filename into the part that names a document and the part that
  * says its kind: `inventory.table.html` is `inventory` + `.table.html`, never

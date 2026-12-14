@@ -310,8 +310,8 @@ export async function listFolder(
 }
 
 /** Whether a file is marked `visibility: private` (see docs/architecture.md's
- * Privacy section): a note in its frontmatter, a Table, Flow or
- * Class in its metadata block. Anything else is never private.
+ * Privacy section): a note in its frontmatter, a Table, Flow,
+ * Class or Canvas in its metadata block. Anything else is never private.
  *
  * Best-effort: an unreadable file reads as not-private rather than throwing,
  * since this filters what a remote-model-facing listing shows, not a

@@ -159,8 +159,8 @@ function versionOf(walked: Walked): string {
 }
 
 // Only a file whose kind can be marked private is read to find out: a
-// Markdown document by its frontmatter, a Table, Flow or Class by its
-// metadata (src/protocol/privacy.ts).
+// Markdown document by its frontmatter, a Table, Flow, Class or Canvas by
+// its metadata (src/protocol/privacy.ts).
 async function readSkill(skill: WalkedSkill): Promise<SkillEntry> {
   let head: SkillHead = { problems: [`It has no ${SKILL_FILE}`] };
   let kept = false;

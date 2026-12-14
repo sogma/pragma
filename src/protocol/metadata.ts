@@ -1,4 +1,4 @@
-// The `<dl data-role="metadata">` block a Table, Flow and Class
+// The `<dl data-role="metadata">` block a Table, Flow, Class and Canvas
 // carry: what the file says about itself, as a note's frontmatter does
 // (docs/protocol.md's Metadata section). Pure, so the server and the browser
 // read it alike; the block's reader and writer sit with the Table's.
@@ -6,6 +6,7 @@ import { isListFrontmatterKey } from "./frontmatter.ts";
 import { type PropertyTypes, propertyFields } from "./propertyTypes.ts";
 import {
   type FieldValueType,
+  isCanvasFile,
   isClassFile,
   isFlowFile,
   isTableFile,
@@ -14,7 +15,7 @@ import {
 } from "./types.ts";
 
 export function hasMetadataBlock(filePath: string): boolean {
-  return isTableFile(filePath) || isFlowFile(filePath) || isClassFile(filePath);
+  return isTableFile(filePath) || isFlowFile(filePath) || isClassFile(filePath) || isCanvasFile(filePath);
 }
 
 /** Whether a key may take `type`: a column's but `media` and `path`, whose

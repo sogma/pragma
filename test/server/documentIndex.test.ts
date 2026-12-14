@@ -1,6 +1,7 @@
 import { mkdir, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { noteOpening } from "../../src/protocol/markdownTitle.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
@@ -356,6 +357,20 @@ describe("tags", () => {
       ],
       "b.md": [{ name: "poetry" }],
       "shots.table.html": [{ name: "reel" }],
+    });
+  });
+
+  it("lists a Canvas's metadata tags", async () => {
+    const index = createDocumentIndex();
+    const space = folder();
+    const metadata = [{ key: "tags", values: ["poster", "draft"] }];
+    await write(
+      space,
+      "poster.canvas.html",
+      newCanvasHtml({ width: 10, height: 10, layers: [], metadata }, "poster.canvas.html"),
+    );
+    expect(byPath(await index.tagged(spaceAt(space)))).toEqual({
+      "poster.canvas.html": [{ name: "poster" }, { name: "draft" }],
     });
   });
 

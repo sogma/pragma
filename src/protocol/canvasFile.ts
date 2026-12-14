@@ -1,0 +1,515 @@
+// A Canvas's markup (docs/protocol.md's "Canvases"): image layers listed top
+// first in `<ol data-role="layers">`, each linked from a file elsewhere.
+//
+// A save patches the file's own text and re-serializes nothing. An element a
+// save didn't change keeps its bytes; an edited one keeps every attribute it
+// didn't change where and as it was written, unknown ones included. Only
+// `data-*` values and what is derived from them (each layer's `style`, its
+// `<img src>`, the list's `style` and the stylesheet) are ever rewritten.
+import { decodeHTMLAttribute } from "entities/decode";
+import { type HTMLElement, parse } from "node-html-parser";
+import { readWrittenPath } from "./relativeReference.ts";
+import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
+import { escapeHtml, metadataBlock } from "./tableHtml.ts";
+import { readMetadataBlock } from "./tableReader.ts";
+import { isNewerFormatVersion, type MetadataEntry } from "./types.ts";
+
+/** A layer: an image drawn at its own size, its top left corner at `x`, `y`
+ * in canvas pixels. */
+export interface CanvasLayer {
+  name: string;
+  /** The image's path as the file writes it, read from the canvas's folder. */
+  src: string;
+  x: number;
+  y: number;
+  /** 0 to 1. */
+  opacity: number;
+  /** Which layer of the file as read this one is, so a save patches its
+   * element. A new layer has none. */
+  readonly key?: number;
+}
+
+export interface CanvasFile {
+  version: string;
+  /** The `<title>`. */
+  name?: string;
+  metadata: MetadataEntry[];
+  width: number;
+  height: number;
+  /** Top layer first. */
+  layers: CanvasLayer[];
+  /** Why this host can't save over the file, naming what it can't draw. */
+  readOnly?: string;
+}
+
+/** What a save changes: the size and the layers, top first. */
+export interface CanvasEdit {
+  width: number;
+  height: number;
+  layers: readonly CanvasLayer[];
+}
+
+/** The size a blank canvas takes. */
+export const DEFAULT_CANVAS_SIZE = { width: 1920, height: 1080 } as const;
+
+/** The stylesheet every canvas carries, so the file draws its layers in a
+ * browser. Each layer's own numbers are its inline `style`. */
+export const CANVAS_STYLESHEET = [
+  'ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; isolation: isolate; }',
+  'ol[data-role="layers"] > li { position: absolute; margin: 0; padding: 0; }',
+  'ol[data-role="layers"] > li > img { display: block; max-width: none; }',
+].join("\n");
+
+const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height"]);
+const LAYER_ATTRIBUTES = new Set(["data-kind", "data-name", "data-src", "data-x", "data-y", "data-opacity"]);
+const INTEGER = /^-?\d+$/;
+const POSITIVE = /^[1-9]\d*$/;
+const OPACITY = /^(?:0|1|0?\.\d+|[01]\.\d*)$/;
+
+interface Attribute {
+  name: string;
+  value: string;
+  /** From the name's first character to the value's last, quotes included. */
+  start: number;
+  end: number;
+}
+
+interface StartTag {
+  start: number;
+  /** Just past its `>`, or the text's end. */
+  end: number;
+  /** Where a new attribute goes: before `>` or `/>`. */
+  insertAt: number;
+  attributes: Attribute[];
+}
+
+interface LayerSource {
+  start: number;
+  end: number;
+  tag: StartTag;
+  image?: StartTag;
+  /** Where an `<img>` goes when the layer has none. */
+  contentEnd: number;
+}
+
+interface ListSource {
+  tag: StartTag;
+  contentStart: number;
+  contentEnd: number;
+  layers: LayerSource[];
+}
+
+/** A canvas as read, with what a save patches. */
+export interface ParsedCanvas extends CanvasFile {
+  readonly html: string;
+  readonly source?: { list: ListSource; style?: { start: number; end: number }; headEnd?: number };
+}
+
+/** Reads a canvas: blank text is a new, empty one; non-blank text that isn't
+ * a canvas is undefined, never an empty canvas, which a save would write
+ * over it (docs/protocol.md's "Reading and write protection"). */
+export function parseCanvasFile(html: string): ParsedCanvas | undefined {
+  if (!html.trim()) return { version: "1.0", metadata: [], ...DEFAULT_CANVAS_SIZE, layers: [], html };
+  let root: HTMLElement;
+  try {
+    root = parse(html);
+  } catch {
+    return undefined;
+  }
+  const page = root.querySelector("html");
+  if (page?.getAttribute("data-format") !== "canvas") return undefined;
+  const version = page.getAttribute("data-format-version") || "1.0";
+  const name = root.querySelector("head > title")?.textContent.trim() || undefined;
+  const metadata = readMetadataBlock(root);
+  const found = root.querySelector("head");
+  const head = written(html, found) ? found : undefined;
+  const style = head?.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "STYLE");
+
+  const list = root.querySelector('ol[data-role="layers"]');
+  if (!list)
+    return { version, name, metadata, width: 0, height: 0, layers: [], readOnly: "It has no layer list.", html };
+
+  const listTag = readStartTag(html, list.range[0]);
+  const problems: string[] = [];
+  if (isNewerFormatVersion(version)) problems.push(`It is format version ${version}, newer than this Pragma writes.`);
+  const unknownOnList = listTag.attributes.find((a) => a.name.startsWith("data-") && !LIST_ATTRIBUTES.has(a.name));
+  if (unknownOnList)
+    problems.push(`Its layer list uses ${unknownOnList.name}, which this version of Pragma can't draw.`);
+  const width = value(listTag, "data-width");
+  const height = value(listTag, "data-height");
+  if (!POSITIVE.test(width ?? "") || !POSITIVE.test(height ?? ""))
+    problems.push("Its size isn't two whole numbers of pixels.");
+
+  const layers: CanvasLayer[] = [];
+  const sources: LayerSource[] = [];
+  const items = list.childNodes.filter((node): node is HTMLElement => isElement(node) && node.tagName === "LI");
+  items.forEach((item, key) => {
+    const tag = readStartTag(html, item.range[0]);
+    const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
+    const end = item.range[1];
+    sources.push({
+      start: item.range[0],
+      end,
+      tag,
+      image: img && readStartTag(html, img.range[0]),
+      contentEnd: closingTagStart(html, tag.end, end, "li"),
+    });
+    const read = readLayer(tag, key);
+    if (typeof read === "string") problems.push(read);
+    else layers.push(read);
+  });
+
+  return {
+    version,
+    name,
+    metadata,
+    width: Number(width) || 0,
+    height: Number(height) || 0,
+    layers,
+    readOnly: problems[0],
+    html,
+    source: {
+      list: {
+        tag: listTag,
+        contentStart: listTag.end,
+        contentEnd: closingTagStart(html, listTag.end, list.range[1], "ol"),
+        layers: sources,
+      },
+      style: style && { start: style.range[0], end: style.range[1] },
+      headEnd: head && closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head"),
+    },
+  };
+}
+
+// A layer's element as a layer, or why the host can't draw it.
+function readLayer(tag: StartTag, key: number): CanvasLayer | string {
+  const named = value(tag, "data-name");
+  const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
+  const kind = value(tag, "data-kind");
+  if (kind !== undefined && kind !== "image") {
+    return `${label} is a ${kind} layer, which this version of Pragma can't draw.`;
+  }
+  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !LAYER_ATTRIBUTES.has(a.name));
+  if (unknown) return `${label} uses ${unknown.name}, which this version of Pragma can't draw.`;
+  const src = value(tag, "data-src")?.trim();
+  if (!src) return `${label} names no image.`;
+  const x = value(tag, "data-x") ?? "0";
+  const y = value(tag, "data-y") ?? "0";
+  const opacity = value(tag, "data-opacity") ?? "1";
+  for (const [attribute, written, valid] of [
+    ["data-x", x, INTEGER],
+    ["data-y", y, INTEGER],
+    ["data-opacity", opacity, OPACITY],
+  ] as const) {
+    if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
+      return `${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`;
+    }
+  }
+  return { name: named ?? imageName(src), src, x: Number(x), y: Number(y), opacity: Number(opacity), key };
+}
+
+// A path's file name without its extension: a layer's name when it has none.
+function imageName(src: string): string {
+  const file = src.split(/[/\\]/).at(-1) ?? src;
+  const dot = file.lastIndexOf(".");
+  return decodeURIComponentSafe(dot > 0 ? file.slice(0, dot) : file);
+}
+
+function decodeURIComponentSafe(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Where a layer's image is, read from the canvas at `canvasPath`, or
+ * undefined when its path names nothing. */
+export function layerAddress(src: string, canvasPath: string): ReturnType<typeof readWrittenPath> {
+  return readWrittenPath(dirnameOf(canvasPath), src, "markdown");
+}
+
+/** The `<img src>` a layer's path derives: relative from the canvas's folder
+ * for an image in the canvas's own root, so the file opened from disk finds
+ * it wherever it sits; none for a library image or a path naming nothing. */
+export function derivedImageSrc(src: string, canvasPath: string): string | undefined {
+  const target = layerAddress(src, canvasPath)?.target;
+  const canvas = parseRootedPath(canvasPath);
+  if (!target || !sameRoot(target.root, canvas.root) || isLibraryRoot(target.root)) return undefined;
+  const from = dirnameOf(canvas.path);
+  const fromSegments = from === "" ? [] : from.split("/");
+  const toSegments = target.path.split("/");
+  let shared = 0;
+  while (
+    shared < fromSegments.length &&
+    shared < toSegments.length - 1 &&
+    fromSegments[shared] === toSegments[shared]
+  ) {
+    shared++;
+  }
+  const hops = fromSegments.slice(shared).map(() => "..");
+  return [...hops, ...toSegments.slice(shared).map(encodeSegment)].join("/");
+}
+
+function encodeSegment(segment: string): string {
+  return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
+/** A layer's inline `style`: its offset, opacity and stacking position,
+ * counted from 1 at the bottom. */
+export function layerStyle(layer: Pick<CanvasLayer, "x" | "y" | "opacity">, stack: number): string {
+  const parts = [`left: ${layer.x}px`, `top: ${layer.y}px`];
+  if (layer.opacity !== 1) parts.push(`opacity: ${formatNumber(layer.opacity)}`);
+  parts.push(`z-index: ${stack}`);
+  return parts.join("; ");
+}
+
+/** The layer list's inline `style`: the canvas's size. */
+export function listStyle(width: number, height: number): string {
+  return `width: ${width}px; height: ${height}px`;
+}
+
+function formatNumber(n: number): string {
+  return String(Math.round(n * 1000) / 1000);
+}
+
+/** The file after `edit`, patched into the text `parsed` was read from, or
+ * written whole for a blank file. Throws for a canvas read read-only. */
+export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: string): string {
+  if (parsed.readOnly) throw new Error(`This canvas is read-only: ${parsed.readOnly}`);
+  const { source } = parsed;
+  if (!source) return newCanvasHtml({ name: parsed.name, metadata: parsed.metadata, ...edit }, canvasPath);
+  const { html } = parsed;
+  const { list } = source;
+  const count = edit.layers.length;
+  const seen = new Set<number>();
+  const items = edit.layers.map((layer, index) => {
+    const stack = count - index;
+    if (layer.key === undefined) return newLayerHtml(layer, stack, canvasPath);
+    const from = list.layers[layer.key];
+    const was = parsed.layers.find((read) => read.key === layer.key);
+    if (!from || !was || seen.has(layer.key)) throw new Error(`No layer ${layer.key} to keep`);
+    seen.add(layer.key);
+    return patchLayer(html, from, was, layer, stack, canvasPath);
+  });
+
+  const content = rebuildList(html, list, items);
+  const listTag = patchTag(html, list.tag, [
+    ["data-width", String(edit.width), true],
+    ["data-height", String(edit.height), true],
+    ["style", listStyle(edit.width, edit.height), true],
+  ]);
+
+  const edits: { start: number; end: number; text: string }[] = [
+    { start: list.tag.start, end: list.tag.end, text: listTag },
+    { start: list.contentStart, end: list.contentEnd, text: content },
+  ];
+  const sheet = `<style>\n${CANVAS_STYLESHEET}\n</style>`;
+  if (source.style) {
+    if (html.slice(source.style.start, source.style.end) !== sheet) edits.push({ ...source.style, text: sheet });
+  } else if (source.headEnd !== undefined) {
+    edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
+  }
+  return applyEdits(html, edits);
+}
+
+// The list's content with `items` in its layers' places: each gap between
+// elements stays where it was, a layer added past the old count takes the
+// last gap's shape, and one removed takes its gap with it.
+function rebuildList(html: string, list: ListSource, items: string[]): string {
+  const { layers } = list;
+  if (layers.length === 0) {
+    const inside = html.slice(list.contentStart, list.contentEnd);
+    const indent = lineIndent(html, list.tag.start);
+    if (items.length === 0) return inside;
+    return `${items.map((item) => `\n${indent}  ${item}`).join("")}\n${indent}`;
+  }
+  const lead = html.slice(list.contentStart, layers[0].start);
+  const tail = html.slice(layers[layers.length - 1].end, list.contentEnd);
+  const gaps = layers.slice(1).map((layer, i) => html.slice(layers[i].end, layer.start));
+  const gap = gaps.at(-1) ?? `\n${lineIndent(html, layers[0].start)}`;
+  if (items.length === 0) return lead.replace(/\S[\s\S]*$/, "") + tail.replace(/^\s*/, "");
+  return lead + items.map((item, i) => (i === 0 ? item : (gaps[i - 1] ?? gap) + item)).join("") + tail;
+}
+
+function lineIndent(html: string, at: number): string {
+  const lineStart = html.lastIndexOf("\n", at - 1) + 1;
+  return /^[ \t]*/.exec(html.slice(lineStart, at))?.[0] ?? "";
+}
+
+function patchLayer(
+  html: string,
+  from: LayerSource,
+  was: CanvasLayer,
+  layer: CanvasLayer,
+  stack: number,
+  canvasPath: string,
+): string {
+  const element = html.slice(from.start, from.end);
+  const at = (n: number) => n - from.start;
+  const changes: [string, string, boolean][] = [
+    ["data-name", layer.name, layer.name !== was.name],
+    ["data-src", layer.src, layer.src !== was.src],
+    ["data-x", String(layer.x), layer.x !== was.x],
+    ["data-y", String(layer.y), layer.y !== was.y],
+    ["data-opacity", formatNumber(layer.opacity), layer.opacity !== was.opacity],
+    ["style", layerStyle(layer, stack), true],
+  ];
+  const tag = patchTag(html, from.tag, changes);
+  const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
+  const src = derivedImageSrc(layer.src, canvasPath);
+  if (from.image) {
+    const image = patchTag(html, from.image, [["src", src, true]]);
+    edits.push({ start: at(from.image.start), end: at(from.image.end), text: image });
+  } else {
+    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src) });
+  }
+  return applyEdits(element, edits);
+}
+
+// A start tag with each `[name, value, wanted]` set: a changed value
+// replaces the written one where it stands, an absent `data-*` is added
+// before `style` and any other at the tag's end, and an undefined value
+// removes it. Attributes not named, and those whose value is already right,
+// keep their bytes.
+function patchTag(html: string, tag: StartTag, changes: [string, string | undefined, boolean][]): string {
+  const edits: { start: number; end: number; text: string }[] = [];
+  const style = tag.attributes.find((a) => a.name === "style");
+  for (const [name, next, wanted] of changes) {
+    if (!wanted) continue;
+    const found = tag.attributes.find((a) => a.name === name);
+    if (next === undefined) {
+      if (found) edits.push({ start: spaceBefore(html, found.start), end: found.end, text: "" });
+    } else if (!found) {
+      const at = style && name.startsWith("data-") ? spaceBefore(html, style.start) : tag.insertAt;
+      edits.push({ start: at, end: at, text: ` ${name}="${escapeHtml(next)}"` });
+    } else if (found.value !== next) {
+      edits.push({ start: found.start, end: found.end, text: `${name}="${escapeHtml(next)}"` });
+    }
+  }
+  const text = html.slice(tag.start, tag.end);
+  return applyEdits(
+    text,
+    edits.map((e) => ({ start: e.start - tag.start, end: e.end - tag.start, text: e.text })),
+  );
+}
+
+function spaceBefore(html: string, at: number): number {
+  let start = at;
+  while (start > 0 && /\s/.test(html[start - 1])) start--;
+  return start;
+}
+
+function applyEdits(text: string, edits: { start: number; end: number; text: string }[]): string {
+  let out = text;
+  // From the end, so each edit's offsets still hold; a stable sort keeps
+  // insertions at one place in the order they were asked for, reversed.
+  for (const edit of [...edits].reverse().sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  }
+  return out;
+}
+
+function imageHtml(src: string | undefined): string {
+  return src === undefined ? '<img alt="">' : `<img src="${escapeHtml(src)}" alt="">`;
+}
+
+function newLayerHtml(layer: CanvasLayer, stack: number, canvasPath: string): string {
+  const attributes = [`data-name="${escapeHtml(layer.name)}"`, `data-src="${escapeHtml(layer.src)}"`];
+  if (layer.x !== 0) attributes.push(`data-x="${layer.x}"`);
+  if (layer.y !== 0) attributes.push(`data-y="${layer.y}"`);
+  if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
+  attributes.push(`style="${layerStyle(layer, stack)}"`);
+  return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath))}</li>`;
+}
+
+/** A new canvas file, written whole. */
+export function newCanvasHtml(
+  canvas: CanvasEdit & { name?: string; metadata?: readonly MetadataEntry[] },
+  canvasPath: string,
+): string {
+  const count = canvas.layers.length;
+  const layers = canvas.layers.map((layer, i) => `    ${newLayerHtml(layer, count - i, canvasPath)}\n`).join("");
+  const size = `data-width="${canvas.width}" data-height="${canvas.height}"`;
+  return `<!DOCTYPE html>
+<html data-format="canvas" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(canvas.name ?? "")}</title>
+  <style>
+${CANVAS_STYLESHEET}
+</style>
+</head>
+<body>
+
+${metadataBlock(canvas.metadata ? [...canvas.metadata] : [])}
+
+  <ol data-role="layers" ${size} style="${listStyle(canvas.width, canvas.height)}">
+${layers}  </ol>
+
+</body>
+</html>
+`;
+}
+
+function isElement(node: unknown): node is HTMLElement {
+  return typeof node === "object" && node !== null && "tagName" in node && typeof node.tagName === "string";
+}
+
+function value(tag: StartTag, name: string): string | undefined {
+  return tag.attributes.find((a) => a.name === name)?.value;
+}
+
+// Where an element's closing tag `</name>` starts, when its text ends in one;
+// otherwise its end.
+function closingTagStart(html: string, contentStart: number, end: number, name: string): number {
+  const close = end - name.length - 3;
+  return close >= contentStart && html.slice(close, end).toLowerCase() === `</${name}>` ? close : end;
+}
+
+// An element the parser found in the text itself, not one it supplied.
+function written(html: string, element: HTMLElement | undefined | null): element is HTMLElement {
+  return !!element && element.range[0] >= 0 && html[element.range[0]] === "<";
+}
+
+// A start tag's attributes with their places, read as HTML reads them: a
+// name runs to whitespace, `/`, `>` or `=`; a value is quoted or runs to
+// whitespace or `>`; a name written twice keeps its first value.
+function readStartTag(html: string, start: number): StartTag {
+  let i = start + 1;
+  while (i < html.length && /[A-Za-z0-9-]/.test(html[i])) i++;
+  const attributes: Attribute[] = [];
+  let insertAt = i;
+  while (i < html.length) {
+    while (i < html.length && /[\s/]/.test(html[i])) i++;
+    if (i >= html.length || html[i] === ">") break;
+    const nameStart = i;
+    while (i < html.length && !/[\s/>=]/.test(html[i])) i++;
+    const name = html.slice(nameStart, i).toLowerCase();
+    let j = i;
+    while (j < html.length && /\s/.test(html[j])) j++;
+    let raw = "";
+    if (html[j] === "=") {
+      j++;
+      while (j < html.length && /\s/.test(html[j])) j++;
+      const quote = html[j];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, j + 1);
+        const stop = close === -1 ? html.length : close;
+        raw = html.slice(j + 1, stop);
+        i = Math.min(stop + 1, html.length);
+      } else {
+        const valueStart = j;
+        while (j < html.length && !/[\s>]/.test(html[j])) j++;
+        raw = html.slice(valueStart, j);
+        i = j;
+      }
+    }
+    if (!attributes.some((a) => a.name === name)) {
+      attributes.push({ name, value: decodeHTMLAttribute(raw), start: nameStart, end: i });
+    }
+    insertAt = i;
+  }
+  const end = Math.min(i + 1, html.length);
+  return { start, end, insertAt, attributes };
+}

@@ -5,6 +5,7 @@
 // read from it.
 import path from "node:path";
 import { parseAppletFile } from "../protocol/appletFile.ts";
+import { parseCanvasFile } from "../protocol/canvasFile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { fountainOpening } from "../protocol/fountainOpening.ts";
@@ -15,6 +16,7 @@ import { metadataText } from "../protocol/metadata.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
   isAppletFile,
+  isCanvasFile,
   isClassFile,
   isFlowFile,
   isFountainFile,
@@ -29,6 +31,7 @@ const DESCRIBERS: Array<[(name: string) => boolean, (text: string) => string | u
   [isFlowFile, (text) => metadataText(parseFlowFile(text)?.metadata, "description")],
   [isTableFile, (text) => metadataText(parseTableFile(text)?.metadata, "description")],
   [isClassFile, (text) => metadataText(parseClassFile(text)?.metadata, "description")],
+  [isCanvasFile, (text) => metadataText(parseCanvasFile(text)?.metadata, "description")],
   [isAppletFile, (text) => parseAppletFile(text).manifest.meta?.description?.trim() || undefined],
 ];
 

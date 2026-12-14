@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import {
   hasMetadataBlock,
   isPrivateMetadata,
@@ -45,7 +46,7 @@ describe("metadata keys", () => {
   });
 
   it("knows which kinds carry a block", () => {
-    for (const name of ["a.table.html", "a.flow.html", "a.class.html"]) {
+    for (const name of ["a.table.html", "a.flow.html", "a.class.html", "a.canvas.html"]) {
       expect(hasMetadataBlock(name)).toBe(true);
     }
     for (const name of ["a.md", "a.applet.html", "a.html", "a.fountain"]) expect(hasMetadataBlock(name)).toBe(false);
@@ -112,15 +113,26 @@ describe("metadata as properties", () => {
 describe("privacy", () => {
   const table = (rows: string) => `<html data-format="table"><body><dl data-role="metadata">${rows}</dl></body></html>`;
 
-  it("reads a Table's, Flow's or Class's metadata block", () => {
+  it("reads a Table's, Flow's, Class's or Canvas's metadata block", () => {
     const marked = table("<dt>visibility</dt><dd>private</dd>");
-    for (const name of ["a.table.html", "a.flow.html", "a.class.html"]) {
+    for (const name of ["a.table.html", "a.flow.html", "a.class.html", "a.canvas.html"]) {
       expect(isPrivateContent(name, marked)).toBe(true);
     }
     expect(isPrivateContent("a.table.html", table("<dt>visibility</dt><dd>public</dd>"))).toBe(false);
     expect(isPrivateContent("a.table.html", table("<dt>tags</dt><dd>private</dd>"))).toBe(false);
     expect(isPrivateContent("a.table.html", table(""))).toBe(false);
     expect(isPrivateContent("a.table.html", table("<dt>visibility</dt><dd>public</dd><dd>private</dd>"))).toBe(true);
+  });
+
+  it("reads a private Canvas from its own markup", () => {
+    const canvas = (rows: string) =>
+      newCanvasHtml(
+        { width: 10, height: 10, layers: [], metadata: rows ? [{ key: "visibility", values: [rows] }] : [] },
+        "poster.canvas.html",
+      );
+    expect(isPrivateContent("poster.canvas.html", canvas("private"))).toBe(true);
+    expect(isPrivateContent("poster.canvas.html", canvas("public"))).toBe(false);
+    expect(isPrivateContent("poster.canvas.html", canvas(""))).toBe(false);
   });
 
   it("reads a note's frontmatter, unparseable frontmatter counting as private", () => {

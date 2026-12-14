@@ -268,7 +268,7 @@ A setting the host acts on is host configuration, such as whether Delete trashes
 
 ## Privacy
 
-`visibility` has three protocol values: `private`, `unlisted` and `public`. Only `private` is enforced, for Markdown, Tables, Classes and Flows: a private file never leaves this machine for a remote model provider, whichever provider that is. Malformed Markdown frontmatter counts as private. The other values create no anonymous access or per-user permissions.
+`visibility` has three protocol values: `private`, `unlisted` and `public`. Only `private` is enforced, for Markdown, Tables, Classes, Flows and Canvases: a private file never leaves this machine for a remote model provider, whichever provider that is. Malformed Markdown frontmatter counts as private. The other values create no anonymous access or per-user permissions.
 
 Private content is excluded from model-facing reads, search, ranking, selections, toolkit reads, brokered Flow reads and publishing, even when open. Private document tools are omitted from the copilot. UI search includes private files.
 

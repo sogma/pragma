@@ -1,6 +1,6 @@
 // Whether a file's text keeps it from every model call (docs/architecture.md's
-// Privacy section): a note by its frontmatter, a Table, Flow or
-// Class by its metadata block. The one rule every check made from a
+// Privacy section): a note by its frontmatter, a Table, Flow,
+// Class or Canvas by its metadata block. The one rule every check made from a
 // file's text goes through, so the kinds can't drift apart.
 import { parse } from "node-html-parser";
 import { isPrivateDocument } from "./frontmatter.ts";
