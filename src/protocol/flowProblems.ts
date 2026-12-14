@@ -113,21 +113,30 @@ export function flowProblems(graph: FlowGraph, definitions: FlowNodeDefinitions 
       });
       continue;
     }
-    for (const pin of missingPortIds(node, graph.edges, "target", definitions)) {
-      problems.push({
-        code: "missingInput",
-        node: node.id,
-        pin,
-        message: `a wire goes into "${pin}", a pin it doesn't have.`,
-      });
+    // One per wire, not per pin: a proposal's new wire from a pin already
+    // missing is a problem of its own, which a per-pin one would hide.
+    const { inputs, outputs } = nodePorts(node, definitions);
+    for (const edge of graph.edges) {
+      if (edge.target === node.id && !inputs.some((port) => port.id === edge.targetPort)) {
+        problems.push({
+          code: "missingInput",
+          node: node.id,
+          wire: endsOf(edge),
+          pin: edge.targetPort,
+          message: `a wire goes into "${edge.targetPort}", a pin it doesn't have.`,
+        });
+      }
     }
-    for (const pin of missingPortIds(node, graph.edges, "source", definitions)) {
-      problems.push({
-        code: "missingOutput",
-        node: node.id,
-        pin,
-        message: `a wire comes out of "${pin}", a pin it doesn't have.`,
-      });
+    for (const edge of graph.edges) {
+      if (edge.source === node.id && !outputs.some((port) => port.id === edge.sourcePort)) {
+        problems.push({
+          code: "missingOutput",
+          node: node.id,
+          wire: endsOf(edge),
+          pin: edge.sourcePort,
+          message: `a wire comes out of "${edge.sourcePort}", a pin it doesn't have.`,
+        });
+      }
     }
     for (const edge of graph.edges) {
       if (edge.target === node.id) problems.push(...mismatch(edge, nodesById, definitions));

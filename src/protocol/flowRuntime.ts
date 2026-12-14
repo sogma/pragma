@@ -272,10 +272,12 @@ export function runFlow(
  * does. */
 export async function runPrepared(
   prepared: PreparedRun,
-  context: NodeExecutionContext,
+  caller: NodeExecutionContext,
   hooks?: RunHooks,
   recall?: Recall,
 ): Promise<RunResult> {
+  const { regenerating } = prepared;
+  const context: NodeExecutionContext = { ...caller, regenerating };
   const { graph, registry, incoming, wired, nodesById, upstreamOf, feedsLead, ownedBy, waitsOn, pathGrants } = prepared;
   const { lead: leads, loops: zones, zoneProblems: problems } = prepared;
   const outputs = new Map<string, Record<string, PortValue>>();
@@ -364,6 +366,14 @@ export async function runPrepared(
     }
   }
 
+  // A For Each and its End run here, not through their executors, so the
+  // registry is asked here too: a host lacking either type fails it as any
+  // other unknown node, and never runs it from its stored name.
+  function unrunnableHalf(node: FlowNodeInstance): Failure | undefined {
+    if (!executorOf(node.type, registry)) return unknownType(node);
+    return missingPort(node, incoming.get(node.id) ?? [], nodesById, registry);
+  }
+
   async function runZone(zone: FlowZone): Promise<void> {
     const forEachId = zone.forEach;
     const forEachNode = nodesById.get(forEachId) as FlowNodeInstance;
@@ -373,8 +383,7 @@ export async function runPrepared(
       settleOwned(zone, upstream(forEachId));
       hooks?.onNodeFinish?.(forEachId, progress());
     };
-    const problem =
-      zoneProblem(forEachId) ?? missingPort(forEachNode, incoming.get(forEachId) ?? [], nodesById, registry);
+    const problem = zoneProblem(forEachId) ?? unrunnableHalf(forEachNode);
     if (problem) {
       failZone(problem);
       return;
@@ -582,7 +591,7 @@ export async function runPrepared(
       if (reason) fail(end, reason);
       hooks?.onNodeFinish?.(end, progress());
     };
-    const unrunnable = zoneProblem(end) ?? missingPort(endNode, edges, nodesById, registry);
+    const unrunnable = zoneProblem(end) ?? unrunnableHalf(endNode);
     if (unrunnable) {
       finishEnd(unrunnable);
       return;

@@ -396,7 +396,6 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         confirmRest: (ask) =>
           deps.appMode.isActive() ? askInAppMode(ask) : latest ? askOnLabel(ask) : askInDialog(ask),
         signal: state.controller.signal,
-        regenerating: bound ? undefined : generating,
         lastRow: (id) => {
           const row = memory.outputs(id)?.row;
           return row?.type === "object" ? rowPlace(row.value) : undefined;

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GenerateResponse } from "../../src/protocol/api.ts";
 import { shortDigest } from "../../src/protocol/canonical.ts";
+import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import type { NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
-import { type Recall, runFlow } from "../../src/protocol/flowRuntime.ts";
+import { type Recall, type RunHooks, runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 
@@ -284,15 +285,33 @@ describe("the finish hook", () => {
 });
 
 describe("holding a result", () => {
-  // A Prompt feeding a Generate Text, as the canvas would run it.
+  // A Prompt feeding a Generate Text feeding a Show Text, as the canvas
+  // would run it.
   function promptToGenerate(text: string): FlowGraph {
     return {
       nodes: [
         { id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text } },
         { id: "gen-1", type: "generateText", position: { x: 0, y: 0 }, config: {} },
+        { id: "show-2", type: "showText", position: { x: 0, y: 0 }, config: {} },
       ],
-      edges: [{ id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" }],
+      edges: [
+        { id: "e1", source: "prompt-1", sourcePort: "prompt", target: "gen-1", targetPort: "prompt" },
+        { id: "e2", source: "gen-1", sourcePort: "text", target: "show-2", targetPort: "text" },
+      ],
     };
+  }
+
+  // A node's Generate, prepared as an editor prepares it.
+  async function generateOf(
+    graph: FlowGraph,
+    nodeId: string,
+    ctx: NodeExecutionContext,
+    hooks?: RunHooks,
+    recall?: Recall,
+  ) {
+    const prepared = prepareRun(analyzeFlow(graph), { flowPath: ctx.flowPath, target: { kind: "node", nodeId } });
+    if (!prepared) throw new Error(`a Generate of ${nodeId} runs nothing`);
+    return runPrepared(prepared, ctx, hooks, recall);
   }
 
   function generating(reply: string) {
@@ -329,11 +348,11 @@ describe("holding a result", () => {
     const { generate, sandbox } = generating("second");
     const report = vi.fn();
     const onNodeStart = vi.fn();
-    const ran = await runFlow(
+    const ran = await generateOf(
       promptToGenerate("a"),
-      context({ sandbox, report, regenerating: "answer-2" }),
+      "show-2",
+      context({ sandbox, report }),
       { onNodeStart },
-      undefined,
       recall,
     );
 
@@ -366,13 +385,7 @@ describe("holding a result", () => {
   it("runs a held node again when what arrives on a wire changes", async () => {
     const recall = await firstRun("a");
     const { generate, sandbox } = generating("second");
-    const ran = await runFlow(
-      promptToGenerate("b"),
-      context({ sandbox, regenerating: "answer-2" }),
-      undefined,
-      undefined,
-      recall,
-    );
+    const ran = await generateOf(promptToGenerate("b"), "show-2", context({ sandbox }), undefined, recall);
 
     expect(generate).toHaveBeenCalledTimes(1);
     expect(ran.outputs.get("gen-1")).toEqual(reply("second"));
@@ -389,13 +402,14 @@ describe("holding a result", () => {
     expect(ran.fingerprints.has("gen-1")).toBe(true);
   });
 
+  // The prepared target says which node, whatever a caller's context names.
   it("never holds the node a Generate makes anew", async () => {
     const recall = await firstRun("a");
     const { generate, sandbox } = generating("second");
-    const ran = await runFlow(
+    const ran = await generateOf(
       promptToGenerate("a"),
-      context({ sandbox, regenerating: "gen-1" }),
-      undefined,
+      "gen-1",
+      context({ sandbox, regenerating: "show-2" }),
       undefined,
       recall,
     );
@@ -412,7 +426,7 @@ describe("holding a result", () => {
     const recall = vi.fn<Recall>(() => ({ text: { type: "text", value: "held" } }));
     const { generate, sandbox } = generating("fresh");
 
-    const ran = await runFlow(graph, context({ sandbox, regenerating: "answer-2" }), undefined, undefined, recall);
+    const ran = await generateOf(graph, "show-2", context({ sandbox }), undefined, recall);
 
     expect(recall).not.toHaveBeenCalled();
     expect(generate).toHaveBeenCalledTimes(1);
@@ -425,13 +439,7 @@ describe("holding a result", () => {
     expect(plain.fingerprints.size).toBe(0);
 
     const recall = vi.fn<Recall>(() => undefined);
-    await runFlow(
-      promptToGenerate("a"),
-      context({ sandbox: generating("r").sandbox, regenerating: "answer-2" }),
-      undefined,
-      undefined,
-      recall,
-    );
+    await generateOf(promptToGenerate("a"), "show-2", context({ sandbox: generating("r").sandbox }), undefined, recall);
     expect(recall.mock.calls.map(([nodeId]) => nodeId)).toEqual(["gen-1"]);
   });
 });

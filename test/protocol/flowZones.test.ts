@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SandboxReadResult } from "../../src/protocol/api.ts";
+import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { columnAddresses, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import {
   columnCapabilityOfKey,
@@ -9,7 +10,8 @@ import {
   rowColumnUses,
   runCapabilities,
 } from "../../src/protocol/flowNodes.ts";
-import { runFlow } from "../../src/protocol/flowRuntime.ts";
+import { BUILT_IN_NODES } from "../../src/protocol/flowRegistry.ts";
+import { runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { flowZones, itemWord, zonePartners, zoneProblems } from "../../src/protocol/flowZones.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -323,7 +325,7 @@ describe("a zone with a Generate node", () => {
     expect(ctx.sandbox.generate).toHaveBeenCalledTimes(3);
   });
 
-  // In a Generate of a node after the End, the only run that holds one.
+  // In a Generate of the Join Text after the End, the only run that holds one.
   it("counts a row answered from memory as no generation", async () => {
     const graph = zone("title", generating);
     let first: string | undefined;
@@ -332,8 +334,13 @@ describe("a zone with a Generate node", () => {
       return fingerprint === first ? { text: { type: "text" as const, value: "held" } } : undefined;
     };
     const confirmRest = vi.fn(async () => true);
-    const ctx = context(reads(["A", "B", "C"]), { confirmRest, regenerating: "after" });
-    await runFlow(graph, ctx, undefined, undefined, recall);
+    const ctx = context(reads(["A", "B", "C"]), { confirmRest });
+    const prepared = prepareRun(analyzeFlow(graph), {
+      flowPath: ctx.flowPath,
+      target: { kind: "node", nodeId: "join" },
+    });
+    if (!prepared) throw new Error("a Generate of the Join Text runs nothing");
+    await runPrepared(prepared, ctx, undefined, recall);
     expect(confirmRest).toHaveBeenCalledWith({ forEach: "each", done: 2, rest: 1, word: "Row", files: [] });
   });
 
@@ -373,6 +380,27 @@ describe("a zone a run can't run", () => {
     const result = await runFlow(graph, context(reads(["A"])));
     expect(result.errors.get("each")).toBe(`Its zone holds "inner", and one For Each can't run inside another.`);
     expect(result.errors.get("end")).toBe('upstream node "each" failed');
+  });
+
+  it("fails a For Each or End whose type the host's registry lacks, as an unknown node", async () => {
+    const graph = zone("title");
+    const run = (without: string) => {
+      const { [without]: _, ...registry } = BUILT_IN_NODES;
+      const prepared = prepareRun(analyzeFlow(graph, registry), { flowPath: "t.flow.html", target: { kind: "all" } });
+      return runPrepared(prepared as PreparedRun, context(reads(["A", "B"])));
+    };
+    expect((await runFlow(graph, context(reads(["A", "B"])))).errors.size).toBe(0);
+
+    const noEnd = await run("forEachEnd");
+    expect(noEnd.errors.get("end")).toBe('unknown node type "forEachEnd"');
+    expect(noEnd.reasons.get("end")).toBe("unknownType");
+    expect(noEnd.outputs.has("end")).toBe(false);
+    expect(noEnd.errors.get("join")).toBe('upstream node "end" failed');
+
+    const noForEach = await run("forEach");
+    expect(noForEach.errors.get("each")).toBe('unknown node type "forEach"');
+    expect(noForEach.outputs.has("each")).toBe(false);
+    expect(noForEach.outputs.has("field")).toBe(false);
   });
 
   it("fails an End naming no For Each", async () => {

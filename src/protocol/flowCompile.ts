@@ -77,6 +77,9 @@ export interface PreparedRun {
   // The node that runs before any other, and what it waits on.
   lead?: string;
   feedsLead: ReadonlySet<string>;
+  // The node a Generate makes anew, holding every other: the run reads it
+  // from here, never from its caller, so the two can't disagree.
+  regenerating?: string;
   // Every zone the part holds, and those that loop: a zone whose For Each
   // is given runs once, on the item it was given.
   zones: ReadonlyMap<string, FlowZone>;
@@ -236,6 +239,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     given,
     ...(lead !== undefined ? { lead } : {}),
     feedsLead,
+    ...(invocation.target.kind === "node" ? { regenerating: invocation.target.nodeId } : {}),
     zones,
     loops,
     zoneProblems: zoneProblems(part, loops),

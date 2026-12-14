@@ -39,10 +39,11 @@ import { pragmaVersion } from "./version.ts";
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 const refusal = (value: string) => ({ ...text(value), isError: true });
 
-// One input shape for a run and its inspection, so an inspection takes
-// exactly what the run would.
+// Any value reaches the shared validator, which alone judges it: a schema
+// that refused some here would lose an inspection's findings over MCP while
+// REST kept them.
 const flowInputs = z
-  .record(z.string(), z.union([z.string(), z.boolean(), z.number().int()]))
+  .record(z.string(), z.unknown())
   .optional()
   .describe(
     "Values by input name (<nodeId>.<field>). A boolean input takes true or false, an integer input a whole number; the rest take strings.",

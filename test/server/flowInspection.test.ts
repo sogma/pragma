@@ -145,6 +145,7 @@ describe("inspecting a flow over MCP and REST", () => {
       {
         code: "missingInput",
         node: "off-2",
+        wire: { source: "off-1", sourcePort: "text", target: "off-2", targetPort: "nope" },
         pin: "nope",
         message: 'Show Text "off-2": a wire goes into "nope", a pin it doesn\'t have.',
         appliesToRun: false,
@@ -192,6 +193,16 @@ describe("inspecting a flow over MCP and REST", () => {
     expect((await inspect("checked.flow.html", { "join-1.separator": "-" })).run).toMatchObject({
       inputError: 'This flow takes no input "join-1.separator". It takes: join-1.text_1.',
     });
+  });
+
+  it("keeps the findings when an input is a value no input takes", async () => {
+    const int = { id: "int-1", type: "int", position: at, config: { value: "1" }, exposed: ["value"] };
+    writeFlow("counted.flow.html", { ...CHECKED, nodes: [...CHECKED.nodes, int] });
+    for (const value of [1.5, null, ["a"]]) {
+      const inspection = await inspect("counted.flow.html", { "int-1.value": value });
+      expect(inspection.run).toMatchObject({ inputError: 'Input "int-1.value" takes a whole number.' });
+      expect(inspection.problems).toContainEqual(expect.objectContaining({ code: "unknownType", node: "ghost-1" }));
+    }
   });
 
   it("tells an empty Flow from one whose graph doesn't parse", async () => {

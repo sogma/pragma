@@ -52,7 +52,7 @@ A host call is named by the capability it uses, as the spec lists them, with the
   - `{ "skipped": id }`: the node was left out for the node named, and is not failed: a disabled node, a For Each whose run was stopped at its ask, or an End whose every item failed.
 - `items` gives each For Each's items in list order, each the result of every node in its zone by id, or `null` for an item that never started.
 - `calls` lists every call the run made, each matched by the fields it gives. `after` names calls that were answered before this one started: only those pairs the rules require, since ready nodes may run together. A call given no `after` may come at any time.
-- `inFlight` gives, by call, the most calls of that kind in progress at once.
+- `inFlight` gives, by call, the most calls of that kind a host may have in progress at once. Fewer is as good, one at a time included.
 
 Messages are each host's own and never compared. A failure's reason is one of:
 

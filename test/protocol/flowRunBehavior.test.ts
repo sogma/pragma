@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GenerateImageRequestBody, SandboxReadResult } from "../../src/protocol/api.ts";
+import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import type { NodeExecutionContext, SandboxPort } from "../../src/protocol/flowExecutors.ts";
-import { type Recall, type RunHooks, runFlow } from "../../src/protocol/flowRuntime.ts";
+import { type Recall, type RunHooks, runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
 // A run as it happens: which nodes start, which host calls they make and in
@@ -203,9 +204,23 @@ function zoneGenerating(generation: FlowNodeInstance): FlowGraph {
   };
 }
 
+// A Generate of a Show Object after the zone's End, the only run that holds
+// the zone's nodes, prepared as an editor prepares it.
+async function generateAfter(graph: FlowGraph, context: NodeExecutionContext, recall?: Recall) {
+  const after: FlowGraph = {
+    nodes: [...graph.nodes, node("after", "showObject")],
+    edges: [...graph.edges, wire("end", "list_1", "after", "object")],
+  };
+  const prepared = prepareRun(analyzeFlow(after), {
+    flowPath: context.flowPath,
+    target: { kind: "node", nodeId: "after" },
+  });
+  if (!prepared) throw new Error("a Generate after the End runs nothing");
+  return runPrepared(prepared, context, undefined, recall);
+}
+
 // When a zone holding a generation asks before the rest: after its first
-// row that generated, a row answered by reuse counting for none. Only a
-// Generate holds a node, here one of a node after the End.
+// row that generated, a row answered by reuse counting for none.
 describe("a zone's ask before spending on the rest", () => {
   const asked = () => vi.fn(async (_ask: { done: number; rest: number }) => true);
 
@@ -218,19 +233,19 @@ describe("a zone's ask before spending on the rest", () => {
 
   it("comes after the second row when the first was answered from memory", async () => {
     const confirmRest = asked();
-    const { context } = traced({ confirmRest, regenerating: "after" });
+    const { context } = traced({ confirmRest });
     let first: string | undefined;
     const recall: Recall = (_id, fingerprint) => {
       first ??= fingerprint;
       return fingerprint === first ? { text: { type: "text", value: "held" } } : undefined;
     };
-    await runFlow(zoneGenerating(node("gen", "generateText")), context, undefined, undefined, recall);
+    await generateAfter(zoneGenerating(node("gen", "generateText")), context, recall);
     expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
   });
 
   it("comes after the second row when the first row's image was found on disk", async () => {
     const confirmRest = asked();
-    const { context } = traced({ confirmRest, regenerating: "after" });
+    const { context } = traced({ confirmRest });
     const fresh = context.sandbox.generateImage;
     let calls = 0;
     context.sandbox.generateImage = async (...args) => {
@@ -238,18 +253,18 @@ describe("a zone's ask before spending on the rest", () => {
       const made = await fresh(...args);
       return calls === 1 ? { ...made, reused: true } : made;
     };
-    await runFlow(zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" })), context);
+    await generateAfter(zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" })), context);
     expect(confirmRest.mock.calls.map(([ask]) => [ask.done, ask.rest])).toEqual([[2, 1]]);
   });
 
   it("never comes when every row's image was found on disk, and the rows run on", async () => {
     const confirmRest = asked();
-    const { context } = traced({ confirmRest, regenerating: "after" });
+    const { context } = traced({ confirmRest });
     const fresh = context.sandbox.generateImage;
     context.sandbox.generateImage = async (...args) => ({ ...(await fresh(...args)), reused: true });
     const spent = vi.fn();
     context.spent = spent;
-    const result = await runFlow(
+    const result = await generateAfter(
       zoneGenerating(node("gen", "generateImage", { outputFolderPath: "renders" })),
       context,
     );
@@ -290,7 +305,7 @@ describe("a zone's takes", () => {
     expect(asked.sort()).toEqual(["A 3", "B 2", "C 1"]);
 
     asked.length = 0;
-    await runFlow(graph, { ...context, regenerating: "after" });
+    await generateAfter(graph, context);
     expect(asked.sort()).toEqual(["A 3 reused", "B 2 reused", "C 1 reused"]);
     expect(graph.nodes.find((each) => each.id === "gen")?.config).toEqual({ outputFolderPath: "renders" });
   });

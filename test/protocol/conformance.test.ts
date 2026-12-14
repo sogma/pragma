@@ -246,8 +246,7 @@ async function run(spec: Case) {
         ? { kind: "node" as const, nodeId: spec.run.node }
         : { kind: "button" as const, buttonId: spec.run.button };
     const prepared = prepareRun(analyzeFlow(graph), { flowPath: host.context.flowPath, target });
-    const context = spec.run.target === "node" ? { ...host.context, regenerating: spec.run.node } : host.context;
-    result = prepared ? await runPrepared(prepared, context, undefined, host.recall) : undefined;
+    result = prepared ? await runPrepared(prepared, host.context, undefined, host.recall) : undefined;
   }
   return { result, calls: host.calls, most: host.most };
 }
@@ -278,6 +277,22 @@ function outcomeOf(
   }
   return shown;
 }
+
+// The calls of each kind that went past the most a case allows at once. A
+// ceiling, never a count: a host may run fewer side by side, even one.
+function overCeiling(most: Record<string, number>, ceilings: Record<string, number>): string[] {
+  return Object.entries(ceilings)
+    .filter(([kind, limit]) => (most[kind] ?? 0) > limit)
+    .map(([kind]) => kind);
+}
+
+describe("a case's inFlight", () => {
+  it("passes a host running fewer calls at once, and fails one running more", () => {
+    expect(overCeiling({ readFile: 3 }, { readFile: 4 })).toEqual([]);
+    expect(overCeiling({ readFile: 1 }, { readFile: 4 })).toEqual([]);
+    expect(overCeiling({ readFile: 5 }, { readFile: 4 })).toEqual(["readFile"]);
+  });
+});
 
 describe("the Flow conformance vectors", () => {
   it("are listed in their index, each with a version the runner reads", () => {
@@ -352,7 +367,7 @@ describe("the Flow conformance vectors", () => {
           );
         }
       }
-      for (const [kind, limit] of Object.entries(spec.expect.inFlight ?? {})) expect(most[kind]).toBe(limit);
+      expect(overCeiling(most, spec.expect.inFlight ?? {})).toEqual([]);
     });
   }
 });

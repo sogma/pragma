@@ -181,6 +181,20 @@ describe("checkProposal", () => {
     ).toEqual(['Show Text "t": Idea\'s properties is wired into text, a pin of another type.']);
   });
 
+  // A pin already missing is no reason to refuse an unrelated edit, but a new
+  // wire from it is a new problem, worded like the old one.
+  it("flags a new wire from an output the file already lacks", async () => {
+    const graph = (text: string, edges: FlowEdgeInstance[]) =>
+      flow({ nodes: [node("a", "prompt", { text }), node("b", "showText"), node("c", "showText")], edges });
+    const stale = wire("a", "old_output", "b", "text");
+    const before = graph("x", [stale]);
+    expect((await checkProposal(space, "story.flow.html", graph("y", [stale]), before)).problems).toEqual([]);
+    expect(
+      (await checkProposal(space, "story.flow.html", graph("x", [stale, wire("a", "old_output", "c", "text")]), before))
+        .problems,
+    ).toEqual(['Prompt "a": a wire comes out of "old_output", a pin it doesn\'t have.']);
+  });
+
   // Every copilot listing leaves out private and hidden entries, so a check
   // must not tell the model either is there: a private file reads as absent,
   // and a hidden path is one no path names, there or not.

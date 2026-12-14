@@ -296,9 +296,10 @@ export interface NodeExecutionContext {
   /** The run's one clock reading, taken as it starts, which every date
    * placeholder it fills reads: a run across midnight names one day. */
   clock: ClockReading;
-  /** The node a Generate runs for. Only a Generate holds a node (see
-   * `isHeld`); with none, every node runs anew. A type that finds its own
-   * results asks for a new take unless held, and for its newest when held. */
+  /** The node a Generate runs for, which a run sets from its prepared
+   * target. Only a Generate holds a node (see `isHeld`); with none, every
+   * node runs anew. A type that finds its own results asks for a new take
+   * unless held, and for its newest when held. */
   regenerating?: string;
   /** Where the row a node handed on in its last run was read, from the
    * host's memory: what a Generate's run keeps a random pick to. */
