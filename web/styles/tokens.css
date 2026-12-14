@@ -245,11 +245,10 @@
   --media-guide-level-mark: #fff;
   /* One dark grey for both themes, behind what must look the same in either: a screenplay's link glyph, whose lime is one value in both themes too. */
   --neutral-bg: #252525;
-  /* A previewed picture's mat and its bands, one near-black for both themes,
-     so a picture looks the same in either. */
+  /* A previewed picture's mat and its bands, one near-black for both themes, so a picture looks the same in either. */
   --preview-mat-bg: #151515;
-  /* A waveform on the light theme's white track (waveform.css); on a dark ground it takes --media-hud-fg. */
-  --waveform-ink: #3557d4;
+  /* The ink that draws what a file holds, a waveform or a chart's marks: never the accent, which marks what can be acted on. */
+  --data-ink: #3557d4;
   --link-note-glyph: #e3ff39;
   /* A highlight's fill and text, the same in both themes: the dark theme's
      own text is too light to read on the fill. */
@@ -318,6 +317,7 @@ html[data-theme="dark"] [data-color-theme] {
   --color-accent: #66a8f6;
   --color-accent-bg: rgba(102, 168, 246, 0.18);
   --color-accent-bg-faint: rgba(102, 168, 246, 0.12);
+  --data-ink: #6784e9;
   /* Unshifted, each clears 3:1 on these surfaces, all but crimson. */
   --pragma-green: #0db14c;
   --pragma-cyan: #1db8c3;

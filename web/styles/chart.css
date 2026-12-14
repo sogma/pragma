@@ -8,5 +8,5 @@
 }
 
 .chart .chart-marks {
-  color: var(--color-accent);
+  color: var(--data-ink);
 }

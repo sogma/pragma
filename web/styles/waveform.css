@@ -43,13 +43,13 @@
   height: clamp(120px, 100cqh - 2 * var(--band-height, 32px) - 2 * var(--mat-width, 0px) - 72px, 380px);
 }
 
-/* On a dark ground, the waveform alone in the overlay's ink: the dark
-   theme's tab and preview. The light theme's below restate these values and
-   show the rulers. */
+/* The waveform in the data ink, its played part on a tint of it. Alone on
+   the pane or the mat in the dark theme; the light theme's below lay it on a
+   white track and show the rulers. */
 .audio-track {
-  --wave-rest: color-mix(in srgb, var(--media-hud-fg) 30%, transparent);
-  --wave-played: var(--media-hud-fg);
-  --wave-ground: transparent;
+  --wave-rest: var(--data-ink);
+  --wave-played: var(--data-ink);
+  --wave-ground: color-mix(in srgb, var(--data-ink) 16%, transparent);
   --wave-zero: color-mix(in srgb, var(--media-hud-fg) 12%, transparent);
   --wave-divider: transparent;
   --ruler-width: 44px;
@@ -80,9 +80,7 @@ html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
   }
 
   & .audio-track {
-    --wave-rest: var(--waveform-ink);
-    --wave-played: var(--waveform-ink);
-    --wave-ground: color-mix(in srgb, var(--waveform-ink) 12%, var(--bg-primary));
+    --wave-ground: color-mix(in srgb, var(--data-ink) 12%, var(--bg-primary));
     --wave-zero: var(--border-color);
     --wave-divider: var(--border-color);
     border: 1px solid var(--border-color);
