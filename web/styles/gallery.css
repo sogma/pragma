@@ -117,14 +117,24 @@
    contained in the square as a clip's thumbnail is, so sound and footage sit
    alike in a folder. Dark as a clip's mat, and in the light theme white as
    the audio tab's track (waveform.css). Its icon stands in where no waveform
-   can be made. */
+   can be made. Grey, and drawn in the data ink while its tile plays. */
 .gallery-tile-wave {
   position: absolute;
   inset: 0;
   margin: auto 0;
   aspect-ratio: 16 / 9;
   background: var(--preview-mat-bg);
+  fill: var(--text-muted);
+}
+
+/* While it plays, the part ahead in a weaker ink than the part played. */
+.gallery-tile.is-playing .gallery-tile-wave {
+  fill: color-mix(in srgb, var(--data-ink) 40%, transparent);
+}
+
+.gallery-tile-wave > .gallery-tile-wave-played {
   fill: var(--data-ink);
+  clip-path: inset(0 calc(100% - var(--played, 0) * 100%) 0 0);
 }
 
 html[data-theme="light"] .gallery-tile-wave {
@@ -145,6 +155,23 @@ html[data-theme="light"] .gallery-tile-wave {
 
 .gallery-tile-wave.is-none > svg {
   display: none;
+}
+
+/* Where the play is, across the waveform's width, in the ink the audio tab
+   draws its own with. */
+.gallery-tile-wave-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(4% + var(--played, 0) * 92%);
+  display: none;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--media-hud-fg);
+}
+
+.gallery-tile.is-playing .gallery-tile-wave-head {
+  display: block;
 }
 
 .gallery-tile-wave.is-none::after {
@@ -179,17 +206,47 @@ html[data-theme="light"] .gallery-tile-wave {
   mask: var(--icon-play) center / contain no-repeat;
 }
 
-/* The hover bars (thumbnail-hud.css) lie on the square's edges rather than
-   the picture's, so every tile's facts sit in the same place and a row
-   scans at a glance. Any part of the tile shows them. */
-.gallery-tile:hover .thumbnail-hud {
+/* A click on a sound's tile plays it, so its glyph shows over the waveform's
+   middle with the hover bars, and stays while the tile plays. The pause glyph
+   is drawn larger: its strokes vanish at the play glyph's size. */
+.gallery-tile-play {
+  top: 50%;
+  bottom: auto;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  translate: -50% -50%;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.gallery-tile:hover .gallery-tile-play,
+.gallery-tile.is-playing .gallery-tile-play {
   opacity: 1;
 }
 
-/* The bottom bar names the duration where the play glyph sits; a tile too
-   narrow for that bar keeps the glyph. */
+.gallery-tile-play::before {
+  inset: 11px;
+}
+
+.gallery-tile.is-playing .gallery-tile-play::before {
+  inset: 8px;
+  mask-image: var(--icon-pause);
+}
+
+/* The hover bars (thumbnail-hud.css) lie on the square's edges rather than
+   the picture's, so every tile's facts sit in the same place and a row
+   scans at a glance. Any part of the tile shows them, and a playing sound's
+   keeps them up, its time counting. */
+.gallery-tile:hover .thumbnail-hud,
+.gallery-tile.is-playing .thumbnail-hud {
+  opacity: 1;
+}
+
+/* The bottom bar names the duration where a clip's play glyph sits; a tile
+   too narrow for that bar keeps the glyph. */
 @container thumbnail (width >= 150px) {
-  .gallery-tile:hover .gallery-tile-badge {
+  .gallery-tile:hover .gallery-tile-badge:not(.gallery-tile-play) {
     opacity: 0;
   }
 }

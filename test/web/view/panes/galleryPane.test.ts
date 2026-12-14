@@ -693,6 +693,141 @@ describe("the gallery pane", () => {
     );
   });
 
+  describe("a sound's tile", () => {
+    // jsdom plays nothing: a play and a pause flip the element's state and
+    // say so, as a browser's do.
+    let paused = true;
+    const played: string[] = [];
+    let spies: { mockRestore(): void }[] = [];
+    beforeEach(() => {
+      paused = true;
+      played.length = 0;
+      spies = [
+        vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => paused),
+        vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
+          played.push(this.getAttribute("src") ?? "");
+          paused = false;
+          this.dispatchEvent(new Event("play"));
+        }),
+        vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
+          if (paused) return;
+          paused = true;
+          this.dispatchEvent(new Event("pause"));
+        }),
+        vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {}),
+      ];
+    });
+    afterEach(() => {
+      for (const spy of spies) spy.mockRestore();
+    });
+
+    const playing = (pane: GalleryPane, name: string) => tileNamed(pane, name).classList.contains("is-playing");
+
+    it("plays its file on a click, one at a time, and previews nothing", async () => {
+      const { pane } = setup([file("score.wav"), file("hum.wav"), file("take.mp4")]);
+      await open(pane);
+      expect(tileNamed(pane, "score").querySelector(".gallery-tile-play")).not.toBeNull();
+      expect(tileNamed(pane, "take").querySelector(".gallery-tile-play")).toBeNull();
+
+      tileNamed(pane, "score").click();
+      expect(played).toEqual(["/raw?path=lib:footage/score.wav"]);
+      expect(playing(pane, "score")).toBe(true);
+      expect(pane.selectedFile?.()).toEqual({ path: "lib:footage/score.wav", previewing: false });
+
+      tileNamed(pane, "hum").click();
+      expect(playing(pane, "score")).toBe(false);
+      expect(playing(pane, "hum")).toBe(true);
+
+      tileNamed(pane, "hum").click();
+      expect(playing(pane, "hum")).toBe(false);
+      expect(paused).toBe(true);
+      expect(pane.hasTransient?.()).toBe(false);
+    });
+
+    it("pauses on a click beside the tiles, and plays on from there", async () => {
+      const { pane } = setup([file("score.wav")]);
+      await open(pane);
+      tileNamed(pane, "score").click();
+      pane.element.querySelector<HTMLElement>(".gallery-canvas")?.click();
+      expect(paused).toBe(true);
+      expect(playing(pane, "score")).toBe(false);
+      tileNamed(pane, "score").click();
+      expect(played).toEqual(["/raw?path=lib:footage/score.wav", "/raw?path=lib:footage/score.wav"]);
+    });
+
+    it("shows where it plays: a line across the waveform, and the time before the length", async () => {
+      const { pane } = setup([file("score.wav", { duration: 14 })]);
+      await open(pane);
+      const tile = tileNamed(pane, "score");
+      expect(tile.querySelector(".gallery-tile-wave .gallery-tile-wave-head")).not.toBeNull();
+      expect(tile.querySelector(".gallery-tile-wave .gallery-tile-wave-played")).not.toBeNull();
+      tile.click();
+      const audio = vi.mocked(HTMLMediaElement.prototype.play).mock.contexts[0] as HTMLMediaElement;
+      Object.defineProperty(audio, "currentTime", { value: 3.5, configurable: true });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(tile.style.getPropertyValue("--played")).toBe(String(3.5 / 14));
+      expect(tile.querySelector(".thumbnail-hud-clip")?.textContent).toBe("0:03 - 0:14");
+
+      tile.click();
+      expect(tile.querySelector(".thumbnail-hud-clip")?.textContent).toBe("0:14");
+    });
+
+    it("plays and pauses the selected one on Space", async () => {
+      const { pane } = setup([file("score.wav")]);
+      await open(pane);
+      tileNamed(pane, "score").click();
+      press(pane.element, " ");
+      expect(paused).toBe(true);
+      press(pane.element, " ");
+      expect(playing(pane, "score")).toBe(true);
+      expect(pane.hasTransient?.()).toBe(false);
+    });
+
+    it("leaves a double-click's second click to its open, which stops the play", async () => {
+      const { pane, deps } = setup([file("score.wav")]);
+      await open(pane);
+      const tile = tileNamed(pane, "score");
+      tile.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      tile.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+      expect(paused).toBe(false);
+      tile.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+      expect(vi.mocked(deps.openEntry).mock.calls[0]?.[0]).toBe("lib:footage/score.wav");
+      expect(paused).toBe(true);
+    });
+
+    it("keeps playing through a redraw, and stops once its file leaves the folder", async () => {
+      const { pane, deps } = setup([file("score.wav"), file("hum.wav")]);
+      await open(pane);
+      tileNamed(pane, "score").click();
+
+      vi.mocked(deps.listFolder).mockResolvedValue({ entries: [file("score.wav"), file("new.wav")], order: BY_NAME });
+      pane.refresh();
+      await settle();
+      expect(tileNamed(pane, "new")).toBeDefined();
+      expect(playing(pane, "score")).toBe(true);
+
+      vi.mocked(deps.listFolder).mockResolvedValue({ entries: [file("new.wav")], order: BY_NAME });
+      pane.refresh();
+      await settle();
+      expect(paused).toBe(true);
+    });
+
+    it("stops when the gallery previews a file or leaves the folder", async () => {
+      const { pane } = setup([file("score.wav"), file("still.png", { thumbnail: true })]);
+      await open(pane);
+      tileNamed(pane, "score").click();
+      tileNamed(pane, "still").click();
+      expect(pane.hasTransient?.()).toBe(true);
+      expect(paused).toBe(true);
+
+      pane.dismissTransient?.();
+      tileNamed(pane, "score").click();
+      expect(paused).toBe(false);
+      pane.clearInput();
+      expect(paused).toBe(true);
+    });
+  });
+
   // A note draws as a page of its opening, with the first picture it embeds
   // across the top: the host's thumbnail where it holds one, else one made
   // here, and an SVG as itself. A note with neither keeps its icon.

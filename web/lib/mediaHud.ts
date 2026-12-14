@@ -295,6 +295,9 @@ export interface ThumbnailHud {
   measure(): void;
   /** Whether the box is wide enough to show the bars at all. */
   shown(): boolean;
+  /** While a sound plays from its box: where the play is, before its length,
+   * in the length's place. Undefined shows the length alone again. */
+  played(seconds: number | undefined): void;
 }
 
 /** Hover bars on a thumbnail's own box (web/styles/thumbnail-hud.css): the
@@ -331,6 +334,13 @@ export function thumbnailHud(box: HTMLElement): ThumbnailHud {
   let scaled = false;
   // Sound has no picture to measure: its channels hold the scale's cell.
   let sound = false;
+  let length: number | undefined;
+  let playedAt: number | undefined;
+  const showLength = () => {
+    let text = length === undefined ? "" : formatDuration(length);
+    if (text && playedAt !== undefined) text = `${formatDuration(playedAt)} - ${text}`;
+    if (duration.textContent !== text) duration.textContent = text;
+  };
   // Every thumbnail box with room for the bars contains its picture whole.
   const measure = () => {
     scaled = true;
@@ -346,8 +356,8 @@ export function thumbnailHud(box: HTMLElement): ThumbnailHud {
       dimensions.textContent = measured ? formatDimensions(width, height, "") : "";
       if (scaled) measure();
       ratio.textContent = measured ? formatAspectRatio(width, height) : "";
-      const seconds = facts.duration ?? audio?.duration ?? undefined;
-      duration.textContent = seconds === undefined ? "" : formatDuration(seconds);
+      length = facts.duration ?? audio?.duration ?? undefined;
+      showLength();
       rate.textContent = facts.clip ? (formatFrameRate(facts.clip) ?? "") : "";
       size.textContent = facts.size === undefined ? "" : formatFileSize(facts.size);
       top.hidden = !measured;
@@ -362,5 +372,9 @@ export function thumbnailHud(box: HTMLElement): ThumbnailHud {
     },
     measure,
     shown: () => getComputedStyle(root).display !== "none",
+    played(seconds) {
+      playedAt = seconds;
+      showLength();
+    },
   };
 }

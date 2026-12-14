@@ -1208,9 +1208,22 @@ describe("Reveal on a tile's menu", () => {
   });
 });
 
+describe("Open on a tile's menu", () => {
+  // A click on a row opens its file; on a tile it previews or plays it.
+  it("leads a gallery tile's menu with Open, and leaves it off a tree row's", () => {
+    const { commands, menus } = harness();
+    for (const id of ["editor.open", "editor.openInNewTab"]) commands.register({ id, label: id, run: () => undefined });
+    const first = (target: TreeTarget) => menus.resolve("tree", emptyContext, target)[0]?.command;
+    const naming = {} as NonNullable<TreeTarget["naming"]>;
+    expect(first({ node: file("notes/a.md"), naming })).toBe("editor.open");
+    expect(first({ node: file("notes/a.md") })).toBe("editor.openInNewTab");
+  });
+});
+
 describe("Icons on the tree's menu", () => {
   // Other modules register these; stand-ins here, so every row resolves.
   const elsewhere = [
+    "editor.open",
     "editor.openInNewTab",
     "editor.openToSide",
     "editor.editToSide",

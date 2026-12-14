@@ -279,6 +279,7 @@ export const inSpace = (arg?: TreeTarget) => !isLibraryRoot(rootOf(arg));
 export const amongPresets = (arg?: TreeTarget) => isPresetPath(arg ? targetFolder(arg) : parentPathOf(null));
 
 // The tree menu's glyphs a folder's rows and a file's rows share.
+const OPEN = "var(--icon-square-arrow-out)";
 const TAB = "var(--icon-panel-top)";
 const SIDE = "var(--icon-columns)";
 const RENAME = "var(--icon-text-cursor)";
@@ -895,6 +896,8 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   ];
   // Every row wears an icon, so the labels keep one column whichever rows show.
   menus.register("tree", [
+    // A click on a row opens its file, where a tile's previews or plays it.
+    { command: "editor.open", group: "open", glyph: OPEN, when: (_, arg) => onTile(arg) },
     { command: "editor.openInNewTab", group: "open", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "editor.openToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     { command: "editor.editToSide", group: "open", glyph: "var(--icon-file-pen)" },
@@ -907,7 +910,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     ...revealItems("bookmark", notFolderRow),
     ...createItems({ icons: true }),
     { command: "site.settings", group: "site", className: SLOT_SIZED, entryIcon: { glyph: "site" } },
-    { command: "gallery.openFolder", group: "view", glyph: "var(--icon-square-arrow-out)", when: isDirectory },
+    { command: "gallery.openFolder", group: "view", glyph: OPEN, when: isDirectory },
     { command: "gallery.openFolderInNewTab", group: "view", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "gallery.openFolderToSide", group: "view", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     {

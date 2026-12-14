@@ -78,6 +78,19 @@ describe("a thumbnail's hover bars", () => {
     expect(bars(box)).toEqual(["1920 × 1080 (16:9) |  | 16:9", `0:07 |  | ${formatFileSize(2048)}`]);
   });
 
+  it("show where a sound plays before its length while it plays, and the length alone after", () => {
+    const box = document.createElement("div");
+    const hud = thumbnailHud(box);
+    hud.fill({ duration: 225, size: 2048 });
+    hud.played(12.7);
+    expect(bars(box)[1]).toBe(`0:12 - 3:45 |  | ${formatFileSize(2048)}`);
+    // Facts that arrive while it plays keep the place shown.
+    hud.fill({ duration: 225, size: 4096 });
+    expect(bars(box)[1]).toBe(`0:12 - 3:45 |  | ${formatFileSize(4096)}`);
+    hud.played(undefined);
+    expect(bars(box)[1]).toBe(`3:45 |  | ${formatFileSize(4096)}`);
+  });
+
   it("put a clip's frame rate after its length, where its header gives one, and never its codec", () => {
     const box = document.createElement("div");
     const hud = thumbnailHud(box);

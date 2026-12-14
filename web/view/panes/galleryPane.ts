@@ -88,6 +88,7 @@ import {
 import { createInlineError } from "../../lib/inlineError.ts";
 import { type ThumbnailHud, thumbnailHud } from "../../lib/mediaHud.ts";
 import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
+import { createTilePlayer } from "../../lib/tilePlayer.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
 import { createWaveformSvg, drawWaveform } from "../../lib/waveformView.ts";
 import { saveChatImageCopy } from "../../services/chatImageCopies.ts";
@@ -189,6 +190,7 @@ function tileKind(entry: FolderEntry): TileKind {
   return previewKind(entry.path) ?? "other";
 }
 
+const plays = (entry: FolderEntry) => tileKind(entry) === "audio";
 const previewable = (entry: FolderEntry) => entry.type === "file" && previewKind(entry.path) !== undefined;
 
 const cantOpen = (entry: FolderEntry) => entry.type === "file" && !hasKnownKind(entry.name);
@@ -398,8 +400,16 @@ export function isGalleryPane(pane: EditorPane): pane is GalleryPane {
   return pane.kind === "gallery";
 }
 
+/** Where a sound plays, in seconds, and its length where it is known. */
+interface PlayedAt {
+  current: number;
+  duration: number | undefined;
+}
+
 interface TileView {
   element: HTMLElement;
+  /** A sound's tile shows where its file plays, or that it doesn't. */
+  showPlaying?(at: PlayedAt | undefined): void;
   dispose(): void;
 }
 
@@ -449,6 +459,15 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   // What a drop just copied in, selected once a listing has it.
   let revealWanted: string[] | undefined;
 
+  // A click on a sound's tile plays it, one at a time, where any other file's
+  // previews.
+  const player = createTilePlayer({
+    url: deps.rawFileUrl,
+    volume: deps.videoVolume,
+    changed: showPlaying,
+    progressed: showPlaying,
+  });
+
   // Over the grid, stepping through the folder's entries; the one shown is
   // the selected tile.
   const preview = createFilePreview({
@@ -477,8 +496,22 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     context: () => context,
     openPath: deps.openPath,
     openInPlace: (index) => open(index),
-    shown: (index) => select(index),
+    shown: (index) => {
+      // The preview plays the file itself.
+      player.stop();
+      select(index);
+    },
   });
+
+  function playedAt(entry: FolderEntry | undefined): PlayedAt | undefined {
+    if (!entry || !player.playing() || player.path() !== entry.path) return undefined;
+    const { current, duration } = player.position();
+    return { current, duration: duration ?? entry.duration };
+  }
+
+  function showPlaying(): void {
+    for (const [index, tile] of tiles) tile.showPlaying?.(playedAt(entries[index]));
+  }
 
   function remember(): void {
     if (folderPath === undefined) return;
@@ -701,7 +734,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       );
     if (kind === "video" || kind === "audio") {
       const badge = document.createElement("span");
-      badge.className = "gallery-tile-badge";
+      badge.className = kind === "audio" ? "gallery-tile-badge gallery-tile-play" : "gallery-tile-badge";
       frame.append(badge);
     }
     // Last in the square, over the picture and the badge. Its scale is
@@ -712,9 +745,21 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       hud.fill(entry);
       tile.addEventListener("pointerenter", () => hud?.measure());
     }
+    // Asked every frame while a sound plays, so a tile that isn't playing and
+    // wasn't does nothing.
+    let shownPlaying = false;
+    const showPlaying = (at: PlayedAt | undefined) => {
+      if (!at && !shownPlaying) return;
+      shownPlaying = at !== undefined;
+      tile.classList.toggle("is-playing", shownPlaying);
+      tile.style.setProperty("--played", String(at?.duration ? Math.min(1, at.current / at.duration) : 0));
+      hud?.played(at?.current);
+    };
+    if (kind === "audio") showPlaying(playedAt(entry));
 
     return {
       element: tile,
+      showPlaying: kind === "audio" ? showPlaying : undefined,
       dispose() {
         disposed = true;
         stopWave?.();
@@ -734,12 +779,20 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     const strip = document.createElement("div");
     strip.className = "gallery-tile-wave";
     const svg = createWaveformSvg();
-    strip.append(svg);
+    // While the tile plays, its played part is this copy, cut off at the
+    // line that shows where the play is.
+    const played = createWaveformSvg("gallery-tile-wave-played");
+    const head = document.createElement("span");
+    head.className = "gallery-tile-wave-head";
+    strip.append(svg, played, head);
     frame.append(strip);
     frame.closest(".gallery-tile")?.classList.add("has-thumbnail");
     let waveform: Waveform | undefined;
     const draw = () => {
-      if (waveform && svg.clientWidth > 0) drawWaveform(svg, waveform);
+      if (!waveform || svg.clientWidth === 0) return;
+      drawWaveform(svg, waveform);
+      played.setAttribute("viewBox", svg.getAttribute("viewBox") ?? "");
+      played.firstElementChild?.setAttribute("d", svg.firstElementChild?.getAttribute("d") ?? "");
     };
     const resize = new ResizeObserver(draw);
     resize.observe(svg);
@@ -862,6 +915,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     const shown = previewed === undefined ? -1 : entries.findIndex((entry) => entry.path === previewed);
     if (shown !== -1) preview.moved(shown);
     else if (previewed !== undefined) preview.close(false);
+    const played = player.path();
+    if (played !== undefined && !entries.some((entry) => entry.path === played)) player.stop();
     clearTiles();
     deps.reportReadout(folderContentsLabel(listed));
     renderDetails();
@@ -911,6 +966,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   function open(index: number, place?: OpenPlace): void {
     const entry = entries[index];
     if (!entry) return;
+    // Its tab plays the file itself.
+    if (player.path() === entry.path) player.stop();
     const tile = tiles.get(index)?.element;
     if (entry.type === "directory") deps.openFolder(entry.path, place);
     else deps.openEntry(entry.path, tile ? { anchor: tile, marked: true } : undefined, place);
@@ -1061,6 +1118,10 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     if (index !== undefined && place) {
       select(index);
       open(index, place);
+    } else if (index !== undefined && plays(entries[index])) {
+      select(index);
+      // A double-click's second click leaves the play to its open.
+      if (event.detail < 2) player.toggle(entries[index].path);
     } else if (index !== undefined && previewable(entries[index])) preview.show(index);
     else select(index);
   });
@@ -1081,6 +1142,10 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   // shows what the menu acts on; the browser's would offer to save the
   // thumbnail as if it were the file. The space around the tiles has the
   // toolbar's menu, and the name field gets the text menu.
+  // A click beside the tiles pauses a sound playing from one.
+  scroller.addEventListener("click", (event) => {
+    if (tileIndexOf(event) === undefined) player.pause();
+  });
   scroller.addEventListener("contextmenu", (event) => {
     if (event.target instanceof HTMLInputElement) return;
     event.preventDefault();
@@ -1272,6 +1337,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     else if (event.key === "Home") select(0);
     else if (event.key === "End") select(last);
     else if (event.key === "Enter" && selected !== undefined) open(selected);
+    else if (event.key === " " && selected !== undefined && plays(entries[selected]))
+      player.toggle(entries[selected].path);
     else if (event.key === " " && selected !== undefined) preview.show(selected);
     else if (event.key === "Backspace") goUp();
     else handled = false;
@@ -1367,6 +1434,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     closeField(true);
     remember();
     preview.close();
+    player.stop();
     loadToken++;
     clearTiles();
     folderPath = undefined;
@@ -1433,6 +1501,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     dispose() {
       clearInput();
       preview.dispose();
+      player.dispose();
       for (const stop of unsubscribe) stop();
       resize.disconnect();
       element.remove();
