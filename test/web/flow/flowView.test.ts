@@ -7,6 +7,7 @@ import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src
 import { type FlowFileResponse, sandboxGenerate, sandboxGenerateImage } from "../../../web/core/apiClient.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
 import { registerFlowKeys } from "../../../web/flow/flowKeys.ts";
+import { freshNode } from "../../../web/flow/newNodes.ts";
 import { createFlowView } from "../../../web/flow/xyflowAdapter.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
@@ -136,6 +137,25 @@ describe("flowView", () => {
     items.find((item) => item.label === "Clone")?.run?.();
     const [source, clone] = lastSave()?.nodes ?? [];
     expect(clone).toEqual({ ...source, id: "comment-2", position: { x: 30, y: 30 } });
+  });
+
+  // A read between two writes lays the whole canvas out again: measured as
+  // each lands, opening a Flow would cost a layout of the canvas per card.
+  it("measures each card of a Flow it opens once, after every card is placed", () => {
+    const { elements, view } = setup();
+    const nodes = ["prompt", "generateImage", "comment"].map((type, index) =>
+      freshNode(FLOW_NODE_REGISTRY[type], `${type}-1`, { x: index * 300, y: 0 }),
+    );
+    const placedAtEachRead: number[] = [];
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("flow-node")) {
+        placedAtEachRead.push(elements.viewport.querySelectorAll(".flow-node").length);
+      }
+      return new DOMRect();
+    });
+    onTestFinished(() => rect.mockRestore());
+    view.render({ ...file(), graph: { nodes, edges: [] } });
+    expect(placedAtEachRead).toEqual([3, 3, 3]);
   });
 });
 

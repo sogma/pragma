@@ -40,13 +40,13 @@ import { dragConsents, type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
 import { type CanvasRunHost, type CanvasRunInfo, createCanvasRun } from "./canvasRun.ts";
 import { createCanvasView } from "./canvasView.ts";
 import { createCanvasZoom } from "./canvasZoom.ts";
+import { createCardMeasures } from "./cardMeasures.ts";
 import type { FlowElements } from "./flowElements.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { brokerCapability, flowBrokerSubject } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
-import { measureCard } from "./joinedPins.ts";
 import { createModelFields } from "./modelOptions.ts";
 import { freshNode } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, NODE_WIDTH, type NodeCardDeps } from "./nodeCard.ts";
@@ -217,13 +217,6 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     return ports.find((p) => p.id === handleId)?.type ?? null;
   }
 
-  function findHandle(nodeId: string, handleId: string | null, type: XYHandleType): HandleBounds | null {
-    const bounds = nodeLookup.get(nodeId)?.internals.handleBounds?.[type];
-    // Only a collapsed node's id-less stand-in takes any id: on an open card
-    // a wire naming a missing port would land on the wrong pin.
-    return bounds?.find((h) => h.id === handleId) ?? bounds?.find((h) => h.id === null) ?? null;
-  }
-
   function getStoreItems() {
     return {
       nodes: Array.from(nodeLookup.values()),
@@ -274,10 +267,12 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     el.style.transform = `translate(${internal.position.x}px, ${internal.position.y}px)`;
   }
 
-  function measureNode(id: string): void {
-    const [internal, el] = [nodeLookup.get(id), nodeEls.get(id)];
-    if (internal && el) measureCard(el, internal, canvasView.transform()[2], !!flowNodeById.get(id)?.collapsed);
-  }
+  const measures = createCardMeasures({
+    nodeLookup,
+    nodeEls,
+    scale: () => canvasView.transform()[2],
+    collapsed: (id) => !!flowNodeById.get(id)?.collapsed,
+  });
 
   // `from` needs manual conversion into screen space here: XYHandle's
   // ConnectionState mixes coordinate spaces (`from` flow-space, `to` already
@@ -289,7 +284,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     viewport: elements.viewport,
     graph: () => graph,
     nodeLookup,
-    findHandle,
+    findHandle: measures.handle,
     portTypeOf,
     startConnection,
     openHandleMenu: (...args) => menus.openHandleMenu(...args),
@@ -298,7 +293,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   });
   const zones = createZones({ viewport: elements.viewport, graph: () => graph, nodeLookup, flowPath });
   const renderEdges = (): void => {
-    for (const id of cards.showProblems()) measureNode(id);
+    if (measures.placing()) return;
+    for (const id of cards.showProblems()) measures.measure(id);
     markLeftOut(nodeEls, wires.render());
     zones.render();
   };
@@ -340,7 +336,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     loose?: FlowEdgeInstance,
   ): void {
     if (locked()) return;
-    fromHandle = findHandle(nodeId, handleId, type);
+    fromHandle = measures.handle(nodeId, handleId, type);
     XYHandle.onPointerDown(event, {
       autoPanOnConnect: false,
       connectionMode: ConnectionMode.Strict,
@@ -438,7 +434,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     zoom: () => canvasView.transform()[2],
     startConnection,
     onLayoutChange: (nodeId) => {
-      measureNode(nodeId);
+      measures.measure(nodeId);
       renderEdges();
     },
     menus,
@@ -478,14 +474,16 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   });
 
   function remountNodes(nodeIds: readonly string[]): void {
-    for (const nodeId of nodeIds) {
-      const flowNode = flowNodeById.get(nodeId);
-      nodeEls.get(nodeId)?.remove();
-      dragInstances.get(nodeId)?.destroy();
-      if (!flowNode) continue;
-      mountNode(flowNode);
-      cards.syncWiring(flowNode);
-    }
+    measures.together(() => {
+      for (const nodeId of nodeIds) {
+        const flowNode = flowNodeById.get(nodeId);
+        nodeEls.get(nodeId)?.remove();
+        dragInstances.get(nodeId)?.destroy();
+        if (!flowNode) continue;
+        mountNode(flowNode);
+        cards.syncWiring(flowNode);
+      }
+    });
     renderEdges();
   }
 
@@ -513,7 +511,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     elements.viewport.appendChild(el);
     nodeEls.set(flowNode.id, el);
     canvasRun.restyle(flowNode.id);
-    measureNode(flowNode.id);
+    measures.measure(flowNode.id);
 
     const dragInstance = XYDrag({ getStoreItems });
     dragInstance.update({ domNode: el, nodeId: flowNode.id, isSelectable: true, noDragClassName: "nodrag" });
@@ -675,8 +673,10 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       graph = { ...file.graph, nodes: [...file.graph.nodes], edges: [...file.graph.edges] };
       saves.opened(graph);
       history.opened(file.path, graph);
-      for (const node of file.graph.nodes) mountNode(node);
-      for (const node of file.graph.nodes) cards.syncWiring(node);
+      measures.together(() => {
+        for (const node of file.graph.nodes) mountNode(node);
+        for (const node of file.graph.nodes) cards.syncWiring(node);
+      });
       canvasView.show(local?.viewport ?? file.graph.viewport);
       nextNodeSuffix = Math.max(nextNodeSuffix, nextIdSuffix(file.graph.nodes));
       renderEdges();
