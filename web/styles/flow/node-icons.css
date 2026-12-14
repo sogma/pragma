@@ -31,6 +31,12 @@
   --node-glyph: var(--icon-rows);
 }
 
+/* The Class file's own glyph, so the node reads as the file it loads, as
+   the Applet node does. */
+[data-node-type="loadClass"] {
+  --node-glyph: var(--icon-class);
+}
+
 /* An object with its fields, {…}: Template Variables wears the bare braces. */
 [data-node-type="makeObject"] {
   --node-glyph: var(--icon-braces-dots);
