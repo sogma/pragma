@@ -26,6 +26,12 @@ let runs: Run[] = [];
 // jsdom decodes nothing: a picture counts as decoded once it has loaded.
 HTMLImageElement.prototype.decode ??= () => Promise.resolve();
 
+// jsdom lays nothing out, so a waveform has no resize to observe.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 beforeEach(() => {
   runs = [];
   HTMLElement.prototype.animate = function (keyframes, options) {
@@ -547,6 +553,14 @@ describe("a previewed file's bands", () => {
     expect(hasBands()).toBe(true);
     preview.show(1);
     expect(hasBands()).toBe(true);
+  });
+
+  it("gives an audio file's waveform the rulers, for the light theme to show", () => {
+    const { preview, overlay } = setup({ files: ["sounds/a.wav"] });
+    preview.show(0);
+    const frame = overlay.querySelector(".file-preview-frame");
+    expect(frame?.classList.contains("file-preview-audio-frame")).toBe(true);
+    expect(frame?.querySelector(".audio-track")?.classList.contains("has-rulers")).toBe(true);
   });
 });
 

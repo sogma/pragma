@@ -44,8 +44,8 @@
 }
 
 /* On a dark ground, the waveform alone in the overlay's ink: the dark
-   theme's tab, and a preview in either theme. The light theme's tab below
-   restates these values and shows the rulers. */
+   theme's tab and preview. The light theme's below restate these values and
+   show the rulers. */
 .audio-track {
   --wave-rest: color-mix(in srgb, var(--media-hud-fg) 30%, transparent);
   --wave-played: var(--media-hud-fg);
@@ -65,15 +65,17 @@
   display: none;
 }
 
-/* The light theme's tab: a white track with rulers in a grey frame, and the
-   overlay's tokens turned dark for the whole tab, so its facts, playhead,
-   hover line and player bar take dark ink on light fills. */
-html[data-theme="light"] .editor-audio {
+/* The light theme's tab and preview: a white track with rulers in a grey
+   frame, and the overlay's tokens turned dark for the whole of either, so its
+   facts, playhead, hover line and player take dark ink on light fills. The
+   preview's frame is its own mat, so the fill goes on it, not below it. */
+html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
   --media-hud-bg: var(--bg-secondary);
   --media-hud-fg: var(--text-primary);
   --media-hud-accent: var(--color-accent);
 
-  & .editor-audio-stage.has-mat {
+  & .editor-audio-stage.has-mat,
+  &.file-preview-audio-frame.has-mat {
     --mat-fill: color-mix(in srgb, var(--bg-primary), var(--text-primary) 7%);
   }
 

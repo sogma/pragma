@@ -635,6 +635,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
 
   // A sound: its waveform in the mat, merged at true level, with the pill
   // under it, and its header's facts and size in the band above on hover.
+  // Its rulers show where the tab's do, on the light theme alone.
   // It plays as a clip does when shown.
   function audioPreview(file: PreviewFile, learn: Learn): HTMLElement {
     const [details, size] = hudCells(2);
@@ -656,6 +657,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       media: audio,
       seek: (seconds) => player.seek(seconds),
       lanes: { get: () => false, subscribe: () => () => undefined },
+      rulers: true,
     });
     previewWave = wave;
     const body = document.createElement("div");
