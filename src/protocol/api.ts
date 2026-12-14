@@ -394,6 +394,9 @@ export interface FolderEntry {
   excerpt?: string;
   // A note's first picture, for its tile.
   notePicture?: NotePicture;
+  // A canvas's flattened picture's version, for its tile. It changes when an
+  // image the canvas links does, which `version` doesn't follow.
+  canvasPicture?: string;
 }
 
 /** A picture file a note embeds, with what its tile needs to show it: the
@@ -836,6 +839,7 @@ export type GraphNodeKind =
   | "class"
   | "flow"
   | "applet"
+  | "canvas"
   | "image"
   | "video"
   | "audio"
@@ -846,8 +850,8 @@ export type GraphNodeKind =
   | "missing";
 
 // How one entry reaches another: a note's link or embedded image, a Class's
-// row or link, a Table's link, a path a Table, Flow or Applet holds, a tag a
-// document carries, or a folder holding an entry.
+// row or link, a Table's link, a path a Table, Flow, Applet or Canvas holds, a
+// tag a document carries, or a folder holding an entry.
 export type GraphEdgeKind =
   | "link"
   | "embed"
@@ -859,6 +863,7 @@ export type GraphEdgeKind =
   | "flowWrite"
   | "flowApplet"
   | "appletImport"
+  | "canvasLayer"
   | "tag"
   | "contains";
 

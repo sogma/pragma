@@ -263,6 +263,7 @@ export async function rewriteMovedReferences(
               () => rewriteFolderValue(value, scopes.before, scopes.after, indexes),
               (candidate) => namesSameFolder(value, candidate, scopes.before, scopes.after, indexes),
             ),
+          back(docPath) !== docPath,
         ) ?? linked;
       if (rewritten === content) return undefined;
 

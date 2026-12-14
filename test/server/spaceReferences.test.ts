@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { parseClassFile } from "../../src/protocol/classFile.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
@@ -574,5 +575,73 @@ describe("paths put back by a move back", () => {
       expect(await read(root, `projects/${name}`)).toBe(before);
       expect(back.rewritten).toEqual([`projects/${name}`]);
     }
+  });
+});
+
+describe("a Canvas's layers", () => {
+  const layer = (src: string): CanvasLayer => ({ name: "Logo", src, x: 0, y: 0, opacity: 1 });
+  const canvas = (canvasPath: string, src: string) =>
+    newCanvasHtml({ width: 10, height: 10, layers: [layer(src)] }, canvasPath);
+
+  it("retargets a layer whose image moved, its src derived again", async () => {
+    const root = await space({
+      "art/logo.png": "png",
+      "projects/poster.canvas.html": canvas("projects/poster.canvas.html", "../art/logo.png"),
+    });
+
+    const result = await move(root, "art/logo.png", "art/marks/logo.png");
+
+    expect(await read(root, "projects/poster.canvas.html")).toBe(
+      canvas("projects/poster.canvas.html", "../art/marks/logo.png"),
+    );
+    expect(result.rewrites["projects/poster.canvas.html"]).toEqual([
+      { was: "../art/logo.png", now: "../art/marks/logo.png" },
+    ]);
+  });
+
+  it("derives a moved canvas's src again though its path still names the image", async () => {
+    const root = await space({
+      "projects/AGENTS.md": SCOPE,
+      "art/logo.png": "png",
+      "projects/poster.canvas.html": canvas("projects/poster.canvas.html", "/art/logo.png"),
+    });
+    expect(await read(root, "projects/poster.canvas.html")).toContain('<img src="../art/logo.png"');
+
+    const result = await move(root, "projects/poster.canvas.html", "projects/drafts/poster.canvas.html");
+
+    const moved = await read(root, "projects/drafts/poster.canvas.html");
+    expect(moved).toContain('data-src="/art/logo.png"');
+    expect(moved).toContain('<img src="../../art/logo.png"');
+    expect(result.rewritten).toEqual(["projects/drafts/poster.canvas.html"]);
+    expect(result.rewrites["projects/drafts/poster.canvas.html"]).toEqual([]);
+  });
+
+  it("leaves a canvas the move doesn't touch as written, a stale src included", async () => {
+    const stale = canvas("poster.canvas.html", "art/logo.png").replace('<img src="art/logo.png"', '<img src="old.png"');
+    const root = await space({ "art/logo.png": "png", "poster.canvas.html": stale, "notes/plan.md": "# Plan" });
+
+    const result = await move(root, "notes/plan.md", "archive/plan.md");
+
+    expect(await read(root, "poster.canvas.html")).toBe(stale);
+    expect(result.rewritten).toEqual([]);
+  });
+
+  it("leaves a canvas and its images alone when they move together", async () => {
+    const written = canvas("projects/poster.canvas.html", "art/logo.png");
+    const root = await space({ "projects/art/logo.png": "png", "projects/poster.canvas.html": written });
+
+    const result = await move(root, "projects", "archive/projects");
+
+    expect(await read(root, "archive/projects/poster.canvas.html")).toBe(written);
+    expect(result.rewritten).toEqual([]);
+  });
+
+  it("leaves a canvas it can't draw as written", async () => {
+    const unknown = canvas("poster.canvas.html", "art/logo.png").replace("<li ", '<li data-blend="screen" ');
+    const root = await space({ "art/logo.png": "png", "poster.canvas.html": unknown });
+
+    await move(root, "art/logo.png", "marks/logo.png");
+
+    expect(await read(root, "poster.canvas.html")).toBe(unknown);
   });
 });

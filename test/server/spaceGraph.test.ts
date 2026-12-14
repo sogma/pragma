@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { GraphNode, SpaceGraphResponse } from "../../src/protocol/api.ts";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { buildSpaceGraph } from "../../src/server/spaceGraph.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -56,6 +57,23 @@ describe("the space graph", () => {
     expect(node(graph, "notes/a.md")?.label).toBe("Alpha");
     expect(node(graph, "notes/b.md")?.label).toBe("b");
     expect(node(graph, "?notes/gone")?.kind).toBe("missing");
+  });
+
+  it("joins a Canvas to the images its layers link, a missing one included, labelled by title", async () => {
+    const layers = ["../art/beach.png", "gone.png"].map((src) => ({ name: src, src, x: 0, y: 0, opacity: 1 }));
+    const root = await space({
+      "art/beach.png": "",
+      "projects/poster.canvas.html": newCanvasHtml(
+        { name: "Poster", width: 10, height: 10, layers },
+        "projects/poster.canvas.html",
+      ),
+    });
+    const graph = await buildSpaceGraph(root);
+    expect(edges(graph, ["canvasLayer"])).toEqual([
+      "projects/poster.canvas.html -> ?projects/gone.png (canvasLayer)",
+      "projects/poster.canvas.html -> art/beach.png (canvasLayer)",
+    ]);
+    expect(node(graph, "projects/poster.canvas.html")).toMatchObject({ kind: "canvas", label: "Poster" });
   });
 
   it("puts each entry in its scope, marks the AGENTS.md opening one, and marks a link across a scope's edge", async () => {

@@ -60,6 +60,36 @@ function isAvif(head: Buffer): boolean {
   return false;
 }
 
+/** Whether a raster image moves: an animated PNG or WebP, an AVIF sequence,
+ * or any GIF, since telling a GIF's frames apart takes reading it through and
+ * the first frame of a still one is all of it. */
+export async function imageMoves(read: ByteReader): Promise<boolean> {
+  const head = await read(0, 64);
+  const type = rasterTypeOf(head);
+  if (type === "image/gif") return true;
+  if (type === "image/webp") return head.toString("latin1", 12, 16) === "VP8X" && (head[20] & 0x02) !== 0;
+  if (type === "image/avif") return isAvifSequence(head);
+  if (type !== "image/png") return false;
+  // An animated PNG says so in an `acTL` chunk, which comes before its first
+  // `IDAT`.
+  for (let at = 8; ; ) {
+    const chunk = await read(at, 8);
+    if (chunk.length < 8) return false;
+    const name = chunk.toString("latin1", 4, 8);
+    if (name === "acTL") return true;
+    if (name === "IDAT" || name === "IEND") return false;
+    at += 12 + chunk.readUInt32BE(0);
+  }
+}
+
+function isAvifSequence(head: Buffer): boolean {
+  const brandAt = (at: number) => head.toString("latin1", at, at + 4);
+  if (brandAt(8) === "avis") return true;
+  const end = Math.min(head.readUInt32BE(0), head.length);
+  for (let at = 16; at + 4 <= end; at += 4) if (brandAt(at) === "avis") return true;
+  return false;
+}
+
 interface RasterHeader {
   width: number;
   height: number;

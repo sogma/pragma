@@ -820,6 +820,7 @@ export type FileKind =
   | "class"
   | "flow"
   | "applet"
+  | "canvas"
   | "image"
   | "video"
   | "audio"
@@ -837,6 +838,7 @@ export function fileKindForPath(filePath: string): FileKind | undefined {
   if (isClassFile(filePath)) return "class";
   if (isFlowFile(filePath)) return "flow";
   if (isAppletFile(filePath)) return "applet";
+  if (isCanvasFile(filePath)) return "canvas";
   if (imageMediaTypeForPath(filePath)) return "image";
   if (videoMediaTypeForPath(filePath)) return "video";
   if (audioMediaTypeForPath(filePath)) return "audio";

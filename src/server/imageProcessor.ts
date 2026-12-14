@@ -23,6 +23,23 @@ export interface NamedBox {
   box: RegionBox;
 }
 
+/** A picture in a stack, drawn at its own size with its top left corner at
+ * `x`, `y` in the stack's pixels, at `opacity` from 0 to 1. */
+export interface StackLayer {
+  picture: Picture;
+  x: number;
+  y: number;
+  opacity: number;
+}
+
+/** Pictures to draw as one, in Pragma's own terms so no library's cross the
+ * interface: the size drawn, and the layers top first. */
+export interface PictureStack {
+  width: number;
+  height: number;
+  layers: readonly StackLayer[];
+}
+
 /** Each call rejects when the picture can't be read or the work can't be
  * done, as when no image library loads; a caller falls back on the picture
  * as it is. */
@@ -39,6 +56,11 @@ export interface ImageProcessor {
   /** The picture encoded as `mediaType`, its orientation applied, the first
    * frame of one that moves. */
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
+  /** The stack as one PNG, over transparency in 8-bit sRGB: each layer, its
+   * orientation applied and the first frame of one that moves, over what
+   * lies beneath it with normal blending at its opacity, and cropped to the
+   * stack's size. */
+  flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 
 let installed: ImageProcessor | undefined;

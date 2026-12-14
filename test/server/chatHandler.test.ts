@@ -2080,6 +2080,7 @@ describe("runChatOn", () => {
         named(`marked ${boxes.map((each) => each.name).join(" ")} ${longest}`),
       fit: async (_picture, longest) => named(`fit ${longest}`),
       convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
+      flatten: async () => named("flattened"),
     };
     const partsOf = (model: ReturnType<typeof scripted>) =>
       ((model.doStreamCalls[0].prompt.at(-1)?.content ?? []) as Array<{ text?: string; data?: { data: Uint8Array } }>)

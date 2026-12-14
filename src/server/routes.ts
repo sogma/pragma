@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import type { AuthCheck } from "./auth.ts";
+import { createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { createLocalChangeFeeds } from "./changeFeeds.ts";
 import { shippedContextSources } from "./modules.ts";
 import { hasProxyHeaders } from "./remoteAccess.ts";
@@ -17,6 +18,7 @@ import { mountActivityRoutes } from "./routes/activity.ts";
 import { mountApiTokenRoutes } from "./routes/api-tokens.ts";
 import { mountAssistantRoutes } from "./routes/assistant.ts";
 import { mountBookmarkRoutes } from "./routes/bookmarks.ts";
+import { mountCanvasRoutes } from "./routes/canvas.ts";
 import { mountEntryRoutes } from "./routes/entries.ts";
 import { mountFileRoutes } from "./routes/file.ts";
 import { mountGenerationRoutes } from "./routes/generations.ts";
@@ -59,6 +61,7 @@ const MOUNTS: ((app: Hono, context: RouteContext) => void)[] = [
   mountTemplateRoutes,
   mountTrashRoutes,
   mountFileRoutes,
+  mountCanvasRoutes,
   mountHistoryRoutes,
   mountSandboxRoutes,
   mountJobRoutes,
@@ -91,6 +94,7 @@ export function createSpaceApiRoutes(
     ownMachine: options.ownMachine,
     thumbnails: options.thumbnails ?? createDiskThumbnailStore(),
     waveforms: options.waveforms ?? createDiskWaveformStore(),
+    canvasPictures: options.canvasPictures ?? createDiskCanvasPictureStore(),
     changes: options.changes ?? createLocalChangeFeeds(),
     contextSources: options.contextSources ?? shippedContextSources(),
   };

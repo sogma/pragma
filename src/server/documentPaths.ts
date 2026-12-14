@@ -1,11 +1,12 @@
 // The paths each kind of space document holds, rewritten in place for a
 // move: a Table's `media` and `path` values, drop folders and links, a
-// Class's links, drop folders and Folder values, and an AGENTS.md's folder
-// settings.
+// Class's links, drop folders and Folder values, a Canvas's layers, and an
+// AGENTS.md's folder settings.
 //
 // A Flow's and an Applet's paths are left as written: grants are pinned to
 // that code, and a rewrite no one made there would leave them behind.
 
+import { parseCanvasFile, writeCanvas } from "../protocol/canvasFile.ts";
 import { isFolderRule } from "../protocol/class.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { serializeClassFile } from "../protocol/classHtml.ts";
@@ -15,7 +16,7 @@ import { isAgentsFile } from "../protocol/scopes.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import { serializeTableFile } from "../protocol/tableHtml.ts";
 import type { ClassRule, TableColumn } from "../protocol/types.ts";
-import { holdsPath, isClassFile, isTableFile } from "../protocol/types.ts";
+import { holdsPath, isCanvasFile, isClassFile, isTableFile } from "../protocol/types.ts";
 
 /** A path's replacement, or undefined to leave it as written. */
 export type PathRewrite = (written: string) => string | undefined;
@@ -24,12 +25,13 @@ export type PathRewrite = (written: string) => string | undefined;
  * Class's Folder values, written from its scope rather than its folder, by
  * `rewriteFolder`: the new content, or undefined when no path changed or
  * the kind holds none here. Markdown links are the caller's, being edits at
- * offsets in the text. */
+ * offsets in the text. `moved` says the document itself moved. */
 export function rewriteDocumentPaths(
   docPath: string,
   content: string,
   rewrite: PathRewrite,
   rewriteFolder: PathRewrite = () => undefined,
+  moved = false,
 ): string | undefined {
   let changed = false;
   const by =
@@ -72,6 +74,17 @@ export function rewriteDocumentPaths(
     const links = file.links.map((each) => next(each) ?? each);
     return written(serializeClassFile({ ...file, filter, views, fields, links }));
   }
+  // A layer's `src` is derived from its path and the canvas's place, so a
+  // moved canvas needs it again though its path still names its image. A
+  // canvas read as read-only can't be patched, and a blank one holds none.
+  if (isCanvasFile(docPath)) {
+    const canvas = parseCanvasFile(content);
+    if (!canvas?.source || canvas.readOnly) return undefined;
+    const layers = canvas.layers.map((layer) => ({ ...layer, src: next(layer.src) ?? layer.src }));
+    if (!changed && !moved) return undefined;
+    const patched = writeCanvas(canvas, { width: canvas.width, height: canvas.height, layers }, docPath);
+    return patched === content ? undefined : patched;
+  }
   if (isAgentsFile(docPath)) {
     let data: Record<string, unknown>;
     try {
@@ -96,5 +109,5 @@ function withMediaFolder(each: TableColumn, next: (value: string | undefined) =>
 
 /** Whether a move's rewrite reads `docPath` at all. */
 export function holdsPaths(docPath: string): boolean {
-  return isTableFile(docPath) || isClassFile(docPath);
+  return isTableFile(docPath) || isClassFile(docPath) || isCanvasFile(docPath);
 }

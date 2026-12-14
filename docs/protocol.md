@@ -298,7 +298,7 @@ A scope's `pragma` value may be a map of **settings**: core's sit directly under
 
 Alongside standard Markdown links (`[text](path)`), a text document can reference another entry with a wikilink: `[[target]]` or, for separate display text, `[[target|display text]]` — the long-standing wiki convention, piped form included. A Fountain screenplay is the exception: there `[[…]]` is a note, which every Fountain app leaves out of the printed script, so a screenplay links by [world names](#world-names) instead.
 
-A wikilink's target is a path, never a name, read by the grammar every path a document holds shares — Markdown links and embeds, `media` and `path` values, a Flow's config, an Applet's imports, a Class's or a Table's links:
+A wikilink's target is a path, never a name, read by the grammar every path a document holds shares — Markdown links and embeds, `media` and `path` values, a Flow's config, an Applet's imports, a Class's or a Table's links, a Canvas's layers:
 
 - `lib:<id>/…` names an entry in that library and `space:…` one in the space (see [Addresses and libraries](#addresses-and-libraries)).
 - `/…` names a path from the root the document sits in, the space or its library.
@@ -317,7 +317,7 @@ A host writes a path relative from the document when the two have the same close
 
 #### References when entries move
 
-A reference survives the move of either entry it joins. A host that moves an entry rewrites, in the same operation, every path the move would break, written as a new link would be from the document's place: a Markdown document's links and embeds, a Table's `media` and `path` values, drop folders and links, a Class's links and drop folders, the folders its Folder rules name, written from its scope as Folder writes one, the folders an `AGENTS.md`'s settings name, and the folders `_presets.json` lists; a path between two entries with the same closest parent scope is relative, so moving that scope rewrites none of them. A path in a Flow or an Applet is left as written. With no path read as a name, a move has no collision to report.
+A reference survives the move of either entry it joins. A host that moves an entry rewrites, in the same operation, every path the move would break, written as a new link would be from the document's place: a Markdown document's links and embeds, a Table's `media` and `path` values, drop folders and links, a Class's links and drop folders, the folders its Folder rules name, written from its scope as Folder writes one, the folders an `AGENTS.md`'s settings name, a Canvas's layers, and the folders `_presets.json` lists; a path between two entries with the same closest parent scope is relative, so moving that scope rewrites none of them. A path in a Flow or an Applet is left as written. A host derives each layer's `src` again in every canvas a move touches, moved or linking what moved. With no path read as a name, a move has no collision to report.
 
 #### World names
 
@@ -1176,7 +1176,7 @@ The source map below is the only part of this document that names implementation
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
-| Canvas read, patching write, derived `style` and `src` | `src/protocol/canvasFile.ts` |
+| Canvas read, patching write, derived `style` and `src`; its flattened picture | `src/protocol/canvasFile.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |

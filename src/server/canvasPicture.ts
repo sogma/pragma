@@ -1,0 +1,110 @@
+// A canvas's flattened picture (docs/protocol.md's "Canvases"), drawn on the
+// server from the file and the images its layers link, and kept in the
+// host's cache, never beside the canvas. Its version digests the canvas's
+// text and each image's version, so a layer a Flow regenerates makes it stale
+// though the canvas file never changed.
+import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { type CanvasLayer, layerAddress, type ParsedCanvas, parseCanvasFile } from "../protocol/canvasFile.ts";
+import { formatRootedPath } from "../protocol/rootedPath.ts";
+import { type RasterImageMediaType, rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import type { CanvasPictureStore } from "./canvasPictureStore.ts";
+import { imageProcessor } from "./imageProcessor.ts";
+import { resolveHeldPath } from "./rootedFiles.ts";
+import { fileVersion } from "./thumbnailStore.ts";
+
+/** A layer with the raster image its path lands on now; none where it names
+ * nothing that is there, which draws as nothing. */
+export interface FoundLayer {
+  layer: CanvasLayer;
+  image?: { filePath: string; mediaType: RasterImageMediaType; version: string };
+}
+
+export interface FoundCanvas {
+  canvas: ParsedCanvas;
+  layers: FoundLayer[];
+  /** The flattened picture's version. */
+  version: string;
+}
+
+/** A canvas that can't be drawn at all, saying why. */
+export class UndrawableCanvas extends Error {
+  constructor(detail: string) {
+    super(`This canvas can't be drawn: ${detail}`);
+    this.name = "UndrawableCanvas";
+  }
+}
+
+// What an image library decodes by default before calling a picture too
+// large: a canvas past it is refused rather than drawn.
+const MAX_PIXELS = 0x3fff * 0x3fff;
+
+/** The canvas at the rooted path `canvasPath`, stored at `absolute`, as it is
+ * now, each layer's image found; undefined for a file that isn't a canvas.
+ * Throws when it can't be read. */
+export async function findCanvas(
+  spaceRoot: string,
+  canvasPath: string,
+  absolute: string,
+): Promise<FoundCanvas | undefined> {
+  const text = await readFile(absolute, "utf8");
+  const canvas = parseCanvasFile(text);
+  if (!canvas) return undefined;
+  const layers = canvas.layers.map((layer) => ({ layer, image: findImage(spaceRoot, layer.src, canvasPath) }));
+  const digest = createHash("sha256").update(text);
+  for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
+  return { canvas, layers, version: digest.digest("hex").slice(0, 32) };
+}
+
+function findImage(spaceRoot: string, src: string, canvasPath: string): FoundLayer["image"] {
+  const target = layerAddress(src, canvasPath)?.target;
+  if (!target) return undefined;
+  try {
+    const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
+    const mediaType = rasterImageMediaTypeForPath(filePath);
+    const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
+    return mediaType && stats?.isFile() ? { filePath, mediaType, version: fileVersion(stats) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The found canvas's flattened picture as a PNG, from the store or drawn now
+ * and kept there under its version. `root` is the canvas's root's directory
+ * and `file` the canvas, absolute. */
+export async function canvasPicture(
+  found: FoundCanvas,
+  root: string,
+  file: string,
+  store: CanvasPictureStore,
+): Promise<Uint8Array> {
+  const key = { root, file, version: found.version };
+  const held = await store.read(key);
+  if (held) return held;
+  const { width, height, readOnly } = found.canvas;
+  if (width <= 0 || height <= 0) throw new UndrawableCanvas(readOnly ?? "It has no size.");
+  if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
+  const layers = await Promise.all(
+    found.layers.flatMap(({ layer, image }) =>
+      image
+        ? [
+            readFile(image.filePath).then((data) => ({
+              picture: { mediaType: image.mediaType, data },
+              x: layer.x,
+              y: layer.y,
+              opacity: layer.opacity,
+            })),
+          ]
+        : [],
+    ),
+  );
+  let data: Uint8Array;
+  try {
+    ({ data } = await imageProcessor().flatten({ width, height, layers }));
+  } catch (error) {
+    throw new UndrawableCanvas(error instanceof Error ? error.message : String(error));
+  }
+  await store.write(key, data, { width, height });
+  return data;
+}

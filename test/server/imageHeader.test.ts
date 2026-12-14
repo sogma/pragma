@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bytesReader } from "../../src/server/headerReader.ts";
-import { rasterTypeOf, readImageDimensions, readPixelFormat } from "../../src/server/imageHeader.ts";
+import { imageMoves, rasterTypeOf, readImageDimensions, readPixelFormat } from "../../src/server/imageHeader.ts";
 import { avif } from "../support/avif.ts";
 import { countingReader } from "../support/countingReader.ts";
 
@@ -243,5 +243,50 @@ describe("AVIF", () => {
     const bytes = await avif();
     const cut = bytes.subarray(0, pixiAt(bytes));
     await expect(size(cut)).rejects.toThrow(/AVIF/);
+  });
+});
+
+// A chunk as a PNG writes one, its CRC left zero: nothing here checks it.
+function pngChunk(name: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(name, 4, "latin1");
+  return Buffer.concat([head, data, Buffer.alloc(4)]);
+}
+
+function webpVp8x(flags: number): Buffer {
+  const bytes = Buffer.alloc(30);
+  bytes.write("RIFF", 0, "latin1");
+  bytes.write("WEBP", 8, "latin1");
+  bytes.write("VP8X", 12, "latin1");
+  bytes.writeUInt32LE(10, 16);
+  bytes[20] = flags;
+  return bytes;
+}
+
+describe("whether an image moves", () => {
+  const moves = (bytes: Buffer) => imageMoves(bytesReader(bytes));
+  const ihdr = PNG_RGBA_2X2.subarray(0, 33);
+
+  it("finds an animated PNG by its acTL chunk, past any chunk before it, and a still one by its IDAT", async () => {
+    const text = pngChunk("tEXt", Buffer.alloc(300, 0x61));
+    expect(await moves(Buffer.concat([ihdr, text, pngChunk("acTL", Buffer.alloc(8))]))).toBe(true);
+    expect(await moves(PNG_RGBA_2X2)).toBe(false);
+    expect(await moves(Buffer.concat([ihdr, text]))).toBe(false);
+  });
+
+  it("reads a WebP's animation flag, counts every GIF, and never a JPEG", async () => {
+    expect(await moves(webpVp8x(0x02))).toBe(true);
+    expect(await moves(webpVp8x(0x10))).toBe(false);
+    expect(await moves(gif(2, 2))).toBe(true);
+    expect(await moves(jpeg())).toBe(false);
+  });
+
+  it("finds an AVIF sequence by its brand", async () => {
+    const still = await avif({ width: 4, height: 4 });
+    expect(await moves(still)).toBe(false);
+    const sequence = Buffer.from(still);
+    sequence.write("avis", 8, "latin1");
+    expect(await moves(sequence)).toBe(true);
   });
 });

@@ -1,0 +1,108 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import sharp from "sharp";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { canvasPicture, findCanvas, UndrawableCanvas } from "../../src/server/canvasPicture.ts";
+import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
+
+const solid = (background: string, width = 4, height = 4) =>
+  sharp({ create: { width, height, channels: 4, background } })
+    .png()
+    .toBuffer();
+
+const layer = (src: string, fields: Partial<CanvasLayer> = {}): CanvasLayer => ({
+  name: src,
+  src,
+  x: 0,
+  y: 0,
+  opacity: 1,
+  ...fields,
+});
+
+let root: string;
+
+async function put(relative: string, content: string | Buffer): Promise<string> {
+  const absolute = path.join(root, ...relative.split("/"));
+  await mkdir(path.dirname(absolute), { recursive: true });
+  await writeFile(absolute, content);
+  return absolute;
+}
+
+const canvasAt = (canvasPath: string, layers: CanvasLayer[], size = { width: 4, height: 4 }) =>
+  put(canvasPath, newCanvasHtml({ ...size, layers }, canvasPath));
+
+beforeEach(() => {
+  isolateConfig();
+  root = tempDir("pragma-canvas-picture-");
+});
+
+describe("a canvas's picture version", () => {
+  it("changes when the canvas does, and when an image it links does in another folder", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    const file = await canvasAt("projects/poster.canvas.html", [layer("../art/beach.png")]);
+    const first = await findCanvas(root, "projects/poster.canvas.html", file);
+    expect(first?.layers[0].image?.filePath).toBe(path.join(root, "art", "beach.png"));
+    expect((await findCanvas(root, "projects/poster.canvas.html", file))?.version).toBe(first?.version);
+
+    await put("art/beach.png", await solid("#00ff00", 5, 5));
+    const relinked = await findCanvas(root, "projects/poster.canvas.html", file);
+    expect(relinked?.version).not.toBe(first?.version);
+
+    await canvasAt("projects/poster.canvas.html", [layer("../art/beach.png", { opacity: 0.5 })]);
+    expect((await findCanvas(root, "projects/poster.canvas.html", file))?.version).not.toBe(relinked?.version);
+  });
+
+  it("finds no image for a path naming nothing there or a file that isn't a raster image", async () => {
+    await put("notes/plan.md", "# Plan\n");
+    const file = await canvasAt("poster.canvas.html", [layer("gone.png"), layer("notes/plan.md"), layer("../out.png")]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    expect(found?.layers.map((each) => each.image)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("reads a file that isn't a canvas as none", async () => {
+    const file = await put("poster.canvas.html", "<p>Not a canvas</p>");
+    expect(await findCanvas(root, "poster.canvas.html", file)).toBeUndefined();
+  });
+});
+
+describe("a canvas's picture", () => {
+  it("is drawn once and kept under its version, a missing layer drawn as nothing", async () => {
+    await put("art/red.png", await solid("#ff0000", 2, 2));
+    const file = await canvasAt("poster.canvas.html", [layer("missing.png"), layer("art/red.png", { x: 1, y: 1 })]);
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const write = vi.spyOn(store, "write");
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+
+    const drawn = await canvasPicture(found, root, file, store);
+    const { data, info } = await sharp(drawn).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height, info.channels]).toEqual([4, 4, 4]);
+    expect([...data.subarray(0, 4)]).toEqual([0, 0, 0, 0]);
+    expect([...data.subarray((1 * 4 + 1) * 4, (1 * 4 + 1) * 4 + 4)]).toEqual([255, 0, 0, 255]);
+
+    expect(Buffer.from(await canvasPicture(found, root, file, store)).equals(Buffer.from(drawn))).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0].version).toBe(found.version);
+  });
+
+  it("refuses a canvas with no size to draw, an image it can't read, or a size too large to draw", async () => {
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const listless = await put("a.canvas.html", '<html data-format="canvas"><body></body></html>');
+    const none = await findCanvas(root, "a.canvas.html", listless);
+    if (!none) throw new Error("no canvas");
+    await expect(canvasPicture(none, root, listless, store)).rejects.toThrow(UndrawableCanvas);
+
+    await put("art/broken.png", "not a picture");
+    const broken = await canvasAt("c.canvas.html", [layer("art/broken.png")]);
+    const unreadable = await findCanvas(root, "c.canvas.html", broken);
+    if (!unreadable) throw new Error("no canvas");
+    await expect(canvasPicture(unreadable, root, broken, store)).rejects.toThrow(UndrawableCanvas);
+
+    const huge = await canvasAt("b.canvas.html", [], { width: 20000, height: 20000 });
+    const large = await findCanvas(root, "b.canvas.html", huge);
+    if (!large) throw new Error("no canvas");
+    await expect(canvasPicture(large, root, huge, store)).rejects.toThrow("too large");
+  });
+});

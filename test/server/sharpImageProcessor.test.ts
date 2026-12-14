@@ -17,6 +17,20 @@ const still = (format: "jpeg" | "png") =>
 // Half clear, and stored wide but shown tall.
 const turnedAvif = () => avif({ width: 160, height: 90, alpha: true, orientation: 6 });
 
+const solid = (background: string, width = 4, height = 4) =>
+  sharp({ create: { width, height, channels: 4, background } })
+    .png()
+    .toBuffer();
+const pixelsOf = async (data: Uint8Array) => {
+  const { data: raw, info } = await sharp(data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return (x: number, y: number) => [...raw.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
+};
+// sharp blends premultiplied, so a channel may be off from the browser's by
+// a rounding or two.
+const near = (got: number[], want: number[]) => {
+  for (const [at, value] of got.entries()) expect(Math.abs(value - want[at])).toBeLessThanOrEqual(2);
+};
+
 describe("the image processor on sharp", () => {
   it("cuts a region at full resolution, in the picture's own format", async () => {
     const crop = await processor.crop({ mediaType: "image/jpeg", data: await still("jpeg") }, [0.55, 0.62, 0.25, 0.18]);
@@ -90,5 +104,47 @@ describe("ratchet: image library", () => {
         .filter((file) => /from "sharp"|import\("sharp"\)/.test(readFileSync(path.join(root, file), "utf8"))),
     );
     expect(importers).toEqual([path.join("src", "server", "sharpImageProcessor.ts")]);
+  });
+
+  it("flattens a stack top first, each layer over what lies beneath at its opacity, cropped to the stack", async () => {
+    const flat = await processor.flatten({
+      width: 6,
+      height: 6,
+      layers: [
+        { picture: { mediaType: "image/png", data: await solid("#0000ff") }, x: 2, y: 2, opacity: 0.5 },
+        { picture: { mediaType: "image/png", data: await solid("#ff0000") }, x: -1, y: -1, opacity: 1 },
+        { picture: { mediaType: "image/png", data: await solid("#00ff00") }, x: 9, y: 0, opacity: 1 },
+      ],
+    });
+    expect(flat.mediaType).toBe("image/png");
+    expect(await sizeOf(flat.data)).toEqual([6, 6]);
+    const at = await pixelsOf(flat.data);
+    expect(at(0, 0)).toEqual([255, 0, 0, 255]);
+    near(at(2, 2), [127, 0, 128, 255]);
+    near(at(5, 5), [0, 0, 255, 128]);
+    expect(at(5, 0)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("draws a layer turned as its orientation says, and the first frame of one that moves", async () => {
+    const turned = await sharp(await solid("#ffffff", 4, 2))
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const frames = [await solid("#ff0000"), await solid("#0000ff")];
+    const moving = await sharp(frames, { join: { animated: true } })
+      .gif()
+      .toBuffer();
+    const flat = await processor.flatten({
+      width: 8,
+      height: 4,
+      layers: [
+        { picture: { mediaType: "image/jpeg", data: turned }, x: 0, y: 0, opacity: 1 },
+        { picture: { mediaType: "image/gif", data: moving }, x: 4, y: 0, opacity: 1 },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(1, 3)[3]).toBe(255);
+    expect(at(3, 0)[3]).toBe(0);
+    near(at(5, 1), [255, 0, 0, 255]);
   });
 });

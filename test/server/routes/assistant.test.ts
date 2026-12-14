@@ -231,6 +231,7 @@ describe("the chat route", () => {
       markBoxes: async (_picture, boxes) => named(`marked ${boxes.map((each) => each.name).join(" ")}`),
       fit: async (_picture, longest) => named(`fit ${longest}`),
       convert: async (_picture, mediaType) => ({ ...named("converted"), mediaType }),
+      flatten: async () => named("flattened"),
     };
     installImageProcessor(fakeProcessor);
     try {

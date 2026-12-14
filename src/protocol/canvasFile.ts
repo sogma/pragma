@@ -223,6 +223,15 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
+/** Every layer's `data-src` as written, one this host can't draw included:
+ * the paths the canvas holds, as a delete's warning and a move read them. */
+export function canvasPaths(canvas: ParsedCanvas): string[] {
+  return (canvas.source?.list.layers ?? []).flatMap(({ tag }) => {
+    const src = value(tag, "data-src")?.trim();
+    return src ? [src] : [];
+  });
+}
+
 /** Where a layer's image is, read from the canvas at `canvasPath`, or
  * undefined when its path names nothing. */
 export function layerAddress(src: string, canvasPath: string): ReturnType<typeof readWrittenPath> {

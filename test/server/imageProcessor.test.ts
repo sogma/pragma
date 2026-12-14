@@ -25,6 +25,7 @@ const recording = (made: { fit?: InlinePicture; convert?: InlinePicture }) => {
   const processor: ImageProcessor = {
     crop: () => Promise.reject(new Error("not asked for")),
     markBoxes: () => Promise.reject(new Error("not asked for")),
+    flatten: () => Promise.reject(new Error("not asked for")),
     fit: async (_picture, longest) => {
       calls.push(`fit ${longest}`);
       if (!made.fit) throw new Error("no library");

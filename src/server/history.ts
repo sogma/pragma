@@ -11,6 +11,7 @@ import type { HistoryFile, HistorySource, HistoryVersion } from "../protocol/api
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
   isAppletFile,
+  isCanvasFile,
   isClassFile,
   isFlowFile,
   isFountainFile,
@@ -112,7 +113,7 @@ function spacePathOf(spaceRoot: string, filePath: string): string | undefined {
 }
 
 function keepsVersionsOf(spacePath: string): boolean {
-  return [isMarkdownFile, isFountainFile, isTableFile, isClassFile, isFlowFile, isAppletFile].some((is) =>
+  return [isMarkdownFile, isFountainFile, isTableFile, isClassFile, isFlowFile, isAppletFile, isCanvasFile].some((is) =>
     is(spacePath),
   );
 }

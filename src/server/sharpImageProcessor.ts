@@ -63,6 +63,42 @@ export function createSharpImageProcessor(): ImageProcessor {
       const { image } = await open(picture);
       return encode(image, mediaType);
     },
+
+    // sharp refuses an overlay larger than what it goes over, or one placed
+    // past its edge, so each layer is cut to the part inside the stack first.
+    //
+    // It has no opacity of its own, and its `linear` runs before
+    // `ensureAlpha` adds the channel to scale, so the alpha is scaled here.
+    async flatten(stack) {
+      const sharp = await load();
+      const overlays: import("sharp").OverlayOptions[] = [];
+      for (const layer of stack.layers.toReversed()) {
+        if (layer.opacity <= 0) continue;
+        const { image, width, height } = await open(layer.picture);
+        const left = Math.max(0, layer.x);
+        const top = Math.max(0, layer.y);
+        const right = Math.min(stack.width, layer.x + width);
+        const bottom = Math.min(stack.height, layer.y + height);
+        if (right <= left || bottom <= top) continue;
+        const { data, info } = await image
+          .extract({ left: left - layer.x, top: top - layer.y, width: right - left, height: bottom - top })
+          .toColourspace("srgb")
+          .ensureAlpha()
+          .raw({ depth: "uchar" })
+          .toBuffer({ resolveWithObject: true });
+        if (layer.opacity < 1)
+          for (let at = 3; at < data.length; at += 4) data[at] = Math.round(data[at] * layer.opacity);
+        overlays.push({
+          input: data,
+          raw: { width: info.width, height: info.height, channels: info.channels },
+          left,
+          top,
+        });
+      }
+      const clear = { r: 0, g: 0, b: 0, alpha: 0 };
+      const base = sharp({ create: { width: stack.width, height: stack.height, channels: 4, background: clear } });
+      return { mediaType: "image/png", data: await base.composite(overlays).png().toBuffer() };
+    },
   };
 }
 

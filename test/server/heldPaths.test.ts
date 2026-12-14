@@ -1,11 +1,12 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { emptyClass } from "../../src/protocol/types.ts";
-import { linksInto } from "../../src/server/heldPaths.ts";
+import { linksInto, readHeldPaths } from "../../src/server/heldPaths.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -33,6 +34,27 @@ let configDir: string;
 
 beforeEach(() => {
   configDir = isolateConfig();
+});
+
+const canvas = (canvasPath: string, ...srcs: string[]) =>
+  newCanvasHtml(
+    { width: 10, height: 10, layers: srcs.map((src) => ({ name: src, src, x: 0, y: 0, opacity: 1 })) },
+    canvasPath,
+  );
+
+describe("what a Canvas holds", () => {
+  it("holds each layer's path as written, a layer the host can't draw included, and never its src", async () => {
+    const written = canvas("projects/poster.canvas.html", "../art/beach.png").replace(
+      "<li ",
+      '<li data-name="Glow" data-src="../art/glow.png" data-blend="screen"><img src="elsewhere.png" alt=""></li>\n    <li ',
+    );
+    const root = await space({ "projects/poster.canvas.html": written });
+    const held = await readHeldPaths("projects/poster.canvas.html", path.join(root, "projects", "poster.canvas.html"));
+    expect(held?.paths.map((each) => [each.written, each.read, each.kind])).toEqual([
+      ["../art/glow.png", "markdown", "canvasLayer"],
+      ["../art/beach.png", "markdown", "canvasLayer"],
+    ]);
+  });
 });
 
 describe("what links into entries a delete takes", () => {
@@ -112,6 +134,16 @@ describe("what links into entries a delete takes", () => {
     giveSpaceLibraries(configDir, root, [{ id: "stills", label: "Stills", path: library, access: "read-write" }]);
     expect((await linksInto(root, ["lib:stills/refs/still.png"])).files).toEqual(["a.md", "lib:stills/refs/notes.md"]);
     expect((await linksInto(root, ["b.md"])).files).toEqual([]);
+  });
+
+  it("counts a Canvas linking an image or a folder holding one", async () => {
+    const root = await space({
+      "art/beach.png": "png",
+      "art/bottle.png": "png",
+      "projects/poster.canvas.html": canvas("projects/poster.canvas.html", "../art/beach.png", "/art/bottle.png"),
+    });
+    expect(await linksInto(root, ["art/beach.png"])).toEqual({ files: ["projects/poster.canvas.html"], links: 1 });
+    expect(await linksInto(root, ["art"])).toEqual({ files: ["projects/poster.canvas.html"], links: 2 });
   });
 
   it("finds nothing for an entry that isn't there", async () => {

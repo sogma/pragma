@@ -1,12 +1,14 @@
 // The paths a document holds, as the Graph tab draws them and a delete warns
 // of them: a note's links and embeds, a Table's path cells and links, a
-// Class's links, a Flow's file and Applet nodes, an Applet's imports. Each is
-// read as its kind reads it, from the document's folder.
+// Class's links, a Flow's file and Applet nodes, an Applet's imports, a
+// Canvas's layers. Each is read as its kind reads it, from the document's
+// folder.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { GraphEdgeKind, LinkedFromResponse } from "../protocol/api.ts";
 import { parseAppletFile } from "../protocol/appletFile.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig } from "../protocol/appletNode.ts";
+import { canvasPaths, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { computeFlowCapabilities } from "../protocol/flowNodes.ts";
@@ -66,6 +68,12 @@ export async function readHeldPaths(file: string, absolute: string): Promise<Hel
     for (const link of links) hold(link.raw, link.form, "link");
     for (const embed of embeds) hold(embed, "markdown", "embed");
     return { label: index.noteHead(absolute).title, paths };
+  }
+  if (kind === "canvas") {
+    const canvas = parseCanvasFile(await readFile(absolute, "utf8"));
+    if (!canvas) return undefined;
+    for (const src of canvasPaths(canvas)) hold(src, "markdown", "canvasLayer");
+    return { label: canvas.name, paths };
   }
   if (kind !== "table" && kind !== "class" && kind !== "flow" && kind !== "applet") return undefined;
   const text = await readFile(absolute, "utf8");

@@ -68,11 +68,13 @@ import { formatRootedPath } from "../../protocol/rootedPath.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
+  isCanvasFile,
   isFlowFile,
   isTableFile,
   isTableLayout,
   thumbnailKindForPath,
 } from "../../protocol/types.ts";
+import { findCanvas } from "../canvasPicture.ts";
 import { classRows, folderRows, scopeFolderOf } from "../classRows.ts";
 import { changeColumnIdInFlows } from "../columnIds.ts";
 import { contextPicksFor, readContext, rememberContextPicks } from "../contextMemory.ts";
@@ -505,6 +507,11 @@ export function mountSpaceRoutes(
             type === "file"
               ? await notePicture(spaceRoot, formatWithinRoot(resolved, file), file, thumbnails)
               : undefined;
+          // One that can't be read lists without it, as a file of no kind does.
+          const canvas =
+            type === "file" && isCanvasFile(name)
+              ? await findCanvas(spaceRoot, formatWithinRoot(resolved, file), file).catch(() => undefined)
+              : undefined;
           const listed = facts && {
             width: facts.width,
             height: facts.height,
@@ -525,6 +532,7 @@ export function mountSpaceRoutes(
             ...(description ? { description } : {}),
             ...(excerpt ? { excerpt } : {}),
             ...(picture ? { notePicture: picture } : {}),
+            ...(canvas ? { canvasPicture: canvas.version } : {}),
           };
         }),
       );

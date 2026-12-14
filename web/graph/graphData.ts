@@ -12,6 +12,7 @@ export const EDGE_GROUPS: { key: string; label: string; kinds: readonly GraphEdg
   { key: "tablePath", label: "Table paths", kinds: ["tablePath"] },
   { key: "flow", label: "Flow paths", kinds: ["flowRead", "flowWrite", "flowApplet"] },
   { key: "appletImport", label: "Applet imports", kinds: ["appletImport"] },
+  { key: "canvasLayer", label: "Canvas layers", kinds: ["canvasLayer"] },
   { key: "tag", label: "Tags", kinds: ["tag"] },
   { key: "contains", label: "Folders", kinds: ["contains"] },
 ];

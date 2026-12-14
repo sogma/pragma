@@ -250,6 +250,7 @@ export type FileType =
   | "class"
   | "flow"
   | "applet"
+  | "canvas"
   | "agents"
   | "scope"
   | "json"
@@ -342,6 +343,7 @@ const FILE_TYPE_LABELS: Record<FileType, string> = {
   class: "Class",
   flow: "Flow",
   applet: "Applet",
+  canvas: "Canvas",
   agents: "Agent instructions",
   scope: "Pragma scope",
   json: "JSON",

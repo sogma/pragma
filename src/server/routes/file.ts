@@ -65,7 +65,8 @@ import { documentIndex, type IndexRoot } from "../documentIndex.ts";
 import { grantedCapabilities, grantPath, unattendedStanding } from "../grants.ts";
 import { withHeaderReader } from "../headerReader.ts";
 import { noteKnown, savedBy } from "../history.ts";
-import { readPixelFormat, UnreadableImageHeader } from "../imageHeader.ts";
+import { imageMoves, readPixelFormat, UnreadableImageHeader } from "../imageHeader.ts";
+import { imageProcessor } from "../imageProcessor.ts";
 import { readFlowAppModes, readTableLayouts } from "../layout.ts";
 import { presetPaths } from "../presets.ts";
 import { placeTypes } from "../propertyTypes.ts";
@@ -250,7 +251,7 @@ export async function audioFormatOf(filePath: string): Promise<AudioFormatRespon
   );
 }
 
-export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms }: RouteContext): void {
+export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, canvasPictures }: RouteContext): void {
   // Binary counterpart to /api/file, read-only, and never decoded as utf8 —
   // a text decode corrupts an image's, a video's or a PDF's bytes. The media
   // panes and reading view's inline embeds point their src here, and a LUT's
@@ -264,6 +265,29 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms }:
 
     const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
     return serveRawFile(c, filePath);
+  });
+
+  // A raster image as a still, as a canvas draws its layer: the file's bytes
+  // as they are, or for one that moves its first frame, as a PNG. One the
+  // image processor can't convert goes as it is.
+  app.get("/api/file/still", async (c) => {
+    const relativePath = c.req.query("path");
+    if (!relativePath) return c.text("Missing path query parameter", 400);
+
+    const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
+    const mediaType = rasterImageMediaTypeForPath(filePath);
+    if (!mediaType) return c.text("Not a raster image", 400);
+    const moves = await withHeaderReader(filePath, imageMoves).catch(() => false);
+    if (!moves) return serveRawFile(c, filePath);
+    const etag = `"${fileVersion(await stat(filePath))}"`;
+    const headers = { etag, "cache-control": "no-cache", "content-security-policy": "sandbox" };
+    if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
+    try {
+      const still = await imageProcessor().convert({ mediaType, data: await readFile(filePath) }, "image/png");
+      return c.body(Buffer.from(still.data), 200, { ...headers, "content-type": still.mediaType });
+    } catch {
+      return serveRawFile(c, filePath);
+    }
   });
 
   // Any file's bytes, for a drag that drops the file outside the window. Sent
@@ -469,18 +493,19 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms }:
     }
   });
 
-  // What the install's thumbnails and waveforms take, for Settings, and
-  // clearing them all: one cache to the user, two stores to the host.
+  // What the install's thumbnails, waveforms and canvas pictures take, for
+  // Settings, and clearing them all: one cache to the user, three stores to
+  // the host.
   app.get("/api/thumbnails", async (c) => {
-    const [pictures, sounds] = await Promise.all([thumbnails.usage(), waveforms.usage()]);
+    const usages = await Promise.all([thumbnails.usage(), waveforms.usage(), canvasPictures.usage()]);
     return c.json<ThumbnailUsageResponse>({
-      bytes: pictures.bytes + sounds.bytes,
-      count: pictures.count + sounds.count,
+      bytes: usages.reduce((sum, usage) => sum + usage.bytes, 0),
+      count: usages.reduce((sum, usage) => sum + usage.count, 0),
     });
   });
   app.all("/api/thumbnails/clear", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
-    await Promise.all([thumbnails.clear(), waveforms.clear()]);
+    await Promise.all([thumbnails.clear(), waveforms.clear(), canvasPictures.clear()]);
     return c.body(null, 204);
   });
 
