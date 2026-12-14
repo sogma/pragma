@@ -358,7 +358,7 @@ describe("a turn's changes in Suggesting", () => {
     await set.start();
     vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
     button(set, "story.flow.html", "apply")?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "changed"]]));
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 in the graph", "changed"]]));
     expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("story.flow.html");
     button(set, "story.flow.html", "apply")?.click();
     await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith("story.flow.html", true));
@@ -467,7 +467,7 @@ describe("a Flow's change on the card", () => {
     const surface = canvas();
     const { set, deps } = setup([FLOW], "suggesting", surface);
     await set.start();
-    expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "pending"]]);
+    expect(rows(set)).toEqual([["story.flow.html", "3 in the graph", "pending"]]);
     expect(lines(set)).toEqual([
       ["Prompt · text", "yours kept", "true"],
       ["Join Text · separator", '" " → " / "', ""],
@@ -515,14 +515,14 @@ describe("a Flow's change on the card", () => {
     expect(undo?.getAttribute("aria-label")).toBe("Undo accepting, to decide again");
 
     undo?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "pending"]]));
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 in the graph", "pending"]]));
     expect(surface.propose).toHaveBeenCalledWith(
       { path: "story.flow.html", before: "b\n", newContent: "a\n", revision: "r1" },
       expect.any(Function),
       true,
     );
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe(
-      '(The user took back accepting your change to "story.flow.html": it\'s drawn on the canvas again, undecided.)',
+      '(The user took back accepting your change to "story.flow.html": it\'s drawn in the graph again, undecided.)',
     );
     expect(footerLabels(set)).toEqual(["Accept", "Reject"]);
   });
@@ -537,7 +537,7 @@ describe("a Flow's change on the card", () => {
     expect(lines(set).map((line) => line[2])).toEqual(["plain", "plain", "plain"]);
 
     button(set, "story.flow.html", "undo")?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 on the canvas", "pending"]]));
+    await vi.waitFor(() => expect(rows(set)).toEqual([["story.flow.html", "3 in the graph", "pending"]]));
     expect(surface.propose).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
   });
 

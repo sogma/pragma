@@ -129,7 +129,7 @@ describe("the chat route", () => {
     };
 
     expect(await promptFor("flowPath=p.flow.html&node=prompt-1")).toContain(
-      "The user has selected the Prompt node `prompt-1` on the canvas",
+      "The user has selected the Prompt node `prompt-1` in the graph",
     );
     expect(await promptFor("besideFlowPath=p.flow.html&node=prompt-1")).not.toContain("The user has selected");
   });

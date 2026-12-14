@@ -326,12 +326,12 @@ const RULES_WAIT =
   "Editing too, and so does a change that needs one: nothing is written until they do.";
 
 function openPaneEdit(view: "flow" | "table", mode: ChatMode): string {
-  const surface = view === "flow" ? "canvas" : "Table";
+  const surface = view === "flow" ? "graph" : "Table";
   const lands =
     mode !== "editing"
       ? `the change is drawn on the user's ${surface}, for them to accept or reject whole`
       : view === "flow"
-        ? "the change lands on the user's canvas as one step they can undo"
+        ? "the change lands on the user's graph as one step they can undo"
         : "the change lands on the user's Table, and they can undo it";
   const known =
     view === "table"
@@ -496,9 +496,9 @@ async function describeSelectedNode(
   const { position, size, color, collapsed, appModeOrder, appModeSize, ...kept } = node;
   const definition = FLOW_NODE_REGISTRY[node.type];
   const named = definition
-    ? `The user has selected the ${definition.label} node \`${node.id}\` on the canvas` +
+    ? `The user has selected the ${definition.label} node \`${node.id}\` in the graph` +
       (node.label ? `, labelled "${node.label}"` : "")
-    : `The user has selected the node \`${node.id}\` on the canvas, of type \`${node.type}\`, which this ` +
+    : `The user has selected the node \`${node.id}\` in the graph, of type \`${node.type}\`, which this ` +
       "version of Pragma doesn't have";
   const quoted = JSON.stringify(kept);
   const parts = [
@@ -633,7 +633,7 @@ async function describeBeside(
     video: `the video ${named}, which you can't read`,
     pdf: `the PDF ${named}, ${PDF_UNREAD}`,
     applet: `the applet ${named}, running`,
-    flow: `the Flow ${named} on its node canvas`,
+    flow: `the Flow ${named} as its node graph`,
     table: `the Table ${named} as rows and columns`,
   }[beside.view];
   const sentences = [
@@ -847,7 +847,7 @@ async function buildSpaceContext(
     const address = addressOf(spaceRoot, context);
     const surface =
       context.view === "flow"
-        ? `the Flow \`${address}\` open on its node canvas`
+        ? `the Flow \`${address}\` open as its node graph`
         : `the Table \`${address}\` open as rows and columns`;
     const read = openDocumentIsPrivate
       ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
@@ -2029,7 +2029,7 @@ export async function runChatOn(
       const held = inPanes.includes(resolved) ? heldByPane(relative, read.content, checked.content) : [];
       if (held.length > 0) {
         const pane = isFlowFile(relative)
-          ? "on the user's canvas, which takes a change to its graph only"
+          ? "as a graph in the user's editor, which takes a change to its graph block only"
           : "as a Table in the user's editor, which keeps its name, metadata, format version and column ids";
         return (
           `Nothing was changed: \`${relative}\` is open ${pane}. Keep ${held.join(" and ")} unchanged, and ` +

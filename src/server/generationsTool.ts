@@ -249,7 +249,7 @@ const OUTCOME_WORDS: Record<LoggedCall["outcome"], string> = {
 function startWords(run: LoggedRun): string {
   switch (run.started) {
     case "canvas":
-      return "from the canvas";
+      return "from the graph";
     case "app":
       return "in App mode";
     case "generate":

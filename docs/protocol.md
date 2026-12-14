@@ -33,7 +33,7 @@ A file's **document kind** is decided by extension alone, in any case, never by 
 | Table | `.table.html` | HTML | host-rendered grid |
 | Class | `.class.html` | HTML | host-rendered views of its rows |
 | Applet | `.applet.html` | HTML + embedded manifest | the Applet's own sandboxed markup |
-| Flow | `.flow.html` | HTML + embedded graph | host-rendered node-graph canvas |
+| Flow | `.flow.html` | HTML + embedded graph | host-rendered node graph |
 
 ### Document identity
 
@@ -780,9 +780,9 @@ The host reads each import and hands it to the frame as a `data:` URL in an impo
 
 An Applet is a node in a Flow through the `ports` its manifest declares: `{ "inputs": [...], "outputs": [...] }`, each port `{ id, type, description }` over the Flow port types but `video` and `prompt` (see [Ports and types](#ports-and-types)), the optional `description` one line on what it carries. The id should follow the built-in style, lowercase snake_case, and is the pin's only name; a `label` is ignored. The node names its Applet by path rather than holding its code, so one Applet serves every Flow that uses it, a fix lands once, and a Flow holds only each use's state. A port without a usable id or type is dropped, as is a repeated id, and every input is optional. **A port id is a wire identifier for every Flow that uses the Applet**, as a built-in node's is.
 
-**A run never executes an Applet.** The host runs it live in the node while the Flow is open and saves what it reports; a run reads those saved outputs, so a Flow holding one runs headless exactly as it runs on the canvas. A node whose Applet has reported nothing fails, naming why. An Applet node takes inputs or gives outputs, never both: outputs computed from inputs would lag the run by one execution. The host refuses an Applet declaring both as a node.
+**A run never executes an Applet.** The host runs it live in the node while the Flow is open and saves what it reports; a run reads those saved outputs, so a Flow holding one runs headless exactly as it runs from its graph. A node whose Applet has reported nothing fails, naming why. An Applet node takes inputs or gives outputs, never both: outputs computed from inputs would lag the run by one execution. The host refuses an Applet declaring both as a node.
 
-The node's config holds `appletPath`, dragged from the tree; the `appletHash` and `ports` its file had when last read, so a run and the canvas type edges without reading it; and the `state` and `outputs` it last reported, each capped at 2 MB of JSON. The client the host injects into a node's frame:
+The node's config holds `appletPath`, dragged from the tree; the `appletHash` and `ports` its file had when last read, so a run and the graph type edges without reading it; and the `state` and `outputs` it last reported, each capped at 2 MB of JSON. The client the host injects into a node's frame:
 
 ```js
 pragma.state               // what the Applet last handed back, or undefined
@@ -862,7 +862,7 @@ A run follows [Execution and authority](#execution-and-authority); a toolkit but
 - **`<html data-format>`** must be `"flow"`, or the file reads as an empty graph — read-only, as is one whose graph block isn't valid JSON (see [Format versions and safe writes](#format-versions-and-safe-writes)). A missing or blank file, or a blank graph block, reads as an empty graph and opens editable. **`data-format-version`** is the format version.
 - **`<head><title>`** is the Flow's display name — the only place it is stored.
 - **`<dl data-role="metadata">`** is the Flow's [metadata](#metadata). No `created`/`modified` counterpart.
-- **`data-role="graph"`** — the graph, in Pragma's own canonical shape, never a graph library's. Serialization is deterministic and byte-stable for unchanged content; node and edge order is array order. A writer puts each node field, each config setting and each edge on its own line, with positions and sizes in whole canvas units and the viewport's zoom to two decimals; a reader accepts the graph in any JSON layout.
+- **`data-role="graph"`** — the graph, in Pragma's own canonical shape, never a graph library's. Serialization is deterministic and byte-stable for unchanged content; node and edge order is array order. A writer puts each node field, each config setting and each edge on its own line, with positions and sizes in whole graph units and the viewport's zoom to two decimals; a reader accepts the graph in any JSON layout.
 
 A Flow has **no manifest and no `capabilities` field**: it carries no script of its own, and its [capabilities](#capabilities-and-grants) are derived from its graph.
 
@@ -900,7 +900,7 @@ FlowNodeInstance {
 FlowEdgeInstance { id, source, sourcePort, target, targetPort }
 ```
 
-**`viewport` and `appModeActive` are the Flow's default view**: where its canvas opens, and whether in App mode. A host writes them only when asked to make its view the default, never with a pan, zoom, switch of view or other save.
+**`viewport` and `appModeActive` are the Flow's default view**: where its graph opens, and whether in App mode. A host writes them only when asked to make its view the default, never with a pan, zoom, switch of view or other save.
 
 **`unusedPinsHidden`** hides each unwired output, optional input, and widget input at a new node's value, unless exposed.
 
@@ -927,12 +927,12 @@ The built-in node types are specified in [Flow nodes](flow-nodes.md), each under
 
 #### App mode
 
-A Flow has two views over the same graph: the **graph canvas** and **App mode**, a form of exactly the fields marked exposed, on the nodes a run doesn't leave out. Marking is per field, and only for fields that hold a value by themselves — widget inputs, outputs, config fields, and the folder/Table/image/video pickers — never for a connect-only socket. `exposed` on the node instance is the persisted list.
+A Flow has two views over the same graph: the **graph** and **App mode**, a form of exactly the fields marked exposed, on the nodes a run doesn't leave out. Marking is per field, and only for fields that hold a value by themselves — widget inputs, outputs, config fields, and the folder/Table/image/video pickers — never for a connect-only socket. `exposed` on the node instance is the persisted list.
 
 - **Inputs are editable; outputs are read-only and filled by a run.** A field output is the exception: a Prompt's, Text's or Choice's `text` passes on the node's own value, so exposing it gives a text box or dropdown for that value. A wire into the node's own `text` stands in for that value, and the output is then a result.
 - **An exposed Applet node's `state` shows the Applet itself**, in a frame as tall as its item. The Applet fits itself to that frame.
 - **Each node's exposed fields form one item**, ordered by `appModeOrder`. Run is another item, ordered by `runAppModeOrder`. Missing orders sort last in array order.
-- **Editing a field edits the same `config` the canvas reads.** Run is the shared action in both views.
+- **Editing a field edits the same `config` the graph reads.** Run is the shared action in both views.
 - **The selected view is host state.** The default view is the Flow's `appModeActive` (see [Graph shape](#graph-shape)).
 
 **Item sizes are grid spans.** `appModeSize` gives an exposed node's item a span of `columns` by `rows`; `runAppModeSize` does the same for Run. Items fill the grid row by row in App mode order.
@@ -978,7 +978,7 @@ A read against a granted `readFile`, or a write against a granted `writeDocument
 
 A run asks for every grant it will use in one prompt before any node starts, and a refusal stops it there. Grants are user-granted only and revocable per capability. A path supplied during a run follows [Wired paths](#wired-paths).
 
-**A drag is consent.** Dragging a file out of a space or library tree onto a Flow — onto the canvas, which creates the Load node for that file's kind, or onto an existing node's drop target — records that node's declared read with no prompt. The gesture already names one specific file, in a tree the host itself renders, so a dialog asking to read the file just dragged would be asking a question the drag answered, the standing an OS file picker has. What is recorded is an ordinary grant — revocable, and covering re-reads on every later run — not an ungated read, because the path persists in the graph and outlives the gesture. It is scoped to that one file: a folder capability is never granted this way, since one drag cannot consent to an open-ended set of files, and neither can any capability other than the dropped node's own read — a note dragged onto a Write Note records nothing, and neither does a folder dragged onto a Generate Image; the next run asks for each.
+**A drag is consent.** Dragging a file out of a space or library tree onto a Flow — onto the graph, which creates the Load node for that file's kind, or onto an existing node's drop target — records that node's declared read with no prompt. The gesture already names one specific file, in a tree the host itself renders, so a dialog asking to read the file just dragged would be asking a question the drag answered, the standing an OS file picker has. What is recorded is an ordinary grant — revocable, and covering re-reads on every later run — not an ungated read, because the path persists in the graph and outlives the gesture. It is scoped to that one file: a folder capability is never granted this way, since one drag cannot consent to an open-ended set of files, and neither can any capability other than the dropped node's own read — a note dragged onto a Write Note records nothing, and neither does a folder dragged onto a Generate Image; the next run asks for each.
 
 ### Capability digest
 
@@ -1012,11 +1012,11 @@ Order is topological: a node runs once every upstream node has finished. These r
 - A node of an unknown type fails.
 - A node a value of another type arrives at fails, naming the wire, and every node downstream fails through the failed-upstream rule above; a For Each given something other than a list fails naming its list. A wire that brings no value fails nothing: the node applies its own rule for a missing input. A value is never coerced.
 - A node still unrunnable when no progress can be made is part of a cycle and fails with that reason.
-- A node that needs a user fails when none is present, naming itself. It is never skipped: a skipped node's outputs would read as unsupplied, and the graph would compute something other than what the canvas computes for it. A node whose config already holds what the user would supply needs no one — `loadImage` with a stored `imagePath` runs unattended, as does an `optional` one with nothing picked.
+- A node that needs a user fails when none is present, naming itself. It is never skipped: a skipped node's outputs would read as unsupplied, and the run would compute something other than what the graph computes for it. A node whose config already holds what the user would supply needs no one — `loadImage` with a stored `imagePath` runs unattended, as does an `optional` one with nothing picked.
 
 #### Disabled-node propagation
 
-**A disabled node never runs, and neither does any node it feeds.** A node whose `mode` is `disabled` gives nothing, and each node wired downstream of it, however far, is skipped: never run on a stand-in for the missing value, so a write downstream never empties or redirects. The graph marks what is left out, and an editor shows it, so a run still computes what the canvas shows. A skipped node has not failed, and its outputs are absent. A node left out asks for no capability, gives no toolkit button, and holds no run input or result, so App mode shows no item for it.
+**A disabled node never runs, and neither does any node it feeds.** A node whose `mode` is `disabled` gives nothing, and each node wired downstream of it, however far, is skipped: never run on a stand-in for the missing value, so a write downstream never empties or redirects. The graph marks what is left out, and an editor shows it, so a run still computes what the graph shows. A skipped node has not failed, and its outputs are absent. A node left out asks for no capability, gives no toolkit button, and holds no run input or result, so App mode shows no item for it.
 
 #### For Each zones
 
@@ -1040,7 +1040,7 @@ Order is topological: a node runs once every upstream node has finished. These r
 
 #### Unattended runs
 
-**Running with nobody at the canvas is its own grant.** [Capability grants](#capabilities-and-grants) say what a run may touch, not whether one may start unwatched, so a host that runs a Flow for any caller other than the space's owner acting directly — an agent, a schedule — requires the Flow's `unattended` grant as well, and refuses the run before any node starts without it. It sits beside the capability map, never as a key inside it, is pinned to the same hash, and is created only by a human looking at that Flow — per Flow, never a global setting. It may be given through a last day, after which it allows no run.
+**Running with nobody watching is its own grant.** [Capability grants](#capabilities-and-grants) say what a run may touch, not whether one may start unwatched, so a host that runs a Flow for any caller other than the space's owner acting directly — an agent, a schedule — requires the Flow's `unattended` grant as well, and refuses the run before any node starts without it. It sits beside the capability map, never as a key inside it, is pinned to the same hash, and is created only by a human looking at that Flow — per Flow, never a global setting. It may be given through a last day, after which it allows no run.
 
 **A run with no user present has a time limit.** When it passes, no further node starts and a model call in flight is aborted, not left to finish; each such node fails with the limit as its reason.
 
@@ -1062,11 +1062,11 @@ Toolkit actions follow the [execution rules](#execution), with the branch and do
 
 A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolkit. Its buttons are its **Button nodes** — instances of [`button`](flow-nodes.md#button), the node type the registry marks as an action, that a run doesn't leave out — each labelled with the instance's `label`, or the type's label when it has none, and carrying the instance's `comment` when it has one. They are ordered top to bottom by position, then left to right; a repeated label takes ` (2)`, ` (3)` from its second use. A Flow with no Button contributes no buttons.
 
-**A click starts at its Button**: the Button runs before any other node starts, then every node a wire reaches from it runs, with every node their inputs reach, each once. If the Button fails, as with nothing selected under its `requireSelection`, nothing else starts and nothing is asked. No other node starts, so a model call on another button's branch is never made. The graph is read fresh at the click and its grants are asked for as on the canvas, after the Button's checks.
+**A click starts at its Button**: the Button runs before any other node starts, then every node a wire reaches from it runs, with every node their inputs reach, each once. If the Button fails, as with nothing selected under its `requireSelection`, nothing else starts and nothing is asked. No other node starts, so a model call on another button's branch is never made. The graph is read fresh at the click and its grants are asked for as in the graph, after the Button's checks.
 
 **Where a click's work goes is an ending**: an ordinary node with no rule of its own, such as [`replaceSelection`](flow-nodes.md#replaceselection), which proposes text in place of the bound selection, [`showResult`](flow-nodes.md#showresult), which shows text under the button, and [`openToSide`](flow-nodes.md#opentoside), which opens a file beside the bound document. A click may end in several places; each ending acts when it runs, and a rejected proposal undoes no other. An ending that shows something does nothing when no one is present, and fails nothing. No ending moves the user off the document the click was made in.
 
-**A run is bound to the document the button was clicked in**, as it stood at the click: the whole file, unsaved edits included, and its selection, or in a Table the rows selected there. A later edit or selection change moves neither what `currentDocument` reads nor where `replaceSelection` proposes; a change the user makes inside the text being replaced drops that proposal. A private document is refused. Switching documents stops the run; its results are its exposed outputs in the part that ran. A Button run from its Flow's canvas binds the document beside it likewise; no other run has one bound.
+**A run is bound to the document the button was clicked in**, as it stood at the click: the whole file, unsaved edits included, and its selection, or in a Table the rows selected there. A later edit or selection change moves neither what `currentDocument` reads nor where `replaceSelection` proposes; a change the user makes inside the text being replaced drops that proposal. A private document is refused. Switching documents stops the run; its results are its exposed outputs in the part that ran. A Button run from its Flow's graph binds the document beside it likewise; no other run has one bound.
 
 ### Patch
 

@@ -2,7 +2,7 @@
 
 Pragma is an open protocol and an open-source, local-first editor for AI-assisted work in a space you own. A space is a folder that keeps your writing, data, workflows, and sandboxed applications together as plain Markdown and HTML files, so there's no lock-in.
 
-We call Pragma a *creative operating environment* because you can shape the tools alongside the work: on a canvas, by chatting with the copilot, or in code. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
+We call Pragma a *creative operating environment* because you can shape the tools alongside the work: in a node graph, by chatting with the copilot, or in code. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
 
 ## What a space holds
 
@@ -14,11 +14,11 @@ We call Pragma a *creative operating environment* because you can shape the tool
 | Flow | `.flow.html` | A visual workflow that can load documents or rows, transform text, and call models to generate text, images, or video |
 | Applet | `.applet.html` | A small sandboxed app with its own interface |
 
-Classes connect documents to tools. A Class selects documents by folder, tag, or another value; its linked Flows become buttons in each document's Tools tab. Flows also run from their canvas, the command line, or an agent. The [protocol](docs/protocol.md) specifies every format.
+Classes connect documents to tools. A Class selects documents by folder, tag, or another value; its linked Flows become buttons in each document's Tools tab. Flows also run from their graph, the command line, or an agent. The [protocol](docs/protocol.md) specifies every format.
 
 ## What you can do
 
-- **Build visual workflows.** Connect nodes on a canvas to orchestrate text, image, and video models over your documents and rows, and save the results in your space. Run a Flow from its canvas or the command line.
+- **Build visual workflows.** Connect nodes in a graph to orchestrate text, image, and video models over your documents and rows, and save the results in your space. Run a Flow from its graph or the command line.
 - **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Approvals are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require their own approval; permissions stay with the host that granted them.
 - **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.

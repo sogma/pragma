@@ -567,17 +567,17 @@ describe("runChatOn", () => {
     expect(landed.changes).toMatchObject([
       { kind: "edit", path: "pipeline.flow.html", before: flow("hi"), newContent: flow("hello") },
     ]);
-    expect(system(editing)).toContain("the change lands on the user's canvas");
+    expect(system(editing)).toContain("the change lands on the user's graph");
 
     const beside = editTo(flow("hello"));
     const besideOptions = { mode: "editing" as const, beside: focused };
     expect((await runChatOn(beside, spaceRoot, note, [], "change it", besideOptions)).changes).toHaveLength(1);
-    expect(system(beside)).toContain("the change lands on the user's canvas");
+    expect(system(beside)).toContain("the change lands on the user's graph");
 
     const suggesting = editTo(flow("hello"));
     const suggested = await runChatOn(suggesting, spaceRoot, focused, [], "change it", { mode: "suggesting" });
     expect(suggested.changes).toHaveLength(1);
-    expect(system(suggesting)).toContain("drawn on the user's canvas, for them to accept or reject whole");
+    expect(system(suggesting)).toContain("drawn on the user's graph, for them to accept or reject whole");
 
     const viewing = scripted([{ text: "ok" }]);
     await runChatOn(viewing, spaceRoot, focused, [], "what is it?", { mode: "viewing" });
@@ -1548,7 +1548,7 @@ describe("runChatOn", () => {
     );
 
     expect(system).toContain(
-      'The user has selected the Prompt node `prompt-1` on the canvas, labelled "Opening":\n\n' +
+      'The user has selected the Prompt node `prompt-1` in the graph, labelled "Opening":\n\n' +
         '```json\n{"id":"prompt-1","type":"prompt","config":{"text":"Write a hook"},"label":"Opening"}\n```\n\n' +
         "Nothing is wired in. Wired out: `text` → `showText-2.text`.\n\n" +
         "Its type's rules are in the spec section `prompt`.\n\n" +
@@ -1566,7 +1566,7 @@ describe("runChatOn", () => {
     );
 
     expect(system).toContain(
-      "The user has selected the Prompt node `prompt-1` on the canvas. It's too long to quote here: " +
+      "The user has selected the Prompt node `prompt-1` in the graph. It's too long to quote here: " +
         "read it in the Flow's file with read_space_file when the answer needs it.\n\nIt has no wires.",
     );
     expect(system).not.toContain(long);
@@ -1627,13 +1627,13 @@ describe("runChatOn", () => {
     };
 
     const applet = await promptWithNodeSelected(graph, "applet-1");
-    expect(applet).toContain("The user has selected the Applet node `applet-1` on the canvas:");
+    expect(applet).toContain("The user has selected the Applet node `applet-1` in the graph:");
     expect(applet).toContain("Wired in: `old-1.out` → `in`. Nothing is wired out.");
     expect(applet).toContain("Its type's rules are in the spec section `applet-nodes`.");
 
     const retired = await promptWithNodeSelected(graph, "old-1");
     expect(retired).toContain(
-      "The user has selected the node `old-1` on the canvas, of type `retired`, which this version of " +
+      "The user has selected the node `old-1` in the graph, of type `retired`, which this version of " +
         "Pragma doesn't have:",
     );
     expect(retired).not.toContain("Its type's rules");

@@ -316,7 +316,7 @@ Adds its `text` to the Markdown note it names: at its end, or with `prepend` whe
 
 ### `comment`
 
-**Comment**: an annotation on the canvas.
+**Comment**: an annotation on the graph.
 
 - **Config:** `text`
 
@@ -459,7 +459,7 @@ Proposes its input in place of the bound selection, drawn over the document for 
 - **Inputs:** `text: text` (optional), `options: object` (optional)
 - **Outputs:** `text: text`
 
-Shows its input where the run was started: under the button when a toolkit started it, a line per entry of `options` (which wins over `text`, as for [`replaceSelection`](#replaceselection)), and on its card on the canvas. It passes the lines on as `text`, joined by blank lines, so a run from outside the host gets them as an exposed output. It declares no capability, and with nothing wired it fails. It is the ending for an answer, such as a summary or alternatives to read, and for a receipt of work done elsewhere (see [Actions](protocol.md#actions)).
+Shows its input where the run was started: under the button when a toolkit started it, a line per entry of `options` (which wins over `text`, as for [`replaceSelection`](#replaceselection)), and on its card in the graph. It passes the lines on as `text`, joined by blank lines, so a run from outside the host gets them as an exposed output. It declares no capability, and with nothing wired it fails. It is the ending for an answer, such as a summary or alternatives to read, and for a receipt of work done elsewhere (see [Actions](protocol.md#actions)).
 
 ### `openToSide`
 
@@ -468,4 +468,4 @@ Shows its input where the run was started: under the button when a toolkit start
 - **Inputs:** `path: text` (optional)
 - **Config:** `documentPath`
 
-Opens the file its path names in the editor beside the document the run is bound to, or beside the Flow when run from the canvas: never in that document's place, and without moving the focus, so the run goes on. The path is wired into `path` or comes from a file dragged onto the node (`documentPath`), read as [Wired paths](protocol.md#wired-paths) says and from the space only, and it asks for no grant: the file is only shown to the user who clicked, and nothing reaches the Flow. A file already open beside comes to the front there. With no one present, as in a run from outside the host, it opens nothing and fails nothing; with no path it fails. It is an ending (see [Actions](protocol.md#actions)), for a file the click made or one the user needs beside the document.
+Opens the file its path names in the editor beside the document the run is bound to, or beside the Flow when run from its graph: never in that document's place, and without moving the focus, so the run goes on. The path is wired into `path` or comes from a file dragged onto the node (`documentPath`), read as [Wired paths](protocol.md#wired-paths) says and from the space only, and it asks for no grant: the file is only shown to the user who clicked, and nothing reaches the Flow. A file already open beside comes to the front there. With no one present, as in a run from outside the host, it opens nothing and fails nothing; with no path it fails. It is an ending (see [Actions](protocol.md#actions)), for a file the click made or one the user needs beside the document.

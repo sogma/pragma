@@ -389,7 +389,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
               state: "changed",
             }
           : isFlowFile(row.path)
-            ? { text: "The Flow is open, so its change is drawn on the canvas: accept or reject it there." }
+            ? { text: "The Flow is open, so its change is drawn in its graph: accept or reject it there." }
             : isTableFile(row.path)
               ? { text: "The Table is open, so its change is drawn over its entries: accept or reject it there." }
               : { text: "The file is open, so its changes are drawn over it: decide them there." };
@@ -1127,7 +1127,7 @@ export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
 // A line's glyph, what it names and what the change does there.
 // Where a change drawn over its document shows.
 function drawnWhere(path: string): string {
-  return isFlowFile(path) ? "on the canvas" : isTableFile(path) ? "in the Table" : "in the editor";
+  return isFlowFile(path) ? "in the graph" : isTableFile(path) ? "in the Table" : "in the editor";
 }
 
 function lineParts({ name, said, kind }: ChatCardLine): HTMLElement[] {

@@ -341,7 +341,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       // server check grants against stale on-disk content while the queue
       // quietly retries.
       const content = deps.saves.compose(flow.file);
-      const where = content === undefined ? "The notice on the canvas" : "The status bar";
+      const where = content === undefined ? "The notice on the graph" : "The status bar";
       if (content === undefined || !(await deps.saveNow(flow.file.path, content))) {
         window.alert(`Couldn't save before running. ${where} says why.`);
         return;

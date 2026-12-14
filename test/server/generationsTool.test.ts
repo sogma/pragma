@@ -164,7 +164,7 @@ describe("the read_generations tool", () => {
     await flowRun("names.flow.html", "r1", [{ node: "gen-1" }, { node: "gen-2", failed: true }]);
     const answer = await generationsTool(space, reader(), { chats: false }).run({ flow: "names.flow.html" });
 
-    expect(answer).toMatch(/^Run at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}, started from the canvas; failed after/);
+    expect(answer).toMatch(/^Run at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}, started from the graph; failed after/);
     expect(answer).toContain("  gen-1, Generate Text: on test/m, answered");
     expect(answer).toContain("    Prompt: prompt of gen-1");
     expect(answer).toContain("    Reply: reply of gen-1");

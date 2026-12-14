@@ -34,7 +34,7 @@ HTTP hosts serve `src/server/routes.ts`, a Hono app against one space root. Rout
 
 Routes and the agent endpoint share one `ServedSpace`. Switching replaces routes without restarting the listener or changing the URL.
 
-`pragma run <flow>` executes in process through the sandbox routes' capability enforcement. It consults existing grants and refuses missing ones; only a human at the canvas can create approvals.
+`pragma run <flow>` executes in process through the sandbox routes' capability enforcement. It consults existing grants and refuses missing ones; only a human looking at the Flow can create approvals.
 
 ### Request and content isolation
 
@@ -74,11 +74,11 @@ Data flows core → services → views; events notify views. Services own separa
 | `view/` | Services, core | DOM factories with injected dependencies. |
 | `chart/` | Protocol | Chart rendering behind one library boundary. |
 | `graph/` | Services, core, protocol | Inspector graph behind a three.js boundary, with layout in a worker. |
-| `flow/` | Core, charts, protocol | Canvas, App mode, browser execution environment and toolkit actions. |
+| `flow/` | Core, charts, protocol | Graph, App mode, browser execution environment and toolkit actions. |
 | `formats/` | Services, core, top level | Registered formats: language, rendering, styles and preferences. |
 | Top level | All layers | Bootstrap and composition across layers. |
 
-**Imperative DOM, no framework.** DOM factories own listeners, subscriptions and children through a `DisposableStore`. CodeMirror and the Flow canvas are wrapped, never re-rendered. Repeatable subtrees use classes, not ids. Document-dependent code takes a group or pane, never a global current document. Derived state, such as the open document's path or model, is read from its source, never stored beside it.
+**Imperative DOM, no framework.** DOM factories own listeners, subscriptions and children through a `DisposableStore`. CodeMirror and the Flow graph are wrapped, never re-rendered. Repeatable subtrees use classes, not ids. Document-dependent code takes a group or pane, never a global current document. Derived state, such as the open document's path or model, is read from its source, never stored beside it.
 
 Surfaces reuse shared controls and value renderers, choosing semantic variants and adding layout only. Entry links carry `data-space-path` for previews and navigation. Hover hints use `data-tooltip`; `title` is reserved for a frame's accessible name.
 
@@ -214,9 +214,9 @@ Every modal opens through the dialog service, which owns focus, scrims and stack
 
 The Flow library is everything `src/protocol/flowLibrary.ts` reaches: parsing, analysis, preparation, execution and the built-in nodes. Neither its code nor its types reach the server, the UI, the DOM or a Node-only module. Disk, prompts, grants, model transport and image decoding stay with the host and arrive through the run context, including a `SandboxPort` for capabilities. New environmental needs extend that context. Analysis, preparation and the run read node types from the registry the analysis was given, never from the built-in table.
 
-The port is transport, **not a permission boundary**. The server enforces grants; the canvas prompts people. Headless callers use existing grants only.
+The port is transport, **not a permission boundary**. The server enforces grants; the graph prompts people. Headless callers use existing grants only.
 
-Run memory belongs to the host, never the Flow file. The canvas may provide per-Flow recall keyed by node inputs; headless execution provides none.
+Run memory belongs to the host, never the Flow file. The graph may provide per-Flow recall keyed by node inputs; headless execution provides none.
 
 Run saves first. Every graph edit uses the pane's shared save path; dropping a node without Remove or Undo is refused and reported. Graph Undo tracks human actions in memory per Flow, excluding run outputs and Applet writes.
 
@@ -274,7 +274,7 @@ Private content is excluded from model-facing reads, search, ranking, selections
 
 Server model reads pass through one privacy doorway; tools share a reader presenting private or hidden paths as missing. Toolkit reads use an equivalent doorway over live editor state. Search and ranking skip private files rather than abort.
 
-A user may run a private Flow from the canvas or a toolkit, sending its prompts as part of that run. The copilot and agent API cannot list, read or run it.
+A user may run a private Flow from its graph or a toolkit, sending its prompts as part of that run. The copilot and agent API cannot list, read or run it.
 
 Libraries carry no `visibility`. Space-wide search, ranking, agent, publishing and git surfaces must not consume them wholesale; the copilot reads or writes one as this host allows. Otherwise files leave only when named by a granted Flow read or a published embed.
 
