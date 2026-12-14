@@ -2,7 +2,7 @@
    couple of action icons. Anchored to its group's position: relative, so it
    floats over whichever pane is showing instead of reserving a row.
    .floating-toolbar is the shared box look for this and
-   .editor-canvas-toolbar; only position/z-index stays per-toolbar. */
+   .zoom-controls; only position/z-index stays per-toolbar. */
 .floating-toolbar {
   display: flex;
   align-items: center;

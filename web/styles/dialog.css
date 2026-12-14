@@ -17,7 +17,7 @@
 }
 
 /* Above the toolbars floating over the same pane (.editor-toolbar,
-   .editor-canvas-toolbar): their buttons act on what the modal sits
+   .zoom-controls): their buttons act on what the modal sits
    over, so its backdrop covers them too rather than leaving them lit and
    clickable above it. */
 .dialog-backdrop.dialog-scoped {

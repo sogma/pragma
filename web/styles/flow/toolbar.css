@@ -8,17 +8,6 @@
   flex-direction: column;
 }
 
-/* The canvas's viewport controls (zoom, Fit View). editor- prefixed like
-   .editor-toolbar rather than flow-: it is about the canvas, so another
-   canvas-based editor could mount into the same pattern. Wears
-   .floating-toolbar for the box; only position/z-index differ. */
-.editor-canvas-toolbar {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
-  z-index: var(--z-pane-toolbar);
-}
-
 /* The Try on chip and the line after it, before zoom while the Flow has a
    Button to try. */
 .flow-try-on {
@@ -48,59 +37,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Opens the zoom popover on click: a plain button, not a <select>, since a
-   slider beats fixed presets. Keeps a background-image chevron rather than a
-   mask: a mask needs a child element a button's text can't host, and its
-   glyph bakes in --text-primary's hex per theme because currentColor inside
-   a CSS-referenced SVG did not resolve reliably. */
-.flow-canvas-toolbar-zoom {
-  font-size: var(--small-font-size);
-  font-weight: 600;
-  padding: 4px 22px 4px 10px;
-  min-width: 44px;
-  border-radius: var(--control-radius);
-  color: var(--text-primary);
-  background-image: var(--icon-chevron-down-colored);
-  background-repeat: no-repeat;
-  background-position: right 4px center;
-  background-size: 14px;
-}
-
-/* Anchored to .editor-canvas-toolbar, already position: absolute. Opens
-   upward, since the toolbar sits at the pane's bottom edge. Wears
-   .floating-toolbar for the box; only layout and spacing are overridden
-   here. */
-.flow-canvas-toolbar-zoom-popover {
-  position: absolute;
-  bottom: 100%;
-  right: 0;
-  margin-bottom: 8px;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-}
-
-.flow-canvas-toolbar-zoom-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.flow-canvas-toolbar-zoom-popover-value {
-  font-family: var(--font-default);
-  font-size: var(--small-font-size);
-  font-weight: 600;
-  color: var(--text-primary);
-  min-width: 36px;
-}
-
-.flow-canvas-toolbar-fit-icon {
-  width: 16px;
-  height: 16px;
-  background-color: currentColor;
-  mask: var(--icon-maximize) center / contain no-repeat;
 }
 
 /* A node menu's header naming the node, or a pin/field menu's header naming

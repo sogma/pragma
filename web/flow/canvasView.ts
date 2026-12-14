@@ -41,14 +41,7 @@ export function createCanvasView(elements: FlowElements, onMove: (viewport: View
     // No zoom here — the canvas toolbar's zoom button already
     // shows it more prominently; this HUD is the only place x/y ever show.
     elements.hudPosition.textContent = `x: ${viewport.x.toFixed(0)}  y: ${viewport.y.toFixed(0)}`;
-    // The slider's min/max (25-200, flowElements.ts) is a curated range
-    // narrower than FLOW_MIN_ZOOM/FLOW_MAX_ZOOM (20-300, what scroll/pinch/
-    // Fit View allow) — a zoom outside it just pins the thumb to the nearer
-    // end, while the text readouts show the true percentage.
-    const zoomPercent = Math.round(viewport.zoom * 100);
-    elements.canvasToolbarZoom.textContent = `${zoomPercent}%`;
-    elements.canvasToolbarZoomValue.textContent = `${zoomPercent}%`;
-    elements.canvasToolbarZoomSlider.value = String(zoomPercent);
+    elements.zoom.show(viewport.zoom);
   }
 
   const panZoom = XYPanZoom({

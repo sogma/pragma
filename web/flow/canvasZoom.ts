@@ -1,5 +1,5 @@
-// The canvas's zoom controls: the toolbar's zoom button and its popover (a
-// slider and Reset to 100%), Fit View, and double-clicking empty canvas.
+// The canvas's zoom: the toolbar's controls (zoomControls.ts) acting on it,
+// Fit View, and double-clicking empty canvas.
 //
 // Programmatic zooms go through panZoom.setViewport/scaleTo, never a bare
 // CSS viewport write: d3-zoom keeps its own transform, and a write that
@@ -55,41 +55,18 @@ export interface CanvasZoom {
 }
 
 export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: CanvasZoomDeps): CanvasZoom {
-  function closeZoomPopover(): void {
-    elements.canvasToolbarZoomPopover.hidden = true;
-    elements.canvasToolbarZoom.setAttribute("aria-expanded", "false");
-  }
-  elements.canvasToolbarZoom.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const opening = elements.canvasToolbarZoomPopover.hidden;
-    elements.canvasToolbarZoomPopover.hidden = !opening;
-    elements.canvasToolbarZoom.setAttribute("aria-expanded", String(opening));
+  elements.zoom.connect({
+    // No { duration }, unlike every other panZoom call here: the slider's
+    // drag is already the smooth motion, and animating each tick on top of
+    // it would lag a half-step behind the thumb.
+    zoom: (scale) => void panZoom.scaleTo(scale),
+    // scaleTo, not setViewport: d3-zoom's own zoom keeps the view's center
+    // in place, where setViewport({x:0, y:0, zoom:1}) would recenter on the
+    // graph's origin.
+    reset: () => void panZoom.scaleTo(1, { duration: 200 }),
+    fit: fitView,
   });
-  // Closing on an outside click/Escape rather than e.g. blur: the slider
-  // itself needs to keep focus while being dragged, and a click on Fit View
-  // (a sibling in the same toolbar, not "inside" this popover or its own
-  // trigger) should still dismiss it same as any other outside click.
-  document.addEventListener("click", (event) => {
-    if (elements.canvasToolbarZoomPopover.hidden) return;
-    const target = event.target as Node;
-    if (elements.canvasToolbarZoomPopover.contains(target) || elements.canvasToolbarZoom.contains(target)) return;
-    closeZoomPopover();
-  });
-  // No { duration } here unlike every other panZoom call in this file — the
-  // slider drag itself is already the smooth, incremental motion; animating
-  // each intermediate "input" tick on top of that would lag a half-step
-  // behind the user's own thumb position instead of tracking it directly.
-  elements.canvasToolbarZoomSlider.addEventListener("input", () => {
-    const percent = Number(elements.canvasToolbarZoomSlider.value);
-    elements.canvasToolbarZoomValue.textContent = `${percent}%`;
-    void panZoom.scaleTo(percent / 100);
-  });
-  // scaleTo (not setViewport) here: d3-zoom's own center-preserving zoom, so
-  // resetting to 100% keeps the current view's center in place, where
-  // setViewport({x:0, y:0, zoom:1}) would recenter on the graph's origin.
-  elements.canvasToolbarZoomReset.addEventListener("click", () => {
-    void panZoom.scaleTo(1, { duration: 200 });
-  });
+
   function fitViewport(): Viewport | undefined {
     if (nodeLookup.size === 0) return undefined;
     const bounds = getInternalNodesBounds(nodeLookup);
@@ -100,7 +77,6 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
     const viewport = fitViewport();
     if (viewport) void panZoom.setViewport(viewport, { duration: 200 });
   }
-  elements.canvasToolbarFit.addEventListener("click", fitView);
   // A spot whose 100% view already shows a node whole, or is filled by one,
   // stays put. Out in empty canvas the spot holds nothing to keep, so the
   // view centers the node it would travel least to show: moving only that
@@ -155,11 +131,8 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
   });
 
   return {
-    isOpen: () => !elements.canvasToolbarZoomPopover.hidden,
-    dismiss() {
-      closeZoomPopover();
-      elements.canvasToolbarZoom.focus();
-    },
+    isOpen: () => elements.zoom.isOpen(),
+    dismiss: () => elements.zoom.dismiss(),
     reveal(nodeId) {
       const node = nodeLookup.get(nodeId);
       if (!node) return;

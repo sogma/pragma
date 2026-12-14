@@ -5,10 +5,11 @@
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-import { iconButton } from "../lib/dom.ts";
+import { createZoomControls, type ZoomControls } from "../lib/zoomControls.ts";
 
-const RESET_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></svg>';
+// The slider's curated range, narrower than what scroll, pinch and Fit View
+// reach (canvasZoom.ts).
+const SLIDER_RANGE = { min: 0.25, max: 2 };
 
 export interface FlowElements {
   root: HTMLDivElement;
@@ -25,13 +26,9 @@ export interface FlowElements {
   hudStats: HTMLSpanElement;
   hudPosition: HTMLSpanElement;
   appModePane: HTMLDivElement;
+  // The bottom-right viewport controls, whose box is the canvas toolbar.
+  zoom: ZoomControls;
   canvasToolbar: HTMLDivElement;
-  canvasToolbarZoom: HTMLButtonElement;
-  canvasToolbarZoomPopover: HTMLDivElement;
-  canvasToolbarZoomSlider: HTMLInputElement;
-  canvasToolbarZoomValue: HTMLSpanElement;
-  canvasToolbarZoomReset: HTMLButtonElement;
-  canvasToolbarFit: HTMLButtonElement;
   // The pane element the view's dialogs anchor to (the confirmation to
   // remove a node, the capability prompt, the permissions panel).
   host: HTMLElement;
@@ -40,15 +37,6 @@ export interface FlowElements {
 function div(className: string): HTMLDivElement {
   const node = document.createElement("div");
   node.className = className;
-  return node;
-}
-
-function button(className: string, title: string): HTMLButtonElement {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = className;
-  node.dataset.tooltip = title;
-  node.setAttribute("aria-label", title);
   return node;
 }
 
@@ -93,35 +81,8 @@ export function createFlowElements(): FlowElements {
   const hudPosition = document.createElement("span");
   hud.append(hudStats, hudPosition);
 
-  // The bottom-right viewport controls: zoom (with its popover) and fit.
-  const canvasToolbar = div("editor-canvas-toolbar floating-toolbar");
-  const canvasToolbarZoom = button("flat-button flow-canvas-toolbar-zoom", "Zoom");
-  canvasToolbarZoom.setAttribute("aria-haspopup", "true");
-  canvasToolbarZoom.setAttribute("aria-expanded", "false");
-  canvasToolbarZoom.textContent = "100%";
-  const canvasToolbarFit = iconButton("flow-canvas-toolbar-fit", "Fit view");
-  canvasToolbarFit.append(document.createElement("span"));
-  (canvasToolbarFit.firstElementChild as HTMLElement).className = "flow-canvas-toolbar-fit-icon";
-
-  const canvasToolbarZoomPopover = div("floating-toolbar flow-canvas-toolbar-zoom-popover");
-  canvasToolbarZoomPopover.hidden = true;
-  const popoverRow = div("flow-canvas-toolbar-zoom-popover-row");
-  const canvasToolbarZoomReset = iconButton("flow-canvas-toolbar-zoom-reset", "Reset zoom to 100%", "Reset to 100%");
-  canvasToolbarZoomReset.innerHTML = RESET_ICON;
-  const canvasToolbarZoomValue = document.createElement("span");
-  canvasToolbarZoomValue.className = "flow-canvas-toolbar-zoom-popover-value";
-  canvasToolbarZoomValue.textContent = "100%";
-  popoverRow.append(canvasToolbarZoomReset, canvasToolbarZoomValue);
-  const canvasToolbarZoomSlider = document.createElement("input");
-  canvasToolbarZoomSlider.type = "range";
-  canvasToolbarZoomSlider.className = "settings-slider flow-canvas-toolbar-zoom-slider";
-  canvasToolbarZoomSlider.min = "25";
-  canvasToolbarZoomSlider.max = "200";
-  canvasToolbarZoomSlider.step = "1";
-  canvasToolbarZoomSlider.value = "100";
-  canvasToolbarZoomSlider.setAttribute("aria-label", "Zoom percentage");
-  canvasToolbarZoomPopover.append(popoverRow, canvasToolbarZoomSlider);
-  canvasToolbar.append(canvasToolbarZoom, canvasToolbarFit, canvasToolbarZoomPopover);
+  const zoom = createZoomControls(SLIDER_RANGE);
+  const canvasToolbar = zoom.element;
 
   // Hidden, and empty until a flow is open, unless that flow is locked or a
   // save of it is refused; the view fills in the text. Built here with the
@@ -143,13 +104,8 @@ export function createFlowElements(): FlowElements {
     hudStats,
     hudPosition,
     appModePane,
+    zoom,
     canvasToolbar,
-    canvasToolbarZoom,
-    canvasToolbarZoomPopover,
-    canvasToolbarZoomSlider,
-    canvasToolbarZoomValue,
-    canvasToolbarZoomReset,
-    canvasToolbarFit,
     host: root,
   };
 }

@@ -45,6 +45,7 @@
 @import "./styles/editor-tabs.css" layer(components);
 @import "./styles/editor.css" layer(components);
 @import "./styles/editor-toolbar.css" layer(components);
+@import "./styles/zoom-controls.css" layer(components);
 @import "./styles/edit-proposal.css" layer(components);
 @import "./styles/find-card.css" layer(components);
 @import "./styles/page-card.css" layer(components);

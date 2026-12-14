@@ -17,14 +17,10 @@ describe("createFlowElements", () => {
     expect(elements.pane.lastElementChild?.getAttribute("class")).toBe("flow-connection-layer");
     expect(elements.viewport.className).toBe("flow-viewport");
     expect(elements.appModePane.hidden).toBe(true);
-    expect(elements.canvasToolbar.classList.contains("floating-toolbar")).toBe(true);
-    expect(elements.canvasToolbarZoom.textContent).toBe("100%");
-    expect(elements.canvasToolbarZoom.getAttribute("aria-expanded")).toBe("false");
-    expect(elements.canvasToolbarZoomPopover.hidden).toBe(true);
-    expect(elements.canvasToolbarZoomSlider.type).toBe("range");
-    expect([elements.canvasToolbarZoomSlider.min, elements.canvasToolbarZoomSlider.max]).toEqual(["25", "200"]);
-    expect(elements.canvasToolbarZoomReset.querySelector("svg")).not.toBeNull();
-    expect(elements.canvasToolbarFit.getAttribute("aria-label")).toBe("Fit view");
+    expect(elements.canvasToolbar).toBe(elements.zoom.element);
+    expect(elements.root.contains(elements.canvasToolbar)).toBe(true);
+    const slider = elements.canvasToolbar.querySelector<HTMLInputElement>(".zoom-controls-slider");
+    expect([slider?.min, slider?.max]).toEqual(["25", "200"]);
     expect(elements.host).toBe(elements.root);
   });
 
