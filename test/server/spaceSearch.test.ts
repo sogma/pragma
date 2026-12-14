@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PDF_READS_AT_ONCE } from "../../src/server/pdfSearchText.ts";
 import { installPdfTextReader, PdfPasswordError, type PdfTextReader, pdfTextReader } from "../../src/server/pdfText.ts";
 import { searchSpaceContent } from "../../src/server/spaceSearch.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -118,5 +119,26 @@ describe("searchSpaceContent on a PDF", () => {
     for (const name of ["a", "b", "c", "d", "e", "f", "g"]) write(`${name}.pdf`, [["otter"]]);
     expect(await search("otter")).toHaveLength(7);
     expect(most).toBe(4);
+  });
+
+  // A read the search started without waiting for lands after it returns.
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it("reads no PDF once the names alone fill the results", async () => {
+    const reads = counting();
+    for (const name of ["otter-1", "otter-2", "otter-3"]) writeFileSync(path.join(pdfSpace, `${name}.md`), "");
+    for (const name of ["a", "b", "c"]) write(`${name}.pdf`, [["otter"]]);
+    expect((await searchSpaceContent(pdfSpace, "otter", { maxMatches: 2 })).truncated).toBe(true);
+    await settled();
+    expect(reads).toEqual([]);
+  });
+
+  it("reads PDFs only a few ahead of where the results fill", async () => {
+    const reads = counting(async () => ({ pages: ["otter"], pageCount: 1 }));
+    for (const name of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]) write(`${name}.pdf`, [["otter"]]);
+    expect((await searchSpaceContent(pdfSpace, "otter", { maxMatches: 2 })).truncated).toBe(true);
+    await settled();
+    // The third PDF overflows the results, with two passed before it.
+    expect(reads).toHaveLength(2 + PDF_READS_AT_ONCE);
   });
 });

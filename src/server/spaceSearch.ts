@@ -32,7 +32,7 @@ import {
 } from "../protocol/types.ts";
 import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
-import { pdfPages } from "./pdfSearchText.ts";
+import { PDF_READS_AT_ONCE, pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
@@ -233,20 +233,30 @@ export async function searchSpaceContent(
   const shownNamed = named.slice(0, options.maxMatches);
   let room = options.maxMatches - shownNamed.length;
   let truncated = shownNamed.length < named.length;
+  // PDFs start reading as many ahead of the walk as the reader runs at once,
+  // so their reads overlap the files between them. Starting every PDF up
+  // front would read ones the walk never reaches once the results are full.
+  const pdfs = needle ? [...shownNamed, ...unnamed].filter(isPdf) : [];
+  let pdfsPassed = 0;
+  let pdfsStarted = 0;
+  const readAhead = (entry: SpaceTreeNode): void => {
+    if (!truncated) {
+      const end = pdfsPassed + PDF_READS_AT_ONCE;
+      for (const pdf of pdfs.slice(pdfsStarted, end)) void pdfPages(path.join(spaceRoot, pdf.path));
+      pdfsStarted = Math.max(pdfsStarted, end);
+    }
+    if (isPdf(entry)) pdfsPassed++;
+  };
+
   // Reading stops at the first entry whose lines overflow the room left.
   const take = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
+    readAhead(entry);
     const hits = truncated ? [] : await hitsOf(entry);
     const taken = hits.slice(0, room);
     room -= taken.length;
     if (hits.length > taken.length) truncated = true;
     return taken;
   };
-
-  // Every PDF starts reading now, a few at a time, rather than one by one as
-  // the walk reaches it.
-  for (const entry of [...shownNamed, ...unnamed]) {
-    if (isPdf(entry) && needle) void pdfPages(path.join(spaceRoot, entry.path));
-  }
 
   const files: SpaceSearchFile[] = [];
   for (const entry of shownNamed) {

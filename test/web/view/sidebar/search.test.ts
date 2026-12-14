@@ -294,6 +294,7 @@ describe("search view", () => {
     await flush();
     expect(show).toHaveBeenCalled();
     expect(input.value).toBe("tag:fox");
+    expect(search).toHaveBeenCalledTimes(1);
     expect(search).toHaveBeenLastCalledWith("tag:fox", undefined);
     expect(q(".search-match mark").map((mark) => mark.textContent)).toEqual(["#fox"]);
     q(".search-match")[0].click();

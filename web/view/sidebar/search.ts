@@ -268,8 +268,9 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
     run: (_, arg) => {
       setScope(undefined);
       input.value = `tag:${(arg as { tag: string }).tag}`;
+      // Showing the view runs the search in the box: a run here too would
+      // send the same search twice.
       deps.show();
-      void run();
     },
   });
   deps.keybindings.register({ key: "Mod+Shift+F", command: "search.focus" });

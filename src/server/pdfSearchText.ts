@@ -7,7 +7,7 @@ import { pdfTextReader } from "./pdfText.ts";
 
 // So one huge PDF can't hold a search up or fill the host's memory.
 const MAX_CHARS = 1_000_000;
-const READS_AT_ONCE = 4;
+export const PDF_READS_AT_ONCE = 4;
 const READ_TIMEOUT_MS = 30_000;
 
 interface Kept {
@@ -22,7 +22,7 @@ const waiting: (() => void)[] = [];
 // A finished read hands its turn straight to the next one waiting, so a read
 // arriving in between can't take it as well.
 async function inTurn<T>(read: () => Promise<T>): Promise<T> {
-  if (running < READS_AT_ONCE) running++;
+  if (running < PDF_READS_AT_ONCE) running++;
   else await new Promise<void>((resolve) => waiting.push(resolve));
   try {
     return await read();
