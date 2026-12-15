@@ -62,3 +62,107 @@ describe("the color picker's first swatch", () => {
     expect(onPick).toHaveBeenCalledWith("");
   });
 });
+
+describe("the color picker's custom section", () => {
+  const popover = () => document.querySelector(".color-picker");
+  const hex = () => document.querySelector<HTMLInputElement>(".color-picker-hex") as HTMLInputElement;
+  const fieldNames = () => [...document.querySelectorAll(".color-picker-scrub")].map((label) => label.textContent);
+  const fieldValues = () =>
+    [...document.querySelectorAll<HTMLInputElement>(".color-picker-number")].map((input) => input.value);
+  const type = (input: HTMLInputElement, text: string) => {
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const leave = (input: HTMLInputElement) => input.dispatchEvent(new Event("change", { bubbles: true }));
+  const press = (target: Element, key: string) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+
+  it("opens on a custom value, showing it in the hex field and as hue, saturation and brightness", () => {
+    openColorPicker({ anchor: opener(), value: "#2F8F83", onPick: () => {} });
+    expect(document.querySelector<HTMLElement>(".color-picker-custom")?.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>(".color-picker-custom-toggle")?.hidden).toBe(true);
+    expect(hex().value).toBe("#2f8f83");
+    expect(fieldNames()).toEqual(["Hue", "Saturation", "Brightness"]);
+    expect(fieldValues()).toEqual(["173", "67", "56"]);
+  });
+
+  it("stays shut on a preset until Set custom color opens it", () => {
+    openColorPicker({ anchor: opener(), value: LOGO_COLORS.red, onPick: () => {} });
+    const custom = document.querySelector<HTMLElement>(".color-picker-custom");
+    expect(custom?.hidden).toBe(true);
+    document.querySelector<HTMLButtonElement>(".color-picker-custom-toggle")?.click();
+    expect(custom?.hidden).toBe(false);
+    expect(document.activeElement).toBe(hex());
+  });
+
+  it("picks each settled change and stays open, marking a preset it lands on", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick });
+    type(hex(), "#123456");
+    expect(onPick).not.toHaveBeenCalled();
+    leave(hex());
+    expect(onPick).toHaveBeenLastCalledWith("#123456");
+    expect(popover()).not.toBeNull();
+    type(hex(), LOGO_COLORS.red);
+    leave(hex());
+    expect(document.querySelector('.color-picker-swatch[aria-pressed="true"]')?.getAttribute("aria-label")).toBe("Red");
+  });
+
+  it("puts back the value it opened with on Escape", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick });
+    type(hex(), "#123456");
+    leave(hex());
+    press(hex(), "Escape");
+    expect(onPick).toHaveBeenLastCalledWith("#2f8f83");
+    expect(popover()).toBeNull();
+  });
+
+  it("closes on Escape without a pick when nothing changed", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick });
+    press(hex(), "Escape");
+    expect(onPick).not.toHaveBeenCalled();
+    expect(popover()).toBeNull();
+  });
+
+  it("keeps the color and closes on Enter, but not on a hex that isn't one yet", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick });
+    type(hex(), "#12");
+    press(hex(), "Enter");
+    expect(popover()).not.toBeNull();
+    type(hex(), "#abc");
+    press(hex(), "Enter");
+    expect(onPick).toHaveBeenLastCalledWith("#aabbcc");
+    expect(popover()).toBeNull();
+  });
+
+  it("changes the color from a field and from RGB, after switching to it", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#ff0000", onPick });
+    const hue = document.querySelector<HTMLInputElement>(".color-picker-number") as HTMLInputElement;
+    type(hue, "240");
+    leave(hue);
+    expect(onPick).toHaveBeenLastCalledWith("#0000ff");
+    [...document.querySelectorAll<HTMLButtonElement>(".segmented-option")]
+      .find((b) => b.textContent === "RGB")
+      ?.click();
+    expect(fieldNames()).toEqual(["Red", "Green", "Blue"]);
+    expect(fieldValues()).toEqual(["0", "0", "255"]);
+    const green = document.querySelectorAll<HTMLInputElement>(".color-picker-number")[1];
+    type(green, "255");
+    leave(green);
+    expect(onPick).toHaveBeenLastCalledWith("#00ffff");
+  });
+
+  it("goes back to the color it opened with from Before, none included", () => {
+    const onPick = vi.fn();
+    openColorPicker({ anchor: opener(), value: "", onPick });
+    document.querySelector<HTMLButtonElement>(".color-picker-custom-toggle")?.click();
+    type(hex(), "#123456");
+    leave(hex());
+    document.querySelector<HTMLButtonElement>(".color-picker-before")?.click();
+    expect(onPick).toHaveBeenLastCalledWith("");
+  });
+});

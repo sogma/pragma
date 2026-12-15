@@ -4,8 +4,12 @@
 // which places and dismisses it, so a call site adds no markup of its own.
 
 import { normalizeHexColor } from "../../src/protocol/types.ts";
+import { type Hsb, hexToHsb, hexToRgb, hsbToHex, hsbToHsl, hslToHsb, rgbToHex } from "./color.ts";
+import { createColorWheel } from "./colorWheel.ts";
+import { el, iconButton } from "./dom.ts";
 import { openFlyout } from "./flyout.ts";
 import { LOGO_COLORS } from "./logoColors.ts";
+import { createSegmented } from "./segmented.ts";
 
 export interface ColorPickerOptions {
   /** The element the popover points at — placed just below it, flipped
@@ -19,9 +23,10 @@ export interface ColorPickerOptions {
    * first swatch then shows it and is named "Default" instead of "No
    * color"; either way it picks "". */
   fallback?: string;
-  /** Fired once, when the user picks — a canonical lowercase `#rrggbb`
-   * string, or "" for the first swatch. The popover closes itself
-   * immediately after. */
+  /** Fired with each pick: a canonical lowercase `#rrggbb` string, or "" for
+   * the first swatch. A swatch closes the popover. The custom section fires
+   * as each change settles (a drag let go, a field left) and stays open;
+   * Escape fires once more with the value it opened with. */
   onPick: (value: string) => void;
 }
 
@@ -69,6 +74,9 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
   popover.setAttribute("role", "dialog");
   popover.setAttribute("aria-label", "Choose a color");
 
+  // The value the target holds now: every settled custom change reaches it.
+  let committed = current;
+
   const commit = (next: string): void => {
     onPick(normalizeHexColor(next));
     flyout.close();
@@ -78,6 +86,13 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
   const grid = document.createElement("div");
   grid.className = "color-picker-grid";
   const swatches: HTMLButtonElement[] = [];
+  const swatchValues: string[] = [];
+  const markPressed = (next: string): void => {
+    swatches.forEach((swatch, index) => {
+      if (swatchValues[index] === next) swatch.setAttribute("aria-pressed", "true");
+      else swatch.removeAttribute("aria-pressed");
+    });
+  };
 
   const addSwatch = (opts: { value: string; label: string; fill?: string }): void => {
     const fill = opts.fill ?? opts.value;
@@ -90,6 +105,7 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
     if (current === opts.value) button.setAttribute("aria-pressed", "true");
     button.addEventListener("click", () => commit(opts.value));
     swatches.push(button);
+    swatchValues.push(opts.value);
     grid.appendChild(button);
   };
 
@@ -117,74 +133,277 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
 
   popover.appendChild(grid);
 
-  // --- Custom hex entry ----------------------------------------------------
-  const footer = document.createElement("div");
-  footer.className = "color-picker-footer";
-
-  const toggle = document.createElement("button");
+  // --- Custom color ----------------------------------------------------------
+  const footer = el("div", "color-picker-footer");
+  const toggle = el("button", "color-picker-custom-toggle", "Set custom color");
   toggle.type = "button";
-  toggle.className = "color-picker-custom-toggle";
-  toggle.textContent = "Set custom color";
-
-  const custom = document.createElement("div");
-  custom.className = "color-picker-custom";
-
-  const nativeInput = document.createElement("input");
-  nativeInput.type = "color";
-  nativeInput.className = "color-picker-native";
-  nativeInput.value = current || "#000000";
-  nativeInput.setAttribute("aria-label", "Custom color");
-
-  const hexInput = document.createElement("input");
-  hexInput.type = "text";
-  hexInput.className = "form-input color-picker-hex";
-  hexInput.placeholder = "#rrggbb";
-  hexInput.setAttribute("aria-label", "Custom hex color");
-  hexInput.value = current && !isPreset(current) ? current : "";
-
-  custom.append(nativeInput, hexInput);
-
-  // Native picker: `input` previews into the hex field, `change` (fired when
-  // the OS dialog closes) commits.
-  nativeInput.addEventListener("input", () => {
-    hexInput.value = nativeInput.value;
-  });
-  nativeInput.addEventListener("change", () => commit(nativeInput.value));
-
-  hexInput.addEventListener("input", () => {
-    const normalized = normalizeHexColor(hexInput.value);
-    if (normalized) nativeInput.value = normalized;
-  });
-  hexInput.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    const normalized = normalizeHexColor(hexInput.value);
-    if (normalized) commit(normalized);
+  const custom = createCustom({
+    original: current,
+    onSettle: (next) => {
+      if (next === committed) return;
+      committed = next;
+      markPressed(next);
+      onPick(next);
+    },
+    onDone: () => flyout.close(),
   });
 
   const expandCustom = (): void => {
     toggle.hidden = true;
-    custom.hidden = false;
+    custom.element.hidden = false;
   };
   toggle.addEventListener("click", () => {
     expandCustom();
-    // Seed the field with the current color (a preset, since a non-preset
-    // value already expanded above) so it's a starting point, not blank.
-    if (!hexInput.value && current) hexInput.value = current;
-    hexInput.focus();
-    hexInput.select();
+    custom.redraw();
+    flyout.reposition();
+    custom.focusHex();
   });
 
-  // Start expanded when the current value isn't one of the presets, so an
-  // already-custom color is editable without a click.
+  // An already-custom color opens on the custom section, editable without a click.
   if (current && !isPreset(current)) expandCustom();
-  else custom.hidden = true;
+  else custom.element.hidden = true;
 
-  footer.append(toggle, custom);
+  footer.append(toggle, custom.element);
   popover.appendChild(footer);
+
+  // Escape puts back the color the popover opened with, as every change
+  // here has already reached the target. Caught before the app's own Escape,
+  // which closes a popover and keeps what it holds.
+  popover.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    if (committed !== current) onPick(current);
+    flyout.close();
+  });
 
   // --- Mount, focus --------------------------------------------------------
   const flyout = openFlyout(anchor, popover);
+  custom.redraw();
   const selected = swatches.find((swatch) => swatch.getAttribute("aria-pressed") === "true");
   (selected ?? swatches[0]).focus();
+}
+
+type FieldModel = "hsb" | "hsl" | "rgb";
+
+interface FieldSpec {
+  label: string;
+  unit: string;
+  max: number;
+  read: (color: Hsb) => number;
+  write: (color: Hsb, value: number) => Hsb;
+}
+
+// The fields a popover opens with: the set last chosen in this window.
+let fieldModel: FieldModel = "hsb";
+
+// A gray or black from RGB has lost its hue, and black its saturation too:
+// the wheel keeps its own, so the knobs don't jump.
+const holding = (next: Hsb, previous: Hsb): Hsb => ({
+  h: next.s === 0 || next.b === 0 ? previous.h : next.h,
+  s: next.b === 0 ? previous.s : next.s,
+  b: next.b,
+});
+
+const HUE: FieldSpec = { label: "Hue", unit: "°", max: 360, read: (c) => c.h, write: (c, n) => ({ ...c, h: n % 360 }) };
+const hslField = (label: string, index: 0 | 1): FieldSpec => ({
+  label,
+  unit: "%",
+  max: 100,
+  read: (c) => hsbToHsl(c.s, c.b)[index] * 100,
+  write: (c, n) => {
+    const hsl = hsbToHsl(c.s, c.b);
+    hsl[index] = n / 100;
+    const [s, b] = hslToHsb(hsl[0], hsl[1]);
+    return { ...c, s, b };
+  },
+});
+const rgbField = (label: string, index: number): FieldSpec => ({
+  label,
+  unit: "",
+  max: 255,
+  read: (c) => hexToRgb(hsbToHex(c))[index],
+  write: (c, n) => {
+    const rgb = hexToRgb(hsbToHex(c));
+    rgb[index] = n;
+    return holding(hexToHsb(rgbToHex(rgb)), c);
+  },
+});
+const FIELDS: Record<FieldModel, FieldSpec[]> = {
+  hsb: [
+    HUE,
+    { label: "Saturation", unit: "%", max: 100, read: (c) => c.s * 100, write: (c, n) => ({ ...c, s: n / 100 }) },
+    { label: "Brightness", unit: "%", max: 100, read: (c) => c.b * 100, write: (c, n) => ({ ...c, b: n / 100 }) },
+  ],
+  hsl: [HUE, hslField("Saturation", 0), hslField("Lightness", 1)],
+  rgb: [rgbField("Red", 0), rgbField("Green", 1), rgbField("Blue", 2)],
+};
+
+interface EyeDropperApi {
+  open(): Promise<{ sRGBHex: string }>;
+}
+
+// The wheel, a Before and New swatch, three fields and the hex. `onSettle`
+// hears each settled change, `onDone` an Enter that keeps it and closes.
+function createCustom(opts: { original: string; onSettle: (value: string) => void; onDone: () => void }) {
+  const { original, onSettle, onDone } = opts;
+  const element = el("div", "color-picker-custom");
+  let hsb: Hsb = original ? hexToHsb(original) : { h: 0, s: 0, b: 1 };
+
+  const wheel = createColorWheel(
+    (next) => show(next, "wheel"),
+    () => settle(),
+  );
+
+  const readout = el("div", "color-picker-readout");
+  const compare = el("div", "color-picker-compare");
+  const fresh = el("span", "color-picker-new");
+  const before = el("button", original ? "color-picker-before" : "color-picker-before is-empty");
+  before.type = "button";
+  before.style.background = original || "";
+  before.setAttribute("aria-label", original ? `Back to ${original}` : "Back to no color");
+  before.dataset.tooltip = "Before";
+  before.addEventListener("click", () => {
+    if (original) show(holding(hexToHsb(original), hsb));
+    onSettle(original);
+  });
+  compare.append(fresh, before);
+
+  const fields = el("div", "color-picker-fields");
+  const rows = [0, 1, 2].map((index) => {
+    const label = el("span", "color-picker-scrub");
+    label.dataset.tooltip = "Drag to change";
+    const input = el("input", "form-input color-picker-number");
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.spellcheck = false;
+    const unit = el("span", "color-picker-unit");
+    fields.append(label, input, unit);
+    const spec = () => FIELDS[fieldModel][index];
+
+    input.addEventListener("input", () => {
+      const n = parseFloat(input.value);
+      if (Number.isFinite(n)) show(spec().write(hsb, Math.min(spec().max, Math.max(0, n))), input);
+    });
+    input.addEventListener("change", () => {
+      showField(index);
+      settle();
+    });
+
+    let scrub: { x: number; value: number } | null = null;
+    label.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      label.setPointerCapture?.(event.pointerId);
+      scrub = { x: event.clientX, value: spec().read(hsb) };
+    });
+    label.addEventListener("pointermove", (event) => {
+      if (!scrub) return;
+      const step = spec().max === 100 ? 0.5 : 1;
+      show(spec().write(hsb, Math.min(spec().max, Math.max(0, scrub.value + (event.clientX - scrub.x) * step))));
+    });
+    const release = (): void => {
+      if (!scrub) return;
+      scrub = null;
+      settle();
+    };
+    label.addEventListener("pointerup", release);
+    label.addEventListener("pointercancel", release);
+    return { label, input, unit };
+  });
+  readout.append(compare, fields);
+
+  const hexRow = el("div", "color-picker-hex-row");
+  const hexInput = el("input", "form-input color-picker-hex");
+  hexInput.type = "text";
+  hexInput.spellcheck = false;
+  hexInput.placeholder = "#rrggbb";
+  hexInput.setAttribute("aria-label", "Hex color");
+  hexInput.addEventListener("input", () => {
+    const hex = normalizeHexColor(hexInput.value);
+    if (hex) show(holding(hexToHsb(hex), hsb), hexInput);
+  });
+  hexInput.addEventListener("change", () => {
+    hexInput.value = hsbToHex(hsb);
+    settle();
+  });
+
+  const models = createSegmented<FieldModel>(
+    "Fields",
+    [
+      { value: "hsb", label: "HSB", className: "" },
+      { value: "hsl", label: "HSL", className: "" },
+      { value: "rgb", label: "RGB", className: "" },
+    ],
+    (model) => {
+      fieldModel = model;
+      models.select(model);
+      for (const index of rows.keys()) showField(index);
+    },
+  );
+  models.select(fieldModel);
+  hexRow.append(hexInput, models.element);
+
+  // Only where the platform can sample the screen: Chromium, so the desktop app.
+  const EyeDropper = (window as { EyeDropper?: new () => EyeDropperApi }).EyeDropper;
+  if (EyeDropper) {
+    const dropper = iconButton("color-picker-dropper", "Pick a color from the screen");
+    dropper.addEventListener("click", async () => {
+      try {
+        const hex = normalizeHexColor((await new EyeDropper().open()).sRGBHex);
+        if (!hex) return;
+        show(holding(hexToHsb(hex), hsb));
+        settle();
+      } catch {
+        // Escape or a click away dismissed it: nothing was picked.
+      }
+    });
+    hexRow.append(dropper);
+  }
+
+  // Enter in a field keeps the color and closes; in the hex field only once
+  // it reads as a color.
+  element.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || !(event.target instanceof HTMLInputElement)) return;
+    event.preventDefault();
+    if (event.target === hexInput && !normalizeHexColor(hexInput.value)) return;
+    settle();
+    onDone();
+  });
+
+  element.append(wheel.element, readout, hexRow);
+
+  function showField(index: number): void {
+    const spec = FIELDS[fieldModel][index];
+    const row = rows[index];
+    row.label.textContent = spec.label;
+    row.input.setAttribute("aria-label", spec.label);
+    row.input.value = String(Math.round(spec.read(hsb)));
+    row.unit.textContent = spec.unit;
+  }
+
+  // `source` is what the change came from, left as the user has it.
+  function show(next: Hsb, source?: "wheel" | HTMLInputElement): void {
+    hsb = next;
+    const hex = hsbToHex(hsb);
+    if (source !== "wheel") wheel.set(hsb);
+    fresh.style.background = hex;
+    if (source !== hexInput) hexInput.value = hex;
+    rows.forEach((row, index) => {
+      if (row.input !== source) showField(index);
+    });
+  }
+
+  function settle(): void {
+    onSettle(hsbToHex(hsb));
+  }
+
+  show(hsb);
+  return {
+    element,
+    redraw: () => wheel.redraw(),
+    focusHex: () => {
+      hexInput.focus();
+      hexInput.select();
+    },
+  };
 }

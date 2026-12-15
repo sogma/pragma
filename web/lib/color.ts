@@ -1,5 +1,6 @@
 // Color math on hex colors: the text color that reads on a picked
-// background, and a color's OKLab coordinates for averaging two of them.
+// background, a color's OKLab coordinates for averaging two of them, and the
+// RGB, HSB and HSL forms the color picker's fields edit.
 
 const DARK_TEXT = "#1a1a1a";
 const LIGHT_TEXT = "#f5f5f5";
@@ -57,4 +58,60 @@ export function hexToOklab(hex: string): [number, number, number] {
     1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
     0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
   ];
+}
+
+/** A color as hue (degrees, 0 to 360), saturation and brightness (0 to 1). */
+export interface Hsb {
+  h: number;
+  s: number;
+  b: number;
+}
+
+export function hexToRgb(hex: string): [number, number, number] {
+  return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)) as [number, number, number];
+}
+
+export function rgbToHex(rgb: readonly number[]): string {
+  return `#${rgb
+    .map((c) =>
+      Math.round(Math.min(255, Math.max(0, c)))
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
+// A gray has no hue and black no saturation: both come back 0, so a caller
+// that must hold its place on the wheel keeps its own.
+export function hexToHsb(hex: string): Hsb {
+  const [r, g, b] = hexToRgb(hex).map((c) => c / 255);
+  const max = Math.max(r, g, b);
+  const range = max - Math.min(r, g, b);
+  let h = 0;
+  if (range) {
+    if (max === r) h = ((g - b) / range + 6) % 6;
+    else if (max === g) h = (b - r) / range + 2;
+    else h = (r - g) / range + 4;
+  }
+  return { h: h * 60, s: max ? range / max : 0, b: max };
+}
+
+export function hsbToHex({ h, s, b }: Hsb): string {
+  const channel = (n: number) => {
+    const k = (n + h / 60) % 6;
+    return (b - b * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255;
+  };
+  return rgbToHex([channel(5), channel(3), channel(1)]);
+}
+
+/** HSL's saturation and lightness (0 to 1) for an HSB saturation and brightness. */
+export function hsbToHsl(s: number, b: number): [number, number] {
+  const l = b * (1 - s / 2);
+  return [l === 0 || l === 1 ? 0 : (b - l) / Math.min(l, 1 - l), l];
+}
+
+/** HSB's saturation and brightness for an HSL saturation and lightness. */
+export function hslToHsb(s: number, l: number): [number, number] {
+  const b = l + s * Math.min(l, 1 - l);
+  return [b ? 2 * (1 - l / b) : 0, b];
 }

@@ -62,11 +62,14 @@
   mask: var(--icon-check) center / 13px no-repeat;
 }
 
+/* contain: inline-size keeps the custom section from widening the popover:
+   whatever it holds fits the swatch grid's width. */
 .color-picker-footer {
   display: flex;
   flex-direction: column;
   padding-top: 10px;
   border-top: 1px solid var(--border-muted);
+  contain: inline-size;
 }
 
 .color-picker-custom-toggle {
@@ -86,24 +89,106 @@
 
 .color-picker-custom {
   display: flex;
-  gap: 8px;
-  align-items: center;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.color-picker-native {
-  flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  padding: 2px;
-  border: 1px solid var(--border-input);
+.color-picker-custom[hidden] {
+  display: none;
+}
+
+.color-picker-readout {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 10px;
+}
+
+/* The color now over the one it opened with, which a click puts back. */
+.color-picker-compare {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--swatch-ring);
   border-radius: var(--box-radius);
-  background: var(--bg-primary);
+}
+
+.color-picker-new,
+.color-picker-before {
+  flex: 1;
+}
+
+.color-picker-before {
+  padding: 0;
+  border: none;
   cursor: pointer;
 }
 
+.color-picker-before.is-empty {
+  background: var(--bg-primary);
+  background-image: linear-gradient(
+    to top right,
+    transparent calc(50% - 1px),
+    var(--text-faint) calc(50% - 1px),
+    var(--text-faint) calc(50% + 1px),
+    transparent calc(50% + 1px)
+  );
+}
+
+.color-picker-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) 1ch;
+  gap: 4px 6px;
+  align-items: center;
+  font-size: var(--control-font-size);
+  color: var(--text-secondary);
+}
+
+/* A field's name, dragged sideways to change its value. */
+.color-picker-scrub {
+  padding: 3px 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.color-picker-scrub:hover {
+  color: var(--text-primary);
+}
+
+.color-picker-number {
+  width: 100%;
+  padding: 3px 6px;
+  font-size: var(--control-font-size);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.color-picker-unit {
+  color: var(--text-muted);
+}
+
+.color-picker-hex-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .color-picker-hex {
-  width: 120px;
+  flex: 1;
+  width: 0;
   font-family: var(--font-monospace);
-  padding: 8px;
+  font-size: var(--control-font-size);
+  padding: 5px 8px;
   border-radius: var(--box-radius);
+}
+
+.color-picker-hex-row .segmented-option {
+  padding: 0 6px;
+}
+
+.color-picker-dropper::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  mask: var(--icon-eyedropper) center / contain no-repeat;
 }

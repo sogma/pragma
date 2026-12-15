@@ -153,6 +153,7 @@
 @import "./styles/pill.css" layer(primitives);
 @import "./styles/popover.css" layer(primitives);
 @import "./styles/color-picker.css" layer(primitives);
+@import "./styles/color-wheel.css" layer(primitives);
 @import "./styles/date-picker.css" layer(primitives);
 @import "./styles/canvas-stat.css" layer(primitives);
 @import "./styles/corner-grip.css" layer(primitives);
