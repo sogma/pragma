@@ -18,9 +18,12 @@ import {
   type TextGeneration,
 } from "../../src/protocol/flowExecutors.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
+import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
+import { dirnameOf, formatRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
 import {
+  fetchCanvasLayers,
   fetchFileRaw,
   sandboxAddRow,
   sandboxAddToNote,
@@ -161,6 +164,10 @@ const browserSandbox: SandboxPort = {
     sandboxGenerateObjects(kind, path, await fitImagesForModel(body), signal),
   generateImage,
   generateVideo,
+  // A canvas that can't be read here asks for nothing: the read that follows
+  // says why.
+  canvasLayers: (_kind, path, targetPath) =>
+    fetchCanvasLayers(formatRootedPath(resolveDeclaredPath(dirnameOf(path), targetPath))).catch(() => []),
 };
 
 /** Where a run records each text generation, by the node that made it: the

@@ -630,6 +630,16 @@ describe("wired path access", () => {
     ]);
   });
 
+  it("lists each scope its canvases were allowed to draw layers from", () => {
+    const granted = ["readFile:space:art/poster.canvas.html", "readLayers:space:art", "readLayers:space:"];
+    const g: FlowGraph = { nodes: [node("loadImage", { imagePath: "space:art/poster.canvas.html" })], edges: [] };
+    expect(flowPermissionRows(g, granted, "flows/f.flow.html")).toEqual([
+      { type: "readFile", path: "space:art/poster.canvas.html" },
+      { type: "readLayers", path: "space:art" },
+      { type: "readLayers", path: "space:" },
+    ]);
+  });
+
   it("asks a wired Class for the rows of that Class alone, which no read grant covers", () => {
     const g: FlowGraph = {
       nodes: [

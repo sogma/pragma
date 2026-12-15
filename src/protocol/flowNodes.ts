@@ -812,7 +812,7 @@ const loadImage = withPathInput(
     // lacks drops that node and its edges silently, and no migration step
     // exists to catch it.
     label: "Load Image",
-    description: "One raster image.",
+    description: "One raster image, or a canvas's flattened picture.",
     category: "Image",
     keywords: ["photo", "picture", "upload", "file"],
     version: "1.0",
@@ -2335,9 +2335,9 @@ export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string)
 }
 
 /** What a Flow's Permissions lists: the capabilities its config derives,
- * then the wired paths a user has allowed that its wires could use now.
- * A wired grant is no declaration, so without these rows it could be neither
- * seen nor revoked. */
+ * then the wired paths a user has allowed that its wires could use now, and
+ * the scopes its canvases may draw layers from. Neither is a declaration, so
+ * without these rows it could be neither seen nor revoked. */
 export function flowPermissionRows(
   graph: FlowGraph,
   granted: Iterable<string>,
@@ -2348,8 +2348,12 @@ export function flowPermissionRows(
   const listed = new Set(rows.map(flowCapabilityKey));
   const access = wiredPathAccess(graph, definitions);
   for (const key of granted) {
-    const capability = listed.has(key) ? undefined : wiredCapabilityOfKey(access, key);
+    if (listed.has(key)) continue;
+    const capability = wiredCapabilityOfKey(access, key);
     if (capability) rows.push(capability.type === "sendContext" ? capability : { ...capability, wired: true });
+    else if (key.startsWith(LAYERS_KEY)) rows.push({ type: "readLayers", path: key.slice(LAYERS_KEY.length) });
   }
   return rows;
 }
+
+const LAYERS_KEY = "readLayers:";

@@ -13,6 +13,7 @@ import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import {
   type AddRowResponse,
+  type CanvasLayerRead,
   type ClipFacts,
   type ContextScopesResponse,
   EFFORT_LEVELS,
@@ -92,6 +93,7 @@ import {
   type FlowWriteColumnCapability,
   flowCapabilityKey,
   holdsPath,
+  isCanvasFile,
   isClassFile,
   isColumnCapability,
   isFlowFile,
@@ -115,6 +117,8 @@ import {
 import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
+import { canvasLayerReads, canvasPicture, findCanvas, UndrawableCanvas } from "./canvasPicture.ts";
+import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { classRows, queryClassRows } from "./classRows.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
 import { findResult, highestTake, pickTake, resultStart, saveResult } from "./generatedResults.ts";
@@ -521,6 +525,7 @@ export async function performSandboxRead(
   doc: SandboxDocument,
   targetPath: string,
   run?: string,
+  pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
 ): Promise<SandboxReadResult> {
   const target = resolveDeclared(doc, targetPath);
   const declared = findReadCapability(doc, target);
@@ -533,10 +538,87 @@ export async function performSandboxRead(
     if (!wired) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of "${targetPath}"`);
     await requireGranted(spaceRoot, doc, wired.key);
   }
-  const read = await readSandboxTarget(spaceRoot, formatRootedPath(target));
-  if (run !== undefined)
-    await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path: formatRootedPath(target) });
+  const canvas = target.root === "space" && isCanvasFile(target.path);
+  const { read, layers } = canvas
+    ? await readCanvasPicture(spaceRoot, doc, target, pictures)
+    : { read: await readSandboxTarget(spaceRoot, formatRootedPath(target)), layers: [] };
+  if (run !== undefined) {
+    for (const path of [formatRootedPath(target), ...layers]) {
+      await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
+    }
+  }
   return read;
+}
+
+/** A canvas as a run reads it: its flattened picture, drawn only once each
+ * image its layers draw is allowed too, so a grant of the canvas never reads
+ * an image nobody allowed. Answers the picture and the images it read. */
+async function readCanvasPicture(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  target: RootedPath,
+  pictures: CanvasPictureStore,
+): Promise<{ read: SandboxReadResult; layers: string[] }> {
+  const shown = formatRootedPath(target);
+  const { filePath, rootDir } = resolveHeldPath(spaceRoot, shown, "read");
+  try {
+    // The space read first, so a private canvas is refused as a private note is.
+    await readSpaceFile(spaceRoot, target.path);
+    const found = await findCanvas(spaceRoot, shown, filePath);
+    if (!found) throw new SandboxRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
+    for (const layer of canvasLayerReads(spaceRoot, found)) await requireLayer(spaceRoot, doc, layer, shown);
+    const data = await canvasPicture(found, rootDir, filePath, pictures);
+    const layers = found.layers.flatMap(({ image }) => (image ? [image.path] : []));
+    return { read: { kind: "image", ...(await imageValue("image/png", data, shown)) }, layers };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new SandboxRequestError(404, noFileAt(shown));
+    if (error instanceof UndrawableCanvas) throw new SandboxRequestError(400, `"${shown}": ${error.message}`);
+    throw error;
+  }
+}
+
+/** Refuses a layer's image the document may not draw: allowed by a granted
+ * key of the scope it sits in, which covers every image there, or by a
+ * granted read that covers the image itself. */
+async function requireLayer(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  layer: CanvasLayerRead,
+  canvas: string,
+): Promise<void> {
+  const key = flowCapabilityKey({ type: "readLayers", path: layer.scope });
+  if (await isCapabilityGranted(spaceRoot, doc.subject, key)) return;
+  if (await isCapabilityGranted(spaceRoot, doc.subject, flowCapabilityKey({ type: "readFile", path: layer.path }))) {
+    return;
+  }
+  const declared = findReadCapability(doc, parseRootedPath(layer.path));
+  if (declared && (await isCapabilityGranted(spaceRoot, doc.subject, declared.key))) return;
+  throw new SandboxRequestError(
+    403,
+    `${doc.label} hasn't been granted "${key}" for layer "${layer.name}" of "${canvas}"`,
+  );
+}
+
+/** Whether `key` lets the document's canvases draw from a scope one of them
+ * draws an image in now, or, with a pin a wire could bring a canvas on, from
+ * any scope: a key the consent routes accept beside the declared ones. */
+export async function declaresCanvasLayer(spaceRoot: string, doc: SandboxDocument, key: string): Promise<boolean> {
+  if (!key.startsWith("readLayers:")) return false;
+  const scope = key.slice("readLayers:".length);
+  if (doc.wired.has("read")) return isDeclaredAddress(scope);
+  for (const capability of doc.capabilities) {
+    if (capability.type !== "readFile" || capability.path === undefined || !isCanvasFile(capability.path)) continue;
+    const canvas = parseRootedPath(capability.path);
+    if (canvas.root !== "space") continue;
+    try {
+      const { filePath } = resolveHeldPath(spaceRoot, canvas.path, "read");
+      const found = await findCanvas(spaceRoot, canvas.path, filePath);
+      if (found && canvasLayerReads(spaceRoot, found).some((layer) => layer.scope === scope)) return true;
+    } catch {
+      // A canvas that can't be read now draws no layer to allow.
+    }
+  }
+  return false;
 }
 
 /** The rows of a Class the document declares a read of, or one a wire

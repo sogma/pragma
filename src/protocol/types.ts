@@ -4,7 +4,7 @@
 // answered from the Classes holding it by src/server/resolveToolkits.ts,
 // never by this.
 import type { EffortLevel } from "./api.ts";
-import { basenameOf } from "./rootedPath.ts";
+import { basenameOf, type RootedPath } from "./rootedPath.ts";
 
 export type DocumentType = "note" | "screenplay";
 
@@ -1386,6 +1386,18 @@ export interface FlowSendContextCapability {
   path: string;
 }
 
+/** Asks to let the canvases a Flow reads draw the raster images of one
+ * scope's folder, named by its address, into their pictures. Never derived
+ * from config: a read of a canvas asks for each scope its layers' images sit
+ * in (docs/protocol.md, Capabilities and grants). */
+export interface FlowReadLayersCapability {
+  type: "readLayers";
+  path: string;
+  /** The canvas asking, which the prompt names; it changes the wording,
+   * never the key. */
+  layerOf?: string;
+}
+
 /** Declares intent to generate images into one folder: spending credits
  * and writing results there, in one consent. Derived from a
  * `generateImage` node's configured folder, or asked for one a wire brought
@@ -1448,6 +1460,7 @@ export type FlowCapabilityDeclaration =
   | FlowWriteDocumentCapability
   | FlowReadCurrentDocumentCapability
   | FlowSendContextCapability
+  | FlowReadLayersCapability
   | FlowGenerateImageCapability
   | FlowGenerateVideoCapability
   | FlowReadColumnCapability
@@ -1503,6 +1516,15 @@ export const CANVAS_EXTENSION = ".canvas.html";
 
 export function isCanvasFile(filePath: string): boolean {
   return hasExtension(filePath, CANVAS_EXTENSION);
+}
+
+/** Whether Load Image reads `target` as one picture: a raster image, or a
+ * canvas in the space as its flattened picture. A library's canvas is not
+ * one, since a library hands a Flow only its raster images and clips. */
+export function isPictureFile(target: RootedPath): boolean {
+  return (
+    rasterImageMediaTypeForPath(target.path) !== undefined || (target.root === "space" && isCanvasFile(target.path))
+  );
 }
 
 // Longest-lived halves of a filename, in one place because there are only

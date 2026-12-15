@@ -1,8 +1,19 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowGraph } from "../../../src/protocol/types.ts";
-import { brokerCapability, flowBrokerCapabilities } from "../../../web/flow/flowPermissions.ts";
-import { capabilityPrompt } from "../../../web/services/capabilityBroker.ts";
+import { fetchCanvasLayers } from "../../../web/core/apiClient.ts";
+import {
+  brokerCapability,
+  flowBrokerCapabilities,
+  flowCapabilityAsks,
+  withCanvasLayers,
+} from "../../../web/flow/flowPermissions.ts";
+import { type CapabilityBroker, capabilityPrompt } from "../../../web/services/capabilityBroker.ts";
+
+vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../web/core/apiClient.ts")>()),
+  fetchCanvasLayers: vi.fn(),
+}));
 
 // The prompt's sentence, its line break as a newline, and the path its label
 // names in full.
@@ -76,5 +87,121 @@ describe("a Flow's capabilities in the broker's terms", () => {
         description: "a path from a connected node",
       },
     ]);
+  });
+});
+
+// A canvas's picture holds the pixels of every image its layers draw, so a
+// run asks in its one prompt for each scope they sit in, by the node reading
+// the canvas.
+describe("a canvas a run reads", () => {
+  const FLOW = "tools/lyrics.flow.html";
+  const layersOf = vi.mocked(fetchCanvasLayers);
+
+  beforeEach(() => {
+    layersOf.mockReset();
+    layersOf.mockImplementation(async (path) =>
+      path === "art/poster.canvas.html"
+        ? [
+            { name: "Sun", path: "space:art/sun.png", scope: "space:art" },
+            { name: "Moon", path: "space:art/moon.png", scope: "space:art" },
+            { name: "Sky", path: "space:sky.png", scope: "space:" },
+          ]
+        : path === "art/cover.canvas.html"
+          ? [{ name: "Sun", path: "space:art/sun.png", scope: "space:art" }]
+          : [],
+    );
+  });
+
+  it("asks for each scope its layers sit in after the canvas, once, by the node reading it", async () => {
+    const needs = await withCanvasLayers(
+      [
+        { nodeId: "load", capability: { type: "readFile", path: "../art/poster.canvas.html" } },
+        { nodeId: "cover", capability: { type: "readFile", path: "space:art/cover.canvas.html" } },
+        { nodeId: "wired", capability: { type: "readFile", path: "space:art/poster.canvas.html", wired: true } },
+      ],
+      FLOW,
+    );
+    const poster = "space:art/poster.canvas.html";
+    expect(needs).toEqual([
+      { nodeId: "load", capability: { type: "readFile", path: "../art/poster.canvas.html" } },
+      { nodeId: "load", capability: { type: "readLayers", path: "space:art", layerOf: poster } },
+      { nodeId: "load", capability: { type: "readLayers", path: "space:", layerOf: poster } },
+      { nodeId: "cover", capability: { type: "readFile", path: "space:art/cover.canvas.html" } },
+      { nodeId: "wired", capability: { type: "readFile", path: poster, wired: true } },
+    ]);
+    expect(layersOf).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for nothing more for a canvas it can't read", async () => {
+    layersOf.mockRejectedValue(new Error("gone"));
+    const need = { nodeId: "load", capability: { type: "readFile" as const, path: "space:art/poster.canvas.html" } };
+    expect(await withCanvasLayers([need], FLOW)).toEqual([need]);
+  });
+
+  it("names the scope, the space's own as Space, and the canvas that draws from it", () => {
+    const scope = brokerCapability(
+      { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
+      FLOW,
+    );
+    expect(scope).toEqual({
+      key: "readLayers:space:",
+      type: "readLayers",
+      path: "space:",
+      description: "layers of the poster canvas",
+    });
+    expect(asked(scope).text).toBe("Grant Lyrics permission to read:\nSpace (layers of the poster canvas)");
+    expect(
+      asked(brokerCapability({ type: "readLayers", path: "space:art", layerOf: "../art/poster.canvas.html" }, FLOW)),
+    ).toEqual({ text: "Grant Lyrics permission to read:\nart (layers of the poster canvas)", path: "art" });
+  });
+
+  it("lists the scopes a Flow's canvases may draw from", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        { id: "load", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath: "space:a.canvas.html" } },
+      ],
+      edges: [],
+    };
+    expect(flowBrokerCapabilities(graph, new Set(["readLayers:space:art"]), FLOW).at(-1)).toEqual({
+      key: "readLayers:space:art",
+      type: "readLayers",
+      path: "space:art",
+    });
+  });
+});
+
+// The asks a Flow view makes: each resolved from the Flow open when it asks,
+// and none made with no Flow open.
+describe("a Flow view's asks", () => {
+  function broker() {
+    return {
+      ensure: vi.fn(async () => true),
+      ensureAll: vi.fn(async () => ({ allowed: true, asked: [] })),
+    } as unknown as CapabilityBroker & { ensure: ReturnType<typeof vi.fn>; ensureAll: ReturnType<typeof vi.fn> };
+  }
+
+  it("asks for each capability by the address it names from the open Flow", async () => {
+    const fake = broker();
+    const asks = flowCapabilityAsks(fake, () => "tools/lyrics.flow.html");
+    await asks.ensure({ type: "readFile", path: "poster.canvas.html" }, true);
+    await asks.ensureAll([{ type: "readLayers", path: "/art" }]);
+    expect(fake.ensure).toHaveBeenCalledWith(
+      expect.objectContaining({ key: "readFile:space:tools/poster.canvas.html" }),
+      undefined,
+      true,
+    );
+    expect(fake.ensureAll).toHaveBeenCalledWith([expect.objectContaining({ key: "readLayers:space:art" })]);
+  });
+
+  it("asks nothing, and allows nothing, with no Flow open", async () => {
+    const fake = broker();
+    const asks = flowCapabilityAsks(fake, () => undefined);
+    expect(await asks.ensure({ type: "readFile", path: "poster.canvas.html" })).toBe(false);
+    expect(await asks.ensureAll([{ type: "readFile", path: "poster.canvas.html" }])).toEqual({
+      allowed: false,
+      asked: [],
+    });
+    expect(fake.ensure).not.toHaveBeenCalled();
+    expect(fake.ensureAll).not.toHaveBeenCalled();
   });
 });

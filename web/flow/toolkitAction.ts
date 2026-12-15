@@ -21,7 +21,7 @@ import type { FileNotices } from "../services/fileNotices.ts";
 import { failedCallEntry, type ModelConsole } from "../services/modelConsole.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
 import { flowTreePath } from "./flowPaths.ts";
-import { brokerCapability, flowBrokerCapabilities, withColumnsShown } from "./flowPermissions.ts";
+import { brokerCapability, flowBrokerCapabilities, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
 
 export interface ToolkitInvocation {
   flow: { path: string; name: string };
@@ -307,8 +307,10 @@ export async function runToolkitAction(
   try {
     // Asked for together, before the Button runs: a refusal leaves nothing
     // spent or written.
+    const needs = await withCanvasLayers(prepared.needs, file.path);
+    signal.throwIfAborted();
     const described = await withColumnsShown(
-      prepared.needs.map((need) => need.capability),
+      needs.map((need) => need.capability),
       file.path,
     );
     signal.throwIfAborted();

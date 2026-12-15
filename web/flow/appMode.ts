@@ -132,6 +132,7 @@ export interface AppModeDeps {
   // `consented` as the node card's pickers take it: only a drag from Pragma's
   // own tree is consent, never the same text dropped from another app.
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
+  ensureCapabilities: PickerDeps["ensureCapabilities"];
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
@@ -603,6 +604,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       persistGraph: () => persistAppModeEdit(node.id),
       saveGraphNow: deps.saveGraphNow,
       ensureCapability: deps.ensureCapability,
+      ensureCapabilities: deps.ensureCapabilities,
       read: deps.read,
       pickedImages: deps.pickedImages,
       directoryChildren: deps.directoryChildren,

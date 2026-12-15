@@ -1098,6 +1098,20 @@ export interface CanvasImagesResponse {
   images: Record<string, CanvasLayerImage>;
 }
 
+/** A layer whose image is there: its image's address, and the address of
+ * the folder of the scope it sits in, which a grant to draw it names. */
+export interface CanvasLayerRead {
+  name: string;
+  path: string;
+  scope: string;
+}
+
+// GET /api/canvas/layers — the images the canvas at `path` draws, each layer
+// whose image is there, top first: what a read of its picture reads.
+export interface CanvasLayersResponse {
+  layers: CanvasLayerRead[];
+}
+
 export type FileResponse =
   | TextFileResponse
   | TableFileResponse

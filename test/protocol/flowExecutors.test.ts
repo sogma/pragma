@@ -105,6 +105,61 @@ describe("the Load Image executor's capability", () => {
   });
 });
 
+// A canvas's picture holds the pixels of every image its layers draw, so its
+// read asks for each scope they sit in, after the canvas and before reading.
+describe("Load Image on a canvas", () => {
+  const layers = [
+    { name: "Sun", path: "space:art/sun.png", scope: "space:art" },
+    { name: "Moon", path: "space:art/moon.png", scope: "space:art" },
+    { name: "Sky", path: "space:sky.png", scope: "space:" },
+  ];
+  const withLayers = (overrides: Partial<NodeExecutionContext> = {}) => {
+    const base = context(overrides);
+    return { ...base, sandbox: { ...base.sandbox, canvasLayers: vi.fn(async () => layers) } };
+  };
+
+  it("asks for each scope its layers sit in, once, naming the canvas, then reads the picture", async () => {
+    const ensureCapability = vi.fn(async (_capability: FlowCapabilityDeclaration) => true);
+    const outputs = await NODE_EXECUTORS.loadImage(
+      loadImageNode("art/poster.canvas.html"),
+      {},
+      withLayers({ ensureCapability }),
+    );
+    expect(ensureCapability.mock.calls.map(([capability]) => capability)).toEqual([
+      { type: "readFile", path: "art/poster.canvas.html" },
+      { type: "readLayers", path: "space:art", layerOf: "space:art/poster.canvas.html" },
+      { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
+    ]);
+    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
+    expect(outputs.name).toEqual({ type: "text", value: "poster" });
+  });
+
+  it("stops at a refused scope, naming its layers, before reading", async () => {
+    const ensureCapability = vi.fn(async (capability: FlowCapabilityDeclaration) => capability.type !== "readLayers");
+    await expect(
+      NODE_EXECUTORS.loadImage(loadImageNode("art/poster.canvas.html"), {}, withLayers({ ensureCapability })),
+    ).rejects.toThrow(
+      'Permission denied to draw the layers "Sun", "Moon" of "art/poster.canvas.html" from "space:art"',
+    );
+    expect(sandboxRead).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing of a host that can't list layers, leaving the read to refuse", async () => {
+    const ensureCapability = vi.fn(async (_capability: FlowCapabilityDeclaration) => true);
+    await NODE_EXECUTORS.loadImage(loadImageNode("art/poster.canvas.html"), {}, context({ ensureCapability }));
+    expect(ensureCapability).toHaveBeenCalledTimes(1);
+    expect(sandboxRead).toHaveBeenCalled();
+  });
+
+  it("refuses a library's canvas before anything is asked", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    await expect(
+      NODE_EXECUTORS.loadImage(loadImageNode("lib:footage/poster.canvas.html"), {}, withLayers({ ensureCapability })),
+    ).rejects.toThrow('"lib:footage/poster.canvas.html" is not a raster image');
+    expect(ensureCapability).not.toHaveBeenCalled();
+  });
+});
+
 // A clip goes on by reference (protocol.md's Ports and types): the run holds
 // its facts and digest, and the host reads the bytes only where they're sent.
 describe("the Load Video node", () => {

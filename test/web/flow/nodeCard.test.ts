@@ -32,6 +32,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     persistGraph: vi.fn(),
     saveGraphNow: vi.fn(async () => true),
     ensureCapability: vi.fn(async () => true),
+    ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
     read: vi.fn(async () => undefined),
     classRows: vi.fn(async () => undefined),
     pickedImages: new Map(),

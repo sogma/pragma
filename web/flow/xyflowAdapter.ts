@@ -17,7 +17,6 @@ import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
 import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
 import { FLOW_NODE_REGISTRY, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
 import {
-  type FlowCapabilityDeclaration,
   type FlowEdgeInstance,
   type FlowGraph,
   type FlowNodeInstance,
@@ -45,7 +44,7 @@ import type { FlowElements } from "./flowElements.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
-import { brokerCapability, flowBrokerSubject } from "./flowPermissions.ts";
+import { flowBrokerSubject, flowCapabilityAsks } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { createModelFields } from "./modelOptions.ts";
 import { freshNode } from "./newNodes.ts";
@@ -188,6 +187,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // capability request queues behind the one showing instead of stacking
   // dialogs. Whichever dialog is open closes with the flow it belongs to.
   const broker = createCapabilityBroker({ ...deps, grant: sandboxGrant, revoke: sandboxRevoke });
+  const asks = flowCapabilityAsks(broker, () => activeFlow?.file.path);
 
   // Every save goes through the check against dropped nodes (flowSaves.ts).
   // Under review a save writes the live graph, never the drawing, so the
@@ -413,7 +413,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     graph: () => graph,
     persistGraph,
     saveGraphNow,
-    ensureCapability: ensureFlowCapability,
+    ensureCapability: asks.ensure,
+    ensureCapabilities: asks.ensureAll,
     ...reads,
     pickedImages,
     directoryChildren: findDirectoryChildren,
@@ -468,8 +469,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     history,
     remountNodes,
     pickedImages,
-    ensureCapability: (capability) => ensureFlowCapability(capability),
-    ensureCapabilities: (needs) => broker.ensureAll(needs.map((need) => brokerCapability(need, flowPath()))),
+    ensureCapability: (capability) => asks.ensure(capability),
+    ensureCapabilities: asks.ensureAll,
     zones,
   });
 
@@ -528,7 +529,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     // picker's first read are both checked against the graph on disk, so the
     // file must name this node first; the drag is the consent (protocol.md).
     const dragged = seed !== undefined && (await saveGraphNow()) ? dragConsents(flowNode) : [];
-    for (const capability of dragged) await ensureFlowCapability(capability, true);
+    for (const capability of dragged) await asks.ensure(capability, true);
     for (const node of added) mountNode(node);
     renderEdges();
     persistGraph();
@@ -649,12 +650,6 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
 
   // ---- Capabilities ----
   const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowBrokerSubject(flow, () => graph);
-
-  // Lazy, first-use; resolves false on Deny or a flow replaced while the
-  // prompt waited, and rejects, naming why, on a path that names nothing.
-  async function ensureFlowCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean> {
-    return !!activeFlow && broker.ensure(brokerCapability(capability, activeFlow.file.path), undefined, consented);
-  }
 
   return {
     render(file: FlowFileResponse, local?: { viewport?: Viewport; appMode?: boolean }): void {

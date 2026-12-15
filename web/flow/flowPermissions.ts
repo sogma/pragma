@@ -2,16 +2,26 @@
 // Permissions panel lists, and what a run asks for. Shared by the canvas and
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
-import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowGraph,
+  type FlowReadFileCapability,
+  type FlowReadLayersCapability,
   flowCapabilityKey,
+  isCanvasFile,
   isColumnCapability,
   type TableColumn,
 } from "../../src/protocol/types.ts";
-import { type FlowFileResponse, fetchFile, sandboxSetUnattended } from "../core/apiClient.ts";
-import type { BrokerCapability, BrokerSubject, UnattendedGrant } from "../services/capabilityBroker.ts";
+import { type FlowFileResponse, fetchCanvasLayers, fetchFile, sandboxSetUnattended } from "../core/apiClient.ts";
+import { stripExtension } from "../core/paths.ts";
+import type {
+  BrokerCapability,
+  BrokerSubject,
+  CapabilityBroker,
+  RunAsk,
+  UnattendedGrant,
+} from "../services/capabilityBroker.ts";
 
 // Said beside a path a wire chose: the Flow computed it, so the next run may
 // ask for another file.
@@ -29,7 +39,71 @@ export function brokerCapability(capability: FlowCapabilityDeclaration, flowPath
     ...(isColumnCapability(resolved) ? { column: resolved.column } : {}),
     ...(isColumnCapability(resolved) && resolved.shown ? { columnShown: resolved.shown } : {}),
     ...("wired" in resolved && resolved.wired ? { description: WIRED } : {}),
+    ...("layerOf" in resolved && resolved.layerOf ? { description: layerDescription(resolved.layerOf, flowPath) } : {}),
   };
+}
+
+// Said beside a scope a canvas draws layers from: the canvas by name, as the
+// tree names it.
+function layerDescription(canvas: string, flowPath: string): string {
+  const path = addressOf({ type: "readFile", path: canvas }, flowPath);
+  const name = stripExtension(basenameOf(path === undefined ? canvas : parseRootedPath(path).path));
+  return `layers of the ${name} canvas`;
+}
+
+// The address a capability's path names, or undefined for a path that
+// names nothing.
+function addressOf(capability: FlowCapabilityDeclaration, flowPath: string): string | undefined {
+  try {
+    const resolved = resolveFlowCapability(capability, flowPath);
+    return "path" in resolved ? resolved.path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A capability a run asks for, by the node that uses it. */
+export interface CapabilityNeed {
+  nodeId: string;
+  capability: FlowCapabilityDeclaration;
+}
+
+/** Each canvas a run reads, followed by the scopes its layers' images sit
+ * in, each asked for by the node that reads the canvas: its picture holds
+ * their pixels, so the run's one prompt asks for them too. Read as the user
+ * reads the space; a canvas that can't be read adds nothing, and its read
+ * says why. */
+export async function withCanvasLayers(needs: readonly CapabilityNeed[], flowPath: string): Promise<CapabilityNeed[]> {
+  const asked = new Set<string>();
+  const result: CapabilityNeed[] = [];
+  for (const need of needs) {
+    result.push(need);
+    if (need.capability.type !== "readFile" || need.capability.wired) continue;
+    for (const capability of await canvasLayerCapabilities(need.capability, flowPath)) {
+      const key = flowCapabilityKey(capability);
+      if (asked.has(key)) continue;
+      asked.add(key);
+      result.push({ nodeId: need.nodeId, capability });
+    }
+  }
+  return result;
+}
+
+/** A grant for each scope the images the canvas `capability` reads draws
+ * sit in; none for a read of anything else, or of a canvas that can't be
+ * read now. */
+export async function canvasLayerCapabilities(
+  capability: FlowReadFileCapability,
+  flowPath: string,
+): Promise<FlowReadLayersCapability[]> {
+  const canvas = addressOf(capability, flowPath);
+  if (canvas === undefined || !isCanvasFile(canvas)) return [];
+  const layers = await fetchCanvasLayers(formatRootedPath(parseRootedPath(canvas))).catch(() => []);
+  return [...new Set(layers.map((layer) => layer.scope))].map((scope) => ({
+    type: "readLayers",
+    path: scope,
+    layerOf: canvas,
+  }));
 }
 
 /** Each column grant with its column as its Table names it, so a prompt
@@ -56,14 +130,7 @@ export async function withColumnsShown(
   return Promise.all(
     capabilities.map(async (capability) => {
       if (!isColumnCapability(capability)) return capability;
-      const resolved = (() => {
-        try {
-          return resolveFlowCapability(capability, flowPath);
-        } catch {
-          return undefined;
-        }
-      })();
-      const address = resolved && "path" in resolved ? resolved.path : undefined;
+      const address = addressOf(capability, flowPath);
       const columns = address === undefined ? undefined : await columnsOf(address);
       const column = columns?.find((candidate) => candidate.id === capability.column);
       return column ? { ...capability, shown: { label: column.label, type: column.type } } : capability;
@@ -93,6 +160,23 @@ export function flowBrokerSubject(
     capabilities: () => flowBrokerCapabilities(graph(), grantedCapabilities, file.path),
     grantedCapabilities,
     unattended: flowUnattendedGrant(file),
+  };
+}
+
+/** A Flow view's asks of its broker, each for the Flow open when it asks.
+ * They resolve false with no Flow open, on Deny, or for a Flow replaced while
+ * the prompt waited, and reject, naming why, on a path that names nothing. */
+export function flowCapabilityAsks(broker: CapabilityBroker, flowPath: () => string | undefined) {
+  return {
+    async ensure(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean> {
+      const path = flowPath();
+      return path !== undefined && broker.ensure(brokerCapability(capability, path), undefined, consented);
+    },
+    async ensureAll(capabilities: readonly FlowCapabilityDeclaration[]): Promise<RunAsk> {
+      const path = flowPath();
+      if (path === undefined) return { allowed: false, asked: [] };
+      return broker.ensureAll(capabilities.map((capability) => brokerCapability(capability, path)));
+    },
   };
 }
 

@@ -25,6 +25,21 @@ describe("a tree drop onto empty canvas", () => {
     expect(createNode).not.toHaveBeenCalled();
   });
 
+  // A library hands a Flow only its raster images and clips.
+  it("makes a Load Image node for a space's canvas, and nothing for a library's", () => {
+    const pane = document.createElement("div");
+    const createNode = vi.fn();
+    wireCanvasDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
+
+    drop(pane, "art/poster.canvas.html");
+    expect(createNode).toHaveBeenCalledExactlyOnceWith("loadImage", expect.any(Number), expect.any(Number), {
+      imagePath: "art/poster.canvas.html",
+    });
+    createNode.mockClear();
+    drop(pane, "lib:footage/poster.canvas.html");
+    expect(createNode).not.toHaveBeenCalled();
+  });
+
   it("makes a Load Video node for a clip, a library's included", () => {
     const pane = document.createElement("div");
     const createNode = vi.fn();

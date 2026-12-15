@@ -26,7 +26,7 @@ import type { BesideDocument } from "../services/documentBinding.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
-import { withColumnsShown } from "./flowPermissions.ts";
+import { withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import { createRunMemory } from "./runMemory.ts";
@@ -491,7 +491,8 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         });
       // Asked for together, before any node starts: a refusal leaves nothing
       // spent or written, where a prompt partway through leaves half a run.
-      const { needs } = prepared;
+      const needs = await withCanvasLayers(prepared.needs, flow.file.path);
+      if (state.cancelled || deps.flow() !== flow) return;
       const described = await withColumnsShown(
         needs.map((need) => need.capability),
         flow.file.path,

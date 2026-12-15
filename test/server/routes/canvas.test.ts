@@ -164,6 +164,30 @@ describe("an open canvas", () => {
     expect((await imagesOf("note.md", ["art/beach.png"])).status).toBe(400);
   });
 
+  it("lists the images its layers draw, top first, each with the scope a grant names", async () => {
+    await put("projects/AGENTS.md", "---\npragma:\n---\n");
+    await put("art/beach.png", await solid("#ff0000"));
+    await put("projects/sun.png", await solid("#ffff00"));
+    await put(
+      "projects/poster.canvas.html",
+      poster([
+        { name: "Sun", src: "sun.png" },
+        { name: "Gone", src: "gone.png" },
+        { name: "Beach", src: "../art/beach.png" },
+      ]),
+    );
+    const layersOf = (canvasPath: string) => app.request(`/api/canvas/layers?path=${encodeURIComponent(canvasPath)}`);
+
+    expect(await (await layersOf("projects/poster.canvas.html")).json()).toEqual({
+      layers: [
+        { name: "Sun", path: "space:projects/sun.png", scope: "space:projects" },
+        { name: "Beach", path: "space:art/beach.png", scope: "space:" },
+      ],
+    });
+    expect((await layersOf("art/beach.png")).status).toBe(400);
+    expect((await layersOf("projects/gone.canvas.html")).status).toBe(404);
+  });
+
   it("restored from History, draws its old order and opacity over the images as they are now", async () => {
     await put("art/top.png", await solid("#ff0000"));
     await put("art/under.png", await solid("#0000ff"));

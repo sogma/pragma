@@ -13,8 +13,8 @@ import {
   isAppletFile,
   isClassFile,
   isMarkdownFile,
+  isPictureFile,
   isTableFile,
-  rasterImageMediaTypeForPath,
   videoMediaTypeForPath,
 } from "../../src/protocol/types.ts";
 import { draggedPathInFlight, readDraggedPath } from "../core/paths.ts";
@@ -45,7 +45,7 @@ export function paneFlowPosition(
  * can name a library file. */
 function loadNodeForDroppedFile(dragged: RootedPath): { type: string; configKey: string } | undefined {
   const { path } = dragged;
-  if (rasterImageMediaTypeForPath(path)) return { type: "loadImage", configKey: "imagePath" };
+  if (isPictureFile(dragged)) return { type: "loadImage", configKey: "imagePath" };
   if (videoMediaTypeForPath(path)) return { type: "loadVideo", configKey: "videoPath" };
   // Every node below resolves its path against the space and nothing else,
   // so a library path has no meaning in one — the same refusal every

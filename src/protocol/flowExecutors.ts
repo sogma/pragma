@@ -9,6 +9,7 @@
 import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.ts";
 import type {
   AddRowResponse,
+  CanvasLayerRead,
   ClipFacts,
   EffortLevel,
   GenerateImageRequestBody,
@@ -89,8 +90,10 @@ import {
   type FlowReadColumnCapability,
   type FlowWriteColumnCapability,
   holdsPath,
+  isCanvasFile,
   isInlineImage,
   isMarkdownFile,
+  isPictureFile,
   isTableFile,
   notARasterImage,
   notAVideo,
@@ -112,6 +115,10 @@ import { recordedShape } from "./writeTableNode.ts";
  * backs them with a direct in-process call to the same handlers. */
 export interface SandboxPort {
   read(kind: SandboxKind, path: string, targetPath: string): Promise<SandboxReadResult>;
+  // The images a canvas's layers draw, which a read of its picture reads: a
+  // host that asks the user asks for each scope they sit in first. One
+  // without it asks nothing, and the read refuses a layer not granted.
+  canvasLayers?(kind: SandboxKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
   // A Class's rows as `query` keeps them, each as text.
   classRows(kind: SandboxKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
   write(kind: SandboxKind, path: string, targetPath: string, content: string): Promise<void>;
@@ -1077,12 +1084,12 @@ const loadFolderNote: NodeExecutor = async (node, _inputs, context) => {
 };
 
 // Load Image's "name" and a Generate node's "file_name": the file's name
-// without its extension, so a text chain built off it (e.g. feeding a
-// prompt) doesn't carry a stray ".png" along. Not a claim the file actually
-// has an extension; a dot-less name passes through unchanged.
+// without its extension, a canvas's whole `.canvas.html`, so a text chain
+// built off it (e.g. feeding a prompt) doesn't carry a stray ".png" along.
+// Not a claim the file actually has an extension; a dot-less name passes
+// through unchanged.
 function stripExtension(filename: string): string {
-  const dot = filename.lastIndexOf(".");
-  return dot > 0 ? filename.slice(0, dot) : filename;
+  return splitDocumentName(filename).stem;
 }
 
 // A tree drag persists `imagePath`, re-read on every Run. Its declaration
@@ -1105,9 +1112,11 @@ const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
   let name: string;
   if (imagePath) {
     // Before anything is asked: a grant to read what the node refuses is no use.
-    if (!rasterImageMediaTypeForPath(imagePath)) throw new Error(notARasterImage(imagePath));
+    const target = resolveDeclaredPath(dirnameOf(context.flowPath), imagePath);
+    if (!isPictureFile(target)) throw new Error(notARasterImage(imagePath));
     const granted = await context.ensureCapability(readCapability(context, imagePath, wired));
     if (!granted) throw new Error(`Permission denied to read "${imagePath}"`);
+    if (isCanvasFile(target.path)) await ensureCanvasLayers(context, imagePath);
     const result = await context.sandbox.read("flow", context.flowPath, imagePath);
     if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
     mediaType = result.mediaType;
@@ -1130,6 +1139,23 @@ const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
     path: readPath(context, imagePath),
   };
 };
+
+/** Asks for each scope the images the canvas at `canvasPath` draws sit in,
+ * since a read of the canvas's picture reads them all. Throws, naming the
+ * scope's layers, at the first refused. */
+async function ensureCanvasLayers(
+  context: Pick<NodeExecutionContext, "sandbox" | "ensureCapability" | "flowPath">,
+  canvasPath: string,
+): Promise<void> {
+  const layers = (await context.sandbox.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
+  const layerOf = formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath));
+  for (const scope of new Set(layers.map((layer) => layer.scope))) {
+    if (!(await context.ensureCapability({ type: "readLayers", path: scope, layerOf }))) {
+      const names = layers.filter((layer) => layer.scope === scope).map((layer) => `"${layer.name}"`);
+      throw new Error(`Permission denied to draw the layers ${names.join(", ")} of "${canvasPath}" from "${scope}"`);
+    }
+  }
+}
 
 // loadImage's read for a clip, which the run holds by reference: a node that
 // sends it on has the host read the bytes then, under the Flow's grants.

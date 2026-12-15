@@ -2,7 +2,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { ApiError, type SandboxReadResult, type SpaceTreeNode } from "../../../web/core/apiClient.ts";
+import {
+  ApiError,
+  fetchCanvasLayers,
+  type SandboxReadResult,
+  type SpaceTreeNode,
+} from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../../web/core/paths.ts";
 import type { WritePathOptions } from "../../../web/core/spaceTree.ts";
 import { createPickers, type PickerDeps, type Pickers } from "../../../web/flow/pickers.ts";
@@ -24,6 +29,11 @@ vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => {
       }),
   };
 });
+
+vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../web/core/apiClient.ts")>()),
+  fetchCanvasLayers: vi.fn(async () => []),
+}));
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -49,6 +59,7 @@ function setup(overrides: Partial<PickerDeps> = {}) {
     persistGraph: vi.fn(),
     saveGraphNow: vi.fn(async () => true),
     ensureCapability: vi.fn(async () => true),
+    ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
     read: vi.fn(async () => table),
     pickedImages: new Map(),
     directoryChildren: vi.fn((dirPath: string) =>
@@ -554,6 +565,45 @@ describe("pickers", () => {
     expect(chipOf(el).textContent).toBe("shot.pngnot stored");
     // The hover bars carry its dimensions, so the card has no line for them.
     expect(el.querySelector(".flow-node-detail:not([hidden])")).toBeNull();
+  });
+
+  // A drag of the canvas consents to its own read, never to its layers', so
+  // their scopes are asked for together before its picture is read.
+  it("the image dropzone takes a canvas, asking for its layers' scopes before reading its picture", async () => {
+    vi.mocked(fetchCanvasLayers).mockResolvedValueOnce([
+      { name: "Sun", path: "space:art/sun.png", scope: "space:" },
+      { name: "Sky", path: "space:sky.png", scope: "space:" },
+    ]);
+    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const { deps, pickers } = setup({ read: vi.fn(async () => image) });
+    const flowNode = node("loadImage");
+    const zone = pictureOf(pickers.createDropzone(flowNode).el);
+
+    drop(zone, "art/poster.canvas.html");
+    expect(flowNode.config.imagePath).toBe("art/poster.canvas.html");
+    await tick();
+    await tick();
+    await tick();
+    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "art/poster.canvas.html" }, true);
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([
+      { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
+    ]);
+    expect(deps.read).toHaveBeenCalledWith("art/poster.canvas.html");
+    expect(zone.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+  });
+
+  it("the image dropzone asks for a stored canvas and its layers' scopes in one prompt, reading nothing refused", async () => {
+    vi.mocked(fetchCanvasLayers).mockResolvedValueOnce([{ name: "Sun", path: "space:art/sun.png", scope: "space:" }]);
+    const { deps, pickers } = setup({ ensureCapabilities: vi.fn(async () => ({ allowed: false, asked: [] })) });
+    pickers.createDropzone(node("loadImage", { imagePath: "art/poster.canvas.html" }));
+    await tick();
+    await tick();
+    expect(deps.ensureCapabilities).toHaveBeenCalledExactlyOnceWith([
+      { type: "readFile", path: "art/poster.canvas.html" },
+      { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
+    ]);
+    expect(deps.ensureCapability).not.toHaveBeenCalled();
+    expect(deps.read).not.toHaveBeenCalled();
   });
 
   // A picture dragged from Pragma brings a copy of its bytes beside its file.

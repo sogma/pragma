@@ -38,10 +38,11 @@ import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
 import type { TableShape } from "../../protocol/types.ts";
 import { readTableShape } from "../../protocol/writeTableNode.ts";
 import { traceOf } from "../generationLog.ts";
-import { grantCapability, revokeCapability, setUnattended } from "../grants.ts";
+import { grantCapability, isCapabilityGranted, revokeCapability, setUnattended } from "../grants.ts";
 import { jobRunner } from "../jobRunner.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import {
+  declaresCanvasLayer,
   declaresCapability,
   performSandboxAddRow,
   performSandboxAddToNote,
@@ -77,7 +78,7 @@ type IncomingSandboxBody = Incoming<
     SandboxUnattendedRequestBody
 >;
 
-export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
   // The sandbox broker's server half: one route family, `kind` in the body
   // picking how the document's identity and declared capabilities are read
   // (sandbox.ts).
@@ -190,7 +191,9 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
 
   sandboxRoute("read", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
-    return c.json<SandboxReadResult>(await performSandboxRead(spaceRoot, doc, targetPath, traceOf(body).run));
+    return c.json<SandboxReadResult>(
+      await performSandboxRead(spaceRoot, doc, targetPath, traceOf(body).run, canvasPictures),
+    );
   });
 
   sandboxRoute("class-rows", async (c, body, doc) => {
@@ -272,14 +275,22 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot }: RouteContext): void
   // Both re-validate the key against the declarations, and against the paths
   // its wired pins could bring, so a tampered client can't record, or clear,
   // a capability the document never asked for.
+  //
+  // A canvas's layer is asked for as the canvas draws it now. A revoke also
+  // takes any key already granted, so a layer the canvas has since dropped
+  // can still be cleared.
   for (const [name, apply] of [
     ["grant", grantCapability],
     ["revoke", revokeCapability],
   ] as const) {
     sandboxRoute(name, async (c, body, doc) => {
       const key = requireString(body.capabilityKey, "capabilityKey");
-      if (!declaresCapability(doc, key)) throw new SandboxRequestError(400, `${doc.label} doesn't declare "${key}"`);
-      apply(spaceRoot, doc.subject, key);
+      const asked =
+        declaresCapability(doc, key) ||
+        (await declaresCanvasLayer(spaceRoot, doc, key)) ||
+        (name === "revoke" && (await isCapabilityGranted(spaceRoot, doc.subject, key)));
+      if (!asked) throw new SandboxRequestError(400, `${doc.label} doesn't declare "${key}"`);
+      await apply(spaceRoot, doc.subject, key);
       return c.body(null, 204);
     });
   }

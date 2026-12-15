@@ -42,6 +42,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
     persistGraph: vi.fn(),
     saveGraphNow: vi.fn(async () => true),
     ensureCapability: vi.fn(async () => true),
+    ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
     read: vi.fn(async () => table),
     pickedImages: new Map(),
     directoryChildren: vi.fn(() => undefined),

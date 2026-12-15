@@ -20,6 +20,8 @@ import type {
   Backlink,
   BacklinksResponse,
   CanvasImagesResponse,
+  CanvasLayerRead,
+  CanvasLayersResponse,
   ChatAllowance,
   ChatAllowRequestBody,
   ChatAllowResponse,
@@ -1463,6 +1465,15 @@ export async function fetchCanvasImages(path: string, srcs: readonly string[]): 
   return request<CanvasImagesResponse>(`/api/canvas/images?path=${encodeURIComponent(path)}${query}`, {
     fallback: "Failed to find the canvas's images",
   });
+}
+
+// The images the canvas at the rooted path `path` draws now, by the address
+// a grant to read each names.
+export async function fetchCanvasLayers(path: string): Promise<CanvasLayerRead[]> {
+  const { layers } = await request<CanvasLayersResponse>(`/api/canvas/layers?path=${encodeURIComponent(path)}`, {
+    fallback: "Failed to read the canvas's layers",
+  });
+  return layers;
 }
 
 export function thumbnailUrl(path: string): string {

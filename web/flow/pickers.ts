@@ -12,7 +12,14 @@ import type { ClipFacts } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
-import { basenameOf, formatRootedPath, isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
+import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
+import {
+  basenameOf,
+  dirnameOf,
+  formatRootedPath,
+  isLibraryRoot,
+  type RootedPath,
+} from "../../src/protocol/rootedPath.ts";
 import {
   CHART_TYPES,
   chartSpecFrom,
@@ -20,9 +27,12 @@ import {
   type FlowGraph,
   type FlowNodeInstance,
   type FlowPortType,
+  type FlowReadFileCapability,
   isAppletFile,
+  isCanvasFile,
   isClassFile,
   isMarkdownFile,
+  isPictureFile,
   isTableFile,
   notARasterImage,
   notAVideo,
@@ -43,10 +53,12 @@ import {
 import { pathNames } from "../core/spaceTree.ts";
 import { countText, formatFrameRate } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
+import type { RunAsk } from "../services/capabilityBroker.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
 import type { ChipTarget } from "./flowMenus.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
+import { canvasLayerCapabilities } from "./flowPermissions.ts";
 import { inlineImageFile } from "./modelImages.ts";
 import { createPickedPicture, type PickedFile, storedFile } from "./pickerHud.ts";
 import { createResultClip } from "./resultClip.ts";
@@ -60,6 +72,8 @@ export interface PickerDeps {
   // drag is the consent (docs/protocol.md, Permission model). Never pass it
   // for a path that came from the saved file rather than a live gesture.
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
+  // Several grants asked for in one prompt, as a run asks for its own.
+  ensureCapabilities(capabilities: readonly FlowCapabilityDeclaration[]): Promise<RunAsk>;
   // Reads a space document for the mounted flow; undefined when none is.
   // Rejects with the server's ApiError, a 404 when nothing is at the path.
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
@@ -577,6 +591,16 @@ export function createPickers(deps: PickerDeps): Pickers {
     return flowStoredPath(deps.flowPath(), target, folder);
   }
 
+  // Where a path a node stores leads, read from the Flow's folder; undefined
+  // for one that names nothing.
+  function locate(stored: string): RootedPath | undefined {
+    try {
+      return resolveDeclaredPath(dirnameOf(deps.flowPath()), stored);
+    } catch {
+      return undefined;
+    }
+  }
+
   // A space entry dropped on a node, as it stores it; undefined after
   // refusing a library's.
   function readDrop(event: DragEvent, refuse: (message: string) => void, folder = false): string | undefined {
@@ -726,12 +750,20 @@ export function createPickers(deps: PickerDeps): Pickers {
     // Allow that changes nothing.
     async function loadFromPath(storedPath: string, consented = false): Promise<void> {
       // Shown before any run, in the words the run fails with.
-      if (!rasterImageMediaTypeForPath(storedPath)) {
+      const target = locate(storedPath);
+      if (!target || !isPictureFile(target)) {
         zone.textContent = notARasterImage(storedPath);
         return;
       }
-      const granted = await deps.ensureCapability({ type: "readFile", path: storedPath }, consented);
-      if (!granted) return;
+      // A canvas's picture holds its layers' pixels, so the scopes they sit
+      // in are asked for with it, in one prompt. A drag of the canvas
+      // consents to its own read, never to theirs.
+      const read: FlowReadFileCapability = { type: "readFile", path: storedPath };
+      const scopes = isCanvasFile(target.path) ? await canvasLayerCapabilities(read, deps.flowPath()) : [];
+      if (consented || scopes.length === 0) {
+        if (!(await deps.ensureCapability(read, consented))) return;
+        if (scopes.length > 0 && !(await deps.ensureCapabilities(scopes)).allowed) return;
+      } else if (!(await deps.ensureCapabilities([read, ...scopes])).allowed) return;
       try {
         const result = await deps.read(storedPath);
         if (result?.kind !== "image") return;
@@ -779,7 +811,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       // whichever one the resolver happened to find.
       const dragged = readDraggedPath(event);
       if (!dragged) return;
-      if (!rasterImageMediaTypeForPath(dragged.path)) {
+      if (!isPictureFile(dragged)) {
         refuse(`Not a raster image: ${formatRootedPath(dragged)}`);
         return;
       }
@@ -1166,6 +1198,10 @@ export function createPickers(deps: PickerDeps): Pickers {
       }
       if (rasterImageMediaTypeForPath(path)) {
         target.showMessage(`That's an image. Use a Load Image node instead: ${shown(path)}`);
+        return;
+      }
+      if (isCanvasFile(path)) {
+        target.showMessage(`That's a canvas. Use a Load Image node instead: ${shown(path)}`);
         return;
       }
       if (!isMarkdownFile(path)) {

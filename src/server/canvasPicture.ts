@@ -6,13 +6,16 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import type { CanvasLayerRead } from "../protocol/api.ts";
 import { type CanvasLayer, layerAddress, type ParsedCanvas, parseCanvasFile } from "../protocol/canvasFile.ts";
-import { formatRootedPath } from "../protocol/rootedPath.ts";
+import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
+import { scopeOf } from "../protocol/scopes.ts";
 import { type RasterImageMediaType, rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { imageProcessor } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { fileVersion } from "./thumbnailStore.ts";
+import { rootScopesOnDisk } from "./tree.ts";
 
 /** A layer with the raster image its path lands on now; none where it names
  * nothing that is there, which draws as nothing. */
@@ -63,6 +66,17 @@ export async function findCanvas(
   const digest = createHash("sha256").update(text);
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   return { canvas, layers, version: digest.digest("hex").slice(0, 32) };
+}
+
+/** Each layer of the found canvas whose image is there, top first: its
+ * image's address, and that of the scope it sits in, which a grant names. */
+export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasLayerRead[] {
+  return found.layers.flatMap(({ layer, image }) => {
+    if (!image) return [];
+    const rooted = parseRootedPath(image.path);
+    const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, image.path), rooted.path) };
+    return [{ name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) }];
+  });
 }
 
 /** Where each layer path in `srcs` lands, read from the canvas at the

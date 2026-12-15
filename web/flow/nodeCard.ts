@@ -114,6 +114,7 @@ import {
   type GenerationView,
   type MakeObjectPicker,
   type PathPicker,
+  type PickerDeps,
   sourceIn,
 } from "./pickers.ts";
 import {
@@ -318,6 +319,7 @@ export interface NodeCardDeps {
   persistGraph(): void;
   saveGraphNow(): Promise<boolean>;
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
+  ensureCapabilities: PickerDeps["ensureCapabilities"];
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
   // A Class's rows as a Load Class's query keeps them, read as the run does.
   classRows(targetPath: string, query: ClassQuery): Promise<ClassQueryResult | undefined>;
@@ -552,6 +554,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     persistGraph,
     saveGraphNow: deps.saveGraphNow,
     ensureCapability: deps.ensureCapability,
+    ensureCapabilities: deps.ensureCapabilities,
     read: deps.read,
     pickedImages: deps.pickedImages,
     directoryChildren: deps.directoryChildren,

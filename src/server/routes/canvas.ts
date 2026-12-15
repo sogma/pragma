@@ -3,9 +3,9 @@
 // the canvas the user asked for, so a layer in a library located for reading
 // is drawn too.
 import type { Hono } from "hono";
-import type { CanvasImagesResponse } from "../../protocol/api.ts";
+import type { CanvasImagesResponse, CanvasLayersResponse } from "../../protocol/api.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
-import { canvasPicture, findCanvas, findLayerImages, UndrawableCanvas } from "../canvasPicture.ts";
+import { canvasLayerReads, canvasPicture, findCanvas, findLayerImages, UndrawableCanvas } from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
 import type { RouteContext } from "./shared.ts";
 
@@ -23,6 +23,18 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
       Object.entries(found).map(([src, image]) => [src, { path: image.path, version: image.version }]),
     );
     return c.json<CanvasImagesResponse>({ images });
+  });
+
+  // The images the canvas at `path` draws now, each with its scope, which a
+  // grant names: what a run asks for before it reads the canvas's picture.
+  app.get("/api/canvas/layers", async (c) => {
+    const target = c.req.query("path");
+    if (!target) return c.text("Missing path query parameter", 400);
+    const resolved = resolveRootedPath(spaceRoot, target, "read");
+    if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
+    const found = await findCanvas(spaceRoot, formatWithinRoot(resolved, resolved.filePath), resolved.filePath);
+    if (!found) return c.text("This file isn't a canvas", 422);
+    return c.json<CanvasLayersResponse>({ layers: canvasLayerReads(spaceRoot, found) });
   });
 
   // Answers the picture of the canvas and its images as they are now; its
