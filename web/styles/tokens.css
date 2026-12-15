@@ -93,7 +93,7 @@
   --kind-class: var(--pragma-yellow);
   --kind-flow: var(--pragma-cyan);
   --kind-applet: var(--pragma-green);
-  --kind-canvas: var(--pragma-blue);
+  --kind-canvas: var(--kind-flow);
 
   /* Surfaces, text, and borders. Colors elsewhere come from these, not a
      literal, so the dark block below is the whole dark theme in one place. */
