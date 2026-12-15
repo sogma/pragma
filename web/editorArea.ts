@@ -1201,6 +1201,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "tree.newNote", arg: spaceTop, entryIcon: { glyph: "markdown" } },
     { command: "tree.newTable", arg: spaceTop, entryIcon: { glyph: "table" } },
     { command: "tree.newFlow", arg: spaceTop, entryIcon: { glyph: "flow" } },
+    { command: "tree.newCanvas", arg: spaceTop, entryIcon: { glyph: "canvas" } },
     { command: "tree.newClass", arg: spaceTop, entryIcon: { glyph: "class" } },
   ]);
 

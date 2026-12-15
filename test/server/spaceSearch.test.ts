@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { PDF_READS_AT_ONCE } from "../../src/server/pdfSearchText.ts";
 import { installPdfTextReader, PdfPasswordError, type PdfTextReader, pdfTextReader } from "../../src/server/pdfText.ts";
 import { searchSpaceContent } from "../../src/server/spaceSearch.ts";
@@ -140,5 +141,33 @@ describe("searchSpaceContent on a PDF", () => {
     await settled();
     // The third PDF overflows the results, with two passed before it.
     expect(reads).toHaveLength(2 + PDF_READS_AT_ONCE);
+  });
+});
+
+describe("searchSpaceContent on a canvas", () => {
+  it("matches its title, its metadata and its layers' names, never its markup", async () => {
+    writeFileSync(
+      path.join(space, "poster.canvas.html"),
+      newCanvasHtml(
+        {
+          name: "Fox poster",
+          metadata: [{ key: "description", values: ["A layered fox"] }],
+          width: 4,
+          height: 4,
+          layers: [{ name: "Fox head", src: "head.png", x: 0, y: 0, opacity: 1 }],
+        },
+        "poster.canvas.html",
+      ),
+    );
+    const matchesOf = async (query: string) =>
+      (await searchSpaceContent(space, query, { maxMatches: 50 })).files.find(
+        (file) => file.path === "poster.canvas.html",
+      )?.matches;
+    expect(await matchesOf("fox")).toEqual([
+      { label: "Title", text: "Fox poster" },
+      { label: "Description", text: "A layered fox" },
+      { label: "Layer", text: "Fox head" },
+    ]);
+    expect(await matchesOf("data-role")).toBeUndefined();
   });
 });

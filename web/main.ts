@@ -85,6 +85,7 @@ import { createMetadataProperties } from "./view/metadataProperties.ts";
 import { wireModelPickers } from "./view/modelSelect.ts";
 import { createModelSettings } from "./view/modelSettings.ts";
 import { appletPane } from "./view/panes/appletPane.ts";
+import { canvasPane } from "./view/panes/canvasPane.ts";
 import { classPane } from "./view/panes/classPane.ts";
 import { appletSourcePane, DOCUMENT_KEYMAP, documentPane, skillPane } from "./view/panes/documentPane.ts";
 import { emptyPane } from "./view/panes/emptyPane.ts";
@@ -319,10 +320,9 @@ async function main(): Promise<void> {
     },
   );
 
-  // Sidebar views are contributions (docs/architecture.md's Workspace and UI ownership section):
-  // each module builds its panel and rail icon and registers here; the shell
-  // renders both from the registry alone, no view by name. Space and Source
-  // Control adopt their panels from index.html; the others build their own.
+  // Sidebar views are contributions (docs/architecture.md's Workspace and UI ownership section): each module builds its
+  // panel and rail icon and registers here; the shell renders both from the registry alone, no view by name. Space and
+  // Source Control adopt their panels from index.html; the others build their own.
   const sidebarViews = createSidebarViews({ hidden: settings.sidebarHidden, active: settings.sidebarView });
   const websitesView = createWebsitesView({
     // The publisher gate on a row's Site Settings… reads a cached list that
@@ -639,11 +639,10 @@ async function main(): Promise<void> {
     },
   });
 
-  // Editor panes are contributions (docs/architecture.md's Workspace and UI ownership section): one
-  // module per tab kind registers how to build a pane, and each editor group
-  // mounts one at a time into its host. Every tab kind goes through a group,
-  // the empty tab included; each pane declares the chrome it needs and its
-  // group's chrome applies it.
+  // Editor panes are contributions (docs/architecture.md's Workspace and UI ownership section): one module
+  // per tab kind registers how to build a pane, and each editor group mounts one at a time into its host.
+  // Every tab kind goes through a group, the empty tab included; each pane declares the chrome it needs and
+  // its group's chrome applies it.
   const editorPanes = createEditorPanes();
   const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats, commands, commandContext };
   const documentPaneDeps = {
@@ -696,6 +695,7 @@ async function main(): Promise<void> {
       tabs: dataPaneDeps.tabs,
     }),
   );
+  editorPanes.register(canvasPane(commands, menus, { saveQueue, contextMenu, dialog: () => dialog, tabs: () => tabs }));
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
   const galleryWiring = { commands, menus, contextMenu, treeActions: space.treeActions, formats };
   editorPanes.register(galleryPane({ ...galleryWiring, tabs: () => tabs, dialog: () => dialog }));

@@ -6,10 +6,10 @@
     "useIgnoreFile": true
   },
   "files": {
-    // .table.html/.class.html/.applet.html/.flow.html are pragma's own
-    // data-storage formats (docs/protocol.md), never rendered as a page in their
-    // own right — web a11y rules (lang attribute, etc.) don't apply to them the
-    // way they do to web/index.html, the one real page in this repo.
+    // .table.html/.class.html/.applet.html/.flow.html/.canvas.html are pragma's
+    // own data formats (docs/protocol.md), their markup the format's writer's to
+    // decide: web a11y rules (lang attribute, etc.) apply to web/index.html, the
+    // one page this repo writes by hand.
     //
     // _tags.json and _presets.json keep the layout pragma writes them in, one
     // entry a line, which the formatter would fold onto one line once it fits.
@@ -24,6 +24,7 @@
       "!**/*.class.html",
       "!**/*.applet.html",
       "!**/*.flow.html",
+      "!**/*.canvas.html",
       "!**/_tags.json",
       "!**/_presets.json",
       "!**/*.md"

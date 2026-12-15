@@ -45,17 +45,17 @@ export function frameNameRefusal(name: string, taken: readonly string[]): string
   return undefined;
 }
 
-// What is already in `folder`, by its root's tree.
-async function namesIn(folder: string): Promise<string[]> {
+/** What is already in `folder`, by its root's tree. */
+export async function namesIn(folder: string): Promise<string[]> {
   const { root, path } = parseRootedPath(folder);
   const tree = isLibraryRoot(root) ? await loadLibraryTree(root.library) : getTree();
   const entries = path === "" ? tree : findEntry(path, tree)?.children;
   return (entries ?? []).map((entry) => entry.name);
 }
 
-// The roots a frame can go to: the space, then each library this computer
-// has and Pragma may write to.
-async function writableRoots(): Promise<SpaceTreeNode[]> {
+/** The roots a picture can go to: the space, then each library this
+ * computer has and Pragma may write to. */
+export async function writableRoots(): Promise<SpaceTreeNode[]> {
   await ensureLibraryPermissions();
   const libraries = libraryIds().filter((id) => isLibraryLocated(id) && isWritableRoot({ library: id }));
   const rows = await Promise.all(libraries.map(async (id) => libraryRow(id, await loadLibraryTree(id))));

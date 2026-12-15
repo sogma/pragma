@@ -87,6 +87,11 @@
   background-color: var(--row-ink, var(--kind-flow));
 }
 
+[data-entry-icon="canvas"] {
+  --entry-glyph: var(--icon-canvas);
+  background-color: var(--row-ink, var(--kind-canvas));
+}
+
 [data-entry-icon="class"] {
   --entry-glyph: var(--icon-class);
   background-color: var(--row-ink, var(--kind-class));

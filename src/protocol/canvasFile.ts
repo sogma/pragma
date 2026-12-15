@@ -102,6 +102,9 @@ interface ListSource {
 /** A canvas as read, with what a save patches. */
 export interface ParsedCanvas extends CanvasFile {
   readonly html: string;
+  /** The names of the layers this host can't draw, which a picture leaves
+   * out and an export names. */
+  readonly undrawn: readonly string[];
   readonly source?: { list: ListSource; style?: { start: number; end: number }; headEnd?: number };
 }
 
@@ -109,7 +112,7 @@ export interface ParsedCanvas extends CanvasFile {
  * a canvas is undefined, never an empty canvas, which a save would write
  * over it (docs/protocol.md's "Reading and write protection"). */
 export function parseCanvasFile(html: string): ParsedCanvas | undefined {
-  if (!html.trim()) return { version: "1.0", metadata: [], ...DEFAULT_CANVAS_SIZE, layers: [], html };
+  if (!html.trim()) return { version: "1.0", metadata: [], ...DEFAULT_CANVAS_SIZE, layers: [], html, undrawn: [] };
   let root: HTMLElement;
   try {
     root = parse(html);
@@ -126,8 +129,10 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const style = head?.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "STYLE");
 
   const list = root.querySelector('ol[data-role="layers"]');
-  if (!list)
-    return { version, name, metadata, width: 0, height: 0, layers: [], readOnly: "It has no layer list.", html };
+  if (!list) {
+    const readOnly = "It has no layer list.";
+    return { version, name, metadata, width: 0, height: 0, layers: [], readOnly, html, undrawn: [] };
+  }
 
   const listTag = readStartTag(html, list.range[0]);
   const problems: string[] = [];
@@ -141,6 +146,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     problems.push("Its size isn't two whole numbers of pixels.");
 
   const layers: CanvasLayer[] = [];
+  const undrawn: string[] = [];
   const sources: LayerSource[] = [];
   const items = list.childNodes.filter((node): node is HTMLElement => isElement(node) && node.tagName === "LI");
   items.forEach((item, key) => {
@@ -155,8 +161,10 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
       contentEnd: closingTagStart(html, tag.end, end, "li"),
     });
     const read = readLayer(tag, key);
-    if (typeof read === "string") problems.push(read);
-    else layers.push(read);
+    if ("problem" in read) {
+      problems.push(read.problem);
+      undrawn.push(read.name);
+    } else layers.push(read);
   });
 
   return {
@@ -168,6 +176,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     layers,
     readOnly: problems[0],
     html,
+    undrawn,
     source: {
       list: {
         tag: listTag,
@@ -181,18 +190,21 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   };
 }
 
-// A layer's element as a layer, or why the host can't draw it.
-function readLayer(tag: StartTag, key: number): CanvasLayer | string {
+// A layer's element as a layer, or why the host can't draw it, with the
+// name it goes by.
+function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string; name: string } {
   const named = value(tag, "data-name");
+  const src = value(tag, "data-src")?.trim();
+  const name = named || (src ? imageName(src) : `Layer ${key + 1}`);
   const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
+  const refuse = (problem: string) => ({ problem, name });
   const kind = value(tag, "data-kind");
   if (kind !== undefined && kind !== "image") {
-    return `${label} is a ${kind} layer, which this version of Pragma can't draw.`;
+    return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !LAYER_ATTRIBUTES.has(a.name));
-  if (unknown) return `${label} uses ${unknown.name}, which this version of Pragma can't draw.`;
-  const src = value(tag, "data-src")?.trim();
-  if (!src) return `${label} names no image.`;
+  if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
+  if (!src) return refuse(`${label} names no image.`);
   const x = value(tag, "data-x") ?? "0";
   const y = value(tag, "data-y") ?? "0";
   const opacity = value(tag, "data-opacity") ?? "1";
@@ -202,7 +214,7 @@ function readLayer(tag: StartTag, key: number): CanvasLayer | string {
     ["data-opacity", opacity, OPACITY],
   ] as const) {
     if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
-      return `${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`;
+      return refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
     }
   }
   return { name: named ?? imageName(src), src, x: Number(x), y: Number(y), opacity: Number(opacity), key };

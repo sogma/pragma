@@ -18,7 +18,15 @@ import { fileVersion } from "./thumbnailStore.ts";
  * nothing that is there, which draws as nothing. */
 export interface FoundLayer {
   layer: CanvasLayer;
-  image?: { filePath: string; mediaType: RasterImageMediaType; version: string };
+  image?: FoundImage;
+}
+
+/** A layer's image: its rooted path, its file and that file's version. */
+export interface FoundImage {
+  path: string;
+  filePath: string;
+  mediaType: RasterImageMediaType;
+  version: string;
 }
 
 export interface FoundCanvas {
@@ -57,14 +65,30 @@ export async function findCanvas(
   return { canvas, layers, version: digest.digest("hex").slice(0, 32) };
 }
 
-function findImage(spaceRoot: string, src: string, canvasPath: string): FoundLayer["image"] {
+/** Where each layer path in `srcs` lands, read from the canvas at the
+ * rooted path `canvasPath`: absent for one naming nothing that is there. */
+export function findLayerImages(
+  spaceRoot: string,
+  canvasPath: string,
+  srcs: readonly string[],
+): Record<string, FoundImage> {
+  const found: Record<string, FoundImage> = {};
+  for (const src of new Set(srcs)) {
+    const image = findImage(spaceRoot, src, canvasPath);
+    if (image) found[src] = image;
+  }
+  return found;
+}
+
+function findImage(spaceRoot: string, src: string, canvasPath: string): FoundImage | undefined {
   const target = layerAddress(src, canvasPath)?.target;
   if (!target) return undefined;
   try {
-    const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
+    const path = formatRootedPath(target);
+    const { filePath } = resolveHeldPath(spaceRoot, path, "read");
     const mediaType = rasterImageMediaTypeForPath(filePath);
     const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
-    return mediaType && stats?.isFile() ? { filePath, mediaType, version: fileVersion(stats) } : undefined;
+    return mediaType && stats?.isFile() ? { path, filePath, mediaType, version: fileVersion(stats) } : undefined;
   } catch {
     return undefined;
   }

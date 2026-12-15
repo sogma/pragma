@@ -10,6 +10,7 @@ import type {
   AppletFileResponse,
   AudioFormatResponse,
   BacklinksResponse,
+  CanvasFileResponse,
   ClassFileResponse,
   ClipDetails,
   ClipFactsResponse,
@@ -31,6 +32,7 @@ import type {
 } from "../../protocol/api.ts";
 import { FILE_VERSION_HEADER } from "../../protocol/api.ts";
 import { contentHashFor, readAppletFile } from "../../protocol/appletFile.ts";
+import { canvasPaths, parseCanvasFile } from "../../protocol/canvasFile.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
 import { flowActions } from "../../protocol/flowActions.ts";
 import { capabilityDigest, emptyFlowFile, parseFlowFile } from "../../protocol/flowFile.ts";
@@ -45,6 +47,7 @@ import {
   emptyClass,
   emptyTable,
   isAppletFile,
+  isCanvasFile,
   isClassFile,
   isFlowFile,
   isNewerFormatVersion,
@@ -59,6 +62,7 @@ import {
 import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
 import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
+import { findLayerImages } from "../canvasPicture.ts";
 import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
@@ -728,6 +732,25 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       }
 
       if (bytes === undefined) return c.text("Not found", 404);
+
+      // Canvases: the text, which the editor reads and patches itself, and
+      // where its layers' images are now.
+      if (isCanvasFile(filePath)) {
+        const canvas = parseCanvasFile(text);
+        const found = canvas ? findLayerImages(spaceRoot, rootedHere, canvasPaths(canvas)) : {};
+        const images = Object.fromEntries(
+          Object.entries(found).map(([src, image]) => [src, { path: image.path, version: image.version }]),
+        );
+        return c.json<CanvasFileResponse>({
+          kind: "canvas",
+          path: relativePath,
+          revision,
+          ...(canvas?.name ? { name: canvas.name } : {}),
+          content: text,
+          images,
+        });
+      }
+
       const documentType = documentTypeFor(filePath);
 
       // Toolkits come from the Classes holding the document as a row

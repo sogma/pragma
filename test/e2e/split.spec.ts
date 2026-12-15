@@ -6,6 +6,26 @@ import { openFolder, treeRow } from "./tree.ts";
 // one place the groups' layout, the header's strips over them and focus are
 // checked together in a real browser.
 
+// A gallery draws only the rows near its scroll, so a tile further down is
+// scrolled to a screen at a time, as a user looks for it.
+async function galleryTile(gallery: Locator, name: string): Promise<Locator> {
+  const named = gallery.page().locator(".gallery-tile-name", { hasText: name });
+  const tile = gallery.locator(".gallery-tile", { has: named });
+  await expect
+    .poll(
+      async () => {
+        if ((await tile.count()) > 0) return true;
+        await gallery.locator(".gallery-scroll").evaluate((scroller) => {
+          scroller.scrollTop += scroller.clientHeight;
+        });
+        return false;
+      },
+      { message: `the gallery draws ${name}` },
+    )
+    .toBe(true);
+  return tile;
+}
+
 async function leftEdge(locator: Locator): Promise<number> {
   const box = await locator.boundingBox();
   if (!box) throw new Error("not laid out");
@@ -17,7 +37,7 @@ test("splits the editor, keeps each strip over its group, restores both, and mer
   const groups = page.locator("#editor-groups > .editor-group");
   const strips = page.locator("#header-tabs > .editor-group-tabs");
 
-  await page.locator('.node-label[data-path="README.md"]').click();
+  await (await treeRow(page, "README.md")).click();
   await groups.first().locator(".cm-content").click();
   await page.keyboard.press("Control+Backslash");
   await expect(groups).toHaveCount(2);
@@ -68,12 +88,12 @@ test("drags a tab onto the other strip, carrying a table to the other group", as
   const strips = page.locator("#header-tabs > .editor-group-tabs");
 
   await openFolder(page, "projects/getting-started");
-  await page.locator('.node-label[data-path="README.md"]').click();
+  await (await treeRow(page, "README.md")).click();
   await groups.first().locator(".cm-content").click();
   await page.keyboard.press("Control+Backslash");
   await expect(groups).toHaveCount(2);
   // The new group has focus, so the tree opens the table there, in place of README.
-  await page.locator('.node-label[data-path="projects/getting-started/writing-prompts.table.html"]').click();
+  await (await treeRow(page, "projects/getting-started/writing-prompts.table.html")).click();
   await expect(groups.nth(1).locator(".editor-table")).toBeVisible();
 
   // Carried to the far end of the first strip: past README's middle, so after it.
@@ -405,9 +425,7 @@ test("resizes the groups while the right one previews a file", async ({ page }) 
   await page.locator(".context-menu button", { hasText: "Open to the side" }).click();
   await expect(groups).toHaveCount(2);
   const right = groups.nth(1);
-  await right
-    .locator(".gallery-tile", { has: page.locator(".gallery-tile-name", { hasText: "sample-scene" }) })
-    .click();
+  await (await galleryTile(right, "sample-scene")).click();
   await expect(right.locator(".file-preview")).toBeVisible();
 
   const divider = await page.locator(".editor-group-divider").boundingBox();

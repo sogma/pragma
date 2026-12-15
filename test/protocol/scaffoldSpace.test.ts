@@ -35,12 +35,18 @@ describe("scaffoldSpace", () => {
     expect((await readdir(path.join(target, "projects/getting-started"))).sort()).toEqual([
       "AGENTS.md",
       "README.md",
+      "images",
+      "poster.canvas.html",
       "rewrite-selection.flow.html",
       "rewrite.class.html",
       "sample-scene.md",
       "story-dials.applet.html",
       "story-expander.flow.html",
       "writing-prompts.table.html",
+    ]);
+    expect((await readdir(path.join(target, "projects/getting-started/images"))).sort()).toEqual([
+      "sky.jpg",
+      "sun.png",
     ]);
     expect((await readdir(path.join(target, "projects"))).sort()).toEqual(["getting-started", "translation"]);
     expect((await readdir(path.join(target, "projects/translation"))).sort()).toEqual([

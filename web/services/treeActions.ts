@@ -20,11 +20,13 @@ import {
 } from "../../src/protocol/rootedPath.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import {
+  CANVAS_EXTENSION,
   CLASS_EXTENSION,
   type ClassRule,
   emptyClass,
   emptyTable,
   FLOW_EXTENSION,
+  isCanvasFile,
   isClassFile,
   isFlowFile,
   isMarkdownFile,
@@ -286,10 +288,10 @@ const RENAME = "var(--icon-text-cursor)";
 const BOOKMARK = "var(--icon-bookmark)";
 const TRASH = "var(--icon-trash)";
 
-// New ▸ Table/Class/Flow's seed content. A table gets one starter "Name"
-// text column, written by the same serializer every real save uses. A
-// Class's depends on its folder, so it is made as the Class is, and a flow's
-// empty file is already a valid canvas.
+// New ▸ Table/Class/Flow/Canvas's seed content. A table gets one starter
+// "Name" text column, written by the same serializer every real save uses. A
+// Class's depends on its folder, so it is made as the Class is, and an empty
+// file is already a valid Flow, and a blank canvas at its default size.
 function seedForKind(kind: CreateKind | undefined, name: string): { fileName: string; content?: string } {
   if (kind === "table") {
     return {
@@ -301,6 +303,7 @@ function seedForKind(kind: CreateKind | undefined, name: string): { fileName: st
   if (kind === "flow") {
     return { fileName: isFlowFile(name) ? name : `${name}${FLOW_EXTENSION}` };
   }
+  if (kind === "canvas") return { fileName: isCanvasFile(name) ? name : `${name}${CANVAS_EXTENSION}` };
   // A note's typed name that no file can carry (`Part 1: Intro`) is its
   // title: the heading keeps it verbatim and the file takes a name derived
   // from it. Only then — a legal name still makes an empty note titled by its
@@ -795,6 +798,12 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   commands.register({ id: "tree.newTable", label: "New Table", when: seedsHere, run: creates("file", "table") });
   commands.register({ id: "tree.newFlow", label: "New Flow", when: seedsHere, run: creates("file", "flow") });
   commands.register({
+    id: "tree.newCanvas",
+    label: "New Canvas",
+    when: seedsHere,
+    run: creates("file", "canvas"),
+  });
+  commands.register({
     id: "tree.newClass",
     label: "New Class",
     when: seedsHere,
@@ -870,6 +879,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         submenu: [
           { command: "tree.newTable", label: "Table", ...kind("table"), ...on },
           { command: "tree.newFlow", label: "Flow", ...kind("flow"), ...on },
+          { command: "tree.newCanvas", label: "Canvas", ...kind("canvas"), ...on },
           { command: "tree.newClass", label: "Class", ...kind("class"), ...on },
           {
             label: "Template",

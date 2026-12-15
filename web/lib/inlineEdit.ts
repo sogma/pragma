@@ -5,7 +5,7 @@
 // extension and any seed content the create writes. Absent (or "note") is a
 // plain file, extension-less until typed; the others are the New ▸
 // submenu's other file leaves.
-export type CreateKind = "note" | "table" | "class" | "flow";
+export type CreateKind = "note" | "table" | "class" | "flow" | "canvas";
 
 export interface PendingCreate {
   parentPath: string;
@@ -29,7 +29,13 @@ export interface NamingSurface {
   create(pending: PendingCreate, submit: (name: string) => void): void;
 }
 
-const CREATE_NOUNS: Record<CreateKind, string> = { note: "Note", table: "Table", class: "Class", flow: "Flow" };
+const CREATE_NOUNS: Record<CreateKind, string> = {
+  note: "Note",
+  table: "Table",
+  class: "Class",
+  flow: "Flow",
+  canvas: "Canvas",
+};
 
 // What a create makes, as its field's placeholder and its dialog's title
 // both name it.

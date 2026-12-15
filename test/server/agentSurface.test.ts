@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, expect, it } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { isVisible, visiblePaths } from "../../src/server/agentSurface.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -44,6 +45,13 @@ beforeEach(() => {
     "cast.table.html",
     '<html data-format="table"><body><dl data-role="metadata"><dt>visibility</dt><dd>private</dd></dl></body></html>',
   );
+  const canvas = (visibility: string) =>
+    newCanvasHtml(
+      { metadata: [{ key: "visibility", values: [visibility] }], width: 4, height: 4, layers: [] },
+      "c.canvas.html",
+    );
+  write("open.canvas.html", canvas("public"));
+  write("hidden.canvas.html", canvas("private"));
   writeFileSync(path.join(outside, "x.md"), "outside\n");
   symlinkSync(path.join(space, "a.md"), path.join(space, "alias.md"));
   symlinkSync(outside, path.join(space, "outdir"));
@@ -54,5 +62,12 @@ it("admits by path exactly the files the listing holds", async () => {
   const admitted: string[] = [];
   for (const candidate of candidates) if (await isVisible(space, candidate)) admitted.push(candidate);
   expect(admitted.sort()).toEqual((await visiblePaths(space)).sort());
-  expect(admitted.sort()).toEqual(["a.md", "img.png", "notes/b.md", "notes/deep/c.fountain", "paper.pdf"]);
+  expect(admitted.sort()).toEqual([
+    "a.md",
+    "img.png",
+    "notes/b.md",
+    "notes/deep/c.fountain",
+    "open.canvas.html",
+    "paper.pdf",
+  ]);
 });

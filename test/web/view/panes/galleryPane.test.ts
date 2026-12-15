@@ -157,6 +157,7 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     listFolder: vi.fn(async () => ({ entries: listing, order: BY_NAME })),
     thumbnailUrl: (path) => `/thumb?path=${path}`,
     rawFileUrl: (path) => `/raw?path=${path}`,
+    canvasPictureUrl: (path, version) => `/picture?path=${path}&v=${version}`,
     fetchFile: vi.fn(
       async () =>
         new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2412 1137.4"><path d="M0 0h1v1z"/></svg>'),

@@ -37,6 +37,7 @@ const KIND_TOKENS: Partial<Record<ShownNode["kind"], string>> = {
   table: "--graph-kind-table",
   flow: "--graph-kind-flow",
   applet: "--graph-kind-applet",
+  canvas: "--graph-kind-canvas",
   folder: "--graph-kind-faint",
   missing: "--graph-kind-faint",
   tag: "--graph-kind-faint",

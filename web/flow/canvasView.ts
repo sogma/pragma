@@ -2,15 +2,9 @@
 // nodes' layer, the edges and the readouts, and reported once a gesture
 // leaves it somewhere new. Never saved here: the file keeps only the Flow's
 // default view, which a user sets on purpose (docs/protocol.md, Graph shape).
-import {
-  infiniteExtent,
-  PanOnScrollMode,
-  type PanZoomInstance,
-  type Transform,
-  type Viewport,
-  XYPanZoom,
-} from "@xyflow/system";
+import type { PanZoomInstance, Transform, Viewport } from "@xyflow/system";
 import { roundedViewport } from "../../src/protocol/flowHtml.ts";
+import { createPanZoom } from "../lib/panZoom.ts";
 import { FLOW_MAX_ZOOM, FLOW_MIN_ZOOM } from "./canvasZoom.ts";
 import type { FlowElements } from "./flowElements.ts";
 
@@ -44,45 +38,22 @@ export function createCanvasView(elements: FlowElements, onMove: (viewport: View
     elements.zoom.show(viewport.zoom);
   }
 
-  const panZoom = XYPanZoom({
+  const panZoom = createPanZoom({
     domNode: elements.pane,
     minZoom: FLOW_MIN_ZOOM,
     maxZoom: FLOW_MAX_ZOOM,
     viewport: ORIGIN,
-    translateExtent: infiniteExtent,
-    onDraggingChange: () => {},
-    onPanZoom: (_event, viewport) => apply(viewport),
+    onPanZoom: apply,
     // End, not onPanZoom: that one fires per mouse-move and wheel tick, and
     // each report saves the layout.
-    onPanZoomEnd: (_event, viewport) => {
+    onPanZoomEnd: (viewport) => {
       if (viewport.x === reported.x && viewport.y === reported.y && viewport.zoom === reported.zoom) return;
       reported = viewport;
       onMove(viewport);
     },
-  });
-  panZoom.update({
-    noWheelClassName: "nowheel",
-    noPanClassName: "nopan",
-    preventScrolling: true,
-    panOnScroll: false,
-    panOnDrag: true,
-    panOnScrollMode: PanOnScrollMode.Free,
-    panOnScrollSpeed: 0.5,
-    userSelectionActive: false,
-    zoomOnPinch: true,
-    zoomOnScroll: true,
-    // Off: d3-zoom's own dblclick behavior just zooms in on the click point
-    // (compounding on repeat clicks). The pane's own "dblclick" listener
-    // (canvasZoom.ts) replaces it with the 100%/Fit View toggle instead.
-    zoomOnDoubleClick: false,
-    panActivationKeyPressed: false,
-    zoomActivationKeyPressed: false,
-    lib: "system",
     onTransformChange: (t) => {
       transform = t;
     },
-    connectionInProgress: false,
-    paneDragThreshold: 0,
   });
   apply(ORIGIN);
 

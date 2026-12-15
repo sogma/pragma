@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html data-format="canvas" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Poster</title>
+  <style>
+ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; isolation: isolate; }
+ol[data-role="layers"] > li { position: absolute; margin: 0; padding: 0; }
+ol[data-role="layers"] > li > img { display: block; max-width: none; }
+</style>
+</head>
+<body>
+
+  <dl data-role="metadata">
+    <dt>description</dt><dd>A canvas of two linked images, its layers in the Layers tab.</dd>
+  </dl>
+
+  <ol data-role="layers" data-width="480" data-height="320" style="width: 480px; height: 320px">
+    <li data-name="Sun" data-src="images/sun.png" data-x="300" data-y="90" data-opacity="0.9" style="left: 300px; top: 90px; opacity: 0.9; z-index: 2"><img src="images/sun.png" alt=""></li>
+    <li data-name="Sky" data-src="images/sky.jpg" style="left: 0px; top: 0px; z-index: 1"><img src="images/sky.jpg" alt=""></li>
+  </ol>
+
+</body>
+</html>

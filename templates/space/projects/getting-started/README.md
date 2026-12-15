@@ -1,6 +1,6 @@
 # Getting started
 
-Make a short scene, then try rewriting a passage with a toolkit.
+Make a short scene, try rewriting a passage with a toolkit, then lay out a poster on a canvas.
 
 ## Try it
 
@@ -18,6 +18,10 @@ Open [[sample-scene]], select a sentence or two in the story, and click **Tighte
 
 **Save summary** summarizes the whole document, saves it to `summary.md` in this folder and opens it beside your document. Its first click asks before writing; later runs replace that summary.
 
+## Try a canvas
+
+Open [[poster.canvas.html|Poster]], a canvas of two layers. Each layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. In the inspector's **Layers** tab, drag a row to change the order, select a layer to set its opacity and position, or click **+** to add an image. `⋮` › **Export as PNG…** saves the picture as an image of its own.
+
 ## Files in this example
 
 - [[writing-prompts.table.html]]: a Table of story starters you can edit.
@@ -26,6 +30,7 @@ Open [[sample-scene]], select a sentence or two in the story, and click **Tighte
 - [[rewrite-selection.flow.html]]: a Flow toolkit whose Button nodes give a document its **Tighten**, **Expand** and **Save summary** buttons.
 - [[rewrite.class.html]]: a Class holding every document tagged `#rewrite`. It links the toolkit, giving those documents its buttons. **Filter** and **Links** show how.
 - [[sample-scene]]: a note tagged `#rewrite`. Give another document that tag in its properties to give it the same toolkit.
+- [[poster.canvas.html]]: a canvas whose layers link the two images in `images/`.
 
 ## Look inside
 

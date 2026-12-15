@@ -1,6 +1,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { createSpaceReader, type SpaceReaderOptions } from "../../src/server/spaceReader.ts";
 import { tempDir } from "../support/isolation.ts";
 
@@ -122,6 +123,36 @@ describe("what a read admits", () => {
     const files = reader();
     expect(await files.read("cast/secret.md")).toBe("There's no file at cast/secret.md in the space.");
     expect(files.trace.messages).toEqual([{ level: "warn", text: "Left out cast/secret.md: it's private." }]);
+  });
+
+  it("keeps a private canvas out of a list, a search and a read", async () => {
+    const board = (visibility: string, canvasPath: string) =>
+      write(
+        canvasPath,
+        newCanvasHtml(
+          {
+            metadata: [{ key: "visibility", values: [visibility] }],
+            width: 4,
+            height: 4,
+            layers: [{ name: "Lina's mask", src: "mask.png", x: 0, y: 0, opacity: 1 }],
+          },
+          canvasPath,
+        ),
+      );
+    board("private", "cast/board.canvas.html");
+    board("public", "cast/open.canvas.html");
+    const files = reader();
+    const listed = await files.list("cast");
+    expect(listed).toContain("open.canvas.html");
+    expect(listed).not.toContain("board.canvas.html");
+    const found = await files.search("mask", "cast");
+    expect(found).toContain("open.canvas.html");
+    expect(found).not.toContain("board.canvas.html");
+    expect(await files.read("cast/board.canvas.html")).toBe("There's no file at cast/board.canvas.html in the space.");
+    expect(files.trace.messages).toContainEqual({
+      level: "warn",
+      text: "Left out cast/board.canvas.html: it's private.",
+    });
   });
 
   it("follows no link out of the space, lists no hidden folder and climbs out of nothing", async () => {

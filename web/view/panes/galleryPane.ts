@@ -31,6 +31,7 @@ import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipFactsResponse,
   type ClipHeaderResponse,
+  canvasPictureUrl,
   type FileInfoResponse,
   type FileResponse,
   type FolderEntry,
@@ -134,11 +135,14 @@ const LAYOUT_MENU: readonly { id: GalleryLayout; label: string; group: string }[
   { id: "cards", label: "Cards", group: "cards" },
 ];
 
-/** The same entries in the same order, each at the same version, and each
- * note showing the same picture at the same version. */
+/** The same entries in the same order, each at the same version, each note
+ * showing the same picture at the same version, and each canvas's picture
+ * at the same version. */
 function sameListing(a: readonly FolderEntry[], b: readonly FolderEntry[]): boolean {
   const samePicture = (x: FolderEntry, y: FolderEntry) =>
-    x.notePicture?.path === y.notePicture?.path && x.notePicture?.version === y.notePicture?.version;
+    x.notePicture?.path === y.notePicture?.path &&
+    x.notePicture?.version === y.notePicture?.version &&
+    x.canvasPicture === y.canvasPicture;
   return (
     a.length === b.length &&
     a.every((entry, i) => entry.path === b[i].path && entry.version === b[i].version && samePicture(entry, b[i]))
@@ -308,6 +312,8 @@ export interface GalleryPaneDeps {
   dialogHost: HTMLElement;
   thumbnailUrl(path: string): string;
   rawFileUrl(path: string): string;
+  /** A canvas's flattened picture at `version`. */
+  canvasPictureUrl(path: string, version: string): string;
   /** A GET against the raw-file route, for an SVG's own text. */
   fetchFile(path: string): Promise<Response>;
   /** For a clip the browser couldn't decode, its facts from its header, kept
@@ -699,6 +705,17 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
           },
         },
       );
+      frame.append(img);
+    }
+    if (entry.canvasPicture !== undefined) {
+      const img = document.createElement("img");
+      img.className = "gallery-tile-thumb";
+      img.alt = "";
+      img.decoding = "async";
+      img.draggable = false;
+      img.addEventListener("load", () => tile.classList.add("has-thumbnail"));
+      img.addEventListener("error", () => tile.classList.add("no-thumbnail"), { once: true });
+      img.src = deps.canvasPictureUrl(entry.path, entry.canvasPicture);
       frame.append(img);
     }
     if (entry.excerpt || entry.notePicture) {
@@ -1652,6 +1669,7 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     listFolder: fetchFolder,
     thumbnailUrl,
     rawFileUrl,
+    canvasPictureUrl,
     fetchFile: fetchFileRaw,
     clipFacts: postClipFacts,
     videoFormat: getVideoFormat,

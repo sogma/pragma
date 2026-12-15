@@ -647,6 +647,7 @@ export function mountSpaceRoutes(
     "table",
     "class",
     "flow",
+    "canvas",
     "applet",
     "applet-source",
     "skill",

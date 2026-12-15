@@ -532,6 +532,7 @@ export interface LayoutTab {
     | "table"
     | "class"
     | "flow"
+    | "canvas"
     | "applet"
     | "applet-source"
     | "skill"
@@ -540,7 +541,7 @@ export interface LayoutTab {
   path?: string;
   /** A document's, once it has shown. */
   place?: TabPlace;
-  /** A Flow's, once its canvas has moved. */
+  /** A Flow's, once its graph has moved. */
   viewport?: TabViewport;
 }
 
@@ -1072,12 +1073,38 @@ export interface ClassFileResponse extends ClassFile {
   locked?: DocumentLock;
 }
 
+// A Canvas (docs/protocol.md's "Canvases"): its text, which the editor
+// reads and patches as any save does, and where its layers' images are now.
+export interface CanvasFileResponse {
+  kind: "canvas";
+  path: string;
+  revision: string;
+  // Its `<title>`, its display title.
+  name?: string;
+  content: string;
+  images: Record<string, CanvasLayerImage>;
+}
+
+/** Where a layer's path lands: the image's rooted path, and its version,
+ * which changes with its bytes. */
+export interface CanvasLayerImage {
+  path: string;
+  version: string;
+}
+
+// GET /api/canvas/images — where each `src` asked for lands, read from the
+// canvas at `path`; one naming nothing that is there is absent.
+export interface CanvasImagesResponse {
+  images: Record<string, CanvasLayerImage>;
+}
+
 export type FileResponse =
   | TextFileResponse
   | TableFileResponse
   | ClassFileResponse
   | AppletFileResponse
-  | FlowFileResponse;
+  | FlowFileResponse
+  | CanvasFileResponse;
 
 // GET /api/file/sha256 — the lowercase hex SHA-256 of any file's bytes, the
 // whole file regardless of size. A folder is a 400.

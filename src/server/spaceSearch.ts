@@ -4,9 +4,9 @@
 // query of tags alone lists where each document writes them.
 //
 // What a match is differs on purpose. The Search view searches each file as
-// what its kind holds: a Table, Class or Flow is markup on disk, and a line
-// match there is mostly noise (every one has a <title>, a data-type, a
-// <select>), so those are matched by value. A model's search stays on raw
+// what its kind holds: a Table, Class, Flow or Canvas is markup on disk,
+// and a line match there is mostly noise (every one has a <title>, a
+// data-type, a <select>), so those are matched by value. A model's search stays on raw
 // lines: a model goes on to read and edit the raw file.
 //
 // So does privacy. The Search view is the user searching their own space,
@@ -16,6 +16,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
+import { parseCanvasFile } from "../protocol/canvasFile.ts";
 import { readClassFile } from "../protocol/classFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
@@ -24,6 +25,7 @@ import { isTagOrNested } from "../protocol/tags.ts";
 import {
   fileKindForPath,
   hasKnownKind,
+  isCanvasFile,
   isClassFile,
   isFlowFile,
   isTableFile,
@@ -91,6 +93,18 @@ async function flowValues(filePath: string): Promise<Value[]> {
   return values;
 }
 
+async function canvasValues(filePath: string): Promise<Value[]> {
+  const canvas = parseCanvasFile(await readFile(filePath, "utf8"));
+  if (!canvas) return [];
+  const values: Value[] = [];
+  if (canvas.name) values.push({ label: "Title", text: canvas.name });
+  values.push(...metadataValues(canvas.metadata));
+  for (const name of [...canvas.layers.map((layer) => layer.name), ...canvas.undrawn]) {
+    values.push({ label: "Layer", text: name });
+  }
+  return values;
+}
+
 // Undefined for a kind with no reader, and for a file its reader found
 // nothing in (the readers return an empty document for a malformed file
 // rather than failing): both are searched by line instead, so a file pragma
@@ -102,7 +116,9 @@ async function structuredValues(filePath: string): Promise<Value[] | undefined> 
       ? classValues
       : isFlowFile(filePath)
         ? flowValues
-        : undefined;
+        : isCanvasFile(filePath)
+          ? canvasValues
+          : undefined;
   const values = read ? await read(filePath) : [];
   return values.length > 0 ? values : undefined;
 }

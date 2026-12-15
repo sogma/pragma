@@ -19,6 +19,7 @@ import type {
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
+  CanvasImagesResponse,
   ChatAllowance,
   ChatAllowRequestBody,
   ChatAllowResponse,
@@ -374,6 +375,7 @@ export type Tab = (
   // over the file's own on every render, since a pan or zoom never saves the
   // file (docs/protocol.md, Graph shape).
   | { kind: "flow"; path: string; viewport?: TabViewport }
+  | { kind: "canvas"; path: string }
   | { kind: "applet"; path: string }
   // A `.applet.html` being edited as raw code rather than run: the `⋮` menu's
   // Source mode (docs/architecture.md, Files and views). Caches its
@@ -1441,6 +1443,26 @@ export async function fetchFileRaw(path: string): Promise<Response> {
 
 export async function headFileRaw(path: string): Promise<Response> {
   return fetch(rawFileUrl(path), { method: "HEAD" });
+}
+
+// A raster image as a canvas draws its layer: its first frame when it moves.
+// `version` makes a new address when its bytes change.
+export function stillFileUrl(path: string, version: string): string {
+  return `/api/file/still?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`;
+}
+
+// A canvas's flattened picture, a PNG; `version` as the listing names it.
+export function canvasPictureUrl(path: string, version?: string): string {
+  const v = version === undefined ? "" : `&v=${encodeURIComponent(version)}`;
+  return `/api/canvas/picture?path=${encodeURIComponent(path)}${v}`;
+}
+
+// Where each layer path in `srcs` lands, read from the canvas at `path`.
+export async function fetchCanvasImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse> {
+  const query = srcs.map((src) => `&src=${encodeURIComponent(src)}`).join("");
+  return request<CanvasImagesResponse>(`/api/canvas/images?path=${encodeURIComponent(path)}${query}`, {
+    fallback: "Failed to find the canvas's images",
+  });
 }
 
 export function thumbnailUrl(path: string): string {

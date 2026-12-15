@@ -361,7 +361,7 @@ export async function filterPrivateNodes(spaceRoot: string, nodes: SpaceTreeNode
 // images: a search reads every searchable path as utf8 text, which would
 // just decode binary image bytes into garbage. So this stays scoped to
 // genuinely text files rather than "whatever the tree shows."
-const SEARCHED_KINDS = new Set<FileKind>(["note", "screenplay", "table", "class", "flow", "applet"]);
+const SEARCHED_KINDS = new Set<FileKind>(["note", "screenplay", "table", "class", "flow", "applet", "canvas"]);
 
 /** Whether a search reads a file's text: a document, never media. */
 export function isSearchableFile(relativePath: string): boolean {

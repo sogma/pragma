@@ -97,6 +97,13 @@
                 <path d="M8 18h13" />
               </svg>
             </button>
+            <button id="inspector-tab-layers" type="button" class="icon-button rail-icon inspector-tab" role="tab" aria-controls="inspector-layers" aria-label="Layers">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" />
+                <path d="M2 12.65l9.17 4.16a2 2 0 0 0 1.66 0L22 12.65" />
+                <path d="M2 17.65l9.17 4.16a2 2 0 0 0 1.66 0L22 17.65" />
+              </svg>
+            </button>
             <button id="inspector-tab-info" type="button" class="icon-button rail-icon inspector-tab" role="tab" aria-controls="inspector-info" aria-label="Info">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10" />
@@ -264,6 +271,9 @@
           </div>
           <div id="inspector-properties" class="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-properties" hidden>
             <div id="inspector-properties-slot"></div>
+          </div>
+          <div id="inspector-layers" class="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-layers" hidden>
+            <div id="inspector-layers-slot"></div>
           </div>
           <div id="inspector-info" class="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-info">
             <div id="inspector-pane-slot"></div>

@@ -294,7 +294,14 @@ function isSkillFile(address: string): boolean {
 //
 // A running Applet saves nothing, so it may run in both groups; its Edit
 // code is in one.
-const SINGLE_GROUP_KINDS: ReadonlySet<Tab["kind"]> = new Set(["table", "class", "flow", "applet-source", "skill"]);
+const SINGLE_GROUP_KINDS: ReadonlySet<Tab["kind"]> = new Set([
+  "table",
+  "class",
+  "flow",
+  "canvas",
+  "applet-source",
+  "skill",
+]);
 
 /** Whether `tab` is a file only one group may show at a time. */
 export function inOneGroupOnly(tab: Tab): boolean {
@@ -580,6 +587,12 @@ export function createTabs(deps: TabsDeps): Tabs {
 
     if (file.kind === "class") {
       activate(group, { kind: "class", path: file.path }, beside, arrival);
+      await deps.mount(group, activeTabOf(group), file);
+      return;
+    }
+
+    if (file.kind === "canvas") {
+      activate(group, { kind: "canvas", path: file.path }, beside, arrival);
       await deps.mount(group, activeTabOf(group), file);
       return;
     }
@@ -922,6 +935,8 @@ export function createTabs(deps: TabsDeps): Tabs {
         const viewport = readTabViewport(entry.viewport);
         return viewport ? { kind: "flow", path, viewport } : { kind: "flow", path };
       }
+      case "canvas":
+        return { kind: "canvas", path };
       case "applet":
         return { kind: "applet", path };
       case "applet-source":

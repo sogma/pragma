@@ -86,6 +86,7 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
           submenu: [
             { command: "tree.newTable", label: "Table" },
             { command: "tree.newFlow", label: "Flow" },
+            { command: "tree.newCanvas", label: "Canvas" },
             { command: "tree.newClass", label: "Class" },
           ],
         },

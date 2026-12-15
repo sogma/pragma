@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { FolderListingResponse, ThumbnailUsageResponse } from "../../../src/protocol/api.ts";
+import type { CanvasFileResponse, FolderListingResponse, ThumbnailUsageResponse } from "../../../src/protocol/api.ts";
 import { newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
@@ -110,6 +110,102 @@ describe("a canvas's flattened picture", () => {
     expect(usage.count).toBe(1);
     expect((await app.request("/api/thumbnails/clear", { method: "POST" })).status).toBe(204);
     expect(((await (await app.request("/api/thumbnails")).json()) as ThumbnailUsageResponse).count).toBe(0);
+  });
+});
+
+describe("an open canvas", () => {
+  const poster = (layers: { name: string; src: string; opacity?: number }[]) =>
+    newCanvasHtml(
+      {
+        name: "Poster",
+        width: 4,
+        height: 4,
+        layers: layers.map((layer) => ({ x: 0, y: 0, opacity: 1, ...layer })),
+      },
+      "projects/poster.canvas.html",
+    );
+
+  it("reads as its text, its name, and where each layer's image is now", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    const text = poster([
+      { name: "Beach", src: "../art/beach.png" },
+      { name: "Gone", src: "gone.png" },
+    ]);
+    await put("projects/poster.canvas.html", text);
+    const response = await app.request("/api/file?path=projects%2Fposter.canvas.html");
+    const file = (await response.json()) as CanvasFileResponse;
+    expect(file).toMatchObject({ kind: "canvas", path: "projects/poster.canvas.html", name: "Poster", content: text });
+    expect(Object.keys(file.images)).toEqual(["../art/beach.png"]);
+    expect(file.images["../art/beach.png"]).toEqual({ path: "art/beach.png", version: expect.any(String) });
+  });
+
+  it("finds the images a layer path names, one the file doesn't hold yet among them", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await put("projects/poster.canvas.html", poster([]));
+    await put("note.md", "# Note\n");
+    const imagesOf = async (canvasPath: string, srcs: string[]) => {
+      const query = srcs.map((src) => `&src=${encodeURIComponent(src)}`).join("");
+      return app.request(`/api/canvas/images?path=${encodeURIComponent(canvasPath)}${query}`);
+    };
+
+    const found = (await (
+      await imagesOf("projects/poster.canvas.html", ["../art/beach.png", "../note.md"])
+    ).json()) as {
+      images: Record<string, { path: string; version: string }>;
+    };
+    expect(Object.keys(found.images)).toEqual(["../art/beach.png"]);
+    const before = found.images["../art/beach.png"].version;
+
+    await put("art/beach.png", await solid("#0000ff", 5, 5));
+    const again = (await (await imagesOf("projects/poster.canvas.html", ["../art/beach.png"])).json()) as {
+      images: Record<string, { version: string }>;
+    };
+    expect(again.images["../art/beach.png"].version).not.toBe(before);
+    expect((await imagesOf("note.md", ["art/beach.png"])).status).toBe(400);
+  });
+
+  it("restored from History, draws its old order and opacity over the images as they are now", async () => {
+    await put("art/top.png", await solid("#ff0000"));
+    await put("art/under.png", await solid("#0000ff"));
+    await put(
+      "projects/poster.canvas.html",
+      poster([
+        { name: "Top", src: "../art/top.png", opacity: 0.5 },
+        { name: "Under", src: "../art/under.png" },
+      ]),
+    );
+    const save = (content: string, source = "edit") =>
+      app.request("/api/file?path=projects%2Fposter.canvas.html", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content, source }),
+      });
+    expect(
+      (
+        await save(
+          poster([
+            { name: "Under", src: "../art/under.png" },
+            { name: "Top", src: "../art/top.png" },
+          ]),
+        )
+      ).status,
+    ).toBe(200);
+    expect(await topLeft(await pictureOf("projects/poster.canvas.html"))).toEqual([0, 0, 255, 255]);
+
+    await put("art/top.png", await solid("#00ff00"));
+    const { versions } = (await (await app.request("/api/history/file?path=projects%2Fposter.canvas.html")).json()) as {
+      versions: { id: string }[];
+    };
+    const old = (await (
+      await app.request(`/api/history/version?path=projects%2Fposter.canvas.html&id=${versions[0].id}`)
+    ).json()) as { content: string };
+    expect((await save(old.content, "restored")).status).toBe(200);
+
+    const [red, green, blue, alpha] = await topLeft(await pictureOf("projects/poster.canvas.html"));
+    expect(red).toBe(0);
+    expect(Math.abs(green - 128)).toBeLessThanOrEqual(3);
+    expect(Math.abs(blue - 128)).toBeLessThanOrEqual(3);
+    expect(alpha).toBe(255);
   });
 });
 

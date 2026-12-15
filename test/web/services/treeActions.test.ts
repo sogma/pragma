@@ -252,7 +252,7 @@ describe("creating", () => {
     const shown: TreeTarget = { node: null, top: "notes", naming };
     const items = menus.resolveItems(actions.createItems({ arg: shown }), emptyContext);
     expect(items.map((item) => item.label)).toEqual(["New Note", "New Folder", "New"]);
-    expect(items[2].submenu?.map((item) => item.label)).toEqual(["Table", "Flow", "Class"]);
+    expect(items[2].submenu?.map((item) => item.label)).toEqual(["Table", "Flow", "Canvas", "Class"]);
     const rows = [...items, ...(items[2].submenu ?? [])];
     for (const item of rows.filter((row) => row.command)) expect(item.arg).toBe(shown);
     // Bare among a menu's rows that wear none.

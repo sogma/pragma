@@ -87,13 +87,13 @@
   --view-bookmarks: var(--pragma-orange);
   --view-library: var(--pragma-crimson);
 
-  /* A kind of file's color, keyed by the kind's name: its icon paints in
-     it, and so does whatever else stands for the kind, such as its node in
-     the graph. */
+  /* A kind of file's color, keyed by the kind's name: its icon paints in it,
+     and so does whatever else stands for the kind, such as its graph node. */
   --kind-table: var(--pragma-orange);
   --kind-class: var(--pragma-yellow);
   --kind-flow: var(--pragma-cyan);
   --kind-applet: var(--pragma-green);
+  --kind-canvas: var(--pragma-red);
 
   /* Surfaces, text, and borders. Colors elsewhere come from these, not a
      literal, so the dark block below is the whole dark theme in one place. */

@@ -22,6 +22,7 @@
   --graph-kind-table: var(--kind-table);
   --graph-kind-flow: var(--kind-flow);
   --graph-kind-applet: var(--kind-applet);
+  --graph-kind-canvas: var(--kind-canvas);
   --graph-kind-plain: var(--text-secondary);
   --graph-kind-faint: var(--text-muted);
   --graph-line: var(--border-color);

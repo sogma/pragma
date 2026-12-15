@@ -3,12 +3,28 @@
 // the canvas the user asked for, so a layer in a library located for reading
 // is drawn too.
 import type { Hono } from "hono";
+import type { CanvasImagesResponse } from "../../protocol/api.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
-import { canvasPicture, findCanvas, UndrawableCanvas } from "../canvasPicture.ts";
+import { canvasPicture, findCanvas, findLayerImages, UndrawableCanvas } from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
 import type { RouteContext } from "./shared.ts";
 
 export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
+  // Where each layer path `src` lands, read from the canvas at `path`, the
+  // canvas's own unsaved layers among them: what an open canvas asks again
+  // when the space changes, so a replaced image draws anew.
+  app.get("/api/canvas/images", (c) => {
+    const target = c.req.query("path");
+    if (!target) return c.text("Missing path query parameter", 400);
+    const resolved = resolveRootedPath(spaceRoot, target, "read");
+    if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
+    const found = findLayerImages(spaceRoot, formatWithinRoot(resolved, resolved.filePath), c.req.queries("src") ?? []);
+    const images = Object.fromEntries(
+      Object.entries(found).map(([src, image]) => [src, { path: image.path, version: image.version }]),
+    );
+    return c.json<CanvasImagesResponse>({ images });
+  });
+
   // Answers the picture of the canvas and its images as they are now; its
   // ETag is the picture's version, which the canvas's folder listing names.
   app.get("/api/canvas/picture", async (c) => {

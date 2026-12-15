@@ -1,0 +1,277 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import type { APIRequestContext, Page } from "@playwright/test";
+import sharp from "sharp";
+import { type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { expect, test } from "./fixtures.ts";
+import { openFolder, treeRow } from "./tree.ts";
+
+// A canvas is drawn three ways: by the editor, by a browser opening the
+// saved file from disk, and by the server as its PNG. Each test reads the
+// three at the same points of the picture, which must agree.
+
+type Rgb = readonly [number, number, number];
+const RED: Rgb = [255, 0, 0];
+const BLUE: Rgb = [0, 0, 255];
+const HALF_GREEN_ON_RED: Rgb = [128, 128, 0];
+
+// A 20 × 40 canvas: a JPEG stored on its side (orientation 6), red over blue
+// once turned upright, under a green square at half opacity.
+const SIZE = { width: 20, height: 40 };
+const POINTS: readonly (readonly [number, number])[] = [
+  [0.25, 0.15],
+  [0.5, 0.325],
+  [0.1, 0.325],
+  [0.5, 0.85],
+];
+const DRAWN = [RED, HALF_GREEN_ON_RED, RED, BLUE];
+
+async function spaceRoot(request: APIRequestContext): Promise<string> {
+  return ((await (await request.get("/api/space/info")).json()) as { path: string }).path;
+}
+
+const solid = (background: string, width: number, height: number) =>
+  sharp({ create: { width, height, channels: 3, background } })
+    .png()
+    .toBuffer();
+
+// Stored 40 × 20, red on the left: upright, red on top.
+async function sideways(): Promise<Buffer> {
+  const left = await solid("#ff0000", 20, 20);
+  return sharp({ create: { width: 40, height: 20, channels: 3, background: "#0000ff" } })
+    .composite([{ input: left, left: 0, top: 0 }])
+    .withMetadata({ orientation: 6 })
+    .jpeg({ quality: 100, chromaSubsampling: "4:4:4" })
+    .toBuffer();
+}
+
+async function put(root: string, relative: string, content: string | Buffer): Promise<void> {
+  const file = path.join(root, ...relative.split("/"));
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, content);
+}
+
+// A folder of its own per test: `projects/` a scope, the images outside it.
+async function made(request: APIRequestContext) {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  const canvasPath = `${folder}/projects/poster.canvas.html`;
+  await put(root, `${folder}/projects/AGENTS.md`, '---\npragma: ""\n---\n');
+  await put(root, `${folder}/art/side.jpg`, await sideways());
+  await put(root, `${folder}/art/dot.png`, await solid("#00ff00", 10, 10));
+  const layers: Omit<CanvasLayer, "key">[] = [
+    { name: "Dot", src: `/${folder}/art/dot.png`, x: 5, y: 8, opacity: 0.5 },
+    { name: "Side", src: `/${folder}/art/side.jpg`, x: 0, y: 0, opacity: 1 },
+  ];
+  const content = newCanvasHtml({ ...SIZE, layers }, canvasPath);
+  expect(
+    (
+      await request.post("/api/space/create", {
+        data: { parentPath: `${folder}/projects`, name: "poster.canvas.html", type: "file", content },
+      })
+    ).ok(),
+  ).toBe(true);
+  left = { folder };
+  return { root, folder, canvasPath };
+}
+
+async function sample(png: Buffer, points = POINTS): Promise<Rgb[]> {
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  return points.map(([fx, fy]) => {
+    const x = Math.min(info.width - 1, Math.floor(fx * info.width));
+    const y = Math.min(info.height - 1, Math.floor(fy * info.height));
+    const at = (y * info.width + x) * info.channels;
+    return [data[at], data[at + 1], data[at + 2]] as const;
+  });
+}
+
+function expectNear(seen: readonly Rgb[], wanted: readonly Rgb[], where: string): void {
+  const far = seen.some((color, index) => color.some((channel, at) => Math.abs(channel - wanted[index][at]) > 24));
+  expect(far, `${where} drew ${JSON.stringify(seen)}, not ${JSON.stringify(wanted)}`).toBe(false);
+}
+
+const loaded = (page: Page, images: string) =>
+  expect
+    .poll(() =>
+      page
+        .locator(images)
+        .evaluateAll(
+          (all) =>
+            all.length > 0 &&
+            all.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0),
+        ),
+    )
+    .toBe(true);
+
+async function inEditor(page: Page, canvasPath: string): Promise<Rgb[]> {
+  const parts = canvasPath.split("/");
+  for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
+  await (await treeRow(page, canvasPath)).click();
+  const box = page.locator(".editor-canvas .canvas-box");
+  await expect(box.locator(":scope > li")).toHaveCount(2);
+  await loaded(page, ".editor-canvas .canvas-box img");
+  return sample(await box.screenshot());
+}
+
+async function fromDisk(page: Page, file: string): Promise<Rgb[]> {
+  const disk = await page.context().newPage();
+  try {
+    await disk.goto(pathToFileURL(file).href);
+    await loaded(disk, "img");
+    return await sample(await disk.locator('ol[data-role="layers"]').screenshot());
+  } finally {
+    await disk.close();
+  }
+}
+
+async function asPng(request: APIRequestContext, canvasPath: string): Promise<Rgb[]> {
+  const picture = await request.get(`/api/canvas/picture?path=${encodeURIComponent(canvasPath)}`);
+  expect(picture.status()).toBe(200);
+  return sample(await picture.body());
+}
+
+// The suite shares one space and one layout, and later tests click rows
+// near the top of the tree: each test's folder goes, and the tabs it opened
+// close, whether it passed or not.
+let left: { folder: string; tabs?: number } | undefined;
+
+// Counted once the page has restored the saved layout's tabs.
+async function noteTabs(page: Page): Promise<void> {
+  const pills = page.locator(".editor-group-tabs").first().locator(".editor-tab");
+  await expect(pills.first()).toBeVisible();
+  if (left) left.tabs = await pills.count();
+}
+
+test.afterEach(async ({ page, request }) => {
+  if (!left) return;
+  const { folder, tabs } = left;
+  left = undefined;
+  if (await page.locator(".dialog-panel").isVisible()) await page.keyboard.press("Escape");
+  const pills = page.locator(".editor-group-tabs").first().locator(".editor-tab");
+  while (tabs !== undefined && (await pills.count()) > tabs) {
+    await page.locator(".editor-tab.active .editor-tab-close").click();
+  }
+  expect((await request.post("/api/space/delete", { data: { path: folder } })).ok()).toBe(true);
+});
+
+test("draws alike in the editor, from disk and as its PNG, before and after a move within its scope", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+
+  expectNear(await inEditor(page, canvasPath), DRAWN, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk");
+  expectNear(await asPng(request, canvasPath), DRAWN, "the PNG");
+
+  // A path from the space root still names the image once the canvas is
+  // deeper in its scope; only the derived src changes.
+  const moved = `${folder}/projects/drafts/poster.canvas.html`;
+  expect(
+    (
+      await request.post("/api/space/create", {
+        data: { parentPath: `${folder}/projects`, name: "drafts", type: "directory" },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect((await request.post("/api/space/move", { data: { from: canvasPath, to: moved } })).ok()).toBe(true);
+  const text = await readFile(path.join(root, ...moved.split("/")), "utf8");
+  expect(text).toContain(`data-src="/${folder}/art/dot.png"`);
+  expect(text).toContain('<img src="../../art/dot.png" alt="">');
+
+  expectNear(await inEditor(page, moved), DRAWN, "the editor after the move");
+  expectNear(await fromDisk(page, path.join(root, ...moved.split("/"))), DRAWN, "the file from disk after the move");
+  expectNear(await asPng(request, moved), DRAWN, "the PNG after the move");
+});
+
+test("keeps an opacity edit over an image replaced under it, and exports what the pane shows", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
+  await page.locator("#inspector-tab-layers").click();
+
+  await page.locator('#inspector-layers input[aria-label="Opacity"]').fill("100");
+  await put(root, `${folder}/art/dot.png`, await solid("#ffffff", 10, 10));
+  const box = page.locator(".editor-canvas .canvas-box");
+  const white: Rgb[] = [RED, [255, 255, 255], RED, BLUE];
+  await expect(async () => expectNear(await sample(await box.screenshot()), white, "the editor")).toPass({
+    timeout: 15_000,
+  });
+
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Export as PNG…" }).click();
+  const dialog = page.locator(".dialog-panel");
+  await expect(dialog.locator(".dialog-title")).toHaveText("Export as PNG");
+  await dialog.locator("input").first().press("Enter");
+  await expect(dialog).toHaveCount(0);
+
+  const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.png`)}`);
+  expect(exported.status()).toBe(200);
+  expectNear(await sample(await exported.body()), white, "the exported PNG");
+  expect(await readFile(path.join(root, ...canvasPath.split("/")), "utf8")).toContain(
+    `data-name="Dot" data-src="/${folder}/art/dot.png" data-x="5" data-y="8" data-opacity="1"`,
+  );
+});
+
+test("updates an open gallery's tile when an image the canvas links is replaced in another folder", async ({
+  page,
+  request,
+}) => {
+  const { root, folder } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await openFolder(page, folder);
+  await (await treeRow(page, `${folder}/projects`)).click({ button: "right" });
+  await page.locator(".context-menu button", { hasText: "Open in new tab" }).click();
+  const thumb = page.locator('.editor-gallery img.gallery-tile-thumb[src*="/api/canvas/picture"]');
+  await expect(thumb).toHaveCount(1);
+  const first = await thumb.getAttribute("src");
+
+  await put(root, `${folder}/art/dot.png`, await solid("#ffffff", 10, 10));
+  await expect.poll(() => thumb.getAttribute("src"), { timeout: 15_000 }).not.toBe(first);
+  const redrawn = await request.get((await thumb.getAttribute("src")) ?? "");
+  expectNear(await sample(await redrawn.body()), [RED, [255, 128, 128], RED, BLUE], "the new tile");
+});
+
+test("opens a canvas with a layer it can't draw read-only, and its export names that layer", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  // A blend mode this version can't draw, written as a later version would.
+  const file = path.join(root, ...canvasPath.split("/"));
+  await writeFile(
+    file,
+    (await readFile(file, "utf8")).replace('data-name="Dot"', 'data-name="Dot" data-blend="multiply"'),
+  );
+
+  await page.goto("/");
+  await noteTabs(page);
+  const parts = canvasPath.split("/");
+  for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
+  await (await treeRow(page, canvasPath)).click();
+  await expect(page.locator(".editor-canvas .canvas-notice")).toHaveText(
+    'This canvas is read-only. Layer "Dot" uses data-blend, which this version of Pragma can\'t draw.',
+  );
+
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await expect(page.locator(".context-menu button", { hasText: "Add image…" })).toHaveCount(0);
+  await page.locator(".context-menu button", { hasText: "Export as PNG…" }).click();
+  const dialog = page.locator(".dialog-panel");
+  await expect(dialog).toContainText('The PNG will leave out one layer: "Dot" (Pragma can\'t draw it).');
+  await dialog.locator("button", { hasText: "Export" }).click();
+  await expect(dialog.locator(".dialog-title")).toHaveText("Export as PNG");
+  await dialog.locator("input").first().press("Enter");
+  await expect(dialog).toHaveCount(0);
+
+  const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.png`)}`);
+  expectNear(await sample(await exported.body()), [RED, RED, RED, BLUE], "the exported PNG");
+});

@@ -63,6 +63,21 @@ describe("reading a canvas", () => {
     expect(parseCanvasFile(newer)?.readOnly).toContain("version 2.0");
   });
 
+  it("names every layer it can't draw, which a picture leaves out and an export lists", () => {
+    const canvas = parseCanvasFile(
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">` +
+        `<li data-name="Shadow" data-src="a.png" data-blend="multiply"></li>` +
+        `<li data-kind="group" data-name="Products"></li>` +
+        `<li data-src="art/logo.png" data-blend="screen"></li>` +
+        `<li data-src="art/sky.png"></li>` +
+        `</ol></body></html>`,
+    );
+    expect(canvas?.undrawn).toEqual(["Shadow", "Products", "logo"]);
+    expect(canvas?.layers.map((layer) => layer.name)).toEqual(["sky"]);
+    expect(canvas?.readOnly).toContain('Layer "Shadow"');
+    expect(made([BEACH]).undrawn).toEqual([]);
+  });
+
   it("keeps a canvas editable for an attribute outside data-* and a metadata key it doesn't know", () => {
     const page = `<html data-format="canvas"><body><dl data-role="metadata"><dt>mood</dt><dd>sunny</dd></dl><ol data-role="layers" data-width="10" data-height="10" class="x"><li data-src="a.png" title="hi" id="a"></li></ol></body></html>`;
     const canvas = parseCanvasFile(page);
