@@ -305,7 +305,7 @@ export function canvasPane(
             glyph: "var(--icon-infinity)",
           },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
-          { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-cursor)" },
+          { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-layer)" },
           { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
         ]
       : [],
@@ -1316,7 +1316,7 @@ export function createCanvasPane(
       ariaLabel: "Add a layer",
       items: [
         { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton) },
-        { label: "Text", glyph: "var(--icon-text-cursor)", run: addText },
+        { label: "Text", glyph: "var(--icon-text-layer)", run: addText },
         { label: "Group", glyph: "var(--icon-folder)", run: newGroup },
       ],
     });
