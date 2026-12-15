@@ -1,12 +1,12 @@
 // A canvas's compositing math (docs/protocol.md's "Canvas layers"): W3C
-// Compositing and Blending Level 1 on 8-bit sRGB pixels, each layer blended
-// and then laid source-over what lies beneath it, as a browser draws the
-// canvas file. It imports no image library, so an image processor only
-// decodes the layers and encodes the result around it.
+// Compositing and Blending Level 1 and Filter Effects Level 1's filter
+// functions on 8-bit sRGB pixels, as a browser draws the canvas file. It
+// imports no image library, so an image processor only decodes the layers
+// and encodes the result around it.
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
-import type { BlendMode } from "../protocol/canvasFile.ts";
+import { type AdjustmentFilter, type BlendMode, filterMatrix } from "../protocol/canvasFile.ts";
 
 /** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
 export interface Pixels {
@@ -35,7 +35,18 @@ export interface PixelGroup {
   layers: readonly PixelNode[];
 }
 
-export type PixelNode = PixelLayer | PixelGroup;
+/** What lies beneath it, up to its nearest isolated group, filtered, then
+ * drawn over it as a layer of those pixels would be. */
+export interface PixelAdjustment {
+  kind: "adjustment";
+  filter: AdjustmentFilter;
+  /** In percent, or degrees for `hue-rotate`. */
+  amount: number;
+  opacity: number;
+  blend?: BlendMode;
+}
+
+export type PixelNode = PixelLayer | PixelGroup | PixelAdjustment;
 
 interface Surface extends Pixels {
   /** Where its top left corner sits in the canvas. */
@@ -66,6 +77,10 @@ const handBack = () => new Promise<void>((resolve) => setImmediate(resolve));
 async function paint(surface: Surface, layers: readonly PixelNode[]): Promise<void> {
   for (const node of layers.toReversed()) {
     if (node.opacity <= 0) continue;
+    if (node.kind === "adjustment") {
+      await adjust(surface, node);
+      continue;
+    }
     if (node.kind !== "group") {
       await blendOnto(surface, node.pixels, node.x, node.y, node.opacity, node.blend ?? "normal");
       continue;
@@ -97,6 +112,7 @@ function surfaceRect(surface: Surface): Rect {
 function boundsOf(layers: readonly PixelNode[]): Rect | undefined {
   let bounds: Rect | undefined;
   for (const node of layers) {
+    if (node.kind === "adjustment") continue;
     const rect =
       node.kind === "group"
         ? boundsOf(node.layers)
@@ -322,4 +338,28 @@ async function blendOnto(
       dst[to + 3] = Math.round(ao * 255);
     }
   }
+}
+
+// The surface's pixels filtered, their coverage kept, drawn over it in the
+// adjustment's mode at its opacity: what lies beneath a part the surface
+// leaves clear stays clear.
+async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
+  const matrix = filterMatrix(node.filter, node.amount);
+  const from = surface.data;
+  const data = new Uint8Array(from.length);
+  for (let at = 0; at < from.length; at += 4) {
+    if (at > 0 && at % (SLICE * 4) === 0) await handBack();
+    const alpha = from[at + 3];
+    if (alpha === 0) continue;
+    const r = UNIT[from[at]];
+    const g = UNIT[from[at + 1]];
+    const b = UNIT[from[at + 2]];
+    for (let c = 0; c < 3; c++) {
+      const [mr, mg, mb, add] = matrix[c];
+      data[at + c] = Math.round(Math.min(1, Math.max(0, mr * r + mg * g + mb * b + add)) * 255);
+    }
+    data[at + 3] = alpha;
+  }
+  const filtered = { width: surface.width, height: surface.height, data };
+  await blendOnto(surface, filtered, surface.left, surface.top, node.opacity, node.blend ?? "normal");
 }

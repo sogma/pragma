@@ -3,7 +3,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { APIRequestContext, Page } from "@playwright/test";
 import sharp from "sharp";
-import { BLEND_MODES, type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import {
+  type AdjustmentFilter,
+  BLEND_MODES,
+  type CanvasAdjustmentLayer,
+  type CanvasLayer,
+  newCanvasHtml,
+} from "../../src/protocol/canvasFile.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
@@ -500,6 +506,140 @@ test("draws every blend mode and group alike in the editor, from disk and as its
   };
   agree(await inEditor(page, canvasPath, points, layers.length), "the editor");
   agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
+});
+
+test("draws every adjustment alike in the editor, from disk and as its PNG, as far as the nearest isolated group", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/adjusted.canvas.html`;
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
+  const adjust = (filter: AdjustmentFilter, amount: number, fields: Partial<CanvasAdjustmentLayer> = {}) =>
+    ({ kind: "adjustment", name: filter, filter, amount, opacity: 1, ...fields }) as CanvasLayer;
+  // Each cell an isolated group, so what it holds changes its warm square alone.
+  const cell = (index: number, ...above: CanvasLayer[]): CanvasLayer => ({
+    kind: "group",
+    name: `Cell ${index}`,
+    opacity: 1,
+    isolation: "isolate",
+    layers: [...above, { name: "Warm", src: "warm.png", x: index * CELL, y: 0, opacity: 1 }],
+  });
+  const inner = (isolation: "isolate" | "pass-through"): CanvasLayer => ({
+    kind: "group",
+    name: isolation,
+    opacity: 1,
+    isolation,
+    layers: [adjust("invert", 100)],
+  });
+  const cells = [
+    adjust("brightness", 150),
+    adjust("contrast", 160),
+    adjust("saturate", 40),
+    adjust("hue-rotate", 90),
+    adjust("grayscale", 100),
+    adjust("sepia", 60),
+    adjust("invert", 100),
+    adjust("contrast", 200, { blend: "luminosity" }),
+    adjust("invert", 100, { opacity: 0.5 }),
+    adjust("invert", 100, { hidden: true }),
+    inner("pass-through"),
+    inner("isolate"),
+  ];
+  const names = [
+    ...cells.slice(0, 7).map((layer) => layer.name),
+    "luminosity",
+    "half opacity",
+    "hidden",
+    "passed through",
+    "isolated",
+  ];
+  const layers = cells.map((above, index) => cell(index, above));
+  const width = CELL * cells.length;
+  await put(root, canvasPath, newCanvasHtml({ width, height: CELL, layers }, canvasPath));
+  const points = cells.map((_, index) => [(index + 0.5) / cells.length, 0.5] as const);
+
+  const png = await asPng(request, canvasPath, points);
+  const WARM: Rgb = [204, 102, 51];
+  const INVERTED: Rgb = [51, 153, 204];
+  expect(png[6]).toEqual(INVERTED);
+  expect(png[9]).toEqual(WARM);
+  expect(png[10]).toEqual(INVERTED);
+  expect(png[11]).toEqual(WARM);
+  await page.goto("/");
+  await noteTabs(page);
+  const agree = (seen: readonly Rgb[], where: string) => {
+    const far = seen.flatMap((color, index) =>
+      color.some((channel, at) => Math.abs(channel - png[index][at]) > 3)
+        ? [`${names[index]}: ${color.join(",")} for ${png[index].join(",")}`]
+        : [],
+    );
+    expect(far, `${where} drew apart from the PNG`).toEqual([]);
+  };
+  agree(await inEditor(page, canvasPath, points, layers.length), "the editor");
+  agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
+});
+
+test("adds an adjustment from the Layers tab, its amount set by its slider, the canvas's clear parts left clear", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const text = fileText(root, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+
+  await page.locator("#inspector-layers .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Invert", exact: true }).click();
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="adjustment" data-name="Invert"');
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Invert", "Dot", "Side"]);
+  const inverted: Rgb[] = [
+    [0, 255, 255],
+    [127, 127, 255],
+    [0, 255, 255],
+    [255, 255, 0],
+  ];
+  await expect(async () => expectNear(await sample(await box.screenshot()), inverted, "the editor")).toPass({
+    timeout: 5_000,
+  });
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), inverted, "the file from disk");
+  expectNear(await asPng(request, canvasPath), inverted, "the PNG");
+
+  // Half inverted is a middle gray, whatever lay beneath.
+  await page.locator('#inspector-layers input[type="range"][aria-label="Invert"]').fill("50");
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-filter="invert(50%)"');
+  const gray: Rgb[] = [
+    [128, 128, 128],
+    [128, 128, 128],
+    [128, 128, 128],
+    [128, 128, 128],
+  ];
+  expectNear(await sample(await box.screenshot()), gray, "the editor, half");
+  expectNear(await asPng(request, canvasPath), gray, "the PNG, half");
+
+  // Hidden, the Side layer leaves the canvas clear but for the Dot, and the
+  // checker behind it shows as it does with no canvas drawn over it.
+  await rows.nth(2).locator(".canvas-layer-eye").click();
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Side"[^>]*data-visibility="hidden"/);
+  const area = await box.boundingBox();
+  if (!area) throw new Error("the canvas isn't laid out");
+  const corners: readonly (readonly [number, number])[] = [
+    [0.02, 0.02],
+    [0.9, 0.02],
+    [0.02, 0.95],
+    [0.9, 0.95],
+  ];
+  const under = await sample(await page.screenshot({ clip: area }), corners);
+  await box.evaluate((element) => {
+    (element as HTMLElement).style.opacity = "0";
+  });
+  expectNear(await sample(await page.screenshot({ clip: area }), corners), under, "the checker");
 });
 
 test("sets a blend mode and wraps a layer in a group from the Layers tab", async ({ page, request }) => {

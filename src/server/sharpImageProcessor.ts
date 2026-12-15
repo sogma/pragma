@@ -89,7 +89,7 @@ export function createSharpImageProcessor(): ImageProcessor {
       const sharp = await load();
       // A layer's picture at the size and place it is drawn at; text as the
       // part of its ink inside the stack, which may reach past its box.
-      const place = async (layer: Exclude<StackLayer, { kind: "group" }>) => {
+      const place = async (layer: Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" }>) => {
         if (layer.kind === "text") {
           const drawn = await textOutlines(layer);
           if (!drawn) return undefined;
@@ -126,6 +126,7 @@ export function createSharpImageProcessor(): ImageProcessor {
           }
           return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
         }
+        if (layer.kind === "adjustment") return layer;
         const placed = await place(layer);
         if (!placed) return undefined;
         const { image, x, y, width, height } = placed;

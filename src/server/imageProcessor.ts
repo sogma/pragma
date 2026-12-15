@@ -2,7 +2,7 @@
 // library through this interface and never the library itself
 // (docs/architecture.md); only the default implementation imports one. A
 // host with other image work installs its own before any is done.
-import type { BlendMode, TextAlign } from "../protocol/canvasFile.ts";
+import type { AdjustmentFilter, BlendMode, TextAlign } from "../protocol/canvasFile.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import {
   type InlineImageMediaType,
@@ -85,7 +85,19 @@ export interface StackGroup {
   layers: readonly StackLayer[];
 }
 
-export type StackLayer = StackImage | StackText | StackGroup;
+/** What lies beneath it, up to its nearest isolated group, changed by a
+ * filter function, as compositing.ts draws it. */
+export interface StackAdjustment {
+  kind: "adjustment";
+  filter: AdjustmentFilter;
+  /** In percent, or degrees for `hue-rotate`. */
+  amount: number;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+}
+
+export type StackLayer = StackImage | StackText | StackGroup | StackAdjustment;
 
 /** Pictures to draw as one, in Pragma's own terms so no library's cross the
  * interface: the size drawn, and the layers top first. */
@@ -111,11 +123,11 @@ export interface ImageProcessor {
   /** The picture encoded as `mediaType`, its orientation applied, the first
    * frame of one that moves. */
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
-  /** The stack as one PNG, over transparency in 8-bit sRGB: each layer, its
-   * orientation applied, the first frame of one that moves and resampled to
-   * its size, an SVG drawn at it loading nothing it names, or text drawn as
-   * its glyphs' outlines, over what lies beneath it in its blend mode at its
-   * opacity, as compositing.ts draws it, and cropped to the stack's size. */
+  /** The stack as one PNG over transparency in 8-bit sRGB, as compositing.ts
+   * draws it, cropped to its size: each layer, its orientation applied, the
+   * first frame of one that moves and resampled to its size, an SVG drawn at
+   * it loading nothing it names, text as its glyphs' outlines, or what lies
+   * beneath an adjustment filtered. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

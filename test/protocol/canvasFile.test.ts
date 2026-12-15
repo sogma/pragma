@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  type CanvasAdjustmentLayer,
   type CanvasGroup,
   type CanvasLayer,
   type CanvasTextLayer,
@@ -426,12 +427,15 @@ describe("groups and blend modes", () => {
   });
 
   it("styles a pass-through group only to hide it, and an isolated one as a layer", () => {
-    expect(groupStyle({ isolation: "pass-through", opacity: 1 }, undefined)).toBe("");
-    expect(groupStyle({ isolation: "pass-through", opacity: 1, hidden: true }, undefined)).toBe("visibility: hidden");
-    expect(groupStyle({ isolation: "pass-through", opacity: 1, blend: "screen" }, 2)).toBe(
+    const layers: CanvasLayer[] = [];
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, layers }, undefined)).toBe("");
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, hidden: true, layers }, undefined)).toBe(
+      "visibility: hidden",
+    );
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, blend: "screen", layers }, 2)).toBe(
       "mix-blend-mode: screen; z-index: 2",
     );
-    expect(groupStyle({ isolation: "isolate", opacity: 0.25, hidden: true }, 1)).toBe(
+    expect(groupStyle({ isolation: "isolate", opacity: 0.25, hidden: true, layers }, 1)).toBe(
       "opacity: 0.25; visibility: hidden; z-index: 1",
     );
   });
@@ -710,6 +714,115 @@ describe("a text layer", () => {
     expect(textName("\n  \n Big   sale ")).toBe("Big sale");
     expect(textName(" \n ")).toBeUndefined();
     expect(textName("x".repeat(50))).toBe(`${"x".repeat(39)}…`);
+  });
+});
+
+describe("an adjustment layer", () => {
+  const page = (li: string) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  const HUE: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Hue",
+    filter: "hue-rotate",
+    amount: -16,
+    opacity: 0.5,
+  };
+
+  it("writes its filter function in percent, or degrees for a hue, and reads back as written", () => {
+    const html = newCanvasHtml({ width: 900, height: 1200, layers: [WARM, HUE, BEACH] }, PATH);
+    expect(html).toContain(
+      '<li data-kind="adjustment" data-name="Warm" data-filter="saturate(150%)" style="width: 900px; height: 1200px; backdrop-filter: saturate(150%); z-index: 3"></li>',
+    );
+    expect(html).toContain(
+      '<li data-kind="adjustment" data-name="Hue" data-filter="hue-rotate(-16deg)" data-opacity="0.5" style="width: 900px; height: 1200px; backdrop-filter: hue-rotate(-16deg); opacity: 0.5; z-index: 2"></li>',
+    );
+    expect(parseCanvasFile(html)?.layers).toEqual([
+      { ...WARM, key: 0 },
+      { ...HUE, key: 1 },
+      { ...BEACH, key: 2 },
+    ]);
+  });
+
+  it("reads an amount written as a number or a percentage, and a hue in degrees", () => {
+    const read = (filter: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-filter="${filter}"></li>`));
+    expect(read("saturate(1.5)")?.layers[0]).toMatchObject({ filter: "saturate", amount: 150, name: "Layer 1" });
+    expect(read(" invert(.5) ")?.layers[0]).toMatchObject({ filter: "invert", amount: 50 });
+    expect(read("brightness(250%)")?.layers[0]).toMatchObject({ filter: "brightness", amount: 250 });
+    expect(read("hue-rotate(370deg)")?.layers[0]).toMatchObject({ filter: "hue-rotate", amount: 370 });
+  });
+
+  it("opens read-only for a filter it can't draw, markup inside it, or what its kind doesn't take", () => {
+    const refused = (li: string) => parseCanvasFile(page(li))?.readOnly;
+    for (const filter of ["blur(2px)", "grayscale(150%)", "saturate(-1)", "hue-rotate(10)", "contrast(2) invert(1)"]) {
+      expect(refused(`<li data-kind="adjustment" data-name="A" data-filter="${filter}"></li>`)).toBe(
+        `Layer "A" sets data-filter to "${filter}", which this version of Pragma can't draw.`,
+      );
+    }
+    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe('Layer "A" names no filter.');
+    expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
+      'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
+    );
+    expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)"><img src="a.png"></li>')).toBe(
+      'Layer "A" holds markup, which this version of Pragma can\'t draw.',
+    );
+    expect(
+      refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-blend="plus-lighter"></li>'),
+    ).toBe('Layer "A" sets data-blend to "plus-lighter", which this version of Pragma can\'t draw.');
+  });
+
+  it("stops at the canvas, and at an isolated group holding one, but not at a group passing it through", () => {
+    const inside = (isolation: CanvasGroup["isolation"]): CanvasGroup => ({
+      kind: "group",
+      name: "Inside",
+      opacity: 1,
+      isolation,
+      layers: [WARM, BOTTLE],
+    });
+    expect(made([BEACH]).html).toContain('style="width: 900px; height: 1200px">');
+    expect(made([WARM, BEACH]).html).toContain('style="width: 900px; height: 1200px; filter: opacity(1)">');
+    const through = made([inside("pass-through"), BEACH]).html;
+    expect(through).toContain('style="width: 900px; height: 1200px; filter: opacity(1)">');
+    expect(through).toContain('<li data-kind="group" data-name="Inside" data-isolation="pass-through">');
+    const isolated = made([inside("isolate"), BEACH]).html;
+    expect(isolated).toContain('style="width: 900px; height: 1200px">');
+    expect(isolated).toContain('<li data-kind="group" data-name="Inside" style="filter: opacity(1); z-index: 2">');
+  });
+
+  it("draws a blend mode through an SVG filter after the list, written and taken away as the modes change", () => {
+    const canvas = made([WARM, BEACH]);
+    const blended = { ...canvas.layers[0], blend: "luminosity" } as CanvasLayer;
+    const after = writeCanvas(canvas, { width: 900, height: 1200, layers: [blended, canvas.layers[1]] }, PATH);
+    expect(after).toContain(
+      'data-blend="luminosity" style="width: 900px; height: 1200px; backdrop-filter: url(\'#adjustment-saturate-150-luminosity\'); z-index: 2"></li>',
+    );
+    expect(after).toContain(
+      '  </ol>\n  <svg data-role="filters" width="0" height="0" aria-hidden="true" style="position: absolute">\n    <filter id="adjustment-saturate-150-luminosity" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="1.394 -0.358 -0.036 0 0 -0.107 1.143 -0.036 0 0 -0.107 -0.358 1.464 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="luminosity"/><feComposite in2="SourceGraphic" operator="in"/></filter>\n  </svg>\n',
+    );
+    const read = parseCanvasFile(after);
+    if (!read) throw new Error("not a canvas");
+    const stronger = { ...read.layers[0], amount: 200 } as CanvasLayer;
+    const changed = writeCanvas(read, { width: 900, height: 1200, layers: [stronger, read.layers[1]] }, PATH);
+    expect(changed).toContain('<filter id="adjustment-saturate-200-luminosity"');
+    expect(changed).not.toContain("saturate-150");
+    const normal = { ...read.layers[0], blend: undefined } as CanvasLayer;
+    expect(writeCanvas(read, { width: 900, height: 1200, layers: [normal, read.layers[1]] }, PATH)).toBe(canvas.html);
+  });
+
+  it("patches only data-filter and style for a new amount, and its style alone for a new size", () => {
+    const canvas = made([WARM, BEACH]);
+    const edit = (layer: CanvasLayer, size = { width: 900, height: 1200 }) =>
+      writeCanvas(canvas, { ...size, layers: [layer, canvas.layers[1]] }, PATH);
+    expect(lineDiff(canvas.html, edit({ ...canvas.layers[0], amount: 80 } as CanvasLayer))).toEqual([
+      [
+        expect.stringContaining('data-filter="saturate(150%)"'),
+        '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(80%)" style="width: 900px; height: 1200px; backdrop-filter: saturate(80%); z-index: 2"></li>',
+      ],
+    ]);
+    const resized = edit(canvas.layers[0], { width: 300, height: 200 });
+    expect(resized).toContain(
+      'data-filter="saturate(150%)" style="width: 300px; height: 200px; backdrop-filter: saturate(150%); z-index: 2"',
+    );
   });
 });
 

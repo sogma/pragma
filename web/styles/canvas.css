@@ -26,18 +26,36 @@
   transform-origin: 0 0;
 }
 
-.canvas-box {
+/* The clear parts' checker, the canvas's size behind it: the canvas's own
+   background would be part of what an adjustment filters. */
+.canvas-checker {
+  position: absolute;
+  inset: 0;
   background:
     repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 /
     calc(20px / var(--canvas-zoom, 1)) calc(20px / var(--canvas-zoom, 1));
+}
+
+.canvas-box {
   box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
 }
 
 /* An infinite canvas is as large as what it draws, so it shows no edge and
    no clear parts. */
 .canvas-box.canvas-box-infinite {
-  background: none;
   box-shadow: none;
+}
+
+/* An adjustment covers the canvas; a press goes to the layers under it. */
+.canvas-box li[data-kind="adjustment"] {
+  pointer-events: none;
+}
+
+.canvas-filters {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
 
 /* Text being typed in takes the caret and the selection the stage keeps

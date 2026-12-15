@@ -31,6 +31,9 @@
      square, where every other glyph's joins are round: the look the glyph
      was picked in. */
   --icon-text-layer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.5V2.75H6.5M17.5 2.75H21.25V6.5M2.75 17.5V21.25H6.5M17.5 21.25H21.25V17.5' stroke-linejoin='miter' stroke-linecap='butt'/%3E%3Cpath d='M6.75 8.25V6H17.25V8.25M12 6V18M9.75 18H14.25'/%3E%3C/svg%3E");
+  /* A canvas's adjustment layer: a circle half filled, what it changes
+     beside what it leaves. */
+  --icon-adjustment: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5'%3E%3Ccircle cx='12' cy='12' r='8.25'/%3E%3Cpath d='M12 3.75a8.25 8.25 0 0 0 0 16.5z' fill='black' stroke='none'/%3E%3C/svg%3E");
   --icon-vector-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.65 3.65L15.62 8.88A.75.75 0 0 1 14.96 10H9.04A.75.75 0 0 1 8.38 8.88L11.35 3.65A.75.75 0 0 1 12.65 3.65Z'/%3E%3Crect x='2.5' y='13' width='8' height='8' rx='1'/%3E%3Ccircle cx='17.5' cy='17' r='4'/%3E%3C/svg%3E");
   --icon-video: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='2'/%3E%3Cpath d='m10 9 5 3-5 3Z'/%3E%3C/svg%3E");
   --icon-audio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2'/%3E%3C/svg%3E");

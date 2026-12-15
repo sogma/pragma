@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { CanvasFileResponse, CanvasLayerFont, CanvasLayerImage } from "../../../../src/protocol/api.ts";
 import {
+  type CanvasAdjustmentLayer,
   type CanvasGroup,
   type CanvasImageLayer,
   type CanvasTextLayer,
@@ -572,8 +573,8 @@ describe("groups and blend modes", () => {
     await open();
     pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Group"]);
-    items[2].run();
+    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Adjustment", "Group"]);
+    items[3].run();
 
     expect(levels(pane)).toEqual([
       ["Group 1", "1"],
@@ -1109,6 +1110,173 @@ describe("text layers", () => {
       expect(settingsText(pane)).toContain("Nope isn't installed on this computer, so the text is set in DINish."),
     );
     expect(stage()[0].style.fontFamily).toBe("pragma-canvas-default");
+  });
+});
+
+describe("adjustment layers", () => {
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  type Pane = ReturnType<typeof setup>["pane"];
+  interface Row {
+    label: string;
+    run?(): void;
+    submenu?: Row[];
+  }
+  const control = <T extends HTMLElement>(pane: Pane, label: string) => {
+    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+    if (!found) throw new Error(`no ${label}`);
+    return found;
+  };
+  const pick = (pane: Pane, index: number) => {
+    pane.layers
+      ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
+      [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  };
+  const caption = (pane: Pane) =>
+    pane.layers?.querySelector(".canvas-layer-settings-body .canvas-caption")?.textContent;
+  const addAdjustment = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) => {
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    const submenu = items.find((item) => item.label === "Adjustment")?.submenu ?? [];
+    return {
+      labels: submenu.map((item) => item.label),
+      run: () => submenu.find((item) => item.label === label)?.run?.(),
+    };
+  };
+
+  it("adds one above the selected layer from + › Adjustment, named for its filter and set to change something", async () => {
+    const { open, pane, deps, rows, saved, stage, info } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 1);
+    const saturation = addAdjustment(pane, deps, "Saturation");
+    expect(saturation.labels).toEqual(["Brightness", "Contrast", "Saturation", "Hue", "Grayscale", "Sepia", "Invert"]);
+    saturation.run();
+    addAdjustment(pane, deps, "Saturation").run();
+    addAdjustment(pane, deps, "Invert").run();
+
+    expect(rows()).toEqual([
+      ["Top", "80%"],
+      ["Invert", "100%"],
+      ["Saturation 2", "100%"],
+      ["Saturation", "100%"],
+      ["Under", ""],
+    ]);
+    expect(pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent).toBe("Adjustment");
+    expect(saved()).toContain(
+      '<li data-kind="adjustment" data-name="Invert" data-filter="invert(100%)" style="width: 4px; height: 4px; backdrop-filter: invert(100%); z-index: 4"></li>',
+    );
+    expect(saved()).toContain(
+      '<ol data-role="layers" data-width="4" data-height="4" style="width: 4px; height: 4px; filter: opacity(1)">',
+    );
+    expect(stage()[1].getAttribute("style")).toBe("width: 4px; height: 4px; backdrop-filter: invert(100%); z-index: 4");
+    expect(stage()[1].querySelector("img")).toBeNull();
+    expect(pane.element.querySelector<HTMLElement>(".canvas-box")?.style.filter).toBe("opacity(1)");
+    expect(info()).toContainEqual(["Layers", "2 images, 3 adjustments"]);
+    expect(pane.layers?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
+  });
+
+  it("draws its amount as its slider moves, saves where it stops, and Reset changes nothing", async () => {
+    const content = newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP, UNDER] }, PATH);
+    const { open, pane, rows, saved, stage } = setup(content, BOTH);
+    await open();
+    pick(pane, 0);
+    const slider = control<HTMLInputElement>(pane, "Saturation");
+    expect([slider.min, slider.max, slider.value]).toEqual(["0", "200", "150"]);
+
+    slider.value = "40";
+    slider.dispatchEvent(new Event("input"));
+    expect(stage()[0].getAttribute("style")).toContain("backdrop-filter: saturate(40%)");
+    expect(pane.layers?.querySelector(".canvas-slider output")?.textContent).toBe("40%");
+    expect(saved()).toBeUndefined();
+    slider.dispatchEvent(new Event("change"));
+    expect(changedLines(content, saved() ?? "")).toEqual([
+      '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(40%)" style="width: 4px; height: 4px; backdrop-filter: saturate(40%); z-index: 3"></li>',
+    ]);
+    expect(rows()[0]).toEqual(["Warm", "40%"]);
+
+    const reset = control<HTMLButtonElement>(pane, "Reset Saturation");
+    reset.click();
+    expect(saved()).toContain('data-filter="saturate(100%)"');
+    expect(control<HTMLButtonElement>(pane, "Reset Saturation").disabled).toBe(true);
+  });
+
+  it("shows a hue in degrees, below zero with a minus sign", async () => {
+    const hue: CanvasAdjustmentLayer = {
+      kind: "adjustment",
+      name: "Hue",
+      filter: "hue-rotate",
+      amount: -16,
+      opacity: 1,
+    };
+    const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [hue, TOP] }, PATH), BOTH);
+    await open();
+    pick(pane, 0);
+    expect(rows()[0]).toEqual(["Hue", "−16°"]);
+    expect(control<HTMLInputElement>(pane, "Hue").min).toBe("-180");
+  });
+
+  it("names the layers it changes, as far as the nearest isolated group", async () => {
+    const inner = { ...WARM, name: "Inner" };
+    const things = (isolation: CanvasGroup["isolation"]): CanvasGroup => ({
+      kind: "group",
+      name: "Things",
+      opacity: 1,
+      isolation,
+      layers: [inner, TOP],
+    });
+    const hidden = { ...UNDER, name: "Hidden", hidden: true };
+    const canvas = (isolation: CanvasGroup["isolation"]) =>
+      newCanvasHtml({ width: 4, height: 4, layers: [WARM, things(isolation), UNDER, hidden] }, PATH);
+
+    const through = setup(canvas("pass-through"), BOTH);
+    await through.open();
+    pick(through.pane, 0);
+    expect(caption(through.pane)).toBe("Changes Things and Under, the layers below it.");
+    pick(through.pane, 2);
+    expect(caption(through.pane)).toBe("Changes Top and Under, the layers below it.");
+
+    const isolated = setup(canvas("isolate"), BOTH);
+    await isolated.open();
+    pick(isolated.pane, 2);
+    expect(caption(isolated.pane)).toBe("Changes Top, the layer below it.");
+
+    const bottom = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, WARM] }, PATH), BOTH);
+    await bottom.open();
+    pick(bottom.pane, 1);
+    expect(caption(bottom.pane)).toBe("Nothing below it to change.");
+  });
+
+  it("blends through an SVG filter its style names, every mode offered but Linear dodge (Add)", async () => {
+    const content = newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH);
+    const { open, pane, deps, rows, stage } = setup(content, BOTH);
+    await open();
+    pick(pane, 0);
+    const blend = pane.layers?.querySelector<HTMLButtonElement>('button.picker[aria-label^="Blend mode: "]');
+    blend?.click();
+    const modes: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    expect(modes.map((mode) => mode.label)).not.toContain("Linear dodge (Add)");
+    expect(modes).toHaveLength(16);
+    modes.find((mode) => mode.label === "Luminosity")?.run?.();
+
+    expect(rows()[0]).toEqual(["Warm", "150% · Luminosity"]);
+    expect(stage()[0].getAttribute("style")).toBe(
+      "width: 4px; height: 4px; backdrop-filter: url('#adjustment-saturate-150-luminosity'); z-index: 2",
+    );
+    const filter = pane.element.querySelector(".canvas-filters svg filter#adjustment-saturate-150-luminosity");
+    expect(filter?.querySelector("feBlend")?.getAttribute("mode")).toBe("luminosity");
+  });
+
+  it("lies over the canvas, its checker behind it, never on it", async () => {
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH), BOTH);
+    await open();
+    const viewport = pane.element.querySelector(".canvas-viewport");
+    expect([...(viewport?.children ?? [])].slice(0, 2).map((child) => child.className)).toEqual([
+      "canvas-checker",
+      "canvas-box",
+    ]);
   });
 });
 

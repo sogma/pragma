@@ -234,4 +234,18 @@ describe("ratchet: image library", () => {
     near(at(7, 7), [255, 255, 255, 255]);
     expect(at(4, 0)).toEqual([0, 0, 0, 0]);
   });
+
+  it("filters what lies beneath an adjustment, its clear parts left clear", async () => {
+    const flat = await processor.flatten({
+      width: 8,
+      height: 4,
+      layers: [
+        { kind: "adjustment", filter: "invert", amount: 100, opacity: 1 },
+        { picture: { mediaType: "image/png", data: await solid("#ff0000") }, x: 0, y: 0, opacity: 1 },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(1, 1)).toEqual([0, 255, 255, 255]);
+    expect(at(6, 1)).toEqual([0, 0, 0, 0]);
+  });
 });

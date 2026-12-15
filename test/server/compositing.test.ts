@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { BlendMode } from "../../src/protocol/canvasFile.ts";
-import { composite, type PixelGroup, type PixelLayer, type Pixels } from "../../src/server/compositing.ts";
+import {
+  composite,
+  type PixelAdjustment,
+  type PixelGroup,
+  type PixelLayer,
+  type Pixels,
+} from "../../src/server/compositing.ts";
 
 // Channel values as shares of 255 that land between whole steps, so a
 // rounding at the half never decides a test: 51 is 0.2, 102 is 0.4.
@@ -16,7 +22,7 @@ const image = (rgba: readonly number[], fields: Partial<PixelLayer> = {}): Pixel
   opacity: 1,
   ...fields,
 });
-const pixel = async (layers: (PixelLayer | PixelGroup)[]) => [...(await composite(1, 1, layers))];
+const pixel = async (layers: (PixelLayer | PixelGroup | PixelAdjustment)[]) => [...(await composite(1, 1, layers))];
 
 // The source over the backdrop, both opaque: the blend function's own value.
 const blended = (blend: BlendMode, backdrop: readonly number[], source: readonly number[]) =>
@@ -102,5 +108,58 @@ describe("compositing a canvas", () => {
     const wide = { pixels: solid([0, 0, 255, 255], 3, 1), x: -1, y: 0, opacity: 1 };
     const out = await composite(3, 2, [{ kind: "group", isolated: true, opacity: 1, layers: [wide] }]);
     expect([...out]).toEqual([0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, ...Array(12).fill(0)]);
+  });
+});
+
+// Each value is the one a browser drew through backdrop-filter, to a step of
+// a channel; test/e2e/canvas.spec.ts compares the two through the file.
+describe("an adjustment", () => {
+  const BASE = [160, 80, 48, 255];
+  const adjustment = (
+    filter: PixelAdjustment["filter"],
+    amount: number,
+    fields: Partial<PixelAdjustment> = {},
+  ): PixelAdjustment => ({ kind: "adjustment", filter, amount, opacity: 1, ...fields });
+  const adjusted = (filter: PixelAdjustment["filter"], amount: number) =>
+    pixel([adjustment(filter, amount), image(BASE)]);
+
+  it("changes what lies beneath it by each filter function's own formula, in sRGB", async () => {
+    expect(await adjusted("brightness", 140)).toEqual([224, 112, 67, 255]);
+    expect(await adjusted("contrast", 60)).toEqual([147, 99, 80, 255]);
+    expect(await adjusted("saturate", 250)).toEqual([255, 58, 0, 255]);
+    expect(await adjusted("hue-rotate", -40)).toEqual([175, 70, 101, 255]);
+    expect(await adjusted("grayscale", 100)).toEqual([95, 95, 95, 255]);
+    expect(await adjusted("grayscale", 40)).toEqual([134, 86, 67, 255]);
+    expect(await adjusted("sepia", 100)).toEqual([133, 119, 93, 255]);
+    expect(await adjusted("invert", 30)).toEqual([141, 109, 96, 255]);
+  });
+
+  it("draws over what lies beneath it as a layer of those pixels would, in its mode at its opacity", async () => {
+    const contrast = { blend: "luminosity" } as const;
+    expect(await pixel([adjustment("contrast", 200, contrast), image(BASE)])).toEqual([137, 57, 25, 255]);
+    expect(await pixel([adjustment("contrast", 200, { ...contrast, opacity: 0.5 }), image(BASE)])).toEqual([
+      148, 68, 36, 255,
+    ]);
+    expect(await pixel([adjustment("invert", 100, { opacity: 0.5 }), image([255, 0, 0, 255])])).toEqual([
+      128, 128, 128, 255,
+    ]);
+  });
+
+  it("keeps a clear part clear, and lays its filtered copy over a part that shows through", async () => {
+    expect(await pixel([adjustment("invert", 100)])).toEqual([0, 0, 0, 0]);
+    expect(await pixel([adjustment("invert", 100), image([255, 0, 0, 128])])).toEqual([85, 170, 170, 192]);
+    expect(await pixel([adjustment("invert", 100, { opacity: 0.5 }), image([255, 0, 0, 128])])).toEqual([
+      153, 102, 102, 160,
+    ]);
+  });
+
+  it("reaches beneath a group that passes through, and stops at one that is isolated", async () => {
+    const drawn = (isolated: boolean) =>
+      composite(2, 1, [
+        { kind: "group", isolated, opacity: 1, layers: [adjustment("invert", 100), image([255, 0, 0, 255])] },
+        { pixels: solid([0, 0, 255, 255], 2), x: 0, y: 0, opacity: 1 },
+      ]);
+    expect([...(await drawn(false))]).toEqual([0, 255, 255, 255, 255, 255, 0, 255]);
+    expect([...(await drawn(true))]).toEqual([0, 255, 255, 255, 0, 0, 255, 255]);
   });
 });

@@ -1,12 +1,12 @@
 // A Canvas's markup (docs/protocol.md's "Canvases"): layers listed top first
 // in `<ol data-role="layers">`, each an image linked from a file elsewhere,
-// text, or a group listing its own.
+// text, an adjustment, or a group listing its own.
 //
-// A save patches the file's own text and re-serializes nothing. An element a
-// save didn't change keeps its bytes; an edited one keeps every attribute it
-// didn't change where and as it was written, unknown ones included. Only
-// `data-*` values, a text layer's text and what derives from them (styles,
-// each `<img>`, the stylesheet and the font faces) are ever rewritten.
+// A save patches the file's own text and re-serializes nothing: an element
+// it didn't change keeps its bytes, and an edited one every attribute it
+// didn't change, unknown ones included. Only `data-*` values, a text layer's
+// text and what derives from them (styles, each `<img>`, the stylesheet, the
+// font faces and the adjustments' filters) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { readWrittenPath } from "./relativeReference.ts";
@@ -104,7 +104,28 @@ export interface CanvasTextLayer extends LayerFields {
 /** What a text layer's file leaves out takes. */
 export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", align: "left" } as const;
 
-export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup;
+/** The filter functions an adjustment applies, by their CSS names. */
+export const ADJUSTMENT_FILTERS = [
+  "brightness",
+  "contrast",
+  "saturate",
+  "hue-rotate",
+  "grayscale",
+  "sepia",
+  "invert",
+] as const;
+export type AdjustmentFilter = (typeof ADJUSTMENT_FILTERS)[number];
+
+/** What lies beneath it, up to its nearest isolated group or the canvas,
+ * changed by one filter function: `amount` in percent, or in degrees for
+ * `hue-rotate`. */
+export interface CanvasAdjustmentLayer extends LayerFields {
+  kind: "adjustment";
+  filter: AdjustmentFilter;
+  amount: number;
+}
+
+export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
   version: string;
@@ -178,6 +199,14 @@ const TEXT_ATTRIBUTES = new Set([
   "data-color",
   "data-align",
 ]);
+const ADJUSTMENT_ATTRIBUTES = new Set([
+  "data-kind",
+  "data-name",
+  "data-opacity",
+  "data-visibility",
+  "data-blend",
+  "data-filter",
+]);
 const GROUP_ATTRIBUTES = new Set([
   "data-kind",
   "data-name",
@@ -195,6 +224,10 @@ const ISOLATION = /^(?:isolate|pass-through)$/;
 const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
+// A filter function as CSS writes it: an amount as a number or a percentage,
+// hue-rotate's in degrees.
+const AMOUNT_FILTER = /^(brightness|contrast|saturate|grayscale|sepia|invert)\((\d+(?:\.\d*)?|\.\d+)(%?)\)$/;
+const HUE_FILTER = /^hue-rotate\((-?(?:\d+(?:\.\d*)?|\.\d+))deg\)$/;
 
 interface LayerSource {
   start: number;
@@ -230,6 +263,10 @@ export interface ParsedCanvas extends CanvasFile {
     style?: { start: number; end: number };
     /** The font faces' `<style data-role="fonts">`. */
     fonts?: { start: number; end: number };
+    /** The adjustments' `<svg data-role="filters">`. */
+    filters?: { start: number; end: number };
+    /** Where the layer list's element ends. */
+    listEnd: number;
     headEnd?: number;
   };
 }
@@ -284,6 +321,8 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const undrawn: string[] = [];
   const sources: LayerSource[] = [];
   const read = readList(html, list, { problems, undrawn, sources });
+  const svg = root.querySelector('svg[data-role="filters"]');
+  const filters = written(html, svg) ? svg : undefined;
 
   return {
     version,
@@ -302,6 +341,8 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
       layers: sources,
       style: style && { start: style.range[0], end: style.range[1] },
       fonts: fonts && { start: fonts.range[0], end: fonts.range[1] },
+      filters: filters && { start: filters.range[0], end: filters.range[1] },
+      listEnd: list.range[1],
       headEnd: head && closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head"),
     },
   };
@@ -379,10 +420,11 @@ function readLayer(
   const name = named || fallback || `Layer ${key + 1}`;
   const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
   const refuse = (problem: string) => ({ problem, name });
-  if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text") {
+  if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text" && kind !== "adjustment") {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
   if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked });
+  if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
   const group = kind === "group";
   const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
@@ -508,6 +550,64 @@ function readText(
   };
 }
 
+// An adjustment layer's element as one, or why the host can't draw it.
+function readAdjustment(
+  tag: StartTag,
+  key: number,
+  read: {
+    name: string;
+    label: string;
+    refuse: (problem: string) => { problem: string; name: string };
+    marked: boolean;
+  },
+): CanvasAdjustmentLayer | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !ADJUSTMENT_ATTRIBUTES.has(a.name));
+  if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
+  if (read.marked) return refuse(`${label} holds markup, which this version of Pragma can't draw.`);
+  const opacity = (value(tag, "data-opacity") ?? "1").trim();
+  const visibility = (value(tag, "data-visibility") ?? "visible").trim();
+  const blend = (value(tag, "data-blend") ?? "normal").trim();
+  const cant = (attribute: string) =>
+    refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
+  if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant("data-opacity");
+  if (!VISIBILITY.test(visibility)) return cant("data-visibility");
+  if (!BLEND.test(blend) || blend === "plus-lighter") return cant("data-blend");
+  const written = value(tag, "data-filter");
+  if (written === undefined) return refuse(`${label} names no filter.`);
+  const filter = readFilter(written.trim());
+  if (!filter) return cant("data-filter");
+  return {
+    kind: "adjustment",
+    name: read.name,
+    opacity: Number(opacity),
+    ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
+    ...(visibility === "hidden" ? { hidden: true } : {}),
+    key,
+    ...filter,
+  };
+}
+
+// A filter function as written, or undefined for one this host can't draw:
+// grayscale, sepia and invert go no further than 100%.
+function readFilter(text: string): Pick<CanvasAdjustmentLayer, "filter" | "amount"> | undefined {
+  const hue = HUE_FILTER.exec(text);
+  if (hue) return { filter: "hue-rotate", amount: Number(hue[1]) };
+  const found = AMOUNT_FILTER.exec(text);
+  if (!found) return undefined;
+  const filter = found[1] as AdjustmentFilter;
+  const amount = found[3] ? Number(found[2]) : Number(found[2]) * 100;
+  const capped = filter === "grayscale" || filter === "sepia" || filter === "invert";
+  return capped && amount > 100 ? undefined : { filter, amount };
+}
+
+/** An adjustment's filter function as CSS writes it. */
+export function filterCss(layer: Pick<CanvasAdjustmentLayer, "filter" | "amount">): string {
+  return layer.filter === "hue-rotate"
+    ? `hue-rotate(${formatNumber(layer.amount)}deg)`
+    : `${layer.filter}(${formatNumber(layer.amount)}%)`;
+}
+
 /** The name a text layer goes by without one of its own: its first line
  * with words in it, shortened. */
 export function textName(text: string): string | undefined {
@@ -530,7 +630,7 @@ export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
  * shown, in groups that are shown. */
 export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer)[] {
   return layers.flatMap((layer) => {
-    if (layer.hidden) return [];
+    if (layer.hidden || layer.kind === "adjustment") return [];
     return layer.kind === "group" ? drawnLeaves(layer.layers) : [layer];
   });
 }
@@ -544,12 +644,22 @@ export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
   return layer.kind === undefined || layer.kind === "image";
 }
 
+/** Whether an adjustment among `layers` reaches what lies beneath them: one
+ * of them, or one in a group that passes through. */
+export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
+  return layers.some(
+    (layer) =>
+      layer.kind === "adjustment" || (layer.kind === "group" && !isIsolated(layer) && holdsAdjustment(layer.layers)),
+  );
+}
+
 /** The layers with each path they hold, an image's and a font file's, in
  * groups too, passed through `next`. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
   return layers.map((layer) => {
     if (layer.kind === "group") return { ...layer, layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text") return layer.font === undefined ? layer : { ...layer, font: next(layer.font) };
+    if (layer.kind === "adjustment") return layer;
     return { ...layer, src: next(layer.src) };
   });
 }
@@ -687,11 +797,112 @@ export function fontFaces(
 /** A group's inline `style`, empty for a pass-through one that is shown. A
  * pass-through group takes no stacking position, which would isolate it. */
 export function groupStyle(
-  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "hidden">,
+  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "hidden" | "layers">,
   stack: number | undefined,
 ): string {
-  if (isIsolated(group)) return drawing(group, stack).join("; ");
-  return group.hidden ? "visibility: hidden" : "";
+  if (!isIsolated(group)) return group.hidden ? "visibility: hidden" : "";
+  return [...backdropRoot(group.layers), ...drawing(group, stack)].join("; ");
+}
+
+// What stops an adjustment's backdrop at the canvas or an isolated group
+// holding it. A stacking context doesn't: without this the backdrop reaches
+// on into the page, or into what lies beneath the group.
+function backdropRoot(layers: readonly CanvasLayer[]): string[] {
+  return holdsAdjustment(layers) ? ["filter: opacity(1)"] : [];
+}
+
+/** An adjustment layer's inline `style`: a box the canvas's size whose
+ * backdrop filter draws it, in a blend mode through the SVG filter its
+ * `id` names, then its opacity, visibility and stacking position. A
+ * browser may not blend a backdrop-filtered element by `mix-blend-mode`, so
+ * it has none. */
+export function adjustmentStyle(
+  layer: Pick<CanvasAdjustmentLayer, "filter" | "amount" | "opacity" | "blend" | "hidden">,
+  stack: number,
+  width: number,
+  height: number,
+): string {
+  const blended = layer.blend !== undefined && layer.blend !== "normal";
+  return [
+    `width: ${width}px`,
+    `height: ${height}px`,
+    `backdrop-filter: ${blended ? `url('#${filterId(layer)}')` : filterCss(layer)}`,
+    ...drawing({ ...layer, blend: undefined }, stack),
+  ].join("; ");
+}
+
+// Named by what it draws, so two canvases on one page that hold the same
+// filter share an id without either drawing the other's.
+function filterId(layer: Pick<CanvasAdjustmentLayer, "filter" | "amount" | "blend">): string {
+  const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
+  return `adjustment-${layer.filter}-${amount}-${layer.blend ?? "normal"}`;
+}
+
+// The filter's color matrix, as Filter Effects Level 1 defines each function,
+// on unpremultiplied sRGB: one row a channel, the last column added.
+export function filterMatrix(filter: AdjustmentFilter, amount: number): number[][] {
+  const a = amount / 100;
+  const line = (slope: number, intercept: number) => [
+    [slope, 0, 0, intercept],
+    [0, slope, 0, intercept],
+    [0, 0, slope, intercept],
+  ];
+  if (filter === "brightness") return line(a, 0);
+  if (filter === "contrast") return line(a, 0.5 - 0.5 * a);
+  if (filter === "invert") return line(1 - 2 * a, a);
+  if (filter === "saturate") {
+    return [
+      [0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a, 0],
+      [0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a, 0],
+      [0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a, 0],
+    ];
+  }
+  if (filter === "hue-rotate") {
+    const cos = Math.cos((amount * Math.PI) / 180);
+    const sin = Math.sin((amount * Math.PI) / 180);
+    return [
+      [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928, 0],
+      [0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.14, 0.072 - cos * 0.072 - sin * 0.283, 0],
+      [0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072, 0],
+    ];
+  }
+  const g = 1 - a;
+  if (filter === "grayscale") {
+    return [
+      [0.2126 + 0.7874 * g, 0.7152 - 0.7152 * g, 0.0722 - 0.0722 * g, 0],
+      [0.2126 - 0.2126 * g, 0.7152 + 0.2848 * g, 0.0722 - 0.0722 * g, 0],
+      [0.2126 - 0.2126 * g, 0.7152 - 0.7152 * g, 0.0722 + 0.9278 * g, 0],
+    ];
+  }
+  return [
+    [0.393 + 0.607 * g, 0.769 - 0.769 * g, 0.189 - 0.189 * g, 0],
+    [0.349 - 0.349 * g, 0.686 + 0.314 * g, 0.168 - 0.168 * g, 0],
+    [0.272 - 0.272 * g, 0.534 - 0.534 * g, 0.131 + 0.869 * g, 0],
+  ];
+}
+
+/** The `<svg data-role="filters">` the adjustments in a blend mode other
+ * than normal derive, one filter each; none when no adjustment needs one.
+ * Each filters what lies beneath it, blends that over it in its mode as a
+ * layer would and keeps what lay beneath's coverage, so the element's own
+ * drawing over the backdrop composites it as a layer does. */
+export function adjustmentFilters(layers: readonly CanvasLayer[]): string | undefined {
+  const filters = new Map<string, string>();
+  for (const layer of everyLayer(layers)) {
+    if (layer.kind !== "adjustment" || !layer.blend || layer.blend === "normal") continue;
+    const values = filterMatrix(layer.filter, layer.amount)
+      .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
+      .map(formatNumber)
+      .join(" ");
+    const id = filterId(layer);
+    filters.set(
+      id,
+      `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="${values} 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="${layer.blend}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
+    );
+  }
+  if (!filters.size) return undefined;
+  const lines = [...filters.values()].map((filter) => `    ${filter}`).join("\n");
+  return `<svg data-role="filters" width="0" height="0" aria-hidden="true" style="position: absolute">\n${lines}\n  </svg>`;
 }
 
 function drawing(layer: Pick<CanvasLayer, "opacity" | "blend" | "hidden">, stack: number | undefined): string[] {
@@ -725,9 +936,10 @@ export function stackPositions(layers: readonly CanvasLayer[]): Map<CanvasLayer,
   return positions;
 }
 
-/** The layer list's inline `style`: the canvas's size. */
-export function listStyle(width: number, height: number): string {
-  return `width: ${width}px; height: ${height}px`;
+/** The layer list's inline `style`: the canvas's size, and what stops an
+ * adjustment's backdrop at the canvas when `layers` hold one. */
+export function listStyle(width: number, height: number, layers: readonly CanvasLayer[] = []): string {
+  return [`width: ${width}px`, `height: ${height}px`, ...backdropRoot(layers)].join("; ");
 }
 
 function formatNumber(n: number): string {
@@ -741,6 +953,12 @@ interface Writing {
   seen: Set<number>;
   stacks: Map<CanvasLayer, number>;
   canvasPath: string;
+  size: Size;
+}
+
+interface Size {
+  width: number;
+  height: number;
 }
 
 /** The file after `edit`, patched into the text `parsed` was read from, or
@@ -763,6 +981,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     seen: new Set(),
     stacks: stackPositions(edit.layers),
     canvasPath,
+    size: { width: edit.width, height: edit.height },
   };
   const content = listContent(writing, list, edit.layers);
   const ppi = edit.ppi === undefined ? parsed.ppi : (edit.ppi ?? undefined);
@@ -772,7 +991,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     ["data-height", String(edit.height), true],
     ["data-ppi", ppi === undefined ? undefined : String(ppi), ppi !== parsed.ppi],
     ["data-extent", infinite ? "infinite" : undefined, infinite !== (parsed.infinite === true)],
-    ["style", listStyle(edit.width, edit.height), true],
+    ["style", listStyle(edit.width, edit.height, edit.layers), true],
   ]);
 
   const edits: { start: number; end: number; text: string }[] = [
@@ -786,7 +1005,24 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
   }
   edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
+  edits.push(...filtersEdits(html, source, adjustmentFilters(edit.layers)));
   return applyEdits(html, edits);
+}
+
+// What puts `filters` after the layer list in place of the filters the file
+// has: in their place, else just after the list; none removes them.
+function filtersEdits(
+  html: string,
+  source: NonNullable<ParsedCanvas["source"]>,
+  filters: string | undefined,
+): { start: number; end: number; text: string }[] {
+  const held = source.filters;
+  if (held) {
+    if (filters === undefined) return [{ start: spaceBefore(html, held.start), end: held.end, text: "" }];
+    return html.slice(held.start, held.end) === filters ? [] : [{ ...held, text: filters }];
+  }
+  if (filters === undefined) return [];
+  return [{ start: source.listEnd, end: source.listEnd, text: `\n  ${filters}` }];
 }
 
 // What puts `faces` in the file's head in place of the font faces it has: in
@@ -850,7 +1086,8 @@ function listContent(writing: Writing, list: ListSource, layers: readonly Canvas
 
 function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): string {
   if (layer.key === undefined) {
-    return newLayerHtml(layer, writing.stacks, writing.canvasPath, indent, (each, at) => writeLayer(writing, each, at));
+    const { stacks, canvasPath, size } = writing;
+    return newLayerHtml(layer, { stacks, canvasPath, size }, indent, (each, at) => writeLayer(writing, each, at));
   }
   const from = writing.sources[layer.key];
   const was = writing.read.get(layer.key);
@@ -863,8 +1100,28 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     if (was.kind !== "text") throw new Error(`Layer ${layer.key} isn't text`);
     return patchText(writing, from, was, layer);
   }
-  if (was.kind === "text") throw new Error(`Layer ${layer.key} is text`);
+  if (layer.kind === "adjustment") {
+    if (was.kind !== "adjustment") throw new Error(`Layer ${layer.key} isn't an adjustment`);
+    return patchAdjustment(writing, from, was, layer);
+  }
+  if (was.kind === "text" || was.kind === "adjustment") throw new Error(`Layer ${layer.key} is ${was.kind}`);
   return patchLayer(writing, from, was as CanvasImageLayer, layer);
+}
+
+function patchAdjustment(
+  writing: Writing,
+  from: LayerSource,
+  was: CanvasAdjustmentLayer,
+  layer: CanvasAdjustmentLayer,
+): string {
+  const { html, size } = writing;
+  const element = html.slice(from.start, from.end);
+  const tag = patchTag(html, from.tag, [
+    ...drawingAttributes(layer, was),
+    ["data-filter", filterCss(layer), layer.filter !== was.filter || layer.amount !== was.amount],
+    ["style", adjustmentStyle(layer, writing.stacks.get(layer) ?? 1, size.width, size.height), true],
+  ]);
+  return applyEdits(element, [{ start: 0, end: from.tag.end - from.start, text: tag }]);
 }
 
 // The list's content with `items` in its layers' places: each gap between
@@ -1062,18 +1319,24 @@ export function imageSize(
   return { width: String(layer.width), height: String(layer.height) };
 }
 
+interface NewLayers {
+  stacks: Map<CanvasLayer, number>;
+  canvasPath: string;
+  size: Size;
+}
+
 // A new layer's element, its first line at `indent`: a group's own list
 // takes the lines after it, each of its layers written by `child`, so one
 // kept from the file keeps its text.
 function newLayerHtml(
   layer: CanvasLayer,
-  stacks: Map<CanvasLayer, number>,
-  canvasPath: string,
+  context: NewLayers,
   indent: string,
-  child: (layer: CanvasLayer, indent: string) => string = (each, at) =>
-    newLayerHtml(each, stacks, canvasPath, at, child),
+  child: (layer: CanvasLayer, indent: string) => string = (each, at) => newLayerHtml(each, context, at, child),
 ): string {
+  const { stacks, canvasPath } = context;
   if (layer.kind === "text") return newTextHtml(layer, stacks);
+  if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context);
   const attributes = layer.kind === "group" ? ['data-kind="group"'] : [];
   attributes.push(`data-name="${escapeHtml(layer.name)}"`);
   if (layer.kind !== "group") {
@@ -1095,6 +1358,20 @@ function newLayerHtml(
   const style = groupStyle(layer, stacks.get(layer));
   if (style) attributes.push(`style="${style}"`);
   return `<li ${attributes.join(" ")}>${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
+}
+
+function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLayers): string {
+  const attributes = [
+    'data-kind="adjustment"',
+    `data-name="${escapeHtml(layer.name)}"`,
+    `data-filter="${filterCss(layer)}"`,
+  ];
+  if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
+  if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
+  if (layer.hidden) attributes.push('data-visibility="hidden"');
+  const style = adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height);
+  attributes.push(`style="${escapeHtml(style)}"`);
+  return `<li ${attributes.join(" ")}></li>`;
 }
 
 function newTextHtml(layer: CanvasTextLayer, stacks: Map<CanvasLayer, number>): string {
@@ -1128,12 +1405,13 @@ export function newCanvasHtml(
   canvas: CanvasEdit & { name?: string; metadata?: readonly MetadataEntry[] },
   canvasPath: string,
 ): string {
-  const stacks = stackPositions(canvas.layers);
-  const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, stacks, canvasPath, "    ")}\n`).join("");
+  const context = { stacks: stackPositions(canvas.layers), canvasPath, size: canvas };
+  const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, context, "    ")}\n`).join("");
   const ppi = canvas.ppi ? ` data-ppi="${canvas.ppi}"` : "";
   const extent = canvas.infinite ? ' data-extent="infinite"' : "";
   const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}${extent}`;
   const faces = fontFaces(canvas.layers, canvasPath);
+  const filters = adjustmentFilters(canvas.layers);
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <head>
@@ -1147,8 +1425,8 @@ ${CANVAS_STYLESHEET}
 
 ${metadataBlock(canvas.metadata ? [...canvas.metadata] : [])}
 
-  <ol data-role="layers" ${size} style="${listStyle(canvas.width, canvas.height)}">
-${layers}  </ol>
+  <ol data-role="layers" ${size} style="${listStyle(canvas.width, canvas.height, canvas.layers)}">
+${layers}  </ol>${filters ? `\n  ${filters}` : ""}
 
 </body>
 </html>

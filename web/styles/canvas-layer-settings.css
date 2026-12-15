@@ -1,0 +1,138 @@
+/* The selected layer's settings in a canvas's Layers tab
+   (web/view/panes/canvasPane.ts), and the labeled fields, captions and
+   sliders the canvas's own settings share. */
+.canvas-layer-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.canvas-layer-settings > .canvas-section-toggle {
+  align-self: flex-start;
+  flex: none;
+}
+
+.canvas-layer-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-layer-settings-body > .btn {
+  align-self: flex-start;
+}
+
+.canvas-field {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+/* A text layer's and an adjustment's labels run longer: Line height,
+   Saturation. */
+.canvas-layer-settings-body.text .canvas-field,
+.canvas-layer-settings-body.adjustment .canvas-field {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+
+.canvas-text-input {
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+  user-select: text;
+}
+
+.canvas-text-color {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.canvas-field-label,
+.canvas-caption {
+  color: var(--text-muted);
+}
+
+.canvas-caption {
+  margin: 0;
+}
+
+.canvas-pair {
+  display: flex;
+  gap: 6px;
+}
+
+.canvas-pair label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.canvas-pair .form-input {
+  min-width: 0;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.canvas-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-slider input {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-slider output {
+  width: 3.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.canvas-slider-reset {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.canvas-slider-reset:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.canvas-slider-reset-glyph {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-rotate-ccw) center / contain no-repeat;
+}
+
+.canvas-linked {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.canvas-linked:hover {
+  color: var(--text-primary);
+}

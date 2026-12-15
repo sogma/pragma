@@ -13,7 +13,9 @@
 import type { CanvasFileResponse, CanvasLayerFont, CanvasLayerImage } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import type {
+  AdjustmentFilter,
   BlendMode,
+  CanvasAdjustmentLayer,
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
@@ -132,12 +134,51 @@ const CORNERS = [
 type LayerChange = Partial<
   Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "opacity" | "blend" | "hidden">
 > &
-  Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> & {
+  Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> &
+  Partial<Pick<CanvasAdjustmentLayer, "amount">> & {
     isolation?: CanvasGroup["isolation"];
   };
 
 const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
-  layer !== undefined && layer.kind !== "group" && layer.kind !== "text";
+  layer !== undefined && (layer.kind === undefined || layer.kind === "image");
+
+// A layer drawn by its own pixels, placed by its offset.
+const isPlaced = (layer: CanvasLayer | undefined): layer is CanvasImageLayer | CanvasTextLayer =>
+  isImage(layer) || layer?.kind === "text";
+
+// Each filter an adjustment applies, as + › Adjustment lists it: its slider's
+// range, the amount that changes nothing, and the one a new layer starts at.
+const ADJUSTMENTS: readonly {
+  filter: AdjustmentFilter;
+  label: string;
+  min: number;
+  max: number;
+  neutral: number;
+  start: number;
+}[] = [
+  { filter: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, start: 100 },
+  { filter: "contrast", label: "Contrast", min: 0, max: 200, neutral: 100, start: 100 },
+  { filter: "saturate", label: "Saturation", min: 0, max: 200, neutral: 100, start: 100 },
+  { filter: "hue-rotate", label: "Hue", min: -180, max: 180, neutral: 0, start: 0 },
+  { filter: "grayscale", label: "Grayscale", min: 0, max: 100, neutral: 0, start: 100 },
+  { filter: "sepia", label: "Sepia", min: 0, max: 100, neutral: 0, start: 100 },
+  { filter: "invert", label: "Invert", min: 0, max: 100, neutral: 0, start: 100 },
+];
+
+const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
+
+// An amount as a row and a slider show it: a percent, or degrees for a hue.
+function amountText(layer: Pick<CanvasAdjustmentLayer, "filter" | "amount">): string {
+  const amount = Math.round(layer.amount * 10) / 10;
+  if (layer.filter !== "hue-rotate") return `${amount}%`;
+  return `${amount < 0 ? `\u2212${-amount}` : amount}°`;
+}
+
+// Names joined as a sentence lists them, the rest counted past three.
+function listNames(names: readonly string[]): string {
+  const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
+  return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
+}
 
 const ALIGN_CHOICES: { value: TextAlign; label: string }[] = [
   { value: "left", label: "Left" },
@@ -172,11 +213,11 @@ function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): v
 
 // `list` with every layer moved by `dx`, `dy`, in groups too.
 function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number): CanvasLayer[] {
-  return list.map((layer) =>
-    layer.kind === "group"
-      ? { ...layer, layers: shiftLayers(layer.layers, dx, dy) }
-      : { ...layer, x: layer.x + dx, y: layer.y + dy },
-  );
+  return list.map((layer) => {
+    if (layer.kind === "group") return { ...layer, layers: shiftLayers(layer.layers, dx, dy) };
+    if (layer.kind === "adjustment") return layer;
+    return { ...layer, x: layer.x + dx, y: layer.y + dy };
+  });
 }
 
 // The tile whose ratio a size has, allowing for each side's rounding to
@@ -386,8 +427,13 @@ export function createCanvasPane(
   const sheet = el("style");
   const stage = el("div", "canvas-stage");
   const viewport = el("div", "canvas-viewport");
+  // The checker lies behind the canvas, not on it: the canvas's own
+  // background is part of what an adjustment filters.
+  const checker = el("div", "canvas-checker");
   const box = el("ol", "canvas-box");
   box.dataset.role = "layers";
+  // The adjustments' SVG filters, which their backdrop filters name.
+  const filters = el("div", "canvas-filters");
   const outline = el("div", "canvas-selection");
   outline.hidden = true;
   const handles = CORNERS.map((corner) => {
@@ -396,14 +442,14 @@ export function createCanvasPane(
     outline.append(handle);
     return handle;
   });
-  viewport.append(box, outline);
+  viewport.append(checker, box, outline);
   stage.append(viewport);
   const hint = el("p", "canvas-hint", "Drop an image here from the space, or add one in the Layers tab.");
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
   notice.hidden = true;
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
-  element.append(sheet, stage, hint, notice, zoom.element);
+  element.append(sheet, filters, stage, hint, notice, zoom.element);
 
   let view = { x: 0, y: 0, zoom: 1 };
   // Fitted until a gesture moves it: a fitted canvas fits again as the
@@ -583,8 +629,11 @@ export function createCanvasPane(
     // there. The file's own stylesheet clips them, and an unlayered sheet
     // beats every layer of the app's, so only the element's style can lift it.
     const infinite = isInfinite();
-    box.setAttribute("style", `${drawn.listStyle(width, height)}${infinite ? "; overflow: visible" : ""}`);
+    box.setAttribute("style", `${drawn.listStyle(width, height, tree)}${infinite ? "; overflow: visible" : ""}`);
     box.classList.toggle("canvas-box-infinite", infinite);
+    checker.hidden = infinite;
+    // Built from the parsed numbers and names, never from the file's text.
+    filters.innerHTML = drawn.adjustmentFilters(tree) ?? "";
     element.classList.toggle("dot-grid", infinite);
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
@@ -603,6 +652,13 @@ export function createCanvasPane(
           const inner = el("ol");
           inner.append(...items(layer.layers, at));
           item.append(inner);
+          return item;
+        }
+        if (layer.kind === "adjustment") {
+          // It covers the canvas but takes no press: the layers under it do.
+          item.classList.remove("nopan");
+          item.dataset.kind = "adjustment";
+          item.setAttribute("style", drawn.adjustmentStyle(layer, stacks.get(layer) ?? 1, width, height));
           return item;
         }
         if (layer.kind === "text") {
@@ -774,7 +830,7 @@ export function createCanvasPane(
   // group's, around every layer it draws. `at` stands in for a layer's
   // offset while it is dragged.
   function boundsOf(layer: CanvasLayer, where: LayerPath, at?: { x: number; y: number }): DOMRect | undefined {
-    if (layer.hidden) return undefined;
+    if (layer.hidden || layer.kind === "adjustment") return undefined;
     if (layer.kind !== "group") {
       const size = sizeOf(layer, where);
       return size && new DOMRect(at?.x ?? layer.x, at?.y ?? layer.y, size.width, size.height);
@@ -850,14 +906,13 @@ export function createCanvasPane(
     const current = selectedLayer();
     const onSelected =
       selected &&
-      current &&
-      current.kind !== "group" &&
+      isPlaced(current) &&
       drawnNodes().some((node) => node.layer === current) &&
       covers(current, selected, event);
     const at = onSelected ? selected : layerAt(event);
     const layer = at && layerAtPath(layers, at);
     const item = at && stageItems.get(pathKey(at));
-    if (!at || !layer || layer.kind === "group" || !item) return;
+    if (!at || !isPlaced(layer) || !item) return;
     const drawn = format;
     const stack = drawn.stackPositions(layers).get(layer) ?? 1;
     const start = { x: event.clientX, y: event.clientY };
@@ -1043,7 +1098,7 @@ export function createCanvasPane(
     const walk = (list: readonly CanvasLayer[], parent: LayerPath): void => {
       list.forEach((layer, index) => {
         const at = [...parent, index];
-        if (layer.hidden || (isImage(layer) && !imageOf(layer))) return;
+        if (layer.hidden || (isImage(layer) && !imageOf(layer)) || layer.kind === "adjustment") return;
         if (layer.kind === "group") {
           walk(layer.layers, at);
           return;
@@ -1242,6 +1297,31 @@ export function createCanvasPane(
     startTyping(at, true);
   }
 
+  // "Saturation", then "Saturation 2" and on.
+  function freeName(base: string): string {
+    const taken = takenNames();
+    if (!taken.has(entryNameKey(base))) return base;
+    let n = 2;
+    while (taken.has(entryNameKey(`${base} ${n}`))) n++;
+    return `${base} ${n}`;
+  }
+
+  // Above the selected layer, so it changes what that layer draws first.
+  function addAdjustment(filter: AdjustmentFilter): void {
+    if (!canEdit()) return;
+    const kind = adjustmentOf(filter);
+    const layer: CanvasAdjustmentLayer = {
+      kind: "adjustment",
+      name: freeName(kind.label),
+      filter,
+      amount: kind.start,
+      opacity: 1,
+    };
+    const at = selected && selectedLayer() ? selected : [0];
+    commit(insertAt(layers, at, layer));
+    select(at);
+  }
+
   function addImage(anchor: HTMLElement = addButton): void {
     if (!path || !canEdit()) return;
     deps.pickImage(anchor, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
@@ -1309,9 +1389,15 @@ export function createCanvasPane(
       anchor: addButton,
       ariaLabel: "Add a layer",
       items: [
-        { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton) },
-        { label: "Text", glyph: "var(--icon-text-layer)", run: addText },
-        { label: "Group", glyph: "var(--icon-folder)", run: newGroup },
+        { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton), group: "layer" },
+        { label: "Text", glyph: "var(--icon-text-layer)", run: addText, group: "layer" },
+        {
+          label: "Adjustment",
+          glyph: "var(--icon-adjustment)",
+          group: "layer",
+          submenu: ADJUSTMENTS.map(({ filter, label }) => ({ label, run: () => addAdjustment(filter) })),
+        },
+        { label: "Group", glyph: "var(--icon-folder)", run: newGroup, group: "group" },
       ],
     });
   });
@@ -1321,6 +1407,7 @@ export function createCanvasPane(
     if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
     return [
       layer.kind === "group" && format?.isIsolated(layer) ? "Isolated" : "",
+      layer.kind === "adjustment" ? amountText(layer) : "",
       layer.blend && layer.blend !== "normal" ? blendName(layer.blend) : "",
       layer.opacity < 1 ? `${Math.round(layer.opacity * 100)}%` : "",
     ]
@@ -1388,6 +1475,11 @@ export function createCanvasPane(
   }
 
   function thumbOf(layer: CanvasLayer): HTMLElement {
+    if (layer.kind === "adjustment") {
+      const thumb = el("span", "canvas-layer-thumb adjustment");
+      thumb.append(el("span", "canvas-layer-adjustment-glyph"));
+      return thumb;
+    }
     if (layer.kind === "group") {
       const thumb = el("span", "canvas-layer-thumb group");
       thumb.append(el("span", "canvas-layer-group-glyph"));
@@ -1641,6 +1733,7 @@ export function createCanvasPane(
     const modes = BLEND_GROUPS.flatMap(([family, each]) =>
       each.map(([mode, name]) => ({ value: mode, label: name, group: family })),
     );
+    if (layer?.kind === "adjustment") return modes.filter((mode) => mode.value !== "plus-lighter");
     if (layer?.kind !== "group") return modes;
     const through = { value: "pass-through", label: "Pass through", group: "Pass through" };
     return [{ ...through, disabled: () => layer.opacity < 1 }, ...modes];
@@ -1874,6 +1967,53 @@ export function createCanvasPane(
     return [];
   }
 
+  // The layers an adjustment changes: those under it, shown, as far as the
+  // nearest isolated group, past the end of each group that passes through.
+  function changedBy(at: LayerPath): string[] {
+    const names: string[] = [];
+    for (let depth = at.length; depth > 0; depth--) {
+      const parent = at.slice(0, depth - 1);
+      const holder = parent.length ? layerAtPath(layers, parent) : undefined;
+      const list = holder?.kind === "group" ? holder.layers : layers;
+      for (const layer of list.slice(at[depth - 1] + 1)) {
+        if (!layer.hidden && layer.kind !== "adjustment") names.push(layer.name);
+      }
+      if (holder?.kind === "group" && format?.isIsolated(holder)) break;
+    }
+    return names;
+  }
+
+  // Drawn as it moves, saved where it stops; Reset goes back to the amount
+  // that changes nothing.
+  function adjustmentSettings(at: LayerPath, layer: CanvasAdjustmentLayer): HTMLElement[] {
+    const kind = adjustmentOf(layer.filter);
+    const slider = el("div", "canvas-slider");
+    const input = el("input", "settings-slider");
+    input.type = "range";
+    input.min = String(kind.min);
+    input.max = String(kind.max);
+    input.step = "1";
+    input.value = String(layer.amount);
+    input.setAttribute("aria-label", kind.label);
+    input.disabled = !canEdit();
+    const output = el("output", "", amountText(layer));
+    input.addEventListener("input", () => {
+      const amount = Number(input.value);
+      output.textContent = amountText({ filter: layer.filter, amount });
+      drawStage(replaceAt(layers, at, { ...layer, amount }));
+    });
+    input.addEventListener("change", () => changeLayer(at, { amount: Number(input.value) }));
+    const reset = iconButton("canvas-slider-reset", `Reset ${kind.label}`);
+    reset.append(el("span", "canvas-slider-reset-glyph"));
+    reset.disabled = !canEdit() || layer.amount === kind.neutral;
+    reset.addEventListener("click", () => changeLayer(at, { amount: kind.neutral }));
+    slider.append(input, output, reset);
+    const names = changedBy(at);
+    const below = names.length === 1 ? "the layer below it" : "the layers below it";
+    const caption = names.length ? `Changes ${listNames(names)}, ${below}.` : "Nothing below it to change.";
+    return [field(kind.label, slider), el("p", "canvas-caption", caption)];
+  }
+
   function textSettings(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
     const text = el("textarea", "form-input canvas-text-input");
     text.value = layer.text;
@@ -1956,13 +2096,16 @@ export function createCanvasPane(
     }
     settings.hidden = false;
     settingsBody.classList.toggle("text", !showingCanvas && layer?.kind === "text");
+    settingsBody.classList.toggle("adjustment", !showingCanvas && layer?.kind === "adjustment");
     settingsHeading.textContent = showingCanvas
       ? "Canvas"
       : layer?.kind === "group"
         ? "Group"
         : layer?.kind === "text"
           ? "Text"
-          : "Layer";
+          : layer?.kind === "adjustment"
+            ? "Adjustment"
+            : "Layer";
     if (showingCanvas) {
       if (settingsBody.firstChild !== canvasFields) settingsBody.replaceChildren(canvasFields);
       drawCanvasFields();
@@ -1981,6 +2124,10 @@ export function createCanvasPane(
     }
     if (layer.kind === "text") {
       settingsBody.replaceChildren(...textSettings(at, layer));
+      return;
+    }
+    if (layer.kind === "adjustment") {
+      settingsBody.replaceChildren(...adjustmentSettings(at, layer));
       return;
     }
     const image = imageOf(layer);
@@ -2131,7 +2278,7 @@ export function createCanvasPane(
     const layer = match.value ? layerAtPath(layers, parsePath(match.value)) : undefined;
     const size = layer && sizeOf(layer);
     match.value = "";
-    if (layer && layer.kind !== "group" && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
+    if (isPlaced(layer) && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
   });
 
   const infiniteSwitch = createSwitch("Infinite", false, (on) => setInfinite(on));
@@ -2255,14 +2402,16 @@ export function createCanvasPane(
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
     const nodes = layerNodes(layers);
-    const count = (kind: "image" | "text" | "group") =>
+    const count = (kind: "image" | "text" | "group" | "adjustment") =>
       nodes.filter(({ layer }) => (kind === "image" ? isImage(layer) : layer.kind === kind)).length;
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     const texts = count("text");
+    const adjustments = count("adjustment");
     const groups = count("group");
     const drawn = [
       plural(count("image"), "image", "images"),
       ...(texts ? [plural(texts, "text", "texts")] : []),
+      ...(adjustments ? [plural(adjustments, "adjustment", "adjustments")] : []),
       ...(groups ? [plural(groups, "group", "groups")] : []),
     ].join(", ");
     appendMetaRow(info.body, "Layers", undrawn ? `${drawn}, ${undrawn} Pragma can't draw` : drawn);

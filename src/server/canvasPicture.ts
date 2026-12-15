@@ -378,6 +378,10 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       stack.push({ kind: "text", text: words, fonts, size, lineHeight, color, align, width, x, y, opacity, blend });
       continue;
     }
+    if (layer.kind === "adjustment") {
+      stack.push({ kind: "adjustment", filter: layer.filter, amount: layer.amount, opacity: layer.opacity, blend });
+      continue;
+    }
     const image = found.images.get(layer);
     if (!image) continue;
     const { width, height } = layer.width !== undefined && layer.height !== undefined ? layer : (image.size ?? {});
