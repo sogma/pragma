@@ -18,6 +18,7 @@ import {
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
+import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 
@@ -1935,5 +1936,145 @@ describe("selecting, deleting and taking edits back", () => {
 
     pane.keyEdit("undo");
     expect(viewport.style.transform).toBe(before);
+  });
+});
+
+describe("a layer's menu", () => {
+  const SALE: CanvasTextLayer = {
+    kind: "text",
+    name: "Sale",
+    text: "Sale",
+    x: 0,
+    y: 0,
+    width: 50,
+    size: 20,
+    lineHeight: 1.2,
+    color: "#000000",
+    align: "left",
+    opacity: 1,
+    font: "fonts/Display.woff2",
+  };
+  const { font: _, ...PLAIN } = { ...SALE, name: "Plain" };
+  const LOOK: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Look",
+    filter: "lut",
+    lut: "looks/warm.cube",
+    opacity: 1,
+  };
+  const FILM: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Film",
+    filter: "lut",
+    lut: "panchromatic",
+    opacity: 1,
+  };
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  const GONE = layer({ name: "Gone", src: "art/gone.png" });
+  const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
+  const OWN = { own: ["Rename…", "Duplicate"], after: ["Delete"] };
+  type SetUp = ReturnType<typeof setup>;
+  interface Row {
+    label: string;
+    run(): void;
+  }
+
+  // What a right-click on the row named `name` opened, if anything.
+  const menuAt = ({ pane, deps }: SetUp, name: string) => {
+    const row = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
+      (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
+    );
+    if (!row) throw new Error(`no row ${name}`);
+    deps.contextMenu.open.mockClear();
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const options = deps.contextMenu.open.mock.calls.at(-1)?.[0];
+    const labels = (items?: Row[]) => items?.map((item) => item.label);
+    return (
+      options && { own: labels(options.items), after: labels(options.itemsAfter), menu: options.menu, arg: options.arg }
+    );
+  };
+  const selectedRow = ({ pane }: SetUp) =>
+    pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+
+  it("adds the file chips' rows for the image, font file or LUT file a layer links, and none where it links none", async () => {
+    const setUp = setup(
+      newCanvasHtml({ width: 100, height: 80, layers: [TOP, SALE, PLAIN, LOOK, FILM, WARM, GONE, THINGS] }, PATH),
+      BOTH,
+      undefined,
+      {
+        fonts: { "fonts/Display.woff2": { path: "fonts/Display.woff2", version: "f1" } },
+        luts: { "looks/warm.cube": { path: "looks/warm.cube", version: "w1" } },
+      },
+    );
+    await setUp.open();
+    const chip = (file: string) => ({ ...OWN, menu: FILE_CHIP_MENU, arg: { file } });
+    expect(menuAt(setUp, "Top")).toEqual(chip("art/top.png"));
+    expect(menuAt(setUp, "Sale")).toEqual(chip("fonts/Display.woff2"));
+    expect(menuAt(setUp, "Look")).toEqual(chip("looks/warm.cube"));
+    for (const name of ["Plain", "Film", "Warm", "Gone", "Things"]) {
+      expect(menuAt(setUp, name)).toEqual({ ...OWN, menu: undefined, arg: undefined });
+    }
+  });
+
+  it("offers only the linked file's rows on a read-only canvas, and no menu for a layer linking none", async () => {
+    const readOnly = `<!DOCTYPE html>
+<html data-format="canvas" data-format-version="1.0">
+<body>
+  <ol data-role="layers" data-width="4" data-height="4">
+    <li data-name="Shadow" data-src="art/top.png" data-filter="blur(2px)"></li>
+    <li data-name="Under" data-src="art/under.png"></li>
+    <li data-name="Gone" data-src="art/gone.png"></li>
+  </ol>
+</body>
+</html>
+`;
+    const setUp = setup(readOnly, { "art/under.png": BOTH["art/under.png"] });
+    await setUp.open();
+    expect(setUp.pane.canEdit()).toBe(false);
+    expect(menuAt(setUp, "Under")).toEqual({
+      own: [],
+      after: undefined,
+      menu: FILE_CHIP_MENU,
+      arg: { file: "art/under.png" },
+    });
+    expect(menuAt(setUp, "Gone")).toBeUndefined();
+  });
+
+  it("opens from the stage on the selected layer under the pointer, else the top one there, and Rename… types in the Layers tab", async () => {
+    const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
+    const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers: [OVER, BENEATH] }, PATH), BOTH);
+    await setUp.open();
+    const { pane, deps, group } = setUp;
+    const checker = pane.element.querySelector(".canvas-checker") as HTMLElement;
+    const rightClick = (target: Element, x: number, y: number) => {
+      deps.contextMenu.open.mockClear();
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      target.dispatchEvent(event);
+      return { taken: event.defaultPrevented, arg: deps.contextMenu.open.mock.calls.at(-1)?.[0].arg };
+    };
+
+    checker.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 50, clientY: 50 }));
+    expect(selectedRow(setUp)).toBe("Beneath");
+    expect(rightClick(checker, 30, 30)).toEqual({ taken: true, arg: { file: "art/under.png" } });
+    expect(selectedRow(setUp)).toBe("Beneath");
+
+    expect(rightClick(checker, 10, 10)).toEqual({ taken: true, arg: { file: "art/top.png" } });
+    expect(selectedRow(setUp)).toBe("Over");
+    deps.contextMenu.open.mock.calls
+      .at(-1)?.[0]
+      .items.find((item: Row) => item.label === "Rename…")
+      ?.run();
+    expect(group.showLayers).toHaveBeenCalled();
+    const field = pane.layers?.querySelector<HTMLInputElement>(".canvas-layer-rename");
+    expect(document.activeElement).toBe(field);
+    expect(field?.value).toBe("Over");
+
+    expect(rightClick(checker, 90, 70)).toEqual({ taken: false, arg: undefined });
+    expect(deps.contextMenu.open).not.toHaveBeenCalled();
+
+    pane.addText();
+    expect(rightClick(setUp.stage()[0], 1, 1)).toEqual({ taken: false, arg: undefined });
+    expect(deps.contextMenu.open).not.toHaveBeenCalled();
   });
 });

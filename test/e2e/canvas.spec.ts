@@ -428,7 +428,19 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   const text = fileText(root, canvasPath);
   const menu = (label: string) => page.locator(".context-menu button", { hasText: label });
 
+  // The image the layer links brings the file chips' rows, Delete still last.
+  const layerMenu = page.getByRole("menu", { name: "Layer" });
   await rows.first().click({ button: "right" });
+  await expect(layerMenu.getByRole("menuitem")).toHaveText([
+    "Rename…",
+    "Duplicate",
+    "Open",
+    "Open in new tab",
+    "Open to the side",
+    "Reveal in space",
+    "Delete",
+  ]);
+  await expect(layerMenu.getByText("Copy path")).toBeVisible();
   await menu("Rename…").click();
   const field = page.locator("#inspector-layers .canvas-layer-rename");
   await expect(field).toBeFocused();
@@ -457,6 +469,15 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await expect(names).toHaveText(["Spot", "Side"]);
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
   await expect.poll(text, { timeout: 10_000 }).not.toContain("Spot 2");
+
+  // A right-click on the stage selects the layer there and opens its menu.
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  await page.mouse.click(at.x + 2 * zoom, at.y + 30 * zoom, { button: "right" });
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await layerMenu.getByRole("menuitem", { name: "Open", exact: true }).click();
+  await expect(page.locator('.editor-tab[aria-selected="true"] .editor-tab-label')).toHaveText("side");
 });
 
 test("selects no layer from empty stage, deletes the one clicked with Delete, and takes that back with Undo and Redo", async ({

@@ -71,6 +71,7 @@ import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
+import { FILE_CHIP_MENU } from "../../lib/fileChip.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
@@ -1019,13 +1020,7 @@ export function createCanvasPane(
     if (!(event.target as Element).closest(".canvas-box li")) return;
     if (editing?.item.contains(event.target as Node)) return;
     stopTyping();
-    const current = selectedLayer();
-    const onSelected =
-      selected &&
-      isPlaced(current) &&
-      drawnNodes().some((node) => node.layer === current) &&
-      covers(current, selected, event);
-    const at = onSelected ? selected : layerAt(event);
+    const at = pressedLayer(event);
     const layer = at && layerAtPath(layers, at);
     const item = at && stageItems.get(pathKey(at));
     if (!at || !isPlaced(layer) || !item) return;
@@ -1064,6 +1059,29 @@ export function createCanvasPane(
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
+  });
+
+  // The selected layer where it's under the pointer, though another covers
+  // it, so a press or a right-click on the selection keeps it; else the top
+  // layer there.
+  function pressedLayer(event: MouseEvent): LayerPath | undefined {
+    const current = selectedLayer();
+    const onSelected =
+      selected &&
+      isPlaced(current) &&
+      drawnNodes().some((node) => node.layer === current) &&
+      covers(current, selected, event);
+    return onSelected ? selected : layerAt(event);
+  }
+
+  // Text being typed in keeps the browser's own menu.
+  stage.addEventListener("contextmenu", (event) => {
+    if (editing?.item.contains(event.target as Node)) return;
+    const at = format && pressedLayer(event);
+    if (!at) return;
+    event.preventDefault();
+    if (!samePath(at, selected)) select(at);
+    openLayerMenu(at, { x: event.clientX, y: event.clientY });
   });
 
   // A drag on a corner scales the selected layer from the corner across from
@@ -1804,17 +1822,47 @@ export function createCanvasPane(
     event.preventDefault();
     const at = rowPath(row);
     if (!samePath(at, selected)) select(at);
-    if (!canEdit()) return;
-    deps.contextMenu.open({
-      at: { x: event.clientX, y: event.clientY },
-      ariaLabel: "Layer",
-      items: [
-        { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => startRename(at) },
-        { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
-        { label: "Delete", glyph: "var(--icon-trash)", group: "layer", danger: true, run: () => deleteLayer(at) },
-      ],
-    });
+    openLayerMenu(at, { x: event.clientX, y: event.clientY });
   });
+
+  // The layer's own rows where the canvas can change, and the file chips'
+  // rows for the file it links where the space holds it, read-only or not.
+  // Delete rides in `itemsAfter`: only there does a destructive row move
+  // below a registered menu's rows.
+  function openLayerMenu(at: LayerPath, point: { x: number; y: number }): void {
+    const layer = layerAtPath(layers, at);
+    const file = layer && linkedFile(layer);
+    const editable = canEdit();
+    if (!layer || (!editable && file === undefined)) return;
+    deps.contextMenu.open({
+      at: point,
+      ariaLabel: "Layer",
+      items: editable
+        ? [
+            { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => renameShown(at) },
+            { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
+          ]
+        : [],
+      ...(file !== undefined && { menu: FILE_CHIP_MENU, arg: { file } }),
+      ...(editable && {
+        itemsAfter: [
+          { label: "Delete", glyph: "var(--icon-trash)", group: "layer", danger: true, run: () => deleteLayer(at) },
+        ],
+      }),
+    });
+  }
+
+  function linkedFile(layer: CanvasLayer): string | undefined {
+    if (layer.kind === "text") return fontOf(layer)?.path;
+    if (layer.kind === "adjustment") return layer.filter === "lut" ? lutFileOf(layer)?.path : undefined;
+    return imageOf(layer)?.path;
+  }
+
+  // A rename asked from the stage types in the Layers tab's row.
+  function renameShown(at: LayerPath): void {
+    group.showLayers();
+    startRename(at);
+  }
 
   // Up and Down step through the rows shown; Left folds a group or steps
   // out to the one holding the layer, Right opens a group or steps into it.
