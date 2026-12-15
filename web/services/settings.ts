@@ -197,6 +197,23 @@ export const inspectorHeight = createSizeSetting("pragma:inspector-height");
 export const consoleHeight = createSizeSetting("pragma:console-height");
 export const editorSplit = createSizeSetting("pragma:editor-split", 1);
 
+// The size the last canvas was given, which a blank canvas opens at. Per
+// browser, as a panel's size is; absent until a canvas is sized.
+const CANVAS_SIZE_KEY = "pragma:canvas-size";
+const storedCanvasSize = /^([1-9]\d*)x([1-9]\d*)$/.exec(localStorage.getItem(CANVAS_SIZE_KEY) ?? "");
+const canvasSizeEmitter = new Emitter<{ width: number; height: number } | undefined>(
+  storedCanvasSize ? { width: Number(storedCanvasSize[1]), height: Number(storedCanvasSize[2]) } : undefined,
+);
+export const lastCanvasSize: Setting<{ width: number; height: number } | undefined> = {
+  get: () => canvasSizeEmitter.get(),
+  set(value): void {
+    if (value === undefined) localStorage.removeItem(CANVAS_SIZE_KEY);
+    else localStorage.setItem(CANVAS_SIZE_KEY, `${value.width}x${value.height}`);
+    canvasSizeEmitter.set(value);
+  },
+  subscribe: (listener) => canvasSizeEmitter.subscribe(listener),
+};
+
 // The Space panel's sections under the tree: whether each is open, and the
 // height a drag left it at. Closed by default.
 export const tagsSectionOpen = createBooleanSetting("pragma:tags-section-open", (stored) => stored === "true");

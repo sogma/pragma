@@ -23,6 +23,7 @@ import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { flash, unflash } from "../lib/flash.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
+import type { ReadoutAction } from "../services/editorPanes.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ConsoleEntryLevel } from "../services/modelConsole.ts";
@@ -78,8 +79,8 @@ export interface Statusbar {
   /** A pane's own line in the count's place: what it shows, such as a folder
    * view's folders and files, or what its last action did, such as which note
    * a Class's edit was saved in. A count reported since the last clear
-   * wins over it. */
-  setReadout(text: string): void;
+   * wins over it. With `action`, a click on it runs that. */
+  setReadout(text: string, action?: ReadoutAction): void;
   /** What an action did when nothing else on screen shows it, in the count's
    * place over the count and readout, flashed since the action was taken
    * elsewhere. It holds until the tab changes, the pane reports a count or
@@ -200,8 +201,10 @@ function buildBar() {
   const path = element("div", "editor-statusbar-path");
   const notices = NOTICES.map(notice);
   const wordCount = element("div", "editor-statusbar-wordcount");
+  const readout = element("button", "editor-statusbar-readout");
+  readout.type = "button";
   root.append(nav, path, ...notices.map((shown) => shown.button), wordCount);
-  return { root, back, forward, path, notices, wordCount };
+  return { root, back, forward, path, notices, wordCount, readout };
 }
 
 export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators): Statusbar {
@@ -220,6 +223,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   let count: { words: number; chars: number } | undefined;
   let countWordsOnly = false;
   let readout: string | undefined;
+  let readoutAction: ReadoutAction | undefined;
   // A count or readout ends it only when different: a pane reports the same
   // one again on every draw, the draw the announced action caused among them.
   let announcement: string | undefined;
@@ -449,6 +453,12 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   }
 
   function drawCount(): void {
+    if (announcement === undefined && !count && readout && readoutAction) {
+      elements.readout.textContent = readout;
+      elements.readout.dataset.tooltip = readoutAction.label;
+      if (elements.wordCount.firstChild !== elements.readout) elements.wordCount.replaceChildren(elements.readout);
+      return;
+    }
     elements.wordCount.textContent = announcement ?? (count ? formatWordCount(count, countWordsOnly) : (readout ?? ""));
   }
 
@@ -466,6 +476,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   }
 
   elements.back.addEventListener("click", () => deps.go("back"));
+  elements.readout.addEventListener("click", () => readoutAction?.run());
   elements.forward.addEventListener("click", () => deps.go("forward"));
   for (const shown of elements.notices) {
     shown.button.addEventListener("click", () => {
@@ -494,12 +505,14 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     clearWordCount() {
       count = undefined;
       readout = undefined;
+      readoutAction = undefined;
       endAnnouncement();
       drawCount();
     },
-    setReadout(text) {
+    setReadout(text, action) {
       if (text !== readout) endAnnouncement();
       readout = text;
+      readoutAction = action;
       drawCount();
     },
     // Fitted on its own, not left to a resize: once the path has given all

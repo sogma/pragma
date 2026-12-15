@@ -983,6 +983,7 @@ ol[data-role="layers"] > li > img { display: block; max-width: none; }
 - **`<head><title>`** is its display name, and **`<dl data-role="metadata">`** holds its [metadata](#metadata).
 - **The first `<style>` in `<head>`** is the stylesheet above, the same text in every canvas.
 - **`<ol data-role="layers">`** is the canvas: `data-width` and `data-height` its size in whole pixels, each `<li>` a layer, top layer first.
+- **`data-ppi`** on the list, when written, is the whole number of pixels per inch it prints at. It sets a print size and changes no pixel.
 
 #### Canvas layers
 

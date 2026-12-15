@@ -31,6 +31,12 @@ describe("reading a canvas", () => {
     ]);
   });
 
+  it("reads the resolution it prints at, when written", () => {
+    expect(made([BEACH]).ppi).toBeUndefined();
+    const canvas = parseCanvasFile(newCanvasHtml({ width: 10, height: 10, ppi: 300, layers: [] }, PATH));
+    expect([canvas?.ppi, canvas?.readOnly]).toEqual([300, undefined]);
+  });
+
   it("reads blank text as a new canvas and other text as none", () => {
     expect(parseCanvasFile("  \n")?.layers).toEqual([]);
     expect(parseCanvasFile("<html data-format='table'></html>")).toBeUndefined();
@@ -56,8 +62,11 @@ describe("reading a canvas", () => {
     );
     expect(parseCanvasFile(page('<li data-src="a.png" data-x="1.5"></li>'))?.readOnly).toContain("data-x");
     expect(parseCanvasFile(page("", 'data-width="10"'))?.readOnly).toBe("Its size isn't two whole numbers of pixels.");
-    expect(parseCanvasFile(page("", 'data-width="10" data-height="10" data-ppi="300"'))?.readOnly).toContain(
-      "data-ppi",
+    expect(parseCanvasFile(page("", 'data-width="10" data-height="10" data-background="white"'))?.readOnly).toBe(
+      "Its layer list uses data-background, which this version of Pragma can't draw.",
+    );
+    expect(parseCanvasFile(page("", 'data-width="10" data-height="10" data-ppi="72.5"'))?.readOnly).toBe(
+      'Its layer list sets data-ppi to "72.5", which this version of Pragma can\'t read.',
     );
     const newer = page("").replace('data-format="canvas"', 'data-format="canvas" data-format-version="2.0"');
     expect(parseCanvasFile(newer)?.readOnly).toContain("version 2.0");
@@ -164,6 +173,21 @@ describe("writing a canvas", () => {
     expect(writeCanvas(blank, { width: 10, height: 20, layers: [] }, PATH)).toBe(
       newCanvasHtml({ width: 10, height: 20, layers: [] }, PATH),
     );
+  });
+
+  it("adds, changes and clears data-ppi, and keeps it when an edit leaves it out", () => {
+    const canvas = made([BEACH]);
+    const set = writeCanvas(canvas, { ...canvas, ppi: 300 }, PATH);
+    expect(lineDiff(canvas.html, set)).toEqual([
+      [
+        '  <ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px">',
+        '  <ol data-role="layers" data-width="900" data-height="1200" data-ppi="300" style="width: 900px; height: 1200px">',
+      ],
+    ]);
+    const read = parseCanvasFile(set) as ParsedCanvas;
+    expect(writeCanvas(read, { ...read, ppi: 150 }, PATH)).toBe(set.replace('"300"', '"150"'));
+    expect(writeCanvas(read, { width: 900, height: 1200, layers: read.layers }, PATH)).toBe(set);
+    expect(writeCanvas(read, { ...read, ppi: null }, PATH)).toBe(canvas.html);
   });
 
   it("puts the stylesheet back when it was changed or left out", () => {

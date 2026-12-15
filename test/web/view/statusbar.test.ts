@@ -327,6 +327,21 @@ describe("the status bar's count", () => {
     expect(count.textContent).toBe("");
   });
 
+  it("makes a readout with an action a button that runs it, and plain text again without", () => {
+    const { statusbar, count } = setup();
+    const run = vi.fn();
+    statusbar.setReadout("2 layers · 1920 × 1080", { label: "Canvas size", run });
+    const button = count.querySelector<HTMLButtonElement>("button.editor-statusbar-readout");
+    expect([button?.textContent, button?.dataset.tooltip]).toEqual(["2 layers · 1920 × 1080", "Canvas size"]);
+    button?.click();
+    expect(run).toHaveBeenCalledOnce();
+
+    statusbar.announce("Exported poster.png");
+    expect([count.textContent, count.querySelector("button")]).toEqual(["Exported poster.png", null]);
+    statusbar.setReadout("2 layers · 1080 × 1080");
+    expect([count.textContent, count.querySelector("button")]).toEqual(["2 layers · 1080 × 1080", null]);
+  });
+
   // A gallery reports its count again on every draw, the one its own action
   // caused among them, and that must not end the announcement.
   it("holds an announcement, flashed, until the pane reports something new or the tab changes", () => {

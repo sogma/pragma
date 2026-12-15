@@ -114,19 +114,21 @@ async function inEditor(page: Page, canvasPath: string): Promise<Rgb[]> {
   return sample(await box.screenshot());
 }
 
-async function fromDisk(page: Page, file: string): Promise<Rgb[]> {
+async function fromDisk(page: Page, file: string, points = POINTS): Promise<Rgb[]> {
   const disk = await page.context().newPage();
   try {
     await disk.goto(pathToFileURL(file).href);
     await loaded(disk, "img");
-    return await sample(await disk.locator('ol[data-role="layers"]').screenshot());
+    return await sample(await disk.locator('ol[data-role="layers"]').screenshot(), points);
   } finally {
     await disk.close();
   }
 }
 
+const pictureUrl = (canvasPath: string) => `/api/canvas/picture?path=${encodeURIComponent(canvasPath)}`;
+
 async function asPng(request: APIRequestContext, canvasPath: string): Promise<Rgb[]> {
-  const picture = await request.get(`/api/canvas/picture?path=${encodeURIComponent(canvasPath)}`);
+  const picture = await request.get(pictureUrl(canvasPath));
   expect(picture.status()).toBe(200);
   return sample(await picture.body());
 }
@@ -274,4 +276,44 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
 
   const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.png`)}`);
   expectNear(await sample(await exported.body()), [RED, RED, RED, BLUE], "the exported PNG");
+});
+
+test("resizes from ⋮ › Canvas size…, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Canvas size…" }).click();
+  const width = page.locator('#inspector-layers input[aria-label="Canvas width"]');
+  await expect(width).toBeFocused();
+  await width.fill("40");
+  await width.press("Enter");
+
+  // The ratio is locked, so 20 × 40 becomes 40 × 80, and the centered
+  // anchor moves every layer 10 right and 20 down.
+  const file = path.join(root, ...canvasPath.split("/"));
+  await expect.poll(() => readFile(file, "utf8"), { timeout: 10_000 }).toContain('data-width="40" data-height="80"');
+  const text = await readFile(file, "utf8");
+  expect(text).toMatch(/data-name="Dot"[^>]*data-x="15" data-y="28"/);
+  const moved: readonly (readonly [number, number])[] = [
+    [0.375, 0.325],
+    [0.5, 0.4125],
+    [0.3, 0.4125],
+    [0.5, 0.675],
+  ];
+  const box = page.locator(".editor-canvas .canvas-box");
+  expectNear(await sample(await box.screenshot(), moved), DRAWN, "the editor");
+  expectNear(await fromDisk(page, file, moved), DRAWN, "the file from disk");
+  expectNear(await sample(await (await request.get(pictureUrl(canvasPath))).body(), moved), DRAWN, "the PNG");
+
+  const readout = page.locator(".editor-statusbar-readout");
+  await expect(readout).toHaveText("2 layers · 40 × 80");
+  await width.blur();
+  await readout.click();
+  await expect(width).toBeFocused();
 });

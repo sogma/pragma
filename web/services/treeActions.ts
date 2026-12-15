@@ -291,7 +291,7 @@ const TRASH = "var(--icon-trash)";
 // New ▸ Table/Class/Flow/Canvas's seed content. A table gets one starter
 // "Name" text column, written by the same serializer every real save uses. A
 // Class's depends on its folder, so it is made as the Class is, and an empty
-// file is already a valid Flow, and a blank canvas at its default size.
+// file is already a valid Flow, and a new canvas whose size the host picks.
 function seedForKind(kind: CreateKind | undefined, name: string): { fileName: string; content?: string } {
   if (kind === "table") {
     return {

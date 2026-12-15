@@ -1,6 +1,6 @@
 // A canvas's tab (docs/protocol.md's "Canvases"): the canvas on a plain
-// stage, panned and zoomed as a Flow's graph is, its layers listed in the
-// inspector's Layers tab and its facts in Info.
+// stage, panned and zoomed as a Flow's graph is, its layers and its size
+// settings in the inspector's Layers tab and its facts in Info.
 //
 // The stage draws the parsed canvas with the file's own stylesheet and each
 // layer's derived style, built here, never by mounting the file's bytes, so a
@@ -10,6 +10,7 @@
 // A save patches the file's text, as the format's writer does everywhere. The
 // writer reads with an HTML parser, loaded with the first canvas opened.
 import type { CanvasFileResponse, CanvasLayerImage } from "../../../src/protocol/api.ts";
+import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import type { CanvasLayer, ParsedCanvas } from "../../../src/protocol/canvasFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { rasterImageMediaTypeForPath } from "../../../src/protocol/types.ts";
@@ -36,6 +37,7 @@ import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from ".
 import type { ContextMenuService, MenuRegistry } from "../../services/menus.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
+import { lastCanvasSize } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
 
@@ -50,6 +52,38 @@ const FIT_MARGIN = 32;
 
 // Which of the Layers tab's two sections are open, held across canvases.
 const sections = { list: true, settings: true };
+
+// The ratio tiles, each keeping the long edge.
+const RATIOS: readonly (readonly [number, number])[] = [
+  [1, 1],
+  [4, 5],
+  [3, 4],
+  [2, 3],
+  [9, 16],
+  [16, 9],
+  [4, 3],
+  [3, 2],
+  [1.91, 1],
+  [2.39, 1],
+];
+const MIN_SIDE = 16;
+const MAX_SIDE = 16000;
+const MAX_PPI = 2400;
+const ANCHOR_ROWS = ["top", "middle", "bottom"];
+const ANCHOR_COLUMNS = ["left", "center", "right"];
+
+// The tile whose ratio a size has, allowing for each side's rounding to
+// whole pixels.
+function tileRatio(width: number, height: number): string | undefined {
+  const tile = RATIOS.find(([a, b]) => Math.abs(width / height - a / b) < 0.004);
+  return tile && `${tile[0]}:${tile[1]}`;
+}
+
+/** The size `width` × `height` prints at, at `ppi`, in centimeters. */
+function printSize(width: number, height: number, ppi: number): string {
+  const cm = (px: number) => ((px / ppi) * 2.54).toFixed(1).replace(/\.0$/, "");
+  return `${cm(width)} × ${cm(height)} cm`;
+}
 
 export interface CanvasPaneDeps {
   loadFile(path: string): Promise<FileResponse>;
@@ -66,6 +100,8 @@ export interface CanvasPaneDeps {
   /** The canvas's flattened picture, for Export. */
   fetchPicture(path: string): Promise<Blob>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
+  /** The size the last canvas was given, which a blank one opens at. */
+  lastSize: { get(): Size | undefined; set(size: Size): void };
 }
 
 export interface CanvasPane extends EditorPane {
@@ -75,6 +111,8 @@ export interface CanvasPane extends EditorPane {
   canEdit(): boolean;
   addImage(anchor?: HTMLElement): void;
   exportPng(): Promise<void>;
+  /** Shows Canvas settings in the Layers tab, its width field focused. */
+  showCanvasSettings(): void;
 }
 
 export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
@@ -103,6 +141,12 @@ export function canvasPane(
     run: (context) => canvasOf(context.pane)?.exportPng(),
   });
   commands.register({
+    id: "canvas.size",
+    label: "Canvas size…",
+    when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
+    run: (context) => canvasOf(context.pane)?.showCanvasSettings(),
+  });
+  commands.register({
     id: "canvas.addImage",
     label: "Add image…",
     when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
@@ -112,6 +156,7 @@ export function canvasPane(
     context.tab.kind === "canvas"
       ? [
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
+          { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
         ]
       : [],
@@ -140,6 +185,7 @@ export function canvasPane(
           }),
         fetchPicture,
         upload: postUploadFile,
+        lastSize: lastCanvasSize,
       }),
   };
 }
@@ -156,7 +202,7 @@ interface Size {
 }
 
 export function createCanvasPane(
-  group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered">,
+  group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showLayers">,
   deps: CanvasPaneDeps,
 ): CanvasPane {
   let format: CanvasFormat | undefined;
@@ -165,6 +211,12 @@ export function createCanvasPane(
   let layers: CanvasLayer[] = [];
   let images: Record<string, CanvasLayerImage> = {};
   let selected: number | undefined;
+  // The settings section shows the canvas's own, not a layer's.
+  let showingCanvas = false;
+  // Canvas settings' ratio lock and anchor, kept as the pane shows another
+  // canvas. The anchor is where the layers stay as the size changes, as a
+  // share of each side.
+  const sizing = { lock: true, anchor: [0.5, 0.5] as [number, number] };
   let loads = 0;
   // Each image's size as the browser draws it, its stored orientation
   // applied, by its still's address.
@@ -192,7 +244,7 @@ export function createCanvasPane(
 
   let view = { x: 0, y: 0, zoom: 1 };
   // Fitted until a gesture moves it: a fitted canvas fits again as the
-  // stage resizes.
+  // stage or the canvas resizes.
   let fitted = true;
   let fittedView = view;
 
@@ -354,11 +406,18 @@ export function createCanvasPane(
     return parsed !== undefined && parsed.readOnly === undefined;
   }
 
-  // Writes the layers and size into the file's text, reads that back, so the
-  // next edit patches what was written, and saves it.
-  function commit(next: readonly CanvasLayer[], size: Size = canvasSize()): void {
+  // A blank file is a new canvas whose size isn't written yet: it shows the
+  // last size made, and its first image sizes it.
+  function isBlank(): boolean {
+    return parsed !== undefined && parsed.source === undefined && parsed.readOnly === undefined;
+  }
+
+  // Writes the layers, size and resolution into the file's text, reads that
+  // back, so the next edit patches what was written, and saves it. A `ppi`
+  // left out keeps the file's.
+  function commit(next: readonly CanvasLayer[], size: Size = canvasSize(), ppi?: number | null): void {
     if (!format || !parsed || !path || !canEdit()) return;
-    const content = format.writeCanvas(parsed, { ...size, layers: next }, path);
+    const content = format.writeCanvas(parsed, { ...size, ppi, layers: next }, path);
     const read = format.parseCanvasFile(content);
     if (!read) return;
     const changed = content !== parsed.html;
@@ -370,6 +429,7 @@ export function createCanvasPane(
 
   function select(index: number | undefined): void {
     selected = index;
+    showingCanvas = false;
     drawList();
     drawSettings();
     drawSelection();
@@ -426,16 +486,18 @@ export function createCanvasPane(
     return { src, image: found };
   }
 
-  // The first image sizes an empty canvas; each later one comes in at its
-  // own size, centered, above the selected layer.
+  // The first image sizes a blank canvas; each later one, and any image on a
+  // canvas whose size is written, comes in at its own size, centered, above
+  // the selected layer.
   async function addImageFrom(target: string): Promise<void> {
     const at = path;
     const linked = await linkTo(target);
     if (!linked || at !== path) return;
     const size = await measure(linked.image);
     if (!size || at !== path || !canEdit()) return;
-    const empty = layers.length === 0;
+    const empty = isBlank();
     const canvas = empty ? size : canvasSize();
+    if (empty) deps.lastSize.set(size);
     const layer: CanvasLayer = {
       name: stripExtension(basenameOf(target)),
       src: linked.src,
@@ -480,6 +542,7 @@ export function createCanvasPane(
   listWrap.append(list, dropLine);
   const settings = el("div", "canvas-layer-settings");
   const settingsToggle = sectionToggle("Layer", "settings");
+  const settingsHeading = settingsToggle.lastElementChild as HTMLElement;
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsToggle, settingsBody);
   layersPart.append(head, listWrap, settings);
@@ -605,8 +668,10 @@ export function createCanvasPane(
 
   // ---- The selected layer's settings ----
 
-  function field(label: string, control: HTMLElement): HTMLElement {
-    const row = el("div", "canvas-field");
+  // `place` sets the label at the top of a field taller than one control, or
+  // above one that needs the whole width.
+  function field(label: string, control: HTMLElement, place?: "top" | "above"): HTMLElement {
+    const row = el("div", place ? `canvas-field canvas-field-${place}` : "canvas-field");
     row.append(el("span", "canvas-field-label", label), control);
     return row;
   }
@@ -660,6 +725,12 @@ export function createCanvasPane(
       return;
     }
     settings.hidden = false;
+    settingsHeading.textContent = showingCanvas ? "Canvas" : "Layer";
+    if (showingCanvas) {
+      if (settingsBody.firstChild !== canvasFields) settingsBody.replaceChildren(canvasFields);
+      drawCanvasFields();
+      return;
+    }
     if (selected === undefined || !layer) {
       settingsBody.replaceChildren(
         el("p", "canvas-caption", layers.length ? "Select a layer." : "Add an image to start the canvas."),
@@ -699,6 +770,220 @@ export function createCanvasPane(
     );
   }
 
+  // ---- Canvas settings ----
+
+  // Built once and kept, so a field keeps its focus as an edit redraws, and
+  // a field being typed in keeps its text until it is applied.
+  const canvasFields = el("div", "canvas-settings");
+  const typing = new Set<HTMLInputElement>();
+  function typedIn(input: HTMLInputElement): HTMLInputElement {
+    input.addEventListener("input", () => typing.add(input));
+    input.addEventListener("blur", () => typing.delete(input));
+    return input;
+  }
+  function showValue(input: HTMLInputElement, value: string): void {
+    if (!typing.has(input)) input.value = value;
+  }
+
+  const ratioTiles = RATIOS.map(([a, b]) => {
+    const ratio = `${a}:${b}`;
+    const tile = el("button", "canvas-ratio");
+    tile.type = "button";
+    tile.dataset.ratio = ratio;
+    tile.dataset.tooltip = `${ratio}, keeps the long edge`;
+    const scale = 18 / Math.max(a, b);
+    const shape = el("span", "canvas-ratio-shape");
+    shape.style.width = `${(a * scale).toFixed(1)}px`;
+    shape.style.height = `${(b * scale).toFixed(1)}px`;
+    tile.append(shape, el("span", "", ratio));
+    tile.addEventListener("click", () => {
+      const { width, height } = canvasSize();
+      const long = Math.max(width, height);
+      if (a >= b) resize(long, (long * b) / a);
+      else resize((long * a) / b, long);
+    });
+    return tile;
+  });
+  const ratios = el("div", "canvas-ratios");
+  ratios.append(...ratioTiles);
+  const customRatio = el("p", "canvas-caption");
+
+  function sideInput(label: string): HTMLInputElement {
+    const input = el("input", "form-input");
+    input.type = "number";
+    input.min = String(MIN_SIDE);
+    input.max = String(MAX_SIDE);
+    input.step = "1";
+    input.setAttribute("aria-label", label);
+    return typedIn(input);
+  }
+  const widthInput = sideInput("Canvas width");
+  const heightInput = sideInput("Canvas height");
+  // On Enter or blur: a side typed with the ratio locked takes the other
+  // along.
+  for (const [input, side] of [
+    [widthInput, "width"],
+    [heightInput, "height"],
+  ] as const) {
+    input.addEventListener("change", () => {
+      typing.delete(input);
+      const value = Math.round(Number(input.value));
+      const { width, height } = canvasSize();
+      if (!input.value.trim() || !Number.isFinite(value)) drawCanvasFields();
+      else if (side === "width") resize(value, sizing.lock ? (value * height) / width : height);
+      else resize(sizing.lock ? (value * width) / height : width, value);
+    });
+  }
+  const lock = iconButton("canvas-lock", "Lock the ratio");
+  const lockGlyph = el("span", "canvas-lock-glyph");
+  lock.append(lockGlyph);
+  lock.addEventListener("click", () => {
+    sizing.lock = !sizing.lock;
+    drawCanvasFields();
+  });
+  const sizePair = el("div", "canvas-pair canvas-size");
+  const widthLabel = el("label", "", "W ");
+  widthLabel.append(widthInput);
+  const heightLabel = el("label", "", "H ");
+  heightLabel.append(heightInput);
+  sizePair.append(widthLabel, lock, heightLabel);
+
+  const anchorCells = [0, 0.5, 1].flatMap((y) =>
+    [0, 0.5, 1].map((x) => {
+      const cell = el("button", "canvas-anchor-cell");
+      cell.type = "button";
+      cell.setAttribute("aria-label", `Anchor ${ANCHOR_ROWS[y * 2]} ${ANCHOR_COLUMNS[x * 2]}`);
+      cell.addEventListener("click", () => {
+        sizing.anchor = [x, y];
+        drawCanvasFields();
+      });
+      return { cell, x, y };
+    }),
+  );
+  const anchorGrid = el("div", "canvas-anchor");
+  anchorGrid.setAttribute("role", "group");
+  anchorGrid.setAttribute("aria-label", "Anchor");
+  anchorGrid.append(...anchorCells.map(({ cell }) => cell));
+  const anchorRow = el("div", "canvas-anchor-row");
+  anchorRow.append(anchorGrid, el("p", "canvas-caption", "Where the layers stay when the size changes."));
+
+  const ppiInput = typedIn(el("input", "form-input"));
+  ppiInput.type = "number";
+  ppiInput.min = "1";
+  ppiInput.max = String(MAX_PPI);
+  ppiInput.step = "1";
+  ppiInput.placeholder = "None";
+  ppiInput.setAttribute("aria-label", "Resolution");
+  ppiInput.addEventListener("change", () => {
+    typing.delete(ppiInput);
+    const value = Math.round(Number(ppiInput.value));
+    const ppi = ppiInput.value.trim() && value >= 1 ? Math.min(value, MAX_PPI) : null;
+    commit(layers, canvasSize(), ppi);
+  });
+  const resolution = el("div", "canvas-pair");
+  const ppiLabel = el("label");
+  ppiLabel.append(ppiInput, " ppi");
+  resolution.append(ppiLabel);
+  const printCaption = el("p", "canvas-caption");
+
+  const match = el("select", "form-input");
+  match.setAttribute("aria-label", "Match a layer's size");
+  match.addEventListener("change", () => {
+    const index = Number(match.value);
+    const layer = match.value ? layers[index] : undefined;
+    const size = layer && sizeOf(layer);
+    match.value = "";
+    if (layer && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
+  });
+
+  canvasFields.append(
+    field("Ratio", ratios, "above"),
+    customRatio,
+    field("Size", sizePair),
+    field("Anchor", anchorRow, "top"),
+    field("Resolution", resolution),
+    printCaption,
+    field("Match", match),
+    el("p", "canvas-caption", "Shrinking keeps what falls outside the canvas, so a later resize brings it back."),
+  );
+
+  // Sizes the canvas, each side kept to whole pixels from 16 to 16000. The
+  // layers move by the anchor's share of the change, measured from the
+  // anchor point rounded down, so growing and shrinking back puts each where
+  // it was; `shift` moves them by that instead.
+  function resize(width: number, height: number, shift?: { x: number; y: number }): void {
+    const side = (n: number) => Math.max(MIN_SIDE, Math.min(MAX_SIDE, Math.round(n)));
+    const next = { width: side(width), height: side(height) };
+    const was = canvasSize();
+    const [ax, ay] = sizing.anchor;
+    const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
+    const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
+    commit(
+      layers.map((layer) => ({ ...layer, x: layer.x + dx, y: layer.y + dy })),
+      next,
+    );
+    deps.lastSize.set(next);
+    drawCanvasFields();
+    if (fitted) fitCanvas();
+  }
+
+  function drawCanvasFields(): void {
+    const { width, height } = canvasSize();
+    const editable = canEdit();
+    const tile = tileRatio(width, height);
+    for (const button of ratioTiles) {
+      button.setAttribute("aria-pressed", String(button.dataset.ratio === tile));
+      button.disabled = !editable;
+    }
+    customRatio.hidden = tile !== undefined;
+    customRatio.textContent = `Custom ratio, ${formatAspectRatio(width, height)}.`;
+    showValue(widthInput, String(width));
+    showValue(heightInput, String(height));
+    lock.setAttribute("aria-pressed", String(sizing.lock));
+    lockGlyph.style.setProperty("--glyph", sizing.lock ? "var(--icon-link)" : "var(--icon-unlink)");
+    for (const { cell, x, y } of anchorCells) {
+      cell.setAttribute("aria-pressed", String(x === sizing.anchor[0] && y === sizing.anchor[1]));
+      cell.disabled = !editable;
+    }
+    const ppi = parsed?.ppi;
+    showValue(ppiInput, ppi ? String(ppi) : "");
+    printCaption.textContent = ppi
+      ? `Prints at ${printSize(width, height, ppi)} at ${ppi} ppi.`
+      : "No resolution: sized for screens. Set one to print at a size.";
+    const sized = layers.flatMap((layer, index) => {
+      const size = sizeOf(layer);
+      return size ? [{ layer, index, size }] : [];
+    });
+    const placeholder = el("option", "", "A layer's size…");
+    placeholder.value = "";
+    match.replaceChildren(
+      placeholder,
+      ...sized.map(({ layer, index, size }) => {
+        const option = el("option", "", `${layer.name}, ${size.width} × ${size.height}`);
+        option.value = String(index);
+        return option;
+      }),
+    );
+    for (const control of [widthInput, heightInput, lock, ppiInput]) control.disabled = !editable;
+    match.disabled = !editable || sized.length === 0;
+  }
+
+  function showCanvasSettings(focus = true): void {
+    if (!parsed) return;
+    selected = undefined;
+    showingCanvas = true;
+    sections.settings = true;
+    applySections();
+    group.showLayers();
+    drawList();
+    drawSettings();
+    drawSelection();
+    if (focus && canEdit()) {
+      widthInput.focus();
+      widthInput.select();
+    }
+  }
+
   // ---- Info ----
 
   const info = createInspectorSection("Canvas");
@@ -710,6 +995,8 @@ export function createCanvasPane(
     if (!parsed) return;
     const { width, height } = canvasSize();
     appendMetaRow(info.body, "Dimensions", formatDimensions(width, height));
+    if (parsed.ppi)
+      appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
     const drawn = `${layers.length} ${layers.length === 1 ? "image" : "images"}`;
     appendMetaRow(info.body, "Layers", undrawn ? `${drawn}, ${undrawn} Pragma can't draw` : drawn);
@@ -734,9 +1021,12 @@ export function createCanvasPane(
     drawSettings();
     drawInfo();
     const { width, height } = canvasSize();
-    group.reportReadout(
-      parsed ? `${layers.length} ${layers.length === 1 ? "layer" : "layers"} · ${width} × ${height}` : "",
-    );
+    if (!parsed) group.reportReadout("");
+    else
+      group.reportReadout(`${layers.length} ${layers.length === 1 ? "layer" : "layers"} · ${width} × ${height}`, {
+        label: "Canvas size",
+        run: () => showCanvasSettings(),
+      });
   }
 
   // Each layer's image where it lands now: one replaced since, or put back,
@@ -787,13 +1077,16 @@ export function createCanvasPane(
     deps.noteRevision(file.path, file.revision);
     const read = loaded.parseCanvasFile(file.content);
     parsed = read;
+    if (isBlank()) parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get() };
     layers = read ? [...read.layers] : [];
     if (opened) {
       selected = layers.length ? 0 : undefined;
+      showingCanvas = isBlank();
       fitted = true;
     }
     draw();
     if (fitted) fitCanvas();
+    if (opened && isBlank()) showCanvasSettings(false);
   }
 
   const pane: CanvasPane = {
@@ -817,6 +1110,7 @@ export function createCanvasPane(
       layers = [];
       images = {};
       selected = undefined;
+      showingCanvas = false;
       elements.clear();
       box.replaceChildren();
       notice.hidden = true;
@@ -836,6 +1130,7 @@ export function createCanvasPane(
     canEdit,
     addImage,
     exportPng,
+    showCanvasSettings: () => showCanvasSettings(),
     dispose() {
       resizes.disconnect();
       panZoom.destroy();

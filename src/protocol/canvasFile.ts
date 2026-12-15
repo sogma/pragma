@@ -36,16 +36,20 @@ export interface CanvasFile {
   metadata: MetadataEntry[];
   width: number;
   height: number;
+  /** The pixels per inch it prints at, which change no pixel. */
+  ppi?: number;
   /** Top layer first. */
   layers: CanvasLayer[];
   /** Why this host can't save over the file, naming what it can't draw. */
   readOnly?: string;
 }
 
-/** What a save changes: the size and the layers, top first. */
+/** What a save changes: the size, the resolution and the layers, top first. */
 export interface CanvasEdit {
   width: number;
   height: number;
+  /** Left out keeps the file's resolution; null clears it. */
+  ppi?: number | null;
   layers: readonly CanvasLayer[];
 }
 
@@ -60,7 +64,7 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] > li > img { display: block; max-width: none; }',
 ].join("\n");
 
-const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height"]);
+const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi"]);
 const LAYER_ATTRIBUTES = new Set(["data-kind", "data-name", "data-src", "data-x", "data-y", "data-opacity"]);
 const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
@@ -144,6 +148,9 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const height = value(listTag, "data-height");
   if (!POSITIVE.test(width ?? "") || !POSITIVE.test(height ?? ""))
     problems.push("Its size isn't two whole numbers of pixels.");
+  const ppi = value(listTag, "data-ppi")?.trim();
+  if (ppi !== undefined && !POSITIVE.test(ppi))
+    problems.push(`Its layer list sets data-ppi to "${ppi}", which this version of Pragma can't read.`);
 
   const layers: CanvasLayer[] = [];
   const undrawn: string[] = [];
@@ -173,6 +180,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     metadata,
     width: Number(width) || 0,
     height: Number(height) || 0,
+    ...(ppi !== undefined && POSITIVE.test(ppi) ? { ppi: Number(ppi) } : {}),
     layers,
     readOnly: problems[0],
     html,
@@ -315,9 +323,11 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   });
 
   const content = rebuildList(html, list, items);
+  const ppi = edit.ppi === undefined ? parsed.ppi : (edit.ppi ?? undefined);
   const listTag = patchTag(html, list.tag, [
     ["data-width", String(edit.width), true],
     ["data-height", String(edit.height), true],
+    ["data-ppi", ppi === undefined ? undefined : String(ppi), ppi !== parsed.ppi],
     ["style", listStyle(edit.width, edit.height), true],
   ]);
 
@@ -451,7 +461,8 @@ export function newCanvasHtml(
 ): string {
   const count = canvas.layers.length;
   const layers = canvas.layers.map((layer, i) => `    ${newLayerHtml(layer, count - i, canvasPath)}\n`).join("");
-  const size = `data-width="${canvas.width}" data-height="${canvas.height}"`;
+  const ppi = canvas.ppi ? ` data-ppi="${canvas.ppi}"` : "";
+  const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}`;
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <head>

@@ -10,6 +10,13 @@ import type { BesideDocument } from "./documentBinding.ts";
 import type { FileNotices } from "./fileNotices.ts";
 import type { KeybindingRegistry } from "./keybindings.ts";
 
+/** What a click on a pane's readout does, such as a canvas's size opening
+ * its settings, named in its tooltip. */
+export interface ReadoutAction {
+  label: string;
+  run(): void;
+}
+
 export type PaneTabKind = Tab["kind"];
 
 export interface OpenContext {
@@ -193,12 +200,14 @@ export interface PaneGroup {
   showRuns(): void;
   // The inspector's Info tab, where the pane's own section is, shown.
   showInfo(): void;
+  // The inspector's Layers tab, where the pane's layers are, shown.
+  showLayers(): void;
   setAddPropertyAvailable(available: boolean): void;
   // Shown in the status bar while this group has focus.
   reportWordCount(count: { words: number; chars: number }): void;
   // A line of the pane's own, shown where a document's count is while this
   // group has focus: what it shows, or what it last did.
-  reportReadout(text: string): void;
+  reportReadout(text: string, action?: ReadoutAction): void;
   // What an action did when nothing else on screen shows it, said in the
   // readout's place and flashed. What it returns takes it back.
   announce(text: string): () => void;

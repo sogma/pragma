@@ -67,8 +67,13 @@ function canvasFile(content: string, images: Record<string, CanvasLayerImage>): 
   return { kind: "canvas", path: PATH, revision: "r1", content, images };
 }
 
-function setup(content: string, images: Record<string, CanvasLayerImage> = {}) {
+function setup(
+  content: string,
+  images: Record<string, CanvasLayerImage> = {},
+  last?: { width: number; height: number },
+) {
   let found = images;
+  let lastSize = last;
   const dialog = {
     confirm: vi.fn(async () => false),
     form: vi.fn(async () => null),
@@ -87,12 +92,19 @@ function setup(content: string, images: Record<string, CanvasLayerImage> = {}) {
     pickImage: vi.fn(),
     fetchPicture: vi.fn(async () => new Blob()),
     upload: vi.fn(async () => undefined),
+    lastSize: {
+      get: vi.fn(() => lastSize),
+      set: vi.fn((size: { width: number; height: number }) => {
+        lastSize = size;
+      }),
+    },
   } satisfies CanvasPaneDeps;
   const group = {
     element: document.createElement("div"),
     reportReadout: vi.fn(),
     announce: vi.fn(),
     rendered: vi.fn(),
+    showLayers: vi.fn(),
   };
   const pane = createCanvasPane(group, deps);
   document.body.replaceChildren(pane.element, pane.layers as HTMLElement, pane.inspector as HTMLElement);
@@ -146,7 +158,10 @@ describe("an open canvas", () => {
       ["Layers", "2 images"],
       ["Linked", "2 files"],
     ]);
-    expect(group.reportReadout).toHaveBeenLastCalledWith("2 layers · 4 × 4");
+    expect(group.reportReadout).toHaveBeenLastCalledWith(
+      "2 layers · 4 × 4",
+      expect.objectContaining({ label: "Canvas size" }),
+    );
     expect(deps.noteRevision).toHaveBeenCalledWith(PATH, "r1");
     expect(pane.canEdit()).toBe(true);
   });
@@ -343,11 +358,195 @@ describe("adding an image", () => {
 
     await pick("art/sun.png");
     expect(saved()).toContain('data-width="240" data-height="160"');
+    expect(deps.lastSize.set).toHaveBeenLastCalledWith({ width: 240, height: 160 });
     expect(saved()).toContain('<li data-name="sun" data-src="art/sun.png" style="left: 0px; top: 0px; z-index: 1">');
 
     await pick("art/moon.png");
     expect(saved()).toContain('data-name="moon" data-src="art/moon.png" data-x="69" data-y="49"');
     expect(rows().map(([name]) => name)).toEqual(["moon", "sun"]);
     expect(pane.element.querySelector<HTMLElement>(".canvas-hint")?.hidden).toBe(true);
+  });
+});
+
+describe("canvas settings", () => {
+  const WIDE = layer({ name: "Wide", src: "art/top.png", x: 10, y: 10 });
+  const PLACED = layer({ name: "Placed", src: "art/under.png", x: 20, y: 10 });
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [WIDE, PLACED] }, PATH);
+
+  function fields(pane: ReturnType<typeof setup>["pane"]) {
+    const root = pane.layers as HTMLElement;
+    const input = (label: string) => {
+      const found = root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      if (!found) throw new Error(`no ${label} field`);
+      return found;
+    };
+    const type = (label: string, value: string) => {
+      input(label).value = value;
+      input(label).dispatchEvent(new Event("change"));
+    };
+    const press = (selector: string) => root.querySelector<HTMLButtonElement>(selector)?.click();
+    return {
+      heading: () => root.querySelector(".canvas-layer-settings .section-label")?.textContent,
+      width: () => input("Canvas width"),
+      height: () => input("Canvas height"),
+      type,
+      press,
+      pressedRatio: () => root.querySelector<HTMLElement>('.canvas-ratio[aria-pressed="true"]')?.dataset.ratio,
+      captions: () =>
+        [...root.querySelectorAll<HTMLElement>(".canvas-settings .canvas-caption")]
+          .filter((caption) => !caption.hidden)
+          .map((caption) => caption.textContent),
+      match: () => root.querySelector<HTMLSelectElement>('select[aria-label="Match a layer\'s size"]'),
+    };
+  }
+
+  it("opens from the status bar's size in the Layers tab, its width focused", async () => {
+    const { open, pane, group } = setup(content, BOTH);
+    await open();
+    const action = group.reportReadout.mock.lastCall?.[1] as { label: string; run(): void };
+    expect(action.label).toBe("Canvas size");
+    action.run();
+
+    const f = fields(pane);
+    expect(group.showLayers).toHaveBeenCalled();
+    expect(f.heading()).toBe("Canvas");
+    expect([f.width().value, f.height().value]).toEqual(["100", "80"]);
+    expect(document.activeElement).toBe(f.width());
+    expect(f.captions()).toContain("Custom ratio, 5:4.");
+
+    pane.layers
+      ?.querySelector<HTMLElement>(".canvas-layer-row")
+      ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    expect(f.heading()).toBe("Layer");
+  });
+
+  it("moves the layers by the anchor's share of a resize, back where they were on the way back", async () => {
+    const { open, pane, saved, deps } = setup(content, BOTH);
+    await open();
+    pane.showCanvasSettings();
+    const f = fields(pane);
+    f.press(".canvas-lock");
+
+    f.type("Canvas width", "201");
+    expect(saved()).toContain('data-width="201" data-height="80"');
+    expect(saved()).toContain('data-name="Wide" data-src="art/top.png" data-x="60" data-y="10"');
+    f.type("Canvas width", "100");
+    expect(saved()).toContain('data-name="Wide" data-src="art/top.png" data-x="10" data-y="10"');
+
+    f.press('[aria-label="Anchor bottom right"]');
+    f.type("Canvas height", "40");
+    expect(saved()).toContain('data-width="100" data-height="40"');
+    expect(saved()).toContain('data-name="Wide" data-src="art/top.png" data-x="10" data-y="-30"');
+    expect(deps.lastSize.set).toHaveBeenLastCalledWith({ width: 100, height: 40 });
+  });
+
+  it("keeps a size being typed through a redraw until it is applied", async () => {
+    const { open, pane, replaceImages } = setup(content, BOTH);
+    await open();
+    pane.showCanvasSettings();
+    const f = fields(pane);
+    f.width().value = "50";
+    f.width().dispatchEvent(new Event("input"));
+
+    replaceImages({ ...BOTH, "art/top.png": { path: "art/top.png", version: "t2" } });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(pane.element.querySelector(".canvas-box img")?.getAttribute("src")).toContain("t2"));
+    expect([f.width().value, f.height().value]).toEqual(["50", "80"]);
+
+    f.width().dispatchEvent(new Event("change"));
+    expect([f.width().value, f.height().value]).toEqual(["50", "40"]);
+  });
+
+  it("keeps the ratio while locked, and a ratio tile keeps the long edge", async () => {
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 1000, height: 800, layers: [] }, PATH));
+    await open();
+    pane.showCanvasSettings();
+    const f = fields(pane);
+
+    f.type("Canvas width", "500");
+    expect(saved()).toContain('data-width="500" data-height="400"');
+    f.type("Canvas width", "1000");
+
+    f.press('[data-ratio="16:9"]');
+    expect(saved()).toContain('data-width="1000" data-height="563"');
+    expect(f.pressedRatio()).toBe("16:9");
+    expect(f.captions()).not.toContain("Custom ratio, 16:9.");
+    f.press('[data-ratio="9:16"]');
+    expect(saved()).toContain('data-width="563" data-height="1000"');
+    f.type("Canvas height", "3");
+    expect(saved()).toContain('data-width="16" data-height="16"');
+  });
+
+  it("sets a print resolution, shown in Info, and clears it", async () => {
+    const { open, pane, saved, info } = setup(newCanvasHtml({ width: 1000, height: 800, layers: [] }, PATH));
+    await open();
+    pane.showCanvasSettings();
+    const f = fields(pane);
+    expect(f.captions()).toContain("No resolution: sized for screens. Set one to print at a size.");
+
+    f.type("Resolution", "300");
+    expect(saved()).toContain('data-width="1000" data-height="800" data-ppi="300"');
+    expect(f.captions()).toContain("Prints at 8.5 × 6.8 cm at 300 ppi.");
+    expect(info()).toContainEqual(["Print size", "8.5 × 6.8 cm at 300 ppi"]);
+
+    f.type("Resolution", "");
+    expect(saved()).not.toContain("data-ppi");
+    expect(info().map(([key]) => key)).not.toContain("Print size");
+  });
+
+  it("matches a layer's size, moving the layers so that one fills the canvas", async () => {
+    const { open, pane, saved, stage } = setup(content, BOTH);
+    await open();
+    const placed = stage()[1].querySelector("img") as HTMLImageElement;
+    Object.defineProperty(placed, "naturalWidth", { value: 60 });
+    Object.defineProperty(placed, "naturalHeight", { value: 40 });
+    placed.dispatchEvent(new Event("load"));
+    pane.showCanvasSettings();
+    const match = fields(pane).match();
+    expect([...(match?.options ?? [])].map((option) => option.textContent)).toEqual([
+      "A layer's size…",
+      "Placed, 60 × 40",
+    ]);
+
+    if (match) match.value = "1";
+    match?.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-width="60" data-height="40"');
+    expect(saved()).toContain('data-name="Placed" data-src="art/under.png" data-x="0" data-y="0"');
+    expect(saved()).toContain('data-name="Wide" data-src="art/top.png" data-x="-10" data-y="0"');
+  });
+
+  it("opens a blank canvas at the last size made, its settings showing, and a size set there holds", async () => {
+    const sun = { path: "art/sun.png", version: "s1" };
+    naturalSizes.set(stillFileUrl(sun.path, sun.version), [240, 160]);
+    const { open, pane, group, deps, saved, replaceImages } = setup("", {}, { width: 1080, height: 1350 });
+    replaceImages({ "art/sun.png": sun });
+    await open();
+    const f = fields(pane);
+    expect(group.showLayers).toHaveBeenCalled();
+    expect(f.heading()).toBe("Canvas");
+    expect([f.width().value, f.height().value]).toEqual(["1080", "1350"]);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("0 layers · 1080 × 1350", expect.anything());
+    expect(saved()).toBeUndefined();
+
+    f.type("Canvas width", "500");
+    expect(saved()).toContain('data-width="500" data-height="625"');
+    pane.addImage();
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("art/sun.png");
+    await vi.waitFor(() => expect(saved()).toContain('data-name="sun"'));
+    expect(saved()).toContain('data-width="500" data-height="625"');
+    expect(saved()).toContain('data-name="sun" data-src="art/sun.png" data-x="130" data-y="232"');
+    expect(deps.lastSize.set).toHaveBeenLastCalledWith({ width: 500, height: 625 });
+  });
+
+  it("shows a read-only canvas's settings without letting them change it", async () => {
+    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4" data-blend="x"></ol></body></html>`;
+    const { open, pane } = setup(page);
+    await open();
+    pane.showCanvasSettings();
+    const f = fields(pane);
+    expect([f.width().disabled, f.height().disabled, f.match()?.disabled]).toEqual([true, true, true]);
+    expect(pane.layers?.querySelector<HTMLButtonElement>(".canvas-ratio")?.disabled).toBe(true);
   });
 });

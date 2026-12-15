@@ -145,12 +145,13 @@
   margin-inline: 2px;
 }
 
-/* A folder above the file, a library's own name included: a button that
-   opens it, all chrome reset so it reads as a breadcrumb segment.
+/* A folder above the file, a library's own name included, and a readout a
+   click acts on: buttons, all chrome reset so each reads as the text it is.
 
    Firefox won't select a button's text unless the button itself says
    `user-select: text`; the path's doesn't reach it. */
-.editor-statusbar-path-folder {
+.editor-statusbar-path-folder,
+.editor-statusbar-readout {
   display: inline;
   padding: 0;
   border: none;
@@ -161,11 +162,13 @@
   user-select: text;
 }
 
-.editor-statusbar-path-folder:hover {
+.editor-statusbar-path-folder:hover,
+.editor-statusbar-readout:hover {
   text-decoration: underline;
 }
 
-.editor-statusbar-path-folder:focus-visible {
+.editor-statusbar-path-folder:focus-visible,
+.editor-statusbar-readout:focus-visible {
   outline: 1px solid currentColor;
   outline-offset: 2px;
   border-radius: 2px;

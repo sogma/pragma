@@ -20,7 +20,7 @@ Open [[sample-scene]], select a sentence or two in the story, and click **Tighte
 
 ## Try a canvas
 
-Open [[poster.canvas.html|Poster]], a canvas of two layers. Each layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. In the inspector's **Layers** tab, drag a row to change the order, select a layer to set its opacity and position, or click **+** to add an image. `⋮` › **Export as PNG…** saves the picture as an image of its own.
+Open [[poster.canvas.html|Poster]], a canvas of two layers. Each layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. In the inspector's **Layers** tab, drag a row to change the order, select a layer to set its opacity and position, or click **+** to add an image. `⋮` › **Canvas size…** changes its size, keeping each layer where the anchor says, and **Export as PNG…** saves the picture as an image of its own.
 
 ## Files in this example
 
