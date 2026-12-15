@@ -244,11 +244,10 @@
    turns where it sits into --slider-fill, 0 to 1, where the track's gradient
    changes colour. A value set from code moves the fill with no extra step.
 
-   overflow: hidden is what makes the input the scroller the knob is measured
-   in, and it clips, so the box holds the knob and its shadow. Negative
-   margins lay it out as its track with the default 2px margins: the
-   knob overhangs its row instead of growing it. animation-timeline must
-   follow the shorthand, which resets it. */
+   overflow: hidden makes the input the scroller the knob is measured in, and
+   it clips, so the box holds the knob and its shadow. Negative margins lay it
+   out as its track with the default 2px margins, so the knob overhangs its
+   row. animation-timeline must follow the shorthand, which resets it. */
 @property --slider-fill {
   syntax: "<number>";
   inherits: true;
@@ -256,7 +255,8 @@
 }
 
 .settings-slider {
-  --slider-knob-size: 18px;
+  --slider-knob-width: 30px;
+  --slider-knob-height: 18px;
   --slider-track-height: 6px;
   width: 120px;
   height: 24px;
@@ -287,18 +287,18 @@
   border-radius: var(--pill-radius);
   background: linear-gradient(
     90deg,
-    var(--color-accent) calc(var(--slider-knob-size) / 2 + (100% - var(--slider-knob-size)) * var(--slider-fill)),
+    var(--color-accent) calc(var(--slider-knob-width) / 2 + (100% - var(--slider-knob-width)) * var(--slider-fill)),
     var(--border-input) 0
   );
 }
 
 .settings-slider::-webkit-slider-thumb {
   box-sizing: border-box;
-  width: var(--slider-knob-size);
-  height: var(--slider-knob-size);
-  margin-top: calc((var(--slider-track-height) - var(--slider-knob-size)) / 2);
-  border: 1px solid var(--border-input);
-  border-radius: 50%;
+  width: var(--slider-knob-width);
+  height: var(--slider-knob-height);
+  margin-top: calc((var(--slider-track-height) - var(--slider-knob-height)) / 2);
+  border: 1px solid var(--slider-knob-border);
+  border-radius: var(--pill-radius);
   background: var(--toggle-knob);
   box-shadow: var(--shadow-button);
   cursor: pointer;
@@ -320,10 +320,10 @@
 
 .settings-slider::-moz-range-thumb {
   box-sizing: border-box;
-  width: var(--slider-knob-size);
-  height: var(--slider-knob-size);
-  border: 1px solid var(--border-input);
-  border-radius: 50%;
+  width: var(--slider-knob-width);
+  height: var(--slider-knob-height);
+  border: 1px solid var(--slider-knob-border);
+  border-radius: var(--pill-radius);
   background: var(--toggle-knob);
   box-shadow: var(--shadow-button);
   cursor: pointer;

@@ -33,6 +33,8 @@
   /* The moving part of a switch, white in both themes: it reads against the
      track's colour rather than following the page's surface. */
   --toggle-knob: #fff;
+  /* Edges a slider's white knob on light surfaces; dark leaves it bare. */
+  --slider-knob-border: var(--border-input);
   --color-accent-bg: #dbeafe;
   --color-accent-bg-faint: #f5f9ff;
   /* A primary action's fill (Run, a dialog's confirm), a ticked checkbox's
@@ -330,6 +332,7 @@ html[data-theme="dark"] [data-color-theme] {
   --border-color: #333;
   --border-muted: #292929;
   --border-input: #333;
+  --slider-knob-border: transparent;
   --text-highlight: #fff;
   --text-primary: #ccc;
   --text-secondary: #a8a8a8;
