@@ -14,6 +14,7 @@ const NAMES: Record<ColorTheme, string> = {
   focus: "Focus",
   hyper: "Hyper",
   cyber: "Cyber",
+  pastel: "Pastel",
 };
 
 export interface ColorThemeControlDeps {

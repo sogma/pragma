@@ -141,3 +141,79 @@ html[data-theme="dark"] [data-color-theme="cyber"] {
   --menu-cursor-ink: var(--text-on-primary);
   --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 60%, transparent);
 }
+
+/* Soft lavender surfaces with a violet accent, pink for selected text and
+   mint for the menu row. Light's hover fill is as light as the scheme's
+   grey, so the palette keeps its 3:1 unchanged. Dark softens the palette to
+   pastels, hue kept, and puts the page's dark ink on every light fill, as
+   its own text is too light to read on them. */
+html[data-theme="light"][data-color-theme="pastel"],
+html[data-theme="light"] [data-color-theme="pastel"] {
+  --color-accent: #6b40c9;
+  --color-accent-bg: #ebdfff;
+  --color-accent-bg-faint: #f8f3ff;
+  --color-primary: #7b56d8;
+  --color-primary-hover: #6b40c9;
+  --bg-primary: #fdfaff;
+  --bg-secondary: #f9f4ff;
+  --bg-hover: #f5edff;
+  --bg-selected: #efe4ff;
+  --bg-inset: #faf5ff;
+  --border-color: #e3d7fb;
+  --border-muted: #f0e8ff;
+  --border-input: #d6c9f0;
+  --text-primary: #28223a;
+  --text-secondary: #514b66;
+  --text-muted: #817c96;
+  --text-faint: #c3b6dd;
+  --indent-guide: #e7dbff;
+  --run-button-bg: #f2e8ff;
+  --run-button-bg-hover: #ebdfff;
+  --shadow-menu: 0 2px 8px rgba(64, 40, 120, 0.16);
+  --shadow-panel: 0 8px 30px rgba(64, 40, 120, 0.25);
+  --selection-editor-bg: #fecee4;
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--text-primary);
+  --menu-cursor-bg: #c0f2db;
+}
+
+html[data-theme="dark"][data-color-theme="pastel"],
+html[data-theme="dark"] [data-color-theme="pastel"] {
+  --color-accent: #bfb1ff;
+  --color-accent-bg: rgba(191, 177, 255, 0.16);
+  --color-accent-bg-faint: rgba(191, 177, 255, 0.1);
+  --color-primary: #bfb1ff;
+  --color-primary-hover: #cec4ff;
+  --text-on-primary: #1a1723;
+  --pragma-green: #9ddda7;
+  --pragma-cyan: #7edce4;
+  --pragma-blue: #91cbfa;
+  --pragma-yellow: #f2d086;
+  --pragma-orange: #fbb08c;
+  --pragma-red: #f98f87;
+  --pragma-crimson: #f6a3ae;
+  --bg-primary: #1a1723;
+  --bg-secondary: #201d2a;
+  --bg-hover: #2e293b;
+  --bg-selected: #373246;
+  --bg-inset: #1d1a27;
+  --border-color: #373246;
+  --border-muted: #2b2738;
+  --border-input: #3e3950;
+  --text-primary: #e1dcf2;
+  --text-secondary: #bcb7cf;
+  --text-muted: #8d88a2;
+  --text-faint: #59546c;
+  --indent-guide: #423d54;
+  --tooltip-bg: #e5e2f4;
+  --run-button-bg: #2e293b;
+  --run-button-bg-hover: #373246;
+  --shadow-panel: 0 0 10px rgba(191, 177, 255, 0.6);
+  --selection-editor-bg: #f0b2cf;
+  --selection-editor-ink: #1a1723;
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: #a2e6c7;
+  --menu-cursor-ink: #1a1723;
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--menu-cursor-ink) 60%, transparent);
+}
