@@ -10,9 +10,11 @@ import {
   type CanvasAdjustmentLayer,
   type CanvasGroup,
   type CanvasImageLayer,
+  type CanvasLayer,
   type CanvasTextLayer,
   newCanvasHtml,
 } from "../../../../src/protocol/canvasFile.ts";
+import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
@@ -135,6 +137,7 @@ function setup(
     pickFont: vi.fn(),
     fetchFonts: vi.fn(async () => ({ families })),
     fetchPicture: vi.fn(async () => new Blob()),
+    readLut: vi.fn(async (): Promise<LutRead> => readLutFile(IDENTITY_CUBE)),
     upload: vi.fn(async () => undefined),
     lastSize: {
       get: vi.fn(() => lastSize),
@@ -174,6 +177,9 @@ function setup(
   };
   return { pane, deps, group, dialog, open, stage, rows, info, saved, replaceImages, replaceFonts, canvasMode };
 }
+
+// A 2-point cube that leaves each color as it is.
+const IDENTITY_CUBE = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
 
 const BOTH = {
   "art/top.png": { path: "art/top.png", version: "t1" },
@@ -1433,6 +1439,86 @@ describe("LUT layers", () => {
       "This browser can't show a LUT file's look as you edit. Export and the gallery do.",
     ]);
     expect(info()).toContainEqual(["Linked", "2 files"]);
+  });
+
+  it("says why a LUT file it can't read draws nothing, read once for each version of the file", async () => {
+    const film = { ...FILM, lut: "looks/warm.cube" };
+    const { open, pane, deps } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [film, TOP] }, PATH),
+      BOTH,
+      undefined,
+      {
+        luts: WARM_FILE,
+      },
+    );
+    deps.readLut.mockResolvedValue({ problem: "This is a 1D LUT, which Pragma can't apply yet." });
+    await open();
+    pick(pane, 0);
+    await vi.waitFor(() =>
+      expect(pane.layers?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
+        "warm.cube can't be drawn. This is a 1D LUT, which Pragma can't apply yet.",
+      ),
+    );
+    expect(captions(pane)).toEqual([]);
+    pick(pane, 1);
+    pick(pane, 0);
+    expect(deps.readLut).toHaveBeenCalledTimes(1);
+    expect(deps.readLut).toHaveBeenCalledWith("looks/warm.cube");
+  });
+
+  it("draws a LUT file's look over a copy of the layers below it, as far as its nearest isolated group", async () => {
+    // jsdom draws no HTML in a canvas: these stand in for a browser that does.
+    const prototype = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint?: () => void };
+    const context = globalThis as { CanvasRenderingContext2D?: unknown };
+    const hadContext = "CanvasRenderingContext2D" in context;
+    context.CanvasRenderingContext2D ??= class {};
+    const drawing = (context.CanvasRenderingContext2D as { prototype: Record<string, unknown> }).prototype;
+    drawing.drawElementImage = () => undefined;
+    prototype.requestPaint = vi.fn();
+    try {
+      const film = { ...FILM, lut: "looks/warm.cube" };
+      const group = (name: string, isolation: CanvasGroup["isolation"], layers: CanvasLayer[]): CanvasGroup => ({
+        kind: "group",
+        name,
+        opacity: 1,
+        isolation,
+        layers,
+      });
+      const tree: CanvasLayer[] = [
+        TOP,
+        group("Through", "pass-through", [{ ...TOP, name: "Mid" }, film, { ...UNDER, name: "Low" }]),
+        group("Isolated", "isolate", [
+          { ...film, name: "Inner film" },
+          { ...UNDER, name: "Inner" },
+        ]),
+        UNDER,
+      ];
+      const { open, stage } = setup(newCanvasHtml({ width: 4, height: 4, layers: tree }, PATH), BOTH, undefined, {
+        luts: WARM_FILE,
+      });
+      await open();
+      await vi.waitFor(() =>
+        expect(stage()[0].parentElement?.querySelectorAll(":scope > li canvas.canvas-lut")).toHaveLength(3),
+      );
+      // The layers a canvas's own copy holds, not those a canvas copied in it holds.
+      const copied = (canvas: Element | null | undefined) =>
+        [...(canvas?.firstElementChild?.querySelectorAll("li") ?? [])]
+          .filter((item) => item.closest("canvas") === canvas)
+          .map((item) => item.dataset.name);
+      const box = stage()[0].parentElement;
+      const outer = box?.querySelector('li[data-name="Film"] > canvas.canvas-lut');
+      expect(copied(outer)).toEqual(["Through", "Low", "Isolated", "Inner film", "Inner", "Under"]);
+      expect(outer?.firstElementChild?.hasAttribute("drawable")).toBe(true);
+      expect(outer?.getAttribute("aria-hidden")).toBe("true");
+      const inner = box?.querySelector('li[data-name="Inner film"] > canvas.canvas-lut');
+      expect(copied(inner)).toEqual(["Inner"]);
+      // The copy of the isolated group holds a copy of its LUT layer's canvas.
+      expect(outer?.querySelectorAll("canvas.canvas-lut")).toHaveLength(1);
+    } finally {
+      delete drawing.drawElementImage;
+      delete prototype.requestPaint;
+      if (!hadContext) delete context.CanvasRenderingContext2D;
+    }
   });
 
   it("says a LUT file that isn't there is missing, and links no file Pragma can't read", async () => {

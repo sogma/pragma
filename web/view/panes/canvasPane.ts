@@ -30,6 +30,7 @@ import type {
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
+import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../../../src/protocol/types.ts";
 import {
@@ -40,6 +41,7 @@ import {
   fetchCanvasFonts,
   fetchCanvasImages,
   fetchFile,
+  fetchFileRaw,
   postUploadFile,
   rawFileUrl,
   stillFileUrl,
@@ -70,6 +72,7 @@ import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
+import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import {
@@ -268,6 +271,8 @@ export interface CanvasPaneDeps {
   fetchFonts(): Promise<CanvasFontsResponse>;
   /** The canvas's flattened picture, for Export. */
   fetchPicture(path: string): Promise<Blob>;
+  /** A LUT file's table, which the stage draws a LUT layer's look by. */
+  readLut(path: string): Promise<LutRead>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
   /** The size the last canvas was given, which a blank one opens at. */
   lastSize: { get(): Size | undefined; set(size: Size): void };
@@ -383,11 +388,18 @@ export function canvasPane(
           }),
         fetchFonts: fetchCanvasFonts,
         fetchPicture,
+        readLut,
         upload: postUploadFile,
         lastSize: lastCanvasSize,
         canvasMode: contextCanvasMode,
       }),
   };
+}
+
+async function readLut(path: string): Promise<LutRead> {
+  const response = await fetchFileRaw(path);
+  if (!response.ok) return { problem: "Pragma couldn't read it." };
+  return readLutFile(await response.text());
 }
 
 async function fetchPicture(path: string): Promise<Blob> {
@@ -414,6 +426,10 @@ export function createCanvasPane(
   let images: Record<string, CanvasLayerImage> = {};
   let fonts: Record<string, CanvasLayerFont> = {};
   let luts: Record<string, CanvasLayerLut> = {};
+  // Each LUT file's table, read once for each version of the file.
+  const cubes = new Map<string, LutRead | "loading">();
+  // The layers the stage drew last, a previewed edit's included.
+  let staged: readonly CanvasLayer[] = [];
   // The installed families the server lists, asked for once a text layer
   // names one or the Font menu opens.
   let families: Promise<string[]> | undefined;
@@ -452,6 +468,7 @@ export function createCanvasPane(
   box.dataset.role = "layers";
   // The adjustments' SVG filters, which their backdrop filters name.
   const filters = el("div", "canvas-filters");
+  const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
   const outline = el("div", "canvas-selection");
   outline.hidden = true;
   const handles = CORNERS.map((corner) => {
@@ -470,12 +487,19 @@ export function createCanvasPane(
   element.append(sheet, filters, stage, hint, notice, zoom.element);
 
   let view = { x: 0, y: 0, zoom: 1 };
+  // A LUT file's look is drawn again at a new zoom once it settles, not at
+  // each step of a gesture.
+  let rescaling = 0;
   // Fitted until a gesture moves it: a fitted canvas fits again as the
   // stage or the canvas resizes.
   let fitted = true;
   let fittedView = view;
 
   function apply(next: typeof view): void {
+    if (next.zoom !== view.zoom) {
+      window.clearTimeout(rescaling);
+      rescaling = window.setTimeout(() => lutStage.rescale(), 150);
+    }
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
@@ -642,6 +666,7 @@ export function createCanvasPane(
   function drawStage(tree: readonly CanvasLayer[] = layers): void {
     if (!format) return;
     const drawn = format;
+    staged = tree;
     const { width, height } = canvasSize();
     // An infinite canvas's layers show past its size while one is dragged
     // there. The file's own stylesheet clips them, and an unlayered sheet
@@ -677,6 +702,10 @@ export function createCanvasPane(
           item.classList.remove("nopan");
           item.dataset.kind = "adjustment";
           item.setAttribute("style", drawn.adjustmentStyle(layer, stacks.get(layer) ?? 1, width, height));
+          // A LUT file's look is a canvas drawn as a layer, which blends as
+          // one does; the file has no backdrop filter to blend.
+          if (layer.filter === "lut" && drawn.isLutPath(layer.lut) && layer.blend)
+            item.style.mixBlendMode = layer.blend;
           return item;
         }
         if (layer.kind === "text") {
@@ -704,6 +733,7 @@ export function createCanvasPane(
     restaging = true;
     box.replaceChildren(...items(tree, []));
     restaging = false;
+    lutStage.draw(showsLutFiles() ? lutDraws(tree, stacks, width, height) : []);
     typed?.();
     for (const [url, held] of elements) {
       const used = uses.get(url) ?? 0;
@@ -2032,6 +2062,13 @@ export function createCanvasPane(
 
   // ---- LUT layers ----
 
+  // The layers an adjustment reaches: those of its nearest isolated group,
+  // or the canvas's.
+  interface Scope {
+    layers: readonly CanvasLayer[];
+    path: LayerPath;
+  }
+
   // Where a LUT layer's file lands now; none for one of Pragma's looks, or
   // none.
   function lutFileOf(layer: CanvasLutLayer): CanvasLayerLut | undefined {
@@ -2049,7 +2086,97 @@ export function createCanvasPane(
 
   // Whether the stage draws a LUT file's look as it is edited.
   function showsLutFiles(): boolean {
-    return false;
+    return drawsLutFiles();
+  }
+
+  // A LUT layer's file as read: its table, what keeps it from being one,
+  // or "loading". A read that lands draws the stage again.
+  function cubeOf(layer: CanvasLutLayer): LutRead | "loading" | undefined {
+    const file = lutFileOf(layer);
+    if (!file) return undefined;
+    const key = `${file.path}\0${file.version}`;
+    const held = cubes.get(key);
+    if (held !== undefined) return held;
+    cubes.set(key, "loading");
+    void deps
+      .readLut(file.path)
+      .catch((): LutRead => ({ problem: "Pragma couldn't read it." }))
+      .then((read) => {
+        cubes.set(key, read);
+        drawStage(staged);
+        drawSettings();
+      });
+    return "loading";
+  }
+
+  // The LUT layers whose file's look the stage draws, lowest first: one in
+  // an isolated group before the layers above the group, whose copies of
+  // what lies beneath them hold its drawing.
+  function lutDraws(
+    tree: readonly CanvasLayer[],
+    stacks: ReadonlyMap<CanvasLayer, number>,
+    width: number,
+    height: number,
+  ): LutDraw[] {
+    const found: { draw: LutDraw; depth: number; stack: number }[] = [];
+    const walk = (list: readonly CanvasLayer[], parent: LayerPath, scope: Scope, depth: number, shown: boolean) => {
+      list.forEach((layer, index) => {
+        const at = [...parent, index];
+        const visible = shown && !layer.hidden;
+        if (layer.kind === "group") {
+          if (!format?.isIsolated(layer)) walk(layer.layers, at, scope, depth, visible);
+          else walk(layer.layers, at, { layers: layer.layers, path: at }, depth + 1, visible);
+          return;
+        }
+        if (!visible || layer.kind !== "adjustment" || layer.filter !== "lut") return;
+        const read = cubeOf(layer);
+        const item = stageItems.get(pathKey(at));
+        if (typeof read !== "object" || !("lut" in read) || !item) return;
+        const stack = stacks.get(layer) ?? 1;
+        const beneath = () => copyBeneath(scope, stacks, stack, width, height);
+        found.push({ draw: { key: pathKey(at), item, lut: read.lut, width, height, beneath }, depth, stack });
+      });
+    };
+    walk(tree, [], { layers: tree, path: [] }, 0, true);
+    return found.sort((a, b) => b.depth - a.depth || a.stack - b.stack).map(({ draw }) => draw);
+  }
+
+  // The layers of a scope that lie below a stacking position, copied from the
+  // stage as a layer list the canvas's size. A pass-through group's layers
+  // count with those around it, so it keeps only those below.
+  function copyBeneath(
+    scope: Scope,
+    stacks: ReadonlyMap<CanvasLayer, number>,
+    below: number,
+    width: number,
+    height: number,
+  ): HTMLElement {
+    const copies = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
+      list.flatMap((layer, index) => {
+        const at = [...parent, index];
+        const item = stageItems.get(pathKey(at));
+        if (!item) return [];
+        if (layer.kind === "group" && !format?.isIsolated(layer)) {
+          const inner = copies(layer.layers, at);
+          if (!inner.length) return [];
+          const group = item.cloneNode(false) as HTMLElement;
+          group.append(el("ol"));
+          group.firstElementChild?.append(...inner);
+          return [group];
+        }
+        if ((stacks.get(layer) ?? 1) >= below) return [];
+        const copy = item.cloneNode(true) as HTMLElement;
+        copy.removeAttribute("contenteditable");
+        copy.classList.remove("editing");
+        return [copy];
+      });
+    const root = el("ol");
+    root.dataset.role = "layers";
+    root.setAttribute("style", `width: ${width}px; height: ${height}px; filter: opacity(1)`);
+    root.append(...copies(scope.layers, scope.path));
+    const svg = filters.firstElementChild;
+    if (svg) root.append(svg.cloneNode(true));
+    return root;
   }
 
   // How the canvas writes the path to the LUT file at `target`, and where
@@ -2068,6 +2195,23 @@ export function createCanvasPane(
     }
     luts = { ...luts, [src]: found };
     return src;
+  }
+
+  // Where each LUT file the space lists lands, so pointing at its row in the
+  // LUT field draws it.
+  async function findListedLuts(): Promise<void> {
+    if (!path || !showsLutFiles()) return;
+    const files = (rows: readonly PresetRow[]): PresetRow[] =>
+      rows.flatMap((row) => (row.rows ? files(row.rows) : [row]));
+    const written = presetSources("luts")
+      .flatMap((source) => source.folders.flatMap((folder) => files(folder.rows)))
+      .flatMap((row) => {
+        const lut = writtenLook(row);
+        return lut !== undefined && !luts[lut] ? [lut] : [];
+      });
+    if (!written.length) return;
+    const found = (await deps.fetchImages(path, written)).luts;
+    luts = { ...luts, ...found };
   }
 
   // The look a Looks row names, as the layer writes it: one of Pragma's by
@@ -2130,6 +2274,7 @@ export function createCanvasPane(
         deps.contextMenu.close();
         return;
       }
+      void findListedLuts();
       openPickerMenu(deps.contextMenu, button, {
         items: (query) => lutItems(at, layer, query),
         search: "Search LUTs",
@@ -2146,6 +2291,11 @@ export function createCanvasPane(
     const parts: HTMLElement[] = [lutField(at, layer)];
     if (isLutMissing(layer)) {
       parts.push(el("div", "inline-warning", `${layer.lut} isn't in the space. The canvas draws without it.`));
+      return parts;
+    }
+    const read = cubeOf(layer);
+    if (typeof read === "object" && "problem" in read) {
+      parts.push(el("div", "inline-warning", `${basenameOf(layer.lut)} can't be drawn. ${read.problem}`));
       return parts;
     }
     if (layer.lut === "") {
@@ -2753,7 +2903,9 @@ export function createCanvasPane(
       showingCanvas = false;
       elements.clear();
       stageItems.clear();
+      staged = [];
       box.replaceChildren();
+      lutStage.draw([]);
       notice.hidden = true;
       hint.hidden = true;
       draw();
@@ -2780,6 +2932,8 @@ export function createCanvasPane(
       panZoom.destroy();
       zoom.dispose();
       opacityField.dispose();
+      window.clearTimeout(rescaling);
+      lutStage.dispose();
     },
   };
   return pane;

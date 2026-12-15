@@ -1,0 +1,197 @@
+// A LUT file's look on a canvas's stage. A browser can't look a color up,
+// so each such layer's element holds a canvas that draws a copy of what
+// lies beneath it as HTML, then through the LUT on the GPU. Pragma's own
+// looks need none of this: their SVG filters draw them.
+
+import type { Lut } from "../../src/protocol/lutFile.ts";
+import { createLutRenderer, type LutRenderer } from "./videoLut.ts";
+
+// Each paint reads the bitmap back to the GPU, so one past this many pixels
+// is drawn coarser instead.
+const MAX_PIXELS = 3840 * 2160;
+
+interface ElementDrawing extends CanvasRenderingContext2D {
+  drawElementImage(element: Element, x: number, y: number, width: number, height: number): void;
+}
+
+interface PaintedCanvas extends HTMLCanvasElement {
+  requestPaint(): void;
+}
+
+/** Whether this browser draws HTML in a canvas, which a LUT file's look on
+ * the stage needs. */
+export function drawsLutFiles(): boolean {
+  return (
+    typeof CanvasRenderingContext2D === "function" &&
+    "drawElementImage" in CanvasRenderingContext2D.prototype &&
+    "requestPaint" in HTMLCanvasElement.prototype
+  );
+}
+
+/** A LUT layer whose file's look the stage draws. */
+export interface LutDraw {
+  /** Keeps its canvas across the stage's rebuilds. */
+  key: string;
+  /** Its element on the stage, which the canvas fills. */
+  item: HTMLElement;
+  lut: Lut;
+  width: number;
+  height: number;
+  /** A fresh copy of what lies beneath it, as a layer list holding the
+   * SVG filters its layers name. */
+  beneath(): HTMLElement;
+}
+
+export interface LutStage {
+  /** Draws these, lowest first, once the stage is built. */
+  draw(draws: readonly LutDraw[]): void;
+  /** Draws them again at the screen pixels a canvas pixel spans now. */
+  rescale(): void;
+  dispose(): void;
+}
+
+let serial = 0;
+
+// A copy's backdrop filter draws only an SVG filter inside the copy, and an
+// id the page holds twice names the first: each copy's filters take ids of
+// their own, and its layers' styles name those.
+function ownFilters(root: Element): void {
+  const renamed = new Map<string, string>();
+  for (const filter of root.querySelectorAll("filter[id]")) {
+    if (filter.closest("[drawable]") !== root) continue;
+    const id = `${filter.id}-${++serial}`;
+    renamed.set(filter.id, id);
+    filter.id = id;
+  }
+  if (!renamed.size) return;
+  for (const element of root.querySelectorAll("[style*='url(']")) {
+    if (element.closest("[drawable]") !== root) continue;
+    const style = element.getAttribute("style") ?? "";
+    element.setAttribute(
+      "style",
+      style.replace(/url\('#([^']+)'\)/g, (whole, id: string) => {
+        const next = renamed.get(id);
+        return next ? `url('#${next}')` : whole;
+      }),
+    );
+  }
+}
+
+/** LUT looks on the stage `box`, drawn at `scale()` bitmap pixels to a
+ * canvas pixel. */
+export function createLutStage(box: HTMLElement, scale: () => number): LutStage {
+  let canvases = new Map<string, PaintedCanvas>();
+  let draws: readonly LutDraw[] = [];
+  let lutsByKey = new Map<string, Lut>();
+  let renderer: LutRenderer | undefined;
+  let frame = 0;
+  const watched = new WeakSet<HTMLCanvasElement>();
+
+  function paint(canvas: HTMLCanvasElement): void {
+    const context = canvas.getContext("2d") as ElementDrawing | null;
+    if (!context) return;
+    context.reset();
+    const lut = lutsByKey.get(canvas.dataset.lut ?? "");
+    const root = canvas.firstElementChild;
+    if (!lut || !root) return;
+    try {
+      context.drawElementImage(root, 0, 0, canvas.width, canvas.height);
+    } catch {
+      context.reset();
+      return;
+    }
+    renderer ??= createLutRenderer();
+    const looked = renderer.draw(canvas, canvas.width, canvas.height, lut);
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    if (looked) context.drawImage(looked, 0, 0);
+  }
+
+  function watch(canvas: PaintedCanvas): void {
+    if (!watched.has(canvas)) {
+      watched.add(canvas);
+      canvas.addEventListener("paint", () => paint(canvas));
+    }
+    canvas.requestPaint();
+  }
+
+  // A copy of a lower LUT layer's element holds a copy of its canvas, which
+  // draws nothing until it is painted too.
+  function fill(canvas: PaintedCanvas, draw: LutDraw): void {
+    const root = draw.beneath();
+    root.setAttribute("drawable", "");
+    root.inert = true;
+    for (const drawn of [root, ...root.querySelectorAll("[drawable]")]) ownFilters(drawn);
+    canvas.replaceChildren(root);
+    for (const copy of root.querySelectorAll<PaintedCanvas>("canvas.canvas-lut")) watch(copy);
+    watch(canvas);
+  }
+
+  function made(key: string): PaintedCanvas {
+    const canvas = document.createElement("canvas") as PaintedCanvas;
+    canvas.className = "canvas-lut";
+    canvas.dataset.lut = key;
+    canvas.setAttribute("aria-hidden", "true");
+    // The attribute that lets a canvas draw its HTML has had each name.
+    canvas.setAttribute("content", "drawable");
+    canvas.setAttribute("layoutsubtree", "");
+    return canvas;
+  }
+
+  function sized(canvas: HTMLCanvasElement, width: number, height: number): void {
+    const by = Math.min(scale(), Math.sqrt(MAX_PIXELS / (width * height)));
+    const across = Math.max(1, Math.round(width * by));
+    const down = Math.max(1, Math.round(height * by));
+    if (canvas.width !== across) canvas.width = across;
+    if (canvas.height !== down) canvas.height = down;
+  }
+
+  // Lowest first, so a copy of a lower layer's canvas holds what it drew.
+  function fillAll(resize: boolean): void {
+    for (const draw of draws) {
+      const canvas = canvases.get(draw.key);
+      if (!canvas) continue;
+      if (resize) sized(canvas, draw.width, draw.height);
+      fill(canvas, draw);
+    }
+    observer.takeRecords();
+  }
+
+  // A layer dragged, scaled or typed in changes its element in place, so
+  // every copy is made again on the next frame. Changes to the copies
+  // themselves are this stage's own.
+  const observer = new MutationObserver((records) => {
+    if (frame || records.every((record) => insideCopy(record.target))) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      fillAll(false);
+    });
+  });
+  const insideCopy = (node: Node) =>
+    (node instanceof Element ? node : node.parentElement)?.closest("canvas.canvas-lut") !== null;
+
+  return {
+    draw(next) {
+      draws = next;
+      lutsByKey = new Map(next.map((draw) => [draw.key, draw.lut]));
+      const kept = new Map<string, PaintedCanvas>();
+      for (const draw of next) {
+        const canvas = canvases.get(draw.key) ?? made(draw.key);
+        sized(canvas, draw.width, draw.height);
+        draw.item.append(canvas);
+        fill(canvas, draw);
+        kept.set(draw.key, canvas);
+      }
+      canvases = kept;
+      if (next.length) observer.observe(box, { subtree: true, childList: true, attributes: true, characterData: true });
+      else observer.disconnect();
+      observer.takeRecords();
+    },
+    rescale: () => fillAll(true),
+    dispose() {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      renderer?.dispose();
+      canvases.clear();
+    },
+  };
+}

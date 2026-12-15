@@ -589,6 +589,141 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
 });
 
+// A 2-point cube whose each point is `change` of its own color, red running
+// fastest, then green, then blue.
+function cube(change: (color: Rgb) => Rgb): string {
+  const rows: string[] = [];
+  for (const b of [0, 1]) for (const g of [0, 1]) for (const r of [0, 1]) rows.push(change([r, g, b]).join(" "));
+  return ["LUT_3D_SIZE 2", ...rows, ""].join("\n");
+}
+
+test("draws a LUT file's look alike in the editor and as its PNG, as far as the nearest isolated group", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/looked.canvas.html`;
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
+  await put(
+    root,
+    `${folder}/looks/invert.cube`,
+    cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
+  );
+  await put(
+    root,
+    `${folder}/looks/swap.cube`,
+    cube(([r, g, b]) => [g, b, r]),
+  );
+  const look = (lut: string, fields: Partial<CanvasAdjustmentLayer> = {}) =>
+    ({ kind: "adjustment", name: lut, filter: "lut", lut, opacity: 1, ...fields }) as CanvasLayer;
+  const invert = (fields: Partial<CanvasAdjustmentLayer> = {}) => look("looks/invert.cube", fields);
+  const group = (isolation: "isolate" | "pass-through", layers: CanvasLayer[]): CanvasLayer => ({
+    kind: "group",
+    name: isolation,
+    opacity: 1,
+    isolation,
+    layers,
+  });
+  const cells: CanvasLayer[][] = [
+    [invert()],
+    [invert({ opacity: 0.5 })],
+    [invert({ blend: "multiply" })],
+    [invert(), look("panchromatic")],
+    [look("looks/swap.cube"), invert()],
+    [invert({ hidden: true })],
+    [group("pass-through", [invert()])],
+    [group("isolate", [invert()])],
+  ];
+  const names = [
+    "file",
+    "half opacity",
+    "multiply",
+    "over a look",
+    "over a file",
+    "hidden",
+    "passed through",
+    "isolated",
+  ];
+  const layers = cells.map(
+    (above, index): CanvasLayer => ({
+      ...group("isolate", [...above, { name: "Warm", src: "warm.png", x: index * CELL, y: 0, opacity: 1 }]),
+      name: `Cell ${index}`,
+    }),
+  );
+  await put(root, canvasPath, newCanvasHtml({ width: CELL * cells.length, height: CELL, layers }, canvasPath));
+  const points = cells.map((_, index) => [(index + 0.5) / cells.length, 0.5] as const);
+
+  const png = await asPng(request, canvasPath, points);
+  const WARM: Rgb = [204, 102, 51];
+  expect(png).toEqual([
+    [51, 153, 204],
+    [128, 128, 128],
+    [41, 61, 41],
+    [135, 135, 135],
+    [153, 204, 51],
+    WARM,
+    [51, 153, 204],
+    WARM,
+  ]);
+  await page.goto("/");
+  await noteTabs(page);
+  const far = (seen: readonly Rgb[]) =>
+    seen.flatMap((color, index) =>
+      color.some((channel, at) => Math.abs(channel - png[index][at]) > 3)
+        ? [`${names[index]}: ${color.join(",")} for ${png[index].join(",")}`]
+        : [],
+    );
+  await inEditor(page, canvasPath, points, layers.length);
+  const box = page.locator(".editor-canvas .canvas-box");
+  await expect.poll(async () => far(await sample(await box.screenshot(), points)), { timeout: 10_000 }).toEqual([]);
+  // A browser opening the file draws no LUT file's look.
+  expect((await fromDisk(page, path.join(root, ...canvasPath.split("/")), points))[0]).toEqual(WARM);
+});
+
+test("keeps a LUT file's look on the layers beneath it as one is dragged", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/dragged.canvas.html`;
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
+  await put(
+    root,
+    `${folder}/invert.cube`,
+    cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
+  );
+  const layers: CanvasLayer[] = [
+    { kind: "adjustment", name: "Invert", filter: "lut", lut: "invert.cube", opacity: 1 },
+    { name: "Warm", src: "warm.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: CELL * 2, height: CELL, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  const points = [[0.25, 0.5] as const, [0.75, 0.5] as const];
+  const INVERTED: Rgb = [51, 153, 204];
+  await inEditor(page, canvasPath, points);
+  const box = page.locator(".editor-canvas .canvas-box");
+  await expect
+    .poll(async () => (await sample(await box.screenshot(), points))[0], { timeout: 10_000 })
+    .toEqual(INVERTED);
+
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / (CELL * 2);
+  await page.mouse.move(at.x + (CELL / 2) * zoom, at.y + (CELL / 2) * zoom);
+  await page.mouse.down();
+  await page.mouse.move(at.x + CELL * 1.5 * zoom, at.y + (CELL / 2) * zoom, { steps: 8 });
+  await expect
+    .poll(async () => (await sample(await box.screenshot(), points))[1], { timeout: 5_000 })
+    .toEqual(INVERTED);
+  await page.mouse.up();
+  await expect.poll(fileText(root, canvasPath), { timeout: 10_000 }).toMatch(/data-name="Warm"[^>]*data-x="6"/);
+  await expect
+    .poll(async () => (await sample(await box.screenshot(), points))[1], { timeout: 5_000 })
+    .toEqual(INVERTED);
+});
+
 test("adds an adjustment from the Layers tab, its amount set by its slider, the canvas's clear parts left clear", async ({
   page,
   request,

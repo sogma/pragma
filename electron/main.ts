@@ -77,6 +77,10 @@ let production: ProductionServer | null = null;
 const firstCopy = app.requestSingleInstanceLock();
 if (!firstCopy) app.quit();
 
+// A LUT file's look on a canvas's stage is drawn from HTML in a canvas,
+// which the app's browser engine keeps behind this switch.
+app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
+
 // Pragma links from the system wait here until the launch has opened a
 // space, a cold start's link picking which. The pending one is what the
 // latest link asks of the window, until the window takes it.

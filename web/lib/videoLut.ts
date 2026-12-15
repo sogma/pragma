@@ -178,6 +178,69 @@ function loadCube(gl: WebGL2RenderingContext, pipeline: Pipeline, lut: Lut): voi
   pipeline.loaded = lut;
 }
 
+// Draws `source` through the loaded cube onto the context's canvas,
+// `target`, sized to it; false for media from another origin, which can't
+// be read.
+function drawFrame(
+  gl: WebGL2RenderingContext,
+  pipeline: Pipeline,
+  target: HTMLCanvasElement | OffscreenCanvas,
+  source: TexImageSource,
+  width: number,
+  height: number,
+): boolean {
+  if (target.width !== width || target.height !== height) {
+    target.width = width;
+    target.height = height;
+  }
+  gl.viewport(0, 0, width, height);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, pipeline.frameTexture);
+  try {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  } catch {
+    return false;
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  return true;
+}
+
+/** Draws pictures through LUTs on a canvas of its own, one GPU context for
+ * every LUT it is asked for. */
+export interface LutRenderer {
+  /** `source` through `lut`, or undefined where the GPU can't draw it. */
+  draw(source: TexImageSource, width: number, height: number, lut: Lut): OffscreenCanvas | undefined;
+  dispose(): void;
+}
+
+export function createLutRenderer(): LutRenderer {
+  const canvas = new OffscreenCanvas(1, 1);
+  let gl: WebGL2RenderingContext | null = null;
+  let pipeline: Pipeline | null = null;
+  // A context lost to a GPU reset loses what it held: the next draw after it
+  // comes back builds it again. Without the default prevented, it never
+  // comes back.
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    pipeline = null;
+  });
+  return {
+    draw(source, width, height, lut) {
+      gl ??= canvas.getContext("webgl2", { antialias: false, depth: false, stencil: false });
+      if (!gl || gl.isContextLost() || !width || !height) return undefined;
+      pipeline ??= buildPipeline(gl);
+      if (!pipeline) return undefined;
+      if (pipeline.loaded !== lut) loadCube(gl, pipeline, lut);
+      return drawFrame(gl, pipeline, canvas, source, width, height) ? canvas : undefined;
+    },
+    dispose() {
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      gl = null;
+      pipeline = null;
+    },
+  };
+}
+
 export interface LutLayer {
   /** Goes in the player's box, or a still's, under the guides. */
   readonly element: HTMLCanvasElement;
@@ -230,23 +293,10 @@ export function createLutLayer(media: HTMLVideoElement | HTMLImageElement, choic
     return true;
   }
 
+  // Media from another origin can't be read: its own picture shows.
   function draw(source: TexImageSource, width: number, height: number): void {
     if (!gl || !pipeline || !width || !height) return;
-    if (element.width !== width || element.height !== height) {
-      element.width = width;
-      element.height = height;
-    }
-    gl.viewport(0, 0, width, height);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, pipeline.frameTexture);
-    try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    } catch {
-      // Media from another origin can't be read: its own picture shows.
-      return;
-    }
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    element.hidden = false;
+    if (drawFrame(gl, pipeline, element, source, width, height)) element.hidden = false;
   }
 
   function drawVideo(clip: HTMLVideoElement): void {
