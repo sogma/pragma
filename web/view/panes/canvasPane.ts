@@ -67,6 +67,7 @@ import { createPathLabel } from "../../lib/pathLabel.ts";
 import {
   createPickerButton,
   openPickerMenu,
+  type PickerChoice,
   type PickerMenus,
   setPickerName,
   wireChoicePicker,
@@ -1255,6 +1256,19 @@ export function createCanvasPane(
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
   head.append(listToggle, addButton);
+  // The selected layer's Blend and Opacity, above the rows, whatever its
+  // kind; the settings below hold only what its kind has.
+  const strip = el("div", "canvas-layer-strip");
+  const blendSlot = el("div", "canvas-strip-blend");
+  const opacityInput = el("input", "form-input");
+  opacityInput.type = "number";
+  opacityInput.min = "0";
+  opacityInput.max = "100";
+  opacityInput.step = "1";
+  opacityInput.setAttribute("aria-label", "Opacity");
+  const opacityLabel = el("label", "canvas-strip-opacity");
+  opacityLabel.append(el("span", "canvas-field-label", "Opacity"), opacityInput, el("span", "canvas-strip-unit", "%"));
+  strip.append(blendSlot, opacityLabel);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
   list.setAttribute("role", "tree");
@@ -1268,7 +1282,7 @@ export function createCanvasPane(
   const settingsHeading = settingsToggle.lastElementChild as HTMLElement;
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsToggle, settingsBody);
-  layersPart.append(head, listWrap, settings);
+  layersPart.append(head, strip, listWrap, settings);
 
   function sectionToggle(label: string, which: keyof typeof sections): HTMLButtonElement {
     const toggle = el("button", "canvas-section-toggle");
@@ -1285,6 +1299,7 @@ export function createCanvasPane(
     listToggle.setAttribute("aria-expanded", String(sections.list));
     settingsToggle.setAttribute("aria-expanded", String(sections.settings));
     listWrap.hidden = !sections.list;
+    strip.hidden = !sections.list;
     settingsBody.hidden = !sections.settings;
   }
   applySections();
@@ -1570,29 +1585,6 @@ export function createCanvasPane(
     return input;
   }
 
-  function opacityField(at: LayerPath, layer: CanvasLayer): HTMLElement {
-    const percent = Math.round(layer.opacity * 100);
-    const slider = el("div", "canvas-slider");
-    const input = el("input", "settings-slider");
-    input.type = "range";
-    input.min = "0";
-    input.max = "100";
-    input.step = "1";
-    input.value = String(percent);
-    input.setAttribute("aria-label", "Opacity");
-    input.disabled = !canEdit();
-    const output = el("output", "", `${percent}%`);
-    // Drawn as it moves, saved where it stops.
-    input.addEventListener("input", () => {
-      const value = Number(input.value);
-      output.textContent = `${value}%`;
-      drawStage(replaceAt(layers, at, { ...layer, opacity: value / 100 }));
-    });
-    input.addEventListener("change", () => changeLayer(at, { opacity: Number(input.value) / 100 }));
-    slider.append(input, output);
-    return field("Opacity", slider);
-  }
-
   // W and H, kept in proportion while the lock holds, and Reset, which draws
   // the layer at its image's own size again.
   function sizeField(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
@@ -1643,54 +1635,94 @@ export function createCanvasPane(
     return button;
   }
 
-  // Normal stands alone; every other mode sits in its family. Pointing at a
-  // mode draws the layer in it, and only a pick saves.
-  function blendField(at: LayerPath, layer: CanvasLayer): HTMLElement {
-    const button = pickerButton();
-    const choices = BLEND_GROUPS.flatMap(([family, modes]) =>
-      modes.map(([mode, name]) => ({ value: mode, label: name, group: family })),
+  // Normal stands alone; every other mode sits in its family, and a group's
+  // list starts with Pass through, which only full opacity can draw.
+  function blendChoices(layer: CanvasLayer | undefined): PickerChoice[] {
+    const modes = BLEND_GROUPS.flatMap(([family, each]) =>
+      each.map(([mode, name]) => ({ value: mode, label: name, group: family })),
     );
-    const blendOf = (value: string) => (value === "normal" ? undefined : (value as BlendMode));
-    wireChoicePicker(button, choices, {
+    if (layer?.kind !== "group") return modes;
+    const through = { value: "pass-through", label: "Pass through", group: "Pass through" };
+    return [{ ...through, disabled: () => layer.opacity < 1 }, ...modes];
+  }
+
+  // What picking `value` changes: a group passes through, or is isolated and
+  // blended in that mode.
+  function blendChange(layer: CanvasLayer, value: string): LayerChange {
+    const blend = value === "normal" || value === "pass-through" ? undefined : (value as BlendMode);
+    if (layer.kind !== "group") return { blend };
+    return value === "pass-through" ? { isolation: "pass-through", blend: undefined } : { isolation: "isolate", blend };
+  }
+
+  function blendValue(layer: CanvasLayer): string {
+    if (layer.kind === "group" && !format?.isIsolated(layer)) return "pass-through";
+    return layer.blend ?? "normal";
+  }
+
+  // Pointing at a mode draws the layer in it, and only a pick saves.
+  function blendPicker(at: LayerPath | undefined, layer: CanvasLayer | undefined): HTMLButtonElement {
+    const button = pickerButton();
+    button.disabled = !at || !layer || !canEdit();
+    const picker = wireChoicePicker(button, blendChoices(layer), {
       role: "Blend mode",
       contextMenu: deps.contextMenu,
-      pick: (value) => changeLayer(at, { blend: blendOf(value) }),
+      pick: (value) => at && layer && changeLayer(at, blendChange(layer, value)),
       preview: {
-        show: (value) => drawStage(replaceAt(layers, at, { ...layer, blend: blendOf(value) })),
+        show: (value) =>
+          at && layer && drawStage(replaceAt(layers, at, { ...layer, ...blendChange(layer, value) } as CanvasLayer)),
         end: () => drawStage(),
       },
-    }).show(layer.blend ?? "normal");
-    return field("Blend", button);
+    });
+    picker.show(layer ? blendValue(layer) : "normal");
+    return button;
   }
 
-  // A group below full opacity, or blended, is isolated whatever it is
-  // marked, so Pass through is offered only where it can draw that way.
-  function modeField(at: LayerPath, group: CanvasGroup): HTMLElement {
-    const button = pickerButton();
-    const choices = [
-      { value: "pass-through", label: "Pass through", disabled: () => group.opacity < 1 },
-      { value: "isolate", label: "Isolated" },
-    ];
-    wireChoicePicker(button, choices, {
-      role: "Group mode",
-      contextMenu: deps.contextMenu,
-      pick: (value) =>
-        changeLayer(
-          at,
-          value === "isolate" ? { isolation: "isolate" } : { isolation: "pass-through", blend: undefined },
-        ),
-    }).show(format?.isIsolated(group) ? "isolate" : "pass-through");
-    return field("Mode", button);
+  // The opacity typed, a whole percent from 0 to 100, or undefined while it
+  // isn't a number.
+  function typedOpacity(): number | undefined {
+    const value = Number(opacityInput.value);
+    if (opacityInput.value.trim() === "" || !Number.isFinite(value)) return undefined;
+    return Math.min(100, Math.max(0, Math.round(value)));
   }
 
-  function groupSettings(at: LayerPath, group: CanvasGroup): HTMLElement[] {
-    const isolated = format?.isIsolated(group) ?? true;
+  // Drawn as it is typed or stepped, saved once it is applied.
+  opacityInput.addEventListener("input", () => {
+    const layer = selectedLayer();
+    const percent = typedOpacity();
+    if (selected && layer && percent !== undefined)
+      drawStage(replaceAt(layers, selected, { ...layer, opacity: percent / 100 }));
+  });
+  opacityInput.addEventListener("change", () => {
+    const layer = selectedLayer();
+    const percent = typedOpacity();
+    if (!selected || !layer) return;
+    if (percent === undefined || percent / 100 === layer.opacity) {
+      opacityInput.value = String(Math.round(layer.opacity * 100));
+      drawStage();
+      return;
+    }
+    opacityInput.value = String(percent);
+    changeLayer(selected, { opacity: percent / 100 });
+  });
+
+  function drawStrip(): void {
+    const layer = selectedLayer();
+    blendSlot.replaceChildren(blendPicker(layer && selected, layer));
+    opacityInput.disabled = !layer || !canEdit();
+    if (document.activeElement !== opacityInput) {
+      opacityInput.value = layer ? String(Math.round(layer.opacity * 100)) : "";
+    }
+  }
+
+  function groupSettings(group: CanvasGroup): HTMLElement[] {
+    if (!format?.isIsolated(group))
+      return [el("p", "canvas-caption", "Its layers blend with everything beneath the group.")];
     return [
-      modeField(at, group),
-      isolated
-        ? blendField(at, group)
-        : el("p", "canvas-caption", "Its layers blend with everything beneath the group."),
-      opacityField(at, group),
+      el(
+        "p",
+        "canvas-caption",
+        "Its layers draw as one picture first, which then blends with what lies beneath the group.",
+      ),
       ...(group.opacity < 1 ? [el("p", "canvas-caption", "Below 100% opacity a group is isolated.")] : []),
     ];
   }
@@ -1903,8 +1935,6 @@ export function createCanvasPane(
       else width.value = layer.width === undefined ? "" : String(layer.width);
     });
     return [
-      blendField(at, layer),
-      opacityField(at, layer),
       field("Text", text, "top"),
       fontField(at, layer),
       ...fontWarning(at, layer),
@@ -1918,6 +1948,7 @@ export function createCanvasPane(
   }
 
   function drawSettings(): void {
+    drawStrip();
     const layer = selectedLayer();
     if (!parsed) {
       settings.hidden = true;
@@ -1945,7 +1976,7 @@ export function createCanvasPane(
     }
     const at = selected;
     if (layer.kind === "group") {
-      settingsBody.replaceChildren(...groupSettings(at, layer));
+      settingsBody.replaceChildren(...groupSettings(layer));
       return;
     }
     if (layer.kind === "text") {
@@ -1975,13 +2006,7 @@ export function createCanvasPane(
     linked.type = "button";
     linked.append(createPathLabel(image.path, pathNames, { type: "file" }));
     linked.addEventListener("click", () => deps.openPath(image.path));
-    settingsBody.replaceChildren(
-      blendField(at, layer),
-      opacityField(at, layer),
-      field("Position", position),
-      sizeField(at, layer),
-      field("Linked", linked),
-    );
+    settingsBody.replaceChildren(field("Position", position), sizeField(at, layer), field("Linked", linked));
   }
 
   // ---- Canvas settings ----

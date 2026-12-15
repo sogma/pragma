@@ -212,7 +212,9 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
   await page.locator("#inspector-tab-layers").click();
 
-  await page.locator('#inspector-layers input[aria-label="Opacity"]').fill("100");
+  const opacity = page.locator('#inspector-layers .canvas-layer-strip input[aria-label="Opacity"]');
+  await opacity.fill("100");
+  await opacity.press("Enter");
   await put(root, `${folder}/art/dot.png`, await solid("#ffffff", 10, 10));
   const box = page.locator(".editor-canvas .canvas-box");
   const white: Rgb[] = [RED, [255, 255, 255], RED, BLUE];
@@ -508,12 +510,12 @@ test("sets a blend mode and wraps a layer in a group from the Layers tab", async
   const rows = await layersTab(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
-  const settings = page.locator("#inspector-layers .canvas-layer-settings");
+  const strip = page.locator("#inspector-layers .canvas-layer-strip");
 
   // Green multiplied into red is black, at half opacity. Pointing at the
   // mode draws it, Escape puts the layer back, and only a pick saves.
   await rows.first().click();
-  const blend = settings.locator('button.picker[aria-label^="Blend mode"]');
+  const blend = strip.locator('button.picker[aria-label^="Blend mode"]');
   const mode = (label: string) => page.locator(".context-menu button", { hasText: label });
   const multiplied: Rgb[] = [RED, [128, 0, 0], RED, BLUE];
   await blend.click();
@@ -542,8 +544,9 @@ test("sets a blend mode and wraps a layer in a group from the Layers tab", async
   expectNear(await sample(await box.screenshot()), multiplied, "the editor, passed through");
 
   // Isolated, the Dot multiplies only what the group holds, which is nothing.
-  await settings.locator('button.picker[aria-label^="Group mode"]').click();
-  await mode("Isolated").click();
+  await expect(blend).toHaveAttribute("aria-label", "Blend mode: Pass through");
+  await blend.click();
+  await mode("Normal").click();
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-kind="group" data-name="Group 1" style="z-index: 2"/);
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor, isolated");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk, isolated");

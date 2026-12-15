@@ -203,8 +203,10 @@ describe("an open canvas", () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
     const { open, pane, saved, stage } = setup(content, BOTH);
     await open();
-    const slider = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]');
-    if (!slider) throw new Error("no opacity slider");
+    const opacity = pane.layers?.querySelector<HTMLInputElement>('.canvas-layer-strip input[aria-label="Opacity"]');
+    if (!opacity) throw new Error("no opacity field");
+    expect(opacity.value).toBe("80");
+    const slider = opacity;
 
     slider.value = "50";
     slider.dispatchEvent(new Event("input"));
@@ -582,7 +584,7 @@ describe("groups and blend modes", () => {
       '    <li data-kind="group" data-name="Group 1" data-isolation="pass-through">\n      <ol>\n        <li data-name="Top"',
     );
     expect(heading(pane)).toBe("Group");
-    expect(picker(pane, "Group mode").getAttribute("aria-label")).toBe("Group mode: Pass through");
+    expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Pass through");
     expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "Its layers blend with everything beneath the group.",
     );
@@ -590,24 +592,53 @@ describe("groups and blend modes", () => {
     expect(levels(pane).map(([name]) => name)).toEqual(["Group 2", "Group 1", "Top", "Under"]);
   });
 
-  it("isolates a group from its Mode, and offers no pass-through below full opacity", async () => {
+  it("isolates a group from its Blend list, which starts with Pass through, offered only at full opacity", async () => {
     const { open, pane, deps, saved, rows } = setup(nested(), BOTH);
     await open();
-    row(menu(deps, picker(pane, "Group mode")), "Isolated").run();
+    const modes = menu(deps, picker(pane, "Blend mode"));
+    expect(modes.slice(0, 3).map((each) => [each.label, each.group])).toEqual([
+      ["Pass through", "Pass through"],
+      ["Normal", "Normal"],
+      ["Darken", "Darken"],
+    ]);
+    row(modes, "Normal").run();
     expect(saved()).toContain('<li data-kind="group" data-name="Things" style="z-index: 2">');
     expect(rows()[0]).toEqual(["Things", "Isolated"]);
-    expect(picker(pane, "Blend mode")).toBeDefined();
-    row(menu(deps, picker(pane, "Group mode")), "Pass through").run();
+    expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Normal");
+    row(menu(deps, picker(pane, "Blend mode")), "Multiply").run();
+    expect(saved()).toContain(
+      '<li data-kind="group" data-name="Things" data-blend="multiply" style="mix-blend-mode: multiply; z-index: 2">',
+    );
+    row(menu(deps, picker(pane, "Blend mode")), "Pass through").run();
     expect(saved()).toBe(nested());
 
     const opacity = control<HTMLInputElement>(pane, "Opacity");
     opacity.value = "50";
     opacity.dispatchEvent(new Event("change"));
-    expect(picker(pane, "Group mode").getAttribute("aria-label")).toBe("Group mode: Isolated");
-    expect(row(menu(deps, picker(pane, "Group mode")), "Pass through").disabled?.()).toBe(true);
+    expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Normal");
+    expect(row(menu(deps, picker(pane, "Blend mode")), "Pass through").disabled?.()).toBe(true);
     expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "Below 100% opacity a group is isolated.",
     );
+  });
+
+  it("keeps Blend and Opacity out of a layer's settings, in the strip above the rows", async () => {
+    const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const strip = pane.layers?.querySelector(".canvas-layer-strip");
+    const settingsBody = pane.layers?.querySelector(".canvas-layer-settings-body");
+    expect(strip?.querySelector('button.picker[aria-label="Blend mode: Normal"]')).not.toBeNull();
+    expect(strip?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.value).toBe("80");
+    expect(settingsBody?.querySelector('[aria-label^="Blend mode"], [aria-label="Opacity"]')).toBeNull();
+    expect(
+      [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
+    ).toEqual(["Position", "Size", "Linked"]);
+    pane.layers
+      ?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
+      ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    expect(rows()[1][0]).toBe("Under");
+    expect(strip?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.value).toBe("100");
   });
 
   it("folds a group, its layers out of the list through an edit, selecting it if they held the selection", async () => {

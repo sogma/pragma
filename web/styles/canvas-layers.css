@@ -58,6 +58,46 @@
   mask: var(--icon-plus) center / contain no-repeat;
 }
 
+.canvas-layer-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 12px 8px;
+}
+
+.canvas-strip-blend {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.canvas-strip-blend .picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-strip-opacity {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.canvas-strip-opacity .canvas-field-label {
+  margin-right: 2px;
+}
+
+.canvas-strip-opacity .form-input {
+  width: 4.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.canvas-strip-unit {
+  color: var(--text-muted);
+}
+
 .canvas-layer-list-wrap {
   position: relative;
   padding: 0 6px 6px;
@@ -339,24 +379,6 @@
   width: 100%;
   font-variant-numeric: tabular-nums;
   user-select: text;
-}
-
-.canvas-slider {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.canvas-slider input {
-  flex: 1;
-  min-width: 0;
-}
-
-.canvas-slider output {
-  width: 3.2em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
 }
 
 .canvas-linked {
