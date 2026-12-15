@@ -983,6 +983,194 @@ describe("Load Table and Chart", () => {
     });
   });
 
+  describe("resolveReferences", () => {
+    const node = (config: Record<string, unknown> = {}): FlowNodeInstance => ({
+      id: "refs",
+      type: "resolveReferences",
+      position: { x: 0, y: 0 },
+      config: { folderPath: "world", text: "Lina", ...config },
+    });
+    function setup(body: string, allow = true) {
+      const referenceNotes = vi.fn(async () => ({
+        properties: [],
+        notes: [{ name: "Lina", path: "/world/Lina.md", body, state: "", state_path: "", state_body: "" }],
+      }));
+      const ensureCapabilities = vi.fn(async () => allow);
+      const ctx = context({ sandbox: { ...context().sandbox, referenceNotes }, ensureCapabilities });
+      return { ctx, referenceNotes, ensureCapabilities };
+    }
+
+    it("uses wired text, scene and template, filling only once and asking once for each distinct image", async () => {
+      const { ctx, referenceNotes, ensureCapabilities } = setup(
+        "![Face](a.png) ![Also face](/world/a.png) ![Outfit](b.png)",
+      );
+      const text = "Lina {{notes}}";
+      const result = await NODE_EXECUTORS.resolveReferences(
+        node({ stateBy: "scene", at: "99" }),
+        {
+          text: { type: "text", value: text },
+          at: { type: "number", value: 160 },
+          template: { type: "text", value: "{{$date}} · {{at}} · {{text}}\n{{references}}" },
+        },
+        ctx,
+      );
+      expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", {
+        text,
+        stateBy: "scene",
+        at: "160",
+      });
+      expect(ensureCapabilities).toHaveBeenCalledTimes(1);
+      expect(ensureCapabilities).toHaveBeenCalledWith([
+        { type: "readFile", path: "/world/a.png" },
+        { type: "readFile", path: "/world/b.png" },
+      ]);
+      expect(result.prompt).toMatchObject({
+        type: "prompt",
+        text: "2026-11-09 · 160 · Lina {{notes}}\n@image_1 = Lina — Face\n\n@image_2 = Lina — Outfit",
+      });
+      expect(sandboxRead).toHaveBeenCalledTimes(2);
+    });
+
+    it("includes filenames on request without changing the captions or attached pictures", async () => {
+      const { ctx } = setup(
+        '![Lina, now: face](face.png) ![Costume](a.jpg) ![IMG_4042](IMG_4042.png) <img alt="b.png" src="b.png">',
+      );
+      const inputs = { template: { type: "text" as const, value: "{{references}}" } };
+      const clean = await NODE_EXECUTORS.resolveReferences(node(), inputs, ctx);
+      const labeled = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        {
+          ...inputs,
+          reference_template: { type: "text", value: "{{label}} = [{{filename}}] {{description}}" },
+        },
+        ctx,
+      );
+      expect(clean.prompt).toMatchObject({
+        type: "prompt",
+        text: "@image_1 = Lina, now: face\n\n@image_2 = Lina — Costume\n\n@image_3 = Lina\n\n@image_4 = Lina",
+      });
+      expect(labeled.prompt).toMatchObject({ text: expect.stringContaining("@image_2 = [a.jpg] Lina — Costume") });
+      expect(clean.references).toEqual(labeled.references);
+      expect(clean.references).toMatchObject({
+        value: expect.arrayContaining([expect.objectContaining({ filename: "IMG_4042.png", caption: "IMG_4042" })]),
+      });
+      if (clean.prompt.type !== "prompt" || labeled.prompt.type !== "prompt") throw new Error("Expected prompts");
+      expect(clean.prompt.images).toEqual(labeled.prompt.images);
+    });
+
+    it("renders one entry per image with the selected state on both main and state pictures", async () => {
+      const { ctx, referenceNotes } = setup("");
+      referenceNotes.mockResolvedValueOnce({
+        properties: [],
+        notes: [
+          {
+            name: "Lina",
+            path: "/Lina.md",
+            body: "![Face {{text}}](face.jpg)",
+            state: "150",
+            state_path: "/Lina/150.md",
+            state_body: "![Coat](look.jpg)",
+          },
+          { name: "Rory", path: "/Rory.md", body: "![](sheet.jpg)", state: "", state_path: "", state_body: "" },
+        ],
+      });
+      const { prompt } = await NODE_EXECUTORS.resolveReferences(
+        node({ stateBy: "scene", at: "160", text: "Lina and Rory" }),
+        {
+          reference_template: {
+            type: "text",
+            value: "{{index}} {{name}} [{{state}}] {{note}} → {{path}} ({{caption}}) {{unknown}}",
+          },
+        },
+        ctx,
+      );
+      expect(prompt).toMatchObject({
+        text: expect.stringContaining(
+          [
+            "REFERENCE LEDGER",
+            "1 Lina [150] /Lina.md → /face.jpg (Face {{text}}) {{unknown}}",
+            "2 Lina [150] /Lina/150.md → /Lina/look.jpg (Coat) {{unknown}}",
+            "3 Rory [] /Rory.md → /sheet.jpg () {{unknown}}",
+          ].join("\n\n"),
+        ),
+      });
+    });
+
+    it("uses the first Look section for the movie template and lets another workflow name its own heading", async () => {
+      const body = [
+        "![Lina, now: face](a.png)",
+        "## Look (present day)",
+        "- **Hair:** red",
+        "---",
+        "Later plot details",
+        "## Look (future)",
+        "Different hair",
+        "## Materials",
+        "Wool",
+        "## Credits",
+        "Other details",
+      ].join("\n\n");
+      const { ctx } = setup(body);
+      const { prompt } = await NODE_EXECUTORS.resolveReferences(node(), {}, ctx);
+      expect(prompt).toMatchObject({
+        type: "prompt",
+        text: "GENERATION GOAL: Lina\n\nREFERENCE LEDGER\n\n@image_1 = Lina, now: face\n\nLina\nLook (present day)\nHair: red",
+      });
+      const custom = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        { template: { type: "text", value: "{{notes:Materials}}" } },
+        ctx,
+      );
+      expect(custom.prompt).toMatchObject({ type: "prompt", text: "Lina\nMaterials\nWool" });
+      const full = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        { template: { type: "text", value: "{{notes}}" } },
+        ctx,
+      );
+      expect(full.prompt).toMatchObject({ type: "prompt", text: `Lina [/world/Lina.md]\n${body}` });
+    });
+
+    it("accepts a wired date and skips image permissions for text-only notes", async () => {
+      const { ctx, referenceNotes, ensureCapabilities } = setup("No pictures");
+      await NODE_EXECUTORS.resolveReferences(
+        node({ stateBy: "changed", atType: "text" }),
+        { at: { type: "text", value: "2026-11-01" } },
+        ctx,
+      );
+      expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", {
+        text: "Lina",
+        stateBy: "changed",
+        at: "2026-11-01",
+      });
+      expect(ensureCapabilities).not.toHaveBeenCalled();
+    });
+
+    it("rejects missing sources and invalid cutoffs before reading", async () => {
+      const { ctx, referenceNotes } = setup("");
+      await expect(NODE_EXECUTORS.resolveReferences(node({ folderPath: "" }), {}, ctx)).rejects.toThrow(
+        "Drag a folder or Class",
+      );
+      for (const at of ["", "tomorrow", "2026-11-01"]) {
+        await expect(NODE_EXECUTORS.resolveReferences(node({ stateBy: "scene", at }), {}, ctx)).rejects.toThrow(
+          "scene",
+        );
+      }
+      await expect(
+        NODE_EXECUTORS.resolveReferences(node({ stateBy: "changed", at: "160", atType: "text" }), {}, ctx),
+      ).rejects.toThrow("ISO date");
+      expect(referenceNotes).not.toHaveBeenCalled();
+    });
+
+    it("reads no images after a denial or when the prompt can't hold them all", async () => {
+      const denied = setup("![](a.png)", false);
+      await expect(NODE_EXECUTORS.resolveReferences(node(), {}, denied.ctx)).rejects.toThrow("Permission denied");
+      const many = setup(Array.from({ length: 31 }, (_, i) => `![](${i}.png)`).join(" "));
+      await expect(NODE_EXECUTORS.resolveReferences(node(), {}, many.ctx)).rejects.toThrow("at most 30");
+      expect(many.ensureCapabilities).not.toHaveBeenCalled();
+      expect(sandboxRead).not.toHaveBeenCalled();
+    });
+  });
+
   it("passes its rows through once the columns it charts exist", async () => {
     const value = [{ Scene: "One", Takes: "3" }];
     expect(await chart({ x: "Scene", y: "Takes" }, value)).toEqual(rows(value));

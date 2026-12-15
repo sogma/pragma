@@ -3,6 +3,7 @@ import { XYHandle } from "@xyflow/system";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
+import { REFERENCE_ITEM_TEMPLATE, REFERENCE_TEMPLATE } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import { type FlowFileResponse, sandboxGenerate, sandboxGenerateImage } from "../../../web/core/apiClient.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
@@ -569,6 +570,7 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
     modelLists: emptyModelLists(),
     onRendered: vi.fn(),
     onAppModeChange: vi.fn(),
+    onViewportChange: vi.fn(),
     onSelectedNodeChange,
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     onRunsChange: vi.fn(),
@@ -622,6 +624,63 @@ const joinToShow: FlowEdgeInstance = {
   target: "showText-2",
   targetPort: "text",
 };
+
+describe("Resolve References template pins", () => {
+  const action = "Create Text with default template";
+  const refs = () => freshNode(FLOW_NODE_REGISTRY.resolveReferences, "refs-1", { x: 400, y: 40 });
+
+  it("creates a connected Text from each default, with one Undo per shortcut", () => {
+    const node = refs();
+    const { card, click, contextMenu, saved, press } = keyedView([node]);
+    const open = (port: string, label = false): { label: string; run?: () => void }[] => {
+      const dot = card(node.id)?.querySelector(`.handle.target[data-handleid="${port}"]`) as Element;
+      const target = label ? (dot.parentElement?.querySelector(".flow-port-label") as Element) : dot;
+      click(target);
+      target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return contextMenu.open.mock.calls.at(-1)?.[0].items;
+    };
+    const create = open("template").find((item) => item.label === action);
+    create?.run?.();
+    const first = saved();
+    expect(first?.nodes[1]).toMatchObject({ type: "text", config: { text: REFERENCE_TEMPLATE } });
+    expect(first?.nodes[1].position.x).toBeLessThan(node.position.x);
+    expect(first?.edges).toMatchObject([
+      { source: first?.nodes[1].id, sourcePort: "text", target: node.id, targetPort: "template" },
+    ]);
+    expect(open("template", true).map((item) => item.label)).toEqual(["TEXT", "Disconnect"]);
+    create?.run?.();
+    expect(saved()).toEqual(first);
+
+    open("reference_template", true)
+      .find((item) => item.label === action)
+      ?.run?.();
+    const both = saved();
+    expect(both?.nodes[2]).toMatchObject({ type: "text", config: { text: REFERENCE_ITEM_TEMPLATE } });
+    expect(both?.nodes[2].position).not.toEqual(both?.nodes[1].position);
+    expect(both?.edges[1]).toMatchObject({
+      source: both?.nodes[2].id,
+      sourcePort: "text",
+      target: node.id,
+      targetPort: "reference_template",
+    });
+    press("z", { ctrlKey: true });
+    expect(saved()).toEqual(first);
+    press("y", { ctrlKey: true });
+    expect(saved()).toEqual(both);
+    press("z", { ctrlKey: true });
+    press("z", { ctrlKey: true });
+    expect(saved()).toMatchObject({ nodes: [node], edges: [] });
+  });
+
+  it("offers no edit on a locked Flow", () => {
+    const node = refs();
+    const { card, contextMenu, view } = keyedView([]);
+    view.render({ ...flowFile("locked.flow.html", [node]), locked: "newer-format" });
+    const dot = card(node.id)?.querySelector('.handle.target[data-handleid="template"]') as Element;
+    dot.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(contextMenu.open).not.toHaveBeenCalled();
+  });
+});
 
 describe("flowView keys", () => {
   it("removes the selected node on Delete, and Undo and Redo take it back and again", () => {

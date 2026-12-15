@@ -35,6 +35,7 @@ import type {
 } from "./api.ts";
 import { appletNodeConfig } from "./appletNode.ts";
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
+import { measureOf } from "./class.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
 import { type ClockReading, dateFill, fillDates, fillPlaceholders } from "./datePlaceholders.ts";
 import { fileStemFor } from "./entryName.ts";
@@ -70,6 +71,16 @@ import { evaluateMathExpression } from "./mathExpression.ts";
 import { embedPromptImages } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
+import {
+  REFERENCE_ITEM_TEMPLATE,
+  REFERENCE_TEMPLATE,
+  type ReferenceQuery,
+  type ReferenceSelection,
+  referenceImages,
+  referenceProse,
+  referenceSource,
+  referenceValues,
+} from "./resolveReferencesNode.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -130,6 +141,7 @@ export interface SandboxPort {
     targetPath: string,
     text: string,
   ): Promise<SandboxMatchDocumentsResponse>;
+  referenceNotes?(kind: SandboxKind, path: string, node: string, query: ReferenceQuery): Promise<ReferenceSelection>;
   write(kind: SandboxKind, path: string, targetPath: string, content: string): Promise<void>;
   // One row onto a Table, its cells by column id; a column left out gets what
   // a new row gets.
@@ -258,6 +270,7 @@ export interface NodeExecutionContext {
   /** The first-use grant prompt, called before touching anything
    * capability-gated. Only UX: server-side enforcement is what gates. */
   ensureCapability: (capability: FlowCapabilityDeclaration) => Promise<boolean>;
+  ensureCapabilities?: (needs: readonly FlowCapabilityDeclaration[]) => Promise<boolean>;
   /** Asks once, in one prompt, for every scope a generation's context at
    * `address` would send from that the Flow may not yet: true once all are
    * allowed. Absent where no one is present, and then the host sends only
@@ -956,6 +969,65 @@ const matchDocuments: NodeExecutor = async (node, inputs, context) => {
   return {
     documents: { type: "object", value: documents.map(matchedDocument) },
     count: { type: "number", value: documents.length },
+  };
+};
+
+const resolveReferences: NodeExecutor = async (node, inputs, context) => {
+  const source = referenceSource(node.config);
+  if (!source) throw new Error("Drag a folder or Class onto Resolve References");
+  if (!context.sandbox.referenceNotes) throw new Error("This host can't resolve references");
+  const query: ReferenceQuery = { text: resolveTextInput(inputs, node, "text", context) };
+  const stateBy = configString(node, "stateBy").trim();
+  if (stateBy) {
+    const at =
+      inputs.at?.type === "number" ? String(inputs.at.value) : resolveTextInput(inputs, node, "at", context).trim();
+    const value = measureOf(at);
+    const date = node.config.atType === "text";
+    if (!value || (date ? !("instant" in value) : !("number" in value) || !Number.isFinite(value.number))) {
+      throw new Error(`Enter ${date ? "an ISO date" : "a number"} for "${stateBy}" to select a state`);
+    }
+    query.stateBy = stateBy;
+    query.at = at;
+  }
+  if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
+  const { notes } = await context.sandbox.referenceNotes("flow", context.flowPath, node.id, query);
+  const references = referenceImages(notes);
+  if (references.length > IMAGE_REFERENCES_MAX) {
+    throw new Error(`Found ${references.length} pictures. A prompt takes at most ${IMAGE_REFERENCES_MAX}.`);
+  }
+  // The records show literal filenames. The broker reads a Markdown path,
+  // where an unescaped # or ? would cut the name short.
+  const needs = references.map(({ path }) => {
+    const target = parseRootedPath(path.replace(/^\//, ""));
+    return { type: "readFile" as const, path: formatRootPath(target, false, "markdown") };
+  });
+  if (needs.length && context.ensureCapabilities) {
+    if (!(await context.ensureCapabilities(needs))) throw new Error("Permission denied to read reference images");
+  } else {
+    for (const read of needs) {
+      if (!(await context.ensureCapability(read))) throw new Error(`Permission denied to read "${read.path}"`);
+    }
+  }
+  const images: PromptImage[] = [];
+  for (const [index, { path, note }] of references.entries()) {
+    context.signal?.throwIfAborted();
+    const image = await context.sandbox.read("flow", context.flowPath, needs[index].path);
+    if (image.kind !== "image") throw new Error(`"${path}" isn't a reference image`);
+    images.push({ path, note, data: image.data, mediaType: image.mediaType });
+  }
+  const template = inputs.template?.type === "text" ? inputs.template.value : REFERENCE_TEMPLATE;
+  const referenceTemplate =
+    inputs.reference_template?.type === "text" ? inputs.reference_template.value : REFERENCE_ITEM_TEMPLATE;
+  const values = referenceValues(query, notes, references, referenceTemplate);
+  const dates = dateFill(context.clock);
+  const text = fillPlaceholders(template, (name, format) => {
+    if (name === "notes" && format) return referenceProse(query, notes, format);
+    return format === undefined && Object.hasOwn(values, name) ? values[name] : dates(name, format);
+  });
+  return {
+    prompt: { type: "prompt", text: text.trim(), images },
+    references: { type: "object", value: references },
+    notes: { type: "object", value: notes },
   };
 };
 
@@ -2005,6 +2077,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadTableRows,
   loadClass,
   matchDocuments,
+  resolveReferences,
   makeObject,
   addRow,
   updateRow,

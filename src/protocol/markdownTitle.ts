@@ -152,6 +152,31 @@ export function titleHeadingSpan(body: string): { from: number; to: number } | u
 
 const headingText = (heading: SyntaxNode, body: string): string => foldBlanks(inlineText(heading, body, TITLE_SKIPS));
 
+/** The prose under the first matching heading, including a parenthesized
+ * qualifier, through the next divider or heading of its level or above.
+ * An unsectioned note or one without that heading gives all its prose. */
+export function noteProse(body: string, section?: string): string {
+  let from = 0;
+  let to = body.length;
+  if (section) {
+    const wanted = foldBlanks(section).toLowerCase();
+    let level = 0;
+    for (let block = markdownParser.parse(body).topNode.firstChild; block; block = block.nextSibling) {
+      const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(block.name);
+      if (level && (block.name === "HorizontalRule" || (heading && Number(heading[1]) <= level))) {
+        to = block.from;
+        break;
+      }
+      if (level || !heading) continue;
+      const name = headingText(block, body).toLowerCase();
+      if (name !== wanted && !name.startsWith(`${wanted} (`)) continue;
+      from = block.from;
+      level = Number(heading[1]);
+    }
+  }
+  return openingLines(body.slice(from, to)).map(openingLineText).join("\n");
+}
+
 /** A whole note's title heading and the prose after it, frontmatter skipped.
  * The frontmatter is cut without parsing it, so malformed YAML never costs a
  * note its title. */

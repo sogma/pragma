@@ -17,6 +17,7 @@ import type { NamedDocument } from "./matchDocumentsNode.ts";
 import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
+import type { ReferenceQuery, ReferenceSelection } from "./resolveReferencesNode.ts";
 import type { SetupNeed } from "./setupNeed.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
 import type { TemplateEntry } from "./templates.ts";
@@ -2663,6 +2664,13 @@ export interface SandboxMatchDocumentsRequestBody extends SandboxRequestBody {
 export interface SandboxMatchDocumentsResponse {
   documents: NamedDocument[];
 }
+
+export interface SandboxReferenceNotesRequestBody extends SandboxRequestBody, ReferenceQuery {
+  node: string;
+  run?: string;
+}
+
+export type SandboxReferenceNotesResponse = ReferenceSelection;
 
 // One row onto a Table the document declares a write of, its cells by column
 // id. A column `values` leaves out gets what a new row gets.

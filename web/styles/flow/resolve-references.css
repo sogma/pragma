@@ -1,0 +1,59 @@
+.flow-node[data-node-type="resolveReferences"] .flow-node-outputs {
+  flex: none;
+}
+
+.flow-reference-state {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-reference-state > select {
+  flex: 1;
+  min-width: 0;
+}
+
+.flow-reference-preview {
+  border-top: 1px solid var(--border-muted);
+  padding-top: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.flow-reference-entity {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+
+.flow-reference-picture {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  width: 48px;
+  height: 48px;
+  margin: 4px 4px 0 0;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-muted);
+  border-radius: var(--box-radius);
+}
+
+.flow-reference-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.flow-reference-picture > span {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  padding-inline: 3px;
+  font-size: var(--small-font-size);
+  line-height: 14px;
+  background: var(--bg-primary);
+  border-top-right-radius: var(--box-radius);
+}

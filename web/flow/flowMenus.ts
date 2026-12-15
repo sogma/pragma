@@ -38,6 +38,7 @@ export interface FlowMenuDeps {
   renderEdges: () => void;
   persistGraph: () => void;
   createNode: (type: string, x: number, y: number, seed?: NodeConfig) => Promise<void>;
+  createTextInput: (node: FlowNodeInstance, port: string, text: string) => void;
   cloneNode: (nodeId: string) => void;
   removeNode: (nodeId: string) => void;
   // The node menu's Show info: its node is selected, then shown in the
@@ -54,6 +55,7 @@ export interface PinMenu {
   portType: FlowPortType | null;
   // The wires one Disconnect removes; absent for a field with no pin.
   edges?: FlowEdgeInstance[];
+  template?: { node: FlowNodeInstance; port: string; text: string };
   // A field App mode can show. Without `onToggle` it can't be exposed and
   // the menu offers no Expose; `actions` are what the field itself offers.
   field?: { exposed: boolean; onToggle?: () => void; actions?: MenuItem[] };
@@ -110,7 +112,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   // what the field offers, then one Disconnect for every wire on the pin.
   //
   // Locked, Disconnect goes, so a pin with no field opens nothing.
-  function openPinMenu(clientX: number, clientY: number, { portType, edges, field }: PinMenu): void {
+  function openPinMenu(clientX: number, clientY: number, { portType, edges, field, template }: PinMenu): void {
     const locked = deps.locked();
     if (locked && !field) return;
     const wires = locked ? [] : (edges ?? []);
@@ -131,12 +133,23 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     const toggle = field?.onToggle
       ? [{ label: field.exposed ? "Unexpose" : "Expose", glyph: "var(--icon-tiles)", run: field.onToggle }]
       : [];
+    const create =
+      template && !locked && wires.length === 0
+        ? [
+            {
+              label: "Create Text with default template",
+              glyph: "var(--icon-plus)",
+              run: () => deps.createTextInput(template.node, template.port, template.text),
+            },
+          ]
+        : [];
     deps.contextMenu.open({
       at: { x: clientX, y: clientY },
       ariaLabel: edges ? "Pin" : "Field",
       items: [
         ...(portType ? [pinTypeRow(portType)] : []),
         ...toggle,
+        ...create,
         ...(field?.actions ?? []),
         ...(wires.length > 0 ? [{ label: "Disconnect", glyph: "var(--icon-unlink)", run: disconnect }] : []),
       ],

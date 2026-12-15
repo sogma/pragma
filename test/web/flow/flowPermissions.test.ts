@@ -68,6 +68,20 @@ describe("a Flow's capabilities in the broker's terms", () => {
     expect(() => brokerCapability({ type: "readFile", path: "../../x.md" }, FLOW)).toThrow("climbs above its root");
   });
 
+  it("keeps each reference picture's literal grant key for revocation while the node is active", () => {
+    const graph: FlowGraph = {
+      nodes: [{ id: "refs", type: "resolveReferences", position: { x: 0, y: 0 }, config: { folderPath: "../world/" } }],
+      edges: [],
+    };
+    const granted = new Set(["readFile:space:world/face #1.png", "readFile:space:private.md"]);
+    expect(flowBrokerCapabilities(graph, granted, FLOW)).toEqual([
+      { key: "readDocuments:space:world", type: "readDocuments", path: "space:world" },
+      { key: "readFile:space:world/face #1.png", type: "readFile", path: "space:world/face #1.png" },
+    ]);
+    graph.nodes[0].mode = "disabled";
+    expect(flowBrokerCapabilities(graph, granted, FLOW)).toEqual([]);
+  });
+
   it("lists the granted wired paths after what the graph derives", () => {
     const graph: FlowGraph = {
       nodes: [

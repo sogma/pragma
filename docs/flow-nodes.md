@@ -64,6 +64,23 @@ Reads the rows a Class of the space holds and keeps those every line of `filters
 
 Reads each line of `text` as a screenplay reads an action line, against every document under its folder, subfolders included, as a screenplay reads its world (see [World names](protocol.md#world-names)). `documents` holds each document named once, in the order the text first names it, as a record of text: `name`, the name as first spelled, then `file.name`, `file.kind` and `file.path` as a [Class row](protocol.md#class-values) holds them, a Class, Flow, Applet or Canvas taking that word as its kind. A private document is left out, though it still counts when a name is matched. `count` is how many it holds; a text naming none gives `[]` and 0. No folder, or one that isn't there, fails the node.
 
+### `resolveReferences`
+
+**Resolve References**: the notes a text names, their state at a number or date and their pictures in one prompt.
+
+- **Inputs:** `text: text` (text widget), `at: number` (text widget, only with `stateBy`), `template: text` (optional), `reference_template: text` (optional)
+- **Outputs:** `prompt: prompt`, `references: object`, `notes: object`
+- **Config:** `folderPath`, `classPath`, `stateBy`, `atType`
+- **Capability:** readClass(`classPath`) or readDocuments(`folderPath`)
+
+Match Notes in a Class or folder tree in [first mention order](#matchdocuments), skipping private notes. A folder note takes its folder's name. Among notes directly in the entity's same-named folder, select the greatest `stateBy` number or [instant](protocol.md#folder-order) at or before `at`, ties in name order. Dates use a text pin (`atType` of `text`). A missing or invalid cutoff fails.
+
+Each `notes` record holds `name`, `path`, `body`, `state` (selected value), `state_path` and `state_body`, the last three empty without a state. Attach [embedded](protocol.md#links) raster pictures in order, main then state, once per resolved path. Each needs a grant. Over 30 fails.
+
+`template` defaults to `GENERATION GOAL: {{text}}`, `REFERENCE LEDGER`, `{{references}}` and `{{notes:Look}}` separated by blank lines. It also fills `{{at}}`, [dates](protocol.md#date-placeholders) and `{{notes}}` (names, paths and bodies). `{{notes:Heading}}` gives each name, state and prose, preferring the main note's first matching section (parenthesized qualifier allowed) through a divider or peer or higher heading.
+
+`{{references}}` joins one `reference_template` per picture with blank lines. Each accepts the `references` record fields `index` (from 1), `label` (`@image_1` on), `name`, `note` (source path), `path` (picture), `filename`, `caption` and the entity's `{{state}}`. Paths are rooted. The default `{{label}} = {{description}}` combines name and caption, omitting redundant names and filename or stem captions. Both templates fill once.
+
 ### `getField`
 
 **Get Field**: an object's top-level fields, as text.

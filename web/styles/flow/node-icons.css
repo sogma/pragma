@@ -42,6 +42,10 @@
   --node-glyph: var(--icon-scan-text);
 }
 
+[data-node-type="resolveReferences"] {
+  --node-glyph: var(--icon-library);
+}
+
 /* An object with its fields, {…}: Template Variables wears the bare braces. */
 [data-node-type="makeObject"] {
   --node-glyph: var(--icon-braces-dots);

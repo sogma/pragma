@@ -31,6 +31,26 @@ const graph: FlowGraph = {
 };
 
 describe("a flow's run inputs", () => {
+  it("exposes the reference cutoff as at only while it has a pin", () => {
+    const refs: FlowGraph = {
+      nodes: [
+        {
+          id: "refs",
+          type: "resolveReferences",
+          config: { stateBy: "scene" },
+          position: { x: 0, y: 0 },
+          exposed: ["at"],
+        },
+      ],
+      edges: [],
+    };
+    expect(flowRunInputs(refs)).toEqual([
+      { name: "refs.at", nodeId: "refs", field: "at", label: "Resolve References · at", type: "text" },
+    ]);
+    delete refs.nodes[0].config.stateBy;
+    expect(flowRunInputs(refs)).toEqual([]);
+  });
+
   it("are its exposed value-holding fields, typed, in App mode order", () => {
     expect(flowRunInputs(graph)).toEqual([
       { name: "toggle-1.true", nodeId: "toggle-1", field: "true", label: "Toggle · true", type: "boolean" },

@@ -36,6 +36,7 @@ import {
   sandboxGenerateVideo,
   sandboxMatchDocuments,
   sandboxRead,
+  sandboxReferenceNotes,
   sandboxUpdateRow,
   sandboxWrite,
   sandboxWriteTable,
@@ -154,6 +155,7 @@ const browserSandbox: SandboxPort = {
   read: sandboxRead,
   classRows: sandboxClassRows,
   matchDocuments: sandboxMatchDocuments,
+  referenceNotes: sandboxReferenceNotes,
   write: sandboxWrite,
   addRow: sandboxAddRow,
   updateRow: sandboxUpdateRow,
@@ -235,6 +237,7 @@ export function createFlowContext(
   const traced = <T extends object>(body: T): T => (run === undefined ? body : { ...body, run });
   return {
     ...context,
+    ensureCapabilities,
     ensureContext: async (address) => {
       const { scopes } = await sandboxContextScopes("flow", context.flowPath, address, context.signal);
       return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));
@@ -244,6 +247,7 @@ export function createFlowContext(
       ...browserSandbox,
       read: (kind, path, targetPath) => sandboxRead(kind, path, targetPath, run),
       classRows: (kind, path, targetPath, query) => sandboxClassRows(kind, path, targetPath, query, run),
+      referenceNotes: (kind, path, node, query) => sandboxReferenceNotes(kind, path, node, query, run),
       generate: (kind, path, body, signal) => browserSandbox.generate(kind, path, traced(body), signal),
       generateOptions: (kind, path, body, signal) => browserSandbox.generateOptions(kind, path, traced(body), signal),
       generateObjects: (kind, path, body, signal) => browserSandbox.generateObjects(kind, path, traced(body), signal),
@@ -267,6 +271,10 @@ export function editorReads(flowPath: () => string | undefined) {
     classRows: async (targetPath: string, query: ClassQuery) => {
       const path = flowPath();
       return path === undefined ? undefined : sandboxClassRows("flow", path, targetPath, query);
+    },
+    referenceProperties: async (node: string) => {
+      const path = flowPath();
+      return path === undefined ? [] : (await sandboxReferenceNotes("flow", path, node, { text: "" })).properties;
     },
   };
 }

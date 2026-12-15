@@ -47,6 +47,12 @@ import { type ClassQuery, type ClassQueryResult, LOAD_CLASS_NODE_TYPE } from "..
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
+import {
+  REFERENCE_ITEM_TEMPLATE,
+  REFERENCE_TEMPLATE,
+  RESOLVE_REFERENCES_NODE_TYPE,
+  type ReferenceProperty,
+} from "../../src/protocol/resolveReferencesNode.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import {
   type AppletManifest,
@@ -100,12 +106,13 @@ import {
   setGenerating,
   skippedText,
 } from "./controls.ts";
-import type { FlowMenus } from "./flowMenus.ts";
+import type { FlowMenus, PinMenu } from "./flowMenus.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 import { createLoadClassCard, type LoadClassCard } from "./loadClassCard.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createModelSettings, type ModelSettingsView } from "./modelSettings.ts";
+import { NODE_WIDTH } from "./newNodes.ts";
 import {
   type AddRowPicker,
   type ClipPicker,
@@ -126,9 +133,9 @@ import {
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
 import { createPromptImages, heldImageCount, type PromptImages } from "./promptImages.ts";
+import { createReferenceCard } from "./resolveReferencesCard.ts";
 import { textDrop } from "./textDrop.ts";
 
-export const NODE_WIDTH = 240;
 // An Applet brings its own interface, which needs the room.
 const APPLET_NODE_WIDTH = 720;
 
@@ -335,6 +342,7 @@ export interface NodeCardDeps {
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
   // A Class's rows as a Load Class's query keeps them, read as the run does.
   classRows(targetPath: string, query: ClassQuery): Promise<ClassQueryResult | undefined>;
+  referenceProperties(node: string): Promise<ReferenceProperty[]>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
   // The open Flow's path, which every path a node stores is read from.
@@ -474,6 +482,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // Per node, what sets its title's tooltip to its Applet's description.
   const titleDescribers = new Map<string, (appletDescription: string | undefined) => void>();
   const chartViews = new Map<string, ChartView>();
+  const referenceCards = new Map<string, ReturnType<typeof createReferenceCard>>();
   const appletFrames = new Map<string, AppletFrame>();
   // Prompt's and Note's editors, each ended with its card, which also ends
   // its hold on the Spellcheck setting.
@@ -669,6 +678,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     handleId: string,
     type: XYHandleType,
     portType: FlowPortType,
+    menu?: { row: HTMLElement; template: PinMenu["template"] },
   ): HTMLDivElement {
     const el = document.createElement("div");
     el.className = `handle nodrag connectable connectableend system-flow__handle ${type} type-${portType}`;
@@ -682,9 +692,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (event.button !== 0) return;
       deps.startConnection(event, nodeId, handleId, type, el);
     });
-    el.addEventListener("contextmenu", (event) => {
+    const menuTarget = menu?.row ?? el;
+    menuTarget.addEventListener("contextmenu", (event) => {
       const field = el.parentElement ? exposeBindings.get(el.parentElement) : undefined;
-      openPinMenu(event, portType, wiresAt(nodeId, handleId, type), field?.id === handleId ? field : undefined);
+      const binding = field?.id === handleId ? field : undefined;
+      openPinMenu(event, portType, wiresAt(nodeId, handleId, type), binding, menu?.template);
     });
     return el;
   }
@@ -794,7 +806,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const label = document.createElement("span");
     label.className = "flow-port-label";
     label.textContent = port.label;
-    const handle = createHandleEl(nodeId, port.id, type, port.type);
+    let template: PinMenu["template"];
+    if (type === "target" && node.type === RESOLVE_REFERENCES_NODE_TYPE) {
+      if (port.id === "template") template = { node, port: port.id, text: REFERENCE_TEMPLATE };
+      if (port.id === "reference_template") template = { node, port: port.id, text: REFERENCE_ITEM_TEMPLATE };
+    }
+    const handle = createHandleEl(nodeId, port.id, type, port.type, template && { row, template });
     describePin(port, label);
     // A plain input marked optional (FlowPort.required === false, e.g.
     // generate's image_1-image_5) fades like a widget input's unconnected pin.
@@ -1080,12 +1097,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     portType: FlowPortType | null,
     edges: FlowEdgeInstance[] | undefined,
     field: ExposeBinding | undefined,
+    template?: PinMenu["template"],
   ): void {
     event.preventDefault();
     event.stopPropagation(); // the pane's own contextmenu handler already no-ops inside a .flow-node; this just skips the redundant work
     deps.menus.openPinMenu(event.clientX, event.clientY, {
       portType,
       edges,
+      template,
       field: field && {
         exposed: isExposed(field.node, field.id),
         onToggle: exposeToggle(field),
@@ -1403,9 +1422,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   }
 
   // The card drawn again for the pins its config gives now, with the wires
-  // into a pin it no longer has.
-  function redrawPins(node: FlowNodeInstance): void {
+  // into a missing or retyped pin dropped.
+  function redrawPins(node: FlowNodeInstance, retyped?: string): void {
     const kept = new Set(nodePorts(node).inputs.map((port) => port.id));
+    if (retyped) kept.delete(retyped);
     const graph = deps.graph();
     const dropped = graph.edges.filter((edge) => edge.target === node.id && !kept.has(edge.targetPort));
     graph.edges = graph.edges.filter((edge) => !dropped.includes(edge));
@@ -2798,6 +2818,16 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === MATCH_DOCUMENTS_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, "Drag the folder to match in here");
       contentEl.appendChild(pathPicker.el);
+    } else if (flowNode.type === RESOLVE_REFERENCES_NODE_TYPE) {
+      const picker = pickers.createReferencePicker(flowNode);
+      const card = createReferenceCard(flowNode, picker, {
+        ensureCapability: deps.ensureCapability,
+        properties: deps.referenceProperties,
+        pinsChanged: (retyped) => redrawPins(flowNode, retyped),
+        layoutChanged: () => deps.onLayoutChange(flowNode.id),
+      });
+      referenceCards.set(flowNode.id, card);
+      contentEl.appendChild(picker.el);
     } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);
       contentEl.append(pathPicker.el, createWriteTableContent(flowNode));
@@ -2967,6 +2997,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const id of resultEls.keys()) if (included(id)) showError(id, undefined);
       for (const [id, textbox] of textboxEls) if (included(id)) textbox.value = "";
       for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
+      for (const [id, card] of referenceCards) if (included(id)) card.show();
       for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
     },
     showRunResult(outcome, only) {
@@ -2989,6 +3020,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         if (!included(id)) continue;
         const rows = outcome.outputs.get(id)?.rows;
         if (rows?.type === "object" && Array.isArray(rows.value)) view.show(rows.value);
+      }
+      for (const [id, card] of referenceCards) {
+        if (included(id) && (outcome.outputs.has(id) || outcome.errors.has(id))) card.show(outcome.outputs.get(id));
       }
       for (const [id, view] of generationViews) {
         if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
@@ -3022,6 +3056,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     forget(nodeId) {
       chartViews.get(nodeId)?.dispose();
       chartViews.delete(nodeId);
+      referenceCards.delete(nodeId);
       appletFrames.get(nodeId)?.dispose();
       appletFrames.delete(nodeId);
       textEditors.get(nodeId)?.dispose();
@@ -3058,6 +3093,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     clear() {
       for (const view of chartViews.values()) view.dispose();
       chartViews.clear();
+      referenceCards.clear();
       for (const frame of appletFrames.values()) frame.dispose();
       appletFrames.clear();
       for (const editor of textEditors.values()) editor.dispose();

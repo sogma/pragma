@@ -166,6 +166,8 @@ import type {
   SandboxMatchDocumentsResponse,
   SandboxReadRequestBody,
   SandboxReadResult,
+  SandboxReferenceNotesRequestBody,
+  SandboxReferenceNotesResponse,
   SandboxUnattendedRequestBody,
   SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
@@ -237,6 +239,7 @@ import type { ClassRow } from "../../src/protocol/class.ts";
 import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import type { AffixMode } from "../../src/protocol/flowNodes.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
+import type { ReferenceQuery } from "../../src/protocol/resolveReferencesNode.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
@@ -1665,6 +1668,20 @@ export async function sandboxMatchDocuments(
     method: "POST",
     body: { kind, path, targetPath, text } satisfies SandboxMatchDocumentsRequestBody,
     fallback: "Couldn't match the documents",
+  });
+}
+
+export async function sandboxReferenceNotes(
+  kind: SandboxKind,
+  path: string,
+  node: string,
+  query: ReferenceQuery,
+  run?: string,
+): Promise<SandboxReferenceNotesResponse> {
+  return request<SandboxReferenceNotesResponse>("/api/sandbox/reference-notes", {
+    method: "POST",
+    body: { kind, path, node, ...query, run } satisfies SandboxReferenceNotesRequestBody,
+    fallback: "Couldn't resolve references",
   });
 }
 

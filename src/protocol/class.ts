@@ -463,7 +463,7 @@ type Measure = { number: number } | { instant: number; day: string; dayOnly: boo
 const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?$/;
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-function measureOf(value: unknown): Measure | undefined {
+export function measureOf(value: unknown): Measure | undefined {
   if (typeof value === "number") return Number.isFinite(value) ? { number: value } : undefined;
   if (value instanceof Date) {
     const instant = value.getTime();

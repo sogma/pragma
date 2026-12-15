@@ -6,7 +6,6 @@ import {
   type InternalNodeBase,
   infiniteExtent,
   initialConnection,
-  type NodeBase,
   type Viewport,
   XYDrag,
   type XYDragInstance,
@@ -47,8 +46,8 @@ import { flowTreePath } from "./flowPaths.ts";
 import { flowBrokerSubject, flowCapabilityAsks } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { createModelFields } from "./modelOptions.ts";
-import { freshNode } from "./newNodes.ts";
-import { createNodeCards, markLeftOut, NODE_WIDTH, type NodeCardDeps } from "./nodeCard.ts";
+import { canvasNode, copyNode, freshNode, placeInputCard } from "./newNodes.ts";
+import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
 import { createWires } from "./wires.ts";
 import { createZones, pairOf, withEnd } from "./zones.ts";
@@ -400,6 +399,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     renderEdges,
     persistGraph,
     createNode,
+    createTextInput,
     cloneNode,
     removeNode,
     select: selection.select,
@@ -490,21 +490,10 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
 
   // Mounts a FlowNodeInstance, fresh or loaded from disk: places the card nodeCard.ts builds,
   // records it for xyflow, measures it, and wires XYDrag.
-  function mountNode(flowNode: FlowNodeInstance): void {
+  function mountNode(flowNode: FlowNodeInstance): InternalNodeBase {
     flowNodeById.set(flowNode.id, flowNode);
 
-    const internal: InternalNodeBase = {
-      id: flowNode.id,
-      position: flowNode.position,
-      data: {},
-      measured: { width: NODE_WIDTH, height: 0 },
-      internals: {
-        positionAbsolute: { ...flowNode.position },
-        z: 0,
-        userNode: { id: flowNode.id, position: flowNode.position, data: {} } as NodeBase,
-        isParent: false,
-      },
-    };
+    const internal = canvasNode(flowNode);
     nodeLookup.set(flowNode.id, internal);
 
     const el = cards.build(flowNode);
@@ -517,6 +506,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     const dragInstance = XYDrag({ getStoreItems });
     dragInstance.update({ domNode: el, nodeId: flowNode.id, isSelectable: true, noDragClassName: "nodrag" });
     dragInstances.set(flowNode.id, dragInstance);
+    return internal;
   }
 
   async function createNode(type: string, x: number, y: number, seed?: NodeConfig): Promise<void> {
@@ -535,20 +525,27 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     persistGraph();
   }
 
-  // Duplicates a node's type/config/label/color/size/collapsed state at an
-  // offset, deliberately without edges: a fresh, unconnected copy of the
-  // widget values. One node at a time; there is no multi-select.
+  function createTextInput(target: FlowNodeInstance, port: string, text: string): void {
+    if (locked() || flowNodeById.get(target.id) !== target) return;
+    if (graph.edges.some((e) => e.target === target.id && e.targetPort === port)) return;
+    const node = freshNode(
+      FLOW_NODE_REGISTRY.text,
+      newNodeId("text", nextNodeSuffix++),
+      { ...target.position },
+      { text },
+    );
+    graph.nodes.push(node);
+    placeInputCard(mountNode(node), nodeLookup.values());
+    renderNodePosition(node.id);
+    // Adding the wire saves both changes in a single Undo step.
+    addEdge({ source: node.id, sourceHandle: "text", target: target.id, targetHandle: port });
+    zoom.reveal(node.id);
+  }
+
   function cloneNode(nodeId: string): void {
     const source = flowNodeById.get(nodeId);
     if (!source) return;
-    // Every field, typeVersion too rather than the registry's current one: a
-    // clone of an old node is still a copy of that old node, not a fresh
-    // instance authored against the current shape.
-    const flowNode: FlowNodeInstance = {
-      ...structuredClone(source),
-      id: newNodeId(source.type, nextNodeSuffix++),
-      position: { x: source.position.x + 30, y: source.position.y + 30 },
-    };
+    const flowNode = copyNode(source, newNodeId(source.type, nextNodeSuffix++));
     graph.nodes.push(flowNode);
     mountNode(flowNode);
     persistGraph();

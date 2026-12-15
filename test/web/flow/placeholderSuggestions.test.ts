@@ -92,6 +92,31 @@ describe("what a box offers", () => {
     expect(promptChoices(graph, "button", NOW).map((choice) => choice.text)[0]).toBe("{{$date}}");
   });
 
+  it("offers fields for the connected reference template, including through Template Variables", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        nodeOf("movie", "text"),
+        nodeOf("line", "text"),
+        nodeOf("action", "text"),
+        nodeOf("vars", "templateVariables", { var1Name: "shots" }),
+        nodeOf("refs", "resolveReferences"),
+      ],
+      edges: [
+        wire("movie", "text", "vars", "source"),
+        wire("action", "text", "vars", "var_1"),
+        wire("vars", "text", "refs", "template"),
+        wire("line", "text", "refs", "reference_template"),
+        wire("action", "text", "refs", "text"),
+      ],
+    };
+    const fields = (id: string) => promptChoices(graph, id, NOW).map((item) => item.text);
+    expect(fields("movie")).toEqual(expect.arrayContaining(["{{shots}}", "{{references}}", "{{notes:Look}}"]));
+    expect(fields("movie")).not.toContain("{{filename}}");
+    expect(fields("line")).toEqual(expect.arrayContaining(["{{filename}}", "{{description}}", "{{state}}"]));
+    expect(fields("line")).not.toContain("{{references}}");
+    expect(promptChoices(graph, "action", NOW)).toEqual(dateChoices(NOW));
+  });
+
   it("offers the keys of a record wired into the Template Variables it feeds, where its node declares them", () => {
     const graph: FlowGraph = {
       nodes: [nodeOf("text-1", "text"), nodeOf("vars", "templateVariables"), nodeOf("gen", "generateImage")],

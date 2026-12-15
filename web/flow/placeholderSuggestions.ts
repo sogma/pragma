@@ -20,7 +20,8 @@ import {
   TEMPLATE_VARIABLES_MAX,
 } from "../../src/protocol/flowNodes.ts";
 import { promptImageName } from "../../src/protocol/promptImages.ts";
-import type { FlowGraph } from "../../src/protocol/types.ts";
+import { RESOLVE_REFERENCES_NODE_TYPE } from "../../src/protocol/resolveReferencesNode.ts";
+import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { createSuggestionList, type SuggestionAnchor, type SuggestionRow } from "../lib/suggestionList.ts";
 
 /** What a pick writes, and the line beside it in the list. */
@@ -35,9 +36,42 @@ export function dateChoices(now: Date): PlaceholderChoice[] {
   return DATE_OFFERS.map((text) => ({ text, detail: fillDates(text, reading) }));
 }
 
-/** What a Prompt's text offers after `{{`: the named, wired slots of each
- * Template Variables it is the source of, then the fields of a record wired
- * into one whose node declares them, then the dates. */
+// Template Variables passes unknown placeholders through. A value wired to
+// one of its slots, however, supplies data rather than the template.
+function* textTargets(
+  graph: FlowGraph,
+  source: string,
+  seen = new Set<string>(),
+): Generator<{ target: FlowNodeInstance; port: string }> {
+  seen.add(source);
+  for (const edge of graph.edges) {
+    if (edge.source !== source || edge.sourcePort !== "text" || seen.has(edge.target)) continue;
+    const target = graph.nodes.find((node) => node.id === edge.target);
+    if (target?.type === "templateVariables" && edge.targetPort === "source") {
+      yield* textTargets(graph, target.id, seen);
+    } else if (target) yield { target, port: edge.targetPort };
+  }
+}
+
+const promptFields = {
+  text: "Text to match",
+  at: "State cutoff",
+  references: "Formatted reference ledger",
+  "notes:Look": "Prose under a heading",
+  notes: "Full notes and paths",
+};
+const pictureFields = {
+  label: "Image label, e.g. @image_1",
+  description: "Name and caption",
+  index: "Image number starting at 1",
+  name: "Entity name",
+  caption: "Original image caption",
+  filename: "Image filename",
+  path: "Image path",
+  note: "Source note path",
+  state: "Selected state value",
+};
+
 export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): PlaceholderChoice[] {
   const named: PlaceholderChoice[] = [];
   const offer = (name: string, detail: string): void => {
@@ -62,6 +96,12 @@ export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): Plac
     for (const name of declared) fields.push({ name, detail: `From ${nodeLabel(from)}` });
   }
   for (const { name, detail } of fields) offer(name, detail);
+  for (const { target, port } of textTargets(graph, nodeId)) {
+    if (target.type !== RESOLVE_REFERENCES_NODE_TYPE) continue;
+    if (port !== "template" && port !== "reference_template") continue;
+    for (const [name, detail] of Object.entries(port === "template" ? promptFields : pictureFields))
+      offer(name, detail);
+  }
   return [...named, ...dateChoices(now)];
 }
 
@@ -164,25 +204,17 @@ export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[
     if (brought.complete) generatePins(graph, nodeId, choices.length).forEach(add);
     if (choices.length || !brought.complete) return choices;
   }
-  const reach = (from: string, visited: Set<string>): void => {
-    for (const edge of graph.edges) {
-      if (edge.source !== from || edge.sourcePort !== "text" || visited.has(edge.target)) continue;
-      const target = graph.nodes.find((node) => node.id === edge.target);
-      if (target?.type === "templateVariables" && edge.targetPort === "source") {
-        reach(target.id, new Set([...visited, target.id]));
-      } else if (target?.type === "prompt" && edge.targetPort === "text") {
-        const brought = broughtImages(graph, target.id);
-        const own = brought.complete ? promptImagePaths(target.config) : [];
-        const details = [
-          ...brought.images.map(theirs),
-          ...own.map((path) => `${promptImageName(path)}, in ${nodeLabel(target)}`),
-        ];
-        named(details);
-        if (brought.complete) generatePins(graph, target.id, details.length).forEach(add);
-      }
-    }
-  };
-  reach(nodeId, new Set([nodeId]));
+  for (const { target, port } of textTargets(graph, nodeId)) {
+    if (target.type !== "prompt" || port !== "text") continue;
+    const brought = broughtImages(graph, target.id);
+    const own = brought.complete ? promptImagePaths(target.config) : [];
+    const details = [
+      ...brought.images.map(theirs),
+      ...own.map((path) => `${promptImageName(path)}, in ${nodeLabel(target)}`),
+    ];
+    named(details);
+    if (brought.complete) generatePins(graph, target.id, details.length).forEach(add);
+  }
   return choices;
 }
 

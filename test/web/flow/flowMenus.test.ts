@@ -36,6 +36,7 @@ function setup(overrides: Partial<FlowMenuDeps> = {}) {
     renderEdges: vi.fn(),
     persistGraph: vi.fn(),
     createNode: vi.fn(async () => {}),
+    createTextInput: vi.fn(),
     cloneNode: vi.fn(),
     removeNode: vi.fn(),
     select: vi.fn(),

@@ -31,7 +31,12 @@ const WIRED = "a path from a connected node";
  * path resolved to the address its key and prompt name. Throws, naming why,
  * for a path that names nothing. */
 export function brokerCapability(capability: FlowCapabilityDeclaration, flowPath: string): BrokerCapability {
-  const resolved = resolveFlowCapability(capability, flowPath);
+  return resolvedCapability(resolveFlowCapability(capability, flowPath), flowPath);
+}
+
+// A grant already holds the literal address. Reading it as Markdown again
+// would drop a filename's # and everything after it from the revocation key.
+function resolvedCapability(resolved: FlowCapabilityDeclaration, flowPath: string): BrokerCapability {
   return {
     key: flowCapabilityKey(resolved),
     type: resolved.type,
@@ -144,7 +149,7 @@ export function flowBrokerCapabilities(
   granted: ReadonlySet<string>,
   flowPath: string,
 ): BrokerCapability[] {
-  return flowPermissionRows(graph, granted, flowPath).map((capability) => brokerCapability(capability, flowPath));
+  return flowPermissionRows(graph, granted, flowPath).map((capability) => resolvedCapability(capability, flowPath));
 }
 
 /** The Flow as the broker sees it. Its capabilities are derived from the

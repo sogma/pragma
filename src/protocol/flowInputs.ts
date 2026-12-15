@@ -74,7 +74,7 @@ function inputFor(
   });
 
   const widget = definition.inputWidgets?.find((candidate) => candidate.portId === id);
-  const port = definition.inputs.find((candidate) => candidate.id === id);
+  const port = nodePorts(node, definitions).inputs.find((candidate) => candidate.id === id);
   if (widget && port) {
     const type =
       widget.type === "checkbox" ? "boolean" : widget.type === "text" || widget.type === "select" ? "text" : "model";

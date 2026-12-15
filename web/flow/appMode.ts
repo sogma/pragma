@@ -669,7 +669,8 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     if (isFieldOutput(node, id, deps.graph())) {
       return field(buildAppModeFieldOutput(node), node.type === "choice" ? "line" : "textBox");
     }
-    const outputPort = nodePorts(node).outputs.find((p) => p.id === id);
+    const ports = nodePorts(node);
+    const outputPort = ports.outputs.find((p) => p.id === id);
     // An output a For Each zone gives per item is no result
     // (docs/protocol.md, Run inputs and results).
     if (outputPort && perItemNodes(deps.graph()).has(node.id)) return undefined;
@@ -681,7 +682,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return field(buildAppModeOutputField(node, outputPort), RESULT_TILES[outputPort.type] ?? "textResult");
     }
 
-    const inputPort = definition.inputs.find((p) => p.id === id);
+    const inputPort = ports.inputs.find((p) => p.id === id);
     const widget = definition.inputWidgets?.find((w) => w.portId === id);
     if (inputPort && widget) {
       return field(buildAppModeWidgetField(node, inputPort, widget), widget.type === "checkbox" ? "toggle" : "line");

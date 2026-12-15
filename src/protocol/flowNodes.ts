@@ -9,6 +9,7 @@ import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
+import { RESOLVE_REFERENCES_NODE_TYPE, referenceSource } from "./resolveReferencesNode.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
 import type {
   FlowCapabilityDeclaration,
@@ -26,7 +27,7 @@ import type {
   FlowWriteColumnCapability,
   FlowWriteDocumentCapability,
 } from "./types.ts";
-import { flowCapabilityKey } from "./types.ts";
+import { flowCapabilityKey, rasterImageMediaTypeForPath } from "./types.ts";
 import { UPDATE_ROW_NODE_TYPE, UPDATE_ROW_PATH_INPUT, updateRowPorts } from "./updateRowNode.ts";
 import { TABLE_SHAPE_KEYS, WRITE_TABLE_NODE_TYPE } from "./writeTableNode.ts";
 
@@ -37,11 +38,9 @@ export type WiredAccess = "read" | "write";
  * medium: it spends credits, so a write never covers it. */
 export type GenerationUse = "generateImage" | "generateVideo";
 
-/** What a wired pin may ask for: a read or a write of the file its path
- * names, a generation into its folder, the rows of the Class it names, the
- * documents under the folder it names, or the context of the scope its path
- * sits in. */
-export type WiredPin = WiredAccess | GenerationUse | "class" | "documents" | "context";
+/** The kinds of paths a run may compute. A reference image permits asking
+ * for a raster file only, even when the Flow has no wired path pins. */
+export type WiredPin = WiredAccess | GenerationUse | "class" | "documents" | "context" | "referenceImages";
 
 /** What a node does with the file its path names: reads or writes it,
  * generates into it, reads the rows of the Class it is or the documents
@@ -551,6 +550,56 @@ const matchDocuments = withPathInput(
   undefined,
   FOLDER_PORT,
 );
+
+const resolveReferences: FlowNodeTypeDefinition = {
+  type: RESOLVE_REFERENCES_NODE_TYPE,
+  label: "Resolve References",
+  description: "The notes a text names, their state at a number or date and their pictures in one prompt.",
+  category: "Data",
+  keywords: ["world", "scene", "characters", "images", "ledger", "class", "folder", "match"],
+  version: "1.0",
+  inputs: [
+    textPort("text", "Match names in this text only."),
+    numberPort("at", "Use the latest state at or before this value."),
+    {
+      ...textPort(
+        "template",
+        "Whole prompt, including {{references}} and {{notes:Heading}}. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
+      ),
+      required: false,
+    },
+    {
+      ...textPort(
+        "reference_template",
+        "One entry per picture. Add {{filename}} to include filenames. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
+      ),
+      required: false,
+    },
+  ],
+  outputs: [
+    promptPort("prompt", "The filled template with its numbered pictures."),
+    objectPort("references", "One record per distinct picture, in prompt order."),
+    objectPort("notes", "One record per name with the main note and its selected state."),
+  ],
+  configFields: [],
+  configKeys: ["folderPath", "classPath", "stateBy", "atType"],
+  inputWidgets: [
+    { portId: "text", type: "text", placeholder: "Text to match" },
+    { portId: "at", type: "text", placeholder: "At or before" },
+  ],
+  portsFrom(config) {
+    const property = configString(config, "stateBy").trim();
+    const [text, at, ...templates] = resolveReferences.inputs;
+    const date = config.atType === "text";
+    const pin: FlowPort = {
+      ...at,
+      type: date ? "text" : "number",
+      description: `Use the latest state with ${property} at or before this ${date ? "ISO date" : "number"}.`,
+    };
+    return { inputs: property ? [text, pin, ...templates] : [text, ...templates], outputs: resolveReferences.outputs };
+  },
+  capabilityFor: referenceSource,
+};
 
 /** Draws its rows as a chart, and passes them through as the Show nodes do.
  * Its config is a ChartSpec (types.ts); the editor renders it as pickers over
@@ -1864,6 +1913,7 @@ const REGISTERED = {
   loadTableRows,
   loadClass,
   matchDocuments,
+  resolveReferences,
   makeObject,
   addRow,
   updateRow,
@@ -2280,10 +2330,8 @@ export function pathClasses(
   return classes;
 }
 
-/** What the graph's wired path pins may ask for: a read, a write, a
- * context, or several. Only a pin with a wire into it counts, so a Flow that
- * wires nothing can't be asked for a path no one chose, and only on a node a
- * run doesn't leave out. */
+/** Only an active wire or a configured reference source can ask for a
+ * computed path. Neither lets the run skip the grant for that path. */
 export function wiredPathAccess(
   graph: FlowGraph,
   definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
@@ -2298,6 +2346,8 @@ export function wiredPathAccess(
     const spec = definition?.pathInput;
     if (spec && spec.access !== "show" && wiredInto(node.id, spec.portId)) access.add(spec.access);
     if (definition?.contextPort && wiredInto(node.id, definition.contextPort)) access.add("context");
+    if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE && referenceSource(node.config))
+      access.add("referenceImages");
   }
   return access;
 }
@@ -2322,7 +2372,7 @@ type WiredCapability =
   | FlowReadDocumentsCapability
   | FlowSendContextCapability;
 
-const WIRED_KEY_TYPES: Record<string, WiredPin> = {
+const WIRED_KEY_TYPES: Record<string, Exclude<WiredPin, "referenceImages">> = {
   readFile: "read",
   writeDocument: "write",
   generateImage: "generateImage",
@@ -2347,11 +2397,13 @@ function isWiredAccess(use: PathUse): use is WiredAccess {
  * A context's path is a scope's folder, the space's or a library's. */
 export function wiredCapability(
   access: ReadonlySet<WiredPin>,
-  kind: WiredPin,
+  kind: Exclude<WiredPin, "referenceImages">,
   path: string,
 ): WiredCapability | undefined {
-  if (!access.has(kind) || !isDeclaredAddress(path)) return undefined;
+  if (!isDeclaredAddress(path)) return undefined;
   const rooted = parseRootedPath(path);
+  const picture = kind === "read" && access.has("referenceImages") && rasterImageMediaTypeForPath(rooted.path);
+  if (!access.has(kind) && !picture) return undefined;
   if (isHiddenPath(rooted.path)) return undefined;
   if (kind === "context") return { type: "sendContext", path };
   if (kind === "write") return { type: "writeDocument", path };
@@ -2390,7 +2442,8 @@ export function flowPermissionRows(
   for (const key of granted) {
     if (listed.has(key)) continue;
     const capability = wiredCapabilityOfKey(access, key);
-    if (capability) rows.push(capability.type === "sendContext" ? capability : { ...capability, wired: true });
+    if (capability?.type === "readFile" && !access.has("read")) rows.push(capability);
+    else if (capability) rows.push(capability.type === "sendContext" ? capability : { ...capability, wired: true });
     else if (key.startsWith(LAYERS_KEY)) rows.push({ type: "readLayers", path: key.slice(LAYERS_KEY.length) });
   }
   return rows;

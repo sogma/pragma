@@ -20,14 +20,14 @@ export interface NameIndex {
 
 /** Builds the index for `paths`, every file in the one root searched,
  * relative to it. Earlier entries win a collision under folding. */
-export function createNameIndex(paths: readonly string[]): NameIndex {
+export function createNameIndex(paths: readonly string[], stemOf = wikilinkStem): NameIndex {
   const byPath = new Map<string, string>();
   const byStem = new Map<string, string[]>();
   for (const filePath of paths) {
     const folded = entryNameKey(filePath);
     if (!byPath.has(folded)) byPath.set(folded, filePath);
     if (!hasKnownKind(filePath) || isLutFile(filePath)) continue;
-    const stem = entryNameKey(wikilinkStem(filePath));
+    const stem = entryNameKey(stemOf(filePath));
     const sharing = byStem.get(stem);
     if (sharing) sharing.push(filePath);
     else byStem.set(stem, [filePath]);

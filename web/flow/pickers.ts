@@ -13,6 +13,7 @@ import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
+import { referenceSource } from "../../src/protocol/resolveReferencesNode.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -171,6 +172,7 @@ export interface Pickers {
   createOpenToSidePicker(node: FlowNodeInstance): PathPicker;
   createLoadTableRowsPicker(node: FlowNodeInstance): PathPicker;
   createClassPicker(node: FlowNodeInstance, chosen: () => void): ClassPicker;
+  createReferencePicker(node: FlowNodeInstance): ClassPicker;
   createMakeObjectPicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
   createTableShapePicker(node: FlowNodeInstance, onChosen: () => void): MakeObjectPicker;
   createAddRowPicker(node: FlowNodeInstance, onChosen: () => void): AddRowPicker;
@@ -1503,6 +1505,41 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
   }
 
+  function createReferencePicker(node: FlowNodeInstance): ClassPicker {
+    const wrap = document.createElement("div");
+    wrap.className = "flow-node-config";
+    const source = referenceSource(node.config);
+    const target = loaderTarget(
+      node,
+      source?.type === "readDocuments" ? "folder" : "file",
+      "Drag a folder or Class here",
+    );
+    target.setPath(source?.path ?? "");
+    const forget = () => {
+      delete node.config.classPath;
+      delete node.config.folderPath;
+    };
+    clearsTo(node, target, forget);
+    target.onDrop((event) => {
+      const path = readDraggedSpacePath(event, target.showMessage);
+      if (path === undefined) return;
+      const folder = !!deps.directoryChildren(path);
+      if (!folder && !isClassFile(path)) {
+        target.showMessage("Choose a folder or Class");
+        return;
+      }
+      forget();
+      node.config[folder ? "folderPath" : "classPath"] = dropPath({ root: "space", path }, folder);
+      deps.persistGraph();
+      void deps.saveGraphNow().then((saved) => {
+        if (saved) deps.remount(node.id);
+      });
+    });
+    const [chip, detail] = target.elements;
+    wrap.append(chip);
+    return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
+  }
+
   // A folder loader's "Selected …" dropdown of its folder's direct children
   // the node takes (no recursion), the value Expose shows: App mode builds it
   // alone, the card over the chip naming the folder, which hears how many
@@ -1798,6 +1835,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     createOpenToSidePicker,
     createLoadTableRowsPicker,
     createClassPicker,
+    createReferencePicker,
     createMakeObjectPicker,
     createTableShapePicker,
     createAddRowPicker,

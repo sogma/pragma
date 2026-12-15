@@ -47,6 +47,7 @@ import {
   computeFlowCapabilities,
   type GenerationUse,
   modelSettingValues,
+  nodesLeftOut,
   pathClasses,
   rowColumnUses,
   seedForTake,
@@ -73,6 +74,13 @@ import {
   readWrittenPath,
   resolveDeclaredPath,
 } from "../protocol/relativeReference.ts";
+import {
+  RESOLVE_REFERENCES_NODE_TYPE,
+  type ReferenceQuery,
+  type ReferenceSelection,
+  type ReferenceSource,
+  referenceSource,
+} from "../protocol/resolveReferencesNode.ts";
 import {
   dirnameOf,
   formatDeclaredPath,
@@ -145,6 +153,7 @@ import {
 } from "./pathContext.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
+import { readReferenceNotes } from "./referenceNotes.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
 import { readSpaceFile, resolveWithinSpace, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
@@ -181,6 +190,7 @@ export interface SandboxDocument {
   // The Classes, by address, whose notes a Load Class hands a node's wired
   // path: a read of one of them is allowed by the Class's grant.
   classNotes: readonly string[];
+  referenceSources: ReadonlyMap<string, ReferenceSource>;
 }
 
 // A request the broker refuses before touching anything: a malformed body,
@@ -211,6 +221,7 @@ interface KindRow {
     wired: ReadonlySet<WiredPin>;
     rowColumns: readonly { access: WiredAccess; column: string }[];
     classNotes: readonly string[];
+    referenceSources: ReadonlyMap<string, ReferenceSource>;
   };
 }
 
@@ -232,7 +243,15 @@ const KINDS: Record<SandboxKind, KindRow> = {
     isFile: isFlowFile,
     read: async (filePath) => (await readFlowFile(filePath)).graph,
     describe(graph, docPath) {
+      const referenceSources = new Map<string, ReferenceSource>();
+      const skipped = nodesLeftOut(graph);
+      for (const node of graph.nodes) {
+        if (node.type !== RESOLVE_REFERENCES_NODE_TYPE || skipped.has(node.id)) continue;
+        const source = referenceSource(node.config);
+        if (source) referenceSources.set(node.id, source);
+      }
       return {
+        referenceSources,
         contentHash: capabilityDigest(graph),
         capabilities: computeFlowCapabilities(graph, docPath).map((capability) => ({
           key: flowCapabilityKey(capability),
@@ -269,9 +288,9 @@ export async function readSandboxDocument(
   const filePath = resolveWithinSpace(spaceRoot, relativePath);
   const docPath = grantPath(spaceRoot, filePath);
   const described = row.describe(graph ?? (await row.read(filePath)), docPath);
-  const { contentHash, capabilities, wired, rowColumns, classNotes } = described;
+  const { contentHash, ...access } = described;
   const subject = { path: docPath, contentHash };
-  return { kind, path: docPath, subject, label: `This ${kind}`, capabilities, wired, rowColumns, classNotes };
+  return { kind, path: docPath, subject, label: `This ${kind}`, ...access };
 }
 
 /** The declaration of `type` a request for `target` falls under, if any:
@@ -687,6 +706,42 @@ export async function performSandboxMatchDocuments(
     documents.push({ name: named.name, path: formatRootPath({ root: "space", path: named.path }) });
   }
   return { documents };
+}
+
+/** The saved node chooses the collection. A grant for a different folder
+ * or Class in the same graph cannot be used to substitute it. */
+export async function performSandboxReferenceNotes(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  node: string,
+  query: ReferenceQuery,
+  run?: string,
+): Promise<ReferenceSelection> {
+  const source = doc.referenceSources.get(node);
+  if (!source) throw new SandboxRequestError(400, "No reference source on this node");
+  const target = resolveDeclared(doc, source.path);
+  const address = formatDeclaredPath(target);
+  await requireGranted(spaceRoot, doc, `${source.type}:${address}`);
+  const byClass = source.type === "readClass";
+  if (target.root !== "space" || (byClass && !isClassFile(target.path))) {
+    throw new SandboxRequestError(400, "Choose a folder or Class in the space");
+  }
+  const { filePath } = resolveHeldPath(spaceRoot, target.path, "read");
+  const found = await stat(filePath).catch(() => undefined);
+  if (!found || (byClass && (await isPrivateFile(filePath)))) throw new SandboxRequestError(404, noFileAt(source.path));
+  if (byClass ? !found.isFile() : !found.isDirectory()) {
+    throw new SandboxRequestError(400, `Expected a ${byClass ? "Class" : "folder"} at "${source.path}"`);
+  }
+  const result = await readReferenceNotes(spaceRoot, target.path, byClass, query);
+  if (run !== undefined) {
+    const paths = result.notes
+      .flatMap((note) => [note.path, note.state_path])
+      .filter(Boolean)
+      .map((path) => path.slice(1));
+    if (byClass) paths.unshift(target.path);
+    for (const path of paths) await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
+  }
+  return result;
 }
 
 /** Writes `content` over a target the document declares and has been

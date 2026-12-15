@@ -77,7 +77,7 @@ export async function queryClassRows(
 
 // The Class's rows, its place, and the types its context gives: a row whose
 // own context gives others carries them.
-async function readClassRows(
+export async function readClassRows(
   spaceRoot: string,
   classPath: string,
 ): Promise<{ rows: ClassRow[]; place?: ClassPlace; fields: TableColumn[]; types: TableColumn[] }> {

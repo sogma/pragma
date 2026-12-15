@@ -54,6 +54,8 @@ export interface MarkdownReference {
    * publishing swaps an embed for an uploaded file's URL and must leave
    * prose links untouched — has nothing else to tell them apart by. */
   isImage: boolean;
+  /** An embed's label, including an HTML picture's alt text. */
+  caption?: string;
   /** True for an `<img>` tag's `src`, an embed too. A rewrite writes it with
    * `inPlace`, since a quote would end the attribute. */
   inTag?: boolean;
@@ -114,6 +116,9 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
         const angled = isAngled(body.slice(ref.from, ref.to));
         const from = angled ? ref.from + 1 : ref.from;
         const to = angled ? ref.to - 1 : ref.to;
+        const parent = ref.node.parent;
+        const image = parent?.name === "Image" ? parent : undefined;
+        const marks = image?.getChildren("LinkMark");
         references.push({
           kind: "url",
           from: from + offset,
@@ -123,16 +128,25 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
           // LinkReference for a `[ref]: path` definition. A thumbnail
           // wrapped in a link nests one inside the other, and reading the
           // immediate parent still gives each its own answer.
-          isImage: ref.node.parent?.name === "Image",
+          isImage: !!image,
+          ...(marks && marks.length >= 2 ? { caption: body.slice(marks[0].to, marks[1].from) } : {}),
         });
         return false;
       }
 
       if (ref.name === "HTMLBlock" || ref.name === "HTMLTag") {
-        for (const { src } of htmlImages(body.slice(ref.from, ref.to)) ?? []) {
+        for (const { src, alt } of htmlImages(body.slice(ref.from, ref.to)) ?? []) {
           if (!src) continue;
           const from = ref.from + src.from + offset;
-          references.push({ kind: "url", from, to: from + src.raw.length, raw: src.raw, isImage: true, inTag: true });
+          references.push({
+            kind: "url",
+            from,
+            to: from + src.raw.length,
+            raw: src.raw,
+            isImage: true,
+            inTag: true,
+            caption: alt,
+          });
         }
         return false;
       }

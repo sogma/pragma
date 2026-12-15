@@ -24,6 +24,8 @@ import type {
   SandboxGrantRequestBody,
   SandboxMatchDocumentsResponse,
   SandboxReadResult,
+  SandboxReferenceNotesRequestBody,
+  SandboxReferenceNotesResponse,
   SandboxUnattendedRequestBody,
   SandboxUpdateRowRequestBody,
   SandboxWriteRequestBody,
@@ -54,6 +56,7 @@ import {
   performSandboxGenerateOptions,
   performSandboxMatchDocuments,
   performSandboxRead,
+  performSandboxReferenceNotes,
   performSandboxUpdateRow,
   performSandboxWrite,
   performSandboxWriteTable,
@@ -74,6 +77,7 @@ type IncomingSandboxBody = Incoming<
     SandboxWriteTableRequestBody &
     SandboxAddToNoteRequestBody &
     SandboxClassRowsRequestBody &
+    SandboxReferenceNotesRequestBody &
     SandboxGrantRequestBody &
     SandboxGenerateOptionsRequestBody &
     SandboxGenerateObjectsRequestBody &
@@ -214,6 +218,18 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     const targetPath = requireString(body.targetPath, "targetPath");
     const text = requireString(body.text, "text");
     return c.json<SandboxMatchDocumentsResponse>(await performSandboxMatchDocuments(spaceRoot, doc, targetPath, text));
+  });
+
+  sandboxRoute("reference-notes", async (c, body, doc) => {
+    const node = requireString(body.node, "node");
+    const query = {
+      text: requireString(body.text, "text"),
+      stateBy: body.stateBy === undefined ? undefined : requireString(body.stateBy, "stateBy"),
+      at: body.at === undefined ? undefined : requireString(body.at, "at"),
+    };
+    return c.json<SandboxReferenceNotesResponse>(
+      await performSandboxReferenceNotes(spaceRoot, doc, node, query, traceOf(body).run),
+    );
   });
 
   sandboxRoute("write", async (c, body, doc) => {
