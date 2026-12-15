@@ -52,12 +52,13 @@ import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
+import { type PickerMenus, wireChoicePicker } from "../../lib/picker.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
-import type { ContextMenuService, MenuRegistry } from "../../services/menus.ts";
+import type { MenuRegistry } from "../../services/menus.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
 import { lastCanvasSize } from "../../services/settings.ts";
@@ -145,7 +146,7 @@ export interface CanvasPaneDeps {
   /** Writes `path`'s pending save now; false while it is still unwritten. */
   flush(path: string): Promise<boolean>;
   dialog(): DialogService;
-  contextMenu: Pick<ContextMenuService, "open">;
+  contextMenu: PickerMenus;
   openPath(path: string): void;
   /** Opens a picker of the space's raster images under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
@@ -178,7 +179,7 @@ const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: []
 export interface CanvasPaneWiring {
   saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush">;
   dialog(): DialogService;
-  contextMenu: Pick<ContextMenuService, "open">;
+  contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
 }
 
@@ -1094,54 +1095,50 @@ export function createCanvasPane(
     return field("Opacity", slider);
   }
 
-  // Normal stands alone; every other mode sits in its family.
+  function pickerButton(): HTMLButtonElement {
+    const button = el("button", "form-input settings-select");
+    button.disabled = !canEdit();
+    return button;
+  }
+
+  // Normal stands alone; every other mode sits in its family. Pointing at a
+  // mode draws the layer in it, and only a pick saves.
   function blendField(at: LayerPath, layer: CanvasLayer): HTMLElement {
-    const picker = el("select", "form-input");
-    picker.setAttribute("aria-label", "Blend mode");
-    for (const [family, modes] of BLEND_GROUPS) {
-      const options = modes.map(([mode, name]) => {
-        const option = el("option", "", name);
-        option.value = mode;
-        return option;
-      });
-      if (modes.length === 1) {
-        picker.append(...options);
-        continue;
-      }
-      const optgroup = el("optgroup");
-      optgroup.label = family;
-      optgroup.append(...options);
-      picker.append(optgroup);
-    }
-    picker.value = layer.blend ?? "normal";
-    picker.disabled = !canEdit();
-    picker.addEventListener("change", () => {
-      const blend = picker.value as BlendMode;
-      changeLayer(at, { blend: blend === "normal" ? undefined : blend });
-    });
-    return field("Blend", picker);
+    const button = pickerButton();
+    const choices = BLEND_GROUPS.flatMap(([family, modes]) =>
+      modes.map(([mode, name]) => ({ value: mode, label: name, group: family })),
+    );
+    const blendOf = (value: string) => (value === "normal" ? undefined : (value as BlendMode));
+    wireChoicePicker(button, choices, {
+      role: "Blend mode",
+      contextMenu: deps.contextMenu,
+      pick: (value) => changeLayer(at, { blend: blendOf(value) }),
+      preview: {
+        show: (value) => drawStage(replaceAt(layers, at, { ...layer, blend: blendOf(value) })),
+        end: () => drawStage(),
+      },
+    }).show(layer.blend ?? "normal");
+    return field("Blend", button);
   }
 
   // A group below full opacity, or blended, is isolated whatever it is
   // marked, so Pass through is offered only where it can draw that way.
   function modeField(at: LayerPath, group: CanvasGroup): HTMLElement {
-    const picker = el("select", "form-input");
-    picker.setAttribute("aria-label", "Group mode");
-    const through = el("option", "", "Pass through");
-    through.value = "pass-through";
-    through.disabled = group.opacity < 1;
-    const isolated = el("option", "", "Isolated");
-    isolated.value = "isolate";
-    picker.append(through, isolated);
-    picker.value = format?.isIsolated(group) ? "isolate" : "pass-through";
-    picker.disabled = !canEdit();
-    picker.addEventListener("change", () =>
-      changeLayer(
-        at,
-        picker.value === "isolate" ? { isolation: "isolate" } : { isolation: "pass-through", blend: undefined },
-      ),
-    );
-    return field("Mode", picker);
+    const button = pickerButton();
+    const choices = [
+      { value: "pass-through", label: "Pass through", disabled: () => group.opacity < 1 },
+      { value: "isolate", label: "Isolated" },
+    ];
+    wireChoicePicker(button, choices, {
+      role: "Group mode",
+      contextMenu: deps.contextMenu,
+      pick: (value) =>
+        changeLayer(
+          at,
+          value === "isolate" ? { isolation: "isolate" } : { isolation: "pass-through", blend: undefined },
+        ),
+    }).show(format?.isIsolated(group) ? "isolate" : "pass-through");
+    return field("Mode", button);
   }
 
   function groupSettings(at: LayerPath, group: CanvasGroup): HTMLElement[] {

@@ -113,6 +113,40 @@ describe("wireChoicePicker", () => {
     expect(pick).toHaveBeenCalledWith("all");
   });
 
+  it("parts its choices by family, and tries the one pointed at until the pointer or the menu leaves it", () => {
+    const commands = createCommands();
+    const contextMenu = createContextMenu({
+      commands,
+      menus: createMenus(commands),
+      keybindings: createKeybindings(commands, { mac: false }),
+      context: () => context,
+    });
+    const button = document.createElement("button");
+    document.body.append(button);
+    const tried: string[] = [];
+    wireChoicePicker(
+      button,
+      [
+        { value: "normal", label: "Normal", group: "normal" },
+        { value: "darken", label: "Darken", group: "darker" },
+        { value: "multiply", label: "Multiply", group: "darker" },
+      ],
+      {
+        role: "Blend mode",
+        contextMenu,
+        pick: vi.fn(),
+        preview: { show: (value) => tried.push(value), end: () => tried.push("end") },
+      },
+    );
+    button.click();
+    const rows = [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")];
+    expect(rows.map((row) => row.classList.contains("menu-item-separated"))).toEqual([false, true, false]);
+    rows[2].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    expect(tried).toEqual(["multiply"]);
+    contextMenu.close();
+    expect(tried).toEqual(["multiply", "end"]);
+  });
+
   it("opens its menu on ↓ or ↑, on the value picked, leaving an open one's keys to the menu", () => {
     const { button, picker, menu } = setup();
     picker.show("light");

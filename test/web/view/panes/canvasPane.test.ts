@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { CanvasFileResponse, CanvasLayerImage } from "../../../../src/protocol/api.ts";
 import { type CanvasGroup, type CanvasImageLayer, newCanvasHtml } from "../../../../src/protocol/canvasFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
@@ -87,7 +87,7 @@ function setup(
     scheduleSave: vi.fn(),
     flush: vi.fn(async () => true),
     dialog: () => dialog,
-    contextMenu: { open: vi.fn() },
+    contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
     openPath: vi.fn(),
     pickImage: vi.fn(),
     fetchPicture: vi.fn(async () => new Blob()),
@@ -390,9 +390,27 @@ describe("groups and blend modes", () => {
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
-  const choose = (picker: HTMLSelectElement, value: string) => {
-    picker.value = value;
-    picker.dispatchEvent(new Event("change"));
+  interface Row {
+    label: string;
+    group?: string;
+    run(): void;
+    disabled?(): boolean;
+    preview?: { show(): void; end(): void };
+  }
+  const picker = (pane: { layers?: HTMLElement }, role: string) => {
+    const found = pane.layers?.querySelector<HTMLButtonElement>(`button.picker[aria-label^="${role}: "]`);
+    if (!found) throw new Error(`no ${role} picker`);
+    return found;
+  };
+  // The rows the picker's menu opens with.
+  const menu = (deps: { contextMenu: { open: Mock } }, button: HTMLButtonElement): Row[] => {
+    button.click();
+    return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+  };
+  const row = (rows: Row[], label: string) => {
+    const found = rows.find((each) => each.label === label);
+    if (!found) throw new Error(`no ${label} row`);
+    return found;
   };
 
   it("draws a pass-through group unstyled, its layers stacked with those around it", async () => {
@@ -427,23 +445,61 @@ describe("groups and blend modes", () => {
 
   it("saves a blend mode picked in a layer's settings, and Normal by taking it away", async () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
-    const { open, pane, saved, rows } = setup(content, BOTH);
+    const { open, pane, deps, saved, rows } = setup(content, BOTH);
     await open();
-    const blend = control<HTMLSelectElement>(pane, "Blend mode");
-    expect([...blend.querySelectorAll("optgroup")].map((each) => each.label)).toEqual([
+    const modes = menu(deps, picker(pane, "Blend mode"));
+    expect(modes.map((each) => each.label)).toEqual([
+      "Normal",
+      "Darken",
+      "Multiply",
+      "Color burn",
+      "Lighten",
+      "Screen",
+      "Color dodge",
+      "Linear dodge (Add)",
+      "Overlay",
+      "Soft light",
+      "Hard light",
+      "Difference",
+      "Exclusion",
+      "Hue",
+      "Saturation",
+      "Color",
+      "Luminosity",
+    ]);
+    expect([...new Set(modes.map((each) => each.group))]).toEqual([
+      "Normal",
       "Darken",
       "Lighten",
       "Contrast",
       "Inversion",
       "Component",
     ]);
-    choose(blend, "multiply");
+    row(modes, "Multiply").run();
     expect(changedLines(content, saved() ?? "")).toEqual([
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.8" data-blend="multiply" style="left: 1px; top: 1px; opacity: 0.8; mix-blend-mode: multiply; z-index: 2"><img src="art/top.png" alt=""></li>',
     ]);
     expect(rows()[0]).toEqual(["Top", "Multiply · 80%"]);
-    choose(control<HTMLSelectElement>(pane, "Blend mode"), "normal");
+    expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Multiply");
+    row(menu(deps, picker(pane, "Blend mode")), "Normal").run();
     expect(saved()).toBe(content);
+  });
+
+  it("draws a blend mode pointed at in its menu, and saves nothing until one is picked", async () => {
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    const screen = row(menu(deps, picker(pane, "Blend mode")), "Screen").preview;
+    screen?.show();
+    expect(stage()[0].getAttribute("style")).toBe(
+      "left: 1px; top: 1px; opacity: 0.8; mix-blend-mode: screen; z-index: 2",
+    );
+    expect(saved()).toBeUndefined();
+    screen?.end();
+    expect(stage()[0].getAttribute("style")).toBe("left: 1px; top: 1px; opacity: 0.8; z-index: 2");
+    expect(saved()).toBeUndefined();
   });
 
   it("wraps the selected layer in a new pass-through group from the add menu", async () => {
@@ -463,7 +519,7 @@ describe("groups and blend modes", () => {
       '    <li data-kind="group" data-name="Group 1" data-isolation="pass-through">\n      <ol>\n        <li data-name="Top"',
     );
     expect(heading(pane)).toBe("Group");
-    expect(control<HTMLSelectElement>(pane, "Group mode").value).toBe("pass-through");
+    expect(picker(pane, "Group mode").getAttribute("aria-label")).toBe("Group mode: Pass through");
     expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "Its layers blend with everything beneath the group.",
     );
@@ -472,20 +528,20 @@ describe("groups and blend modes", () => {
   });
 
   it("isolates a group from its Mode, and offers no pass-through below full opacity", async () => {
-    const { open, pane, saved, rows } = setup(nested(), BOTH);
+    const { open, pane, deps, saved, rows } = setup(nested(), BOTH);
     await open();
-    choose(control<HTMLSelectElement>(pane, "Group mode"), "isolate");
+    row(menu(deps, picker(pane, "Group mode")), "Isolated").run();
     expect(saved()).toContain('<li data-kind="group" data-name="Things" style="z-index: 2">');
     expect(rows()[0]).toEqual(["Things", "Isolated"]);
-    choose(control<HTMLSelectElement>(pane, "Group mode"), "pass-through");
+    expect(picker(pane, "Blend mode")).toBeDefined();
+    row(menu(deps, picker(pane, "Group mode")), "Pass through").run();
     expect(saved()).toBe(nested());
 
     const opacity = control<HTMLInputElement>(pane, "Opacity");
     opacity.value = "50";
     opacity.dispatchEvent(new Event("change"));
-    const mode = control<HTMLSelectElement>(pane, "Group mode");
-    expect(mode.value).toBe("isolate");
-    expect(mode.querySelector<HTMLOptionElement>('option[value="pass-through"]')?.disabled).toBe(true);
+    expect(picker(pane, "Group mode").getAttribute("aria-label")).toBe("Group mode: Isolated");
+    expect(row(menu(deps, picker(pane, "Group mode")), "Pass through").disabled?.()).toBe(true);
     expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "Below 100% opacity a group is isolated.",
     );

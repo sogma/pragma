@@ -498,12 +498,27 @@ test("sets a blend mode and wraps a layer in a group from the Layers tab", async
   const box = page.locator(".editor-canvas .canvas-box");
   const settings = page.locator("#inspector-layers .canvas-layer-settings");
 
-  // Green multiplied into red is black, at half opacity.
+  // Green multiplied into red is black, at half opacity. Pointing at the
+  // mode draws it, Escape puts the layer back, and only a pick saves.
   await rows.first().click();
-  await settings.locator('select[aria-label="Blend mode"]').selectOption("multiply");
-  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-blend="multiply"/);
-  await expect(rows.first().locator(".canvas-layer-detail")).toHaveText("Multiply · 50%");
+  const blend = settings.locator('button.picker[aria-label^="Blend mode"]');
+  const mode = (label: string) => page.locator(".context-menu button", { hasText: label });
   const multiplied: Rgb[] = [RED, [128, 0, 0], RED, BLUE];
+  await blend.click();
+  await mode("Multiply").hover();
+  await expect(async () => expectNear(await sample(await box.screenshot()), multiplied, "the editor, pointed")).toPass({
+    timeout: 5_000,
+  });
+  await page.keyboard.press("Escape");
+  await expect(async () => expectNear(await sample(await box.screenshot()), DRAWN, "the editor, closed")).toPass({
+    timeout: 5_000,
+  });
+  expect(await text()).not.toContain("data-blend");
+  await blend.click();
+  await mode("Multiply").click();
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-blend="multiply"/);
+  await expect(blend).toHaveAttribute("aria-label", "Blend mode: Multiply");
+  await expect(rows.first().locator(".canvas-layer-detail")).toHaveText("Multiply · 50%");
   expectNear(await sample(await box.screenshot()), multiplied, "the editor");
   expectNear(await asPng(request, canvasPath), multiplied, "the PNG");
 
@@ -515,7 +530,8 @@ test("sets a blend mode and wraps a layer in a group from the Layers tab", async
   expectNear(await sample(await box.screenshot()), multiplied, "the editor, passed through");
 
   // Isolated, the Dot multiplies only what the group holds, which is nothing.
-  await settings.locator('select[aria-label="Group mode"]').selectOption("isolate");
+  await settings.locator('button.picker[aria-label^="Group mode"]').click();
+  await mode("Isolated").click();
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-kind="group" data-name="Group 1" style="z-index: 2"/);
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor, isolated");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk, isolated");

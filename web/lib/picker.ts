@@ -2,7 +2,11 @@
 // menu of the values under it, the one picked checked. Settings' dropdowns,
 // the model pickers and the screenplay font are each one, drawn here so no
 // two drift apart.
-import type { ContextMenuService, MenuItem, MenuSlider } from "../services/menus.ts";
+import type { ContextMenuService, MenuItem, MenuPreview, MenuSlider } from "../services/menus.ts";
+
+/** What a picker asks of the menu service: to open, close and say whether it is open. */
+export type PickerMenus = Pick<ContextMenuService, "open" | "isOpen" | "close">;
+
 import { must } from "./dom.ts";
 
 /** What a picker's menu holds, and what it says about itself. */
@@ -25,7 +29,7 @@ export interface PickerMenu {
 /** Opens `menu` under `button`, in place of any menu open, with `query`
  * already typed into its search box. */
 export function openPickerMenu(
-  contextMenu: ContextMenuService,
+  contextMenu: Pick<ContextMenuService, "open">,
   button: HTMLElement,
   menu: PickerMenu,
   query = "",
@@ -45,7 +49,7 @@ export function openPickerMenu(
 }
 
 /** Opens `menu` under `button`, or closes it when it is open there already. */
-export function togglePickerMenu(contextMenu: ContextMenuService, button: HTMLElement, menu: PickerMenu): void {
+export function togglePickerMenu(contextMenu: PickerMenus, button: HTMLElement, menu: PickerMenu): void {
   if (contextMenu.isOpen(button)) contextMenu.close();
   else openPickerMenu(contextMenu, button, menu);
 }
@@ -98,6 +102,8 @@ export interface PickerChoice {
   detail?: string;
   // Shown but not pickable while this holds, asked each time the menu opens.
   disabled?(): boolean;
+  // Choices of one family; a line parts it from the next.
+  group?: string;
 }
 
 export interface ChoicePicker {
@@ -111,12 +117,15 @@ export interface ChoicePicker {
 export interface ChoicePickerOptions {
   // Its accessible name, ahead of the choice's: "Color scheme".
   role: string;
-  contextMenu: ContextMenuService;
+  contextMenu: PickerMenus;
   // "end" for a picker at the end of its row, so the menu's right edge
   // meets the button's.
   align?: "start" | "end";
   // Runs on a pick, once the picker names it.
   pick(value: string): void;
+  // A choice tried while its row is pointed at or reached by the arrow
+  // keys, and ended as they move on or the menu closes.
+  preview?: { show(value: string): void; end(): void };
 }
 
 /**
@@ -152,6 +161,8 @@ export function wireChoicePicker(
         label: choice.label,
         ...(choice.detail ? { detail: choice.detail } : {}),
         ...(choice.disabled ? { disabled: () => choice.disabled?.() === true } : {}),
+        ...(choice.group ? { group: choice.group } : {}),
+        ...(options.preview ? { preview: previewOf(options.preview, choice.value) } : {}),
         checked: () => choice.value === value,
         run: () => {
           show(choice.value);
@@ -169,4 +180,8 @@ export function wireChoicePicker(
     },
     show,
   };
+}
+
+function previewOf(preview: NonNullable<ChoicePickerOptions["preview"]>, value: string): MenuPreview {
+  return { show: () => preview.show(value), end: () => preview.end() };
 }
