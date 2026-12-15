@@ -189,6 +189,18 @@ test("draws alike in the editor, from disk and as its PNG, before and after a mo
   expectNear(await asPng(request, moved), DRAWN, "the PNG after the move");
 });
 
+test("leaves self-contained when downloaded, drawing from a folder that holds nothing else", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { canvasPath } = await made(request);
+  const download = await request.get(`/api/file/download?path=${encodeURIComponent(canvasPath)}`);
+  expect(download.ok()).toBe(true);
+  const file = testInfo.outputPath("poster.canvas.html");
+  await writeFile(file, await download.body());
+  expectNear(await fromDisk(page, file), DRAWN, "the downloaded file from disk");
+});
+
 test("keeps an opacity edit over an image replaced under it, and exports what the pane shows", async ({
   page,
   request,

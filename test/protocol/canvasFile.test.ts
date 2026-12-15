@@ -9,6 +9,7 @@ import {
   type ParsedCanvas,
   parseCanvasFile,
   stackPositions,
+  withImageSources,
   writeCanvas,
 } from "../../src/protocol/canvasFile.ts";
 
@@ -469,6 +470,35 @@ describe("the derived img src", () => {
     const moved = writeCanvas(canvas, canvas, "projects/drafts/poster.canvas.html");
     expect(moved).toContain('data-src="/art/logo.png"');
     expect(moved).toContain('<img src="../../art/logo.png" alt="">');
+  });
+});
+
+describe("a canvas with its images inlined", () => {
+  it("sets each layer's img src it's given and changes no other byte", () => {
+    const canvas = made([
+      group([{ ...BOTTLE, width: 30, height: 40 }], { name: "Product" }),
+      { ...BEACH, src: "lib:stock/sky.png" },
+      { ...BEACH, name: "Gone", src: "gone.png" },
+    ]);
+    const inlined = withImageSources(canvas, (layer) => (layer.name === "Gone" ? undefined : `data:${layer.name}`));
+    expect(lineDiff(canvas.html, inlined)).toEqual([
+      [
+        expect.stringContaining('<img src="generated/bottle-02.png" alt="" width="30" height="40">'),
+        expect.stringContaining('<img src="data:Bottle" alt="" width="30" height="40">'),
+      ],
+      [expect.stringContaining('<img alt="">'), expect.stringContaining('<img alt="" src="data:Background">')],
+    ]);
+  });
+
+  it("gives a layer written without an img one", () => {
+    const html = newCanvasHtml({ width: 10, height: 10, layers: [BEACH] }, PATH).replace(/<img [^>]*>/, "");
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    expect(withImageSources(canvas, () => "data:x")).toBe(
+      html.replace(
+        'style="left: 0px; top: 0px; z-index: 1">',
+        'style="left: 0px; top: 0px; z-index: 1"><img src="data:x" alt="">',
+      ),
+    );
   });
 });
 

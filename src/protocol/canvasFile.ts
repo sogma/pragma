@@ -545,6 +545,28 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   return applyEdits(html, edits);
 }
 
+/** The canvas's text with each image layer's `<img>` given the `src` that
+ * `srcOf` names, one without an `<img>` given one, and every other byte as
+ * written: how a canvas leaves a host, its images inlined. A layer `srcOf`
+ * names nothing for keeps its `<img>` as it is. */
+export function withImageSources(parsed: ParsedCanvas, srcOf: (layer: CanvasImageLayer) => string | undefined): string {
+  const { html, source } = parsed;
+  if (!source) return html;
+  const edits: { start: number; end: number; text: string }[] = [];
+  for (const layer of everyLayer(parsed.layers)) {
+    if (layer.kind === "group" || layer.key === undefined) continue;
+    const from = source.layers[layer.key];
+    const src = from && srcOf(layer);
+    if (!from || src === undefined) continue;
+    edits.push(
+      from.image
+        ? { start: from.image.start, end: from.image.end, text: patchTag(html, from.image, [["src", src, true]]) }
+        : { start: from.contentEnd, end: from.contentEnd, text: imageHtml(src, layer) },
+    );
+  }
+  return applyEdits(html, edits);
+}
+
 // A list's content holding `layers`, each kept element patched where its
 // text now goes, so a layer moved into or out of a group moves whole.
 function listContent(writing: Writing, list: ListSource, layers: readonly CanvasLayer[]): string {

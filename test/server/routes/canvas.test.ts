@@ -139,6 +139,41 @@ describe("a note that embeds a canvas", () => {
   });
 });
 
+describe("a canvas downloaded", () => {
+  it("leaves with each layer's image inlined and its paths as written", async () => {
+    const beach = await solid("#ff0000");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>';
+    await put("art/beach.png", beach);
+    await put("art/mark.svg", svg);
+    const layers = [
+      { name: "Mark", src: "../art/mark.svg", x: 0, y: 0, opacity: 1, width: 2, height: 2 },
+      { name: "Beach", src: "../art/beach.png", x: 0, y: 0, opacity: 1 },
+      { name: "Gone", src: "gone.png", x: 0, y: 0, opacity: 1 },
+    ];
+    const stored = newCanvasHtml({ width: 4, height: 4, layers }, "projects/poster.canvas.html");
+    await put("projects/poster.canvas.html", stored);
+
+    const response = await app.request(`/api/file/download?path=${encodeURIComponent("projects/poster.canvas.html")}`);
+    const text = await response.text();
+    expect(response.headers.get("content-length")).toBe(String(Buffer.byteLength(text)));
+    const inlined = stored
+      .replace(
+        '<img src="../art/mark.svg"',
+        `<img src="data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}"`,
+      )
+      .replace('<img src="../art/beach.png"', `<img src="data:image/png;base64,${beach.toString("base64")}"`);
+    expect(text).toBe(inlined);
+    expect(text).toContain('data-src="../art/beach.png"');
+    expect(text).toContain('<img src="gone.png" alt="">');
+  });
+
+  it("leaves a file that doesn't read as a canvas as stored", async () => {
+    await put("broken.canvas.html", "<p>Not a canvas</p>");
+    const response = await app.request(`/api/file/download?path=${encodeURIComponent("broken.canvas.html")}`);
+    expect(await response.text()).toBe("<p>Not a canvas</p>");
+  });
+});
+
 describe("an open canvas", () => {
   const poster = (layers: { name: string; src: string; opacity?: number }[]) =>
     newCanvasHtml(

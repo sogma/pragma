@@ -79,6 +79,7 @@ import { readFlowFile } from "../readFlowFile.ts";
 import { resolveToolkits } from "../resolveToolkits.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { saveDocument } from "../saveDocument.ts";
+import { selfContainedCanvas } from "../selfContainedCanvas.ts";
 import { skillEntryPath } from "../skills.ts";
 import { classesHolding, classLinkedFiles } from "../spaceClasses.ts";
 import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
@@ -296,21 +297,34 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     }
   });
 
-  // Any file's bytes, for a drag that drops the file outside the window. Sent
-  // as opaque bytes, never under the file's own type: a document served as
-  // text/html from this origin would run as a page with the API in reach.
+  // Any file's bytes, for a drag that drops the file outside the window, a
+  // canvas's with its images inlined. Sent as opaque bytes, never under the
+  // file's own type: a document served as text/html from this origin would
+  // run as a page with the API in reach.
   app.get("/api/file/download", async (c) => {
     const relativePath = c.req.query("path");
     if (!relativePath) return c.text("Missing path query parameter", 400);
 
-    const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
+    const resolved = resolveRootedPath(spaceRoot, relativePath, "read");
+    const { filePath } = resolved;
     const stats = await stat(filePath);
     if (!stats.isFile()) return c.text("A folder has no bytes to download", 400);
-    return c.body(Readable.toWeb(createReadStream(filePath)) as ReadableStream, 200, {
+    const headers = {
       "content-type": "application/octet-stream",
-      "content-length": String(stats.size),
       "x-content-type-options": "nosniff",
       "content-security-policy": "sandbox",
+    };
+    // A file named as a canvas that doesn't read as one leaves as stored.
+    const whole = isCanvasFile(filePath)
+      ? await selfContainedCanvas(spaceRoot, formatWithinRoot(resolved, filePath), filePath)
+      : undefined;
+    if (whole !== undefined) {
+      const body = Buffer.from(whole, "utf8");
+      return c.body(body, 200, { ...headers, "content-length": String(body.byteLength) });
+    }
+    return c.body(Readable.toWeb(createReadStream(filePath)) as ReadableStream, 200, {
+      ...headers,
+      "content-length": String(stats.size),
     });
   });
 

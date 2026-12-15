@@ -1018,6 +1018,8 @@ Layers composite bottom first in 8-bit sRGB over transparency, as W3C Compositin
 
 **Export names what it leaves out.** Before a host writes a picture of a canvas, it names each visible layer it can't draw or can't find.
 
+**A canvas leaves whole.** A download or a drag out carries the canvas with each image layer's `src` its image as a `data:` URL, a library's included, so the file draws wherever it is saved; `data-src` and every other byte stay as written.
+
 ### LUTs
 
 A LUT is a 3D color lookup table in the Cube format. Keyword lines come first: `LUT_3D_SIZE` gives the points along each axis, `TITLE` a name, and `DOMAIN_MIN` and `DOMAIN_MAX` each channel's input range, 0 to 1 unless given (`LUT_3D_INPUT_RANGE` gives one range for all three). Then comes one row of three numbers, red, green and blue, per point of the cube, red changing fastest, then green, then blue. A line starting `#` is a comment, and a keyword a host doesn't read is passed over.
@@ -1191,7 +1193,7 @@ The source map below is the only part of this document that names implementation
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
-| Canvas read, patching write, derived `style` and `src`; its compositing, flattened picture and export | `src/protocol/canvasFile.ts`, `src/server/compositing.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts` |
+| Canvas read, patching write, derived `style` and `src`; its compositing, flattened picture, export and self-contained download | `src/protocol/canvasFile.ts`, `src/server/compositing.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts`, `src/server/selfContainedCanvas.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |
