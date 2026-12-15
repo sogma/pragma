@@ -70,6 +70,7 @@ export async function contextPicksFor(spaceRoot: string, context: string): Promi
     look: record?.look ?? null,
     cardMode: record?.cardMode ?? null,
     galleryLayout: record?.galleryLayout ?? null,
+    canvasMode: record?.canvasMode ?? null,
     chatModel: record?.chatModel ?? null,
     chatEffort: record?.chatEffort ?? null,
   };

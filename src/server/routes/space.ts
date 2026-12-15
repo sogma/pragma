@@ -52,8 +52,10 @@ import type {
   TableLayoutRequestBody,
 } from "../../protocol/api.ts";
 import {
+  CANVAS_MODES,
   CHANGES_HEADER,
   GALLERY_LAYOUTS,
+  isCanvasMode,
   isCardMode,
   isEffortLevel,
   isGalleryLayout,
@@ -862,8 +864,8 @@ export function mountSpaceRoutes(
   });
 
   // The guides and look a context's media show on this install, its row
-  // cards' mode, its galleries' layout, the model and effort its chats run
-  // on, and a change to any of them. The guides and look are kept as the client sent them, which
+  // cards' mode, its galleries' layout, its new canvases' mode, the model and
+  // effort its chats run on, and a change to any of them. The guides and look are kept as the client sent them, which
   // reads what it doesn't know as none; the cap keeps a stray body out of the
   // layout.
   app.all("/api/space/context-picks", async (c) => {
@@ -873,7 +875,15 @@ export function mountSpaceRoutes(
       const context = await readContext(spaceRoot, asked);
       const view: ContextPicksResponse =
         context === undefined
-          ? { guides: null, look: null, cardMode: null, galleryLayout: null, chatModel: null, chatEffort: null }
+          ? {
+              guides: null,
+              look: null,
+              cardMode: null,
+              galleryLayout: null,
+              canvasMode: null,
+              chatModel: null,
+              chatEffort: null,
+            }
           : await contextPicksFor(spaceRoot, context);
       return c.json<ContextPicksResponse>(view);
     }
@@ -883,11 +893,13 @@ export function mountSpaceRoutes(
     const body = (await c.req.json()) as Incoming<ContextPicksRequestBody>;
     const context = await readContext(spaceRoot, body.context);
     if (context === undefined) return c.text(CONTEXT_REFUSAL, 400);
-    const { guides, look, cardMode, galleryLayout, chatModel, chatEffort } = body;
+    const { guides, look, cardMode, galleryLayout, canvasMode, chatModel, chatEffort } = body;
     if (!isViewValue(guides) || !isViewValue(look)) return c.text("guides and look must be small objects", 400);
     if (cardMode !== undefined && !isCardMode(cardMode)) return c.text('cardMode must be "read" or "edit"', 400);
     if (galleryLayout !== undefined && !isGalleryLayout(galleryLayout))
       return c.text(`galleryLayout must be one of ${GALLERY_LAYOUTS.join(", ")}`, 400);
+    if (canvasMode !== undefined && !isCanvasMode(canvasMode))
+      return c.text(`canvasMode must be one of ${CANVAS_MODES.join(", ")}`, 400);
     if (chatModel !== undefined && !(typeof chatModel === "string" && chatModel.length <= MODEL_REF_LIMIT))
       return c.text("chatModel must be a model ref or blank", 400);
     if (chatEffort !== undefined && chatEffort !== "" && !isEffortLevel(chatEffort))
@@ -897,6 +909,7 @@ export function mountSpaceRoutes(
       ...(look === undefined ? {} : { look }),
       ...(cardMode === undefined ? {} : { cardMode }),
       ...(galleryLayout === undefined ? {} : { galleryLayout }),
+      ...(canvasMode === undefined ? {} : { canvasMode }),
       ...(chatModel === undefined ? {} : { chatModel }),
       ...(chatEffort === undefined ? {} : { chatEffort }),
     });

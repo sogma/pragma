@@ -2539,9 +2539,18 @@ export function isGalleryLayout(value: unknown): value is GalleryLayout {
   return GALLERY_LAYOUTS.includes(value as GalleryLayout);
 }
 
+export const CANVAS_MODES = ["fixed", "infinite"] as const;
+export type CanvasMode = (typeof CANVAS_MODES)[number];
+
+export function isCanvasMode(value: unknown): value is CanvasMode {
+  return CANVAS_MODES.includes(value as CanvasMode);
+}
+
 // GET /api/space/context-picks?context=: the guides and look this install
 // keeps for a context's media, its row cards' mode, its galleries' layout,
-// and the model and effort its chats run on, each null where none was kept.
+// the mode a new canvas starts in, and the model and effort its chats run
+// on, each null where none was kept.
+//
 // The guides and look are the client's own shapes, which it reads as none
 // where it doesn't know them.
 export interface ContextPicksResponse {
@@ -2549,6 +2558,7 @@ export interface ContextPicksResponse {
   look: unknown;
   cardMode: CardMode | null;
   galleryLayout: GalleryLayout | null;
+  canvasMode: CanvasMode | null;
   chatModel: string | null;
   chatEffort: EffortLevel | "" | null;
 }
@@ -2561,6 +2571,7 @@ export interface ContextPicksRequestBody {
   look?: unknown;
   cardMode?: CardMode;
   galleryLayout?: GalleryLayout;
+  canvasMode?: CanvasMode;
   chatModel?: string;
   chatEffort?: EffortLevel | "";
 }

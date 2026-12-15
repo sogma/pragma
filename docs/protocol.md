@@ -996,6 +996,7 @@ All week</li>
 - **The first `<style>` in `<head>`** is the stylesheet above, the same text in every canvas. **`<style data-role="fonts">`** after it is derived, as a layer's `style` is (see [Canvas layers](#canvas-layers)).
 - **`<ol data-role="layers">`** is the canvas: `data-width` and `data-height` its size in whole pixels, each `<li>` a layer, top layer first. A group's `<li>` holds an `<ol>` of its own layers.
 - **`data-ppi`** on the list, when written, is the whole number of pixels per inch it prints at. It sets a print size and changes no pixel.
+- **`data-extent`** on the list is `fixed`, the default, or `infinite`. An infinite canvas's size follows its layers: a writer saving it sets the size to the bounds of what they draw, in whole pixels, and moves every layer by the same amount so those bounds start at `0`, `0`. Each drawn layer counts with its box: an image's drawn rectangle, a text layer's laid-out box, a group's drawn layers. A canvas that draws nothing keeps its size, and so does one whose writer can't yet tell a drawn layer's size; a writer may also hold each side to a limit of its own, from the top left. A reader draws the size as written.
 
 #### Canvas layers
 

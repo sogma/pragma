@@ -4,6 +4,7 @@ import type { ContextPicksRequestBody, ContextPicksResponse } from "../../../src
 import { NO_GUIDES } from "../../../web/lib/videoGuides.ts";
 import { NO_LOOK } from "../../../web/lib/videoLut.ts";
 import {
+  contextCanvasMode,
   contextCardMode,
   contextChatModel,
   contextGalleryLayout,
@@ -32,7 +33,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
 }));
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const NO_CHAT = { galleryLayout: null, chatModel: null, chatEffort: null };
+const NO_CHAT = { galleryLayout: null, canvasMode: null, chatModel: null, chatEffort: null };
 
 // Each test asks for contexts of its own: the pairs live for the session.
 describe("each context's guides and look", () => {
@@ -182,6 +183,32 @@ describe("each context's gallery layout", () => {
   });
 });
 
+describe("each context's canvas mode", () => {
+  it("comes with the context's read, undefined where none was kept, and sends only the mode", async () => {
+    const canvas = contextCanvasMode("canvas");
+    expect(canvas.mode.get()).toBeUndefined();
+    api.answer.get("canvas")?.({ guides: null, look: null, cardMode: null, ...NO_CHAT, canvasMode: "infinite" });
+    await canvas.read;
+    expect(canvas.mode.get()).toBe("infinite");
+    canvas.mode.set("fixed");
+    expect(api.sent.at(-1)).toEqual({ context: "canvas", canvasMode: "fixed" });
+    expect(contextCanvasMode("other canvas").mode.get()).toBeUndefined();
+  });
+
+  it("reads as none where what the server keeps is no mode", async () => {
+    const canvas = contextCanvasMode("odd canvas");
+    api.answer.get("odd canvas")?.({
+      guides: null,
+      look: null,
+      cardMode: null,
+      ...NO_CHAT,
+      canvasMode: "endless" as "infinite",
+    });
+    await canvas.read;
+    expect(canvas.mode.get()).toBeUndefined();
+  });
+});
+
 describe("each context's chat model", () => {
   it("comes with the context's read, blank where none was kept, and sends only the field picked", async () => {
     const chat = contextChatModel("chat");
@@ -194,6 +221,7 @@ describe("each context's chat model", () => {
       look: null,
       cardMode: null,
       galleryLayout: null,
+      canvasMode: null,
       chatModel: "lmstudio/qwen/q",
       chatEffort: "high",
     });

@@ -80,9 +80,24 @@ function setup(
   content: string,
   images: Record<string, CanvasLayerImage> = {},
   last?: { width: number; height: number },
-  { fonts = {}, families = [] }: { fonts?: Record<string, CanvasLayerFont>; families?: string[] } = {},
+  {
+    fonts = {},
+    families = [],
+    mode,
+  }: { fonts?: Record<string, CanvasLayerFont>; families?: string[]; mode?: "fixed" | "infinite" } = {},
 ) {
   let found = images;
+  let contextMode = mode;
+  const canvasMode = {
+    mode: {
+      get: () => contextMode,
+      set: vi.fn((next: "fixed" | "infinite" | undefined) => {
+        contextMode = next;
+      }),
+      subscribe: () => () => undefined,
+    },
+    read: Promise.resolve(),
+  };
   let foundFonts = fonts;
   let lastSize = last;
   const dialog = {
@@ -112,6 +127,7 @@ function setup(
         lastSize = size;
       }),
     },
+    canvasMode: vi.fn(() => canvasMode),
   } satisfies CanvasPaneDeps;
   const group = {
     element: document.createElement("div"),
@@ -141,7 +157,7 @@ function setup(
   const replaceFonts = (next: Record<string, CanvasLayerFont>) => {
     foundFonts = next;
   };
-  return { pane, deps, group, dialog, open, stage, rows, info, saved, replaceImages, replaceFonts };
+  return { pane, deps, group, dialog, open, stage, rows, info, saved, replaceImages, replaceFonts, canvasMode };
 }
 
 const BOTH = {
@@ -1062,5 +1078,75 @@ describe("text layers", () => {
       expect(settingsText(pane)).toContain("Nope isn't installed on this computer, so the text is set in DINish."),
     );
     expect(stage()[0].style.fontFamily).toBe("pragma-canvas-default");
+  });
+});
+
+describe("an infinite canvas", () => {
+  const LEFT = layer({ name: "Left", src: "art/top.png", x: -10, y: 20, width: 30, height: 20 });
+  const RIGHT = layer({ name: "Right", src: "art/under.png", x: 50, y: 60, width: 40, height: 10 });
+  const HIDDEN = layer({ name: "Hidden", src: "art/under.png", x: 500, y: 500, width: 10, height: 10, hidden: true });
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [LEFT, RIGHT, HIDDEN] }, PATH);
+  const settingsHeading = (pane: ReturnType<typeof setup>["pane"]) =>
+    pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+
+  it("fits what its layers draw when switched on, every layer moved, and hides its size", async () => {
+    const { open, pane, saved, stage, group, canvasMode } = setup(content, BOTH);
+    await open();
+    pane.setInfinite(true);
+
+    const after = saved() ?? "";
+    expect(after).toContain(
+      'data-width="100" data-height="50" data-extent="infinite" style="width: 100px; height: 50px"',
+    );
+    expect(after).toContain('data-name="Left" data-src="art/top.png" data-x="0" data-y="0"');
+    expect(after).toContain('data-name="Right" data-src="art/under.png" data-x="60" data-y="40"');
+    expect(after).toContain('data-name="Hidden" data-src="art/under.png" data-x="510" data-y="480"');
+    expect(canvasMode.mode.set).toHaveBeenCalledWith("infinite");
+    expect(pane.isInfinite()).toBe(true);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("3 layers");
+    const box = pane.element.querySelector(".canvas-box") as HTMLElement;
+    expect(box.classList.contains("canvas-box-infinite")).toBe(true);
+    expect(box.getAttribute("style")).toBe("width: 100px; height: 50px; overflow: visible");
+    expect(stage()[0].getAttribute("style")).toContain("left: 0px; top: 0px");
+
+    pane.showCanvasSettings();
+    expect(settingsHeading(pane)).not.toBe("Canvas");
+  });
+
+  it("refits as a layer moves past its edge, and keeps its size when switched back to Fixed", async () => {
+    const infinite = newCanvasHtml({ width: 100, height: 50, infinite: true, layers: [LEFT, RIGHT] }, PATH);
+    const { open, pane, saved } = setup(infinite.replace('data-x="-10" data-y="20"', 'data-y="0"'), BOTH);
+    await open();
+    expect(pane.isInfinite()).toBe(true);
+    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
+    x.value = "-25";
+    x.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-width="115" data-height="70" data-extent="infinite"');
+    expect(saved()).toContain('data-name="Left" data-src="art/top.png" data-y="0" data-width="30"');
+    expect(saved()).toContain('data-name="Right" data-src="art/under.png" data-x="75" data-y="60"');
+
+    pane.setInfinite(false);
+    expect(saved()).toContain('data-width="115" data-height="70" style="width: 115px; height: 70px"');
+    expect(saved()).not.toContain("data-extent");
+    pane.showCanvasSettings();
+    expect(settingsHeading(pane)).toBe("Canvas");
+  });
+
+  it("keeps its size and places while a drawn image's size isn't known yet", async () => {
+    const unsized = layer({ name: "Unsized", src: "art/top.png", x: -10, y: -10 });
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 100, height: 80, layers: [unsized] }, PATH), BOTH);
+    await open();
+    pane.setInfinite(true);
+    expect(saved()).toContain('data-width="100" data-height="80" data-extent="infinite"');
+    expect(saved()).toContain('data-x="-10" data-y="-10"');
+  });
+
+  it("starts a blank canvas in the mode its context was last switched to, and shows no settings for it", async () => {
+    const { open, pane, saved } = setup("", {}, { width: 300, height: 200 }, { mode: "infinite" });
+    await open();
+    expect(pane.isInfinite()).toBe(true);
+    expect(settingsHeading(pane)).not.toBe("Canvas");
+    pane.addText();
+    expect(saved()).toContain('data-extent="infinite"');
   });
 });

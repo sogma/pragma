@@ -638,3 +638,66 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
 });
+
+test("switches to Infinite mode from ⋮, grows as a layer is dragged past its edge, the view kept, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const text = fileText(root, canvasPath);
+  const more = page.locator('.editor-toolbar-box button[aria-label="More options"]');
+  const infiniteMode = page.locator('.context-menu [role="menuitemcheckbox"]', { hasText: "Infinite mode" });
+
+  await more.click();
+  await expect(infiniteMode).toHaveAttribute("aria-checked", "false");
+  await infiniteMode.click();
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-width="20" data-height="40" data-extent="infinite"');
+  // Plain text now: no button opens Canvas settings.
+  const readout = page.locator(".editor-statusbar-wordcount");
+  await expect(readout).toHaveText("2 layers");
+  await expect(readout.locator(".editor-statusbar-readout")).toHaveCount(0);
+  await more.click();
+  await expect(infiniteMode).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".context-menu button", { hasText: "Canvas size…" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Dot, 10 × 10 at 5, 8, goes 20 left, 15 past the edge: the canvas grows
+  // to 35 × 40 and every layer moves 15 right, Side drawn where it was.
+  const box = page.locator(".editor-canvas .canvas-box");
+  const side = box.locator(':scope > li[data-name="Side"]');
+  const before = await side.boundingBox();
+  const at = await box.boundingBox();
+  if (!before || !at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  await page.mouse.move(at.x + 10 * zoom, at.y + 13 * zoom);
+  await page.mouse.down();
+  await page.mouse.move(at.x - 10 * zoom, at.y + 13 * zoom, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-width="35" data-height="40" data-extent="infinite"');
+  expect(await text()).toMatch(/data-name="Side"[^>]*data-x="15"/);
+  expect(await text()).toMatch(/data-name="Dot"[^>]*data-x="0" data-y="8"/);
+  const after = await side.boundingBox();
+  expect(Math.abs((after?.x ?? 0) - before.x)).toBeLessThan(1);
+  expect(Math.abs((after?.y ?? 0) - before.y)).toBeLessThan(1);
+
+  // Side's red top and blue bottom, 15 in from the left now.
+  const points: readonly (readonly [number, number])[] = [
+    [25 / 35, 0.25],
+    [25 / 35, 0.75],
+  ];
+  const drawn: Rgb[] = [RED, BLUE];
+  expectNear(await sample(await box.screenshot(), points), drawn, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
+  const picture = await (await request.get(pictureUrl(canvasPath))).body();
+  expect(await sharp(picture).metadata()).toMatchObject({ width: 35, height: 40 });
+  expectNear(await sample(picture, points), drawn, "the PNG");
+
+  await more.click();
+  await infiniteMode.click();
+  await expect.poll(text, { timeout: 10_000 }).not.toContain("data-extent");
+  expect(await text()).toContain('data-width="35" data-height="40"');
+  await expect(readout).toHaveText("2 layers · 35 × 40");
+});

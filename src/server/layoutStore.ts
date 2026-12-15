@@ -12,9 +12,11 @@ import {
 } from "../config/hostStateFile.ts";
 import { globalLayoutPath } from "../config/loadConfig.ts";
 import {
+  type CanvasMode,
   type CardMode,
   type EffortLevel,
   type GalleryLayout,
+  isCanvasMode,
   isCardMode,
   isEffortLevel,
   isGalleryLayout,
@@ -38,14 +40,15 @@ export interface SavedGroups {
 type MapChange<T> = (current: Record<string, T>) => Record<string, T> | undefined;
 
 /** What a context keeps. Its guides and look are as the client sent them:
- * it reads what it doesn't know as none. Its card mode, gallery layout and
- * its chats' model and effort are read here, a blank model or effort being
- * the default's. */
+ * it reads what it doesn't know as none. Its card mode, gallery layout,
+ * canvas mode and its chats' model and effort are read here, a blank model
+ * or effort being the default's. */
 export interface ContextPicks {
   guides?: unknown;
   look?: unknown;
   cardMode?: CardMode;
   galleryLayout?: GalleryLayout;
+  canvasMode?: CanvasMode;
   chatModel?: string;
   chatEffort?: EffortLevel | "";
 }
@@ -156,12 +159,13 @@ function contextPicksOf(file: LayoutFile): Record<string, ContextPicks> {
   if (!isMap(file.contextPicks)) return picks;
   for (const [context, kept] of Object.entries(file.contextPicks)) {
     if (!isMap(kept)) continue;
-    const { guides, look, cardMode, galleryLayout, chatModel, chatEffort } = kept;
+    const { guides, look, cardMode, galleryLayout, canvasMode, chatModel, chatEffort } = kept;
     picks[context] = {
       ...(guides === undefined ? {} : { guides }),
       ...(look === undefined ? {} : { look }),
       ...(isCardMode(cardMode) ? { cardMode } : {}),
       ...(isGalleryLayout(galleryLayout) ? { galleryLayout } : {}),
+      ...(isCanvasMode(canvasMode) ? { canvasMode } : {}),
       ...(typeof chatModel === "string" ? { chatModel } : {}),
       ...(chatEffort === "" || isEffortLevel(chatEffort) ? { chatEffort } : {}),
     };

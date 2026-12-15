@@ -32,6 +32,13 @@
   box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
 }
 
+/* An infinite canvas is as large as what it draws, so it shows no edge and
+   no clear parts. */
+.canvas-box.canvas-box-infinite {
+  background: none;
+  box-shadow: none;
+}
+
 /* Text being typed in takes the caret and the selection the stage keeps
    for dragging. */
 .canvas-box li.editing {

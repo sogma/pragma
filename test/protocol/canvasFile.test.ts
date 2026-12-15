@@ -240,6 +240,39 @@ describe("writing a canvas", () => {
     expect(writeCanvas(read, { ...read, ppi: null }, PATH)).toBe(canvas.html);
   });
 
+  it("marks a canvas infinite with data-extent, takes it away for fixed, and keeps it when an edit leaves it out", () => {
+    const canvas = made([BEACH]);
+    expect(canvas.infinite).toBeUndefined();
+    const set = writeCanvas(canvas, { ...canvas, infinite: true }, PATH);
+    expect(lineDiff(canvas.html, set)).toEqual([
+      [
+        '  <ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px">',
+        '  <ol data-role="layers" data-width="900" data-height="1200" data-extent="infinite" style="width: 900px; height: 1200px">',
+      ],
+    ]);
+    const read = parseCanvasFile(set) as ParsedCanvas;
+    expect(read.infinite).toBe(true);
+    expect(writeCanvas(read, { width: 900, height: 1200, layers: read.layers }, PATH)).toBe(set);
+    expect(writeCanvas(read, { ...read, infinite: false }, PATH)).toBe(canvas.html);
+    const fixed = set.replace('data-extent="infinite"', 'data-extent="fixed"');
+    const keptFixed = parseCanvasFile(fixed) as ParsedCanvas;
+    expect([keptFixed.infinite, keptFixed.readOnly]).toEqual([undefined, undefined]);
+    expect(writeCanvas(keptFixed, { width: 900, height: 1200, layers: keptFixed.layers }, PATH)).toBe(fixed);
+    expect(newCanvasHtml({ width: 10, height: 20, infinite: true, layers: [] }, PATH)).toContain(
+      '<ol data-role="layers" data-width="10" data-height="20" data-extent="infinite" style',
+    );
+    const blank = { ...(parseCanvasFile("") as ParsedCanvas), infinite: true as const };
+    expect(writeCanvas(blank, { width: 10, height: 20, layers: [] }, PATH)).toContain('data-extent="infinite"');
+  });
+
+  it("opens read-only for an extent it doesn't know", () => {
+    const page =
+      '<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10" data-extent="endless"></ol></body></html>';
+    expect(parseCanvasFile(page)?.readOnly).toBe(
+      'Its layer list sets data-extent to "endless", which this version of Pragma can\'t draw.',
+    );
+  });
+
   it("puts the stylesheet back when it was changed or left out", () => {
     const canvas = made([BEACH]);
     const changed = canvas.html.replace("isolation: isolate; ", "");

@@ -89,7 +89,15 @@ describe("the context picks route", () => {
     });
   const guides = { shown: true, frames: ["2.39"], protection: 0.07 };
   const look = { lut: "panchromatic", on: true };
-  const none = { guides: null, look: null, cardMode: null, galleryLayout: null, chatModel: null, chatEffort: null };
+  const none = {
+    guides: null,
+    look: null,
+    cardMode: null,
+    galleryLayout: null,
+    canvasMode: null,
+    chatModel: null,
+    chatEffort: null,
+  };
 
   it("answers none for a context never picked for, and keeps each pick apart", async () => {
     const root = space();
@@ -159,6 +167,23 @@ describe("the context picks route", () => {
     expect((await pick("a", "tiles-small")).status).toBe(204);
     expect((await post(root, "/api/space/move", { from: "a", to: "film" })).status).toBe(200);
     expect(await read(root, "film")).toEqual({ ...none, look, galleryLayout: "tiles-small" });
+  });
+
+  // A new canvas starts in the mode a canvas in its context was last
+  // switched to.
+  it("keeps a context's canvas mode beside its other picks, and refuses one that is no mode", async () => {
+    const root = space();
+    const pick = (context: string, canvasMode: unknown) =>
+      post(root, "/api/space/context-picks", { context, canvasMode });
+    expect((await pick("a", "infinite")).status).toBe(204);
+    expect((await post(root, "/api/space/context-picks", { context: "a", look })).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ ...none, look, canvasMode: "infinite" });
+    expect(await read(root, "")).toEqual(none);
+    for (const value of ["endless", "Fixed", null, 1]) {
+      expect((await pick("a", value)).status, String(value)).toBe(400);
+    }
+    expect((await pick("a", "fixed")).status).toBe(204);
+    expect(await read(root, "a")).toEqual({ ...none, look, canvasMode: "fixed" });
   });
 
   it("keeps a context's picks through a rename of its folder, and forgets them with a delete", async () => {

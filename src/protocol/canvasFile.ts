@@ -115,6 +115,8 @@ export interface CanvasFile {
   height: number;
   /** The pixels per inch it prints at, which change no pixel. */
   ppi?: number;
+  /** Its size follows what its layers draw, which every save refits. */
+  infinite?: true;
   /** Top layer first. */
   layers: CanvasLayer[];
   /** Why this host can't save over the file, naming what it can't draw. */
@@ -127,6 +129,9 @@ export interface CanvasEdit {
   height: number;
   /** Left out keeps the file's resolution; null clears it. */
   ppi?: number | null;
+  /** Left out keeps the file's extent. The writer refits nothing: the
+   * caller hands it the size and layers an infinite canvas's bounds give. */
+  infinite?: boolean;
   layers: readonly CanvasLayer[];
 }
 
@@ -143,7 +148,8 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
-const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi"]);
+const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent"]);
+const EXTENTS = new Set(["fixed", "infinite"]);
 const LAYER_ATTRIBUTES = new Set([
   "data-kind",
   "data-name",
@@ -271,6 +277,9 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const ppi = value(listTag, "data-ppi")?.trim();
   if (ppi !== undefined && !POSITIVE.test(ppi))
     problems.push(`Its layer list sets data-ppi to "${ppi}", which this version of Pragma can't read.`);
+  const extent = value(listTag, "data-extent");
+  if (extent !== undefined && !EXTENTS.has(extent))
+    problems.push(`Its layer list sets data-extent to "${extent}", which this version of Pragma can't draw.`);
 
   const undrawn: string[] = [];
   const sources: LayerSource[] = [];
@@ -283,6 +292,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     width: Number(width) || 0,
     height: Number(height) || 0,
     ...(ppi !== undefined && POSITIVE.test(ppi) ? { ppi: Number(ppi) } : {}),
+    ...(extent === "infinite" ? { infinite: true as const } : {}),
     layers: read.layers,
     readOnly: problems[0],
     html,
@@ -738,7 +748,10 @@ interface Writing {
 export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: string): string {
   if (parsed.readOnly) throw new Error(`This canvas is read-only: ${parsed.readOnly}`);
   const { source } = parsed;
-  if (!source) return newCanvasHtml({ name: parsed.name, metadata: parsed.metadata, ...edit }, canvasPath);
+  if (!source) {
+    const infinite = edit.infinite ?? parsed.infinite === true;
+    return newCanvasHtml({ name: parsed.name, metadata: parsed.metadata, ...edit, infinite }, canvasPath);
+  }
   const { html } = parsed;
   const { list } = source;
   const read = new Map<number, CanvasLayer>();
@@ -753,10 +766,12 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   };
   const content = listContent(writing, list, edit.layers);
   const ppi = edit.ppi === undefined ? parsed.ppi : (edit.ppi ?? undefined);
+  const infinite = edit.infinite ?? parsed.infinite === true;
   const listTag = patchTag(html, list.tag, [
     ["data-width", String(edit.width), true],
     ["data-height", String(edit.height), true],
     ["data-ppi", ppi === undefined ? undefined : String(ppi), ppi !== parsed.ppi],
+    ["data-extent", infinite ? "infinite" : undefined, infinite !== (parsed.infinite === true)],
     ["style", listStyle(edit.width, edit.height), true],
   ]);
 
@@ -1116,7 +1131,8 @@ export function newCanvasHtml(
   const stacks = stackPositions(canvas.layers);
   const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, stacks, canvasPath, "    ")}\n`).join("");
   const ppi = canvas.ppi ? ` data-ppi="${canvas.ppi}"` : "";
-  const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}`;
+  const extent = canvas.infinite ? ' data-extent="infinite"' : "";
+  const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}${extent}`;
   const faces = fontFaces(canvas.layers, canvasPath);
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">

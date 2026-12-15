@@ -55,6 +55,7 @@ import {
 } from "../../core/canvasLayerTree.ts";
 import { draggedPathInFlight, isEntryDrop, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
+import { scopeOfTab } from "../../core/tabContext.ts";
 import { createColorChip } from "../../lib/colorChip.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton } from "../../lib/dom.ts";
@@ -72,6 +73,7 @@ import {
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
+import { type ContextCanvasMode, contextCanvasMode } from "../../services/contextPicks.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
@@ -165,6 +167,15 @@ function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): v
   });
 }
 
+// `list` with every layer moved by `dx`, `dy`, in groups too.
+function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number): CanvasLayer[] {
+  return list.map((layer) =>
+    layer.kind === "group"
+      ? { ...layer, layers: shiftLayers(layer.layers, dx, dy) }
+      : { ...layer, x: layer.x + dx, y: layer.y + dy },
+  );
+}
+
 // The tile whose ratio a size has, allowing for each side's rounding to
 // whole pixels.
 function tileRatio(width: number, height: number): string | undefined {
@@ -199,6 +210,8 @@ export interface CanvasPaneDeps {
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
   /** The size the last canvas was given, which a blank one opens at. */
   lastSize: { get(): Size | undefined; set(size: Size): void };
+  /** The mode a context's canvases were last switched to. */
+  canvasMode(context: string): ContextCanvasMode;
 }
 
 export interface CanvasPane extends EditorPane {
@@ -214,6 +227,9 @@ export interface CanvasPane extends EditorPane {
   exportPng(): Promise<void>;
   /** Shows Canvas settings in the Layers tab, its width field focused. */
   showCanvasSettings(): void;
+  /** Whether the open canvas's size follows what its layers draw. */
+  isInfinite(): boolean;
+  setInfinite(on: boolean): void;
 }
 
 export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
@@ -244,8 +260,20 @@ export function canvasPane(
   commands.register({
     id: "canvas.size",
     label: "Canvas size…",
-    when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
+    when: (context) => {
+      const pane = canvasOf(context.pane);
+      return pane?.isOpen() === true && !pane.isInfinite();
+    },
     run: (context) => canvasOf(context.pane)?.showCanvasSettings(),
+  });
+  commands.register({
+    id: "canvas.infinite",
+    label: "Infinite mode",
+    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
+    run: (context) => {
+      const pane = canvasOf(context.pane);
+      pane?.setInfinite(!pane.isInfinite());
+    },
   });
   commands.register({
     id: "canvas.addImage",
@@ -270,6 +298,12 @@ export function canvasPane(
       ? [
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
+          {
+            command: "canvas.infinite",
+            group: "canvas-size",
+            checked: (context) => canvasOf(context.pane)?.isInfinite() ?? false,
+            glyph: "var(--icon-infinity)",
+          },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
           { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-cursor)" },
           { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
@@ -311,6 +345,7 @@ export function canvasPane(
         fetchPicture,
         upload: postUploadFile,
         lastSize: lastCanvasSize,
+        canvasMode: contextCanvasMode,
       }),
   };
 }
@@ -332,6 +367,8 @@ export function createCanvasPane(
 ): CanvasPane {
   let format: CanvasFormat | undefined;
   let path: string | undefined;
+  // The open tab's context, whose last canvas mode a blank canvas starts in.
+  let context = "";
   let parsed: ParsedCanvas | undefined;
   let layers: CanvasLayer[] = [];
   let images: Record<string, CanvasLayerImage> = {};
@@ -559,7 +596,12 @@ export function createCanvasPane(
     if (!format) return;
     const drawn = format;
     const { width, height } = canvasSize();
-    box.setAttribute("style", drawn.listStyle(width, height));
+    // An infinite canvas's layers show past its size while one is dragged
+    // there. The file's own stylesheet clips them, and an unlayered sheet
+    // beats every layer of the app's, so only the element's style can lift it.
+    const infinite = isInfinite();
+    box.setAttribute("style", `${drawn.listStyle(width, height)}${infinite ? "; overflow: visible" : ""}`);
+    box.classList.toggle("canvas-box-infinite", infinite);
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
     stageItems.clear();
@@ -965,12 +1007,27 @@ export function createCanvasPane(
     return parsed !== undefined && parsed.source === undefined && parsed.readOnly === undefined;
   }
 
+  function isInfinite(): boolean {
+    return parsed?.infinite === true;
+  }
+
   // Writes the layers, size and resolution into the file's text, reads that
   // back, so the next edit patches what was written, and saves it. A `ppi`
-  // left out keeps the file's.
-  function commit(next: readonly CanvasLayer[], size: Size = canvasSize(), ppi?: number | null): void {
+  // left out keeps the file's, and `infinite` the file's extent. An infinite
+  // canvas is refitted to its layers first, the view kept where it was.
+  function commit(
+    next: readonly CanvasLayer[],
+    size: Size = canvasSize(),
+    ppi?: number | null,
+    infinite?: boolean,
+  ): void {
     if (!format || !parsed || !path || !canEdit()) return;
-    const content = format.writeCanvas(parsed, { ...size, ppi, layers: next }, path);
+    const fit = (infinite ?? isInfinite()) ? refit(next) : undefined;
+    const content = format.writeCanvas(
+      parsed,
+      { ...(fit?.size ?? size), ppi, infinite, layers: fit?.layers ?? next },
+      path,
+    );
     const read = format.parseCanvasFile(content);
     if (!read) return;
     const changed = content !== parsed.html;
@@ -979,6 +1036,72 @@ export function createCanvasPane(
     carryFolds(next, layers);
     if (changed) deps.scheduleSave(path, content);
     draw();
+    if (fit && (fit.shift.x || fit.shift.y)) {
+      const kept = { ...view, x: view.x - fit.shift.x * view.zoom, y: view.y - fit.shift.y * view.zoom };
+      if (fitted) fittedView = kept;
+      void panZoom.setViewport(kept);
+      apply(kept);
+    }
+    if (fit?.capped) group.announce(`A canvas stops at ${MAX_SIDE} pixels a side, so its picture leaves out the rest.`);
+  }
+
+  // An infinite canvas's size is the bounds of what its layers draw, every
+  // layer moved so they start at 0, 0 (docs/protocol.md's "Canvas storage").
+  // Text is measured as the stage sets it, so the stage draws `next` first.
+  // While a drawn image's size isn't known yet the canvas keeps its size and
+  // places, till an edit once it is: a guess would move every layer.
+  function refit(
+    next: readonly CanvasLayer[],
+  ): { layers: CanvasLayer[]; size: Size; shift: { x: number; y: number }; capped: boolean } | undefined {
+    drawStage(next);
+    const rects: DOMRect[] = [];
+    let unknown = false;
+    const walk = (list: readonly CanvasLayer[], parent: LayerPath): void => {
+      list.forEach((layer, index) => {
+        const at = [...parent, index];
+        if (layer.hidden || (isImage(layer) && !imageOf(layer))) return;
+        if (layer.kind === "group") {
+          walk(layer.layers, at);
+          return;
+        }
+        const size = sizeOf(layer, at);
+        if (!size) unknown = true;
+        else if (size.width > 0 && size.height > 0) rects.push(new DOMRect(layer.x, layer.y, size.width, size.height));
+      });
+    };
+    walk(next, []);
+    if (unknown || !rects.length) return undefined;
+    const left = Math.floor(Math.min(...rects.map((rect) => rect.left)));
+    const top = Math.floor(Math.min(...rects.map((rect) => rect.top)));
+    const width = Math.ceil(Math.max(...rects.map((rect) => rect.right))) - left;
+    const height = Math.ceil(Math.max(...rects.map((rect) => rect.bottom))) - top;
+    return {
+      layers: shiftLayers(next, -left, -top),
+      size: { width: Math.min(MAX_SIDE, width), height: Math.min(MAX_SIDE, height) },
+      shift: { x: -left, y: -top },
+      capped: width > MAX_SIDE || height > MAX_SIDE,
+    };
+  }
+
+  // Switching to Infinite refits the canvas at once; to Fixed, it keeps the
+  // size it has. A blank canvas, whose size isn't written, only starts in
+  // the mode picked.
+  function setInfinite(on: boolean): void {
+    if (!parsed || !canEdit() || isInfinite() === on) return;
+    stopTyping();
+    deps.canvasMode(context).mode.set(on ? "infinite" : "fixed");
+    if (on && showingCanvas) {
+      showingCanvas = false;
+      selected = layers.length ? [0] : undefined;
+    }
+    if (isBlank()) {
+      const { infinite: _, ...fixed } = parsed;
+      parsed = on ? { ...fixed, infinite: true } : fixed;
+      draw();
+      if (!on) showCanvasSettings(false);
+      return;
+    }
+    commit(layers, canvasSize(), undefined, on);
   }
 
   // Selecting a layer opens the groups it sits in.
@@ -1094,7 +1217,7 @@ export function createCanvasPane(
     if (!size || opened !== path || !canEdit()) return;
     const empty = isBlank();
     const canvas = empty ? size : canvasSize();
-    if (empty) deps.lastSize.set(size);
+    if (empty && !isInfinite()) deps.lastSize.set(size);
     const layer: CanvasImageLayer = {
       name: stripExtension(basenameOf(target)),
       src: linked.src,
@@ -2030,13 +2153,7 @@ export function createCanvasPane(
     const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
     const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
     if (!format) return;
-    const shifted = (list: readonly CanvasLayer[]): CanvasLayer[] =>
-      list.map((layer) =>
-        layer.kind === "group"
-          ? { ...layer, layers: shifted(layer.layers) }
-          : { ...layer, x: layer.x + dx, y: layer.y + dy },
-      );
-    commit(shifted(layers), next);
+    commit(shiftLayers(layers, dx, dy), next);
     deps.lastSize.set(next);
     drawCanvasFields();
     if (fitted) fitCanvas();
@@ -2084,7 +2201,7 @@ export function createCanvasPane(
   }
 
   function showCanvasSettings(focus = true): void {
-    if (!parsed) return;
+    if (!parsed || isInfinite()) return;
     selected = undefined;
     showingCanvas = true;
     sections.settings = true;
@@ -2156,9 +2273,11 @@ export function createCanvasPane(
     drawInfo();
     const { width, height } = canvasSize();
     const count = layerNodes(layers).length;
+    const counted = `${count} ${count === 1 ? "layer" : "layers"}`;
     if (!parsed) group.reportReadout("");
+    else if (isInfinite()) group.reportReadout(counted);
     else
-      group.reportReadout(`${count} ${count === 1 ? "layer" : "layers"} · ${width} × ${height}`, {
+      group.reportReadout(`${counted} · ${width} × ${height}`, {
         label: "Canvas size",
         run: () => showCanvasSettings(),
       });
@@ -2227,14 +2346,17 @@ export function createCanvasPane(
     deps.noteRevision(file.path, file.revision);
     const read = loaded.parseCanvasFile(file.content);
     parsed = read;
-    if (isBlank()) parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get() };
+    if (isBlank()) {
+      const infinite = deps.canvasMode(context).mode.get() === "infinite";
+      parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get(), ...(infinite ? { infinite: true } : {}) };
+    }
     const was = layers;
     layers = read ? [...read.layers] : [];
     if (!opened) carryFolds(was, layers);
     renaming = undefined;
     if (opened) {
       selected = layers.length ? [0] : undefined;
-      showingCanvas = isBlank();
+      showingCanvas = isBlank() && !isInfinite();
       fitted = true;
     }
     draw();
@@ -2251,9 +2373,15 @@ export function createCanvasPane(
     async setInput(tab: Tab, ctx: OpenContext, prefetched?: FileResponse) {
       if (tab.kind !== "canvas") return;
       const load = ++loads;
-      const [file, loaded] = await Promise.all([prefetched ?? deps.loadFile(tab.path), loadFormat()]);
+      const at = scopeOfTab(tab) ?? "";
+      const [file, loaded] = await Promise.all([
+        prefetched ?? deps.loadFile(tab.path),
+        loadFormat(),
+        deps.canvasMode(at).read,
+      ]);
       if (!ctx.isCurrent() || load !== loads) return;
       if (file.kind !== "canvas") throw new Error(`${tab.path} isn't a canvas`);
+      context = at;
       show(file, loaded);
       group.rendered();
     },
@@ -2291,6 +2419,8 @@ export function createCanvasPane(
     newGroup,
     exportPng,
     showCanvasSettings: () => showCanvasSettings(),
+    isInfinite,
+    setInfinite,
     dispose() {
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
