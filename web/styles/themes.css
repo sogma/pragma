@@ -217,3 +217,88 @@ html[data-theme="dark"] [data-color-theme="pastel"] {
   --menu-cursor-ink: #1a1723;
   --menu-cursor-ink-faint: color-mix(in srgb, var(--menu-cursor-ink) 60%, transparent);
 }
+
+/* Light is cream pages on pink chrome with pink lines, Dark is navy with
+   slate lines. Selected text takes the primary under its ink, the menu row
+   the secondary: pink and teal in Light, yellow and pink in Dark. Light's
+   pink under white is 4:1, short of 4.5:1 as Focus's blue is; the accent,
+   read as text, is a deeper pink that clears it. */
+html[data-theme="light"][data-color-theme="bubblegum"],
+html[data-theme="light"] [data-color-theme="bubblegum"] {
+  --color-accent: #a8367a;
+  --color-accent-bg: #fbe2a7;
+  --color-accent-bg-faint: #fef4dc;
+  --color-primary: #d04f99;
+  --color-primary-hover: #b8407f;
+  --pragma-green: #009335;
+  --pragma-cyan: #008c96;
+  --pragma-blue: #0084cd;
+  --pragma-yellow: #a17800;
+  --pragma-orange: #d75600;
+  --pragma-red: #ee3339;
+  --bg-primary: #fdedc9;
+  --bg-secondary: #f6e6ee;
+  --bg-hover: #f2d9e5;
+  --bg-selected: #efcfdf;
+  --bg-inset: #fdf2d9;
+  --border-color: #d04f99;
+  --border-muted: #ebb5d1;
+  --border-input: #d04f99;
+  --text-highlight: #333333;
+  --text-primary: #5b5b5b;
+  --text-secondary: #5b5b5b;
+  --text-muted: #7a7a7a;
+  --text-faint: #bfa9b4;
+  --indent-guide: #e8bcd3;
+  --annotation-bg: #b2e1eb;
+  --annotation-fg: #2f6b75;
+  --find-match-bg: #8acfd1;
+  --run-button-bg: #b2e1eb;
+  --run-button-bg-hover: #8acfd1;
+  --shadow-button: 2px 2px 0 rgba(208, 79, 153, 0.35);
+  --shadow-menu: 3px 3px 0 rgba(208, 79, 153, 0.35);
+  --selection-editor-bg: var(--color-primary);
+  --selection-editor-ink: var(--text-on-primary);
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: #8acfd1;
+  --menu-cursor-ink: #333333;
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--menu-cursor-ink) 60%, transparent);
+}
+
+html[data-theme="dark"][data-color-theme="bubblegum"],
+html[data-theme="dark"] [data-color-theme="bubblegum"] {
+  --color-accent: #e4a2b1;
+  --color-accent-bg: rgba(228, 162, 177, 0.18);
+  --color-accent-bg-faint: rgba(228, 162, 177, 0.1);
+  --color-primary: #fbe2a7;
+  --color-primary-hover: #fcebc4;
+  --text-on-primary: #12242e;
+  --pragma-red: #f63b40;
+  --pragma-crimson: #f03c6b;
+  --bg-primary: #12242e;
+  --bg-secondary: #1c2e38;
+  --bg-hover: #273b48;
+  --bg-selected: #324859;
+  --bg-inset: #1b252c;
+  --border-color: #324859;
+  --border-muted: #273b48;
+  --border-input: #324859;
+  --text-highlight: #fff;
+  --text-primary: #f3e3ea;
+  --text-secondary: #e8d9e1;
+  --text-muted: #e4a2b1;
+  --text-faint: #5d7282;
+  --indent-guide: #3c5568;
+  --tooltip-bg: #f3e3ea;
+  --run-button-bg: #273b48;
+  --run-button-bg-hover: #324859;
+  --shadow-panel: 0 0 10px rgba(228, 162, 177, 0.5);
+  --selection-editor-bg: var(--color-primary);
+  --selection-editor-ink: var(--text-on-primary);
+  --selection-interface-bg: var(--selection-editor-bg);
+  --selection-interface-ink: var(--selection-editor-ink);
+  --menu-cursor-bg: #e4a2b1;
+  --menu-cursor-ink: #12242e;
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--menu-cursor-ink) 60%, transparent);
+}
