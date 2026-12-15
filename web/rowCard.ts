@@ -290,6 +290,18 @@ export function createRowCard(deps: RowCardDeps): RowCard {
       open.addEventListener("click", () => openBeside(path));
       head.append(open);
     }
+    // The modal's close disc. Its click run's rest lands on what the card
+    // uncovers, as the backdrop's does.
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "icon-button dialog-close";
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", (event) => {
+      if (event.detail > 1) return;
+      overlay.close();
+      swallowRest();
+    });
+    head.append(close);
 
     const tiles = cardTiles(deps.fields(), deps.card());
     const arrangeable = deps.arrangeable();

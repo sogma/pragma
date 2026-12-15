@@ -235,6 +235,17 @@ describe("createRowCard", () => {
     expect(deps.closed).toHaveBeenLastCalledWith(2);
   });
 
+  it("closes from the close disc at the end of its head, handing its row back to the pane", () => {
+    const { deps, rowCard } = card({ pathOf: () => "shots/12a.md", openBeside: vi.fn() });
+    rowCard.open(1);
+    const close = document.querySelector(".row-card-head > :last-child") as HTMLButtonElement;
+    expect(close.matches(".dialog-close")).toBe(true);
+    expect(close.getAttribute("aria-label")).toBe("Close");
+    close.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    expect(rowCard.isOpen()).toBe(false);
+    expect(deps.closed).toHaveBeenLastCalledWith(1);
+  });
+
   it("hands nothing back when the pane closes it to show something else", () => {
     const { deps, rowCard } = card();
     rowCard.open(1);
