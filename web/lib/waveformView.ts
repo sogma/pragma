@@ -13,6 +13,11 @@ import { soundClock } from "./videoPlayer.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/** How far from a lane's middle to its edge full scale (0 dBFS) reaches. A
+ * limited master peaks at full scale throughout, and drawn edge to edge it
+ * would hide the played ground under it; the dB ruler shares this scale. */
+export const FULL_SCALE = 0.94;
+
 /** An empty waveform, to size with CSS and fill with drawWaveform. */
 export function createWaveformSvg(className = ""): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
@@ -33,7 +38,7 @@ export function waveformPath(waveform: Waveform, width: number, height: number, 
   let path = "";
   for (let lane = 0; lane < channels; lane++) {
     const middle = laneHeight * (lane + 0.5);
-    const half = laneHeight / 2;
+    const half = (laneHeight / 2) * FULL_SCALE;
     for (let x = 0; x < width; x++) {
       const [low, high] = peakRange(waveform, x * perColumn, (x + 1) * perColumn, lanes ? lane : undefined);
       // A column of silence still shows, as the line a waveform rests on.
@@ -56,7 +61,7 @@ export function drawWaveform(svg: SVGSVGElement, waveform: Waveform, lanes = fal
 const DECIBEL_STEPS = [0, -3, -6, -12, -18, -24, -36];
 const MARK_GAP = 14;
 
-/** The dB marks a lane `half` pixels from middle to edge has room for,
+/** The dB marks a lane `half` pixels from middle to full scale has room for,
  * loudest first. Each sits at 10^(dB/20) of the way to the edge, on the
  * waveform's linear scale; one closer than MARK_GAP to the one before it or
  * to the middle is left out. */
@@ -236,8 +241,9 @@ export function createWaveformView(options: WaveformViewOptions): WaveformView {
     };
     for (let lane = 0; lane < count; lane++) {
       const middle = height * (lane + 0.5);
-      for (const db of decibelMarks(height / 2)) {
-        const from = 10 ** (db / 20) * (height / 2);
+      const reach = (height / 2) * FULL_SCALE;
+      for (const db of decibelMarks(reach)) {
+        const from = 10 ** (db / 20) * reach;
         mark(middle - from, lane, decibelText(db));
         mark(middle + from, lane, decibelText(db));
       }

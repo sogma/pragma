@@ -26,13 +26,13 @@ const stereo: Waveform = {
 };
 
 describe("waveformPath", () => {
-  it("draws a column per unit, from the merged peak at true level", () => {
-    expect(waveformPath(stereo, 2, 100)).toBe("M0 0h1v100h-1zM1 0h1v100h-1z");
+  it("draws a column per unit, from the merged peak at true level, full scale short of the edge", () => {
+    expect(waveformPath(stereo, 2, 100)).toBe("M0 3h1v94h-1zM1 3h1v94h-1z");
   });
 
   it("gives each channel its own lane, a silent column still a line", () => {
-    const left = "M0 25h1v50h-1zM1 50h1v1h-1z";
-    const right = "M0 100h1v100h-1zM1 100h1v100h-1z";
+    const left = "M0 26.5h1v47h-1zM1 50h1v1h-1z";
+    const right = "M0 103h1v94h-1zM1 103h1v94h-1z";
     expect(waveformPath(stereo, 2, 200, true)).toBe(left + right);
   });
 

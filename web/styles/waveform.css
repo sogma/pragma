@@ -43,31 +43,38 @@
   height: clamp(120px, 100cqh - 2 * var(--band-height, 32px) - 2 * var(--mat-width, 0px) - 72px, 380px);
 }
 
-/* The waveform in the data ink, its played part on a tint of it. Alone on
-   the pane or the mat in the dark theme; the light theme's below lay it on a
-   white track and show the rulers. */
+/* The waveform in the accent, its played part on the accent's tint, in a
+   framed track with rulers on two sides. The themes differ in color only:
+   a rule that shows, hides or lays out a part belongs here, never under a
+   theme. */
 .audio-track {
-  --wave-rest: var(--data-ink);
-  --wave-played: var(--data-ink);
-  --wave-ground: color-mix(in srgb, var(--data-ink) 16%, transparent);
+  --wave-rest: var(--color-accent);
+  --wave-played: var(--color-accent);
+  --wave-ground: var(--color-accent-bg);
   --wave-zero: color-mix(in srgb, var(--media-hud-fg) 12%, transparent);
-  --wave-divider: transparent;
+  --wave-divider: var(--border-color);
   --ruler-width: 44px;
   --ruler-height: 22px;
   display: grid;
   grid-template: "wave" minmax(0, 1fr) / minmax(0, 1fr);
   box-sizing: border-box;
+  border: 1px solid var(--border-color);
 }
 
-.audio-ruler-corner,
-.audio-ruler-time,
-.audio-ruler-level {
-  display: none;
+.audio-track.has-rulers {
+  grid-template:
+    "corner time" var(--ruler-height)
+    "level wave" minmax(0, 1fr)
+    / var(--ruler-width) minmax(0, 1fr);
+
+  & .audio-wave-names {
+    display: none;
+  }
 }
 
-/* The light theme's tab and preview: a white track with rulers in a grey
-   frame, and the overlay's tokens turned dark for the whole of either, so its
-   facts, playhead, hover line and player take dark ink on light fills. The
+/* The light theme's tab and preview: a white track in a grey frame, and the
+   overlay's tokens turned dark for the whole of either, so its facts,
+   playhead, hover line and player take dark ink on light fills. The
    preview's frame is its own mat, so the fill goes on it, not below it. */
 html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
   --media-hud-bg: var(--bg-secondary);
@@ -80,34 +87,8 @@ html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
   }
 
   & .audio-track {
-    --wave-ground: color-mix(in srgb, var(--data-ink) 12%, var(--bg-primary));
     --wave-zero: var(--border-color);
-    --wave-divider: var(--border-color);
-    border: 1px solid var(--border-color);
     background: var(--bg-primary);
-  }
-
-  & .audio-track.has-rulers {
-    grid-template:
-      "corner time" var(--ruler-height)
-      "level wave" minmax(0, 1fr)
-      / var(--ruler-width) minmax(0, 1fr);
-
-    & > :is(.audio-ruler-time, .audio-ruler-level) {
-      display: block;
-    }
-
-    & > .audio-ruler-corner {
-      display: flex;
-    }
-
-    & .audio-wave-names {
-      display: none;
-    }
-  }
-
-  & .audio-wave-lanes.is-merged {
-    display: flex;
   }
 
   & .audio-wave-time {
@@ -139,6 +120,7 @@ html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
 
 .audio-ruler-corner {
   grid-area: corner;
+  display: flex;
   align-items: center;
   justify-content: center;
   box-shadow: inset -1px -1px var(--border-color);
@@ -286,8 +268,7 @@ html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
 }
 
 /* Each lane's middle line, and a divider between lanes, under the waveform;
-   its name over it at its left. The merged waveform on a dark ground has
-   neither. */
+   its name over it at its left. */
 .audio-wave-lanes,
 .audio-wave-names {
   position: absolute;
@@ -295,10 +276,6 @@ html[data-theme="light"] :is(.editor-audio, .file-preview-audio-frame) {
   display: flex;
   flex-direction: column;
   pointer-events: none;
-}
-
-.audio-wave-lanes.is-merged {
-  display: none;
 }
 
 .audio-wave-lane {

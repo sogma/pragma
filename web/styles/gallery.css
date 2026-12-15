@@ -117,7 +117,7 @@
    contained in the square as a clip's thumbnail is, so sound and footage sit
    alike in a folder. Dark as a clip's mat, and in the light theme white as
    the audio tab's track (waveform.css). Its icon stands in where no waveform
-   can be made. Grey, and drawn in the data ink while its tile plays. */
+   can be made. Grey, and drawn in the accent while its tile plays. */
 .gallery-tile-wave {
   position: absolute;
   inset: 0;
@@ -129,11 +129,11 @@
 
 /* While it plays, the part ahead in a weaker ink than the part played. */
 .gallery-tile.is-playing .gallery-tile-wave {
-  fill: color-mix(in srgb, var(--data-ink) 40%, transparent);
+  fill: color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 
 .gallery-tile-wave > .gallery-tile-wave-played {
-  fill: var(--data-ink);
+  fill: var(--color-accent);
   clip-path: inset(0 calc(100% - var(--played, 0) * 100%) 0 0);
 }
 

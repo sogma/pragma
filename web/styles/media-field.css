@@ -48,7 +48,7 @@
 .media-field-wave {
   position: relative;
   background: var(--preview-mat-bg);
-  fill: var(--data-ink);
+  fill: var(--color-accent);
 }
 
 html[data-theme="light"] .media-field-wave {
