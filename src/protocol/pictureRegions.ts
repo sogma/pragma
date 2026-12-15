@@ -6,7 +6,8 @@
 //
 // Read alike by the composer that writes the mentions and the host that
 // draws and cuts the regions for the model.
-import { rasterImageMediaTypeForPath } from "./types.ts";
+import { parseRootedPath } from "./rootedPath.ts";
+import { isPictureFile, rasterImageMediaTypeForPath } from "./types.ts";
 
 /** A region's box: `[x, y, width, height]`, each a fraction of the
  * picture's width or height, from its top left corner. */
@@ -78,10 +79,16 @@ export interface PictureMentions {
 }
 
 /** Whether an attachment is a picture the model is shown: a raster image's
- * file, never a folder. */
+ * file, or a canvas in the space as its flattened picture, never a folder. */
 export function isPictureAttachment(attached: MentionedAttachment): boolean {
-  const name = attached.file ?? attached.path;
-  return attached.folder !== true && name !== undefined && rasterImageMediaTypeForPath(name) !== undefined;
+  if (attached.folder === true) return false;
+  if (attached.file !== undefined) return rasterImageMediaTypeForPath(attached.file) !== undefined;
+  if (attached.path === undefined) return false;
+  try {
+    return isPictureFile(parseRootedPath(attached.path));
+  } catch {
+    return false;
+  }
 }
 
 /** The mentions a turn's attachments go by, in order, or undefined for one

@@ -97,6 +97,7 @@ const FILE_VIEW_PARAMS = [
   ["appletPath", "applet"],
   ["flowPath", "flow"],
   ["tablePath", "table"],
+  ["canvasPath", "canvas"],
 ] as const;
 
 // Whether a path names a file of a library the copilot may not read, or one
@@ -299,7 +300,10 @@ async function loggedTurn(
   return response;
 }
 
-export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thumbnails }: RouteContext): void {
+export function mountAssistantRoutes(
+  app: Hono,
+  { spaceRoot, contextSources, thumbnails, canvasPictures }: RouteContext,
+): void {
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
@@ -350,6 +354,7 @@ export function mountAssistantRoutes(app: Hono, { spaceRoot, contextSources, thu
             ...(model && { pages: { ...pages, distill: distillerOn(model, { spaceRoot, chat: body.chat, scope }) } }),
             contextSources,
             thumbnails,
+            canvasPictures,
             counted: (given) => {
               counts = given;
             },

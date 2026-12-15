@@ -11,6 +11,7 @@ import { memorySetting, memoryViews } from "./editorLayout.ts";
 export function testPreviewSources(held = memoryViews()): PreviewSources & SelectedReads {
   return {
     rawFileUrl: (path) => `/raw?path=${path}`,
+    canvasPictureUrl: (path) => `/canvas-picture?path=${path}`,
     fetchFile: vi.fn(async () => new Response("")),
     videoFormat: vi.fn(async () => ({
       codec: "H.264",

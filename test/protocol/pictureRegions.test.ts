@@ -34,6 +34,16 @@ describe("picture regions", () => {
     ).toEqual([undefined, { image: "image_1", regions: [] }, undefined, undefined, { image: "image_2", regions: [] }]);
   });
 
+  it("counts a canvas in the space as a picture, never a library's canvas", () => {
+    expect(
+      attachmentMentions([
+        { path: "art/poster.canvas.html", regions: [{ label: "Sun", box }] },
+        { path: "lib:shelf/poster.canvas.html" },
+        { path: "lib:shelf/moon.png" },
+      ]),
+    ).toEqual([{ image: "image_1", regions: ["sun"] }, undefined, { image: "image_2", regions: [] }]);
+  });
+
   it("counts places and steps around a taken mention across every picture of the turn", () => {
     expect(
       attachmentMentions([

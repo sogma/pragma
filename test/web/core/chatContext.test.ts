@@ -15,6 +15,13 @@ describe("chatViewContext", () => {
     });
   });
 
+  it("names a canvas tab as its canvas, never a document the copilot could edit", () => {
+    expect(chatViewContext({ kind: "canvas", path: "art/poster.canvas.html" }, undefined, undefined)).toEqual({
+      view: "canvas",
+      path: "art/poster.canvas.html",
+    });
+  });
+
   it("names a Flow or Table tab from the tab", () => {
     expect(chatViewContext({ kind: "flow", path: "a.flow.html" }, undefined, undefined)).toEqual({
       view: "flow",

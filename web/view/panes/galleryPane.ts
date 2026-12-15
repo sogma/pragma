@@ -313,7 +313,7 @@ export interface GalleryPaneDeps {
   thumbnailUrl(path: string): string;
   rawFileUrl(path: string): string;
   /** A canvas's flattened picture at `version`. */
-  canvasPictureUrl(path: string, version: string): string;
+  canvasPictureUrl(path: string, version?: string): string;
   /** A GET against the raw-file route, for an SVG's own text. */
   fetchFile(path: string): Promise<Response>;
   /** For a clip the browser couldn't decode, its facts from its header, kept
@@ -485,6 +485,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       return entry && previewable(entry) ? entry : undefined;
     },
     rawFileUrl: deps.rawFileUrl,
+    canvasPictureUrl: (path) =>
+      deps.canvasPictureUrl(path, entries.find((entry) => entry.path === path)?.canvasPicture),
     fetchFile: deps.fetchFile,
     fileInfo: deps.fileInfo,
     videoFormat: deps.videoFormat,

@@ -19,6 +19,7 @@ import {
   SKILLS_FOLDER,
 } from "../protocol/agentsAddress.ts";
 import type {
+  CanvasLayerRead,
   ChatAttachment,
   ChatImageReference,
   ChatMessage,
@@ -63,6 +64,7 @@ import {
   type FlowGraph,
   imageMediaTypeForPath,
   isAppletFile,
+  isCanvasFile,
   isFlowFile,
   isMarkdownFile,
   pdfMediaTypeForPath,
@@ -73,6 +75,8 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
+import { drawCanvasFor } from "./canvasPicture.ts";
+import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
@@ -85,7 +89,14 @@ import {
   skillsSection,
 } from "./copilotSkills.ts";
 import { generationsTool } from "./generationsTool.ts";
-import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
+import {
+  type InlinePicture,
+  imageProcessor,
+  inlinePicture,
+  type NamedBox,
+  type Picture,
+  pictureForModel,
+} from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
@@ -188,6 +199,35 @@ function howToSee(image: ImageView): string {
   );
 }
 
+// How the model sees a canvas named on screen: its layers as its file, and a
+// canvas in the space as its flattened picture too. A library hands out only
+// its raster images, so its canvas is read as a file alone.
+async function howToSeeCanvas(filePath: string, address: string): Promise<string> {
+  if (await isPrivateFile(filePath)) {
+    return "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it.";
+  }
+  const layers = "Its file lists its layers, which read_space_file reads.";
+  if (!isSpaceCanvas(address)) return layers;
+  return (
+    `${layers} You know its name and folder, not what it depicts: call look_at_image for its flattened ` +
+    "picture only when the answer depends on what it depicts, and then without asking first."
+  );
+}
+
+/** Whether an address names a canvas in the space, which the model is shown
+ * as its flattened picture. */
+function isSpaceCanvas(address: string): boolean {
+  try {
+    const target = parseRootedPath(address);
+    return target.root === "space" && isCanvasFile(target.path);
+  } catch {
+    return false;
+  }
+}
+
+// Said of an open canvas: its pane saves the file it holds over any other write.
+const CANVAS_HELD = "It can't be changed from chat while it's open: describe any change for the user to make there.";
+
 // A model that takes no images, or none this large, refuses the request that
 // carries one; a rate limit or an outage says nothing about the image.
 function refusedRequest(error: unknown): error is APICallError {
@@ -231,6 +271,10 @@ const LOW_DETAIL = { openai: { imageDetail: "low" } };
  * path it's named by: bare in the space, `lib:<id>/…` in a library. */
 type ImageView = { view: "image"; filePath: string; path: string };
 
+/** A picture the user has on screen, an image's or a canvas's, by its file
+ * and the path it's named by. */
+type ShownPicture = { filePath: string; path: string };
+
 /** A file the focused pane points at apart from its own: the one its preview
  * shows, or a gallery's selected tile. Named by its path as an image is, since
  * a library's raster image can be one. */
@@ -252,6 +296,7 @@ export type EditorContext =
   | { view: "applet"; filePath: string; path?: string }
   | { view: "flow"; filePath: string; path?: string; node?: string }
   | { view: "table"; filePath: string; path?: string }
+  | { view: "canvas"; filePath: string; path?: string }
   | { view: "none" };
 
 // The address a view names its file by: a library's as the route gave it, a
@@ -587,6 +632,8 @@ async function lookAtGallery(
     if (!kind) {
       if (imageMediaTypeForPath(node.name)) {
         items.push({ text: `${named}: a vector image; read_space_file reads its source.` });
+      } else if (isCanvasFile(node.name)) {
+        items.push({ text: `${named}: a canvas, not seen here; look_at_image sees its flattened picture.` });
       }
       continue;
     }
@@ -635,11 +682,13 @@ async function describeBeside(
     applet: `the applet ${named}, running`,
     flow: `the Flow ${named} as its node graph`,
     table: `the Table ${named} as rows and columns`,
+    canvas: `the canvas ${named}`,
   }[beside.view];
   const sentences = [
     `The user's other editor group shows ${surface}.${itsLink(linkTo, relative, beside.view === "folder")}`,
   ];
   if (beside.view === "image") sentences.push(howToSee(beside));
+  if (beside.view === "canvas") sentences.push(await howToSeeCanvas(beside.filePath, relative), CANVAS_HELD);
   const hidden = beside.view === "document" || beside.view === "applet" || isPaneBackedView(beside);
   const isPrivate = hidden && (await isPrivateFile(beside.filePath));
   if (hidden) {
@@ -666,6 +715,7 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
   const { filePath, folder } = selected;
   const named = `\`${selected.path}\``;
   const image = !folder && imageMediaTypeForPath(filePath) !== undefined;
+  const canvas = !folder && isCanvasFile(filePath);
   const unreadable = videoMediaTypeForPath(filePath)
     ? "video"
     : audioMediaTypeForPath(filePath)
@@ -677,14 +727,17 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
     ? `the folder ${named}`
     : image
       ? `the image ${named}`
-      : unreadable
-        ? `the ${unreadable} ${named}, ${unreadable === "PDF" ? PDF_UNREAD : "which you can't read"}`
-        : `the file ${named}`;
+      : canvas
+        ? `the canvas ${named}`
+        : unreadable
+          ? `the ${unreadable} ${named}, ${unreadable === "PDF" ? PDF_UNREAD : "which you can't read"}`
+          : `the file ${named}`;
   const sentences = [
     `${selected.previewing ? "The user is previewing" : "The user has selected"} ${surface}.` +
       itsLink(linkTo, selected.path, folder),
   ];
   if (image) sentences.push(howToSee({ view: "image", filePath, path: selected.path }));
+  else if (canvas) sentences.push(await howToSeeCanvas(filePath, selected.path));
   else if (!folder && !unreadable) {
     sentences.push(
       (await isPrivateFile(filePath))
@@ -840,6 +893,15 @@ async function buildSpaceContext(
         `document — there is no "current document" open, so read_current_document and ` +
         `edit_current_document aren't available this turn.${itsLink(linkTo, address)}` +
         (context.view === "image" ? ` ${howToSee(context)}` : "") +
+        libraryNote(libraries, address),
+    );
+    startDir = placed(address, path.dirname(context.filePath));
+  } else if (context.view === "canvas") {
+    const address = addressOf(spaceRoot, context);
+    sections.push(
+      `The user currently has the canvas \`${address}\` open in its editor, not a text document: there is no ` +
+        `"current document" open, so read_current_document and edit_current_document aren't available this ` +
+        `turn.${itsLink(linkTo, address)} ${await howToSeeCanvas(context.filePath, address)} ${CANVAS_HELD}` +
         libraryNote(libraries, address),
     );
     startDir = placed(address, path.dirname(context.filePath));
@@ -1037,7 +1099,11 @@ export async function runChat(
   history: ChatMessage[],
   message: string,
   modelRef: string | undefined,
-  turn: ChatTurn & { contextSources?: ContextSourceRegistry; thumbnails?: ThumbnailStore } = {},
+  turn: ChatTurn & {
+    contextSources?: ContextSourceRegistry;
+    thumbnails?: ThumbnailStore;
+    canvasPictures?: CanvasPictureStore;
+  } = {},
 ): Promise<ChatResponse> {
   if (!modelRef) throw noTextModelError();
   // Opened up front, before any space reads, so a missing or unusable key
@@ -1108,6 +1174,7 @@ export async function runChatOn(
     counted,
     contextSources,
     thumbnails,
+    canvasPictures = createDiskCanvasPictureStore(),
     imagesInToolResults = false,
     reasons = false,
     maxTokensFloor = 0,
@@ -1116,6 +1183,7 @@ export async function runChatOn(
     contextSources?: ContextSourceRegistry;
     // Where the galleries' thumbnails are kept; without it no gallery look.
     thumbnails?: ThumbnailStore;
+    canvasPictures?: CanvasPictureStore;
     imagesInToolResults?: boolean;
     // Whether the model takes an effort level, which is to say it thinks.
     reasons?: boolean;
@@ -1157,7 +1225,10 @@ export async function runChatOn(
   // What the panes on screen hold: a Flow or Table takes a change there,
   // but in Viewing.
   const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
-  const heldByPanes = onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath);
+  const heldByPanes = [
+    ...onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath),
+    ...[context, ...(beside ? [beside] : [])].flatMap((view) => (view.view === "canvas" ? [view.filePath] : [])),
+  ];
   const inPanes = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
   const staged = createStagedChanges();
   // Whether the change staged for `target` is written as the reply arrives,
@@ -1359,11 +1430,19 @@ export async function runChatOn(
   // An image reaches the model only through this tool: one the user has on
   // screen, for the turn that asks, since history carries text alone. A
   // provider whose tool results carry text only gets it in a message after.
-  const onScreenImages: ImageView[] = [context, ...(beside ? [beside] : [])].flatMap((view) =>
-    view.view === "image" && rasterImageMediaTypeForPath(view.filePath) ? [view] : [],
-  );
-  if (selectedOnDisk && !selectedOnDisk.folder && rasterImageMediaTypeForPath(selectedOnDisk.filePath)) {
-    onScreenImages.push({ view: "image", filePath: selectedOnDisk.filePath, path: selectedOnDisk.path });
+  // A canvas in the space on screen counts as its picture.
+  const onScreenImages: ShownPicture[] = [context, ...(beside ? [beside] : [])].flatMap((view) => {
+    if (view.view === "image") return rasterImageMediaTypeForPath(view.filePath) ? [view] : [];
+    if (view.view !== "canvas") return [];
+    const address = addressOf(spaceRoot, view);
+    return isSpaceCanvas(address) ? [{ filePath: view.filePath, path: address }] : [];
+  });
+  if (
+    selectedOnDisk &&
+    !selectedOnDisk.folder &&
+    (rasterImageMediaTypeForPath(selectedOnDisk.filePath) || isSpaceCanvas(selectedOnDisk.path))
+  ) {
+    onScreenImages.push({ filePath: selectedOnDisk.filePath, path: selectedOnDisk.path });
   }
   // A gallery of the space shows its folder's images: each counts as on
   // screen for look_at_image, and look_at_gallery shows their thumbnails.
@@ -1371,10 +1450,29 @@ export async function runChatOn(
     context.view === "folder" && !isLibraryPath(addressOf(spaceRoot, context))
       ? resolveRootedPath(spaceRoot, addressOf(spaceRoot, context), "read")
       : undefined;
-  const inGallery = (filePath: string): ImageView | undefined =>
-    gallery && path.dirname(filePath) === gallery.filePath && rasterImageMediaTypeForPath(filePath)
-      ? { view: "image", filePath, path: formatWithinRoot(gallery, filePath) }
+  const inGallery = (filePath: string): ShownPicture | undefined =>
+    gallery &&
+    path.dirname(filePath) === gallery.filePath &&
+    (rasterImageMediaTypeForPath(filePath) || isCanvasFile(filePath))
+      ? { filePath, path: formatWithinRoot(gallery, filePath) }
       : undefined;
+  // A canvas reaches the model as its flattened picture, drawn only from
+  // images the copilot may see: a layer from a library set to None refuses
+  // the whole picture, which would show that library's pixels.
+  const canvasForModel = async (address: string): Promise<InlinePicture> => {
+    const allow = (layer: CanvasLayerRead) => {
+      if (copilotAccessOf(libraries, layer.path) !== "none") return;
+      throw new Error(`its layer "${layer.name}" draws from a library the copilot can't see`);
+    };
+    const drawn = await drawCanvasFor(spaceRoot, address, allow, canvasPictures).catch((error: Error) => {
+      throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new Error("it isn't there") : error;
+    });
+    if (!drawn) throw new Error("this version of Pragma can't read it as a canvas");
+    return inlinePicture({ mediaType: "image/png", data: drawn.data });
+  };
+  // Why a canvas can't be shown, to end a sentence of the caller's.
+  const unshown = (error: Error) => error.message.replace(/\.$/, "");
+  const pictureNamed = (address: string) => `${isSpaceCanvas(address) ? "canvas" : "image"} \`${address}\``;
   const lookedAt: string[] = [];
   let lookedAtGallery: ChatResponse["lookedAtGallery"];
   let imagesForNextStep: Array<{ caption: string; mediaType: string; data: Uint8Array; low?: boolean }> = [];
@@ -1382,23 +1480,29 @@ export async function runChatOn(
   if (onScreenImages.length > 0 || gallery) {
     imageTools.look_at_image = tool({
       description:
-        "See an image the user has on screen, by the path it's named by above. Each call " +
+        "See an image the user has on screen, or a canvas as its flattened picture, by the path it's named by " +
+        "above. Each call " +
         "sends you the whole image, so call it only when the answer depends on what the image depicts: " +
         "never for what you're already told, such as its name or folder, nor for a task its content " +
         "doesn't change. You see it for this turn alone: for a later question about what it depicts, " +
         "look again." +
         (gallery ? " Every image in the gallery the user is viewing counts as on screen." : ""),
       inputSchema: z.object({
-        path: z.string().describe("Path of an image the user has on screen, as it's named above"),
+        path: z.string().describe("Path of an image or canvas the user has on screen, as it's named above"),
       }),
       execute: async (input) => {
         const { filePath } = resolveRootedPath(spaceRoot, input.path, "read");
         const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
-        if (!shown) throw new Error(`\`${input.path}\` isn't an image the user has on screen.`);
-        const image = await pictureForModel(await readRasterImage(spaceRoot, shown.path));
+        if (!shown) throw new Error(`\`${input.path}\` isn't an image or canvas the user has on screen.`);
+        const picture = isSpaceCanvas(shown.path)
+          ? await canvasForModel(shown.path).catch((error: Error) => {
+              throw new Error(`The canvas \`${shown.path}\` can't be shown: ${unshown(error)}.`);
+            })
+          : await readRasterImage(spaceRoot, shown.path);
+        const image = await pictureForModel(picture);
         if (!lookedAt.includes(shown.path)) lookedAt.push(shown.path);
         if (!imagesInToolResults) {
-          imagesForNextStep.push({ caption: `The image \`${shown.path}\` you asked to look at:`, ...image });
+          imagesForNextStep.push({ caption: `The ${pictureNamed(shown.path)} you asked to look at:`, ...image });
         }
         return { path: shown.path, ...image };
       },
@@ -1407,11 +1511,11 @@ export async function runChatOn(
           ? {
               type: "content",
               value: [
-                { type: "text", text: `The image \`${output.path}\`:` },
+                { type: "text", text: `The ${pictureNamed(output.path)}:` },
                 { type: "file", data: { type: "data", data: output.data }, mediaType: output.mediaType },
               ],
             }
-          : { type: "text", value: `The image \`${output.path}\` follows, in the next message.` },
+          : { type: "text", value: `The ${pictureNamed(output.path)} follows, in the next message.` },
     });
   }
 
@@ -2215,6 +2319,17 @@ export async function runChatOn(
     } else if (each.folder) {
       const heading = `The user attached the folder \`${each.path}\`.${link} It holds:`;
       added.push(attachedText(heading, await reader.list(each.path)));
+    } else if (isSpaceCanvas(each.path)) {
+      const picture = await canvasForModel(each.path).catch((error: Error) => error);
+      if (picture instanceof Error) {
+        added.push(
+          `(The user attached the canvas \`${each.path}\`${inMessage}, which can't be shown: ${unshown(picture)}.)`,
+        );
+        continue;
+      }
+      if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
+      const caption = `The user attached the canvas \`${each.path}\`${inMessage}, as its flattened picture.${link}`;
+      await addImage(`${caption} Its file lists its layers, which read_space_file reads.`, picture);
     } else if (rasterImageMediaTypeForPath(each.path) && copilotAccessOf(libraries, each.path) !== "none") {
       const image = await readRasterImage(spaceRoot, each.path).catch((error: NodeJS.ErrnoException) => error);
       if (image instanceof Error) {

@@ -162,6 +162,10 @@ describe("the chat route", () => {
       return String(model.doStreamCalls[0].prompt[0].content);
     };
 
+    writeFileSync(path.join(spaceRoot, "stills", "poster.canvas.html"), "");
+    expect(await promptFor("canvasPath=stills%2Fposter.canvas.html")).toContain(
+      "The user currently has the canvas `stills/poster.canvas.html` open in its editor",
+    );
     expect(await promptFor("folderPath=stills&selectedFile=stills%2Fa.png")).toContain(
       "The user has selected the image `stills/a.png`.",
     );

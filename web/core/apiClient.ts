@@ -1860,6 +1860,7 @@ export type ChatViewContext = (
   | { view: "applet"; path: string }
   | { view: "flow"; path: string; node?: string }
   | { view: "table"; path: string }
+  | { view: "canvas"; path: string }
   | { view: "none" }
 ) & { file?: SelectedFile };
 
@@ -1873,6 +1874,7 @@ const CHAT_VIEW_QUERY_PARAM: Record<Exclude<ChatViewContext["view"], "none">, st
   applet: "appletPath",
   flow: "flowPath",
   table: "tablePath",
+  canvas: "canvasPath",
 };
 
 function selectionQuery(context: ChatViewContext): string {

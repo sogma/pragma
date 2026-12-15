@@ -14,6 +14,7 @@ import { type RasterImageMediaType, rasterImageMediaTypeForPath } from "../proto
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { imageProcessor } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
+import { readSpaceFile } from "./spaceFiles.ts";
 import { fileVersion } from "./thumbnailStore.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
@@ -77,6 +78,26 @@ export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasL
     const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, image.path), rooted.path) };
     return [{ name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) }];
   });
+}
+
+/** The space canvas at `canvasPath` as a reader is shown it: its flattened
+ * picture, drawn once `allow` passes each layer that draws an image, which it
+ * refuses by throwing, and the images drawn. The space read comes first, so a
+ * private canvas is refused as a private note is. Undefined for a file this
+ * version can't read as a canvas. */
+export async function drawCanvasFor(
+  spaceRoot: string,
+  canvasPath: string,
+  allow: (layer: CanvasLayerRead) => void | Promise<void>,
+  store: CanvasPictureStore,
+): Promise<{ data: Uint8Array; images: string[] } | undefined> {
+  const { filePath, rootDir } = resolveHeldPath(spaceRoot, canvasPath, "read");
+  await readSpaceFile(spaceRoot, canvasPath);
+  const found = await findCanvas(spaceRoot, canvasPath, filePath);
+  if (!found) return undefined;
+  for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
+  const data = await canvasPicture(found, rootDir, filePath, store);
+  return { data, images: found.layers.flatMap(({ image }) => (image ? [image.path] : [])) };
 }
 
 /** Where each layer path in `srcs` lands, read from the canvas at the

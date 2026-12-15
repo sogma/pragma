@@ -11,6 +11,7 @@ import type { AudioFormatResponse } from "../src/protocol/api.ts";
 import { basenameOf } from "../src/protocol/rootedPath.ts";
 import {
   audioMediaTypeForPath,
+  isCanvasFile,
   rasterImageMediaTypeForPath,
   thumbnailKindForPath,
   vectorImageMediaTypeForPath,
@@ -18,6 +19,7 @@ import {
 import type { Waveform } from "../src/protocol/waveform.ts";
 import {
   type ClipHeaderResponse,
+  canvasPictureUrl,
   type FileInfoResponse,
   type FileResponse,
   type FolderEntry,
@@ -111,6 +113,8 @@ export interface PreviewFile {
 /** Where a preview reads the files it shows, past the file on a page. */
 export interface PreviewSources {
   rawFileUrl(path: string): string;
+  /** A canvas's flattened picture, which it previews as. */
+  canvasPictureUrl(path: string): string;
   /** A GET against the raw-file route, for an SVG's own text. */
   fetchFile(path: string): Promise<Response>;
   /** A file's size and date: the size a clip's bar shows, read for one its
@@ -153,6 +157,7 @@ export interface SelectedReads {
 export function servedPreviewSources(): PreviewSources & SelectedReads {
   return {
     rawFileUrl,
+    canvasPictureUrl: (path) => canvasPictureUrl(path),
     fetchFile: fetchFileRaw,
     videoFormat: getVideoFormat,
     audioFormat: getAudioFormat,
@@ -396,10 +401,11 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     (at) => previewMenuAt?.(at),
   );
 
-  // The file at `index`, when it is one a preview shows.
+  // The file at `index`, when it is one a preview shows: a canvas as its
+  // flattened picture, though a gallery's tile draws it apart from images.
   function previewableAt(index: number): { file: PreviewFile; kind: PreviewKind } | undefined {
     const file = deps.fileAt(index);
-    const kind = file === undefined ? undefined : previewKind(file.path);
+    const kind = file === undefined ? undefined : isCanvasFile(file.path) ? "image" : previewKind(file.path);
     return file && kind ? { file, kind } : undefined;
   }
 
@@ -521,8 +527,9 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   function mediaPreview(file: PreviewFile, kind: PreviewKind, learn: Learn, regions?: RegionEditing): HTMLElement {
     const isVideo = kind === "video";
     const rasterType = rasterImageMediaTypeForPath(file.path);
+    const canvas = isCanvasFile(file.path);
     previewRegions =
-      !isVideo && rasterType && regions
+      !isVideo && (rasterType || canvas) && regions
         ? createRegionLayer(regions, () => deps.host.focus({ preventScroll: true }))
         : undefined;
     const [dimensions, scale] = hudCells(2);
@@ -629,7 +636,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     // Measured again as the overlay is about to show, so a layout change no
     // observer saw can't leave it on a picture too small for it.
     media.addEventListener("pointerenter", () => fitPreview());
-    media.src = deps.rawFileUrl(file.path);
+    media.src = canvas ? deps.canvasPictureUrl(file.path) : deps.rawFileUrl(file.path);
     return frame;
   }
 

@@ -16,8 +16,8 @@ import type { ChatAttachment, LibraryRow } from "../../src/protocol/api.ts";
 import { CHAT_ATTACHMENTS_MAX, CHAT_FILE_KINDS, chatFileMaxBytes, isChatUpload } from "../../src/protocol/chatFiles.ts";
 import { attachmentMentions, type MentionedAttachment, type PictureRegion } from "../../src/protocol/pictureRegions.ts";
 import { basenameOf, formatRootedPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import { rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
-import { chatImageUrl, postChatFile, rawFileUrl } from "../core/apiClient.ts";
+import { isCanvasFile, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
+import { canvasPictureUrl, chatImageUrl, postChatFile, rawFileUrl } from "../core/apiClient.ts";
 import { libraryRowOf } from "../core/libraries.ts";
 import {
   type ChatImageRef,
@@ -148,9 +148,12 @@ function pictureChip(src: string, mention: string, named: string): { box: HTMLEl
   return { box, picture };
 }
 
+// Where an entry's picture is shown from: a canvas's is its flattened one.
+const entryPictureUrl = (path: string) => (isCanvasFile(path) ? canvasPictureUrl(path) : rawFileUrl(path));
+
 // An entry's chip: a picture's, which opens it, or its path's.
 function entryChip(path: string, folder: boolean, mention: string | undefined, open: (path: string) => void) {
-  if (mention !== undefined) return opening(pictureChip(rawFileUrl(path), mention, path).box, () => open(path));
+  if (mention !== undefined) return opening(pictureChip(entryPictureUrl(path), mention, path).box, () => open(path));
   const type = folder ? "directory" : "file";
   return chip("chat-attached-entry", createPathLabel(path, pathNames, { type, compact: true, standalone: true }));
 }
@@ -276,7 +279,7 @@ export function wireComposerAttachments(
   // Each picture's address, for its chip and the `@` list's look at it.
   const pictureUrl = (thing: Held) =>
     thing.kind === "entry"
-      ? rawFileUrl(thing.path)
+      ? entryPictureUrl(thing.path)
       : thing.kind === "kept"
         ? chatImageUrl(showing(), thing.name)
         : (thing.url ?? "");

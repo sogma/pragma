@@ -117,7 +117,7 @@ import {
 import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
-import { canvasLayerReads, canvasPicture, findCanvas, UndrawableCanvas } from "./canvasPicture.ts";
+import { canvasLayerReads, drawCanvasFor, findCanvas, UndrawableCanvas } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { classRows, queryClassRows } from "./classRows.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
@@ -560,16 +560,11 @@ async function readCanvasPicture(
   pictures: CanvasPictureStore,
 ): Promise<{ read: SandboxReadResult; layers: string[] }> {
   const shown = formatRootedPath(target);
-  const { filePath, rootDir } = resolveHeldPath(spaceRoot, shown, "read");
   try {
-    // The space read first, so a private canvas is refused as a private note is.
-    await readSpaceFile(spaceRoot, target.path);
-    const found = await findCanvas(spaceRoot, shown, filePath);
-    if (!found) throw new SandboxRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
-    for (const layer of canvasLayerReads(spaceRoot, found)) await requireLayer(spaceRoot, doc, layer, shown);
-    const data = await canvasPicture(found, rootDir, filePath, pictures);
-    const layers = found.layers.flatMap(({ image }) => (image ? [image.path] : []));
-    return { read: { kind: "image", ...(await imageValue("image/png", data, shown)) }, layers };
+    const allow = (layer: CanvasLayerRead) => requireLayer(spaceRoot, doc, layer, shown);
+    const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures);
+    if (!drawn) throw new SandboxRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
+    return { read: { kind: "image", ...(await imageValue("image/png", drawn.data, shown)) }, layers: drawn.images };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new SandboxRequestError(404, noFileAt(shown));
     if (error instanceof UndrawableCanvas) throw new SandboxRequestError(400, `"${shown}": ${error.message}`);

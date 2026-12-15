@@ -4,6 +4,7 @@ import type { FileInfoResponse, FileResponse } from "../../web/core/apiClient.ts
 import { DRAGGED_ENTRY_TYPE } from "../../web/core/paths.ts";
 import { createFilePreview, createSelectedSection, PREVIEW_PAGE_MENU } from "../../web/filePreview.ts";
 import { dateTimeLabel } from "../../web/lib/dateText.ts";
+import type { RegionEditing } from "../../web/lib/regionLayer.ts";
 import { createDialogService } from "../../web/services/dialog.ts";
 import { createFormats } from "../../web/services/formats.ts";
 import { MEDIA_MENU } from "../../web/services/videoMenu.ts";
@@ -79,6 +80,7 @@ function setup({
   size = undefined as number | undefined,
   sources = testPreviewSources,
   outsideRoots = undefined as { drag(file: { path: string }, transfer: DataTransfer): void } | undefined,
+  regions = undefined as RegionEditing | undefined,
 } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -104,6 +106,7 @@ function setup({
     openPath: vi.fn(),
     openInPlace,
     outsideRoots,
+    regions: () => regions,
   });
   const overlay = host.querySelector(".file-preview") as HTMLElement;
   const frame = () => overlay.querySelector(".file-preview-frame");
@@ -123,6 +126,26 @@ function setup({
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// A canvas previews as the picture it flattens to, which regions are drawn on
+// as on any still.
+describe("a previewed canvas", () => {
+  it("shows its flattened picture, with Select where it edits regions", () => {
+    const regions: RegionEditing = {
+      regions: () => [],
+      mentions: () => [],
+      firstNumber: () => 1,
+      add: vi.fn(),
+      change: vi.fn(),
+      remove: vi.fn(),
+    };
+    const { preview, overlay } = setup({ files: ["art/poster.canvas.html"], regions });
+    preview.show(0);
+    const img = overlay.querySelector(".file-preview-frame img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("/canvas-picture?path=art/poster.canvas.html");
+    expect(overlay.querySelector(".media-hud-select")).not.toBeNull();
+  });
+});
 
 describe("a file preview's fades", () => {
   it("fades the backdrop in as the file grows to its size, and swaps a step at once", () => {

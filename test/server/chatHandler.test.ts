@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, tool } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
+import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -12,12 +13,14 @@ import {
   saveGlobalConfig,
 } from "../../src/config/loadConfig.ts";
 import type { ChatResponse, CopilotAccess } from "../../src/protocol/api.ts";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { waitReasons } from "../../src/protocol/copilotRules.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
+import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { type EditorContext, runChat, runChatOn, type SelectedFile } from "../../src/server/chatHandler.ts";
 import { createContextSources } from "../../src/server/copilotContext.ts";
 import { type ImageProcessor, installImageProcessor } from "../../src/server/imageProcessor.ts";
@@ -926,7 +929,7 @@ describe("runChatOn", () => {
       const result = await runChatOn(model, spaceRoot, frame, [], "and other.png?");
 
       expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain(
-        "`other.png` isn't an image the user has on screen.",
+        "`other.png` isn't an image or canvas the user has on screen.",
       );
       expect(result.lookedAt).toBeUndefined();
     });
@@ -1227,7 +1230,7 @@ describe("runChatOn", () => {
       });
 
       expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain(
-        "`elsewhere.png` isn't an image the user has on screen.",
+        "`elsewhere.png` isn't an image or canvas the user has on screen.",
       );
       expect(result.lookedAt).toEqual(["shots/frame.png"]);
     });
@@ -2178,6 +2181,182 @@ describe("runChatOn", () => {
       expect(text).toContain(`(The user added \\"gone.md\\", which this chat doesn't keep.)`);
       expect(text).toContain(
         `(The user added the image \\"gone.png\\", @image_1 in the message, which this chat doesn't keep.)`,
+      );
+    });
+  });
+
+  // A canvas reaches the model as its flattened picture, drawn only from
+  // images the copilot may see, whether the user attached it or has it on
+  // screen; its file, which lists its layers, is read as any file is.
+  describe("a canvas", () => {
+    const CANVAS = "art/poster.canvas.html";
+    let canvasPath: string;
+    let configDir: string;
+    let canvasPictures: ReturnType<typeof createDiskCanvasPictureStore>;
+    const solid = (background: string) =>
+      sharp({ create: { width: 4, height: 4, channels: 4, background } })
+        .png()
+        .toBuffer();
+    const poster = (layers: { name: string; src: string }[], metadata?: MetadataEntry[]) =>
+      newCanvasHtml(
+        {
+          name: "Poster",
+          width: 4,
+          height: 4,
+          metadata,
+          layers: layers.map((layer) => ({ ...layer, x: 0, y: 0, opacity: 1 })),
+        },
+        CANVAS,
+      );
+    const open = (): EditorContext => ({ view: "canvas", filePath: canvasPath });
+    const system = (model: MockLanguageModelV4) => String(model.doStreamCalls[0].prompt[0].content);
+    const look = () =>
+      scripted([{ toolCall: { name: "look_at_image", input: { path: CANVAS } } }, { text: "A red square." }]);
+
+    beforeEach(async () => {
+      configDir = isolateConfig();
+      canvasPictures = createDiskCanvasPictureStore(tempDir("pragma-chat-canvas-pictures-"));
+      await mkdir(path.join(spaceRoot, "art"));
+      await writeFile(path.join(spaceRoot, "art", "sun.png"), await solid("#ff0000"));
+      canvasPath = path.join(spaceRoot, "art", "poster.canvas.html");
+      await writeFile(canvasPath, poster([{ name: "Sun", src: "sun.png" }]));
+    });
+
+    it("names an open canvas, offers its picture, and keeps chat off its file", async () => {
+      const model = scripted([{ text: "ok" }]);
+      await runChatOn(model, spaceRoot, open(), [], "hi", { canvasPictures });
+
+      expect(offeredTools(model)).toContain("look_at_image");
+      expect(offeredTools(model)).not.toContain("edit_current_document");
+      expect(system(model)).toContain(`the canvas \`${CANVAS}\` open in its editor`);
+      expect(system(model)).toContain("Its file lists its layers, which read_space_file reads.");
+      expect(system(model)).toContain("call look_at_image for its flattened picture");
+      expect(system(model)).toContain("It can't be changed from chat while it's open");
+
+      const editing = scripted([
+        { toolCall: { name: "read_space_file", input: { path: CANVAS } } },
+        { toolCall: { name: "propose_edit_file", input: { path: CANVAS, newContent: "<p>gone</p>" } } },
+        { text: "Done." },
+      ]);
+      const edited = await runChatOn(editing, spaceRoot, open(), [], "clear it", { mode: "editing", canvasPictures });
+      expect(edited.changes).toBeUndefined();
+      expect(JSON.stringify(editing.doStreamCalls[2].prompt.at(-1))).toContain(
+        "That file is open in the user's editor, which saves over it",
+      );
+    });
+
+    it("shows an open canvas as its flattened picture", async () => {
+      const model = look();
+      const result = await runChatOn(model, spaceRoot, open(), [], "what is it?", {
+        imagesInToolResults: true,
+        canvasPictures,
+      });
+
+      const shown = JSON.parse(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).content[0].output.value;
+      expect(shown[0]).toEqual({ type: "text", text: `The canvas \`${CANVAS}\`:` });
+      expect(shown[1]).toMatchObject({ type: "file", mediaType: "image/png" });
+      const output = model.doStreamCalls[1].prompt.at(-1);
+      const part = output?.role === "tool" ? output.content[0] : undefined;
+      const file = part?.type === "tool-result" && part.output.type === "content" ? part.output.value[1] : undefined;
+      const data = file?.type === "file" && file.data.type === "data" ? file.data.data : undefined;
+      const { data: pixels, info } = await sharp(data as Uint8Array)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height]).toEqual([4, 4]);
+      expect([...pixels.subarray(0, 3)]).toEqual([255, 0, 0]);
+      expect(result.lookedAt).toEqual([CANVAS]);
+    });
+
+    it("counts a selected canvas as on screen, and names one in a gallery", async () => {
+      const selected = scripted([{ text: "ok" }]);
+      await runChatOn(selected, spaceRoot, { view: "none" }, [], "hi", {
+        selected: { filePath: canvasPath, path: CANVAS, previewing: false },
+        canvasPictures,
+      });
+      expect(offeredTools(selected)).toContain("look_at_image");
+      expect(system(selected)).toContain(`The user has selected the canvas \`${CANVAS}\`.`);
+
+      const gallery = scripted([
+        { toolCall: { name: "look_at_gallery", input: {} } },
+        { toolCall: { name: "look_at_image", input: { path: CANVAS } } },
+        { text: "A red square." },
+      ]);
+      const looked = await runChatOn(
+        gallery,
+        spaceRoot,
+        { view: "folder", dirPath: path.join(spaceRoot, "art") },
+        [],
+        "what's here?",
+        { thumbnails: memoryThumbnails(), canvasPictures },
+      );
+      expect(JSON.stringify(gallery.doStreamCalls[1].prompt.at(-1))).toContain(
+        `\`${CANVAS}\`: a canvas, not seen here; look_at_image sees its flattened picture.`,
+      );
+      expect(looked.lookedAt).toEqual([CANVAS]);
+    });
+
+    it("refuses its picture when a layer draws from a library the copilot can't see", async () => {
+      const shelf = tempDir("pragma-chat-shelf-");
+      await writeFile(path.join(shelf, "moon.png"), await solid("#0000ff"));
+      giveSpaceLibraries(configDir, spaceRoot, [{ id: "shelf", label: "Shelf", path: shelf, access: "read-only" }]);
+      await writeFile(
+        canvasPath,
+        poster([
+          { name: "Moon", src: "lib:shelf/moon.png" },
+          { name: "Sun", src: "sun.png" },
+        ]),
+      );
+
+      const looking = look();
+      const result = await runChatOn(looking, spaceRoot, open(), [], "what is it?", { canvasPictures });
+      expect(JSON.stringify(looking.doStreamCalls[1].prompt.at(-1))).toContain(
+        `The canvas \`${CANVAS}\` can't be shown: its layer \\"Moon\\" draws from a library the copilot can't see.`,
+      );
+      expect(result.lookedAt).toBeUndefined();
+
+      giveSpaceLibraries(configDir, spaceRoot, [
+        { id: "shelf", label: "Shelf", path: shelf, access: "read-only", copilot: "read-only" },
+      ]);
+      const allowed = look();
+      expect((await runChatOn(allowed, spaceRoot, open(), [], "and now?", { canvasPictures })).lookedAt).toEqual([
+        CANVAS,
+      ]);
+    });
+
+    it("sends an attached canvas as its picture and its path, regions and all", async () => {
+      const model = scripted([{ text: "Seen." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "what is @sun", {
+        attached: [{ path: CANVAS, regions: [{ label: "Sun", box: [0, 0, 0.5, 0.5] }] }],
+        canvasPictures,
+      });
+
+      const content = model.doStreamCalls[0].prompt.at(-1)?.content as Array<{ type: string; text?: string }>;
+      const texts = content.flatMap((part) => (part.type === "text" && part.text ? [part.text] : []));
+      expect(texts[1]).toBe(
+        `The user attached the canvas \`${CANVAS}\`, @image_1 in the message, as its flattened picture. Its link ` +
+          "is [[art/poster.canvas.html]]. Its file lists its layers, which read_space_file reads. The regions the " +
+          "user selected, @sun, are drawn on it, each named under its box:",
+      );
+      expect(texts[2]).toBe("@sun, cut from it at full resolution:");
+      expect(content.filter((part) => part.type === "file")).toHaveLength(2);
+    });
+
+    it("says why an attached canvas can't be shown, never showing a private one", async () => {
+      await writeFile(
+        canvasPath,
+        poster([{ name: "Sun", src: "sun.png" }], [{ key: "visibility", values: ["private"] }]),
+      );
+      const model = scripted([{ text: "Ok." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "look", {
+        attached: [{ path: CANVAS }],
+        canvasPictures,
+      });
+
+      const content = model.doStreamCalls[0].prompt.at(-1)?.content as Array<{ type: string; text?: string }>;
+      expect(content.map((part) => part.type)).toEqual(["text"]);
+      expect(content[0].text).toContain(
+        `(The user attached the canvas \`${CANVAS}\`, @image_1 in the message, which can't be shown: This ` +
+          "document is marked `visibility: private` and can't be read this way.)",
       );
     });
   });

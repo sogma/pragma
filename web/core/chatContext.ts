@@ -37,6 +37,7 @@ function paneView(
   if (activeTab.kind === "applet") return { view: "applet", path: activeTab.path };
   if (activeTab.kind === "flow") return { view: "flow", path: activeTab.path, node: selection?.node };
   if (activeTab.kind === "table") return { view: "table", path: activeTab.path };
+  if (activeTab.kind === "canvas") return { view: "canvas", path: activeTab.path };
   // A space skill's file reads as a document, by its address; a user skill's
   // is only read in Pragma, so the copilot is told of none.
   if (activeTab.kind === "skill") {
