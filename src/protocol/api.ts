@@ -13,6 +13,7 @@ import type { FlowAction } from "./flowActions.ts";
 import type { AffixMode, FrameKind } from "./flowNodes.ts";
 import type { SortChoice, SortValue } from "./folderSort.ts";
 import type { ClassQuery, ClassQueryResult } from "./loadClassNode.ts";
+import type { NamedDocument } from "./matchDocumentsNode.ts";
 import type { PictureRegion } from "./pictureRegions.ts";
 import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
@@ -2651,6 +2652,17 @@ export interface SandboxClassRowsRequestBody extends SandboxRequestBody {
 }
 
 export type SandboxClassRowsResponse = ClassQueryResult;
+
+// The documents under a folder that a Match Documents node's text names.
+export interface SandboxMatchDocumentsRequestBody extends SandboxRequestBody {
+  targetPath: string;
+  text: string;
+}
+
+// Each by its path from the root, with the name as the text first spells it.
+export interface SandboxMatchDocumentsResponse {
+  documents: NamedDocument[];
+}
 
 // One row onto a Table the document declares a write of, its cells by column
 // id. A column `values` leaves out gets what a new row gets.

@@ -39,6 +39,7 @@ function context(read: Read, overrides: Partial<NodeExecutionContext> = {}): Nod
       writeTable: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
+      matchDocuments: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 1, height: 1 }),

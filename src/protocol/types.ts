@@ -1469,6 +1469,14 @@ export interface FlowReadClassCapability {
   wired?: true;
 }
 
+/** Declares intent to read the documents under one folder, subfolders
+ * included: derived from a Match Documents node's configured folder. */
+export interface FlowReadDocumentsCapability {
+  type: "readDocuments";
+  path: string;
+  wired?: true;
+}
+
 /** A column's label and type, as a prompt draws a column grant. */
 export interface ColumnShown {
   label: string;
@@ -1486,7 +1494,8 @@ export type FlowCapabilityDeclaration =
   | FlowGenerateVideoCapability
   | FlowReadColumnCapability
   | FlowWriteColumnCapability
-  | FlowReadClassCapability;
+  | FlowReadClassCapability
+  | FlowReadDocumentsCapability;
 
 /** Whether a capability grants a Table column's files. */
 export function isColumnCapability(

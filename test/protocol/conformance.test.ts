@@ -175,6 +175,7 @@ function hostOf(spec: Case) {
     generateOptions: refused("generateOptions") as never,
     generateObjects: refused("generateObjects") as never,
     classRows: refused("readClass") as never,
+    matchDocuments: refused("readDocuments") as never,
     generateVideo: refused("generateVideo") as never,
     generateImage: (async (_kind: string, _flow: string, body: { prompt: string; node?: string }) =>
       held({ call: "generateImage", ...(body.node ? { node: body.node } : {}), prompt: body.prompt }, () => ({

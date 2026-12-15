@@ -22,6 +22,7 @@ import type {
   SandboxGenerateOptionsRequestBody,
   SandboxGenerateVideoRequestBody,
   SandboxGrantRequestBody,
+  SandboxMatchDocumentsResponse,
   SandboxReadResult,
   SandboxUnattendedRequestBody,
   SandboxUpdateRowRequestBody,
@@ -51,6 +52,7 @@ import {
   performSandboxGenerate,
   performSandboxGenerateObjects,
   performSandboxGenerateOptions,
+  performSandboxMatchDocuments,
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
@@ -206,6 +208,12 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     }
     const result = await performSandboxClassRows(spaceRoot, doc, targetPath, query, traceOf(body).run);
     return c.json<SandboxClassRowsResponse>(result);
+  });
+
+  sandboxRoute("match-documents", async (c, body, doc) => {
+    const targetPath = requireString(body.targetPath, "targetPath");
+    const text = requireString(body.text, "text");
+    return c.json<SandboxMatchDocumentsResponse>(await performSandboxMatchDocuments(spaceRoot, doc, targetPath, text));
   });
 
   sandboxRoute("write", async (c, body, doc) => {

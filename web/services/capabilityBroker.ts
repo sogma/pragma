@@ -102,6 +102,7 @@ const PROMPT_ACTIONS: Record<string, string> = {
   readColumn: "read every file named in",
   writeColumn: "write every file named in",
   readClass: "read every note held by",
+  readDocuments: "read every document under",
 };
 
 // A paragraph after the prompt's sentence, for a kind that spends credits or
@@ -133,6 +134,7 @@ const ROW_ACTIONS: Record<string, string> = {
   readColumn: "Read every file named in",
   writeColumn: "Write every file named in",
   readClass: "Read every note held by",
+  readDocuments: "Read every document under",
 };
 
 // A run's list of grants puts the path first and the permission at the
@@ -148,6 +150,7 @@ const LIST_ACTIONS: Record<string, string> = {
   readColumn: "Read",
   writeColumn: "Write",
   readClass: "Read",
+  readDocuments: "Read",
 };
 
 // A read of a library's file is named as one, not left to the path: a prompt

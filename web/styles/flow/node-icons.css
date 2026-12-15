@@ -37,6 +37,11 @@
   --node-glyph: var(--icon-class);
 }
 
+/* A text in a scan frame: the node reads a text for the names it holds. */
+[data-node-type="matchDocuments"] {
+  --node-glyph: var(--icon-scan-text);
+}
+
 /* An object with its fields, {…}: Template Variables wears the bare braces. */
 [data-node-type="makeObject"] {
   --node-glyph: var(--icon-braces-dots);

@@ -45,6 +45,7 @@ import {
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
 import { type ClassQuery, type ClassQueryResult, LOAD_CLASS_NODE_TYPE } from "../../src/protocol/loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
+import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import {
@@ -184,6 +185,8 @@ interface AddChoice {
 }
 
 const FRAME_LABELS: Record<FrameKind, string> = { start: "Start frame", end: "End frame" };
+
+const WRITE_FOLDER_HINT = "Drag the folder to write into here";
 
 // The longest a pin's value shows on hover: a long text is cut short.
 const PIN_VALUE_MAX = 50;
@@ -2751,10 +2754,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       pathPicker = pickers.createWriteNotePicker(flowNode);
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === "writeFolderNote") {
-      pathPicker = pickers.createWriteFolderPicker(flowNode);
+      pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);
+      contentEl.appendChild(pathPicker.el);
+    } else if (flowNode.type === MATCH_DOCUMENTS_NODE_TYPE) {
+      pathPicker = pickers.createFolderDropPicker(flowNode, "Drag the folder to match in here");
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {
-      pathPicker = pickers.createWriteFolderPicker(flowNode);
+      pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);
       contentEl.append(pathPicker.el, createWriteTableContent(flowNode));
     } else if (flowNode.type === "openToSide") {
       pathPicker = pickers.createOpenToSidePicker(flowNode);

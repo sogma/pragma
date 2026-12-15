@@ -31,6 +31,7 @@ import {
   type ReferenceImagePayload,
   type RootPathsResponse,
   type SandboxKind,
+  type SandboxMatchDocumentsResponse,
   type SandboxReadResult,
   type SandboxUpdateRowRequestBody,
   type UpdateRowResponse,
@@ -55,10 +56,12 @@ import {
   wiredCapabilityOfKey,
   wiredPathAccess,
 } from "../protocol/flowNodes.ts";
+import { createGlossaryIndex, resolveGlossaryName } from "../protocol/glossaryNames.ts";
 import { callImageModel } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
 import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
+import { documentsNamedIn, type NamedDocument } from "../protocol/matchDocumentsNode.ts";
 import { stampTableDates } from "../protocol/metadata.ts";
 import { textCallOf } from "../protocol/modelProvider.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
@@ -145,7 +148,8 @@ import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
 import { readSpaceFile, resolveWithinSpace, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
-import { listRootPaths, rootScopesOnDisk } from "./tree.ts";
+import { walkSpace } from "./spaceWalk.ts";
+import { isPrivateFile, listRootPaths, rootScopesOnDisk } from "./tree.ts";
 import { readClipHeader, UnreadableVideoFormat } from "./videoFormat.ts";
 
 // One declared capability, kind-agnostic: its grant key, plus the type and
@@ -406,7 +410,7 @@ function resolveDeclared(doc: SandboxDocument, declaredPath: string): RootedPath
  * allowing it. */
 function wiredRequest(
   doc: SandboxDocument,
-  access: WiredAccess | GenerationUse | "class",
+  access: WiredAccess | GenerationUse | "class" | "documents",
   target: RootedPath,
 ): SandboxCapability | undefined {
   const capability = wiredCapability(doc.wired, access, formatDeclaredPath(target));
@@ -644,6 +648,45 @@ export async function performSandboxClassRows(
     }
   }
   return result;
+}
+
+/** The documents under a folder the document declares a read of, or one a
+ * wire chose, and has been granted, that `text` names, by the folder's own
+ * grant alone: one for a folder above it reaches nothing here. A private
+ * document is never named, though it still counts when a name is matched,
+ * so leaving it out never makes another document match in its place. */
+export async function performSandboxMatchDocuments(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  targetPath: string,
+  text: string,
+): Promise<SandboxMatchDocumentsResponse> {
+  const target = resolveDeclared(doc, targetPath);
+  const address = formatDeclaredPath(target);
+  const asked =
+    doc.capabilities.find((capability) => capability.type === "readDocuments" && capability.path === address) ??
+    wiredRequest(doc, "documents", target);
+  if (!asked) {
+    throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of the documents under "${targetPath}"`);
+  }
+  await requireGranted(spaceRoot, doc, asked.key);
+  if (target.root !== "space") throw new SandboxRequestError(400, `"${targetPath}" isn't a folder of the space`);
+  const shown = formatRootPath(target, true);
+  const { filePath: folder } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
+  const found = await stat(folder).catch(() => undefined);
+  if (!found) throw new SandboxRequestError(404, noFileAt(shown));
+  if (!found.isDirectory()) throw new SandboxRequestError(400, `"${formatRootPath(target)}" isn't a folder`);
+  const { files } = await walkSpace(folder, "skip");
+  const index = createGlossaryIndex(
+    files.map((file) => (target.path === "" ? file : `${target.path}/${file}`)),
+    target.path,
+  );
+  const documents: NamedDocument[] = [];
+  for (const named of documentsNamedIn(text, (name) => resolveGlossaryName(index, name))) {
+    if (await isPrivateFile(path.join(spaceRoot, ...named.path.split("/")))) continue;
+    documents.push({ name: named.name, path: formatRootPath({ root: "space", path: named.path }) });
+  }
+  return { documents };
 }
 
 /** Writes `content` over a target the document declares and has been

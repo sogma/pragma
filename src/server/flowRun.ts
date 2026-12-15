@@ -35,6 +35,7 @@ import {
   performSandboxGenerateObjects,
   performSandboxGenerateOptions,
   performSandboxGenerateVideo,
+  performSandboxMatchDocuments,
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
@@ -164,6 +165,8 @@ export async function runFlowHeadless(
     sandbox: {
       read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath, run),
       classRows: (_kind, _path, targetPath, query) => performSandboxClassRows(spaceRoot, doc, targetPath, query, run),
+      matchDocuments: (_kind, _path, targetPath, text) =>
+        performSandboxMatchDocuments(spaceRoot, doc, targetPath, text),
       write: (_kind, _path, targetPath, content) => performSandboxWrite(spaceRoot, doc, targetPath, content),
       addRow: (_kind, _path, targetPath, values) => performSandboxAddRow(spaceRoot, doc, targetPath, values),
       updateRow: (_kind, _path, targetPath, request) => performSandboxUpdateRow(spaceRoot, doc, targetPath, request),

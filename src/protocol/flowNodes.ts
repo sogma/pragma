@@ -6,6 +6,7 @@ import { columnIdOf } from "./columnId.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
 import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
+import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
@@ -19,6 +20,7 @@ import type {
   FlowPortType,
   FlowReadClassCapability,
   FlowReadColumnCapability,
+  FlowReadDocumentsCapability,
   FlowReadFileCapability,
   FlowSendContextCapability,
   FlowWriteColumnCapability,
@@ -36,14 +38,16 @@ export type WiredAccess = "read" | "write";
 export type GenerationUse = "generateImage" | "generateVideo";
 
 /** What a wired pin may ask for: a read or a write of the file its path
- * names, a generation into its folder, the rows of the Class it names, or
- * the context of the scope its path sits in. */
-export type WiredPin = WiredAccess | GenerationUse | "class" | "context";
+ * names, a generation into its folder, the rows of the Class it names, the
+ * documents under the folder it names, or the context of the scope its path
+ * sits in. */
+export type WiredPin = WiredAccess | GenerationUse | "class" | "documents" | "context";
 
 /** What a node does with the file its path names: reads or writes it,
- * generates into it, reads the rows of the Class it is, or only shows it to
- * the user who started the run, which asks for nothing. */
-export type PathUse = WiredAccess | GenerationUse | "class" | "show";
+ * generates into it, reads the rows of the Class it is or the documents
+ * under the folder it is, or only shows it to the user who started the run,
+ * which asks for nothing. */
+export type PathUse = WiredAccess | GenerationUse | "class" | "documents" | "show";
 
 /** Where a node puts the text it adds: before what it adds it to, or after. */
 export type AffixMode = "prepend" | "append";
@@ -309,8 +313,10 @@ function configString(config: Record<string, unknown>, key: string): string {
 // A path pin is optional and comes first: the node's target, ahead of the
 // values it takes. It is `path`, or `folder` on a Generate node, whose
 // `path` output is the result and whose `folder` output hands the pin's
-// folder on: the pair beside the box share a name, as a loader's do.
+// folder on: the pair beside the box share a name, as a loader's do. Match
+// Documents' is `folder` too, as Parent Folder's output that feeds it is.
 const PATH_PORT = "path";
+const FOLDER_PORT = "folder";
 
 function withPathInput(
   definition: FlowNodeTypeDefinition,
@@ -512,6 +518,39 @@ const loadClass: FlowNodeTypeDefinition = {
     outputs: loadClassBase.outputs,
   }),
 };
+
+/** The documents under a folder a text names (matchDocumentsNode.ts),
+ * subfolders included. The grant is a read of every document there, not
+ * of their names alone, so reading a document's own aliases later asks for
+ * nothing new. The match runs on the host, so a name the text doesn't use
+ * never reaches the run. */
+const matchDocuments = withPathInput(
+  {
+    type: MATCH_DOCUMENTS_NODE_TYPE,
+    label: "Match Documents",
+    description: "The documents a text names, matched by name in a folder.",
+    category: "Data",
+    keywords: ["glossary", "names", "aliases", "mentions", "characters", "world", "find", "lookup", "screenplay"],
+    version: "1.0",
+    inputs: [textPort("text")],
+    outputs: [
+      objectPort("documents", "One entry per document, in the order the text first names them."),
+      numberPort("count"),
+    ],
+    configFields: [],
+    configKeys: ["folderPath"],
+    inputWidgets: [{ portId: "text", type: "text", placeholder: "A text that names them" }],
+    capabilityFor: (config) => {
+      const path = configString(config, "folderPath");
+      return path ? { type: "readDocuments", path } : undefined;
+    },
+  },
+  "folderPath",
+  "documents",
+  "The folder whose documents are matched, subfolders included.",
+  undefined,
+  FOLDER_PORT,
+);
 
 /** Draws its rows as a chart, and passes them through as the Show nodes do.
  * Its config is a ChartSpec (types.ts); the editor renders it as pickers over
@@ -964,9 +1003,6 @@ export function seedForTake(seed: string | undefined, take: number): number | un
   return seed && /^\d+$/.test(seed) ? Number(seed) + take - 1 : undefined;
 }
 
-// The Generate nodes' path pin, and the output handing that folder on, one
-// name for both.
-const FOLDER_PORT = "folder";
 const RESULTS_FOLDER = "The folder for results, in the space or a library.";
 const RESULTS_FOLDER_OUTPUT = textPort(
   FOLDER_PORT,
@@ -1827,6 +1863,7 @@ const REGISTERED = {
   loadRandomRow,
   loadTableRows,
   loadClass,
+  matchDocuments,
   makeObject,
   addRow,
   updateRow,
@@ -2282,6 +2319,7 @@ type WiredCapability =
   | FlowGenerateImageCapability
   | FlowGenerateVideoCapability
   | FlowReadClassCapability
+  | FlowReadDocumentsCapability
   | FlowSendContextCapability;
 
 const WIRED_KEY_TYPES: Record<string, WiredPin> = {
@@ -2290,6 +2328,7 @@ const WIRED_KEY_TYPES: Record<string, WiredPin> = {
   generateImage: "generateImage",
   generateVideo: "generateVideo",
   readClass: "class",
+  readDocuments: "documents",
   sendContext: "context",
 };
 
@@ -2318,13 +2357,14 @@ export function wiredCapability(
   if (kind === "write") return { type: "writeDocument", path };
   if (kind === "read") return { type: "readFile", path };
   if (kind === "class") return { type: "readClass", path };
+  if (kind === "documents") return { type: "readDocuments", path };
   return { type: kind, path };
 }
 
 /** `wiredCapability` for a key as it is granted: `readFile:<address>`,
  * `writeDocument:<address>`, `generateImage:<address>`,
- * `generateVideo:<address>`, `readClass:<address>` or
- * `sendContext:<address>`. */
+ * `generateVideo:<address>`, `readClass:<address>`,
+ * `readDocuments:<address>` or `sendContext:<address>`. */
 export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string): WiredCapability | undefined {
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;

@@ -35,6 +35,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       writeTable: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
+      matchDocuments: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 2, height: 2 }),
@@ -515,7 +516,7 @@ describe("Current Document's path", () => {
 });
 
 describe("the pins", () => {
-  it("are one optional text input on every path-taking node, named path but on a Generate node", () => {
+  it("are one optional text input on every path-taking node, named path but on a Generate node and Match Documents", () => {
     const pins = Object.values(FLOW_NODE_REGISTRY)
       .filter((definition) => definition.pathInput)
       .map((definition) => [definition.type, definition.pathInput?.portId, definition.pathInput?.configKey]);
@@ -523,6 +524,7 @@ describe("the pins", () => {
       ["loadRandomRow", "path", "tablePath"],
       ["loadTableRows", "path", "tablePath"],
       ["loadClass", "path", "classPath"],
+      ["matchDocuments", "folder", "folderPath"],
       ["addRow", "path", "tablePath"],
       ["updateRow", "path", "tablePath"],
       ["writeTable", "path", "folderPath"],
@@ -665,6 +667,29 @@ describe("wired path access", () => {
     ).toEqual([
       { type: "readClass", path: "space:tools/world.class.html" },
       { type: "readClass", path: "space:x.class.html", wired: true },
+    ]);
+  });
+
+  it("asks a wired folder for the documents under it, which no read of the folder covers", () => {
+    const g: FlowGraph = {
+      nodes: [
+        { ...node("matchDocuments", { folderPath: "story/world" }), id: "stored" },
+        { ...node("matchDocuments"), id: "wired" },
+      ],
+      edges: [edge("wired", "folder")],
+    };
+    const access = wiredPathAccess(g);
+    expect([...access]).toEqual(["documents"]);
+    expect(wiredCapability(access, "documents", "space:story/world")).toEqual({
+      type: "readDocuments",
+      path: "space:story/world",
+    });
+    expect(wiredCapabilityOfKey(access, "readFile:space:story/world")).toBeUndefined();
+    expect(
+      flowPermissionRows(g, ["readDocuments:space:tools/story/world", "readDocuments:space:cast"], "tools/f.flow.html"),
+    ).toEqual([
+      { type: "readDocuments", path: "space:tools/story/world" },
+      { type: "readDocuments", path: "space:cast", wired: true },
     ]);
   });
 

@@ -1,3 +1,4 @@
+import { createGlossaryIndex, resolveGlossaryName } from "../../src/protocol/glossaryNames.ts";
 import { isPathDestination, noteLinks } from "../../src/protocol/markdownLinks.ts";
 import type { NameIndex } from "../../src/protocol/nameIndex.ts";
 import {
@@ -31,7 +32,7 @@ import {
   isCanvasFile,
   isMarkdownFile,
 } from "../../src/protocol/types.ts";
-import { createWorldIndex, resolveWorldName, worldFolder } from "../../src/protocol/worldNames.ts";
+import { worldFolder } from "../../src/protocol/worldNames.ts";
 import type { PathNames } from "../lib/pathLabel.ts";
 import type { LinkLead } from "../markdownRender.ts";
 import {
@@ -607,12 +608,12 @@ export function worldNameResolver(docPath: string): ((name: string) => string | 
   const names = library ? listingNames(library) : namesOf(currentTree);
   let world = names.worlds.get(folder);
   if (!world) {
-    world = createWorldIndex(names.files, folder);
+    world = createGlossaryIndex(names.files, folder);
     names.worlds.set(folder, world);
   }
   const index = world;
   return (name) => {
-    const found = resolveWorldName(index, name);
+    const found = resolveGlossaryName(index, name);
     return found === undefined ? undefined : formatRootedPath({ root, path: found });
   };
 }

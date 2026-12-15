@@ -2485,6 +2485,18 @@ describe("the placeholders a card offers", () => {
   });
 });
 
+describe("a Match Documents card", () => {
+  it("takes its folder by a drag that asks for nothing, and its text in a box", () => {
+    const { cards, deps } = setup();
+    const flowNode = node("matchDocuments");
+    const el = cards.build(flowNode);
+    expect(el.querySelector(".flow-node-config")?.textContent).toContain("Drag the folder to match in here");
+    const text = el.querySelector<HTMLInputElement>(".flow-port-row .form-input");
+    expect(text?.placeholder).toBe("A text that names them");
+    expect(deps.ensureCapability).not.toHaveBeenCalled();
+  });
+});
+
 describe("a node's color", () => {
   const color = (el: HTMLElement) => el.style.getPropertyValue("--node-color");
   const firstSwatch = () => document.querySelector<HTMLButtonElement>(".color-picker-swatch") as HTMLButtonElement;

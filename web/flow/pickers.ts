@@ -166,7 +166,8 @@ export interface Pickers {
   createLoadRandomRowPicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker;
   createLoadNotePicker(node: FlowNodeInstance): PathPicker;
   createWriteNotePicker(node: FlowNodeInstance): PathPicker;
-  createWriteFolderPicker(node: FlowNodeInstance): PathPicker;
+  // A folder by a drag, with `hint` saying what the node does with it.
+  createFolderDropPicker(node: FlowNodeInstance, hint: string): PathPicker;
   createOpenToSidePicker(node: FlowNodeInstance): PathPicker;
   createLoadTableRowsPicker(node: FlowNodeInstance): PathPicker;
   createClassPicker(node: FlowNodeInstance, chosen: () => void): ClassPicker;
@@ -1252,14 +1253,15 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: target.elements[0] };
   }
 
-  // The folder a Write Folder Note's notes or a Write Table's Tables go into,
-  // by a drag of a space folder. The drag isn't consent to write: the run
-  // asks, naming the folder, the first time it would.
-  function createWriteFolderPicker(node: FlowNodeInstance): PathPicker {
+  // The folder a Write Folder Note's notes or a Write Table's Tables go
+  // into, or the one a Match Documents reads, by a drag of a space folder.
+  // The drag isn't consent: one drag can't consent to a set of files, so the
+  // run asks, naming the folder, the first time it would use it.
+  function createFolderDropPicker(node: FlowNodeInstance, hint: string): PathPicker {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-config";
 
-    const target = createSpaceDropTarget("folder", "Drag the folder to write into here", deps);
+    const target = createSpaceDropTarget("folder", hint, deps);
     target.setPath(typeof node.config.folderPath === "string" ? node.config.folderPath : "");
     clearsTo(node, target, () => delete node.config.folderPath);
 
@@ -1802,7 +1804,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     createFolderPicker,
     createRowSelect: (node) => createRowSelect(node),
     createFolderSelect: (node) => createFolderSelect(node),
-    createWriteFolderPicker,
+    createFolderDropPicker,
     createGenerationPicker,
     createGetFieldPicker,
     createChartPicker,

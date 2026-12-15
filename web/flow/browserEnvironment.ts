@@ -34,6 +34,7 @@ import {
   sandboxGenerateObjects,
   sandboxGenerateOptions,
   sandboxGenerateVideo,
+  sandboxMatchDocuments,
   sandboxRead,
   sandboxUpdateRow,
   sandboxWrite,
@@ -152,6 +153,7 @@ async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: 
 const browserSandbox: SandboxPort = {
   read: sandboxRead,
   classRows: sandboxClassRows,
+  matchDocuments: sandboxMatchDocuments,
   write: sandboxWrite,
   addRow: sandboxAddRow,
   updateRow: sandboxUpdateRow,

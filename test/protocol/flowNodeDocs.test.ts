@@ -135,7 +135,7 @@ function parseConfigKeys(text: string): string[] {
 }
 
 const CAPABILITY =
-  /\b(readCurrentDocument|readFile|readClass|writeDocument|generateImage|generateVideo|generateText)\b(?:\(`(\w+)`\))?/g;
+  /\b(readCurrentDocument|readFile|readClass|readDocuments|writeDocument|generateImage|generateVideo|generateText)\b(?:\(`(\w+)`\))?/g;
 const FIELDS = ["Inputs", "Outputs", "Config", "Capability", "Action"];
 const entries = parseEntries(DOC);
 const typeOf = (entry: Entry) => /^`(\w+)`$/.exec(entry.heading)?.[1];

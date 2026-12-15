@@ -4,8 +4,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
+import { createGlossaryIndex, resolveGlossaryName } from "../../src/protocol/glossaryNames.ts";
 import { localDay } from "../../src/protocol/localDay.ts";
-import { createWorldIndex, findWorldNames, resolveWorldName, worldFolder } from "../../src/protocol/worldNames.ts";
+import { findWorldNames, worldFolder } from "../../src/protocol/worldNames.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
 // POST /api/space/create-from-template, over real HTTP against its own space,
@@ -240,9 +241,9 @@ describe("API contract — Pragma's own templates", () => {
     const files = ["README.md", "scenes/Opening.fountain", "world/Protagonist.md"].map((file) => `Forbidden/${file}`);
     const blocks = (folder: string) => (folder === "Forbidden" ? pragma : undefined);
     const folder = worldFolder(blocks, "Forbidden/scenes/Opening.fountain") ?? "";
-    const world = createWorldIndex(files, folder);
+    const world = createGlossaryIndex(files, folder);
     const cue = opening.split("\n").find((line) => /^[A-Z ]+$/.test(line)) ?? "";
-    expect(findWorldNames(cue, "character", (name) => resolveWorldName(world, name))).toEqual([
+    expect(findWorldNames(cue, "character", (name) => resolveGlossaryName(world, name))).toEqual([
       { from: 0, to: cue.length, path: "Forbidden/world/Protagonist.md" },
     ]);
   });

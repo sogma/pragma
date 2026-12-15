@@ -440,7 +440,7 @@ describe("pickers", () => {
   it("the Write Folder Note picker takes a space folder by a drag, which grants nothing", () => {
     const { deps, pickers } = setup();
     const folderNode = node("writeFolderNote");
-    const zone = zoneOf(pickers.createWriteFolderPicker(folderNode).el);
+    const zone = zoneOf(pickers.createFolderDropPicker(folderNode, "Drag the folder to write into here").el);
     drop(zone, "notes/a.md");
     expect(zone.textContent).toBe("Not a folder: notes/a.md");
     drop(zone, "lib:footage");

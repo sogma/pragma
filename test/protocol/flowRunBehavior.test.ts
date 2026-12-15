@@ -70,6 +70,7 @@ function traced(overrides: Partial<NodeExecutionContext> = {}) {
       };
     }) as never,
     classRows: call("classRows", async () => undefined) as never,
+    matchDocuments: call("matchDocuments", async () => undefined) as never,
     generateVideo: call("generateVideo", async () => undefined) as never,
   };
   const context: NodeExecutionContext = {

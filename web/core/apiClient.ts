@@ -162,6 +162,8 @@ import type {
   SandboxGenerateVideoRequestBody,
   SandboxGrantRequestBody,
   SandboxKind,
+  SandboxMatchDocumentsRequestBody,
+  SandboxMatchDocumentsResponse,
   SandboxReadRequestBody,
   SandboxReadResult,
   SandboxUnattendedRequestBody,
@@ -1650,6 +1652,19 @@ export async function sandboxClassRows(
       ...(run !== undefined ? { run } : {}),
     } satisfies SandboxClassRowsRequestBody,
     fallback: "Couldn't read the Class",
+  });
+}
+
+export async function sandboxMatchDocuments(
+  kind: SandboxKind,
+  path: string,
+  targetPath: string,
+  text: string,
+): Promise<SandboxMatchDocumentsResponse> {
+  return request<SandboxMatchDocumentsResponse>("/api/sandbox/match-documents", {
+    method: "POST",
+    body: { kind, path, targetPath, text } satisfies SandboxMatchDocumentsRequestBody,
+    fallback: "Couldn't match the documents",
   });
 }
 

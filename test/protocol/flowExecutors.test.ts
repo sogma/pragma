@@ -36,6 +36,7 @@ function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionCo
       writeTable: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
+      matchDocuments: vi.fn(),
       generateVideo: vi.fn(),
     },
     decodeImageDimensions: async () => ({ width: 2, height: 2 }),
@@ -906,6 +907,82 @@ describe("Load Table and Chart", () => {
     });
   });
 
+  describe("matchDocuments", () => {
+    const matchDocuments = (config: Record<string, unknown>): FlowNodeInstance => ({
+      id: "matchDocuments-1",
+      type: "matchDocuments",
+      position: { x: 0, y: 0 },
+      config,
+    });
+    const answer = {
+      documents: [
+        { name: "LINA", path: "/story/world/characters/Lina.md" },
+        { name: "Vostok Station", path: "/story/world/places/Vostok Station.table.html" },
+      ],
+    };
+
+    it("asks for the folder, sends the typed text with its dates filled, and hands on each document as a record", async () => {
+      const found = vi.fn(async () => answer);
+      const ensureCapability = vi.fn(async () => true);
+      const base = context();
+      const outputs = await NODE_EXECUTORS.matchDocuments(
+        matchDocuments({ folderPath: "story/world", text: "LINA at Vostok Station, {{$date}}" }),
+        {},
+        context({ ensureCapability, sandbox: { ...base.sandbox, matchDocuments: found } }),
+      );
+      expect(ensureCapability).toHaveBeenCalledWith({ type: "readDocuments", path: "story/world" });
+      expect(found).toHaveBeenCalledWith(
+        "flow",
+        "picture.flow.html",
+        "story/world",
+        "LINA at Vostok Station, 2026-11-09",
+      );
+      expect(outputs).toEqual({
+        documents: {
+          type: "object",
+          value: [
+            { name: "LINA", "file.name": "Lina", "file.kind": "Note", "file.path": "/story/world/characters/Lina.md" },
+            {
+              name: "Vostok Station",
+              "file.name": "Vostok Station",
+              "file.kind": "Table",
+              "file.path": "/story/world/places/Vostok Station.table.html",
+            },
+          ],
+        },
+        count: { type: "number", value: 2 },
+      });
+    });
+
+    it("asks for a wired folder as wired, and matches nothing when refused", async () => {
+      const found = vi.fn(async () => answer);
+      const ensureCapability = vi.fn(async () => false);
+      const base = context();
+      await expect(
+        NODE_EXECUTORS.matchDocuments(
+          matchDocuments({ folderPath: "stored" }),
+          { folder: { type: "text", value: "/story/world/" }, text: { type: "text", value: "Lina" } },
+          context({ ensureCapability, sandbox: { ...base.sandbox, matchDocuments: found } }),
+        ),
+      ).rejects.toThrow('Permission denied to read the documents under "space:story/world"');
+      expect(ensureCapability).toHaveBeenCalledWith({
+        type: "readDocuments",
+        path: "space:story/world",
+        wired: true,
+      });
+      expect(found).not.toHaveBeenCalled();
+    });
+
+    it("fails with no folder, dragged or wired", async () => {
+      await expect(NODE_EXECUTORS.matchDocuments(matchDocuments({}), {}, context())).rejects.toThrow(
+        "Drag the folder to match in onto this node",
+      );
+      await expect(
+        NODE_EXECUTORS.matchDocuments(matchDocuments({}), { folder: { type: "text", value: " " } }, context()),
+      ).rejects.toThrow("Nothing reached its folder input");
+    });
+  });
+
   it("passes its rows through once the columns it charts exist", async () => {
     const value = [{ Scene: "One", Takes: "3" }];
     expect(await chart({ x: "Scene", y: "Takes" }, value)).toEqual(rows(value));
@@ -1276,6 +1353,7 @@ describe("Write Note", () => {
       writeTable: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
+      matchDocuments: vi.fn(),
       generateVideo: vi.fn(),
     };
     const outputs = await NODE_EXECUTORS.writeNote(
@@ -1302,6 +1380,7 @@ describe("Write Note", () => {
       writeTable: vi.fn(),
       generateImage: vi.fn(),
       classRows: vi.fn(),
+      matchDocuments: vi.fn(),
       generateVideo: vi.fn(),
     };
     const denied = context({ sandbox, ensureCapability: vi.fn(async () => false) });
@@ -1343,6 +1422,7 @@ describe("Write Folder Note", () => {
     writeTable: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
+    matchDocuments: vi.fn(),
     generateVideo: vi.fn(),
   });
   const say = (value: string) => ({ type: "text" as const, value });
@@ -1633,6 +1713,7 @@ describe("Add Row", () => {
     writeTable: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
+    matchDocuments: vi.fn(),
     generateVideo: vi.fn(),
   });
   const row = (value: unknown) => ({ type: "object" as const, value });
@@ -1742,6 +1823,7 @@ describe("Update Row", () => {
     writeTable: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
+    matchDocuments: vi.fn(),
     generateVideo: vi.fn(),
   });
   const object = (value: unknown) => ({ type: "object" as const, value });
@@ -1884,6 +1966,7 @@ describe("the Generate Image node", () => {
           writeTable: vi.fn(),
           generateImage,
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
         ensureCapability,
@@ -1995,6 +2078,7 @@ describe("the Generate Image node", () => {
           writeTable: vi.fn(),
           generateImage,
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
         report,
@@ -2027,6 +2111,7 @@ describe("the Generate Image node", () => {
           writeTable: vi.fn(),
           generateImage,
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2080,6 +2165,7 @@ describe("the Generate Image node", () => {
           writeTable: vi.fn(),
           generateImage,
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2160,6 +2246,7 @@ describe("the Generate Image node", () => {
           writeTable: vi.fn(),
           generateImage,
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2356,6 +2443,7 @@ describe("the Generate Text node's images", () => {
           writeTable: vi.fn(),
           generateImage: vi.fn(),
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2405,6 +2493,7 @@ describe("the Generate Text node's images", () => {
           writeTable: vi.fn(),
           generateImage: vi.fn(),
           classRows: vi.fn(),
+          matchDocuments: vi.fn(),
           generateVideo: vi.fn(),
         },
       }),
@@ -2612,6 +2701,7 @@ describe("a text generation as it settles", () => {
     writeTable: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
+    matchDocuments: vi.fn(),
     generateVideo: vi.fn(),
   });
 
@@ -2689,6 +2779,7 @@ describe("the Generate Video node", () => {
     writeTable: vi.fn(),
     generateImage: vi.fn(),
     classRows: vi.fn(),
+    matchDocuments: vi.fn(),
     generateVideo,
   });
 

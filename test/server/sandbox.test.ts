@@ -20,6 +20,7 @@ import {
   performSandboxAddRow,
   performSandboxAddToNote,
   performSandboxClassRows,
+  performSandboxMatchDocuments,
   performSandboxRead,
   performSandboxUpdateRow,
   performSandboxWrite,
@@ -1411,6 +1412,91 @@ describe("reading a Class", () => {
 
     await grantCapability(space, flow.subject, "readClass:space:notes/a.md");
     expect(await statusOf(performSandboxClassRows(space, flow, "/notes/a.md", query))).toBe(400);
+  });
+});
+
+describe("matching documents in a folder", () => {
+  const FLOW_PATH = "tools/cast.flow.html";
+  const castFlow = (folderWired = false) =>
+    serializeFlowFile({
+      version: "1.0",
+      name: "Cast",
+      graph: {
+        nodes: [
+          { id: "src", type: "prompt", position: { x: 0, y: 0 }, config: { text: "x" } },
+          {
+            id: "match",
+            type: "matchDocuments",
+            position: { x: 0, y: 0 },
+            config: folderWired ? {} : { folderPath: "../story/world" },
+          },
+        ],
+        edges: folderWired
+          ? [{ id: "e1", source: "src", sourcePort: "text", target: "match", targetPort: "folder" }]
+          : [],
+      },
+    });
+  const doc = () => readSandboxDocument(space, "flow", FLOW_PATH);
+  const TEXT = "Lina's hands shake.\nThe VOSTOK STATION hums, and Marcus waits.\nLina again, and Stone.";
+
+  beforeEach(() => {
+    mkdirSync(path.join(space, "tools"), { recursive: true });
+    mkdirSync(path.join(space, "story", "world", "characters"), { recursive: true });
+    mkdirSync(path.join(space, "story", "world", "places"), { recursive: true });
+    writeFileSync(path.join(space, "story", "world", "characters", "Lina.md"), "# Lina\n");
+    writeFileSync(path.join(space, "story", "world", "characters", "Lina.png"), PNG);
+    writeFileSync(
+      path.join(space, "story", "world", "characters", "Marcus.md"),
+      "---\nvisibility: private\n---\n# M\n",
+    );
+    writeFileSync(path.join(space, "story", "world", "places", "Vostok Station.table.html"), TABLE);
+    writeFileSync(path.join(space, "story", "world", "places", "Stone.md"), "# One stone\n");
+    writeFileSync(path.join(space, "story", "world", "characters", "Stone.md"), "# Another\n");
+  });
+
+  it("answers the documents the text names once the folder is granted, subfolders included", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), castFlow());
+    const flow = await doc();
+    expect(await statusOf(performSandboxMatchDocuments(space, flow, "../story/world", TEXT))).toBe(403);
+
+    await grantCapability(space, flow.subject, "readDocuments:space:story/world");
+    // The picture beside Lina's note never makes her name ambiguous, the
+    // private Marcus is left out, and the two Stones match neither.
+    expect(await performSandboxMatchDocuments(space, flow, "../story/world", TEXT)).toEqual({
+      documents: [
+        { name: "Lina", path: "/story/world/characters/Lina.md" },
+        { name: "VOSTOK STATION", path: "/story/world/places/Vostok Station.table.html" },
+      ],
+    });
+    expect((await performSandboxMatchDocuments(space, flow, "/story/world", "Lina")).documents).toHaveLength(1);
+  });
+
+  it("reads only the folder it declares, never one above or beside it", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), castFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readDocuments:space:story/world");
+    for (const target of ["/story", "/story/world/characters", "/notes"]) {
+      expect(await statusOf(performSandboxMatchDocuments(space, flow, target, TEXT)), target).toBe(400);
+    }
+  });
+
+  it("matches a wired folder a user allowed, and fails one that isn't a folder", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), castFlow(true));
+    const flow = await doc();
+    expect([...flow.wired]).toEqual(["documents"]);
+    expect(declaresCapability(flow, "readDocuments:space:story/world/characters")).toBe(true);
+    expect(await statusOf(performSandboxMatchDocuments(space, flow, "/story/world/characters", TEXT))).toBe(403);
+
+    await grantCapability(space, flow.subject, "readDocuments:space:story/world/characters");
+    expect((await performSandboxMatchDocuments(space, flow, "/story/world/characters", TEXT)).documents).toEqual([
+      { name: "Lina", path: "/story/world/characters/Lina.md" },
+      { name: "Stone", path: "/story/world/characters/Stone.md" },
+    ]);
+
+    await grantCapability(space, flow.subject, "readDocuments:space:notes/a.md");
+    expect(await statusOf(performSandboxMatchDocuments(space, flow, "/notes/a.md", TEXT))).toBe(400);
+    await grantCapability(space, flow.subject, "readDocuments:space:gone");
+    expect(await statusOf(performSandboxMatchDocuments(space, flow, "/gone", TEXT))).toBe(404);
   });
 });
 

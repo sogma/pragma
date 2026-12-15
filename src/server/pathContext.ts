@@ -6,6 +6,7 @@
 import path from "node:path";
 import type { RootPathsResponse } from "../protocol/api.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
+import { createGlossaryIndex, resolveGlossaryName } from "../protocol/glossaryNames.ts";
 import { findMarkdownReferences, noteLinks } from "../protocol/markdownLinks.ts";
 import { createNameIndex, projectFolder } from "../protocol/nameIndex.ts";
 import {
@@ -36,7 +37,7 @@ import {
   isMarkdownFile,
   rasterImageMediaTypeForPath,
 } from "../protocol/types.ts";
-import { createWorldIndex, resolveWorldName, worldFilesNamed, worldFolder } from "../protocol/worldNames.ts";
+import { worldFilesNamed, worldFolder } from "../protocol/worldNames.ts";
 import { readLibraries } from "./libraries.ts";
 import { headingsPast, type MarkdownOutline, type MarkdownSection, outlineOf } from "./markdownSections.ts";
 import { pathIndexOnDisk } from "./rootedFiles.ts";
@@ -377,8 +378,8 @@ export function filesNamedBy(
   if (isFountainFile(filePath)) {
     const folder = worldFolder((scope) => listing.settings?.[scope], filePath);
     if (folder === undefined) return [];
-    const world = createWorldIndex(listing.files, folder);
-    return worldFilesNamed(source, (name) => resolveWorldName(world, name));
+    const world = createGlossaryIndex(listing.files, folder);
+    return worldFilesNamed(source, (name) => resolveGlossaryName(world, name));
   }
   if (!isMarkdownFile(filePath)) return [];
   const docDir = formatRootedPath({ root, path: dirnameOf(filePath) });

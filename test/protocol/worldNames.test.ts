@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { settledToken } from "../../src/protocol/fountainElements.ts";
+import { createGlossaryIndex, resolveGlossaryName } from "../../src/protocol/glossaryNames.ts";
 import {
-  createWorldIndex,
   findWorldNames,
-  resolveWorldName,
   type WorldNameLine,
   worldFilesNamed,
   worldFolder,
@@ -39,8 +38,8 @@ const blocksOf =
 function resolverFor(docPath: string): (name: string) => string | undefined {
   const folder = worldFolder(blocksOf(SETTINGS), docPath);
   if (folder === undefined) throw new Error(`${docPath} has no world`);
-  const world = createWorldIndex(SPACE, folder);
-  return (name) => resolveWorldName(world, name);
+  const world = createGlossaryIndex(SPACE, folder);
+  return (name) => resolveGlossaryName(world, name);
 }
 
 // Each linked name as `text → file name`, in line order.
@@ -100,42 +99,42 @@ describe("a screenplay's world", () => {
   });
 
   it("holds only files under that folder, so a same-named note elsewhere never links", () => {
-    const world = createWorldIndex(SPACE, "projects/forbidden/world");
-    expect(resolveWorldName(world, "LINA")).toBe("projects/forbidden/world/characters/Lina.md");
+    const world = createGlossaryIndex(SPACE, "projects/forbidden/world");
+    expect(resolveGlossaryName(world, "LINA")).toBe("projects/forbidden/world/characters/Lina.md");
   });
 
   it("matches the folder whatever its case", () => {
-    const world = createWorldIndex(SPACE, "projects/forbidden/World");
-    expect(resolveWorldName(world, "lina")).toBe("projects/forbidden/world/characters/Lina.md");
+    const world = createGlossaryIndex(SPACE, "projects/forbidden/World");
+    expect(resolveGlossaryName(world, "lina")).toBe("projects/forbidden/world/characters/Lina.md");
   });
 
   it("strips a compound extension from a file's name", () => {
-    expect(resolveWorldName(createWorldIndex(SPACE, "projects/forbidden/world"), "BOX")).toBe(
+    expect(resolveGlossaryName(createGlossaryIndex(SPACE, "projects/forbidden/world"), "BOX")).toBe(
       "projects/forbidden/world/props/Box.table.html",
     );
   });
 
   it("leaves a name two files share unlinked", () => {
-    expect(resolveWorldName(createWorldIndex(SPACE, "projects/other/world"), "TWIN")).toBeUndefined();
+    expect(resolveGlossaryName(createGlossaryIndex(SPACE, "projects/other/world"), "TWIN")).toBeUndefined();
   });
 
   it("leaves out media, so a picture beside its note never shares the note's name", () => {
-    const world = createWorldIndex(
+    const world = createGlossaryIndex(
       [...SPACE, "projects/forbidden/world/characters/Lina.JPG", "projects/forbidden/world/props/Stone.mp4"],
       "projects/forbidden/world",
     );
-    expect(resolveWorldName(world, "LINA")).toBe("projects/forbidden/world/characters/Lina.md");
-    expect(resolveWorldName(world, "STONE")).toBeUndefined();
+    expect(resolveGlossaryName(world, "LINA")).toBe("projects/forbidden/world/characters/Lina.md");
+    expect(resolveGlossaryName(world, "STONE")).toBeUndefined();
   });
 });
 
 describe("a world beside its LUTs", () => {
   it("leaves out a LUT, so a look named for a place never unlinks the place's note", () => {
-    const world = createWorldIndex(
+    const world = createGlossaryIndex(
       [...SPACE, "projects/forbidden/world/characters/Lina.cube"],
       "projects/forbidden/world",
     );
-    expect(resolveWorldName(world, "LINA")).toBe("projects/forbidden/world/characters/Lina.md");
+    expect(resolveGlossaryName(world, "LINA")).toBe("projects/forbidden/world/characters/Lina.md");
   });
 });
 

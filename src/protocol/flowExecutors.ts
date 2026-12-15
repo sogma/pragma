@@ -25,6 +25,7 @@ import type {
   GenerationCost,
   ReferenceImagePayload,
   SandboxKind,
+  SandboxMatchDocumentsResponse,
   SandboxReadResult,
   SandboxUpdateRowRequestBody,
   TakeAsked,
@@ -64,6 +65,7 @@ import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
 import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClassNode.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
+import { matchedDocument } from "./matchDocumentsNode.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
 import { embedPromptImages } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, renumberMentions } from "./referenceMentions.ts";
@@ -121,6 +123,13 @@ export interface SandboxPort {
   canvasLayers?(kind: SandboxKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
   // A Class's rows as `query` keeps them, each as text.
   classRows(kind: SandboxKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
+  // The documents under a folder, subfolders included, that `text` names.
+  matchDocuments(
+    kind: SandboxKind,
+    path: string,
+    targetPath: string,
+    text: string,
+  ): Promise<SandboxMatchDocumentsResponse>;
   write(kind: SandboxKind, path: string, targetPath: string, content: string): Promise<void>;
   // One row onto a Table, its cells by column id; a column left out gets what
   // a new row gets.
@@ -924,6 +933,29 @@ const loadClass: NodeExecutor = async (node, inputs, context) => {
     row: { type: "object", value: first ?? {} },
     path: { type: "text", value: first?.["file.path"] ?? "" },
     count: { type: "number", value: found.matched },
+  };
+};
+
+// The folder is matched on the host, behind its grant: only the documents
+// the text names come back.
+const matchDocuments: NodeExecutor = async (node, inputs, context) => {
+  const { path: folderPath, wired } = nodePath(node, inputs, context);
+  if (!folderPath) {
+    throw new Error(wired ? "Nothing reached its folder input" : "Drag the folder to match in onto this node");
+  }
+  const text = resolveTextInput(inputs, node, "text", context);
+  const asked: FlowCapabilityDeclaration = {
+    type: "readDocuments",
+    path: folderPath,
+    ...(wired ? { wired: true } : {}),
+  };
+  if (!(await context.ensureCapability(asked))) {
+    throw new Error(`Permission denied to read the documents under "${folderPath}"`);
+  }
+  const { documents } = await context.sandbox.matchDocuments("flow", context.flowPath, folderPath, text);
+  return {
+    documents: { type: "object", value: documents.map(matchedDocument) },
+    count: { type: "number", value: documents.length },
   };
 };
 
@@ -1972,6 +2004,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadRandomRow,
   loadTableRows,
   loadClass,
+  matchDocuments,
   makeObject,
   addRow,
   updateRow,
