@@ -33,6 +33,7 @@ import {
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { createEntryIcon, el, iconButton } from "../lib/dom.ts";
+import type { ChipTarget } from "../lib/fileChip.ts";
 import { attachMentionSuggestions, type MentionOffer } from "../lib/mentionSuggestions.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { RegionEditing } from "../lib/regionLayer.ts";
@@ -50,8 +51,9 @@ type Held = (
 ) & { id: number; regions: { id: number; region: PictureRegion }[] };
 
 /** What a chip opens: its picture, over the editor, with the regions it
- * edits there when it is going with the turn. And what a refusal opens: the
- * Properties of a library the copilot can't see. */
+ * edits there when it is going with the turn; an entry's file chip menu on a
+ * right-click. And what a refusal opens: the Properties of a library the
+ * copilot can't see. */
 export interface AttachmentOpen {
   /** One the chat keeps. */
   chatImage(image: ChatImageRef, regions?: RegionEditing): void;
@@ -61,6 +63,8 @@ export interface AttachmentOpen {
   pictures(pictures: readonly LocalPicture[], index: number, regions?: RegionsAt): void;
   /** A library's Properties, opened on the copilot's access to it. */
   library(row: LibraryRow): void;
+  /** The file chip menu, at the right-click. */
+  menu(at: { x: number; y: number }, target: ChipTarget): void;
 }
 
 /** The button beside a line saying the copilot can't see a library, which
@@ -151,11 +155,27 @@ function pictureChip(src: string, mention: string, named: string): { box: HTMLEl
 // Where an entry's picture is shown from: a canvas's is its flattened one.
 const entryPictureUrl = (path: string) => (isCanvasFile(path) ? canvasPictureUrl(path) : rawFileUrl(path));
 
-// An entry's chip: a picture's, which opens it, or its path's.
-function entryChip(path: string, folder: boolean, mention: string | undefined, open: (path: string) => void) {
-  if (mention !== undefined) return opening(pictureChip(entryPictureUrl(path), mention, path).box, () => open(path));
+// An entry's chip: a picture's, which opens it, or its path's. A file from
+// outside the space names nothing to open, so only an entry's has a menu.
+function entryChip(
+  path: string,
+  folder: boolean,
+  mention: string | undefined,
+  open: Pick<AttachmentOpen, "entry" | "menu">,
+  remove?: () => void,
+): HTMLElement {
   const type = folder ? "directory" : "file";
-  return chip("chat-attached-entry", createPathLabel(path, pathNames, { type, compact: true, standalone: true }));
+  const box =
+    mention !== undefined
+      ? opening(pictureChip(entryPictureUrl(path), mention, path).box, () => open.entry(path))
+      : chip("chat-attached-entry", createPathLabel(path, pathNames, { type, compact: true, standalone: true }));
+  box.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const entry = folder ? { folder: path } : { file: path };
+    open.menu({ x: event.clientX, y: event.clientY }, remove ? { ...entry, remove } : entry);
+  });
+  return box;
 }
 
 // A file the chat keeps: an image's picture, or a text file's icon and name.
@@ -182,7 +202,7 @@ function keptChip(ref: ChatImageRef, mention: string | undefined, open: (image: 
 export function attachedRow(
   chat: string,
   attached: readonly ChatAttachment[],
-  open: Pick<AttachmentOpen, "chatImage" | "entry">,
+  open: Pick<AttachmentOpen, "chatImage" | "entry" | "menu">,
 ): HTMLElement {
   const row = el("div", "chat-attached sent");
   const mentions = attachmentMentions(attached);
@@ -191,7 +211,7 @@ export function attachedRow(
     const box =
       "file" in each
         ? keptChip({ chat, name: each.file }, image, (picture) => open.chatImage(picture))
-        : entryChip(each.path, each.folder === true, image, (path) => open.entry(path));
+        : entryChip(each.path, each.folder === true, image, open);
     row.append(regionCount(box, each.regions?.length ?? 0));
   }
   return row;
@@ -313,14 +333,15 @@ export function wireComposerAttachments(
     const byId = mentionsById();
     row.replaceChildren(
       ...held.map((thing) => {
-        const box = regionCount(heldChip(thing, byId.get(thing.id)), thing.regions.length);
-        const remove = iconButton("chat-attached-remove", `Remove ${nameOf(thing)}`);
-        remove.addEventListener("click", () => {
+        const remove = () => {
           changeMentions(() => held.splice(held.indexOf(thing), 1));
           if (thing.kind === "desktop" && thing.url) URL.revokeObjectURL(thing.url);
           input.focus();
-        });
-        box.append(remove);
+        };
+        const box = regionCount(heldChip(thing, byId.get(thing.id), remove), thing.regions.length);
+        const button = iconButton("chat-attached-remove", `Remove ${nameOf(thing)}`);
+        button.addEventListener("click", remove);
+        box.append(button);
         return box;
       }),
     );
@@ -338,9 +359,11 @@ export function wireComposerAttachments(
   }
 
   // A thing's chip, `mention` a picture's.
-  function heldChip(thing: Held, mention: string | undefined): HTMLElement {
-    if (thing.kind === "entry")
-      return entryChip(thing.path, thing.folder, mention, (path) => open.entry(path, editingOf(thing)));
+  function heldChip(thing: Held, mention: string | undefined, remove: () => void): HTMLElement {
+    if (thing.kind === "entry") {
+      const opens = { entry: (path: string) => open.entry(path, editingOf(thing)), menu: open.menu };
+      return entryChip(thing.path, thing.folder, mention, opens, remove);
+    }
     if (mention === undefined) {
       const name = nameOf(thing);
       return chip("chat-attached-file", fileIcon(name), el("span", "chat-attached-name", name));

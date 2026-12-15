@@ -11,6 +11,7 @@ import {
 import { DRAGGED_ENTRY_TYPE } from "../../../web/core/paths.ts";
 import type { WritePathOptions } from "../../../web/core/spaceTree.ts";
 import { createPickers, type PickerDeps, type Pickers } from "../../../web/flow/pickers.ts";
+import { chipClearOf } from "../../../web/lib/fileChip.ts";
 import { drop, fakeDrag } from "../support/drag.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
 
@@ -235,11 +236,12 @@ describe("pickers", () => {
       el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
 
     contextMenuOn(chipOf(pickers.createLoadNotePicker(node("loadNote", { notePath: "space:notes/a.md" })).el));
-    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { file: "notes/a.md" }, expect.any(Function));
+    const clear = expect.any(Function);
+    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { file: "notes/a.md", clear });
     contextMenuOn(chipOf(pickers.createDropzone(node("loadImage", { imagePath: "lib:footage/sunset.png" })).el));
-    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { file: "lib:footage/sunset.png" }, expect.any(Function));
+    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { file: "lib:footage/sunset.png", clear });
     contextMenuOn(chipOf(pickers.createFolderPicker(node("loadFolderNote", { folderPath: "notes" })).el));
-    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { folder: "notes" }, expect.any(Function));
+    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { folder: "notes", clear });
 
     // An empty target names nothing, so the canvas's own handling stands.
     const empty = chipOf(pickers.createLoadTableRowsPicker(node("loadTableRows")).el);
@@ -250,7 +252,7 @@ describe("pickers", () => {
   // The Clear a chip hands its menu, as a right-click on the chip would.
   function chipClear(deps: PickerDeps, chip: Element): () => void {
     chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    const clear = vi.mocked(deps.openChipMenu).mock.lastCall?.[3];
+    const clear = chipClearOf(vi.mocked(deps.openChipMenu).mock.lastCall?.[2]);
     if (!clear) throw new Error("no Clear");
     return clear;
   }

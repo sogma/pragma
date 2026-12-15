@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COPY_PATH,
   COPY_PRAGMA_URL,
@@ -7,110 +7,16 @@ import {
   copyPathItem,
   installCopyPath,
 } from "../../../web/lib/copyPath.ts";
-import { createPathLabel } from "../../../web/lib/pathLabel.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
-import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus, type ResolvedMenuItem } from "../../../web/services/menus.ts";
-import { type ContextMenu, createContextMenu } from "../../../web/view/contextMenu.ts";
 
 const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-const names = (id: string) => new Map([["personas", "Personas"]]).get(id);
 
 const clipboard = { writeText: vi.fn(async (_text: string) => undefined) };
 Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
 
-let contextMenu: ContextMenu;
-
 beforeEach(() => {
-  document.body.replaceChildren();
   clipboard.writeText.mockClear();
-  // jsdom computes no user-select, so an element states its own in
-  // data-select, and the body stands for the interface's `none`.
-  vi.spyOn(window, "getComputedStyle").mockImplementation(
-    (element: Element) =>
-      ({
-        userSelect: (element as HTMLElement).dataset?.select ?? (element === document.body ? "none" : "auto"),
-      }) as unknown as CSSStyleDeclaration,
-  );
-  const commands = createCommands();
-  const keybindings = createKeybindings(commands, { mac: false });
-  const menus = createMenus(commands);
-  contextMenu = createContextMenu({ commands, menus, keybindings, context: () => context });
-});
-
-afterEach(() => {
-  contextMenu.dispose();
-  vi.restoreAllMocks();
-});
-
-function rightClick(target: Element): MouseEvent {
-  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 40 });
-  target.dispatchEvent(event);
-  return event;
-}
-
-const menu = () => document.querySelector<HTMLElement>(".context-menu");
-const rows = () => [...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])].map((row) => row.textContent);
-
-// A note in the chat: text that selects, with a path chip in it.
-function note(...parts: (string | Node)[]): HTMLElement {
-  const element = document.createElement("p");
-  element.dataset.select = "text";
-  element.append(...parts);
-  document.body.append(element);
-  return element;
-}
-
-describe("a path chip's right-click", () => {
-  it("copies the chip's whole path, however little of it shows, ahead of the text menu", async () => {
-    const chip = createPathLabel("notes/drafts/act-one/a.md", names, { compact: true, after: "." });
-    note("Applied edit to ", chip);
-
-    const event = rightClick(chip.querySelector(".path-label-name") as Element);
-    expect(event.defaultPrevented).toBe(true);
-    expect(menu()?.getAttribute("aria-label")).toBe("File");
-    expect(menu()?.querySelector(".has-submenu")?.firstChild?.textContent).toBe("Copy path");
-    expect(rows()).toEqual(["from space folder", "from system root"]);
-
-    menu()?.querySelector<HTMLElement>("[role=menuitem]")?.click();
-    await tick();
-    expect(clipboard.writeText).toHaveBeenCalledWith("notes/drafts/act-one/a.md");
-  });
-
-  it("names a folder as a folder, and a library's entry by its rooted path", async () => {
-    note(createPathLabel("notes/drafts", names, { type: "directory" }));
-    rightClick(document.querySelector(".path-label") as Element);
-    expect(menu()?.getAttribute("aria-label")).toBe("Folder");
-    menu()?.querySelector<HTMLElement>("[role=menuitem]")?.click();
-    await tick();
-    expect(clipboard.writeText).toHaveBeenLastCalledWith("notes/drafts");
-
-    document.body.replaceChildren();
-    note(createPathLabel("lib:personas/Lina/tester.png", names));
-    rightClick(document.querySelector(".path-label") as Element);
-    menu()?.querySelector<HTMLElement>("[role=menuitem]")?.click();
-    await tick();
-    expect(clipboard.writeText).toHaveBeenLastCalledWith("lib:personas/Lina/tester.png");
-  });
-
-  // A standalone label is a value, such as a dialog's title, not a chip; a
-  // chip whose surface took the right-click, as the Flow canvas does, keeps
-  // that surface's menu.
-  it("leaves a standalone label, and a right-click something nearer took", () => {
-    const value = createPathLabel("notes", names, { type: "directory", standalone: true });
-    document.body.append(value);
-    expect(rightClick(value).defaultPrevented).toBe(false);
-    expect(menu()).toBeNull();
-
-    const taken = createPathLabel("notes/a.md", names);
-    const surface = document.createElement("div");
-    surface.append(taken);
-    surface.addEventListener("contextmenu", (event) => event.preventDefault());
-    document.body.append(surface);
-    rightClick(taken);
-    expect(menu()).toBeNull();
-  });
 });
 
 describe("Copy path in an entry's menu", () => {
@@ -118,7 +24,7 @@ describe("Copy path in an entry's menu", () => {
   function setup(systemPath = onDisk(), spaceName?: () => Promise<string>) {
     const commands = createCommands();
     const menus = createMenus(commands);
-    const installed = installCopyPath({ commands, menus, menu: { open: vi.fn() }, systemPath, spaceName });
+    const installed = installCopyPath({ commands, systemPath, spaceName });
     menus.register("entry", [copyPathItem({ group: "copy" })]);
     const items = (arg: unknown) => menus.resolve("entry", context, arg);
     return { commands, menus, items, installed, systemPath };
@@ -238,17 +144,5 @@ describe("Copy path in an entry's menu", () => {
     await unread.commands.run(COPY_PRAGMA_URL, context, { file: "a.md" });
     expect(clipboard.writeText).not.toHaveBeenCalled();
     unread.installed.dispose();
-  });
-
-  it("gives a path chip the same flyout", () => {
-    const { menus, installed } = setup();
-    const [flyout, ...rest] = menus.resolve("pathChip", context, { file: "notes/a.md" });
-    expect(rest).toEqual([]);
-    expect([flyout.label, flyout.command]).toEqual(["Copy path", undefined]);
-    expect(flyout.submenu?.map((row) => [row.label, row.command])).toEqual([
-      ["from space folder", COPY_PATH],
-      ["from system root", COPY_SYSTEM_PATH],
-    ]);
-    installed.dispose();
   });
 });

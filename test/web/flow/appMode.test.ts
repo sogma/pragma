@@ -4,6 +4,7 @@ import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import { ApiError, type SandboxReadResult } from "../../../web/core/apiClient.ts";
 import { type AppModeDeps, createAppMode, placeExposedNode } from "../../../web/flow/appMode.ts";
+import { chipClearOf } from "../../../web/lib/fileChip.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 import { drop } from "../support/drag.ts";
 import { fakeModelFields } from "../support/fakeModelFields.ts";
@@ -538,9 +539,10 @@ describe("appMode", () => {
     const field = elements.appModePane.querySelector('[data-node-id="loadVideo-1"] .flow-app-field') as HTMLElement;
     const chip = field.querySelector(".flow-space-drop") as HTMLElement;
     chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
-    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { file: "clips/take.mp4" }, expect.any(Function));
+    const clear = expect.any(Function);
+    expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { file: "clips/take.mp4", clear });
 
-    vi.mocked(deps.openChipMenu).mock.calls.at(-1)?.[3]?.();
+    chipClearOf(vi.mocked(deps.openChipMenu).mock.calls.at(-1)?.[2])?.();
     expect(loadVideo.config.videoPath).toBeUndefined();
     const redrawn = field.querySelector(".flow-space-drop") as HTMLElement;
     expect(redrawn).not.toBe(chip);

@@ -7,9 +7,9 @@ import { describe, expect, it, vi } from "vitest";
 import { NAME_ORDER, type SortChoice } from "../../src/protocol/folderSort.ts";
 import { type FileResponse, type Tab, type TextFileResponse, tabPath } from "../../web/core/apiClient.ts";
 import { PREVIEW_PAGE_MENU } from "../../web/filePreview.ts";
-import { CHIP_MENU, CLEAR_CHIP } from "../../web/flow/flowMenus.ts";
 import { COPY_PATH, COPY_PRAGMA_URL, COPY_SYSTEM_PATH, installCopyPath } from "../../web/lib/copyPath.ts";
 import { ROW_MENU } from "../../web/lib/dataGrid.ts";
+import { CLEAR_CHIP, FILE_CHIP_MENU, REMOVE_CHIP } from "../../web/lib/fileChip.ts";
 import type { NamingSurface } from "../../web/lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "../../web/lib/linksPopover.ts";
 import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
@@ -461,21 +461,19 @@ describe("editor area", () => {
   });
 
   // Copy path comes with the context menu itself, so it is installed here.
-  // Clear shows only when the chip hands over what it clears, which a
-  // locked Flow's chip doesn't.
-  it("ends a node chip's menu with Copy path, then Clear where the chip clears", async () => {
-    const { workspace, area, commands, menus, contextMenu } = await setup();
+  // Clear or Remove shows only when the chip hands over how it is taken off,
+  // which a locked Flow's chip doesn't.
+  it("ends a chip's menu with Copy path, then Clear or Remove where the chip is taken off", async () => {
+    const { workspace, area, commands, menus } = await setup();
     const installed = installCopyPath({
       commands,
-      menus,
-      menu: contextMenu,
       systemPath: async (path) => `/home/you/space/${path}`,
       spaceName: undefined,
     });
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
-    const labels = (arg: unknown) => menus.resolve(CHIP_MENU, context, arg).map((item) => item.label);
+    const labels = (arg: unknown) => menus.resolve(FILE_CHIP_MENU, context, arg).map((item) => item.label);
     expect(labels({ file: "a.md" }).at(-1)).toBe("Copy path");
-    const copy = menus.resolve(CHIP_MENU, context, { file: "a.md" }).at(-1);
+    const copy = menus.resolve(FILE_CHIP_MENU, context, { file: "a.md" }).at(-1);
     expect(copy?.submenu?.map((row) => [row.command, row.arg])).toEqual([
       [COPY_PATH, { file: "a.md" }],
       [COPY_SYSTEM_PATH, { file: "a.md" }],
@@ -483,9 +481,13 @@ describe("editor area", () => {
     expect(labels({ folder: "notes" }).at(-1)).toBe("Copy path");
     const clear = vi.fn();
     expect(labels({ file: "a.md", clear }).slice(-2)).toEqual(["Copy path", "Clear"]);
-    expect(bareRows(menus.resolve(CHIP_MENU, context, { file: "a.md", clear }))).toEqual([]);
+    expect(bareRows(menus.resolve(FILE_CHIP_MENU, context, { file: "a.md", clear }))).toEqual([]);
     await commands.run(CLEAR_CHIP, context, { file: "a.md", clear });
     expect(clear).toHaveBeenCalledOnce();
+    const remove = vi.fn();
+    expect(labels({ file: "a.md", remove }).slice(-2)).toEqual(["Copy path", "Remove"]);
+    await commands.run(REMOVE_CHIP, context, { file: "a.md", remove });
+    expect(remove).toHaveBeenCalledOnce();
     installed.dispose();
   });
 
@@ -517,7 +519,8 @@ describe("editor area", () => {
     });
     await tabs.openEntry("a.md");
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
-    const rows = (arg: unknown) => menus.resolve(CHIP_MENU, context, arg).map((item) => [item.label, item.command]);
+    const rows = (arg: unknown) =>
+      menus.resolve(FILE_CHIP_MENU, context, arg).map((item) => [item.label, item.command]);
     expect(rows({ file: "b.md" })).toEqual([
       ["Open", "editor.open"],
       ["Open in new tab", "editor.openInNewTab"],
@@ -580,7 +583,7 @@ describe("editor area", () => {
   });
 
   // The commands the file group names, as their own views register them.
-  function registerFileCommands({ commands, menus, contextMenu }: Harness): void {
+  function registerFileCommands({ commands }: Harness): void {
     const isRow = (_: CommandContext, arg: unknown) => (arg as { node?: unknown } | undefined)?.node != null;
     commands.register({ id: "tree.rename", label: "Rename…", when: isRow, run: vi.fn() });
     commands.register({ id: "tree.delete", label: "Delete", when: isRow, run: vi.fn() });
@@ -595,8 +598,6 @@ describe("editor area", () => {
     commands.register({ id: "file.showInFolder", label: "Reveal in File Explorer", run: vi.fn() });
     installCopyPath({
       commands,
-      menus,
-      menu: contextMenu,
       systemPath: async (path) => `/home/you/space/${path}`,
       spaceName: async () => "Notes",
     });

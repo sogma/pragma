@@ -6,6 +6,7 @@ import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "..
 import { ApiError } from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "../../../web/flow/nodeCard.ts";
+import { chipRemoveOf } from "../../../web/lib/fileChip.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 import { spellcheck } from "../../../web/services/settings.ts";
@@ -2322,9 +2323,9 @@ describe("a Prompt's images", () => {
     graph.nodes.push(prompt);
     const el = cards.build(prompt);
     contextMenuOn(el.querySelector(".flow-prompt-image") as HTMLElement);
-    const [, , target, clear] = vi.mocked(deps.menus.openChipMenu).mock.calls[0];
-    expect(target).toEqual({ file: "art/keeper.png" });
-    clear?.();
+    const [, , target] = vi.mocked(deps.menus.openChipMenu).mock.calls[0];
+    expect(target).toEqual({ file: "art/keeper.png", remove: expect.any(Function) });
+    chipRemoveOf(target)?.();
     expect(prompt.config.imagePaths).toEqual(["art/tower.png"]);
     expect(prompt.config.text).toBe("climbs @image_1");
     expect(el.querySelectorAll(".flow-prompt-image")).toHaveLength(1);

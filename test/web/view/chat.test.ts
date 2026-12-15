@@ -28,6 +28,7 @@ import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../.
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import type { ProposalOutcome } from "../../../web/editProposal.ts";
 import { EMBEDDED_IMAGE_MENU } from "../../../web/lib/embeddedImageMenu.ts";
+import { chipRemoveOf, FILE_CHIP_MENU } from "../../../web/lib/fileChip.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
 import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
@@ -377,6 +378,39 @@ describe("what a turn carries", () => {
     const sent = [...document.querySelectorAll("#chat-messages .chat-attached.sent .chat-attached-chip")];
     expect(sent.map((chip) => chip.textContent?.trim())).toEqual(["cast/ada.md", "notes.md"]);
     expect((sent[1] as HTMLElement).draggable).toBe(true);
+  });
+
+  // A file from outside the space names nothing to open, so its chip has none.
+  it("opens the file chip menu on an entry's chip, with Remove while the turn is unsent", async () => {
+    const deps = setup();
+    const open = vi.mocked(deps.contextMenu.open);
+    const rightClick = (chip: Element | undefined) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 });
+      chip?.dispatchEvent(event);
+      return event;
+    };
+    const chipEls = () => [...document.querySelectorAll("#chat-form .chat-attached-chip")];
+    dropOnComposer({ path: "cast", folder: true });
+    dropOnComposer({ files: [new File(["# Notes"], "notes.md", { type: "text/markdown" })] });
+
+    expect(rightClick(chipEls()[0]).defaultPrevented).toBe(true);
+    const options = open.mock.lastCall?.[0];
+    expect([options?.menu, options?.at, options?.ariaLabel]).toEqual([FILE_CHIP_MENU, { x: 5, y: 6 }, "Folder"]);
+    expect(options?.arg).toEqual({ folder: "cast", remove: expect.any(Function) });
+    open.mockClear();
+    expect(rightClick(chipEls()[1]).defaultPrevented).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+
+    chipRemoveOf(options?.arg)?.();
+    expect(chips()).toEqual(["notes.md"]);
+
+    dropOnComposer({ path: "cast/ada.md" });
+    vi.mocked(postChatFile).mockResolvedValueOnce("notes.md");
+    await sendTurn();
+    const sent = document.querySelectorAll("#chat-messages .chat-attached.sent .chat-attached-chip");
+    rightClick(sent[1]);
+    expect(open.mock.lastCall?.[0]).toMatchObject({ menu: FILE_CHIP_MENU, arg: { file: "cast/ada.md" } });
+    expect(open.mock.lastCall?.[0].arg).not.toHaveProperty("remove");
   });
 
   describe("a picture's chip", () => {

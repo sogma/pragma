@@ -7,23 +7,10 @@
 import type { Transform } from "@xyflow/system";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
+import { type ChipTarget, openChipMenu as openFileChipMenu } from "../lib/fileChip.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { openAddNodeMenu } from "./addNodeMenu.ts";
 import { type NodeConfig, paneFlowPosition } from "./canvasDrop.ts";
-
-// A Load node's chip menu, registered with the editor's open commands, and
-// what it opens on: the chip's path as the space tree spells it.
-export const CHIP_MENU = "flow.chip";
-export type ChipTarget = { file: string } | { folder: string };
-
-// The chip menu's Clear, which runs the chip's own clearing: what a node
-// forgets with its path differs by node.
-export const CLEAR_CHIP = "flow.clearChip";
-
-export function chipClearOf(arg: unknown): (() => void) | undefined {
-  if (typeof arg !== "object" || arg === null || !("clear" in arg)) return undefined;
-  return typeof arg.clear === "function" ? (arg.clear as () => void) : undefined;
-}
 
 // The visibility corrections a disconnect leaves behind — the subset of
 // nodeCard.ts's surface these menus need. A getter rather than the object,
@@ -79,7 +66,7 @@ export interface FlowMenus {
     onColor: () => void,
     onComment: () => void,
   ): void;
-  openChipMenu(clientX: number, clientY: number, target: ChipTarget, clear?: () => void): void;
+  openChipMenu(clientX: number, clientY: number, target: ChipTarget): void;
   // The node menu's Disable or Enable, which Mod+M gives the selected node.
   toggleDisabled(nodeId: string): void;
   // The node menu's Hide or Show unused pins, which Ctrl+H gives the selected
@@ -270,14 +257,12 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   }
 
   // Opening or copying edits nothing in the Flow, so a locked one still
-  // offers them; Clear edits it, so a locked one leaves it out.
-  function openChipMenu(clientX: number, clientY: number, target: ChipTarget, clear?: () => void): void {
-    deps.contextMenu.open({
-      menu: CHIP_MENU,
-      arg: clear && !deps.locked() ? { ...target, clear } : target,
-      at: { x: clientX, y: clientY },
-      ariaLabel: "file" in target ? "File" : "Folder",
-    });
+  // offers them; Clear and Remove edit it, so a locked one leaves them out.
+  // What a node forgets with its path differs by node, so the chip hands
+  // over its own.
+  function openChipMenu(clientX: number, clientY: number, target: ChipTarget): void {
+    const entry = "file" in target ? { file: target.file } : { folder: target.folder };
+    openFileChipMenu(deps.contextMenu, { x: clientX, y: clientY }, deps.locked() ? entry : target);
   }
 
   return {

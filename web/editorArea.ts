@@ -34,13 +34,13 @@ import * as workspace from "./core/workspace.ts";
 import type { ProposalLines, ProposalOutcome } from "./editProposal.ts";
 import { PREVIEW_PAGE_MENU } from "./filePreview.ts";
 import { registerFlowKeys } from "./flow/flowKeys.ts";
-import { CHIP_MENU, CLEAR_CHIP, chipClearOf } from "./flow/flowMenus.ts";
 import type { FlowView } from "./flow/xyflowAdapter.ts";
 import { GRAPH_NODE_MENU } from "./graph/graphView.ts";
 import { copyPathItem } from "./lib/copyPath.ts";
 import { ROW_MENU } from "./lib/dataGrid.ts";
 import { DisposableStore, listen } from "./lib/disposable.ts";
 import { EMBEDDED_IMAGE_MENU } from "./lib/embeddedImageMenu.ts";
+import { CLEAR_CHIP, chipClearOf, chipRemoveOf, FILE_CHIP_MENU, REMOVE_CHIP } from "./lib/fileChip.ts";
 import { flash } from "./lib/flash.ts";
 import { createPlaceholder, createTitle, type NamingSurface } from "./lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "./lib/linksPopover.ts";
@@ -817,14 +817,21 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     when: (_, arg) => chipClearOf(arg) !== undefined,
     run: (_, arg) => chipClearOf(arg)?.(),
   });
-  // A chip's click opens nothing, so its menu names no clicks.
-  deps.menus.register(CHIP_MENU, [
+  deps.commands.register({
+    id: REMOVE_CHIP,
+    label: "Remove",
+    when: (_, arg) => chipRemoveOf(arg) !== undefined,
+    run: (_, arg) => chipRemoveOf(arg)?.(),
+  });
+  // No chip's click opens its entry in a tab, so the menu names no clicks.
+  deps.menus.register(FILE_CHIP_MENU, [
     ...opens,
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
     { command: "space.reveal", group: "show", glyph: SPACE },
     { command: "library.show", group: "show", glyph: LIBRARY },
     copyPathItem({ group: "copy", icons: true }),
     { command: CLEAR_CHIP, group: "clear", glyph: CLOSE },
+    { command: REMOVE_CHIP, group: "clear", glyph: CLOSE },
   ]);
   deps.menus.register(PREVIEW_OPEN_MENU, opens);
   // A shown file's bookmark and where it sits, in the tab menu's order.

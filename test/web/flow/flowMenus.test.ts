@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { CHIP_MENU, createFlowMenus, type FlowMenuDeps } from "../../../web/flow/flowMenus.ts";
+import { createFlowMenus, type FlowMenuDeps } from "../../../web/flow/flowMenus.ts";
+import { FILE_CHIP_MENU } from "../../../web/lib/fileChip.ts";
 import type { MenuItem, MenuOpenOptions } from "../../../web/services/menus.ts";
 
 function edge(source: string, sourcePort: string, target: string, targetPort: string): FlowEdgeInstance {
@@ -321,21 +322,27 @@ describe("flowMenus: chip menu", () => {
     menus.openChipMenu(3, 4, { folder: "notes" });
 
     expect(opened.map(({ menu, arg, at, ariaLabel }) => ({ menu, arg, at, ariaLabel }))).toEqual([
-      { menu: CHIP_MENU, arg: { file: "notes/a.md" }, at: { x: 3, y: 4 }, ariaLabel: "File" },
-      { menu: CHIP_MENU, arg: { folder: "notes" }, at: { x: 3, y: 4 }, ariaLabel: "Folder" },
+      { menu: FILE_CHIP_MENU, arg: { file: "notes/a.md" }, at: { x: 3, y: 4 }, ariaLabel: "File" },
+      { menu: FILE_CHIP_MENU, arg: { folder: "notes" }, at: { x: 3, y: 4 }, ariaLabel: "Folder" },
     ]);
   });
 
-  // Clear edits the Flow, so a locked one's chip doesn't hand it over.
-  it("hands the menu the chip's Clear, but not in a locked flow", () => {
+  // Clear and Remove edit the Flow, so a locked one's chip doesn't hand them over.
+  it("hands the menu the chip's Clear or Remove, but not in a locked flow", () => {
     const clear = vi.fn();
+    const remove = vi.fn();
     const open = setup();
-    open.menus.openChipMenu(3, 4, { file: "notes/a.md" }, clear);
-    expect(open.opened[0].arg).toEqual({ file: "notes/a.md", clear });
+    open.menus.openChipMenu(3, 4, { file: "notes/a.md", clear });
+    open.menus.openChipMenu(3, 4, { file: "art/keeper.png", remove });
+    expect(open.opened.map(({ arg }) => arg)).toEqual([
+      { file: "notes/a.md", clear },
+      { file: "art/keeper.png", remove },
+    ]);
 
     const locked = setup({ locked: () => true });
-    locked.menus.openChipMenu(3, 4, { file: "notes/a.md" }, clear);
-    expect(locked.opened[0].arg).toEqual({ file: "notes/a.md" });
+    locked.menus.openChipMenu(3, 4, { file: "notes/a.md", clear });
+    locked.menus.openChipMenu(3, 4, { folder: "art", remove });
+    expect(locked.opened.map(({ arg }) => arg)).toEqual([{ file: "notes/a.md" }, { folder: "art" }]);
   });
 });
 

@@ -52,6 +52,7 @@ import {
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { embeddedImageLead } from "../lib/embeddedImageMenu.ts";
+import { openChipMenu } from "../lib/fileChip.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -260,6 +261,7 @@ export function wireChat(deps: ChatDeps): Chat {
       }
     },
     library: openLibraryProperties,
+    menu: (at, target) => openChipMenu(deps.contextMenu, at, target),
   };
   const attachments = wireComposerAttachments(
     form,

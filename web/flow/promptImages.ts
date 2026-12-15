@@ -36,7 +36,7 @@ import {
 } from "../../src/protocol/types.ts";
 import type { SandboxReadResult } from "../core/apiClient.ts";
 import { draggedPathInFlight, isEntryDrop, readDraggedPath } from "../core/paths.ts";
-import type { ChipTarget } from "./flowMenus.ts";
+import type { ChipTarget } from "../lib/fileChip.ts";
 import { flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { isMissingFile } from "./pickers.ts";
 import { spacedAt } from "./textDrop.ts";
@@ -48,7 +48,7 @@ export interface PromptImagesDeps {
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
   read(path: string): Promise<SandboxReadResult | undefined>;
   // App mode passes none: its thumbnails offer nothing.
-  openChipMenu?(clientX: number, clientY: number, target: ChipTarget, clear?: () => void): void;
+  openChipMenu?(clientX: number, clientY: number, target: ChipTarget): void;
   previewResult?(path: string): void;
   // The list changed: the card shows or hides its prompt output.
   changed?(): void;
@@ -274,7 +274,8 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
           figure.addEventListener("contextmenu", (event) => {
             event.preventDefault();
             event.stopPropagation();
-            deps.openChipMenu?.(event.clientX, event.clientY, { file: shown(path) }, () => remove(index + 1));
+            const target = { file: shown(path), remove: () => remove(index + 1) };
+            deps.openChipMenu?.(event.clientX, event.clientY, target);
           });
         }
         return figure;

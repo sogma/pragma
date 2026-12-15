@@ -4,10 +4,7 @@
 // from the system root, which the server works out, for a missing file too.
 //
 // A chip copies its whole path as its tooltip shows it, `lib:<id>/…` for a
-// library's, however much of it the chip shows. A chip whose surface takes
-// its own right-click, a Flow node's, adds Copy path to that menu; every
-// other path label boxed in running text gets this one. A standalone label
-// is a value, not a chip, and gets none.
+// library's, however much of it the chip shows.
 
 import {
   isSkillAddress,
@@ -18,13 +15,12 @@ import {
 import { formatPragmaUrl } from "../../src/protocol/pragmaUrl.ts";
 import { isLibraryPath } from "../../src/protocol/rootedPath.ts";
 import type { CommandRegistry } from "../services/commands.ts";
-import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
-import { type Disposable, DisposableStore, listen } from "./disposable.ts";
+import type { MenuItem } from "../services/menus.ts";
+import { type Disposable, DisposableStore } from "./disposable.ts";
 
 export const COPY_PATH = "path.copy";
 export const COPY_SYSTEM_PATH = "path.copySystemPath";
 export const COPY_PRAGMA_URL = "path.copyPragmaUrl";
-const PATH_CHIP_MENU = "pathChip";
 
 /** The path of the entry a menu's argument names, as Copy path copies it. */
 export function copiedPathOf(arg: unknown): string | undefined {
@@ -92,8 +88,6 @@ function copy(text: string): Promise<void> {
 
 export interface CopyPathDeps {
   commands: CommandRegistry;
-  menus: MenuRegistry;
-  menu: Pick<ContextMenuService, "open">;
   /** Where a space or `lib:` path sits on disk, as the system spells it,
    * whether or not anything is there. */
   systemPath(path: string): Promise<string>;
@@ -147,23 +141,5 @@ export function installCopyPath(deps: CopyPathDeps): Disposable {
       }),
     );
   }
-  store.add(deps.menus.register(PATH_CHIP_MENU, [copyPathItem()]));
-  store.add(
-    listen(document, "contextmenu", (event) => {
-      if (!(event instanceof MouseEvent) || event.defaultPrevented) return;
-      const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
-      const label = target?.closest<HTMLElement>(".path-label:not(.path-label-standalone)");
-      const path = label?.dataset.path;
-      if (!label || !path) return;
-      event.preventDefault();
-      const folder = label.dataset.pathType === "directory";
-      deps.menu.open({
-        menu: PATH_CHIP_MENU,
-        arg: folder ? { folder: path } : { file: path },
-        at: { x: event.clientX, y: event.clientY },
-        ariaLabel: folder ? "Folder" : "File",
-      });
-    }),
-  );
   return store;
 }

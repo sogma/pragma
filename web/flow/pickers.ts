@@ -52,11 +52,11 @@ import {
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { countText, formatFrameRate } from "../lib/dom.ts";
+import type { ChipTarget } from "../lib/fileChip.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { RunAsk } from "../services/capabilityBroker.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
-import type { ChipTarget } from "./flowMenus.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { canvasLayerCapabilities } from "./flowPermissions.ts";
 import { inlineImageFile } from "./modelImages.ts";
@@ -99,8 +99,8 @@ export interface PickerDeps {
   // A loader read its document, so the nodes it feeds re-read their field
   // lists — after a first grant, or a drop of a new table.
   sourceLoaded(nodeId: string): void;
-  // A loaded chip's right-click, with what its Clear does.
-  openChipMenu(clientX: number, clientY: number, target: ChipTarget, clear?: () => void): void;
+  // A loaded chip's right-click, its target carrying what its Clear does.
+  openChipMenu(clientX: number, clientY: number, target: ChipTarget): void;
   // The card drawn again from its node's config, as after a Clear.
   remount(nodeId: string): void;
   // A loader's file found gone, with the read's message, which is the run's,
@@ -468,7 +468,8 @@ function createSpaceDropTarget(
     event.preventDefault();
     event.stopPropagation();
     const shown = flowTreePath(deps.flowPath(), path);
-    deps.openChipMenu(event.clientX, event.clientY, kind === "folder" ? { folder: shown } : { file: shown }, clear);
+    const entry = kind === "folder" ? { folder: shown } : { file: shown };
+    deps.openChipMenu(event.clientX, event.clientY, clear ? { ...entry, clear } : entry);
   });
 
   return {

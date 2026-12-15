@@ -10,6 +10,7 @@ import { fetchSpaceInfo, getSystemPath } from "../core/apiClient.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
 import { el, keyLabel, setEntryIcon } from "../lib/dom.ts";
+import { installPathChipMenu } from "../lib/fileChip.ts";
 import { topPlace } from "../lib/flyout.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { installTextMenu } from "../lib/textMenu.ts";
@@ -952,10 +953,6 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       store.dispose();
     },
   };
-  // A right-click on a path chip opens Copy path, and one on text that
-  // selects, which nothing nearer has taken, opens the text menu in the
-  // browser's place. The chip's listener goes first, or a chip in a chat
-  // note would open Copy and Select all.
   // Only the desktop app opens a Pragma link, so only it offers to copy one.
   const spaceName = window.pragmaElectron
     ? async () => {
@@ -963,9 +960,12 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         return info.label || info.name;
       }
     : undefined;
-  store.add(
-    installCopyPath({ commands: deps.commands, menus: deps.menus, menu, systemPath: getSystemPath, spaceName }),
-  );
+  store.add(installCopyPath({ commands: deps.commands, systemPath: getSystemPath, spaceName }));
+  // A right-click on a path chip opens the chip's menu, and one on text that
+  // selects, which nothing nearer has taken, opens the text menu in the
+  // browser's place. The chip's listener goes first, or a chip in a chat
+  // note would open Copy and Select all.
+  store.add(installPathChipMenu(menu));
   store.add(installTextMenu(menu));
   return menu;
 }
