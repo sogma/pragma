@@ -64,7 +64,7 @@ describe("wireColorThemeControl", () => {
     expect(previews.map((preview) => preview?.dataset.colorTheme)).toEqual([
       "default",
       "focus",
-      "hyper",
+      "paper",
       "cyber",
       "pastel",
       "bubblegum",
@@ -83,7 +83,7 @@ describe("parseColorTheme", () => {
     expect(parseColorTheme(null)).toBe("default");
     expect(parseColorTheme("midnight")).toBe("default");
     expect(parseColorTheme("focus")).toBe("focus");
-    expect(parseColorTheme("hyper")).toBe("hyper");
+    expect(parseColorTheme("paper")).toBe("paper");
     expect(parseColorTheme("cyber")).toBe("cyber");
     expect(parseColorTheme("pastel")).toBe("pastel");
     expect(parseColorTheme("bubblegum")).toBe("bubblegum");
@@ -96,7 +96,7 @@ describe("index.html's first-paint script", () => {
   const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
   const firstPaint = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
 
-  it.each([null, "default", "focus", "hyper", "cyber", "pastel", "bubblegum"])(
+  it.each([null, "default", "focus", "paper", "cyber", "pastel", "bubblegum"])(
     "paints the stored theme %j as Settings sets it",
     (stored) => {
       if (stored !== null) localStorage.setItem("pragma:color-theme", stored);

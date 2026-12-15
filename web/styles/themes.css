@@ -36,30 +36,88 @@ html[data-theme="dark"] [data-color-theme="focus"] {
   --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 40%, transparent);
 }
 
-/* A lime fill under dark text for selected text, in the editor and the
-   interface alike, and the menu row under the keys. The text is dark in both
-   schemes: the dark scheme's own is too light to read on the fill. The row's
-   faint text keeps 60% of it, as 40% falls to 2.4:1 on the lime. */
-html[data-theme="light"][data-color-theme="hyper"],
-html[data-theme="light"] [data-color-theme="hyper"] {
+/* Paper: white and greys under black in Light, pure black and greys under
+   white in Dark, its frame and menus flat on the page, and black or white
+   for the accent and buttons.
+
+   One lime fill marks selected text, under near-black ink in both schemes,
+   as white is unreadable on it. The menu row under the pointer or keys
+   inverts instead, black under white in Light and white under black in
+   Dark, its faint parts at 60% of that ink. */
+html[data-theme="light"][data-color-theme="paper"],
+html[data-theme="light"] [data-color-theme="paper"] {
+  --color-accent: #000;
+  --color-accent-bg: #ebebeb;
+  --color-accent-bg-faint: #f5f5f5;
+  --color-primary: #000;
+  --color-primary-hover: #333;
+  --text-on-primary: #fff;
+  --bg-primary: #fff;
+  --bg-secondary: #fafafa;
+  --bg-panel: var(--bg-primary);
+  --bg-menu: var(--bg-primary);
+  --bg-hover: #f2f2f2;
+  --bg-selected: #ebebeb;
+  --bg-inset: #fcfcfc;
+  --border-color: #e4e4e4;
+  --border-muted: #efefef;
+  --border-input: #e4e4e4;
+  --text-highlight: #000;
+  --text-primary: #171717;
+  --text-secondary: #404040;
+  --text-muted: #737373;
+  --text-faint: #b5b5b5;
+  --indent-guide: #e4e4e4;
+  --run-button-bg: #f2f2f2;
+  --run-button-bg-hover: #e4e4e4;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-menu: 0 4px 12px rgba(0, 0, 0, 0.08);
   --selection-editor-bg: #d1fe17;
-  --selection-editor-ink: #1c1c1a;
+  --selection-editor-ink: #171717;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--selection-editor-ink);
-  --menu-cursor-bg: var(--selection-editor-bg);
-  --menu-cursor-ink: var(--selection-editor-ink);
-  --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
+  --menu-cursor-bg: var(--color-primary);
+  --menu-cursor-ink: var(--text-on-primary);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 60%, transparent);
 }
 
-html[data-theme="dark"][data-color-theme="hyper"],
-html[data-theme="dark"] [data-color-theme="hyper"] {
+html[data-theme="dark"][data-color-theme="paper"],
+html[data-theme="dark"] [data-color-theme="paper"] {
+  --color-accent: #fff;
+  --color-accent-bg: rgba(255, 255, 255, 0.12);
+  --color-accent-bg-faint: rgba(255, 255, 255, 0.06);
+  --color-primary: #fff;
+  --color-primary-hover: #e4e4e4;
+  --text-on-primary: #000;
+  --toggle-knob-on: #000;
+  --bg-primary: #000;
+  --bg-secondary: #0a0a0a;
+  --bg-panel: var(--bg-primary);
+  --bg-menu: var(--bg-primary);
+  --bg-hover: #1f1f1f;
+  --bg-selected: #2e2e2e;
+  --bg-inset: #0e0e0e;
+  --border-color: #262626;
+  --border-muted: #1a1a1a;
+  --border-input: #262626;
+  --text-highlight: #fff;
+  --text-primary: #ededed;
+  --text-secondary: #c7c7c7;
+  --text-muted: #a1a1a1;
+  --text-faint: #525252;
+  --indent-guide: #333;
+  --tooltip-bg: #ededed;
+  --run-button-bg: #1f1f1f;
+  --run-button-bg-hover: #2e2e2e;
+  --shadow-dialog: 0 0 10px rgba(255, 255, 255, 0.35);
   --selection-editor-bg: #d1fe17;
-  --selection-editor-ink: #1c1c1a;
+  --selection-editor-ink: #171717;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--selection-editor-ink);
-  --menu-cursor-bg: var(--selection-editor-bg);
-  --menu-cursor-ink: var(--selection-editor-ink);
-  --menu-cursor-ink-faint: color-mix(in srgb, var(--selection-editor-ink) 60%, transparent);
+  --menu-cursor-bg: var(--color-primary);
+  --menu-cursor-ink: var(--text-on-primary);
+  --menu-cursor-ink-faint: color-mix(in srgb, var(--text-on-primary) 60%, transparent);
 }
 
 /* Near-black glass with dim cyan lines in Dark, amber for the accent and

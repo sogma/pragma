@@ -12,7 +12,7 @@ import { COLOR_THEMES, type ColorTheme, type Setting } from "../services/setting
 const NAMES: Record<ColorTheme, string> = {
   default: "Default",
   focus: "Focus",
-  hyper: "Hyper",
+  paper: "Paper",
   cyber: "Cyber",
   pastel: "Pastel",
   bubblegum: "Bubblegum",

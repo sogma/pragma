@@ -281,7 +281,7 @@ export const theme: Setting<Theme> = {
 // "default" adds none, and is what an absent or unknown stored value reads
 // as. index.html's inline script sets the attribute from the key before
 // first paint.
-export const COLOR_THEMES = ["default", "focus", "hyper", "cyber", "pastel", "bubblegum"] as const;
+export const COLOR_THEMES = ["default", "focus", "paper", "cyber", "pastel", "bubblegum"] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number];
 export function parseColorTheme(stored: string | null): ColorTheme {
   return COLOR_THEMES.find((name) => name === stored) ?? "default";
