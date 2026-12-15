@@ -317,3 +317,124 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
   await readout.click();
   await expect(width).toBeFocused();
 });
+
+async function layersTab(page: Page) {
+  if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
+  await page.locator("#inspector-tab-layers").click();
+  return page.locator("#inspector-layers .canvas-layer-row");
+}
+
+const fileText = (root: string, canvasPath: string) => () =>
+  readFile(path.join(root, ...canvasPath.split("/")), "utf8");
+
+test("moves a layer dragged on the stage, pans from empty stage, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const text = fileText(root, canvasPath);
+
+  // Dot, 10 × 10 at 5, 8, moves 5 right and 12 down, onto the blue half.
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  await page.mouse.move(at.x + 10 * zoom, at.y + 13 * zoom);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 15 * zoom, at.y + 25 * zoom, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-x="10" data-y="20"/);
+
+  const points: readonly (readonly [number, number])[] = [
+    [0.25, 0.15],
+    [0.5, 0.325],
+    [0.75, 0.625],
+    [0.25, 0.85],
+  ];
+  const drawn: Rgb[] = [RED, RED, [0, 128, 128], BLUE];
+  expectNear(await sample(await box.screenshot(), points), drawn, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
+  expectNear(await sample(await (await request.get(pictureUrl(canvasPath))).body(), points), drawn, "the PNG");
+
+  // A press beside the canvas pans the view and leaves the file alone.
+  const written = await text();
+  const stage = await page.locator(".editor-canvas .canvas-stage").boundingBox();
+  if (!stage) throw new Error("no stage");
+  await page.mouse.move(stage.x + 8, stage.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + 48, stage.y + 28, { steps: 8 });
+  await page.mouse.up();
+  const panned = await box.boundingBox();
+  expect(Math.round((panned?.x ?? 0) - at.x)).toBe(40);
+  expect(await text()).toBe(written);
+});
+
+test("hides a layer from its row's eye, which the editor, the file from disk and the PNG leave out", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const text = fileText(root, canvasPath);
+
+  await rows.first().locator(".canvas-layer-eye").click();
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-visibility="hidden"/);
+  await expect(rows.first()).toHaveClass(/concealed/);
+  await expect(rows.first().locator(".canvas-layer-eye")).toHaveAttribute("aria-label", "Show Dot");
+  const bare: Rgb[] = [RED, RED, RED, BLUE];
+  const box = page.locator(".editor-canvas .canvas-box");
+  expectNear(await sample(await box.screenshot()), bare, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), bare, "the file from disk");
+  expectNear(await asPng(request, canvasPath), bare, "the PNG");
+
+  await rows.first().locator(".canvas-layer-eye").click();
+  await expect.poll(text, { timeout: 10_000 }).not.toContain("data-visibility");
+  expectNear(await sample(await box.screenshot()), DRAWN, "the editor shown again");
+});
+
+test("renames, duplicates and deletes a layer from its row's menu", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const names = rows.locator(".canvas-layer-name");
+  const text = fileText(root, canvasPath);
+  const menu = (label: string) => page.locator(".context-menu button", { hasText: label });
+
+  await rows.first().click({ button: "right" });
+  await menu("Rename…").click();
+  const field = page.locator("#inspector-layers .canvas-layer-rename");
+  await expect(field).toBeFocused();
+  await field.fill("Spot");
+  await field.press("Enter");
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-name="Spot"');
+  await expect(page.locator("#inspector-layers .canvas-layer-list")).toBeFocused();
+
+  // F2 renames the selected layer too, and Escape keeps its name.
+  await page.keyboard.press("F2");
+  await expect(field).toHaveValue("Spot");
+  await field.fill("Gone");
+  await field.press("Escape");
+  await expect(names).toHaveText(["Spot", "Side"]);
+
+  await rows.first().click({ button: "right" });
+  await menu("Duplicate").click();
+  await expect(names).toHaveText(["Spot 2", "Spot", "Side"]);
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(/data-name="Spot 2"[^>]*data-x="5" data-y="8"[\s\S]*data-name="Spot"/);
+
+  await rows.first().click({ button: "right" });
+  await menu("Delete").click();
+  await expect(names).toHaveText(["Spot", "Side"]);
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await expect.poll(text, { timeout: 10_000 }).not.toContain("Spot 2");
+});

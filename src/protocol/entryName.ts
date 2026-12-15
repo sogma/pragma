@@ -96,6 +96,15 @@ export function entryNameKey(name: string): string {
   return name.normalize("NFC").toLowerCase();
 }
 
+/** How a copy is named: the first of `stem 2`, `stem 3`, … with `extension`
+ * after it that `taken`, a set of entryNameKey forms, doesn't hold. */
+export function copyName(stem: string, extension: string, taken: ReadonlySet<string>): string {
+  for (let attempt = 2; ; attempt++) {
+    const candidate = `${stem} ${attempt}${extension}`;
+    if (!taken.has(entryNameKey(candidate))) return candidate;
+  }
+}
+
 /** Whether `name` is the one the protocol calls `defined`, compared as entry
  * names are, so `README.md` is found as `readme.md` on every platform rather
  * than only where the filesystem folds. */

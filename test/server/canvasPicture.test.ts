@@ -3,7 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
-import { canvasPicture, findCanvas, UndrawableCanvas } from "../../src/server/canvasPicture.ts";
+import { canvasLayerReads, canvasPicture, findCanvas, UndrawableCanvas } from "../../src/server/canvasPicture.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
@@ -85,6 +85,25 @@ describe("a canvas's picture", () => {
     expect(Buffer.from(await canvasPicture(found, root, file, store)).equals(Buffer.from(drawn))).toBe(true);
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0][0].version).toBe(found.version);
+  });
+
+  it("leaves a hidden layer out, its image never read", async () => {
+    await put("art/red.png", await solid("#ff0000", 2, 2));
+    await put("art/blue.png", await solid("#0000ff", 2, 2));
+    const file = await canvasAt("poster.canvas.html", [
+      layer("art/red.png", { hidden: true }),
+      layer("art/blue.png"),
+      layer("art/gone.png", { hidden: true }),
+    ]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    expect(canvasLayerReads(root, found).map((read) => read.name)).toEqual(["art/blue.png"]);
+
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const { data } = await sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect([...data.subarray(0, 4)]).toEqual([0, 0, 255, 255]);
   });
 
   it("refuses a canvas with no size to draw, an image it can't read, or a size too large to draw", async () => {

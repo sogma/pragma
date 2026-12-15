@@ -6,7 +6,7 @@ import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { TRASH_FOLDER, type TrashEntry } from "../protocol/api.ts";
-import { entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
+import { copyName, entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
 import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/frontmatter.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
@@ -230,10 +230,7 @@ export function uniqueEntryName(dir: string, name: string): string {
   const taken = new Set(readdirSync(dir).map(entryNameKey));
   if (!taken.has(entryNameKey(name))) return name;
   const { stem, extension } = splitDocumentName(name);
-  for (let attempt = 2; ; attempt++) {
-    const candidate = `${stem} ${attempt}${extension}`;
-    if (!taken.has(entryNameKey(candidate))) return candidate;
-  }
+  return copyName(stem, extension, taken);
 }
 
 /** Moves an entry into a `.trash/` folder at the root it came from instead

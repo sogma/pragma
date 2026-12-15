@@ -992,11 +992,12 @@ A layer is an image drawn at its own pixel size, its stored orientation applied 
 - **`data-src`** is a raster image's path, written as any [link](#links) is and read from the canvas's folder. A layer whose image isn't there draws as nothing.
 - **`data-name`** is the layer's name; without one, its image's file name without the extension.
 - **`data-x`** and **`data-y`** are whole pixels, may be negative, and default to `0`; **`data-opacity`** runs from `0` to `1` and defaults to `1`.
+- **`data-visibility`** is `visible`, the default, or `hidden`. A hidden layer draws as nothing and keeps its offset and opacity.
 - **`data-kind`**, when written, is `image`.
 
 Layers composite bottom first, each over what lies beneath with normal blending at its opacity, in 8-bit sRGB, over transparency.
 
-**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites each layer's `style` (`left`, `top`, `opacity` below 1, and `z-index` counting from 1 at the bottom), its `<img src>` (relative from the canvas's folder for an image in the canvas's own root, absent for a library's) and the list's `style` (its size). A reader never reads them, and editing them by hand does nothing.
+**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites each layer's `style` (`left`, `top`, `opacity` below 1, `visibility: hidden` for a hidden layer, and `z-index` counting from 1 at the bottom), its `<img src>` (relative from the canvas's folder for an image in the canvas's own root, absent for a library's) and the list's `style` (its size). A reader never reads them, and editing them by hand does nothing.
 
 #### Writing a canvas
 

@@ -24,6 +24,8 @@ export interface CanvasLayer {
   y: number;
   /** 0 to 1. */
   opacity: number;
+  /** Drawn as nothing, its offset and opacity kept. */
+  hidden?: boolean;
   /** Which layer of the file as read this one is, so a save patches its
    * element. A new layer has none. */
   readonly key?: number;
@@ -65,10 +67,19 @@ export const CANVAS_STYLESHEET = [
 ].join("\n");
 
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi"]);
-const LAYER_ATTRIBUTES = new Set(["data-kind", "data-name", "data-src", "data-x", "data-y", "data-opacity"]);
+const LAYER_ATTRIBUTES = new Set([
+  "data-kind",
+  "data-name",
+  "data-src",
+  "data-x",
+  "data-y",
+  "data-opacity",
+  "data-visibility",
+]);
 const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
 const OPACITY = /^(?:0|1|0?\.\d+|[01]\.\d*)$/;
+const VISIBILITY = /^(?:visible|hidden)$/;
 
 interface Attribute {
   name: string;
@@ -216,16 +227,19 @@ function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string;
   const x = value(tag, "data-x") ?? "0";
   const y = value(tag, "data-y") ?? "0";
   const opacity = value(tag, "data-opacity") ?? "1";
+  const visibility = value(tag, "data-visibility") ?? "visible";
   for (const [attribute, written, valid] of [
     ["data-x", x, INTEGER],
     ["data-y", y, INTEGER],
     ["data-opacity", opacity, OPACITY],
+    ["data-visibility", visibility, VISIBILITY],
   ] as const) {
     if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
       return refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
     }
   }
-  return { name: named ?? imageName(src), src, x: Number(x), y: Number(y), opacity: Number(opacity), key };
+  const hidden = visibility.trim() === "hidden" ? { hidden: true } : {};
+  return { name: named ?? imageName(src), src, x: Number(x), y: Number(y), opacity: Number(opacity), ...hidden, key };
 }
 
 // A path's file name without its extension: a layer's name when it has none.
@@ -284,11 +298,12 @@ function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-/** A layer's inline `style`: its offset, opacity and stacking position,
- * counted from 1 at the bottom. */
-export function layerStyle(layer: Pick<CanvasLayer, "x" | "y" | "opacity">, stack: number): string {
+/** A layer's inline `style`: its offset, opacity, visibility and stacking
+ * position, counted from 1 at the bottom. */
+export function layerStyle(layer: Pick<CanvasLayer, "x" | "y" | "opacity" | "hidden">, stack: number): string {
   const parts = [`left: ${layer.x}px`, `top: ${layer.y}px`];
   if (layer.opacity !== 1) parts.push(`opacity: ${formatNumber(layer.opacity)}`);
+  if (layer.hidden) parts.push("visibility: hidden");
   parts.push(`z-index: ${stack}`);
   return parts.join("; ");
 }
@@ -378,12 +393,13 @@ function patchLayer(
 ): string {
   const element = html.slice(from.start, from.end);
   const at = (n: number) => n - from.start;
-  const changes: [string, string, boolean][] = [
+  const changes: [string, string | undefined, boolean][] = [
     ["data-name", layer.name, layer.name !== was.name],
     ["data-src", layer.src, layer.src !== was.src],
     ["data-x", String(layer.x), layer.x !== was.x],
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-opacity", formatNumber(layer.opacity), layer.opacity !== was.opacity],
+    ["data-visibility", layer.hidden ? "hidden" : undefined, Boolean(layer.hidden) !== Boolean(was.hidden)],
     ["style", layerStyle(layer, stack), true],
   ];
   const tag = patchTag(html, from.tag, changes);
@@ -450,6 +466,7 @@ function newLayerHtml(layer: CanvasLayer, stack: number, canvasPath: string): st
   if (layer.x !== 0) attributes.push(`data-x="${layer.x}"`);
   if (layer.y !== 0) attributes.push(`data-y="${layer.y}"`);
   if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
+  if (layer.hidden) attributes.push('data-visibility="hidden"');
   attributes.push(`style="${layerStyle(layer, stack)}"`);
   return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath))}</li>`;
 }

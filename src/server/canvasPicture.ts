@@ -19,7 +19,7 @@ import { fileVersion } from "./thumbnailStore.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
 /** A layer with the raster image its path lands on now; none where it names
- * nothing that is there, which draws as nothing. */
+ * nothing that is there, which draws as nothing, as a hidden layer does. */
 export interface FoundLayer {
   layer: CanvasLayer;
   image?: FoundImage;
@@ -69,14 +69,13 @@ export async function findCanvas(
   return { canvas, layers, version: digest.digest("hex").slice(0, 32) };
 }
 
-/** Each layer of the found canvas whose image is there, top first: its
- * image's address, and that of the scope it sits in, which a grant names. */
+/** Each layer the found canvas's picture draws, top first: its image's
+ * address, and that of the scope it sits in, which a grant names. */
 export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasLayerRead[] {
-  return found.layers.flatMap(({ layer, image }) => {
-    if (!image) return [];
+  return drawnLayers(found).map(({ layer, image }) => {
     const rooted = parseRootedPath(image.path);
     const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, image.path), rooted.path) };
-    return [{ name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) }];
+    return { name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) };
   });
 }
 
@@ -97,7 +96,13 @@ export async function drawCanvasFor(
   if (!found) return undefined;
   for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
   const data = await canvasPicture(found, rootDir, filePath, store);
-  return { data, images: found.layers.flatMap(({ image }) => (image ? [image.path] : [])) };
+  return { data, images: drawnLayers(found).map(({ image }) => image.path) };
+}
+
+// The layers the picture holds: each shown one whose image is there. A hidden
+// layer's image never reaches it, so a read of the picture never needs it.
+function drawnLayers(found: FoundCanvas): (FoundLayer & { image: FoundImage })[] {
+  return found.layers.flatMap((each) => (each.image && !each.layer.hidden ? [{ ...each, image: each.image }] : []));
 }
 
 /** Where each layer path in `srcs` lands, read from the canvas at the
@@ -145,17 +150,13 @@ export async function canvasPicture(
   if (width <= 0 || height <= 0) throw new UndrawableCanvas(readOnly ?? "It has no size.");
   if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
   const layers = await Promise.all(
-    found.layers.flatMap(({ layer, image }) =>
-      image
-        ? [
-            readFile(image.filePath).then((data) => ({
-              picture: { mediaType: image.mediaType, data },
-              x: layer.x,
-              y: layer.y,
-              opacity: layer.opacity,
-            })),
-          ]
-        : [],
+    drawnLayers(found).map(({ layer, image }) =>
+      readFile(image.filePath).then((data) => ({
+        picture: { mediaType: image.mediaType, data },
+        x: layer.x,
+        y: layer.y,
+        opacity: layer.opacity,
+      })),
     ),
   );
   let data: Uint8Array;

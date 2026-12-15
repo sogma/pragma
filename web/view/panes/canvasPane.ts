@@ -12,6 +12,7 @@
 import type { CanvasFileResponse, CanvasLayerImage } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import type { CanvasLayer, ParsedCanvas } from "../../../src/protocol/canvasFile.ts";
+import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { rasterImageMediaTypeForPath } from "../../../src/protocol/types.ts";
 import {
@@ -27,6 +28,7 @@ import {
 import { draggedPathInFlight, isEntryDrop, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton } from "../../lib/dom.ts";
+import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
@@ -335,7 +337,8 @@ export function createCanvasPane(
     box.setAttribute("style", format.listStyle(width, height));
     box.replaceChildren(
       ...layers.map((layer, index) => {
-        const item = el("li");
+        // A press on a layer drags it, so the pan leaves it alone.
+        const item = el("li", canEdit() ? "nopan" : undefined);
         item.dataset.name = layer.name;
         item.setAttribute("style", format?.layerStyle(layer, layers.length - index) ?? "");
         const image = imageOf(layer);
@@ -351,35 +354,94 @@ export function createCanvasPane(
     drawSelection();
   }
 
-  function drawSelection(): void {
+  // `at` stands in for the selected layer's offset while it is dragged.
+  function drawSelection(at?: { x: number; y: number }): void {
     const layer = selected === undefined ? undefined : layers[selected];
     const size = layer && sizeOf(layer);
-    outline.hidden = !layer || !size;
+    outline.hidden = !layer || !size || layer.hidden === true;
     if (!layer || !size) return;
     Object.assign(outline.style, {
-      left: `${layer.x}px`,
-      top: `${layer.y}px`,
+      left: `${at?.x ?? layer.x}px`,
+      top: `${at?.y ?? layer.y}px`,
       width: `${size.width}px`,
       height: `${size.height}px`,
     });
   }
 
-  // The top layer drawn under the pointer.
-  function layerAt(event: MouseEvent): number | undefined {
+  // Whether `layer` is drawn at the pointer, in canvas pixels.
+  function covers(layer: CanvasLayer, event: MouseEvent): boolean {
+    const size = sizeOf(layer);
     const rect = box.getBoundingClientRect();
     const x = (event.clientX - rect.left) / view.zoom;
     const y = (event.clientY - rect.top) / view.zoom;
-    const index = layers.findIndex((layer) => {
-      const size = sizeOf(layer);
-      return (
-        size !== undefined && x >= layer.x && y >= layer.y && x < layer.x + size.width && y < layer.y + size.height
-      );
-    });
+    return (
+      !layer.hidden &&
+      size !== undefined &&
+      x >= layer.x &&
+      y >= layer.y &&
+      x < layer.x + size.width &&
+      y < layer.y + size.height
+    );
+  }
+
+  // The top layer drawn under the pointer.
+  function layerAt(event: MouseEvent): number | undefined {
+    const index = layers.findIndex((layer) => covers(layer, event));
     return index === -1 ? undefined : index;
   }
+
+  // A drag ends in a click, which mustn't select the layer on top.
+  let dragEnded = false;
   stage.addEventListener("click", (event) => {
+    if (dragEnded) return;
     const index = layerAt(event);
     if (index !== undefined) select(index);
+  });
+
+  // A press on the selected layer, or else on the top layer under the
+  // pointer, drags that layer once it has moved a few pixels, drawn as it
+  // moves and saved where it stops.
+  stage.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !canEdit() || !format) return;
+    if (!(event.target as Element).closest(".canvas-box > li")) return;
+    const index = selected !== undefined && covers(layers[selected], event) ? selected : layerAt(event);
+    const layer = index === undefined ? undefined : layers[index];
+    const item = index === undefined ? undefined : (box.children[index] as HTMLElement | undefined);
+    if (index === undefined || !layer || !item) return;
+    const drawn = format;
+    const start = { x: event.clientX, y: event.clientY };
+    let at = { x: layer.x, y: layer.y };
+    let moving = false;
+    const place = (next: typeof at) => {
+      item.setAttribute("style", drawn.layerStyle({ ...layer, ...next }, layers.length - index));
+      drawSelection(next);
+    };
+    const move = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - start.x;
+      const dy = moveEvent.clientY - start.y;
+      if (!moving && Math.hypot(dx, dy) < 4) return;
+      if (!moving && selected !== index) select(index);
+      moving = true;
+      at = { x: layer.x + Math.round(dx / view.zoom), y: layer.y + Math.round(dy / view.zoom) };
+      place(at);
+    };
+    const stop = (keep: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (!moving) return;
+      dragEnded = true;
+      window.setTimeout(() => {
+        dragEnded = false;
+      });
+      if (keep && (at.x !== layer.x || at.y !== layer.y)) changeLayer(index, at);
+      else place(layer);
+    };
+    const up = () => stop(true);
+    const cancel = () => stop(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
   });
 
   // ---- Drops from the tree ----
@@ -444,12 +506,35 @@ export function createCanvasPane(
     select(to);
   }
 
-  function changeLayer(index: number, change: Partial<Pick<CanvasLayer, "src" | "x" | "y" | "opacity">>): void {
+  function changeLayer(
+    index: number,
+    change: Partial<Pick<CanvasLayer, "name" | "src" | "x" | "y" | "opacity" | "hidden">>,
+  ): void {
     const layer = layers[index];
     if (!layer) return;
     const next = [...layers];
     next[index] = { ...layer, ...change };
     commit(next);
+  }
+
+  // The copy is a new element, so it carries no key of the one it copies.
+  function duplicateLayer(index: number): void {
+    const layer = layers[index];
+    if (!layer) return;
+    const { key: _key, ...copy } = layer;
+    const taken = new Set(layers.map((each) => entryNameKey(each.name)));
+    const next = [...layers];
+    next.splice(index, 0, { ...copy, name: copyName(layer.name, "", taken) });
+    commit(next);
+    select(index);
+  }
+
+  // The layer below takes the selection, or the one above when it was last.
+  function deleteLayer(index: number): void {
+    if (!layers[index]) return;
+    const next = layers.filter((_, at) => at !== index);
+    commit(next);
+    select(next.length ? Math.min(index, next.length - 1) : undefined);
   }
 
   // The image's size as the browser draws it, read before it is placed.
@@ -579,6 +664,49 @@ export function createCanvasPane(
     return layer.opacity < 1 ? `${Math.round(layer.opacity * 100)}%` : "";
   }
 
+  // The layer whose name is being typed in its row.
+  let renaming: number | undefined;
+
+  function nameField(index: number, layer: CanvasLayer): HTMLInputElement {
+    const input = el("input", "canvas-layer-rename");
+    input.type = "text";
+    input.value = layer.name;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "Layer name");
+    // Enter and Escape hand the keys back to the list; a click away leaves
+    // the focus where it went.
+    const settle = (name?: string) => {
+      const typing = document.activeElement === input;
+      renaming = undefined;
+      if (name && name !== layer.name) changeLayer(index, { name });
+      else drawList();
+      if (typing) list.focus();
+    };
+    attachEditInputHandlers(
+      input,
+      (value) => settle(value.trim()),
+      () => settle(),
+    );
+    return input;
+  }
+
+  function startRename(index: number): void {
+    if (!layers[index] || !canEdit()) return;
+    renaming = index;
+    drawList();
+    const input = list.querySelector<HTMLInputElement>(".canvas-layer-rename");
+    input?.focus();
+    input?.select();
+  }
+
+  function eyeButton(index: number, layer: CanvasLayer): HTMLButtonElement {
+    const eye = iconButton("canvas-layer-eye", `${layer.hidden ? "Show" : "Hide"} ${layer.name}`);
+    eye.append(el("span", "canvas-layer-eye-glyph"));
+    eye.disabled = !canEdit();
+    eye.addEventListener("click", () => changeLayer(index, { hidden: !layer.hidden }));
+    return eye;
+  }
+
   function drawList(): void {
     list.replaceChildren(
       ...layers.map((layer, index) => {
@@ -588,6 +716,7 @@ export function createCanvasPane(
         row.setAttribute("aria-selected", String(index === selected));
         row.dataset.index = String(index);
         row.classList.toggle("missing", !image);
+        row.classList.toggle("concealed", layer.hidden === true);
         row.dataset.tooltip = image ? layer.src : `${layer.src}, missing`;
         const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
         if (image) {
@@ -599,8 +728,9 @@ export function createCanvasPane(
         } else thumb.append(el("span", "canvas-layer-missing-glyph"));
         row.append(
           thumb,
-          el("span", "canvas-layer-name", layer.name),
+          index === renaming ? nameField(index, layer) : el("span", "canvas-layer-name", layer.name),
           el("span", "canvas-layer-detail", detailOf(layer)),
+          eyeButton(index, layer),
         );
         return row;
       }),
@@ -613,7 +743,7 @@ export function createCanvasPane(
   // selects.
   list.addEventListener("pointerdown", (event) => {
     const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
-    if (!row || event.button !== 0) return;
+    if (!row || event.button !== 0 || (event.target as Element).closest("button, input")) return;
     const from = Number(row.dataset.index);
     const startY = event.clientY;
     let to: number | undefined;
@@ -657,7 +787,30 @@ export function createCanvasPane(
     return gap > from ? gap - 1 : gap;
   }
 
+  list.addEventListener("contextmenu", (event) => {
+    const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
+    if (!row || (event.target as Element).closest("input")) return;
+    event.preventDefault();
+    const index = Number(row.dataset.index);
+    if (index !== selected) select(index);
+    if (!canEdit()) return;
+    deps.contextMenu.open({
+      at: { x: event.clientX, y: event.clientY },
+      ariaLabel: "Layer",
+      items: [
+        { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => startRename(index) },
+        { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(index) },
+        { label: "Delete", glyph: "var(--icon-trash)", group: "layer", danger: true, run: () => deleteLayer(index) },
+      ],
+    });
+  });
+
   list.addEventListener("keydown", (event) => {
+    if (event.key === "F2" && selected !== undefined) {
+      event.preventDefault();
+      startRename(selected);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     if (layers.length === 0) return;
     event.preventDefault();
@@ -1047,7 +1200,9 @@ export function createCanvasPane(
 
   function leftOut(): LeftOutLayer[] {
     return [
-      ...layers.filter((layer) => !imageOf(layer)).map((layer) => ({ name: layer.name, why: "missing" as const })),
+      ...layers
+        .filter((layer) => !layer.hidden && !imageOf(layer))
+        .map((layer) => ({ name: layer.name, why: "missing" as const })),
       ...(parsed?.undrawn ?? []).map((name) => ({ name, why: "undrawn" as const })),
     ];
   }
@@ -1079,6 +1234,7 @@ export function createCanvasPane(
     parsed = read;
     if (isBlank()) parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get() };
     layers = read ? [...read.layers] : [];
+    renaming = undefined;
     if (opened) {
       selected = layers.length ? 0 : undefined;
       showingCanvas = isBlank();
@@ -1110,6 +1266,7 @@ export function createCanvasPane(
       layers = [];
       images = {};
       selected = undefined;
+      renaming = undefined;
       showingCanvas = false;
       elements.clear();
       box.replaceChildren();

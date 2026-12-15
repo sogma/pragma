@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  copyName,
   entryNameForTitle,
   entryNameKey,
   illegalEntryNameReason,
@@ -92,6 +93,15 @@ describe("naming a document after the title someone typed", () => {
 
   it("can leave nothing behind, which is the caller's to refuse", () => {
     expect(entryNameForTitle("???")).toBe("");
+  });
+});
+
+describe("naming a copy", () => {
+  it("takes the first free number from 2, before the extension, names compared as entries are", () => {
+    expect(copyName("Logo", "", new Set(["logo"]))).toBe("Logo 2");
+    expect(copyName("Logo", "", new Set(["logo", "logo 2"]))).toBe("Logo 3");
+    expect(copyName("Logo 2", "", new Set(["logo 2"]))).toBe("Logo 2 2");
+    expect(copyName("inventory", ".table.html", new Set(["inventory.table.html"]))).toBe("inventory 2.table.html");
   });
 });
 

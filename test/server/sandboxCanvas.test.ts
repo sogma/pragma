@@ -35,7 +35,7 @@ async function put(root: string, relative: string, content: string | Buffer): Pr
   await writeFile(absolute, content);
 }
 
-type Layer = { name: string; src: string };
+type Layer = { name: string; src: string; hidden?: boolean };
 const SUN: Layer = { name: "Sun", src: "sun.png" };
 const SKY: Layer = { name: "Sky", src: "../sky.png" };
 
@@ -121,6 +121,14 @@ describe("a Flow's read of a canvas", () => {
 
     await revokeCapability(space, flow.subject, "readLayers:space:");
     expect((await refusal(read(flow, store))).status).toBe(403);
+  });
+
+  it("asks nothing for a hidden layer, which the picture leaves out", async () => {
+    await put(space, "art/poster.canvas.html", poster([SUN, { ...SKY, hidden: true }]));
+    const flow = await flowReading([LOAD_POSTER]);
+    await grant(flow, [CANVAS, "readLayers:space:art"]);
+    expect((await read(flow)).kind).toBe("image");
+    expect(await declaresCanvasLayer(space, flow, "readLayers:space:")).toBe(false);
   });
 
   it("lets a grant that covers the image itself allow its layer", async () => {

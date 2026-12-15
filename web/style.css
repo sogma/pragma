@@ -69,6 +69,7 @@
 @import "./styles/lut-pane.css" layer(components);
 @import "./styles/canvas.css" layer(components);
 @import "./styles/canvas-layers.css" layer(components);
+@import "./styles/canvas-settings.css" layer(components);
 @import "./styles/copy-button.css" layer(primitives);
 @import "./styles/code-block.css" layer(primitives);
 @import "./styles/syntax.css" layer(primitives);

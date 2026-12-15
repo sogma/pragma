@@ -31,6 +31,18 @@ describe("reading a canvas", () => {
     ]);
   });
 
+  it("reads a hidden layer, and a layer set visible as one written without it", () => {
+    const html = made([BOTTLE, BEACH])
+      .html.replace('data-name="Bottle"', 'data-name="Bottle" data-visibility="hidden"')
+      .replace('data-name="Background"', 'data-name="Background" data-visibility="visible"');
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.layers).toEqual([
+      { ...BOTTLE, hidden: true, key: 0 },
+      { ...BEACH, key: 1 },
+    ]);
+  });
+
   it("reads the resolution it prints at, when written", () => {
     expect(made([BEACH]).ppi).toBeUndefined();
     const canvas = parseCanvasFile(newCanvasHtml({ width: 10, height: 10, ppi: 300, layers: [] }, PATH));
@@ -61,6 +73,9 @@ describe("reading a canvas", () => {
       'Layer 1 sets data-opacity to "2", which this version of Pragma can\'t draw.',
     );
     expect(parseCanvasFile(page('<li data-src="a.png" data-x="1.5"></li>'))?.readOnly).toContain("data-x");
+    expect(parseCanvasFile(page('<li data-src="a.png" data-visibility="collapse"></li>'))?.readOnly).toBe(
+      'Layer 1 sets data-visibility to "collapse", which this version of Pragma can\'t draw.',
+    );
     expect(parseCanvasFile(page("", 'data-width="10"'))?.readOnly).toBe("Its size isn't two whole numbers of pixels.");
     expect(parseCanvasFile(page("", 'data-width="10" data-height="10" data-background="white"'))?.readOnly).toBe(
       "Its layer list uses data-background, which this version of Pragma can't draw.",
@@ -131,6 +146,30 @@ describe("writing a canvas", () => {
         `    <li title='kept &amp; as written' data-name="Background" data-src="generated/beach-04.png" data-opacity="0.5" style="left: 0px; top: 0px; opacity: 0.5; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
       ],
     ]);
+  });
+
+  it("hides a layer with data-visibility and its style, and shows it again by taking both away", () => {
+    const html = made([BOTTLE, BEACH]).html;
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const hide = (layer: CanvasLayer) => (layer.name === "Background" ? { ...layer, hidden: true } : layer);
+    const hidden = writeCanvas(canvas, { ...canvas, layers: canvas.layers.map(hide) }, PATH);
+    expect(lineDiff(html, hidden)).toEqual([
+      [
+        `    <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
+        `    <li data-name="Background" data-src="generated/beach-04.png" data-visibility="hidden" style="left: 0px; top: 0px; visibility: hidden; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
+      ],
+    ]);
+    const read = parseCanvasFile(hidden) as ParsedCanvas;
+    const show = (layer: CanvasLayer) => ({ ...layer, hidden: false });
+    expect(writeCanvas(read, { ...read, layers: read.layers.map(show) }, PATH)).toBe(html);
+  });
+
+  it("writes a new hidden layer hidden", () => {
+    const canvas = made([{ ...BEACH, hidden: true }]);
+    expect(canvas.html).toContain(
+      'data-visibility="hidden" style="left: 0px; top: 0px; visibility: hidden; z-index: 1"',
+    );
+    expect(canvas.layers[0].hidden).toBe(true);
   });
 
   it("replaces a changed value where it stands, in its own quotes no longer", () => {
@@ -233,6 +272,12 @@ describe("the derived img src", () => {
 describe("a layer's style", () => {
   it("leaves out full opacity", () => {
     expect(layerStyle({ x: -4, y: 0, opacity: 1 }, 3)).toBe("left: -4px; top: 0px; z-index: 3");
+  });
+
+  it("hides a hidden layer after its opacity", () => {
+    expect(layerStyle({ x: 0, y: 2, opacity: 0.5, hidden: true }, 1)).toBe(
+      "left: 0px; top: 2px; opacity: 0.5; visibility: hidden; z-index: 1",
+    );
   });
 });
 
