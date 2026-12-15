@@ -1,19 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { grayLut, isBuiltInLook, LOOKS, ORTHOCHROMATIC_MIX, PANCHROMATIC_MIX } from "../../../src/protocol/looks.ts";
 import type { Lut } from "../../../src/protocol/lutFile.ts";
 import {
   builtInCube,
   createLutLayer,
-  type GrayMix,
-  grayLut,
-  isBuiltInLook,
-  LOOKS,
   type Look,
   type LutChoice,
   lookLabel,
   NO_LOOK,
-  ORTHOCHROMATIC_MIX,
-  PANCHROMATIC_MIX,
   readLook,
   toggleLook,
 } from "../../../web/lib/videoLut.ts";
@@ -72,43 +67,6 @@ describe("LOOKS", () => {
 
   it("names a LUT file's look by its file name, without the extension", () => {
     expect(lookLabel("lib:film/Print/Print_2383.cube")).toBe("Print_2383");
-  });
-});
-
-describe("grayLut", () => {
-  // The gray at a point of a 3-point cube, in each of its three channels.
-  function grays(mix: GrayMix) {
-    const { size, table } = grayLut(mix, 3);
-    expect(size).toBe(3);
-    expect(table).toHaveLength(3 ** 3 * 3);
-    return (red: number, green: number, blue: number) => {
-      const at = ((blue * size + green) * size + red) * 3;
-      const [first, ...rest] = Array.from(table.subarray(at, at + 3));
-      for (const channel of rest) expect(channel).toBe(first);
-      return first;
-    };
-  }
-
-  it("lists every point of the cube, red fastest, panchromatic's gray 21% of red, 72% of green and 7% of blue", () => {
-    const gray = grays(PANCHROMATIC_MIX);
-    expect(gray(0, 0, 0)).toBeCloseTo(0, 6);
-    expect(gray(2, 2, 2)).toBeCloseTo(1, 6);
-    expect(gray(2, 0, 0)).toBeCloseTo(0.21, 6);
-    expect(gray(0, 2, 0)).toBeCloseTo(0.72, 6);
-    expect(gray(0, 0, 2)).toBeCloseTo(0.07, 6);
-    expect(gray(1, 1, 1)).toBeCloseTo(0.5, 6);
-  });
-
-  it("gives orthochromatic's gray none of red, 60% of green and 40% of blue", () => {
-    const gray = grays(ORTHOCHROMATIC_MIX);
-    expect(gray(2, 0, 0)).toBeCloseTo(0, 6);
-    expect(gray(0, 2, 0)).toBeCloseTo(0.6, 6);
-    expect(gray(0, 0, 2)).toBeCloseTo(0.4, 6);
-    expect(gray(2, 2, 2)).toBeCloseTo(1, 6);
-  });
-
-  it("holds 33 points along each axis unless told otherwise", () => {
-    expect(grayLut(PANCHROMATIC_MIX).size).toBe(33);
   });
 });
 

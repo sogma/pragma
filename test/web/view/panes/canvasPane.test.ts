@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-import type { CanvasFileResponse, CanvasLayerFont, CanvasLayerImage } from "../../../../src/protocol/api.ts";
+import type {
+  CanvasFileResponse,
+  CanvasLayerFont,
+  CanvasLayerImage,
+  CanvasLayerLut,
+} from "../../../../src/protocol/api.ts";
 import {
   type CanvasAdjustmentLayer,
   type CanvasGroup,
@@ -9,6 +14,7 @@ import {
   newCanvasHtml,
 } from "../../../../src/protocol/canvasFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
+import { setPresets } from "../../../../web/core/presets.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 
@@ -73,8 +79,9 @@ function canvasFile(
   content: string,
   images: Record<string, CanvasLayerImage>,
   fonts: Record<string, CanvasLayerFont> = {},
+  luts: Record<string, CanvasLayerLut> = {},
 ): CanvasFileResponse {
-  return { kind: "canvas", path: PATH, revision: "r1", content, images, fonts };
+  return { kind: "canvas", path: PATH, revision: "r1", content, images, fonts, luts };
 }
 
 function setup(
@@ -83,9 +90,15 @@ function setup(
   last?: { width: number; height: number },
   {
     fonts = {},
+    luts = {},
     families = [],
     mode,
-  }: { fonts?: Record<string, CanvasLayerFont>; families?: string[]; mode?: "fixed" | "infinite" } = {},
+  }: {
+    fonts?: Record<string, CanvasLayerFont>;
+    luts?: Record<string, CanvasLayerLut>;
+    families?: string[];
+    mode?: "fixed" | "infinite";
+  } = {},
 ) {
   let found = images;
   let contextMode = mode;
@@ -106,10 +119,11 @@ function setup(
     form: vi.fn(async () => null),
   } as unknown as DialogService & { confirm: ReturnType<typeof vi.fn>; form: ReturnType<typeof vi.fn> };
   const deps = {
-    loadFile: vi.fn(async () => canvasFile(content, images, fonts)),
+    loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts)),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => ({
       images: Object.fromEntries(srcs.flatMap((src) => (found[src] ? [[src, found[src]]] : []))),
       fonts: Object.fromEntries(srcs.flatMap((src) => (foundFonts[src] ? [[src, foundFonts[src]]] : []))),
+      luts: Object.fromEntries(srcs.flatMap((src) => (luts[src] ? [[src, luts[src]]] : []))),
     })),
     noteRevision: vi.fn(),
     scheduleSave: vi.fn(),
@@ -1154,7 +1168,16 @@ describe("adjustment layers", () => {
     await open();
     pick(pane, 1);
     const saturation = addAdjustment(pane, deps, "Saturation");
-    expect(saturation.labels).toEqual(["Brightness", "Contrast", "Saturation", "Hue", "Grayscale", "Sepia", "Invert"]);
+    expect(saturation.labels).toEqual([
+      "Brightness",
+      "Contrast",
+      "Saturation",
+      "Hue",
+      "Grayscale",
+      "Sepia",
+      "Invert",
+      "LUT",
+    ]);
     saturation.run();
     addAdjustment(pane, deps, "Saturation").run();
     addAdjustment(pane, deps, "Invert").run();
@@ -1279,6 +1302,162 @@ describe("adjustment layers", () => {
       "canvas-checker",
       "canvas-box",
     ]);
+  });
+});
+
+describe("LUT layers", () => {
+  type Pane = ReturnType<typeof setup>["pane"];
+  interface Row {
+    label: string;
+    detail?: string;
+    checked?(): boolean;
+    run?(): void;
+    preview?: { show(): void; end(): void };
+    submenu?: Row[];
+  }
+  const FILM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Film", filter: "lut", lut: "", opacity: 1 };
+  const WARM_FILE = { "looks/warm.cube": { path: "looks/warm.cube", version: "w1" } };
+  const pick = (pane: Pane, index: number) => {
+    pane.layers
+      ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
+      [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  };
+  const captions = (pane: Pane) =>
+    [...(pane.layers?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
+      (each) => each.textContent,
+    );
+  const picker = (pane: Pane) => pane.layers?.querySelector<HTMLButtonElement>(".canvas-lut-picker");
+  const lutMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
+    picker(pane)?.click();
+    return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+  };
+  const row = (items: Row[], label: string) => {
+    const found = items.find((item) => item.label === label);
+    if (!found) throw new Error(`no ${label}`);
+    return found;
+  };
+
+  beforeEach(() =>
+    setPresets({
+      folders: [
+        {
+          kind: "luts",
+          written: "looks/",
+          path: "looks",
+          luts: [{ kind: "lut", name: "warm.cube", path: "looks/warm.cube" }],
+        },
+      ],
+    }),
+  );
+  afterEach(() => setPresets({ folders: [] }));
+
+  it("adds one from + › Adjustment › LUT naming no look, which changes nothing", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    row(row(items, "Adjustment").submenu ?? [], "LUT").run?.();
+
+    expect(rows()).toEqual([
+      ["LUT", "None"],
+      ["Top", "80%"],
+      ["Under", ""],
+    ]);
+    expect(saved()).toContain(
+      '<li data-kind="adjustment" data-name="LUT" data-lut="" style="width: 4px; height: 4px; z-index: 3"></li>',
+    );
+    expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 3");
+    expect(picker(pane)?.textContent).toBe("None");
+    expect(captions(pane)).toEqual(["Pick a LUT to change Top and Under."]);
+  });
+
+  it("offers None, the space's LUTs, Pragma's looks and Manage LUTs, a look drawn as it is pointed at", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [FILM, TOP] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 0);
+    const items = lutMenu(pane, deps);
+    expect(items.map((item) => item.label)).toEqual([
+      "None",
+      "This space",
+      "warm",
+      "Pragma",
+      "Panchromatic",
+      "Orthochromatic",
+      "Manage LUTs",
+    ]);
+    expect(row(items, "None").checked?.()).toBe(true);
+
+    row(items, "Orthochromatic").preview?.show();
+    expect(stage()[0].getAttribute("style")).toBe(
+      "width: 4px; height: 4px; backdrop-filter: url('#adjustment-lut-orthochromatic-normal'); z-index: 2",
+    );
+    expect(pane.element.querySelector(".canvas-filters filter#adjustment-lut-orthochromatic-normal")).not.toBeNull();
+    row(items, "Orthochromatic").preview?.end();
+    expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 2");
+    expect(saved()).toBeUndefined();
+
+    row(items, "Panchromatic").run?.();
+    expect(saved()).toContain(
+      `<li data-kind="adjustment" data-name="Film" data-lut="panchromatic" style="width: 4px; height: 4px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 2"></li>`,
+    );
+    expect(rows()[0]).toEqual(["Film", "Panchromatic"]);
+    expect(picker(pane)?.textContent).toBe("Panchromatic");
+    expect(captions(pane)).toEqual(["Changes Top, the layer below it."]);
+  });
+
+  it("links a LUT file by its path from the canvas's folder, saying where it draws", async () => {
+    const { open, pane, deps, rows, saved, stage, info } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [FILM, TOP] }, PATH),
+      BOTH,
+      undefined,
+      { luts: WARM_FILE },
+    );
+    await open();
+    pick(pane, 0);
+    row(lutMenu(pane, deps), "warm").run?.();
+    await vi.waitFor(() => expect(saved()).toContain('data-lut="looks/warm.cube"'));
+
+    expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
+    expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 2");
+    expect(rows()[0]).toEqual(["Film", "warm"]);
+    expect(row(lutMenu(pane, deps), "warm").checked?.()).toBe(true);
+    expect(captions(pane)).toEqual([
+      "Changes Top, the layer below it. Opened outside Pragma, the file draws without it.",
+      "This browser can't show a LUT file's look as you edit. Export and the gallery do.",
+    ]);
+    expect(info()).toContainEqual(["Linked", "2 files"]);
+  });
+
+  it("says a LUT file that isn't there is missing, and links no file Pragma can't read", async () => {
+    const gone = { ...FILM, lut: "gone.cube" };
+    const { open, pane, deps, group, rows, saved, info } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [gone, TOP] }, PATH),
+      BOTH,
+    );
+    await open();
+    expect(rows()[0]).toEqual(["Film", "Missing"]);
+    expect(info()).toContainEqual(["Linked", "2 files, 1 missing"]);
+    pick(pane, 0);
+    expect(pane.layers?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
+      "gone.cube isn't in the space. The canvas draws without it.",
+    );
+    expect(captions(pane)).toEqual([]);
+    const items = lutMenu(pane, deps);
+    expect(items.slice(0, 2).map((item) => [item.label, item.detail])).toEqual([
+      ["None", undefined],
+      ["gone", "Missing"],
+    ]);
+
+    row(items, "warm").run?.();
+    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("warm.cube isn't a LUT Pragma can read."));
+    expect(saved()).toBeUndefined();
   });
 });
 

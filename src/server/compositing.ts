@@ -6,7 +6,8 @@
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
-import { type AdjustmentFilter, type BlendMode, filterMatrix } from "../protocol/canvasFile.ts";
+import type { BlendMode } from "../protocol/canvasFile.ts";
+import type { Lut } from "../protocol/lutFile.ts";
 
 /** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
 export interface Pixels {
@@ -35,13 +36,16 @@ export interface PixelGroup {
   layers: readonly PixelNode[];
 }
 
-/** What lies beneath it, up to its nearest isolated group, filtered, then
+/** What an adjustment does to each color: a color matrix, one row a
+ * channel with its last column added, or a LUT, looked up between its
+ * points as a GPU's linear filtering reads a 3D texture. */
+export type ColorChange = { matrix: readonly (readonly number[])[] } | { lut: Lut };
+
+/** What lies beneath it, up to its nearest isolated group, changed, then
  * drawn over it as a layer of those pixels would be. */
 export interface PixelAdjustment {
   kind: "adjustment";
-  filter: AdjustmentFilter;
-  /** In percent, or degrees for `hue-rotate`. */
-  amount: number;
+  change: ColorChange;
   opacity: number;
   blend?: BlendMode;
 }
@@ -340,26 +344,86 @@ async function blendOnto(
   }
 }
 
-// The surface's pixels filtered, their coverage kept, drawn over it in the
+// The surface's pixels changed, their coverage kept, drawn over it in the
 // adjustment's mode at its opacity: what lies beneath a part the surface
 // leaves clear stays clear.
 async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
-  const matrix = filterMatrix(node.filter, node.amount);
+  const recolor = "lut" in node.change ? lookUp(node.change.lut) : multiply(node.change.matrix);
   const from = surface.data;
   const data = new Uint8Array(from.length);
   for (let at = 0; at < from.length; at += 4) {
     if (at > 0 && at % (SLICE * 4) === 0) await handBack();
     const alpha = from[at + 3];
     if (alpha === 0) continue;
-    const r = UNIT[from[at]];
-    const g = UNIT[from[at + 1]];
-    const b = UNIT[from[at + 2]];
-    for (let c = 0; c < 3; c++) {
-      const [mr, mg, mb, add] = matrix[c];
-      data[at + c] = Math.round(Math.min(1, Math.max(0, mr * r + mg * g + mb * b + add)) * 255);
-    }
+    recolor(from, data, at);
     data[at + 3] = alpha;
   }
   const filtered = { width: surface.width, height: surface.height, data };
   await blendOnto(surface, filtered, surface.left, surface.top, node.opacity, node.blend ?? "normal");
 }
+
+// Each writes the color at `at` in `from`, changed, into `to`.
+type Recolor = (from: Uint8Array, to: Uint8Array, at: number) => void;
+
+const byte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
+
+function multiply(matrix: readonly (readonly number[])[]): Recolor {
+  return (from, to, at) => {
+    const r = UNIT[from[at]];
+    const g = UNIT[from[at + 1]];
+    const b = UNIT[from[at + 2]];
+    for (let c = 0; c < 3; c++) {
+      const [mr, mg, mb, add] = matrix[c];
+      to[at + c] = byte(mr * r + mg * g + mb * b + add);
+    }
+  };
+}
+
+// Each 8-bit value of a channel placed in the cube's input range, one
+// outside it taking the nearest edge's: the point below it along the axis,
+// and how far it lies toward the next.
+function axis(lut: Lut, channel: number): { below: Int32Array; toward: Float64Array } {
+  const last = lut.size - 1;
+  const min = lut.domainMin[channel];
+  const span = lut.domainMax[channel] - min;
+  const below = new Int32Array(256);
+  const toward = new Float64Array(256);
+  for (let value = 0; value < 256; value++) {
+    const placed = Math.min(1, Math.max(0, (UNIT[value] - min) / span)) * last;
+    const point = Math.min(Math.floor(placed), last - 1);
+    below[value] = point;
+    toward[value] = placed - point;
+  }
+  return { below, toward };
+}
+
+// The color between the eight points of the cube around it, weighed by how
+// near each lies: trilinear, as a GPU reads the players' cube.
+function lookUp(lut: Lut): Recolor {
+  const { size, table } = lut;
+  const [red, green, blue] = [0, 1, 2].map((channel) => axis(lut, channel));
+  const greenStep = size * 3;
+  const blueStep = size * size * 3;
+  return (from, to, at) => {
+    const r = from[at];
+    const g = from[at + 1];
+    const b = from[at + 2];
+    const fr = red.toward[r];
+    const fg = green.toward[g];
+    const fb = blue.toward[b];
+    const base = blue.below[b] * blueStep + green.below[g] * greenStep + red.below[r] * 3;
+    for (let c = 0; c < 3; c++) {
+      const p = base + c;
+      const near = lerp(lerp(table[p], table[p + 3], fr), lerp(table[p + greenStep], table[p + greenStep + 3], fr), fg);
+      const farBase = p + blueStep;
+      const far = lerp(
+        lerp(table[farBase], table[farBase + 3], fr),
+        lerp(table[farBase + greenStep], table[farBase + greenStep + 3], fr),
+        fg,
+      );
+      to[at + c] = byte(lerp(near, far, fb));
+    }
+  };
+}
+
+const lerp = (from: number, to: number, share: number) => from + (to - from) * share;

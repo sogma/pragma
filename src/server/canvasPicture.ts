@@ -8,19 +8,30 @@ import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
-import type { CanvasImagesResponse, CanvasLayerFont, CanvasLayerImage, CanvasLayerRead } from "../protocol/api.ts";
+import type {
+  CanvasImagesResponse,
+  CanvasLayerFont,
+  CanvasLayerImage,
+  CanvasLayerLut,
+  CanvasLayerRead,
+} from "../protocol/api.ts";
 import {
+  adjustmentMatrix,
+  type CanvasAdjustmentLayer,
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasLutLayer,
   type CanvasTextLayer,
   drawnLeaves,
   everyLayer,
   isImageLayer,
   isIsolated,
+  isLutPath,
   layerAddress,
   type ParsedCanvas,
   parseCanvasFile,
 } from "../protocol/canvasFile.ts";
+import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import { readSvgRoot, type SvgSize, svgOwnSize } from "../protocol/svgSize.ts";
@@ -29,8 +40,10 @@ import {
   fontMediaTypeForPath,
   type ImageMediaType,
   imageMediaTypeForPath,
+  isLutFile,
 } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
+import type { ColorChange } from "./compositing.ts";
 import { imageProcessor, type StackLayer } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
@@ -76,6 +89,27 @@ export function layerFont(font: FoundFont): CanvasLayerFont {
   return { path: font.path, version: font.version };
 }
 
+/** A LUT file a LUT layer names: its rooted path, its file and that file's
+ * version. */
+export interface FoundLut {
+  path: string;
+  filePath: string;
+  version: string;
+}
+
+/** A found LUT file as a canvas's editor is told of it. */
+export function layerLut(lut: FoundLut): CanvasLayerLut {
+  return { path: lut.path, version: lut.version };
+}
+
+/** A LUT layer naming a file, with the file its path lands on now: none
+ * where it names nothing that is there, which changes nothing. */
+export interface FoundLutLayer {
+  layer: CanvasLutLayer;
+  file?: FoundLut;
+  drawn: boolean;
+}
+
 /** A text layer with the font it is set in now: its font file where that is
  * there, else its installed family where that is installed, else neither,
  * when it is set in the host's default font. */
@@ -92,6 +126,8 @@ export interface FoundCanvas {
   layers: FoundLayer[];
   /** Every text layer, in groups too, top first. */
   texts: FoundText[];
+  /** Every LUT layer naming a file, in groups too, top first. */
+  luts: FoundLutLayer[];
   /** The flattened picture's version. */
   version: string;
 }
@@ -149,21 +185,38 @@ export async function findCanvas(
     const installed = !font && layer.fontFamily ? await systemFonts().find(layer.fontFamily) : undefined;
     texts.push({ layer, font, installed, drawn: drawn.has(layer) });
   }
+  const luts = lutLayers(canvas.layers).map(({ layer, drawn: shown }) => ({
+    layer,
+    file: findLut(spaceRoot, layer.lut, canvasPath),
+    drawn: shown,
+  }));
   const digest = createHash("sha256").update(text);
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
     const file = font ?? installed;
     digest.update(file ? `\0${"filePath" in file ? file.filePath : file.path}\0${file.version}` : "\0-");
   }
-  return { canvas, layers, texts, version: digest.digest("hex").slice(0, 32) };
+  for (const { file } of luts) digest.update(file ? `\0${file.filePath}\0${file.version}` : "\0-");
+  return { canvas, layers, texts, luts, version: digest.digest("hex").slice(0, 32) };
 }
 
-/** Each layer the found canvas's picture draws, top first: its image's
- * address, and that of the scope it sits in, which a grant names. */
+// Each LUT layer naming a file, with whether the picture draws it: shown,
+// in groups that are shown.
+function lutLayers(layers: readonly CanvasLayer[], shown = true): { layer: CanvasLutLayer; drawn: boolean }[] {
+  return layers.flatMap((layer) => {
+    const drawn = shown && !layer.hidden;
+    if (layer.kind === "group") return lutLayers(layer.layers, drawn);
+    return layer.kind === "adjustment" && layer.filter === "lut" && isLutPath(layer.lut) ? [{ layer, drawn }] : [];
+  });
+}
+
+/** Each layer the found canvas's picture draws a file for, top first: the
+ * file's address, and that of the scope it sits in, which a grant names. */
 export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasLayerRead[] {
   const files = [
     ...drawnLayers(found).map(({ layer, image }) => ({ name: layer.name, file: image.path })),
     ...found.texts.flatMap(({ layer, font, drawn }) => (font && drawn ? [{ name: layer.name, file: font.path }] : [])),
+    ...found.luts.flatMap(({ layer, file, drawn }) => (file && drawn ? [{ name: layer.name, file: file.path }] : [])),
   ];
   return files.map(({ name, file }) => {
     const rooted = parseRootedPath(file);
@@ -220,14 +273,20 @@ export function findLayerImages(
 }
 
 /** Where each of `paths` lands, read from the canvas at the rooted path
- * `canvasPath`, as its editor is told: an image, a font file, or absent for
- * one naming neither. */
+ * `canvasPath`, as its editor is told: an image, a font file, a LUT file, or
+ * absent for one naming none. */
 export function layerFiles(spaceRoot: string, canvasPath: string, paths: readonly string[]): CanvasImagesResponse {
   const images = findLayerImages(spaceRoot, canvasPath, paths);
   const fonts = findLayerFonts(spaceRoot, canvasPath, paths);
+  const luts: Record<string, CanvasLayerLut> = {};
+  for (const lut of new Set(paths)) {
+    const file = findLut(spaceRoot, lut, canvasPath);
+    if (file) luts[lut] = layerLut(file);
+  }
   return {
     images: Object.fromEntries(Object.entries(images).map(([src, image]) => [src, layerImage(image)])),
     fonts: Object.fromEntries(Object.entries(fonts).map(([font, file]) => [font, layerFont(file)])),
+    luts,
   };
 }
 
@@ -257,6 +316,20 @@ function findFont(spaceRoot: string, font: string, canvasPath: string): FoundFon
     const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
     if (!mediaType || !stats?.isFile()) return undefined;
     return { path: rooted, filePath, mediaType, version: fileVersion(stats) };
+  } catch {
+    return undefined;
+  }
+}
+
+function findLut(spaceRoot: string, lut: string, canvasPath: string): FoundLut | undefined {
+  const target = layerAddress(lut, canvasPath)?.target;
+  if (!target) return undefined;
+  try {
+    const rooted = formatRootedPath(target);
+    const { filePath } = resolveHeldPath(spaceRoot, rooted, "read");
+    const stats = isLutFile(filePath) ? lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
+    if (!stats?.isFile()) return undefined;
+    return { path: rooted, filePath, version: fileVersion(stats) };
   } catch {
     return undefined;
   }
@@ -331,7 +404,8 @@ async function drawPicture(
   if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
   const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
-  const layers = await stackOf(found.canvas.layers, { images, texts, fonts: new Map() });
+  const luts = new Map(found.luts.flatMap(({ layer, file }) => (file ? [[layer, file] as const] : [])));
+  const layers = await stackOf(found.canvas.layers, { images, texts, luts, fonts: new Map(), cubes: new Map() });
   let data: Uint8Array;
   try {
     ({ data } = await imageProcessor().flatten({ width, height, layers }));
@@ -345,8 +419,33 @@ async function drawPicture(
 interface Found {
   images: Map<CanvasLayer, FoundImage>;
   texts: Map<CanvasLayer, FoundText>;
+  luts: Map<CanvasLayer, FoundLut>;
   /** Each font file's bytes, read once however many layers are set in it. */
   fonts: Map<string, Promise<Uint8Array>>;
+  /** Each LUT file's table, read once; undefined for one that can't be. */
+  cubes: Map<string, Promise<Lut | undefined>>;
+}
+
+// What the adjustment does to each color: its filter's or look's matrix, or
+// its LUT file's table; none for no look, or a file that isn't there or
+// can't be read, which changes nothing.
+async function changeOf(layer: CanvasAdjustmentLayer, found: Found): Promise<ColorChange | undefined> {
+  const matrix = adjustmentMatrix(layer);
+  if (matrix) return { matrix };
+  const file = found.luts.get(layer);
+  if (!file) return undefined;
+  const held =
+    found.cubes.get(file.filePath) ??
+    readFile(file.filePath, "utf8").then(
+      (text) => {
+        const read = readLutFile(text);
+        return "lut" in read ? read.lut : undefined;
+      },
+      () => undefined,
+    );
+  found.cubes.set(file.filePath, held);
+  const lut = await held;
+  return lut && { lut };
 }
 
 // The layers as the image processor draws them, each file read: a hidden
@@ -379,7 +478,8 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       continue;
     }
     if (layer.kind === "adjustment") {
-      stack.push({ kind: "adjustment", filter: layer.filter, amount: layer.amount, opacity: layer.opacity, blend });
+      const change = await changeOf(layer, found);
+      if (change) stack.push({ kind: "adjustment", change, opacity: layer.opacity, blend });
       continue;
     }
     const image = found.images.get(layer);

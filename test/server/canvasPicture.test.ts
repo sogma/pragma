@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasLutLayer,
   type CanvasTextLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
@@ -218,6 +219,66 @@ describe("a canvas's picture", () => {
       .toBuffer({ resolveWithObject: true });
     const alpha = (x: number, y: number) => data[(y * 4 + x) * 4 + 3];
     expect([alpha(0, 0), alpha(1, 0), alpha(3, 0), alpha(1, 1)]).toEqual([0, 255, 255, 0]);
+  });
+});
+
+describe("a canvas's LUT layers", () => {
+  // A 2-point cube, red running fastest, then green, then blue.
+  const cube = (rows: string[], title = "") => [title, "LUT_3D_SIZE 2", ...rows].join("\n");
+  const INVERT = cube(["1 1 1", "0 1 1", "1 0 1", "0 0 1", "1 1 0", "0 1 0", "1 0 0", "0 0 0"]);
+  const IDENTITY = cube(["0 0 0", "1 0 0", "0 1 0", "1 1 0", "0 0 1", "1 0 1", "0 1 1", "1 1 1"], 'TITLE "Same"');
+  const look = (lut: string, fields: Partial<CanvasLutLayer> = {}): CanvasLutLayer => ({
+    kind: "adjustment",
+    name: lut || "None",
+    filter: "lut",
+    lut,
+    opacity: 1,
+    ...fields,
+  });
+
+  async function pixel(canvasPath: string, layers: CanvasLayer[]) {
+    const file = await canvasAt(canvasPath, layers, { width: 1, height: 1 });
+    const found = await findCanvas(root, canvasPath, file);
+    if (!found) throw new Error("no canvas");
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const { data } = await sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return { found, data: [...data] };
+  }
+
+  it("looks each color up in its LUT file, in another folder, the picture's version following the file", async () => {
+    await put("art/red.png", await solid("#ff0000", 1, 1));
+    await put("looks/film.cube", INVERT);
+    const layers = [look("../looks/film.cube", { name: "Film" }), layer("../art/red.png")];
+    const first = await pixel("projects/poster.canvas.html", layers);
+    expect(first.found.luts[0].file?.filePath).toBe(path.join(root, "looks", "film.cube"));
+    expect(canvasLayerReads(root, first.found).map((read) => read.name)).toEqual(["../art/red.png", "Film"]);
+    expect(first.data).toEqual([0, 255, 255, 255]);
+
+    await put("looks/film.cube", IDENTITY);
+    const second = await pixel("projects/poster.canvas.html", layers);
+    expect(second.found.version).not.toBe(first.found.version);
+    expect(second.data).toEqual([255, 0, 0, 255]);
+  });
+
+  it("draws one of Pragma's looks with no file to read", async () => {
+    await put("art/red.png", await solid("#ff0000", 1, 1));
+    const { found, data } = await pixel("poster.canvas.html", [look("panchromatic"), layer("art/red.png")]);
+    expect(found.luts).toEqual([]);
+    expect(data).toEqual([54, 54, 54, 255]);
+  });
+
+  it("changes nothing for none, a LUT file that isn't there or can't be read, or a hidden one, left unread", async () => {
+    await put("art/red.png", await solid("#ff0000", 1, 1));
+    await put("bad.cube", "LUT_3D_SIZE 2\n0 0 0\n");
+    await put("film.cube", INVERT);
+    for (const lut of [look(""), look("gone.cube"), look("bad.cube"), look("film.cube", { hidden: true })]) {
+      const { found, data } = await pixel("poster.canvas.html", [lut, layer("art/red.png")]);
+      expect(data).toEqual([255, 0, 0, 255]);
+      const reads = canvasLayerReads(root, found).map((read) => read.name);
+      expect(reads).toEqual(lut.lut === "bad.cube" ? ["art/red.png", "bad.cube"] : ["art/red.png"]);
+    }
   });
 });
 

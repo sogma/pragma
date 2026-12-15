@@ -3,12 +3,10 @@
 // cube, and a canvas over the picture shows the result. The file is never
 // touched; its own element still decodes it, and a clip's plays its sound
 // underneath.
-import { type Lut, UNIT_DOMAIN } from "../../src/protocol/lutFile.ts";
+import { isBuiltInLook, LOOKS, type LutName, lookLut } from "../../src/protocol/looks.ts";
+import type { Lut } from "../../src/protocol/lutFile.ts";
 import { basenameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { isLutFile } from "../../src/protocol/types.ts";
-
-/** The LUTs Pragma ships, by the name a stored choice keeps. */
-export type LutName = "panchromatic" | "orthochromatic";
 
 /** The look a player shows its picture through: one of Pragma's LUTs by
  * name or a LUT file in a preset folder by its rooted path, none before the
@@ -31,11 +29,6 @@ export interface LutChoice {
   kept?(): Look;
   trying?(): boolean;
   missing?(): boolean;
-}
-
-/** Whether `lut` names one of Pragma's own LUTs. */
-export function isBuiltInLook(lut: string): lut is LutName {
-  return Object.hasOwn(LUTS, lut);
 }
 
 /** Whether `lut` names a LUT file, by a rooted path. */
@@ -64,12 +57,6 @@ export function toggleLook(choice: LutChoice): void {
   if (look.lut !== null) choice.set({ ...look, on: !look.on });
 }
 
-/** The looks the Looks menu lists, in its order, each by the name it shows. */
-export const LOOKS: readonly { lut: LutName; label: string }[] = [
-  { lut: "panchromatic", label: "Panchromatic" },
-  { lut: "orthochromatic", label: "Orthochromatic" },
-];
-
 /** A look's name, as the Looks menu lists it: a LUT file's, its file name
  * without the extension. */
 export function lookLabel(lut: string): string {
@@ -78,44 +65,13 @@ export function lookLabel(lut: string): string {
   return basenameOf(lut).replace(/\.cube$/i, "");
 }
 
-/** The share of a color's red, green and blue its gray takes. */
-export type GrayMix = readonly [red: number, green: number, blue: number];
-
-// Panchromatic film sees every color. Orthochromatic film is blind to red,
-// so reds print dark.
-export const PANCHROMATIC_MIX: GrayMix = [0.21, 0.72, 0.07];
-export const ORTHOCHROMATIC_MIX: GrayMix = [0, 0.6, 0.4];
-
-/** A black and white: each color to its `mix` of red, green and blue, in
- * all three channels. */
-export function grayLut(mix: GrayMix, size = 33): Lut {
-  const table = new Float32Array(size ** 3 * 3);
-  const step = 1 / (size - 1);
-  let at = 0;
-  for (let blue = 0; blue < size; blue++) {
-    for (let green = 0; green < size; green++) {
-      for (let red = 0; red < size; red++) {
-        const gray = (mix[0] * red + mix[1] * green + mix[2] * blue) * step;
-        table.fill(gray, at, at + 3);
-        at += 3;
-      }
-    }
-  }
-  return { size, table, domainMin: UNIT_DOMAIN.min, domainMax: UNIT_DOMAIN.max };
-}
-
-const LUTS: Record<LutName, () => Lut> = {
-  panchromatic: () => grayLut(PANCHROMATIC_MIX),
-  orthochromatic: () => grayLut(ORTHOCHROMATIC_MIX),
-};
-
 const builtIn = new Map<LutName, Lut>();
 
 /** One of Pragma's LUTs, made once. */
 export function builtInCube(name: LutName): Lut {
   let made = builtIn.get(name);
   if (!made) {
-    made = LUTS[name]();
+    made = lookLut(name);
     builtIn.set(name, made);
   }
   return made;

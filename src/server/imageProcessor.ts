@@ -2,7 +2,7 @@
 // library through this interface and never the library itself
 // (docs/architecture.md); only the default implementation imports one. A
 // host with other image work installs its own before any is done.
-import type { AdjustmentFilter, BlendMode, TextAlign } from "../protocol/canvasFile.ts";
+import type { BlendMode, TextAlign } from "../protocol/canvasFile.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import {
   type InlineImageMediaType,
@@ -10,6 +10,7 @@ import {
   type RasterImageMediaType,
   type VectorImageMediaType,
 } from "../protocol/types.ts";
+import type { ColorChange } from "./compositing.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
 import { createSharpImageProcessor } from "./sharpImageProcessor.ts";
@@ -86,12 +87,10 @@ export interface StackGroup {
 }
 
 /** What lies beneath it, up to its nearest isolated group, changed by a
- * filter function, as compositing.ts draws it. */
+ * color matrix or a LUT, as compositing.ts draws it. */
 export interface StackAdjustment {
   kind: "adjustment";
-  filter: AdjustmentFilter;
-  /** In percent, or degrees for `hue-rotate`. */
-  amount: number;
+  change: ColorChange;
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
@@ -127,7 +126,7 @@ export interface ImageProcessor {
    * draws it, cropped to its size: each layer, its orientation applied, the
    * first frame of one that moves and resampled to its size, an SVG drawn at
    * it loading nothing it names, text as its glyphs' outlines, or what lies
-   * beneath an adjustment filtered. */
+   * beneath an adjustment changed. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

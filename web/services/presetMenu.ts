@@ -4,6 +4,7 @@
 // A picker passes what a row does; the shape and the words are this
 // module's, so no two pickers' lists drift apart.
 import type { PresetFolderView } from "../../src/protocol/api.ts";
+import { LOOKS } from "../../src/protocol/looks.ts";
 import { type LutEntry, type PresetKind, presetFolderOf } from "../../src/protocol/presets.ts";
 import { dirnameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
@@ -44,6 +45,14 @@ const lutRow = (entry: LutEntry): PresetRow =>
   entry.kind === "group"
     ? { path: entry.path, label: entry.name, icon: { glyph: "folder" }, rows: entry.entries.map(lutRow) }
     : { path: entry.path, label: stripExtension(entry.name), icon: { glyph: "lut" } };
+
+/** Pragma's own looks as preset rows, each path the look's name. */
+export const PRAGMA_LOOK_ROWS: readonly PresetRow[] = LOOKS.map(({ lut, label }) => ({
+  path: lut,
+  label,
+  icon: { glyph: "lut" },
+  pragma: true,
+}));
 
 /** Pragma's own templates as preset rows, their paths Pragma's. */
 export function pragmaTemplateRows(entries: readonly TemplateEntry[]): PresetRow[] {

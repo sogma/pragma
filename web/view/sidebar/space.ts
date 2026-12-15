@@ -82,7 +82,6 @@ import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
 import { createSpaceIcon, SPACE_ICON } from "../../lib/spaceIcon.ts";
 import { toggleSettingRow } from "../../lib/toggleRow.ts";
-import { LOOKS } from "../../lib/videoLut.ts";
 import type { CollapsedFolders } from "../../services/collapsedFolders.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
 import { contextSettingsGroups, inheritedSetting, type SettingRow } from "../../services/contextSettings.ts";
@@ -95,6 +94,7 @@ import { createPathField } from "../../services/pathField.ts";
 import {
   countPresets,
   MANAGE_PRESETS,
+  PRAGMA_LOOK_ROWS,
   PRAGMA_SOURCE,
   PRESET_KIND_NAMES,
   type PresetRow,
@@ -589,14 +589,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   // ---- presets -----------------------------------------------------------
 
-  const pragmaLooks: PresetRow[] = LOOKS.map(({ lut, label }) => ({
-    path: lut,
-    label,
-    icon: { glyph: "lut" },
-    pragma: true,
-  }));
-  const pragmaRows = (kind: PresetKind): PresetRow[] =>
-    kind === "templates" ? pragmaTemplateRows(pragmaTemplates) : pragmaLooks;
+  const pragmaRows = (kind: PresetKind): readonly PresetRow[] =>
+    kind === "templates" ? pragmaTemplateRows(pragmaTemplates) : PRAGMA_LOOK_ROWS;
   const isShut = (kind: PresetKind) => shutKinds.get().split(",").includes(kind);
   function setShut(kind: PresetKind, shut: boolean): void {
     const others = shutKinds

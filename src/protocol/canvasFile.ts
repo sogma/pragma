@@ -9,12 +9,13 @@
 // font faces and the adjustments' filters) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
 import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
-import { isNewerFormatVersion, type MetadataEntry } from "./types.ts";
+import { isLutFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
 
 /** The blend modes a layer composites with, by their W3C names: CSS's
  * `mix-blend-mode` keywords. `plus-lighter` adds. */
@@ -119,11 +120,25 @@ export type AdjustmentFilter = (typeof ADJUSTMENT_FILTERS)[number];
 /** What lies beneath it, up to its nearest isolated group or the canvas,
  * changed by one filter function: `amount` in percent, or in degrees for
  * `hue-rotate`. */
-export interface CanvasAdjustmentLayer extends LayerFields {
+export interface CanvasFilterLayer extends LayerFields {
   kind: "adjustment";
   filter: AdjustmentFilter;
   amount: number;
 }
+
+/** What lies beneath it, as a filter's, looked up in a LUT: `lut` is a
+ * `.cube` file's path as the file writes it, one of Pragma's looks by name,
+ * or empty for none, which changes nothing. */
+export interface CanvasLutLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "lut";
+  lut: string;
+}
+
+export type CanvasAdjustmentLayer = CanvasFilterLayer | CanvasLutLayer;
+
+/** What an adjustment changes: its filter function, or its LUT. */
+export type AdjustmentLook = Pick<CanvasFilterLayer, "filter" | "amount"> | Pick<CanvasLutLayer, "filter" | "lut">;
 
 export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup | CanvasAdjustmentLayer;
 
@@ -206,6 +221,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-visibility",
   "data-blend",
   "data-filter",
+  "data-lut",
 ]);
 const GROUP_ATTRIBUTES = new Set([
   "data-kind",
@@ -574,23 +590,36 @@ function readAdjustment(
   if (!VISIBILITY.test(visibility)) return cant("data-visibility");
   if (!BLEND.test(blend) || blend === "plus-lighter") return cant("data-blend");
   const written = value(tag, "data-filter");
-  if (written === undefined) return refuse(`${label} names no filter.`);
-  const filter = readFilter(written.trim());
-  if (!filter) return cant("data-filter");
-  return {
-    kind: "adjustment",
+  const lut = value(tag, "data-lut");
+  if (written !== undefined && lut !== undefined) return refuse(`${label} names both a filter and a LUT.`);
+  const fields = {
+    kind: "adjustment" as const,
     name: read.name,
     opacity: Number(opacity),
     ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
     ...(visibility === "hidden" ? { hidden: true } : {}),
     key,
-    ...filter,
   };
+  if (lut !== undefined) {
+    const named = lut.trim();
+    if (named !== "" && !isBuiltInLook(named) && !isLutFile(named)) return cant("data-lut");
+    return { ...fields, filter: "lut", lut: named };
+  }
+  if (written === undefined) return refuse(`${label} names no filter or LUT.`);
+  const filter = readFilter(written.trim());
+  if (!filter) return cant("data-filter");
+  return { ...fields, ...filter };
+}
+
+/** Whether a LUT layer's `lut` names a LUT file, not one of Pragma's looks
+ * or none. */
+export function isLutPath(lut: string): boolean {
+  return lut !== "" && isLutFile(lut);
 }
 
 // A filter function as written, or undefined for one this host can't draw:
 // grayscale, sepia and invert go no further than 100%.
-function readFilter(text: string): Pick<CanvasAdjustmentLayer, "filter" | "amount"> | undefined {
+function readFilter(text: string): Pick<CanvasFilterLayer, "filter" | "amount"> | undefined {
   const hue = HUE_FILTER.exec(text);
   if (hue) return { filter: "hue-rotate", amount: Number(hue[1]) };
   const found = AMOUNT_FILTER.exec(text);
@@ -602,7 +631,7 @@ function readFilter(text: string): Pick<CanvasAdjustmentLayer, "filter" | "amoun
 }
 
 /** An adjustment's filter function as CSS writes it. */
-export function filterCss(layer: Pick<CanvasAdjustmentLayer, "filter" | "amount">): string {
+export function filterCss(layer: Pick<CanvasFilterLayer, "filter" | "amount">): string {
   return layer.filter === "hue-rotate"
     ? `hue-rotate(${formatNumber(layer.amount)}deg)`
     : `${layer.filter}(${formatNumber(layer.amount)}%)`;
@@ -653,13 +682,15 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
   );
 }
 
-/** The layers with each path they hold, an image's and a font file's, in
- * groups too, passed through `next`. */
+/** The layers with each path they hold, an image's, a font file's and a LUT
+ * file's, in groups too, passed through `next`. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
   return layers.map((layer) => {
     if (layer.kind === "group") return { ...layer, layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text") return layer.font === undefined ? layer : { ...layer, font: next(layer.font) };
-    if (layer.kind === "adjustment") return layer;
+    if (layer.kind === "adjustment") {
+      return layer.filter === "lut" && isLutPath(layer.lut) ? { ...layer, lut: next(layer.lut) } : layer;
+    }
     return { ...layer, src: next(layer.src) };
   });
 }
@@ -685,14 +716,14 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
-/** Every layer's `data-src` and `data-font` as written, one this host can't
- * draw included: the paths the canvas holds, as a delete's warning and a
- * move read them. */
+/** Every layer's `data-src`, `data-font` and LUT file's `data-lut` as
+ * written, one this host can't draw included: the paths the canvas holds, as
+ * a delete's warning and a move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
   return (canvas.source?.layers ?? []).flatMap(({ tag }) =>
-    ["data-src", "data-font"].flatMap((name) => {
+    ["data-src", "data-font", "data-lut"].flatMap((name) => {
       const path = value(tag, name)?.trim();
-      return path ? [path] : [];
+      return path && (name !== "data-lut" || isLutPath(path)) ? [path] : [];
     }),
   );
 }
@@ -812,30 +843,52 @@ function backdropRoot(layers: readonly CanvasLayer[]): string[] {
 }
 
 /** An adjustment layer's inline `style`: a box the canvas's size whose
- * backdrop filter draws it, in a blend mode through the SVG filter its
- * `id` names, then its opacity, visibility and stacking position. A
- * browser may not blend a backdrop-filtered element by `mix-blend-mode`, so
- * it has none. */
+ * backdrop filter draws it, then its opacity, visibility and stacking
+ * position. A browser may not blend a backdrop-filtered element by
+ * `mix-blend-mode`, so it has none. */
 export function adjustmentStyle(
-  layer: Pick<CanvasAdjustmentLayer, "filter" | "amount" | "opacity" | "blend" | "hidden">,
+  layer: AdjustmentLook & Pick<LayerFields, "opacity" | "blend" | "hidden">,
   stack: number,
   width: number,
   height: number,
 ): string {
-  const blended = layer.blend !== undefined && layer.blend !== "normal";
+  const backdrop = backdropFilter(layer);
   return [
     `width: ${width}px`,
     `height: ${height}px`,
-    `backdrop-filter: ${blended ? `url('#${filterId(layer)}')` : filterCss(layer)}`,
+    ...(backdrop ? [`backdrop-filter: ${backdrop}`] : []),
     ...drawing({ ...layer, blend: undefined }, stack),
   ].join("; ");
 }
 
+// Its function, or the SVG filter its id names, for a blend mode other than
+// normal and for one of Pragma's looks, which no CSS function draws. A LUT
+// file's look has none: a browser can't look a color up.
+function backdropFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): string | undefined {
+  if (!drawsFilter(layer)) return layer.filter === "lut" ? undefined : filterCss(layer);
+  return `url('#${filterId(layer)}')`;
+}
+
+// Whether the adjustment draws through an SVG filter in the filters block.
+function drawsFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): boolean {
+  if (layer.filter === "lut") return isBuiltInLook(layer.lut);
+  return layer.blend !== undefined && layer.blend !== "normal";
+}
+
 // Named by what it draws, so two canvases on one page that hold the same
 // filter share an id without either drawing the other's.
-function filterId(layer: Pick<CanvasAdjustmentLayer, "filter" | "amount" | "blend">): string {
+function filterId(layer: AdjustmentLook & Pick<LayerFields, "blend">): string {
+  const blend = layer.blend ?? "normal";
+  if (layer.filter === "lut") return `adjustment-lut-${layer.lut}-${blend}`;
   const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
-  return `adjustment-${layer.filter}-${amount}-${layer.blend ?? "normal"}`;
+  return `adjustment-${layer.filter}-${amount}-${blend}`;
+}
+
+/** An adjustment's color matrix: its filter function's, or the mix one of
+ * Pragma's looks makes its gray of; none for a LUT file's look, or none. */
+export function adjustmentMatrix(layer: AdjustmentLook): number[][] | undefined {
+  if (layer.filter !== "lut") return filterMatrix(layer.filter, layer.amount);
+  return isBuiltInLook(layer.lut) ? lookMatrix(layer.lut) : undefined;
 }
 
 // The filter's color matrix, as Filter Effects Level 1 defines each function,
@@ -881,23 +934,23 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
   ];
 }
 
-/** The `<svg data-role="filters">` the adjustments in a blend mode other
- * than normal derive, one filter each; none when no adjustment needs one.
- * Each filters what lies beneath it, blends that over it in its mode as a
- * layer would and keeps what lay beneath's coverage, so the element's own
- * drawing over the backdrop composites it as a layer does. */
+/** The `<svg data-role="filters">` that adjustments in a blend mode, or
+ * naming one of Pragma's looks, derive, one filter each; none when none
+ * does. Each filters what lies beneath it, blends that over it in its mode
+ * and keeps what lay beneath's coverage, so the element's own drawing over
+ * the backdrop composites it as a layer does. */
 export function adjustmentFilters(layers: readonly CanvasLayer[]): string | undefined {
   const filters = new Map<string, string>();
   for (const layer of everyLayer(layers)) {
-    if (layer.kind !== "adjustment" || !layer.blend || layer.blend === "normal") continue;
-    const values = filterMatrix(layer.filter, layer.amount)
+    if (layer.kind !== "adjustment" || !drawsFilter(layer)) continue;
+    const values = (adjustmentMatrix(layer) ?? [])
       .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
       .map(formatNumber)
       .join(" ");
     const id = filterId(layer);
     filters.set(
       id,
-      `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="${values} 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="${layer.blend}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
+      `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="${values} 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="${layer.blend ?? "normal"}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
     );
   }
   if (!filters.size) return undefined;
@@ -1108,6 +1161,9 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
   return patchLayer(writing, from, was as CanvasImageLayer, layer);
 }
 
+// What an adjustment changes, as one string to compare.
+const lookOf = (layer: AdjustmentLook) => (layer.filter === "lut" ? `lut ${layer.lut}` : filterCss(layer));
+
 function patchAdjustment(
   writing: Writing,
   from: LayerSource,
@@ -1118,7 +1174,8 @@ function patchAdjustment(
   const element = html.slice(from.start, from.end);
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(layer, was),
-    ["data-filter", filterCss(layer), layer.filter !== was.filter || layer.amount !== was.amount],
+    ["data-filter", layer.filter === "lut" ? undefined : filterCss(layer), lookOf(layer) !== lookOf(was)],
+    ["data-lut", layer.filter === "lut" ? layer.lut : undefined, lookOf(layer) !== lookOf(was)],
     ["style", adjustmentStyle(layer, writing.stacks.get(layer) ?? 1, size.width, size.height), true],
   ]);
   return applyEdits(element, [{ start: 0, end: from.tag.end - from.start, text: tag }]);
@@ -1364,7 +1421,7 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLa
   const attributes = [
     'data-kind="adjustment"',
     `data-name="${escapeHtml(layer.name)}"`,
-    `data-filter="${filterCss(layer)}"`,
+    layer.filter === "lut" ? `data-lut="${escapeHtml(layer.lut)}"` : `data-filter="${filterCss(layer)}"`,
   ];
   if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
   if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);

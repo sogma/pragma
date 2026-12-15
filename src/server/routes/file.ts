@@ -750,10 +750,10 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       if (bytes === undefined) return c.text("Not found", 404);
 
       // Canvases: the text, which the editor reads and patches itself, and
-      // where its layers' images and fonts are now.
+      // where its layers' images, fonts and LUT files are now.
       if (isCanvasFile(filePath)) {
         const canvas = parseCanvasFile(text);
-        const { images, fonts } = layerFiles(spaceRoot, rootedHere, canvas ? canvasPaths(canvas) : []);
+        const { images, fonts, luts } = layerFiles(spaceRoot, rootedHere, canvas ? canvasPaths(canvas) : []);
         return c.json<CanvasFileResponse>({
           kind: "canvas",
           path: relativePath,
@@ -762,6 +762,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
           content: text,
           images,
           fonts,
+          luts,
         });
       }
 

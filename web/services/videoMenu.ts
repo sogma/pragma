@@ -26,11 +26,18 @@ import {
   SOCIAL_FRAMES,
   toggleFrame,
 } from "../lib/videoGuides.ts";
-import { LOOKS, lookLabel, NO_LOOK } from "../lib/videoLut.ts";
+import { lookLabel, NO_LOOK } from "../lib/videoLut.ts";
 import type { FrameGrab } from "../lib/videoPlayer.ts";
 import { contextView } from "./contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
-import { managePresetsItem, type PresetRow, presetMenuItems, presetSearch, presetSources } from "./presetMenu.ts";
+import {
+  managePresetsItem,
+  PRAGMA_LOOK_ROWS,
+  type PresetRow,
+  presetMenuItems,
+  presetSearch,
+  presetSources,
+} from "./presetMenu.ts";
 import { audioChannels, type Setting } from "./settings.ts";
 
 // Each frame's glyph: its shape cut from a wider box. 1.77 is 16:9.
@@ -163,21 +170,13 @@ function guideTiles(guides: GuidesChoice): MenuTileSection[] {
   ];
 }
 
-// Pragma's own looks, after the space's and its libraries'.
-const PRAGMA_LOOKS: PresetRow[] = LOOKS.map(({ lut, label }) => ({
-  path: lut,
-  label,
-  icon: { glyph: "lut" },
-  pragma: true,
-}));
-
 /** The Looks row under Guides: None, the LUTs a LOOK badge's picture shows
  * through as its context's look, searched by name, and Manage LUTs. Pointing
  * at one tries it; picking the one on turns it off but keeps it for the badge,
  * where None forgets it. A vector image has no pixels to grade, so its menu
  * leaves the row out, as does a viewer with no badge. */
 export function lutsMenuItem(views: (context: string) => ContextView = contextView): MenuItem {
-  const sources = () => presetSources("luts", PRAGMA_LOOKS);
+  const sources = () => presetSources("luts", PRAGMA_LOOK_ROWS);
   const look = (arg: unknown) => views(menuContext(arg)).look;
   return {
     label: "Looks",

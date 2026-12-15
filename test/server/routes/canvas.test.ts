@@ -261,9 +261,32 @@ describe("an open canvas", () => {
     expect(await found.json()).toEqual({
       images: {},
       fonts: { "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String) } },
+      luts: {},
     });
     const raw = await app.request("/api/file/raw?path=fonts%2FFace.woff2");
     expect([raw.status, raw.headers.get("content-type")]).toEqual([200, "font/woff2"]);
+  });
+
+  it("reads where each LUT layer's file is now, and finds one a LUT path names", async () => {
+    await put("looks/film.cube", "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+    const look = (lut: string) => ({ kind: "adjustment" as const, name: lut, filter: "lut" as const, lut, opacity: 1 });
+    await put(
+      "projects/poster.canvas.html",
+      newCanvasHtml(
+        { width: 4, height: 4, layers: [look("../looks/film.cube"), look("gone.cube"), look("panchromatic")] },
+        "projects/poster.canvas.html",
+      ),
+    );
+    const film = { "../looks/film.cube": { path: "looks/film.cube", version: expect.any(String) } };
+    const file = (await (
+      await app.request("/api/file?path=projects%2Fposter.canvas.html")
+    ).json()) as CanvasFileResponse;
+    expect(file.luts).toEqual(film);
+    const query = ["../looks/film.cube", "panchromatic"].map((src) => `&src=${encodeURIComponent(src)}`).join("");
+    const found = await app.request(
+      `/api/canvas/images?path=${encodeURIComponent("projects/poster.canvas.html")}${query}`,
+    );
+    expect(await found.json()).toEqual({ images: {}, fonts: {}, luts: film });
   });
 
   it("lists the font families installed where its picture is drawn", async () => {

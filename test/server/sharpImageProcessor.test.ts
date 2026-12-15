@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { filterMatrix } from "../../src/protocol/canvasFile.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -240,7 +241,7 @@ describe("ratchet: image library", () => {
       width: 8,
       height: 4,
       layers: [
-        { kind: "adjustment", filter: "invert", amount: 100, opacity: 1 },
+        { kind: "adjustment", change: { matrix: filterMatrix("invert", 100) }, opacity: 1 },
         { picture: { mediaType: "image/png", data: await solid("#ff0000") }, x: 0, y: 0, opacity: 1 },
       ],
     });

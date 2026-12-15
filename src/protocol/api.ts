@@ -1087,6 +1087,14 @@ export interface CanvasFileResponse {
   content: string;
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;
+  luts: Record<string, CanvasLayerLut>;
+}
+
+/** Where a LUT layer's path lands: the LUT file's rooted path, and its
+ * version, which changes with its bytes. */
+export interface CanvasLayerLut {
+  path: string;
+  version: string;
 }
 
 /** Where a text layer's font path lands: the font file's rooted path, and
@@ -1107,11 +1115,12 @@ export interface CanvasLayerImage {
 }
 
 // GET /api/canvas/images — where each `src` asked for lands, read from the
-// canvas at `path`, as an image or a font file; one naming nothing that is
+// canvas at `path`, as an image, a font file or a LUT file; one naming nothing that is
 // there is absent.
 export interface CanvasImagesResponse {
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;
+  luts: Record<string, CanvasLayerLut>;
 }
 
 // GET /api/canvas/fonts — the font families installed where the space is

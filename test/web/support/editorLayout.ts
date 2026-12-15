@@ -1,10 +1,11 @@
 import { vi } from "vitest";
 import type { CardMode } from "../../../src/protocol/api.ts";
+import { isBuiltInLook } from "../../../src/protocol/looks.ts";
 import type { Lut } from "../../../src/protocol/lutFile.ts";
 import type { ContextView, LookChoice } from "../../../web/lib/contextView.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
 import { type Guides, NO_GUIDES } from "../../../web/lib/videoGuides.ts";
-import { builtInCube, isBuiltInLook, type Look, type LutChoice, NO_LOOK } from "../../../web/lib/videoLut.ts";
+import { builtInCube, type Look, type LutChoice, NO_LOOK } from "../../../web/lib/videoLut.ts";
 import type { EditorLayout, Setting } from "../../../web/services/settings.ts";
 
 /** A setting held in memory, so a test never reads or leaves one in localStorage. */

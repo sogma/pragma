@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { BlendMode } from "../../src/protocol/canvasFile.ts";
+import { type AdjustmentFilter, type BlendMode, filterMatrix } from "../../src/protocol/canvasFile.ts";
+import { lookMatrix } from "../../src/protocol/looks.ts";
+import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
   composite,
   type PixelAdjustment,
@@ -116,12 +118,16 @@ describe("compositing a canvas", () => {
 describe("an adjustment", () => {
   const BASE = [160, 80, 48, 255];
   const adjustment = (
-    filter: PixelAdjustment["filter"],
+    filter: AdjustmentFilter,
     amount: number,
     fields: Partial<PixelAdjustment> = {},
-  ): PixelAdjustment => ({ kind: "adjustment", filter, amount, opacity: 1, ...fields });
-  const adjusted = (filter: PixelAdjustment["filter"], amount: number) =>
-    pixel([adjustment(filter, amount), image(BASE)]);
+  ): PixelAdjustment => ({
+    kind: "adjustment",
+    change: { matrix: filterMatrix(filter, amount) },
+    opacity: 1,
+    ...fields,
+  });
+  const adjusted = (filter: AdjustmentFilter, amount: number) => pixel([adjustment(filter, amount), image(BASE)]);
 
   it("changes what lies beneath it by each filter function's own formula, in sRGB", async () => {
     expect(await adjusted("brightness", 140)).toEqual([224, 112, 67, 255]);
@@ -161,5 +167,52 @@ describe("an adjustment", () => {
       ]);
     expect([...(await drawn(false))]).toEqual([0, 255, 255, 255, 255, 255, 0, 255]);
     expect([...(await drawn(true))]).toEqual([0, 255, 255, 255, 0, 0, 255, 255]);
+  });
+});
+
+// A cube of `size` points a side whose red, green and blue at each point
+// `at` gives, red changing fastest as a .cube file lists them.
+function cube(size: number, at: (r: number, g: number, b: number) => readonly number[], domainMax = 1): Lut {
+  const table = new Float32Array(size ** 3 * 3);
+  let i = 0;
+  for (let b = 0; b < size; b++)
+    for (let g = 0; g < size; g++)
+      for (let r = 0; r < size; r++) {
+        table.set(at(r / (size - 1), g / (size - 1), b / (size - 1)), i);
+        i += 3;
+      }
+  return { size, table, domainMin: [0, 0, 0], domainMax: [domainMax, domainMax, domainMax] };
+}
+
+describe("a LUT adjustment", () => {
+  const BASE = [160, 80, 48, 255];
+  const looked = (lut: Lut, fields: Partial<PixelAdjustment> = {}, under = BASE) =>
+    pixel([{ kind: "adjustment", change: { lut }, opacity: 1, ...fields }, image(under)]);
+
+  it("looks each color up in the cube, between its points as a GPU reads it", async () => {
+    expect(await looked(cube(2, (r, g, b) => [r, g, b]))).toEqual(BASE);
+    expect(await looked(cube(2, (r, g, b) => [1 - r, 1 - g, 1 - b]))).toEqual([95, 175, 207, 255]);
+    // Red squared, sampled at 0, 0.5 and 1: straight lines between them.
+    const squared = cube(3, (r) => [r * r, 0, 0]);
+    expect(await looked(squared, {}, [102, 0, 0, 255])).toEqual([51, 0, 0, 255]);
+    expect(await looked(squared, {}, [153, 0, 0, 255])).toEqual([102, 0, 0, 255]);
+  });
+
+  it("places a color in the cube's input range first, one past it taking the edge's", async () => {
+    expect(await looked(cube(2, (r, g, b) => [r, g, b], 0.5))).toEqual([255, 160, 96, 255]);
+  });
+
+  it("keeps a clear part clear, and blends in its mode at its opacity", async () => {
+    const invert = cube(2, (r, g, b) => [1 - r, 1 - g, 1 - b]);
+    expect(await pixel([{ kind: "adjustment", change: { lut: invert }, opacity: 1 }])).toEqual([0, 0, 0, 0]);
+    expect(await looked(invert, { opacity: 0.5 }, [255, 0, 0, 255])).toEqual([128, 128, 128, 255]);
+  });
+
+  it("draws one of Pragma's looks as its matrix, a gray of its mix", async () => {
+    const look = await pixel([
+      { kind: "adjustment", change: { matrix: lookMatrix("panchromatic") }, opacity: 1 },
+      image(BASE),
+    ]);
+    expect(look).toEqual([95, 95, 95, 255]);
   });
 });

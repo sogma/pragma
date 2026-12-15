@@ -10,22 +10,28 @@
 //
 // A save patches the file's text, as the format's writer does everywhere. The
 // writer reads with an HTML parser, loaded with the first canvas opened.
-import type { CanvasFileResponse, CanvasLayerFont, CanvasLayerImage } from "../../../src/protocol/api.ts";
+import type {
+  CanvasFileResponse,
+  CanvasLayerFont,
+  CanvasLayerImage,
+  CanvasLayerLut,
+} from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import type {
   AdjustmentFilter,
   BlendMode,
-  CanvasAdjustmentLayer,
+  CanvasFilterLayer,
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
+  CanvasLutLayer,
   CanvasTextLayer,
   ParsedCanvas,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
-import { fontMediaTypeForPath, imageMediaTypeForPath } from "../../../src/protocol/types.ts";
+import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../../../src/protocol/types.ts";
 import {
   type CanvasFontsResponse,
   type CanvasImagesResponse,
@@ -76,6 +82,7 @@ import {
 } from "../../lib/picker.ts";
 import { createSliderField } from "../../lib/sliderField.ts";
 import { createSwitch } from "../../lib/toggleRow.ts";
+import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
@@ -83,6 +90,14 @@ import { type ContextCanvasMode, contextCanvasMode } from "../../services/contex
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
+import {
+  managePresetsItem,
+  PRAGMA_LOOK_ROWS,
+  type PresetRow,
+  presetMenuItems,
+  presetSearch,
+  presetSources,
+} from "../../services/presetMenu.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
 import { lastCanvasSize } from "../../services/settings.ts";
@@ -136,7 +151,8 @@ type LayerChange = Partial<
   Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "opacity" | "blend" | "hidden">
 > &
   Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> &
-  Partial<Pick<CanvasAdjustmentLayer, "amount">> & {
+  Partial<Pick<CanvasFilterLayer, "amount">> &
+  Partial<Pick<CanvasLutLayer, "lut">> & {
     isolation?: CanvasGroup["isolation"];
   };
 
@@ -169,7 +185,7 @@ const ADJUSTMENTS: readonly {
 const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
 
 // An amount as a row and a slider show it: a percent, or degrees for a hue.
-function amountText(layer: Pick<CanvasAdjustmentLayer, "filter" | "amount">): string {
+function amountText(layer: Pick<CanvasFilterLayer, "filter" | "amount">): string {
   const amount = Math.round(layer.amount * 10) / 10;
   if (layer.filter !== "hue-rotate") return `${amount}%`;
   return `${amount < 0 ? `\u2212${-amount}` : amount}°`;
@@ -397,6 +413,7 @@ export function createCanvasPane(
   let layers: CanvasLayer[] = [];
   let images: Record<string, CanvasLayerImage> = {};
   let fonts: Record<string, CanvasLayerFont> = {};
+  let luts: Record<string, CanvasLayerLut> = {};
   // The installed families the server lists, asked for once a text layer
   // names one or the Font menu opens.
   let families: Promise<string[]> | undefined;
@@ -1311,13 +1328,22 @@ export function createCanvasPane(
   function addAdjustment(filter: AdjustmentFilter): void {
     if (!canEdit()) return;
     const kind = adjustmentOf(filter);
-    const layer: CanvasAdjustmentLayer = {
+    const layer: CanvasFilterLayer = {
       kind: "adjustment",
       name: freeName(kind.label),
       filter,
       amount: kind.start,
       opacity: 1,
     };
+    const at = selected && selectedLayer() ? selected : [0];
+    commit(insertAt(layers, at, layer));
+    select(at);
+  }
+
+  // It names no look until one is picked from its LUT field.
+  function addLut(): void {
+    if (!canEdit()) return;
+    const layer: CanvasLutLayer = { kind: "adjustment", name: freeName("LUT"), filter: "lut", lut: "", opacity: 1 };
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, layer));
     select(at);
@@ -1391,7 +1417,10 @@ export function createCanvasPane(
           label: "Adjustment",
           glyph: "var(--icon-adjustment)",
           group: "layer",
-          submenu: ADJUSTMENTS.map(({ filter, label }) => ({ label, run: () => addAdjustment(filter) })),
+          submenu: [
+            ...ADJUSTMENTS.map(({ filter, label }) => ({ label, run: () => addAdjustment(filter), group: "filters" })),
+            { label: "LUT", run: addLut, group: "lut" },
+          ],
         },
         { label: "Group", glyph: "var(--icon-folder)", run: newGroup, group: "group" },
       ],
@@ -1401,9 +1430,10 @@ export function createCanvasPane(
   function detailOf(layer: CanvasLayer): string {
     if (isImage(layer) && !imageOf(layer)) return "Missing";
     if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
+    if (layer.kind === "adjustment" && layer.filter === "lut" && isLutMissing(layer)) return "Missing";
     return [
       layer.kind === "group" && format?.isIsolated(layer) ? "Isolated" : "",
-      layer.kind === "adjustment" ? amountText(layer) : "",
+      layer.kind === "adjustment" ? (layer.filter === "lut" ? lutName(layer) : amountText(layer)) : "",
       layer.blend && layer.blend !== "normal" ? blendName(layer.blend) : "",
       layer.opacity < 1 ? `${Math.round(layer.opacity * 100)}%` : "",
     ]
@@ -1968,7 +1998,7 @@ export function createCanvasPane(
 
   // Drawn as it moves, saved where it stops; Reset goes back to the amount
   // that changes nothing.
-  function adjustmentSettings(at: LayerPath, layer: CanvasAdjustmentLayer): HTMLElement[] {
+  function adjustmentSettings(at: LayerPath, layer: CanvasFilterLayer): HTMLElement[] {
     const kind = adjustmentOf(layer.filter);
     const slider = el("div", "canvas-slider");
     const input = el("input", "settings-slider");
@@ -1991,10 +2021,146 @@ export function createCanvasPane(
     reset.disabled = !canEdit() || layer.amount === kind.neutral;
     reset.addEventListener("click", () => changeLayer(at, { amount: kind.neutral }));
     slider.append(input, output, reset);
+    return [field(kind.label, slider), el("p", "canvas-caption", changesCaption(at))];
+  }
+
+  function changesCaption(at: LayerPath): string {
     const names = changedBy(at);
     const below = names.length === 1 ? "the layer below it" : "the layers below it";
-    const caption = names.length ? `Changes ${listNames(names)}, ${below}.` : "Nothing below it to change.";
-    return [field(kind.label, slider), el("p", "canvas-caption", caption)];
+    return names.length ? `Changes ${listNames(names)}, ${below}.` : "Nothing below it to change.";
+  }
+
+  // ---- LUT layers ----
+
+  // Where a LUT layer's file lands now; none for one of Pragma's looks, or
+  // none.
+  function lutFileOf(layer: CanvasLutLayer): CanvasLayerLut | undefined {
+    return luts[layer.lut];
+  }
+
+  function isLutMissing(layer: CanvasLutLayer): boolean {
+    return isLutFile(layer.lut) && !lutFileOf(layer);
+  }
+
+  // The look as the Looks list names it, or None.
+  function lutName(layer: Pick<CanvasLutLayer, "lut">): string {
+    return layer.lut === "" ? "None" : lookLabel(layer.lut);
+  }
+
+  // Whether the stage draws a LUT file's look as it is edited.
+  function showsLutFiles(): boolean {
+    return false;
+  }
+
+  // How the canvas writes the path to the LUT file at `target`, and where
+  // that lands.
+  async function linkLut(target: string): Promise<string | undefined> {
+    if (!path) return undefined;
+    const src = writePathFrom(dirnameOf(path), parseRootedPath(target));
+    if (src === undefined) {
+      group.announce("A canvas in a library can only link LUTs in that library.");
+      return undefined;
+    }
+    const found = (await deps.fetchImages(path, [src])).luts[src];
+    if (!found) {
+      group.announce(`${basenameOf(target)} isn't a LUT Pragma can read.`);
+      return undefined;
+    }
+    luts = { ...luts, [src]: found };
+    return src;
+  }
+
+  // The look a Looks row names, as the layer writes it: one of Pragma's by
+  // name, a file by its path from the canvas's folder.
+  function writtenLook(row: PresetRow): string | undefined {
+    if (row.pragma) return row.path;
+    return path ? writePathFrom(dirnameOf(path), parseRootedPath(row.path)) : undefined;
+  }
+
+  // Pointing at a row draws its look; a pick keeps it.
+  function lutItems(at: LayerPath, layer: CanvasLutLayer, query: string): MenuItem[] {
+    const sources = presetSources("luts", [...PRAGMA_LOOK_ROWS]);
+    const tryLook = (lut: string | undefined) => {
+      if (lut !== undefined) drawStage(replaceAt(layers, at, { ...layer, lut }));
+    };
+    const leaf = (row: PresetRow): MenuItem => ({
+      label: row.label,
+      checked: () => writtenLook(row) === layer.lut,
+      run: () => {
+        if (row.pragma) changeLayer(at, { lut: row.path });
+        else
+          void linkLut(row.path).then((lut) => {
+            if (lut !== undefined) changeLayer(at, { lut });
+          });
+      },
+      preview: { show: () => tryLook(writtenLook(row)), end: () => drawStage() },
+      ...(row.pragma ? {} : { tooltip: row.path }),
+    });
+    if (query.trim()) return presetSearch(sources, "Search LUTs", leaf).filter(query);
+    const none: MenuItem = {
+      label: "None",
+      icon: true,
+      className: "preset-menu-none",
+      group: "none",
+      checked: () => layer.lut === "",
+      run: () => changeLayer(at, { lut: "" }),
+      preview: { show: () => tryLook(""), end: () => drawStage() },
+    };
+    const missing: MenuItem[] = isLutMissing(layer)
+      ? [
+          {
+            label: lutName(layer),
+            icon: true,
+            entryIcon: { glyph: "lut" },
+            detail: "Missing",
+            group: "missing",
+            className: "is-missing",
+          },
+        ]
+      : [];
+    return [none, ...missing, ...presetMenuItems(sources, leaf), managePresetsItem("luts")];
+  }
+
+  function lutField(at: LayerPath, layer: CanvasLutLayer): HTMLElement {
+    const button = createPickerButton("form-input settings-select canvas-lut-picker");
+    setPickerName(button, lutName(layer));
+    button.disabled = !canEdit();
+    button.addEventListener("click", () => {
+      if (deps.contextMenu.isOpen(button)) {
+        deps.contextMenu.close();
+        return;
+      }
+      openPickerMenu(deps.contextMenu, button, {
+        items: (query) => lutItems(at, layer, query),
+        search: "Search LUTs",
+        ariaLabel: "LUT",
+      });
+    });
+    return field("LUT", button);
+  }
+
+  // The LUT field first, then what the look changes, and what draws
+  // without it.
+  function lutSettings(at: LayerPath, layer: CanvasLutLayer): HTMLElement[] {
+    const names = changedBy(at);
+    const parts: HTMLElement[] = [lutField(at, layer)];
+    if (isLutMissing(layer)) {
+      parts.push(el("div", "inline-warning", `${layer.lut} isn't in the space. The canvas draws without it.`));
+      return parts;
+    }
+    if (layer.lut === "") {
+      const what = names.length ? listNames(names) : "the layers below it";
+      parts.push(el("p", "canvas-caption", `Pick a LUT to change ${what}.`));
+      return parts;
+    }
+    const outside = isLutFile(layer.lut) ? " Opened outside Pragma, the file draws without it." : "";
+    parts.push(el("p", "canvas-caption", `${changesCaption(at)}${outside}`));
+    if (isLutFile(layer.lut) && !showsLutFiles()) {
+      parts.push(
+        el("p", "canvas-caption", "This browser can't show a LUT file's look as you edit. Export and the gallery do."),
+      );
+    }
+    return parts;
   }
 
   function textSettings(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
@@ -2110,7 +2276,9 @@ export function createCanvasPane(
       return;
     }
     if (layer.kind === "adjustment") {
-      settingsBody.replaceChildren(...adjustmentSettings(at, layer));
+      settingsBody.replaceChildren(
+        ...(layer.filter === "lut" ? lutSettings(at, layer) : adjustmentSettings(at, layer)),
+      );
       return;
     }
     const image = imageOf(layer);
@@ -2399,9 +2567,17 @@ export function createCanvasPane(
     ].join(", ");
     appendMetaRow(info.body, "Layers", undrawn ? `${drawn}, ${undrawn} Pragma can't draw` : drawn);
     const fontFiles = nodes.flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []));
-    const files = new Set([...imageNodes().map(({ layer }) => layer.src), ...fontFiles.map((font) => `font:${font}`)]);
+    const files = new Set([
+      ...imageNodes().map(({ layer }) => layer.src),
+      ...fontFiles.map((font) => `font:${font}`),
+      ...lutPaths().map((lut) => `lut:${lut}`),
+    ]);
     const missing = [...files].filter((file) =>
-      file.startsWith("font:") ? !fonts[file.slice("font:".length)] : !images[file],
+      file.startsWith("font:")
+        ? !fonts[file.slice("font:".length)]
+        : file.startsWith("lut:")
+          ? !luts[file.slice("lut:".length)]
+          : !images[file],
     ).length;
     const linked = `${files.size} ${files.size === 1 ? "file" : "files"}${missing ? `, ${missing} missing` : ""}`;
     appendMetaRow(info.body, "Linked", linked);
@@ -2437,8 +2613,24 @@ export function createCanvasPane(
       });
   }
 
-  // Each layer's image where it lands now: one replaced since, or put back,
-  // draws again.
+  // Each LUT layer's file path, in groups too.
+  function lutPaths(): string[] {
+    return layerNodes(layers).flatMap(({ layer }) =>
+      layer.kind === "adjustment" && layer.filter === "lut" && isLutFile(layer.lut) ? [layer.lut] : [],
+    );
+  }
+
+  // The LUT layers the picture draws, shown in shown groups.
+  function drawnLuts(list: readonly CanvasLayer[] = layers): CanvasLutLayer[] {
+    return list.flatMap((layer) => {
+      if (layer.hidden) return [];
+      if (layer.kind === "group") return drawnLuts(layer.layers);
+      return layer.kind === "adjustment" && layer.filter === "lut" ? [layer] : [];
+    });
+  }
+
+  // Each layer's image, font and LUT file where it lands now: one replaced
+  // since, or put back, draws again.
   async function refreshImages(): Promise<void> {
     if (!path || !parsed) return;
     const at = path;
@@ -2446,13 +2638,15 @@ export function createCanvasPane(
     const fontSrcs = [
       ...new Set(layerNodes(layers).flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []))),
     ];
-    const found = await deps.fetchImages(at, [...srcs, ...fontSrcs]).catch(() => undefined);
+    const lutSrcs = [...new Set(lutPaths())];
+    const found = await deps.fetchImages(at, [...srcs, ...fontSrcs, ...lutSrcs]).catch(() => undefined);
     if (!found || at !== path) return;
     const same = (a: CanvasLayerFont | undefined, b: CanvasLayerFont | undefined) =>
       a?.path === b?.path && a?.version === b?.version;
     if (
       srcs.every((src) => same(images[src], found.images[src])) &&
-      fontSrcs.every((src) => same(fonts[src], found.fonts[src]))
+      fontSrcs.every((src) => same(fonts[src], found.fonts[src])) &&
+      lutSrcs.every((src) => same(luts[src], found.luts[src]))
     ) {
       return;
     }
@@ -2460,6 +2654,8 @@ export function createCanvasPane(
     for (const src of srcs) if (!found.images[src]) delete images[src];
     fonts = { ...fonts, ...Object.fromEntries(fontSrcs.map((src) => [src, found.fonts[src]])) };
     for (const src of fontSrcs) if (!found.fonts[src]) delete fonts[src];
+    luts = { ...luts, ...Object.fromEntries(lutSrcs.map((src) => [src, found.luts[src]])) };
+    for (const src of lutSrcs) if (!found.luts[src]) delete luts[src];
     stopTyping();
     draw();
   }
@@ -2468,6 +2664,9 @@ export function createCanvasPane(
     return [
       ...(format?.drawnImages(layers) ?? [])
         .filter((layer) => !imageOf(layer))
+        .map((layer) => ({ name: layer.name, why: "missing" as const })),
+      ...drawnLuts()
+        .filter(isLutMissing)
         .map((layer) => ({ name: layer.name, why: "missing" as const })),
       ...(parsed?.undrawn ?? []).map((name) => ({ name, why: "undrawn" as const })),
     ];
@@ -2497,6 +2696,7 @@ export function createCanvasPane(
     path = file.path;
     images = file.images;
     fonts = file.fonts;
+    luts = file.luts;
     deps.noteRevision(file.path, file.revision);
     const read = loaded.parseCanvasFile(file.content);
     parsed = read;
@@ -2547,6 +2747,7 @@ export function createCanvasPane(
       layers = [];
       images = {};
       fonts = {};
+      luts = {};
       selected = undefined;
       renaming = undefined;
       showingCanvas = false;

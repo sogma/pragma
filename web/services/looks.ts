@@ -5,6 +5,7 @@
 // preset folder shows nothing and says so.
 
 import { entryNameKey } from "../../src/protocol/entryName.ts";
+import { isBuiltInLook } from "../../src/protocol/looks.ts";
 import { type Lut, readLutFile } from "../../src/protocol/lutFile.ts";
 import type { LutEntry } from "../../src/protocol/presets.ts";
 import { presetFolderAt, presetFolderOf } from "../../src/protocol/presets.ts";
@@ -12,7 +13,7 @@ import { fetchFileRaw } from "../core/apiClient.ts";
 import { onPresetsChanged, presetFoldersOf, presets } from "../core/presets.ts";
 import type { LookChoice } from "../lib/contextView.ts";
 import { Emitter } from "../lib/emitter.ts";
-import { builtInCube, isBuiltInLook, type Look, NO_LOOK } from "../lib/videoLut.ts";
+import { builtInCube, type Look, NO_LOOK } from "../lib/videoLut.ts";
 import type { Setting } from "./settings.ts";
 
 const files = new Map<string, Lut | "loading" | "unreadable">();

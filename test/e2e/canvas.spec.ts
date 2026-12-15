@@ -519,6 +519,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
   const adjust = (filter: AdjustmentFilter, amount: number, fields: Partial<CanvasAdjustmentLayer> = {}) =>
     ({ kind: "adjustment", name: filter, filter, amount, opacity: 1, ...fields }) as CanvasLayer;
+  const look = (lut: string, fields: Partial<CanvasAdjustmentLayer> = {}) =>
+    ({ kind: "adjustment", name: lut, filter: "lut", lut, opacity: 1, ...fields }) as CanvasLayer;
   // Each cell an isolated group, so what it holds changes its warm square alone.
   const cell = (index: number, ...above: CanvasLayer[]): CanvasLayer => ({
     kind: "group",
@@ -547,6 +549,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     adjust("invert", 100, { hidden: true }),
     inner("pass-through"),
     inner("isolate"),
+    look("panchromatic"),
+    look("orthochromatic", { blend: "multiply" }),
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -555,6 +559,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "hidden",
     "passed through",
     "isolated",
+    "panchromatic",
+    "orthochromatic in multiply",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -568,6 +574,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[9]).toEqual(WARM);
   expect(png[10]).toEqual(INVERTED);
   expect(png[11]).toEqual(WARM);
+  expect(png[12]).toEqual([120, 120, 120]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {

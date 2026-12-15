@@ -4,6 +4,7 @@ import {
   type CanvasGroup,
   type CanvasLayer,
   type CanvasTextLayer,
+  canvasPaths,
   cssString,
   derivedSrc,
   fileFontFamily,
@@ -759,7 +760,7 @@ describe("an adjustment layer", () => {
         `Layer "A" sets data-filter to "${filter}", which this version of Pragma can't draw.`,
       );
     }
-    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe('Layer "A" names no filter.');
+    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe('Layer "A" names no filter or LUT.');
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
     );
@@ -807,6 +808,88 @@ describe("an adjustment layer", () => {
     expect(changed).not.toContain("saturate-150");
     const normal = { ...read.layers[0], blend: undefined } as CanvasLayer;
     expect(writeCanvas(read, { width: 900, height: 1200, layers: [normal, read.layers[1]] }, PATH)).toBe(canvas.html);
+  });
+
+  const PAN: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Pan",
+    filter: "lut",
+    lut: "panchromatic",
+    opacity: 1,
+  };
+  const FILM: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Film",
+    filter: "lut",
+    lut: "../looks/film.cube",
+    opacity: 0.5,
+  };
+
+  it("writes a LUT by its look's name or its file's path, or none, and reads back as written", () => {
+    const none: CanvasAdjustmentLayer = { ...FILM, name: "None", lut: "", opacity: 1 };
+    const html = newCanvasHtml({ width: 900, height: 1200, layers: [PAN, FILM, none, BEACH] }, PATH);
+    expect(html).toContain(
+      `<li data-kind="adjustment" data-name="Pan" data-lut="panchromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 4"></li>`,
+    );
+    expect(html).toContain(
+      '<li data-kind="adjustment" data-name="Film" data-lut="../looks/film.cube" data-opacity="0.5" style="width: 900px; height: 1200px; opacity: 0.5; z-index: 3"></li>',
+    );
+    expect(html).toContain(
+      '<li data-kind="adjustment" data-name="None" data-lut="" style="width: 900px; height: 1200px; z-index: 2"></li>',
+    );
+    expect(html).toContain(
+      '<filter id="adjustment-lut-panchromatic-normal" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="normal"/><feComposite in2="SourceGraphic" operator="in"/></filter>',
+    );
+    expect(html.match(/<filter /g)).toHaveLength(1);
+    expect(parseCanvasFile(html)?.layers).toEqual([
+      { ...PAN, key: 0 },
+      { ...FILM, key: 1 },
+      { ...none, key: 2 },
+      { ...BEACH, key: 3 },
+    ]);
+  });
+
+  it("reads a LUT's name trimmed, and opens read-only for one it can't draw or one beside a filter", () => {
+    const read = (li: string) => parseCanvasFile(page(li));
+    expect(read('<li data-kind="adjustment" data-lut=" orthochromatic "></li>')?.layers[0]).toMatchObject({
+      filter: "lut",
+      lut: "orthochromatic",
+    });
+    for (const lut of ["sepia", "look.png", "constructor"]) {
+      expect(read(`<li data-kind="adjustment" data-name="A" data-lut="${lut}"></li>`)?.readOnly).toBe(
+        `Layer "A" sets data-lut to "${lut}", which this version of Pragma can't draw.`,
+      );
+    }
+    expect(
+      read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
+    ).toBe('Layer "A" names both a filter and a LUT.');
+  });
+
+  it("swaps data-filter for data-lut when a filter becomes a LUT, the look's filter written beside", () => {
+    const canvas = made([WARM, BEACH]);
+    const looked = { ...canvas.layers[0], filter: "lut", lut: "orthochromatic" } as CanvasLayer;
+    const html = writeCanvas(canvas, { width: 900, height: 1200, layers: [looked, canvas.layers[1]] }, PATH);
+    expect(html).toContain(
+      `<li data-kind="adjustment" data-name="Warm" data-lut="orthochromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-orthochromatic-normal'); z-index: 2"></li>`,
+    );
+    expect(html).toContain('<filter id="adjustment-lut-orthochromatic-normal"');
+    const read = parseCanvasFile(html);
+    if (!read) throw new Error("not a canvas");
+    const film = { ...read.layers[0], lut: "film.cube" } as CanvasLayer;
+    const filmed = writeCanvas(read, { width: 900, height: 1200, layers: [film, read.layers[1]] }, PATH);
+    expect(filmed).toContain('data-lut="film.cube" style="width: 900px; height: 1200px; z-index: 2"></li>');
+    expect(filmed).not.toContain("<svg");
+  });
+
+  it("holds and moves its LUT file's path, never its look's name", () => {
+    const canvas = made([PAN, FILM, BEACH]);
+    expect(canvasPaths(canvas)).toEqual(["../looks/film.cube", "generated/beach-04.png"]);
+    const moved = mapLayerPaths(canvas.layers, (path) => `moved/${path}`);
+    expect(moved.map((layer) => (layer.kind === "adjustment" && layer.filter === "lut" ? layer.lut : ""))).toEqual([
+      "panchromatic",
+      "moved/../looks/film.cube",
+      "",
+    ]);
   });
 
   it("patches only data-filter and style for a new amount, and its style alone for a new size", () => {
