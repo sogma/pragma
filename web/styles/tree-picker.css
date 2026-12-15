@@ -7,7 +7,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--box-radius);
-  background: var(--bg-secondary);
+  background: var(--bg-menu);
 }
 
 .tree-picker-tree {

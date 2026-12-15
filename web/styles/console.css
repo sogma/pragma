@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--border-color);
-  /* --bg-primary rather than the chrome's --bg-secondary: an integrated
+  /* --bg-primary rather than --bg-panel: an integrated
      terminal shares the editor's background, not the status bar's. */
   background: var(--bg-primary);
 }

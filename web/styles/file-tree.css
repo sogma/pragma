@@ -94,7 +94,7 @@
 .file-tree .tree-list .tree-pin .tree-row {
   position: sticky;
   top: calc(var(--depth) * var(--tree-row-height));
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
   pointer-events: auto;
 }
 
@@ -107,7 +107,7 @@
   position: absolute;
   inset: -1px 0 auto;
   height: 1px;
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
 }
 
 /* Flex so the name is the one child that shrinks: the glyphs before it and

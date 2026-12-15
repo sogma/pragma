@@ -5,7 +5,7 @@
   width: var(--sidebar-width);
   margin-inline-start: calc(var(--sidebar-width) * (var(--panel-reveal) - 1));
   flex-shrink: 0;
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
   border-inline-end: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
@@ -32,7 +32,7 @@
   flex-direction: column;
   align-items: stretch;
   padding: 8px 0 0;
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
   border-inline-end: 1px solid var(--border-color);
 }
 

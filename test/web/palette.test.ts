@@ -10,7 +10,7 @@ const stylesDir = fileURLToPath(new URL("../../web/styles", import.meta.url));
 // Led by a newline, so a block that opens the file is found like any other.
 const css = `\n${readFileSync(path.join(stylesDir, "tokens.css"), "utf8")}`;
 const themesCss = `\n${readFileSync(path.join(stylesDir, "themes.css"), "utf8")}`;
-const SURFACES = ["--bg-primary", "--bg-secondary", "--bg-hover"];
+const SURFACES = ["--bg-primary", "--bg-secondary", "--bg-hover", "--bg-panel", "--bg-menu"];
 const PALETTE = ["green", "cyan", "blue", "yellow", "orange", "red", "crimson"];
 const THEMES = [...new Set([...themesCss.matchAll(/data-color-theme="([\w-]+)"/g)].map(([, name]) => name))];
 
@@ -41,6 +41,8 @@ const themes: Record<string, Map<string, string>> = {
 
 function hexOf(tokens: Map<string, string>, name: string): string {
   const value = tokens.get(name);
+  const alias = value?.match(/^var\((--[\w-]+)\)$/)?.[1];
+  if (alias) return hexOf(tokens, alias);
   if (!value?.match(/^#[0-9a-f]{3}([0-9a-f]{3})?$/i)) throw new Error(`${name} is not a hex colour: ${value}`);
   return value.length === 4 ? `#${[...value.slice(1)].map((digit) => digit + digit).join("")}` : value;
 }

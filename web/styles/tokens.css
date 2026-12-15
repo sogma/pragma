@@ -33,6 +33,9 @@
   /* The moving part of a switch, white in both themes: it reads against the
      track's colour rather than following the page's surface. */
   --toggle-knob: #fff;
+  /* The knob on the accent-filled track, for a theme whose accent is as
+     light as the knob. */
+  --toggle-knob-on: var(--toggle-knob);
   /* Edges a slider's white knob on light surfaces; dark leaves it bare. */
   --slider-knob-border: var(--border-input);
   --color-accent-bg: #dbeafe;
@@ -108,6 +111,13 @@
   --bg-inset: #fafafa;
   /* A control lifted off a grey track, such as a chosen segment. */
   --bg-raised: var(--bg-primary);
+  /* The frame around the documents (rail, side panels, header, status bar,
+     and what they paint over their own rows) and a menu's fill. Apart from
+     --bg-secondary, which stays the fill inside a document or view, such as
+     a table's header or the editor's current line: a theme flattens the
+     frame without losing those. */
+  --bg-panel: var(--bg-secondary);
+  --bg-menu: var(--bg-secondary);
   --border-color: #ddd;
   --border-muted: #eee;
   --border-input: #ccc;
@@ -139,8 +149,8 @@
   --bg-card-hover: color-mix(in srgb, var(--bg-card), var(--text-primary) 7%);
   --border-card: color-mix(in srgb, var(--bg-card), var(--text-primary) 8%);
   /* Mixed the same way: a menu's slider row under the keys, its checked row. */
-  --bg-menu-hover: color-mix(in srgb, var(--bg-secondary), var(--text-primary) 7%);
-  --bg-menu-checked: color-mix(in srgb, var(--bg-secondary), var(--color-accent) 10%);
+  --bg-menu-hover: color-mix(in srgb, var(--bg-menu), var(--text-primary) 7%);
+  --bg-menu-checked: color-mix(in srgb, var(--bg-menu), var(--color-accent) 10%);
   /* Selected text, in a document (editor) and elsewhere (interface), and
      the menu row under the keys or pointer: a fill, and an ink a theme may
      paint on it. Unset keeps their own colours, the browser's for interface. */
@@ -228,27 +238,8 @@
   --syntax-control: #af00db;
   --syntax-variable: #001080;
   --syntax-type: #267f99;
-  /* A play button over a video thumbnail. One value for both themes: it sits on the photo, never on a theme surface. */
-  --video-play-bg: rgba(0, 0, 0, 0.6);
-  --video-play-fg: #fff;
-  /* The media overlay's bars and badges and a player's on mark, on the picture for the same reason. */
-  --media-hud-bg: rgba(0, 0, 0, 0.75);
-  --media-hud-fg: #fff;
-  --media-hud-accent: #66a8f6;
-  --media-hud-badge-bg: #fff;
-  --media-hud-badge-fg: #000;
-  --media-hud-badge-off-bg: #5a5a5a;
-  /* A player's guides (video-guides.css), on the picture too: lines, the matte outside a frame, the lines' halo. */
-  --media-guide-line: rgba(255, 255, 255, 0.75);
-  --media-guide-matte: rgba(0, 0, 0, 0.25);
-  --media-guide-halo: rgba(0, 0, 0, 0.9);
-  /* The frame markers' green, where the other guides are white: the cross whole, the level's horizon and indicator. The level's other marks are white. */
-  --media-guide-marker: #b0ffa8;
-  --media-guide-level-mark: #fff;
   /* One dark grey for both themes, behind what must look the same in either: a screenplay's link glyph, whose lime is one value in both themes too. */
   --neutral-bg: #252525;
-  /* A previewed picture's mat and its bands, one near-black for both themes, so a picture looks the same in either. */
-  --preview-mat-bg: #151515;
   --link-note-glyph: #e3ff39;
   /* A highlight's fill and text, the same in both themes: the dark theme's
      own text is too light to read on the fill. */
@@ -285,7 +276,7 @@
   --run-button-bg-hover: #e3e2de;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-menu: 0 2px 8px rgba(0, 0, 0, 0.15);
-  --shadow-panel: 0 8px 30px rgba(0, 0, 0, 0.25);
+  --shadow-dialog: 0 8px 30px rgba(0, 0, 0, 0.25);
   /* Raised affordance for neutral push-buttons, so they don't read as text
      inputs (which share their border / radius / background). */
   --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.12);
@@ -388,7 +379,7 @@ html[data-theme="dark"] [data-color-theme] {
   --run-button-bg-hover: #333;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-menu: 0 2px 8px rgba(0, 0, 0, 0.4);
-  --shadow-panel: 0px 0px 10px rgba(250, 255, 255, 0.75);
+  --shadow-dialog: 0px 0px 10px rgba(250, 255, 255, 0.75);
   --dialog-backdrop: rgba(0, 0, 0, 0.7);
   /* On a dark surface only the top inset highlight reads as "raised". */
   --shadow-button: 0 1px 1px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);

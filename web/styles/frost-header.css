@@ -35,7 +35,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: color-mix(in srgb, var(--bg-secondary) 65%, transparent);
+  background: color-mix(in srgb, var(--bg-panel) 65%, transparent);
   backdrop-filter: blur(7px) saturate(150%);
   pointer-events: none;
 }

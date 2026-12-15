@@ -11,6 +11,7 @@
 @import "./styles/reset.css" layer(base);
 @import "./styles/fonts.css" layer(base);
 @import "./styles/tokens.css" layer(base);
+@import "./styles/media-tokens.css" layer(base);
 @import "./styles/themes.css" layer(base);
 @import "./styles/scale.css" layer(base);
 @import "./styles/icons.css" layer(base);

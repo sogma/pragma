@@ -277,6 +277,7 @@ input.toggle-switch::after {
 .toggle-switch[aria-checked="true"] .toggle-knob,
 input.toggle-switch:checked::after {
   inset-inline-start: 18px;
+  background: var(--toggle-knob-on);
 }
 
 /* Every checkbox but the switch above, which is one too. The browser's

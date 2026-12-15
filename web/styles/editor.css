@@ -8,7 +8,7 @@
   /* The editor pane's own surface, so the transparent document/reading/table
      panes read as one --bg-primary shape with the active tab rather than
      falling through to the browser canvas. The status bar overrides it
-     with --bg-secondary. */
+     with --bg-panel. */
   background: var(--bg-primary);
 }
 

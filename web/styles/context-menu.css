@@ -14,7 +14,7 @@
   padding: 3px;
   border: 1px solid var(--border-input);
   border-radius: var(--box-radius);
-  background: var(--bg-secondary);
+  background: var(--bg-menu);
   box-shadow: var(--shadow-menu);
 }
 

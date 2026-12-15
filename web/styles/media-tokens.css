@@ -1,0 +1,24 @@
+/* Colors drawn on a picture, never on a theme surface: one value in both
+   color schemes and under every theme, so they sit apart from tokens.css's
+   scheme blocks and a theme never states them. */
+:root {
+  /* A play button over a video thumbnail. One value for both themes: it sits on the photo, never on a theme surface. */
+  --video-play-bg: rgba(0, 0, 0, 0.6);
+  --video-play-fg: #fff;
+  /* The media overlay's bars and badges and a player's on mark, on the picture for the same reason. */
+  --media-hud-bg: rgba(0, 0, 0, 0.75);
+  --media-hud-fg: #fff;
+  --media-hud-accent: #66a8f6;
+  --media-hud-badge-bg: #fff;
+  --media-hud-badge-fg: #000;
+  --media-hud-badge-off-bg: #5a5a5a;
+  /* A player's guides (video-guides.css), on the picture too: lines, the matte outside a frame, the lines' halo. */
+  --media-guide-line: rgba(255, 255, 255, 0.75);
+  --media-guide-matte: rgba(0, 0, 0, 0.25);
+  --media-guide-halo: rgba(0, 0, 0, 0.9);
+  /* The frame markers' green, where the other guides are white: the cross whole, the level's horizon and indicator. The level's other marks are white. */
+  --media-guide-marker: #b0ffa8;
+  --media-guide-level-mark: #fff;
+  /* A previewed picture's mat and its bands, one near-black for both themes, so a picture looks the same in either. */
+  --preview-mat-bg: #151515;
+}

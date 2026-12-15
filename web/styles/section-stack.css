@@ -75,7 +75,7 @@
 /* Above the other sections' headers and resize edges as it passes them. */
 .stack-section.carried {
   z-index: 3;
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
   box-shadow: var(--shadow-menu);
 }
 

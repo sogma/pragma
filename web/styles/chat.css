@@ -177,10 +177,10 @@
   height: var(--chat-end-room);
   background: linear-gradient(
     transparent,
-    color-mix(in srgb, var(--bg-secondary) 16%, transparent) 25%,
-    color-mix(in srgb, var(--bg-secondary) 50%, transparent) 50%,
-    color-mix(in srgb, var(--bg-secondary) 84%, transparent) 75%,
-    var(--bg-secondary)
+    color-mix(in srgb, var(--bg-panel) 16%, transparent) 25%,
+    color-mix(in srgb, var(--bg-panel) 50%, transparent) 50%,
+    color-mix(in srgb, var(--bg-panel) 84%, transparent) 75%,
+    var(--bg-panel)
   );
 }
 

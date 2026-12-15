@@ -132,7 +132,7 @@ html[data-theme="dark"] [data-color-theme="cyber"] {
   --tooltip-bg: #d4e9f5;
   --run-button-bg: #10202e;
   --run-button-bg-hover: #15293a;
-  --shadow-panel: 0 0 10px rgba(63, 200, 255, 0.7);
+  --shadow-dialog: 0 0 10px rgba(63, 200, 255, 0.7);
   --selection-editor-bg: #3dff7a;
   --selection-editor-ink: #05080e;
   --selection-interface-bg: var(--selection-editor-bg);
@@ -170,7 +170,7 @@ html[data-theme="light"] [data-color-theme="pastel"] {
   --run-button-bg: #f2e8ff;
   --run-button-bg-hover: #ebdfff;
   --shadow-menu: 0 2px 8px rgba(64, 40, 120, 0.16);
-  --shadow-panel: 0 8px 30px rgba(64, 40, 120, 0.25);
+  --shadow-dialog: 0 8px 30px rgba(64, 40, 120, 0.25);
   --selection-editor-bg: #fecee4;
   --selection-interface-bg: var(--selection-editor-bg);
   --selection-interface-ink: var(--text-primary);
@@ -208,7 +208,7 @@ html[data-theme="dark"] [data-color-theme="pastel"] {
   --tooltip-bg: #e5e2f4;
   --run-button-bg: #2e293b;
   --run-button-bg-hover: #373246;
-  --shadow-panel: 0 0 10px rgba(191, 177, 255, 0.6);
+  --shadow-dialog: 0 0 10px rgba(191, 177, 255, 0.6);
   --selection-editor-bg: #f0b2cf;
   --selection-editor-ink: #1a1723;
   --selection-interface-bg: var(--selection-editor-bg);
@@ -293,7 +293,7 @@ html[data-theme="dark"] [data-color-theme="bubblegum"] {
   --tooltip-bg: #f3e3ea;
   --run-button-bg: #273b48;
   --run-button-bg-hover: #324859;
-  --shadow-panel: 0 0 10px rgba(228, 162, 177, 0.5);
+  --shadow-dialog: 0 0 10px rgba(228, 162, 177, 0.5);
   --selection-editor-bg: var(--color-primary);
   --selection-editor-ink: var(--text-on-primary);
   --selection-interface-bg: var(--selection-editor-bg);

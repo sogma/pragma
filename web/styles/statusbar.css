@@ -12,7 +12,7 @@
   border-top: 1px solid var(--border-color);
   /* Matches #sidebar's background, not #editor's: it reads as chrome framing
      the editor, not as document content. */
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
 }
 
 /* Back and Forward, leftmost, beside the path they move along. The negative

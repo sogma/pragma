@@ -60,7 +60,7 @@
 .theme-tile-side {
   padding: 9px 6px;
   border-inline-end: 1px solid var(--border-muted);
-  background: var(--bg-secondary);
+  background: var(--bg-panel);
 }
 
 .theme-tile-main {
