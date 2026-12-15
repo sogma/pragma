@@ -1,13 +1,15 @@
 // A canvas as it leaves Pragma, by download or a drag out (docs/protocol.md's
-// "Writing a canvas"): its file with every image a layer links inlined, so it
-// draws in any browser wherever it is saved.
+// "Writing a canvas"): its file with every image a layer links and every
+// font file its text is set in inlined, so it draws in any browser wherever
+// it is saved.
 import { readFile } from "node:fs/promises";
-import { everyLayer, parseCanvasFile, withImageSources } from "../protocol/canvasFile.ts";
-import { findLayerImages } from "./canvasPicture.ts";
+import { everyLayer, isImageLayer, parseCanvasFile, withInlinedFiles } from "../protocol/canvasFile.ts";
+import { findLayerFonts, findLayerImages } from "./canvasPicture.ts";
 
 /** The canvas at the rooted path `canvasPath`, stored at `absolute`, with
- * each layer's image as a `data:` URL, a library's too; undefined for a file
- * that isn't a canvas. A layer whose image isn't there keeps its `<img>`. */
+ * each layer's image and font file as a `data:` URL, a library's too;
+ * undefined for a file that isn't a canvas. A layer whose image isn't there
+ * keeps its `<img>`, and a font that isn't there its derived URL. */
 export async function selfContainedCanvas(
   spaceRoot: string,
   canvasPath: string,
@@ -15,11 +17,24 @@ export async function selfContainedCanvas(
 ): Promise<string | undefined> {
   const parsed = parseCanvasFile(await readFile(absolute, "utf8"));
   if (!parsed) return undefined;
-  const srcs = everyLayer(parsed.layers).flatMap((layer) => (layer.kind === "group" ? [] : [layer.src]));
+  const layers = everyLayer(parsed.layers);
+  const srcs = layers.flatMap((layer) => (isImageLayer(layer) ? [layer.src] : []));
+  const fonts = layers.flatMap((layer) => (layer.kind === "text" && layer.font ? [layer.font] : []));
   const inlined = new Map<string, string>();
-  for (const [src, image] of Object.entries(findLayerImages(spaceRoot, canvasPath, srcs))) {
-    const bytes = await readFile(image.filePath).catch(() => undefined);
-    if (bytes) inlined.set(src, `data:${image.mediaType};base64,${bytes.toString("base64")}`);
+  const files = [
+    ...Object.entries(findLayerImages(spaceRoot, canvasPath, srcs)),
+    ...Object.entries(findLayerFonts(spaceRoot, canvasPath, fonts)).map(
+      ([font, file]) => [`font:${font}`, file] as const,
+    ),
+  ];
+  for (const [key, file] of files) {
+    const bytes = await readFile(file.filePath).catch(() => undefined);
+    if (bytes) inlined.set(key, `data:${file.mediaType};base64,${bytes.toString("base64")}`);
   }
-  return withImageSources(parsed, (layer) => inlined.get(layer.src));
+  return withInlinedFiles(
+    parsed,
+    canvasPath,
+    (layer) => inlined.get(layer.src),
+    (font) => inlined.get(`font:${font}`),
+  );
 }

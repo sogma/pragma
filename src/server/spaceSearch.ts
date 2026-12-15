@@ -102,6 +102,9 @@ async function canvasValues(filePath: string): Promise<Value[]> {
   for (const name of [...everyLayer(canvas.layers).map((layer) => layer.name), ...canvas.undrawn]) {
     values.push({ label: "Layer", text: name });
   }
+  for (const layer of everyLayer(canvas.layers)) {
+    if (layer.kind === "text" && layer.text.trim()) values.push({ label: "Text", text: layer.text });
+  }
   return values;
 }
 

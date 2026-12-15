@@ -1,0 +1,242 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import type { APIRequestContext, Page } from "@playwright/test";
+import sharp from "sharp";
+import { type CanvasLayer, type CanvasTextLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { expect, test } from "./fixtures.ts";
+import { openFolder, treeRow } from "./tree.ts";
+
+// A canvas's text is set three ways: by the editor, by a browser opening the
+// saved file from disk, and by the server, which lays out its own lines and
+// draws their outlines. Each test finds where the ink of each line lands,
+// which must agree: the same lines, on the same rows, spanning the same
+// width.
+//
+// The test browser rounds each glyph's advance to a whole pixel on some
+// systems, so a line's ends may drift a pixel or two over its length, and a
+// line within that drift of its box's width may break elsewhere: no case
+// here sets one that close.
+
+const SIZE = { width: 640, height: 400 };
+const DRIFT = 6;
+const ROWS = 2;
+
+async function spaceRoot(request: APIRequestContext): Promise<string> {
+  return ((await (await request.get("/api/space/info")).json()) as { path: string }).path;
+}
+
+async function put(root: string, relative: string, content: string | Buffer): Promise<void> {
+  const file = path.join(root, ...relative.split("/"));
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, content);
+}
+
+interface Ink {
+  left: number;
+  right: number;
+  // Each line's rows, top first: a run of rows with ink, parted by blank ones.
+  lines: [number, number][];
+}
+
+// Ink is dark on the white paper each canvas is laid on.
+async function inkOf(png: Buffer): Promise<Ink> {
+  const { data, info } = await sharp(png).flatten({ background: "#ffffff" }).removeAlpha().raw().toBuffer({
+    resolveWithObject: true,
+  });
+  let left = info.width;
+  let right = -1;
+  const inked: boolean[] = [];
+  for (let y = 0; y < info.height; y++) {
+    inked[y] = false;
+    for (let x = 0; x < info.width; x++) {
+      const at = (y * info.width + x) * info.channels;
+      if (data[at] + data[at + 1] + data[at + 2] > 3 * 128) continue;
+      inked[y] = true;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+  }
+  const lines: [number, number][] = [];
+  inked.forEach((row, y) => {
+    if (!row) return;
+    const last = lines.at(-1);
+    if (last && last[1] === y - 1) last[1] = y;
+    else lines.push([y, y]);
+  });
+  return { left, right, lines };
+}
+
+function expectAlike(seen: Ink, wanted: Ink, where: string): void {
+  const off =
+    seen.lines.length !== wanted.lines.length ||
+    seen.lines.some(
+      ([top, bottom], n) => Math.abs(top - wanted.lines[n][0]) > ROWS || Math.abs(bottom - wanted.lines[n][1]) > ROWS,
+    ) ||
+    Math.abs(seen.left - wanted.left) > DRIFT ||
+    Math.abs(seen.right - wanted.right) > DRIFT;
+  expect(off, `${where} set ${JSON.stringify(seen)}, the PNG ${JSON.stringify(wanted)}`).toBe(false);
+}
+
+const fontsReady = (page: Page) => page.evaluate(() => document.fonts.ready.then(() => true));
+
+async function inEditor(page: Page, canvasPath: string, layers: number): Promise<Ink> {
+  const parts = canvasPath.split("/");
+  for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
+  await (await treeRow(page, canvasPath)).click();
+  const box = page.locator(".editor-canvas .canvas-box");
+  await expect(box.locator(":scope > li")).toHaveCount(layers);
+  await expect
+    .poll(() => box.locator("img").evaluateAll((all) => all.every((img) => (img as HTMLImageElement).complete)))
+    .toBe(true);
+  await fontsReady(page);
+  // The stage is drawn at the zoom that fits it; at 100% its pixels are the file's.
+  await page
+    .locator(".editor-canvas .canvas-stage")
+    .evaluate((stage) => stage.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 0, clientY: 0 })));
+  await expect.poll(() => box.evaluate((element) => element.getBoundingClientRect().width)).toBe(SIZE.width);
+  // The selected layer's outline is no ink of the canvas's.
+  return inkOf(await box.screenshot({ style: ".canvas-selection { display: none; }" }));
+}
+
+async function fromDisk(page: Page, file: string): Promise<Ink> {
+  const disk = await page.context().newPage();
+  try {
+    await disk.goto(pathToFileURL(file).href);
+    await fontsReady(disk);
+    return await inkOf(await disk.locator('ol[data-role="layers"]').screenshot());
+  } finally {
+    await disk.close();
+  }
+}
+
+async function asPng(request: APIRequestContext, canvasPath: string): Promise<Ink> {
+  const picture = await request.get(`/api/canvas/picture?path=${encodeURIComponent(canvasPath)}`);
+  expect(picture.status()).toBe(200);
+  return inkOf(await picture.body());
+}
+
+let left: string | undefined;
+
+test.afterEach(async ({ page, request }) => {
+  if (!left) return;
+  const folder = left;
+  left = undefined;
+  if (await page.locator(".editor-canvas").isVisible())
+    await page.locator(".editor-tab.active .editor-tab-close").click();
+  expect((await request.post("/api/space/delete", { data: { path: folder } })).ok()).toBe(true);
+});
+
+const text = (fields: Partial<CanvasTextLayer> & Pick<CanvasTextLayer, "text">): CanvasTextLayer => ({
+  kind: "text",
+  name: "Text",
+  x: 40,
+  y: 40,
+  size: 48,
+  lineHeight: 1.2,
+  color: "#000000",
+  align: "left",
+  opacity: 1,
+  ...fields,
+});
+
+// Each case on paper of its own: a white image under the text.
+const CASES: Record<string, CanvasTextLayer> = {
+  boxed: text({
+    text: "Summer sale on every bottle in the shop, all week long",
+    font: "fonts/DINish-Regular.woff2",
+    width: 560,
+    align: "center",
+  }),
+  spaced: text({
+    text: "Fifty   office waffles,  well-known\n\nand a second paragraph",
+    font: "fonts/CourierPrime-Regular.woff2",
+    size: 32,
+    width: 440,
+    lineHeight: 1.5,
+  }),
+  point: text({ text: "Point text\nright aligned", font: "fonts/DINish-Regular.woff2", size: 64, align: "right" }),
+  // Cyrillic, which Courier Prime lacks, set in Pragma's default font.
+  fallback: text({ text: "Courier and Привет", font: "fonts/CourierPrime-Regular.woff2", size: 40 }),
+  plain: text({ text: "Pragma's default font", size: 40 }),
+};
+
+// A browser opening the file has no default font of Pragma's to set text in.
+const DEFAULT_FONT_CASES = new Set(["fallback", "plain"]);
+
+test("sets a text layer's lines alike in the editor, from disk and as its PNG", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const root = await spaceRoot(request);
+  const folder = `canvas-text-${Date.now()}`;
+  left = folder;
+  await put(
+    root,
+    `${folder}/fonts/DINish-Regular.woff2`,
+    await readFile("web/public/fonts/dinish/DINish-Regular.woff2"),
+  );
+  await put(
+    root,
+    `${folder}/fonts/CourierPrime-Regular.woff2`,
+    await readFile("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"),
+  );
+  await put(
+    root,
+    `${folder}/paper.png`,
+    await sharp({ create: { ...SIZE, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer(),
+  );
+  await page.goto("/");
+  for (const [name, layer] of Object.entries(CASES)) {
+    const canvasPath = `${folder}/${name}.canvas.html`;
+    const layers: CanvasLayer[] = [layer, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }];
+    await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+    const png = await asPng(request, canvasPath);
+    expect(png.lines.length, name).toBeGreaterThan(0);
+    if (!DEFAULT_FONT_CASES.has(name))
+      expectAlike(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), png, `${name} from disk`);
+    expectAlike(await inEditor(page, canvasPath, layers.length), png, `${name} in the editor`);
+    await page.locator(".editor-tab.active .editor-tab-close").click();
+  }
+});
+
+test("adds text from the Layers tab, typed on the canvas, which the PNG sets as the editor does", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-text-${Date.now()}`;
+  left = folder;
+  const canvasPath = `${folder}/sale.canvas.html`;
+  await put(
+    root,
+    `${folder}/paper.png`,
+    await sharp({ create: { ...SIZE, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer(),
+  );
+  await put(
+    root,
+    canvasPath,
+    newCanvasHtml({ ...SIZE, layers: [{ name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }] }, canvasPath),
+  );
+  await page.goto("/");
+  await openFolder(page, folder);
+  await (await treeRow(page, canvasPath)).click();
+  await page.locator(".inspector-tab[aria-label='Layers']").click();
+  await page.locator(".canvas-layers-add").click();
+  await page.getByRole("menuitem", { name: "Text" }).click();
+  const typed = page.locator(".canvas-box li.editing");
+  await expect(typed).toBeFocused();
+  await page.keyboard.type("Half price");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("today only");
+  await page.keyboard.press("Escape");
+  await expect(typed).toHaveCount(0);
+  await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("Half price");
+  await expect
+    .poll(async () => readFile(path.join(root, ...canvasPath.split("/")), "utf8"))
+    .toContain(">Half price\ntoday only</li>");
+  await page.locator(".editor-tab.active .editor-tab-close").click();
+  expectAlike(await inEditor(page, canvasPath, 2), await asPng(request, canvasPath), "the typed text in the editor");
+});

@@ -20,7 +20,7 @@ Open [[sample-scene]], select a sentence or two in the story, and click **Tighte
 
 ## Try a canvas
 
-Open [[poster.canvas.html|Poster]], a canvas of three images. Each layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. Drag a layer on the canvas to move it, or a corner of the selected layer to scale it. The birds are a vector image, `images/birds.svg`, so they stay sharp at any size. In the inspector's **Layers** tab, drag a row to change the order or into a group, click a row's eye to hide its layer, or right-click a row to rename, duplicate or delete it. Select a layer to set its blend mode, opacity, position and size, or click **+** to add an image or a group. The sun sits in the Light group in Screen mode, lightening the sky beneath it; set the group's **Mode** to **Isolated** and the sun no longer blends with the sky. `⋮` › **Canvas size…** changes its size, keeping each layer where the anchor says, and **Export as PNG…** saves the picture as an image of its own.
+Open [[poster.canvas.html|Poster]], a canvas of three images and a title. Each image layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. Drag a layer on the canvas to move it, or a corner of the selected layer to scale it. The birds are a vector image, `images/birds.svg`, so they stay sharp at any size. In the inspector's **Layers** tab, drag a row to change the order or into a group, click a row's eye to hide its layer, or right-click a row to rename, duplicate or delete it. Select a layer to set its blend mode, opacity, position and size, or click **+** to add an image, text or a group. The title is a text layer: double-click it to type, and set its font, size, color and alignment in its settings. Its font can be a font file in your space or one installed on your computer. The sun sits in the Light group in Screen mode, lightening the sky beneath it; set the group's **Mode** to **Isolated** and the sun no longer blends with the sky. `⋮` › **Canvas size…** changes its size, keeping each layer where the anchor says, and **Export as PNG…** saves the picture as an image of its own.
 
 A note embeds a canvas the way it embeds an image, and shows it as one picture:
 
@@ -34,7 +34,7 @@ A note embeds a canvas the way it embeds an image, and shows it as one picture:
 - [[rewrite-selection.flow.html]]: a Flow toolkit whose Button nodes give a document its **Tighten**, **Expand** and **Save summary** buttons.
 - [[rewrite.class.html]]: a Class holding every document tagged `#rewrite`. It links the toolkit, giving those documents its buttons. **Filter** and **Links** show how.
 - [[sample-scene]]: a note tagged `#rewrite`. Give another document that tag in its properties to give it the same toolkit.
-- [[poster.canvas.html]]: a canvas whose layers link the three images in `images/`, one in a group.
+- [[poster.canvas.html]]: a canvas whose layers link the three images in `images/`, one in a group, under a line of text.
 
 ## Look inside
 

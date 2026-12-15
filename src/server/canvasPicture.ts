@@ -1,17 +1,21 @@
 // A canvas's flattened picture (docs/protocol.md's "Canvases"), drawn on the
-// server from the file and the images its layers link, and kept in the
-// host's cache, never beside the canvas. Its version digests the canvas's
-// text and each image's version, so a layer a Flow regenerates makes it stale
-// though the canvas file never changed.
+// server from the file, the images its layers link and the fonts its text is
+// set in, and kept in the host's cache, never beside the canvas. Its version
+// digests the canvas's text and each file's version, so a layer a Flow
+// regenerates makes it stale though the canvas file never changed.
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import type { CanvasLayerImage, CanvasLayerRead } from "../protocol/api.ts";
+import path from "node:path";
+import { PACKAGE_ROOT } from "../config/packageRoot.ts";
+import type { CanvasImagesResponse, CanvasLayerFont, CanvasLayerImage, CanvasLayerRead } from "../protocol/api.ts";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
-  drawnImages,
+  type CanvasTextLayer,
+  drawnLeaves,
   everyLayer,
+  isImageLayer,
   isIsolated,
   layerAddress,
   type ParsedCanvas,
@@ -20,11 +24,17 @@ import {
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import { readSvgRoot, type SvgSize, svgOwnSize } from "../protocol/svgSize.ts";
-import { type ImageMediaType, imageMediaTypeForPath } from "../protocol/types.ts";
+import {
+  type FontMediaType,
+  fontMediaTypeForPath,
+  type ImageMediaType,
+  imageMediaTypeForPath,
+} from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { imageProcessor, type StackLayer } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
+import { type InstalledFont, systemFonts } from "./systemFonts.ts";
 import { fileVersion } from "./thumbnailStore.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
@@ -52,12 +62,54 @@ export function layerImage(image: FoundImage): CanvasLayerImage {
   return { path: image.path, version: image.version, ...(image.size ? { size: image.size } : {}) };
 }
 
+/** A font file a text layer names: its rooted path, its file and that
+ * file's version. */
+export interface FoundFont {
+  path: string;
+  filePath: string;
+  mediaType: FontMediaType;
+  version: string;
+}
+
+/** A found font as a canvas's editor is told of it. */
+export function layerFont(font: FoundFont): CanvasLayerFont {
+  return { path: font.path, version: font.version };
+}
+
+/** A text layer with the font it is set in now: its font file where that is
+ * there, else its installed family where that is installed, else neither,
+ * when it is set in the host's default font. */
+export interface FoundText {
+  layer: CanvasTextLayer;
+  font?: FoundFont;
+  installed?: InstalledFont;
+  drawn: boolean;
+}
+
 export interface FoundCanvas {
   canvas: ParsedCanvas;
   /** Every image layer, in groups too, top first. */
   layers: FoundLayer[];
+  /** Every text layer, in groups too, top first. */
+  texts: FoundText[];
   /** The flattened picture's version. */
   version: string;
+}
+
+// The font a text layer is set in where it names none that is there, and
+// in which any character its own font lacks is set. The interface's readout
+// font, which the editor serves at /fonts/: packaged builds hold the built
+// app, and a checkout run straight from source may not.
+const DEFAULT_FONT = "fonts/dinish/DINish-Regular.woff2";
+const DEFAULT_FONT_FILES = [
+  path.join(PACKAGE_ROOT, "dist/web", DEFAULT_FONT),
+  path.join(PACKAGE_ROOT, "web/public", DEFAULT_FONT),
+];
+
+function defaultFontFile(): string {
+  const found = DEFAULT_FONT_FILES.find((file) => existsSync(file));
+  if (!found) throw new UndrawableCanvas("Pragma's default font isn't installed with it.");
+  return found;
 }
 
 /** A canvas that can't be drawn at all, saying why. */
@@ -86,24 +138,37 @@ export async function findCanvas(
   const text = await readFile(absolute, "utf8");
   const canvas = parseCanvasFile(text);
   if (!canvas) return undefined;
-  const drawn = new Set(drawnImages(canvas.layers));
+  const drawn = new Set<CanvasLayer>(drawnLeaves(canvas.layers));
   const layers = everyLayer(canvas.layers).flatMap((layer) =>
-    layer.kind === "group"
-      ? []
-      : [{ layer, image: findImage(spaceRoot, layer.src, canvasPath), drawn: drawn.has(layer) }],
+    isImageLayer(layer) ? [{ layer, image: findImage(spaceRoot, layer.src, canvasPath), drawn: drawn.has(layer) }] : [],
   );
+  const texts: FoundText[] = [];
+  for (const layer of everyLayer(canvas.layers)) {
+    if (layer.kind !== "text") continue;
+    const font = layer.font === undefined ? undefined : findFont(spaceRoot, layer.font, canvasPath);
+    const installed = !font && layer.fontFamily ? await systemFonts().find(layer.fontFamily) : undefined;
+    texts.push({ layer, font, installed, drawn: drawn.has(layer) });
+  }
   const digest = createHash("sha256").update(text);
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
-  return { canvas, layers, version: digest.digest("hex").slice(0, 32) };
+  for (const { font, installed } of texts) {
+    const file = font ?? installed;
+    digest.update(file ? `\0${"filePath" in file ? file.filePath : file.path}\0${file.version}` : "\0-");
+  }
+  return { canvas, layers, texts, version: digest.digest("hex").slice(0, 32) };
 }
 
 /** Each layer the found canvas's picture draws, top first: its image's
  * address, and that of the scope it sits in, which a grant names. */
 export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasLayerRead[] {
-  return drawnLayers(found).map(({ layer, image }) => {
-    const rooted = parseRootedPath(image.path);
-    const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, image.path), rooted.path) };
-    return { name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) };
+  const files = [
+    ...drawnLayers(found).map(({ layer, image }) => ({ name: layer.name, file: image.path })),
+    ...found.texts.flatMap(({ layer, font, drawn }) => (font && drawn ? [{ name: layer.name, file: font.path }] : [])),
+  ];
+  return files.map(({ name, file }) => {
+    const rooted = parseRootedPath(file);
+    const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, file), rooted.path) };
+    return { name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) };
   });
 }
 
@@ -152,6 +217,49 @@ export function findLayerImages(
     if (image) found[src] = image;
   }
   return found;
+}
+
+/** Where each of `paths` lands, read from the canvas at the rooted path
+ * `canvasPath`, as its editor is told: an image, a font file, or absent for
+ * one naming neither. */
+export function layerFiles(spaceRoot: string, canvasPath: string, paths: readonly string[]): CanvasImagesResponse {
+  const images = findLayerImages(spaceRoot, canvasPath, paths);
+  const fonts = findLayerFonts(spaceRoot, canvasPath, paths);
+  return {
+    images: Object.fromEntries(Object.entries(images).map(([src, image]) => [src, layerImage(image)])),
+    fonts: Object.fromEntries(Object.entries(fonts).map(([font, file]) => [font, layerFont(file)])),
+  };
+}
+
+/** Where each font path in `fonts` lands, read from the canvas at the
+ * rooted path `canvasPath`: absent for one naming no font file that is
+ * there. */
+export function findLayerFonts(
+  spaceRoot: string,
+  canvasPath: string,
+  fonts: readonly string[],
+): Record<string, FoundFont> {
+  const found: Record<string, FoundFont> = {};
+  for (const font of new Set(fonts)) {
+    const file = findFont(spaceRoot, font, canvasPath);
+    if (file) found[font] = file;
+  }
+  return found;
+}
+
+function findFont(spaceRoot: string, font: string, canvasPath: string): FoundFont | undefined {
+  const target = layerAddress(font, canvasPath)?.target;
+  if (!target) return undefined;
+  try {
+    const rooted = formatRootedPath(target);
+    const { filePath } = resolveHeldPath(spaceRoot, rooted, "read");
+    const mediaType = fontMediaTypeForPath(filePath);
+    const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
+    if (!mediaType || !stats?.isFile()) return undefined;
+    return { path: rooted, filePath, mediaType, version: fileVersion(stats) };
+  } catch {
+    return undefined;
+  }
 }
 
 function findImage(spaceRoot: string, src: string, canvasPath: string): FoundImage | undefined {
@@ -222,7 +330,8 @@ async function drawPicture(
   if (width <= 0 || height <= 0) throw new UndrawableCanvas(readOnly ?? "It has no size.");
   if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
   const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
-  const layers = await stackOf(found.canvas.layers, images);
+  const texts = new Map(found.texts.map((text) => [text.layer, text]));
+  const layers = await stackOf(found.canvas.layers, { images, texts, fonts: new Map() });
   let data: Uint8Array;
   try {
     ({ data } = await imageProcessor().flatten({ width, height, layers }));
@@ -233,19 +342,43 @@ async function drawPicture(
   return data;
 }
 
-// The layers as the image processor draws them, each image read: a hidden
+interface Found {
+  images: Map<CanvasLayer, FoundImage>;
+  texts: Map<CanvasLayer, FoundText>;
+  /** Each font file's bytes, read once however many layers are set in it. */
+  fonts: Map<string, Promise<Uint8Array>>;
+}
+
+// The layers as the image processor draws them, each file read: a hidden
 // layer, and one whose image isn't there, draw as nothing.
-async function stackOf(layers: readonly CanvasLayer[], images: Map<CanvasLayer, FoundImage>): Promise<StackLayer[]> {
+async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<StackLayer[]> {
   const stack: StackLayer[] = [];
+  const bytes = (file: string) => {
+    const held = found.fonts.get(file) ?? readFile(file);
+    found.fonts.set(file, held);
+    return held;
+  };
   for (const layer of layers) {
     if (layer.hidden) continue;
     const blend = layer.blend;
     if (layer.kind === "group") {
-      const inner = await stackOf(layer.layers, images);
+      const inner = await stackOf(layer.layers, found);
       stack.push({ kind: "group", isolated: isIsolated(layer), opacity: layer.opacity, blend, layers: inner });
       continue;
     }
-    const image = images.get(layer);
+    if (layer.kind === "text") {
+      const text = found.texts.get(layer);
+      const own = text?.font
+        ? [{ data: await bytes(text.font.filePath) }]
+        : text?.installed
+          ? [{ data: await bytes(text.installed.path), postscriptName: text.installed.postscriptName }]
+          : [];
+      const fonts = [...own, { data: await bytes(defaultFontFile()) }];
+      const { text: words, size, lineHeight, color, align, width, x, y, opacity } = layer;
+      stack.push({ kind: "text", text: words, fonts, size, lineHeight, color, align, width, x, y, opacity, blend });
+      continue;
+    }
+    const image = found.images.get(layer);
     if (!image) continue;
     const { width, height } = layer.width !== undefined && layer.height !== undefined ? layer : (image.size ?? {});
     if (width !== undefined && height !== undefined && width * height > MAX_PIXELS) {

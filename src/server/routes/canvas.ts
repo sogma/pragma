@@ -3,17 +3,11 @@
 // the canvas the user asked for, so a layer in a library located for reading
 // is drawn too.
 import type { Hono } from "hono";
-import type { CanvasImagesResponse, CanvasLayersResponse } from "../../protocol/api.ts";
+import type { CanvasFontsResponse, CanvasImagesResponse, CanvasLayersResponse } from "../../protocol/api.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
-import {
-  canvasLayerReads,
-  canvasPicture,
-  findCanvas,
-  findLayerImages,
-  layerImage,
-  UndrawableCanvas,
-} from "../canvasPicture.ts";
+import { canvasLayerReads, canvasPicture, findCanvas, layerFiles, UndrawableCanvas } from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
+import { systemFonts } from "../systemFonts.ts";
 import type { RouteContext } from "./shared.ts";
 
 export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
@@ -25,10 +19,13 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
     if (!target) return c.text("Missing path query parameter", 400);
     const resolved = resolveRootedPath(spaceRoot, target, "read");
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
-    const found = findLayerImages(spaceRoot, formatWithinRoot(resolved, resolved.filePath), c.req.queries("src") ?? []);
-    const images = Object.fromEntries(Object.entries(found).map(([src, image]) => [src, layerImage(image)]));
-    return c.json<CanvasImagesResponse>({ images });
+    const canvasPath = formatWithinRoot(resolved, resolved.filePath);
+    return c.json<CanvasImagesResponse>(layerFiles(spaceRoot, canvasPath, c.req.queries("src") ?? []));
   });
+
+  // The installed font families a text layer can be set in: those the
+  // picture is drawn with, not the browser's, which may list others.
+  app.get("/api/canvas/fonts", async (c) => c.json<CanvasFontsResponse>({ families: await systemFonts().families() }));
 
   // The images the canvas at `path` draws now, each with its scope, which a
   // grant names: what a run asks for before it reads the canvas's picture.

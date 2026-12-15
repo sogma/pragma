@@ -1,11 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CanvasFileResponse, FolderListingResponse, ThumbnailUsageResponse } from "../../../src/protocol/api.ts";
 import { newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
+import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
 import { createDiskThumbnailStore } from "../../../src/server/thumbnailStore.ts";
 import { createDiskWaveformStore } from "../../../src/server/waveformStore.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
@@ -167,6 +168,36 @@ describe("a canvas downloaded", () => {
     expect(text).toContain('<img src="gone.png" alt="">');
   });
 
+  it("leaves with each font file its text is set in inlined in its face", async () => {
+    const font = await readFile("web/public/fonts/dinish/DINish-Regular.woff2");
+    await put("fonts/Face.woff2", font);
+    const title = {
+      kind: "text" as const,
+      name: "Title",
+      text: "Hi",
+      x: 0,
+      y: 0,
+      opacity: 1,
+      font: "../fonts/Face.woff2",
+    };
+    const stored = newCanvasHtml(
+      {
+        width: 4,
+        height: 4,
+        layers: [{ ...title, size: 2, lineHeight: 1.2, color: "#000000", align: "left" as const }],
+      },
+      "projects/poster.canvas.html",
+    );
+    await put("projects/poster.canvas.html", stored);
+    const response = await app.request(`/api/file/download?path=${encodeURIComponent("projects/poster.canvas.html")}`);
+    expect(await response.text()).toBe(
+      stored.replace(
+        "src: url('../fonts/Face.woff2')",
+        `src: url('data:font/woff2;base64,${font.toString("base64")}')`,
+      ),
+    );
+  });
+
   it("leaves a file that doesn't read as a canvas as stored", async () => {
     await put("broken.canvas.html", "<p>Not a canvas</p>");
     const response = await app.request(`/api/file/download?path=${encodeURIComponent("broken.canvas.html")}`);
@@ -175,6 +206,8 @@ describe("a canvas downloaded", () => {
 });
 
 describe("an open canvas", () => {
+  afterEach(() => installSystemFonts(createFolderFonts([])));
+
   const poster = (layers: { name: string; src: string; opacity?: number }[]) =>
     newCanvasHtml(
       {
@@ -198,6 +231,44 @@ describe("an open canvas", () => {
     expect(file).toMatchObject({ kind: "canvas", path: "projects/poster.canvas.html", name: "Poster", content: text });
     expect(Object.keys(file.images)).toEqual(["../art/beach.png"]);
     expect(file.images["../art/beach.png"]).toEqual({ path: "art/beach.png", version: expect.any(String) });
+  });
+
+  it("reads where each text layer's font file is now, and finds one a font path names", async () => {
+    await put("fonts/Face.woff2", await readFile("web/public/fonts/dinish/DINish-Regular.woff2"));
+    const text = { kind: "text" as const, name: "Title", text: "Hi", x: 0, y: 0, opacity: 1, size: 2, lineHeight: 1.2 };
+    const typed = { ...text, color: "#000000", align: "left" as const };
+    await put(
+      "projects/poster.canvas.html",
+      newCanvasHtml(
+        {
+          width: 4,
+          height: 4,
+          layers: [
+            { ...typed, font: "../fonts/Face.woff2" },
+            { ...typed, font: "gone.ttf" },
+          ],
+        },
+        "projects/poster.canvas.html",
+      ),
+    );
+    const file = (await (
+      await app.request("/api/file?path=projects%2Fposter.canvas.html")
+    ).json()) as CanvasFileResponse;
+    expect(file.fonts).toEqual({ "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String) } });
+    const found = await app.request(
+      `/api/canvas/images?path=${encodeURIComponent("projects/poster.canvas.html")}&src=${encodeURIComponent("../fonts/Face.woff2")}`,
+    );
+    expect(await found.json()).toEqual({
+      images: {},
+      fonts: { "../fonts/Face.woff2": { path: "fonts/Face.woff2", version: expect.any(String) } },
+    });
+    const raw = await app.request("/api/file/raw?path=fonts%2FFace.woff2");
+    expect([raw.status, raw.headers.get("content-type")]).toEqual([200, "font/woff2"]);
+  });
+
+  it("lists the font families installed where its picture is drawn", async () => {
+    installSystemFonts({ families: async () => ["Alpha Sans", "India Sans"], find: async () => undefined });
+    expect(await (await app.request("/api/canvas/fonts")).json()).toEqual({ families: ["Alpha Sans", "India Sans"] });
   });
 
   it("finds the images a layer path names, one the file doesn't hold yet among them", async () => {

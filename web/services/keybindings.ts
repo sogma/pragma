@@ -123,7 +123,7 @@ function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const tag = target.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  return target.closest('[contenteditable=""], [contenteditable="true"]') !== null;
+  return target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
 }
 
 function bypassesEditable(chord: string): boolean {

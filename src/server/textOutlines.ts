@@ -1,0 +1,250 @@
+/// <reference path="./fontkit.d.ts" />
+
+// A text layer's glyphs as an SVG of their outlines, laid out as a browser
+// lays out a canvas's text layer (docs/protocol.md's "Canvas layers"): the
+// one module that imports a font library, reached only through the image
+// processor, which draws the SVG. The library loads on first use, as the
+// image library does.
+//
+// Lines break where CSS `white-space: pre-line` breaks them in the text this
+// writes: a browser's line breaking covers more scripts, and the reference
+// tests in test/e2e/canvasText.spec.ts hold the two together for the cases
+// written.
+import type { Font, FontCollection } from "fontkit";
+import type { StackText } from "./imageProcessor.ts";
+
+type Fontkit = typeof import("fontkit");
+let loading: Promise<Fontkit> | undefined;
+const load = () => {
+  loading ??= import("fontkit");
+  return loading;
+};
+
+/** A text layer's ink, `width` × `height` pixels with its top left corner
+ * at `left`, `top` from the layer's box's, and an SVG of the part in
+ * `window`, a box in the same pixels: all of it without one. */
+export interface TextOutlines {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  svg(window?: { left: number; top: number; width: number; height: number }): string;
+}
+
+/** What a text layer's outlines are laid out from. */
+export type TextSetting = Pick<StackText, "text" | "fonts" | "size" | "lineHeight" | "color" | "align" | "width">;
+
+/** The text's outlines, or undefined when it draws no ink. Rejects when no
+ * font it names can be read. */
+export async function textOutlines(setting: TextSetting): Promise<TextOutlines | undefined> {
+  const fontkit = await load();
+  const fonts = setting.fonts.flatMap((entry) => {
+    const font = readFont(fontkit, entry.data, entry.postscriptName, setting.size);
+    return font ? [font] : [];
+  });
+  if (!fonts.length) throw new Error("None of its fonts could be read.");
+  return outlines(setting, fonts);
+}
+
+function readFont(fontkit: Fontkit, data: Uint8Array, postscriptName: string | undefined, size: number) {
+  try {
+    const made: Font | FontCollection = fontkit.create(data, postscriptName);
+    const font = "fonts" in made ? made.fonts[0] : made;
+    return font && varied(font, size);
+  } catch {
+    return undefined;
+  }
+}
+
+// A variable font at the instance a browser sets normal text in: weight
+// 400, and its optical size at the text's size in pixels.
+function varied(font: Font, size: number): Font {
+  const axes = font.variationAxes ?? {};
+  const settings: Record<string, number> = {};
+  if (axes.wght) settings.wght = clamp(400, axes.wght.min, axes.wght.max);
+  if (axes.opsz) settings.opsz = clamp(size, axes.opsz.min, axes.opsz.max);
+  return Object.keys(settings).length ? font.getVariation(settings) : font;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+interface Placed {
+  font: Font;
+  path: string;
+  x: number;
+  y: number;
+  ink: { left: number; top: number; right: number; bottom: number };
+}
+
+// A line wider than its box by less than this still fits: a browser measures
+// in sixty-fourths of a pixel.
+const FIT = 1 / 64;
+
+function outlines(setting: TextSetting, fonts: Font[]): TextOutlines | undefined {
+  const { size } = setting;
+  const shape = (line: string) => shapeLine(line, fonts, size);
+  const lines = layLines(setting.text, (line) => shape(line).width, setting.width);
+  const primary = fonts[0];
+  const { ascent, descent } = metrics(primary, size);
+  const lineHeight = size * setting.lineHeight;
+  const shaped = lines.map(shape);
+  const boxWidth = setting.width ?? Math.max(0, ...shaped.map((line) => line.width));
+  const placed: Placed[] = [];
+  shaped.forEach((line, index) => {
+    const spare = boxWidth - line.width;
+    let x = setting.align === "center" ? spare / 2 : setting.align === "right" ? spare : 0;
+    const baseline = Math.floor(index * lineHeight + (lineHeight - (ascent + descent)) / 2) + ascent;
+    for (const run of line.runs) {
+      const scale = size / run.font.unitsPerEm;
+      run.glyphs.forEach((glyph, n) => {
+        const position = run.positions[n];
+        const gx = x + position.xOffset * scale;
+        const gy = baseline - position.yOffset * scale;
+        x += position.xAdvance * scale;
+        const path = glyph.path.toSVG();
+        const { bbox } = glyph;
+        if (!path || !Number.isFinite(bbox.minX) || bbox.maxX <= bbox.minX) return;
+        placed.push({
+          font: run.font,
+          path,
+          x: gx,
+          y: gy,
+          ink: {
+            left: gx + bbox.minX * scale,
+            right: gx + bbox.maxX * scale,
+            top: gy - bbox.maxY * scale,
+            bottom: gy - bbox.minY * scale,
+          },
+        });
+      });
+    }
+  });
+  if (!placed.length) return undefined;
+  const left = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.left)));
+  const top = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.top)));
+  const width = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.right))) - left;
+  const height = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.bottom))) - top;
+  const paths = placed.map((glyph) => {
+    const scale = number(size / glyph.font.unitsPerEm);
+    const matrix = `${scale} 0 0 -${scale} ${number(glyph.x)} ${number(glyph.y)}`;
+    return `<path transform="matrix(${matrix})" d="${glyph.path}"/>`;
+  });
+  const ink = `<g fill="${setting.color}">${paths.join("")}</g>`;
+  return {
+    left,
+    top,
+    width,
+    height,
+    svg: (window = { left, top, width, height }) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${window.width}" height="${window.height}" viewBox="${window.left} ${window.top} ${window.width} ${window.height}">${ink}</svg>`,
+  };
+}
+
+function number(n: number): string {
+  return String(Math.round(n * 1000) / 1000);
+}
+
+// The ascent and descent a browser places a line's text by, in whole
+// pixels: the font's typographic ones where it asks for them, otherwise its
+// horizontal header's.
+function metrics(font: Font, size: number): { ascent: number; descent: number } {
+  const scale = size / font.unitsPerEm;
+  const os2 = font["OS/2"];
+  const typo = os2?.fsSelection?.useTypoMetrics === true;
+  const ascent = typo && os2 ? os2.typoAscender : font.ascent;
+  const descent = typo && os2 ? os2.typoDescender : font.descent;
+  return { ascent: Math.round(ascent * scale), descent: Math.round(-descent * scale) };
+}
+
+interface ShapedLine {
+  width: number;
+  runs: {
+    font: Font;
+    glyphs: ReturnType<Font["layout"]>["glyphs"];
+    positions: ReturnType<Font["layout"]>["positions"];
+  }[];
+}
+
+// A line set in the first font that has each character, a space or a mark
+// staying in the font before it, as a browser falls back font by font.
+function shapeLine(line: string, fonts: Font[], size: number): ShapedLine {
+  const runs: { font: Font; text: string }[] = [];
+  for (const char of line) {
+    const last = runs.at(-1);
+    const font =
+      last && JOINS.test(char)
+        ? last.font
+        : (fonts.find((each) => each.hasGlyphForCodePoint(char.codePointAt(0) ?? 0)) ?? fonts[0]);
+    if (last?.font === font) last.text += char;
+    else runs.push({ font, text: char });
+  }
+  let width = 0;
+  const shaped = runs.map(({ font, text }) => {
+    const run = font.layout(text);
+    width += run.positions.reduce((sum, position) => sum + position.xAdvance, 0) * (size / font.unitsPerEm);
+    return { font, glyphs: run.glyphs, positions: run.positions };
+  });
+  return { width, runs: shaped };
+}
+
+const JOINS = /[\s\p{M}\u200c\u200d]/u;
+
+/** The lines `text` is set in as CSS `white-space: pre-line` sets it: a line
+ * per line of the text, runs of spaces as one and none at a line's ends,
+ * and within `width`, when set, a line breaking where the next word would
+ * overrun it. A line feed ending the text starts no line. */
+export function layLines(text: string, measure: (line: string) => number, width?: number): string[] {
+  if (text === "") return [];
+  const paragraphs = text.replace(/\r\n?/g, "\n").split("\n");
+  if (paragraphs.length > 1 && paragraphs.at(-1) === "") paragraphs.pop();
+  return paragraphs.flatMap((paragraph) => {
+    const collapsed = paragraph.replace(/[ \t]+/g, " ").trim();
+    if (width === undefined) return [collapsed];
+    const lines: string[] = [];
+    let line = "";
+    for (const piece of pieces(collapsed)) {
+      const candidate = line + piece;
+      if (line && measure(candidate.trimEnd()) > width + FIT) {
+        lines.push(line.trimEnd());
+        line = piece;
+      } else {
+        line = candidate;
+      }
+    }
+    lines.push(line.trimEnd());
+    return lines;
+  });
+}
+
+const IDEOGRAPH = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\u{20000}-\u{3134f}]/u;
+const DASH = /[-\u2010\u2013\u2014]/;
+const LETTER = /\p{L}/u;
+
+// A line of text cut where a line may break: after a space, after a hyphen
+// or dash between letters, and on either side of an ideograph.
+function pieces(line: string): string[] {
+  const chars = [...line];
+  const out: string[] = [];
+  let current = "";
+  chars.forEach((char, index) => {
+    if (IDEOGRAPH.test(char) && current && !current.endsWith(" ")) {
+      out.push(current);
+      current = "";
+    }
+    current += char;
+    const next = chars[index + 1];
+    if (next === undefined) return;
+    const breaks =
+      char === " " ||
+      (DASH.test(char) && LETTER.test(chars[index - 1] ?? "") && LETTER.test(next)) ||
+      (IDEOGRAPH.test(char) && next !== " ");
+    if (breaks) {
+      out.push(current);
+      current = "";
+    }
+  });
+  if (current) out.push(current);
+  return out;
+}

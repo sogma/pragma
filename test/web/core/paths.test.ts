@@ -317,6 +317,7 @@ describe("mediaTabKind / fileTypeClass", () => {
     expect(typeOf("make.flow.html")).toBe("Flow (text/html)");
     expect(typeOf("act1.fountain")).toBe("Screenplay (text/plain)");
     expect(typeOf("data/a.json")).toBe("JSON (application/json)");
+    expect(typeOf("fonts/Display.WOFF2")).toBe("Font (font/woff2)");
     expect(typeOf("notes/a.txt")).toBe("text/plain");
     expect(typeOf("notes/a.CSV")).toBe("text/csv");
     expect(typeOf("bin/blob.xyz")).toBeUndefined();

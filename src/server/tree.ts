@@ -14,7 +14,7 @@ import { isPrivateContent } from "../protocol/privacy.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import { isSettingsBlock, settingFolder, settingValue, WORLD_SETTING } from "../protocol/scopeSettings.ts";
 import { isAgentsFile, isScopeAgentsFile, opensScope, type ScopeFolders } from "../protocol/scopes.ts";
-import { type FileKind, fileKindForPath, hasKnownKind, isMarkdownFile } from "../protocol/types.ts";
+import { type FileKind, fileKindForPath, hasKnownKind, isFontFile, isMarkdownFile } from "../protocol/types.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { orderByFolder } from "./folderOrder.ts";
@@ -43,11 +43,11 @@ const LIBRARY_KINDS = new Set<FileKind>([
  * read-only library can't host a pane that autosaves. */
 function isLibraryVisibleFile(name: string): boolean {
   const kind = fileKindForPath(name);
-  return !isHiddenName(name) && kind !== undefined && LIBRARY_KINDS.has(kind);
+  return !isHiddenName(name) && ((kind !== undefined && LIBRARY_KINDS.has(kind)) || isFontFile(name));
 }
 
 export function isTreeVisibleFile(name: string): boolean {
-  return !isHiddenName(name) && hasKnownKind(name);
+  return !isHiddenName(name) && (hasKnownKind(name) || isFontFile(name));
 }
 
 export interface ListingOptions {

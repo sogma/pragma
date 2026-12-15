@@ -5,32 +5,39 @@
 // The stage draws the parsed canvas with the file's own stylesheet and each
 // layer's derived style, built here, never by mounting the file's bytes, so a
 // hostile file runs nothing. Each image comes through the still route, under
-// its version, so a replaced image draws anew and the edits stay.
+// its version, so a replaced image draws anew and the edits stay. Text is set
+// in the faces its picture is drawn with (canvasFonts.ts), not the file's.
 //
 // A save patches the file's text, as the format's writer does everywhere. The
 // writer reads with an HTML parser, loaded with the first canvas opened.
-import type { CanvasFileResponse, CanvasLayerImage } from "../../../src/protocol/api.ts";
+import type { CanvasFileResponse, CanvasLayerFont, CanvasLayerImage } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import type {
   BlendMode,
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
+  CanvasTextLayer,
   ParsedCanvas,
+  TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
-import { imageMediaTypeForPath } from "../../../src/protocol/types.ts";
+import { fontMediaTypeForPath, imageMediaTypeForPath } from "../../../src/protocol/types.ts";
 import {
+  type CanvasFontsResponse,
   type CanvasImagesResponse,
   canvasPictureUrl,
   type FileResponse,
+  fetchCanvasFonts,
   fetchCanvasImages,
   fetchFile,
   postUploadFile,
+  rawFileUrl,
   stillFileUrl,
   type Tab,
 } from "../../core/apiClient.ts";
+import { DEFAULT_FONT_NAME, stageFontFamily } from "../../core/canvasFonts.ts";
 import {
   BLEND_GROUPS,
   blendName,
@@ -48,17 +55,26 @@ import {
 } from "../../core/canvasLayerTree.ts";
 import { draggedPathInFlight, isEntryDrop, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
+import { createColorChip } from "../../lib/colorChip.ts";
+import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton } from "../../lib/dom.ts";
+import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
-import { type PickerMenus, wireChoicePicker } from "../../lib/picker.ts";
+import {
+  createPickerButton,
+  openPickerMenu,
+  type PickerMenus,
+  setPickerName,
+  wireChoicePicker,
+} from "../../lib/picker.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
-import type { MenuRegistry } from "../../services/menus.ts";
+import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
 import { lastCanvasSize } from "../../services/settings.ts";
@@ -110,9 +126,21 @@ const CORNERS = [
 
 type LayerChange = Partial<
   Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "opacity" | "blend" | "hidden">
-> & {
-  isolation?: CanvasGroup["isolation"];
-};
+> &
+  Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> & {
+    isolation?: CanvasGroup["isolation"];
+  };
+
+const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
+  layer !== undefined && layer.kind !== "group" && layer.kind !== "text";
+
+const ALIGN_CHOICES: { value: TextAlign; label: string }[] = [
+  { value: "left", label: "Left" },
+  { value: "center", label: "Center" },
+  { value: "right", label: "Right" },
+];
+const MAX_TEXT_SIZE = 4000;
+const MAX_LINE_HEIGHT = 10;
 
 const pathKey = (at: LayerPath) => at.join(".");
 const parsePath = (key: string): LayerPath => key.split(".").map(Number);
@@ -162,6 +190,10 @@ export interface CanvasPaneDeps {
   openPath(path: string): void;
   /** Opens a picker of the space's images under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
+  /** Opens a picker of the space's font files under `anchor`. */
+  pickFont(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
+  /** The installed font families a picture can be drawn in. */
+  fetchFonts(): Promise<CanvasFontsResponse>;
   /** The canvas's flattened picture, for Export. */
   fetchPicture(path: string): Promise<Blob>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
@@ -175,6 +207,8 @@ export interface CanvasPane extends EditorPane {
   /** Whether the open canvas can be changed: open, read, and not read-only. */
   canEdit(): boolean;
   addImage(anchor?: HTMLElement): void;
+  /** Adds a text layer above the selected one and starts typing in it. */
+  addText(): void;
   /** Wraps the selected layer in a new group, or adds an empty one on top. */
   newGroup(): void;
   exportPng(): Promise<void>;
@@ -220,6 +254,12 @@ export function canvasPane(
     run: (context) => canvasOf(context.pane)?.addImage(),
   });
   commands.register({
+    id: "canvas.addText",
+    label: "Add text",
+    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
+    run: (context) => canvasOf(context.pane)?.addText(),
+  });
+  commands.register({
     id: "canvas.newGroup",
     label: "New group",
     when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
@@ -231,6 +271,7 @@ export function canvasPane(
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
+          { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-cursor)" },
           { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
         ]
       : [],
@@ -257,6 +298,16 @@ export function canvasPane(
             label,
             onPick,
           }),
+        pickFont: (anchor, label, reveal, onPick) =>
+          openTreePicker({
+            anchor,
+            picks: "files",
+            offers: (path) => fontMediaTypeForPath(path) !== undefined,
+            reveal,
+            label,
+            onPick,
+          }),
+        fetchFonts: fetchCanvasFonts,
         fetchPicture,
         upload: postUploadFile,
         lastSize: lastCanvasSize,
@@ -284,7 +335,14 @@ export function createCanvasPane(
   let parsed: ParsedCanvas | undefined;
   let layers: CanvasLayer[] = [];
   let images: Record<string, CanvasLayerImage> = {};
+  let fonts: Record<string, CanvasLayerFont> = {};
+  // The installed families the server lists, asked for once a text layer
+  // names one or the Font menu opens.
+  let families: Promise<string[]> | undefined;
+  let installed: Set<string> | undefined;
   let selected: LayerPath | undefined;
+  // The text layer being typed in on the stage, and its element.
+  let editing: { at: LayerPath; item: HTMLElement } | undefined;
   // The settings section shows the canvas's own, not a layer's.
   let showingCanvas = false;
   // Canvas settings' ratio lock and anchor, kept as the pane shows another
@@ -376,14 +434,73 @@ export function createCanvasPane(
     reset: () => void panZoom.scaleTo(1, { duration: 200 }),
     fit: fitCanvas,
   });
-  stage.addEventListener("dblclick", () => (fitted ? void panZoom.scaleTo(1, { duration: 200 }) : fitCanvas()));
+  // A double click on text types in it; anywhere else it fits the canvas,
+  // or shows it at 100% when fitted.
+  stage.addEventListener("dblclick", (event) => {
+    if (editing?.item.contains(event.target as Node)) return;
+    const at = layerAt(event);
+    if (at && layerAtPath(layers, at)?.kind === "text" && canEdit()) {
+      select(at);
+      startTyping(at);
+      return;
+    }
+    if (fitted) void panZoom.scaleTo(1, { duration: 200 });
+    else fitCanvas();
+  });
   const resizes = new ResizeObserver(() => {
     if (fitted) fitCanvas();
   });
   resizes.observe(stage);
 
   function imageOf(layer: CanvasLayer): CanvasLayerImage | undefined {
-    return layer.kind === "group" ? undefined : images[layer.src];
+    return isImage(layer) ? images[layer.src] : undefined;
+  }
+
+  function fontOf(layer: CanvasTextLayer): CanvasLayerFont | undefined {
+    return layer.font === undefined ? undefined : fonts[layer.font];
+  }
+
+  function listFamilies(): Promise<string[]> {
+    families ??= deps.fetchFonts().then(
+      (found) => {
+        installed = new Set(found.families.map((family) => family.toLowerCase()));
+        drawStage();
+        drawList();
+        // Only a family's warning changes, and a redraw would take the
+        // settings, the Font button just pressed among them, from under the
+        // pointer and the keys.
+        const layer = selectedLayer();
+        const typing = settingsBody.contains(document.activeElement);
+        if (layer?.kind === "text" && layer.fontFamily && !isInstalled(layer.fontFamily) && !typing) drawSettings();
+        return found.families;
+      },
+      () => {
+        families = undefined;
+        return [];
+      },
+    );
+    return families;
+  }
+
+  // Whether the family is installed where the picture is drawn; taken as so
+  // until the server's list is in.
+  function isInstalled(family: string): boolean {
+    return installed?.has(family.toLowerCase()) ?? true;
+  }
+
+  // The font-family list the stage sets a text layer in: the face its
+  // picture is drawn with.
+  function stageFamily(layer: CanvasTextLayer): string {
+    const font = fontOf(layer);
+    const family = !font && layer.fontFamily && isInstalled(layer.fontFamily) ? layer.fontFamily : undefined;
+    return stageFontFamily(font && `${rawFileUrl(font.path)}&v=${encodeURIComponent(font.version)}`, family);
+  }
+
+  // A layer's derived style, as the file writes it but for a text layer's
+  // faces.
+  function styleOf(layer: CanvasImageLayer | CanvasTextLayer, stack: number): string {
+    if (!format) return "";
+    return layer.kind === "text" ? format.textStyle(layer, stack, stageFamily(layer)) : format.layerStyle(layer, stack);
   }
 
   function stillOf(image: CanvasLayerImage): string {
@@ -424,9 +541,14 @@ export function createCanvasPane(
     return { width: image.size?.width, height: image.size?.height };
   }
 
-  // The size it is drawn at.
-  function sizeOf(layer: CanvasLayer): Size | undefined {
-    if (layer.kind !== "group" && layer.width !== undefined && layer.height !== undefined) {
+  // The size it is drawn at: a text layer's as the stage sets it, found by
+  // its place.
+  function sizeOf(layer: CanvasLayer, at?: LayerPath): Size | undefined {
+    if (layer.kind === "text") {
+      const item = at && stageItems.get(pathKey(at));
+      return item && { width: item.offsetWidth, height: item.offsetHeight };
+    }
+    if (isImage(layer) && layer.width !== undefined && layer.height !== undefined) {
       return { width: layer.width, height: layer.height };
     }
     return ownSize(layer);
@@ -457,6 +579,17 @@ export function createCanvasPane(
           item.append(inner);
           return item;
         }
+        if (layer.kind === "text") {
+          // The element typed in stays, so the caret and the typing do.
+          const typed = editing && samePath(editing.at, at) ? editing.item : undefined;
+          const text = typed ?? el("li", canEdit() ? "nopan" : undefined);
+          text.dataset.name = layer.name;
+          text.dataset.kind = "text";
+          text.setAttribute("style", styleOf(layer, stacks.get(layer) ?? 1));
+          if (!typed) text.textContent = layer.text;
+          stageItems.set(pathKey(at), text);
+          return text;
+        }
         item.setAttribute("style", drawn.layerStyle(layer, stacks.get(layer) ?? 1));
         const image = imageOf(layer);
         if (image) {
@@ -467,7 +600,11 @@ export function createCanvasPane(
         }
         return item;
       });
+    const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
+    restaging = true;
     box.replaceChildren(...items(tree, []));
+    restaging = false;
+    typed?.();
     for (const [url, held] of elements) {
       const used = uses.get(url) ?? 0;
       if (used === 0) elements.delete(url);
@@ -487,32 +624,136 @@ export function createCanvasPane(
     return img;
   }
 
+  // Set while the stage is rebuilt, when the element typed in leaves the
+  // page for a moment and may blur.
+  let restaging = false;
+
+  // What puts the caret, or the selection, back where it is in `item` once
+  // the element is in the page again.
+  function caretIn(item: HTMLElement): (() => void) | undefined {
+    const range = document.getSelection()?.rangeCount ? document.getSelection()?.getRangeAt(0) : undefined;
+    const kept = range && item.contains(range.startContainer) && item.contains(range.endContainer);
+    const ends = kept
+      ? ([range.startContainer, range.startOffset, range.endContainer, range.endOffset] as const)
+      : undefined;
+    return () => {
+      item.focus({ preventScroll: true });
+      if (!ends) return;
+      const next = document.createRange();
+      next.setStart(ends[0], ends[1]);
+      next.setEnd(ends[2], ends[3]);
+      document.getSelection()?.removeAllRanges();
+      document.getSelection()?.addRange(next);
+    };
+  }
+
+  // The text typed into a layer's element: a line break, whether the
+  // browser typed it as a character, a <br> or a new block, is a newline.
+  function typedText(node: Node): string {
+    let text = "";
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) text += child.nodeValue ?? "";
+      else if (child.nodeName === "BR") text += "\n";
+      else {
+        if (text !== "" && !text.endsWith("\n")) text += "\n";
+        text += typedText(child);
+      }
+    }
+    return text;
+  }
+
+  // Typing in a text layer on the stage: its element takes the keys until
+  // Escape or a click away, which save what it says. `all` selects what it
+  // says, so the first key replaces it.
+  function startTyping(at: LayerPath, all = false): void {
+    if (editing) stopTyping();
+    const layer = layerAtPath(layers, at);
+    const item = stageItems.get(pathKey(at));
+    if (layer?.kind !== "text" || !item || !canEdit()) return;
+    editing = { at, item };
+    item.classList.add("editing");
+    item.setAttribute("contenteditable", "plaintext-only");
+    item.spellcheck = false;
+    item.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(item);
+    if (!all) range.collapse(false);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+    drawSelection();
+  }
+
+  // A layer whose name follows its text keeps following it.
+  function stopTyping(): void {
+    const typed = editing;
+    if (!typed) return;
+    editing = undefined;
+    typed.item.removeAttribute("contenteditable");
+    typed.item.classList.remove("editing");
+    const layer = layerAtPath(layers, typed.at);
+    const text = typedText(typed.item);
+    if (layer?.kind !== "text" || text === layer.text) {
+      drawStage();
+      return;
+    }
+    changeLayer(typed.at, { text, ...renamedFor(layer, text) });
+  }
+
+  function renamedFor(layer: CanvasTextLayer, text: string): { name?: string } {
+    const follows = layer.name === format?.textName(layer.text);
+    const name = follows ? format?.textName(text) : undefined;
+    return name ? { name } : {};
+  }
+
+  box.addEventListener("keydown", (event) => {
+    if (!editing?.item.contains(event.target as Node)) return;
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      stopTyping();
+    }
+  });
+  box.addEventListener("input", () => {
+    if (editing) drawSelection();
+  });
+  box.addEventListener("focusout", (event) => {
+    if (!restaging && editing?.item === event.target) stopTyping();
+  });
+
+  // A face that loads moves its text's edges. A page with no font loading
+  // (a test's) has none to wait for.
+  const fontsLoaded = () => drawSelection();
+  const faces: FontFaceSet | undefined = document.fonts;
+  faces?.addEventListener("loadingdone", fontsLoaded);
+
   function selectedLayer(): CanvasLayer | undefined {
     return selected && layerAtPath(layers, selected);
   }
 
-  // The image layers drawn, in groups that are shown too, top first.
-  function drawnNodes(): (LayerNode & { layer: CanvasImageLayer })[] {
-    const drawn = new Set<CanvasLayer>(format?.drawnImages(layers) ?? []);
-    return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer } => drawn.has(node.layer));
+  // The image and text layers drawn, in groups that are shown too, top
+  // first.
+  function drawnNodes(): (LayerNode & { layer: CanvasImageLayer | CanvasTextLayer })[] {
+    const drawn = new Set<CanvasLayer>(format?.drawnLeaves(layers) ?? []);
+    return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer | CanvasTextLayer } =>
+      drawn.has(node.layer),
+    );
   }
 
   // Every image layer, in groups too, top first.
   function imageNodes(): (LayerNode & { layer: CanvasImageLayer })[] {
-    return layerNodes(layers).filter(
-      (node): node is LayerNode & { layer: CanvasImageLayer } => node.layer.kind !== "group",
-    );
+    return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer } => isImage(node.layer));
   }
 
-  // Where `layer` is drawn, in canvas pixels: a group's, around every layer
-  // it draws. `at` stands in for an image layer's offset while it is dragged.
-  function boundsOf(layer: CanvasLayer, at?: { x: number; y: number }): DOMRect | undefined {
+  // Where `layer`, at `where` in the tree, is drawn, in canvas pixels: a
+  // group's, around every layer it draws. `at` stands in for a layer's
+  // offset while it is dragged.
+  function boundsOf(layer: CanvasLayer, where: LayerPath, at?: { x: number; y: number }): DOMRect | undefined {
     if (layer.hidden) return undefined;
     if (layer.kind !== "group") {
-      const size = sizeOf(layer);
+      const size = sizeOf(layer, where);
       return size && new DOMRect(at?.x ?? layer.x, at?.y ?? layer.y, size.width, size.height);
     }
-    const inner = layer.layers.flatMap((each) => boundsOf(each) ?? []);
+    const inner = layer.layers.flatMap((each, index) => boundsOf(each, [...where, index]) ?? []);
     if (!inner.length) return undefined;
     const left = Math.min(...inner.map((rect) => rect.left));
     const top = Math.min(...inner.map((rect) => rect.top));
@@ -525,11 +766,11 @@ export function createCanvasPane(
   // and how large, while a drag changes them.
   function drawSelection(at?: { x: number; y: number }, scaled?: DOMRect): void {
     const layer = selectedLayer();
-    const shown = layer !== undefined && drawnSelection(layer);
-    const rect = shown ? (scaled ?? boundsOf(layer, at)) : undefined;
+    const shown = layer !== undefined && selected !== undefined && drawnSelection(layer);
+    const rect = shown && selected ? (scaled ?? boundsOf(layer, selected, at)) : undefined;
     outline.hidden = !rect;
     if (!rect) return;
-    const scalable = layer?.kind !== "group" && canEdit();
+    const scalable = isImage(layer) && canEdit();
     for (const handle of handles) handle.hidden = !scalable;
     Object.assign(outline.style, {
       left: `${rect.left}px`,
@@ -548,41 +789,45 @@ export function createCanvasPane(
     return !layer.hidden;
   }
 
-  // Whether `layer` is drawn at the pointer, in canvas pixels.
-  function covers(layer: CanvasImageLayer, event: MouseEvent): boolean {
-    const size = sizeOf(layer);
+  // Whether `layer`, at `at` in the tree, is drawn at the pointer, in canvas
+  // pixels.
+  function covers(layer: CanvasImageLayer | CanvasTextLayer, at: LayerPath, event: MouseEvent): boolean {
+    const size = sizeOf(layer, at);
     const rect = box.getBoundingClientRect();
     const x = (event.clientX - rect.left) / view.zoom;
     const y = (event.clientY - rect.top) / view.zoom;
     return size !== undefined && x >= layer.x && y >= layer.y && x < layer.x + size.width && y < layer.y + size.height;
   }
 
-  // The top image layer drawn under the pointer.
+  // The top image or text layer drawn under the pointer.
   function layerAt(event: MouseEvent): LayerPath | undefined {
-    return drawnNodes().find((node) => covers(node.layer, event))?.path;
+    return drawnNodes().find((node) => covers(node.layer, node.path, event))?.path;
   }
 
   // A drag ends in a click, which mustn't select the layer on top.
   let dragEnded = false;
   stage.addEventListener("click", (event) => {
-    if (dragEnded) return;
+    if (dragEnded || editing?.item.contains(event.target as Node)) return;
     const at = layerAt(event);
     if (at) select(at);
   });
 
-  // A press on the selected image layer, or else on the top one under the
+  // A press on the selected layer, or else on the top one under the
   // pointer, drags that layer once it has moved a few pixels, drawn as it
-  // moves and saved where it stops.
+  // moves and saved where it stops. Text being typed in takes its own
+  // presses.
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !canEdit() || !format) return;
     if (!(event.target as Element).closest(".canvas-box li")) return;
+    if (editing?.item.contains(event.target as Node)) return;
+    stopTyping();
     const current = selectedLayer();
     const onSelected =
       selected &&
       current &&
       current.kind !== "group" &&
       drawnNodes().some((node) => node.layer === current) &&
-      covers(current, event);
+      covers(current, selected, event);
     const at = onSelected ? selected : layerAt(event);
     const layer = at && layerAtPath(layers, at);
     const item = at && stageItems.get(pathKey(at));
@@ -593,7 +838,7 @@ export function createCanvasPane(
     let offset = { x: layer.x, y: layer.y };
     let moving = false;
     const place = (next: typeof offset) => {
-      item.setAttribute("style", drawn.layerStyle({ ...layer, ...next }, stack));
+      item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
       drawSelection(next);
     };
     const move = (moveEvent: PointerEvent) => {
@@ -631,9 +876,9 @@ export function createCanvasPane(
     if (event.button !== 0 || !canEdit() || !format || !selected) return;
     const at = selected;
     const layer = selectedLayer();
-    const from = layer && sizeOf(layer);
+    const from = layer && sizeOf(layer, at);
     const item = stageItems.get(pathKey(at));
-    if (!layer || layer.kind === "group" || !from || !item) return;
+    if (!isImage(layer) || !from || !item) return;
     event.preventDefault();
     event.stopPropagation();
     const drawn = format;
@@ -869,6 +1114,31 @@ export function createCanvasPane(
     if (linked) changeLayer(at, { src: linked.src, ...startingSize(linked.image) });
   }
 
+  // A box across the middle of the canvas, its text selected to type over.
+  function addText(): void {
+    if (!format || !canEdit()) return;
+    const { width, height } = canvasSize();
+    const size = Math.max(8, Math.round(Math.min(width, height) / 12));
+    const { lineHeight, color } = format.TEXT_DEFAULTS;
+    const layer: CanvasTextLayer = {
+      kind: "text",
+      name: "Text",
+      text: "Text",
+      x: Math.round(width * 0.1),
+      y: Math.round((height - size * lineHeight) / 2),
+      width: Math.max(1, Math.round(width * 0.8)),
+      size,
+      lineHeight,
+      color,
+      align: "center",
+      opacity: 1,
+    };
+    const at = selected && selectedLayer() ? selected : [0];
+    commit(insertAt(layers, at, layer));
+    select(at);
+    startTyping(at, true);
+  }
+
   function addImage(anchor: HTMLElement = addButton): void {
     if (!path || !canEdit()) return;
     deps.pickImage(anchor, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
@@ -923,13 +1193,15 @@ export function createCanvasPane(
       ariaLabel: "Add a layer",
       items: [
         { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton) },
+        { label: "Text", glyph: "var(--icon-text-cursor)", run: addText },
         { label: "Group", glyph: "var(--icon-folder)", run: newGroup },
       ],
     });
   });
 
   function detailOf(layer: CanvasLayer): string {
-    if (layer.kind !== "group" && !imageOf(layer)) return "Missing";
+    if (isImage(layer) && !imageOf(layer)) return "Missing";
+    if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
     return [
       layer.kind === "group" && format?.isIsolated(layer) ? "Isolated" : "",
       layer.blend && layer.blend !== "normal" ? blendName(layer.blend) : "",
@@ -1004,6 +1276,11 @@ export function createCanvasPane(
       thumb.append(el("span", "canvas-layer-group-glyph"));
       return thumb;
     }
+    if (layer.kind === "text") {
+      const thumb = el("span", "canvas-layer-thumb text", "Aa");
+      thumb.style.fontFamily = stageFamily(layer);
+      return thumb;
+    }
     const image = imageOf(layer);
     const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
     if (!image) {
@@ -1031,7 +1308,7 @@ export function createCanvasPane(
         if (layer.kind === "group") {
           row.classList.add("group");
           row.setAttribute("aria-expanded", String(!isFolded(layer)));
-        } else {
+        } else if (isImage(layer)) {
           row.classList.toggle("missing", !imageOf(layer));
           row.dataset.tooltip = imageOf(layer) ? layer.src : `${layer.src}, missing`;
         }
@@ -1217,7 +1494,7 @@ export function createCanvasPane(
   // W and H, kept in proportion while the lock holds, and Reset, which draws
   // the layer at its image's own size again.
   function sizeField(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
-    const size = sizeOf(layer);
+    const size = sizeOf(layer, at);
     if (!size) return field("Size", el("span", "", "…"));
     const side = (n: number) => Math.max(1, Math.min(MAX_LAYER_SIDE, Math.round(n)));
     const resize = (width: number, height: number) => changeLayer(at, { width: side(width), height: side(height) });
@@ -1316,6 +1593,228 @@ export function createCanvasPane(
     ];
   }
 
+  function decimalInput(
+    label: string,
+    value: number,
+    range: { min: number; max: number; step: number },
+    apply: (value: number) => void,
+  ): HTMLInputElement {
+    const input = el("input", "form-input");
+    input.type = "number";
+    input.min = String(range.min);
+    input.max = String(range.max);
+    input.step = String(range.step);
+    input.value = String(value);
+    input.setAttribute("aria-label", label);
+    input.disabled = !canEdit();
+    input.addEventListener("change", () => {
+      const next = Number(input.value);
+      if (input.value.trim() !== "" && Number.isFinite(next) && next > 0) {
+        apply(Math.min(range.max, Math.max(range.min, Math.round(next * 100) / 100)));
+      } else input.value = String(value);
+    });
+    return input;
+  }
+
+  // The name of the font a text layer is set in.
+  function fontName(layer: CanvasTextLayer): string {
+    if (layer.font !== undefined) return stripExtension(basenameOf(fontOf(layer)?.path ?? layer.font));
+    return layer.fontFamily ?? DEFAULT_FONT_NAME;
+  }
+
+  // The fonts the server can draw, which are the ones the menu offers.
+  const installedFonts: InstalledFonts = {
+    list: () => listFamilies(),
+    warm: () => undefined,
+    draws: (family) => isInstalled(family),
+    monospaced: () => false,
+  };
+
+  async function linkFont(at: LayerPath, target: string): Promise<void> {
+    if (!path) return;
+    const src = writePathFrom(dirnameOf(path), parseRootedPath(target));
+    if (src === undefined) {
+      group.announce("A canvas in a library can only link fonts in that library.");
+      return;
+    }
+    const found = (await deps.fetchImages(path, [src])).fonts[src];
+    if (!found) {
+      group.announce(`${basenameOf(target)} isn't a font Pragma can read.`);
+      return;
+    }
+    fonts = { ...fonts, [src]: found };
+    changeLayer(at, { font: src, fontFamily: undefined });
+  }
+
+  function pickFontFile(at: LayerPath, anchor: HTMLElement): void {
+    if (!path) return;
+    deps.pickFont(anchor, "Choose a font file", dirnameOf(path), (target) => void linkFont(at, target));
+  }
+
+  // A linked font file first, then Font file…, then the default font and
+  // the installed families in one list.
+  function fontItems(at: LayerPath, layer: CanvasTextLayer, button: HTMLElement, query: string): MenuItem[] {
+    const menu: FontMenu = {
+      stored: layer.font === undefined ? (layer.fontFamily ?? "") : "",
+      pick: (family) => changeLayer(at, { font: undefined, fontFamily: family || undefined }),
+      defaultValue: "",
+      builtIn: [
+        { value: "", label: DEFAULT_FONT_NAME, font: stageFontFamily(undefined, undefined), monospaced: false },
+      ],
+      fonts: installedFonts,
+      monospace: false,
+    };
+    const families = fontMenuItems(menu, familyList ?? [], query);
+    const linked = layer.font !== undefined;
+    const files: MenuItem[] = query
+      ? []
+      : [
+          ...(linked
+            ? [
+                {
+                  label: fontName(layer),
+                  font: stageFamily(layer),
+                  group: "file",
+                  detail: fontOf(layer) ? undefined : "Missing",
+                  checked: () => true,
+                  run: () => undefined,
+                },
+              ]
+            : []),
+          { label: "Font file…", group: "file", run: () => pickFontFile(at, button) },
+        ];
+    return [...files, ...(linked ? families.map((item) => ({ ...item, checked: () => false })) : families)];
+  }
+
+  // The families the server last listed, for the font menu.
+  let familyList: string[] | undefined;
+
+  function fontField(at: LayerPath, layer: CanvasTextLayer): HTMLElement {
+    const button = createPickerButton("form-input settings-select canvas-font-picker");
+    setPickerName(button, fontName(layer));
+    button.disabled = !canEdit();
+    button.addEventListener("click", () => {
+      if (deps.contextMenu.isOpen(button)) {
+        deps.contextMenu.close();
+        return;
+      }
+      void listFamilies().then((listed) => {
+        familyList = listed;
+        // The list's arrival may have drawn the settings anew.
+        const anchor = button.isConnected ? button : settingsBody.querySelector<HTMLElement>(".canvas-font-picker");
+        if (!anchor || !samePath(selected, at)) return;
+        openPickerMenu(deps.contextMenu, anchor, {
+          items: (query) => fontItems(at, layer, anchor, query),
+          search: "Search fonts",
+          ariaLabel: "Font",
+          className: "font-menu",
+        });
+      });
+    });
+    return field("Font", button);
+  }
+
+  // Why the text isn't set in the font it names, and the way to fix it.
+  function fontWarning(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
+    if (layer.font !== undefined && !fontOf(layer)) {
+      const warning = el(
+        "div",
+        "inline-warning",
+        `${layer.font} isn't in the space. The text is set in ${DEFAULT_FONT_NAME} until it's relinked.`,
+      );
+      const button = el("button", "btn", "Relink…");
+      button.type = "button";
+      button.disabled = !canEdit();
+      button.addEventListener("click", () => pickFontFile(at, button));
+      return [warning, button];
+    }
+    if (layer.font === undefined && layer.fontFamily && !isInstalled(layer.fontFamily)) {
+      return [
+        el(
+          "div",
+          "inline-warning",
+          `${layer.fontFamily} isn't installed on this computer, so the text is set in ${DEFAULT_FONT_NAME}.`,
+        ),
+      ];
+    }
+    return [];
+  }
+
+  function textSettings(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
+    const text = el("textarea", "form-input canvas-text-input");
+    text.value = layer.text;
+    text.rows = 3;
+    text.setAttribute("aria-label", "Text");
+    text.disabled = !canEdit();
+    // Drawn as it is typed, saved when the field is left.
+    text.addEventListener("input", () => drawStage(replaceAt(layers, at, { ...layer, text: text.value })));
+    text.addEventListener("change", () => changeLayer(at, { text: text.value, ...renamedFor(layer, text.value) }));
+    const size = numberInput("Text size", layer.size, (value) =>
+      changeLayer(at, { size: Math.max(1, Math.min(MAX_TEXT_SIZE, value)) }),
+    );
+    size.min = "1";
+    size.max = String(MAX_TEXT_SIZE);
+    const lineHeight = decimalInput(
+      "Line height",
+      layer.lineHeight,
+      { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
+      (value) => changeLayer(at, { lineHeight: value }),
+    );
+    const color = el("button", "canvas-text-color");
+    color.type = "button";
+    color.setAttribute("aria-label", `Text color: ${layer.color}`);
+    color.append(createColorChip(layer.color));
+    color.disabled = !canEdit();
+    color.addEventListener("click", () =>
+      openColorPicker({
+        anchor: color,
+        value: layer.color,
+        fallback: format?.TEXT_DEFAULTS.color,
+        onPick: (hex) => changeLayer(at, { color: hex || (format?.TEXT_DEFAULTS.color ?? "#000000") }),
+      }),
+    );
+    const align = pickerButton();
+    wireChoicePicker(align, ALIGN_CHOICES, {
+      role: "Align",
+      contextMenu: deps.contextMenu,
+      pick: (value) => changeLayer(at, { align: value as TextAlign }),
+    }).show(layer.align);
+    const position = el("div", "canvas-pair");
+    const xLabel = el("label", "", "X ");
+    xLabel.append(numberInput("X", layer.x, (x) => changeLayer(at, { x })));
+    const yLabel = el("label", "", "Y ");
+    yLabel.append(numberInput("Y", layer.y, (y) => changeLayer(at, { y })));
+    position.append(xLabel, yLabel);
+    // Left empty, the box is as wide as its longest line.
+    const width = el("input", "form-input");
+    width.type = "number";
+    width.min = "1";
+    width.step = "1";
+    width.placeholder = "Auto";
+    width.value = layer.width === undefined ? "" : String(layer.width);
+    width.setAttribute("aria-label", "Box width");
+    width.disabled = !canEdit();
+    width.addEventListener("change", () => {
+      const next = Math.round(Number(width.value));
+      if (width.value.trim() === "") changeLayer(at, { width: undefined });
+      else if (Number.isFinite(next) && next > 0) changeLayer(at, { width: Math.min(MAX_LAYER_SIDE, next) });
+      else width.value = layer.width === undefined ? "" : String(layer.width);
+    });
+    return [
+      blendField(at, layer),
+      opacityField(at, layer),
+      field("Text", text, "top"),
+      fontField(at, layer),
+      ...fontWarning(at, layer),
+      field("Size", size),
+      field("Line height", lineHeight),
+      field("Color", color),
+      field("Align", align),
+      field("Position", position),
+      field("Box width", width),
+    ];
+  }
+
   function drawSettings(): void {
     const layer = selectedLayer();
     if (!parsed) {
@@ -1323,7 +1822,14 @@ export function createCanvasPane(
       return;
     }
     settings.hidden = false;
-    settingsHeading.textContent = showingCanvas ? "Canvas" : layer?.kind === "group" ? "Group" : "Layer";
+    settingsBody.classList.toggle("text", !showingCanvas && layer?.kind === "text");
+    settingsHeading.textContent = showingCanvas
+      ? "Canvas"
+      : layer?.kind === "group"
+        ? "Group"
+        : layer?.kind === "text"
+          ? "Text"
+          : "Layer";
     if (showingCanvas) {
       if (settingsBody.firstChild !== canvasFields) settingsBody.replaceChildren(canvasFields);
       drawCanvasFields();
@@ -1338,6 +1844,10 @@ export function createCanvasPane(
     const at = selected;
     if (layer.kind === "group") {
       settingsBody.replaceChildren(...groupSettings(at, layer));
+      return;
+    }
+    if (layer.kind === "text") {
+      settingsBody.replaceChildren(...textSettings(at, layer));
       return;
     }
     const image = imageOf(layer);
@@ -1520,10 +2030,13 @@ export function createCanvasPane(
     const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
     const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
     if (!format) return;
-    commit(
-      format.mapImages(layers, (layer) => ({ ...layer, x: layer.x + dx, y: layer.y + dy })),
-      next,
-    );
+    const shifted = (list: readonly CanvasLayer[]): CanvasLayer[] =>
+      list.map((layer) =>
+        layer.kind === "group"
+          ? { ...layer, layers: shifted(layer.layers) }
+          : { ...layer, x: layer.x + dx, y: layer.y + dy },
+      );
+    commit(shifted(layers), next);
     deps.lastSize.set(next);
     drawCanvasFields();
     if (fitted) fitCanvas();
@@ -1600,15 +2113,23 @@ export function createCanvasPane(
     if (parsed.ppi)
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
-    const pictures = imageNodes().length;
-    const groups = layerNodes(layers).length - pictures;
+    const nodes = layerNodes(layers);
+    const count = (kind: "image" | "text" | "group") =>
+      nodes.filter(({ layer }) => (kind === "image" ? isImage(layer) : layer.kind === kind)).length;
+    const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    const texts = count("text");
+    const groups = count("group");
     const drawn = [
-      `${pictures} ${pictures === 1 ? "image" : "images"}`,
-      ...(groups ? [`${groups} ${groups === 1 ? "group" : "groups"}`] : []),
+      plural(count("image"), "image", "images"),
+      ...(texts ? [plural(texts, "text", "texts")] : []),
+      ...(groups ? [plural(groups, "group", "groups")] : []),
     ].join(", ");
     appendMetaRow(info.body, "Layers", undrawn ? `${drawn}, ${undrawn} Pragma can't draw` : drawn);
-    const files = new Set(imageNodes().map(({ layer }) => layer.src));
-    const missing = [...files].filter((src) => !images[src]).length;
+    const fontFiles = nodes.flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []));
+    const files = new Set([...imageNodes().map(({ layer }) => layer.src), ...fontFiles.map((font) => `font:${font}`)]);
+    const missing = [...files].filter((file) =>
+      file.startsWith("font:") ? !fonts[file.slice("font:".length)] : !images[file],
+    ).length;
     const linked = `${files.size} ${files.size === 1 ? "file" : "files"}${missing ? `, ${missing} missing` : ""}`;
     appendMetaRow(info.body, "Linked", linked);
   }
@@ -1649,13 +2170,24 @@ export function createCanvasPane(
     if (!path || !parsed) return;
     const at = path;
     const srcs = [...new Set(imageNodes().map(({ layer }) => layer.src))];
-    const found = await deps.fetchImages(at, srcs).catch(() => undefined);
+    const fontSrcs = [
+      ...new Set(layerNodes(layers).flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []))),
+    ];
+    const found = await deps.fetchImages(at, [...srcs, ...fontSrcs]).catch(() => undefined);
     if (!found || at !== path) return;
-    const same = (a: CanvasLayerImage | undefined, b: CanvasLayerImage | undefined) =>
+    const same = (a: CanvasLayerFont | undefined, b: CanvasLayerFont | undefined) =>
       a?.path === b?.path && a?.version === b?.version;
-    if (srcs.every((src) => same(images[src], found.images[src]))) return;
+    if (
+      srcs.every((src) => same(images[src], found.images[src])) &&
+      fontSrcs.every((src) => same(fonts[src], found.fonts[src]))
+    ) {
+      return;
+    }
     images = { ...images, ...Object.fromEntries(srcs.map((src) => [src, found.images[src]])) };
     for (const src of srcs) if (!found.images[src]) delete images[src];
+    fonts = { ...fonts, ...Object.fromEntries(fontSrcs.map((src) => [src, found.fonts[src]])) };
+    for (const src of fontSrcs) if (!found.fonts[src]) delete fonts[src];
+    stopTyping();
     draw();
   }
 
@@ -1688,8 +2220,10 @@ export function createCanvasPane(
     const opened = file.path !== path;
     format = loaded;
     sheet.textContent = loaded.CANVAS_STYLESHEET;
+    if (opened) stopTyping();
     path = file.path;
     images = file.images;
+    fonts = file.fonts;
     deps.noteRevision(file.path, file.revision);
     const read = loaded.parseCanvasFile(file.content);
     parsed = read;
@@ -1706,6 +2240,7 @@ export function createCanvasPane(
     draw();
     if (fitted) fitCanvas();
     if (opened && isBlank()) showCanvasSettings(false);
+    if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
   }
 
   const pane: CanvasPane = {
@@ -1724,10 +2259,12 @@ export function createCanvasPane(
     },
     clearInput() {
       loads++;
+      stopTyping();
       path = undefined;
       parsed = undefined;
       layers = [];
       images = {};
+      fonts = {};
       selected = undefined;
       renaming = undefined;
       showingCanvas = false;
@@ -1750,10 +2287,12 @@ export function createCanvasPane(
     isOpen: () => parsed !== undefined,
     canEdit,
     addImage,
+    addText,
     newGroup,
     exportPng,
     showCanvasSettings: () => showCanvasSettings(),
     dispose() {
+      faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
       panZoom.destroy();
       zoom.dispose();

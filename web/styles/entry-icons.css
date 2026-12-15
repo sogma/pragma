@@ -68,6 +68,10 @@
   --entry-glyph: var(--icon-cube);
 }
 
+[data-entry-icon="font"] {
+  --entry-glyph: var(--icon-case-sensitive);
+}
+
 [data-entry-icon="fountain"] {
   --entry-glyph: var(--icon-fountain);
 }

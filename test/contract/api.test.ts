@@ -2915,7 +2915,7 @@ describe("API contract — libraries", () => {
     await writeFile(path.join(libraryRoot, "takes", "take.mkv"), videoBytes);
     const res = await fetch(`${testServer.baseUrl}/api/file/raw?path=${encodeURIComponent("lib:lib/takes/take.mkv")}`);
     expect(res.status).toBe(404);
-    expect(await res.text()).toBe("Not a recognized image, video, PDF or LUT file");
+    expect(await res.text()).toBe("Not a recognized image, video, PDF, LUT or font file");
   });
 
   // Reading a video as text would build a gigabyte-scale string only to

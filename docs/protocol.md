@@ -23,7 +23,7 @@ The shared model consists of [document kinds](#document-kinds), [portable tools]
 
 A **space** is a directory tree containing the work and the tools that act on it. A **library** is another root declared by the space and located by the host; its addressing and boundaries are defined in [Addresses and libraries](#addresses-and-libraries).
 
-**Files, documents and notes.** Anything in a space or library is a **file**: a **document** when of a kind below, **media** when an image, video, audio file or PDF, a **LUT** when a `.cube` color lookup table (see [LUTs](#luts)). A Fountain text document is a **screenplay**, any other a **note**.
+**Files, documents and notes.** Anything in a space or library is a **file**: a **document** when of a kind below, **media** when an image, video, audio file or PDF, a **LUT** when a `.cube` color lookup table (see [LUTs](#luts)), a **font file** when a `.ttf`, `.otf`, `.woff` or `.woff2` font a canvas's text may be set in. A Fountain text document is a **screenplay**, any other a **note**.
 
 A file's **document kind** is decided by extension alone, in any case, never by frontmatter or any in-file marker. Compound suffixes are matched whole (`.table.html`, not the last extension segment).
 
@@ -34,7 +34,7 @@ A file's **document kind** is decided by extension alone, in any case, never by 
 | Class | `.class.html` | HTML | host-rendered views of its rows |
 | Applet | `.applet.html` | HTML + embedded manifest | the Applet's own sandboxed markup |
 | Flow | `.flow.html` | HTML + embedded graph | host-rendered node graph |
-| Canvas | `.canvas.html` | HTML + linked images | host-drawn stack of layers |
+| Canvas | `.canvas.html` | HTML + linked images and fonts | host-drawn stack of layers |
 
 ### Document identity
 
@@ -947,7 +947,7 @@ A Flow has two views over the same graph: the **graph** and **App mode**, a form
 
 ### Canvases
 
-A **Canvas** is a layered picture: images stacked over one another, each linked from a file elsewhere in the space or a library, and gathered in groups. The file draws itself in a browser, and a host flattens it into one picture.
+A **Canvas** is a layered picture: images and text stacked over one another, each image linked from a file elsewhere in the space or a library, and gathered in groups. The file draws itself in a browser, and a host flattens it into one picture.
 
 #### Canvas storage
 
@@ -964,6 +964,10 @@ ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; paddin
 ol[data-role="layers"] ol { margin: 0; padding: 0; list-style: none; }
 ol[data-role="layers"] li { position: absolute; left: 0; top: 0; margin: 0; padding: 0; }
 ol[data-role="layers"] li > img { display: block; max-width: none; }
+ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }
+</style>
+  <style data-role="fonts">
+@font-face { font-family: 'fonts/Display.woff2'; src: url('fonts/Display.woff2'); }
 </style>
 </head>
 <body>
@@ -972,6 +976,8 @@ ol[data-role="layers"] li > img { display: block; max-width: none; }
   </dl>
 
   <ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px">
+    <li data-kind="text" data-name="Title" data-x="240" data-y="180" data-width="420" data-font="fonts/Display.woff2" data-font-family="Display Sans" data-size="96" data-color="#ffffff" data-align="center" style="left: 240px; top: 180px; width: 420px; font-family: 'fonts/Display.woff2', 'Display Sans', sans-serif; font-size: 96px; line-height: 1.2; color: #ffffff; text-align: center; z-index: 4">Summer sale
+All week</li>
     <li data-kind="group" data-name="Product" data-isolation="pass-through">
       <ol>
         <li data-name="Shadow" data-src="generated/shadow.png" data-y="900" data-blend="multiply" style="left: 0px; top: 900px; mix-blend-mode: multiply; z-index: 3"><img src="generated/shadow.png" alt=""></li>
@@ -987,38 +993,44 @@ ol[data-role="layers"] li > img { display: block; max-width: none; }
 
 - **`<html data-format>`** must be `"canvas"`; otherwise the file reads as empty and, unless blank, read-only. `data-format-version` follows [Format versions and safe writes](#format-versions-and-safe-writes). A blank file is a new canvas with no layers, its size the host's to pick.
 - **`<head><title>`** is its display name, and **`<dl data-role="metadata">`** holds its [metadata](#metadata).
-- **The first `<style>` in `<head>`** is the stylesheet above, the same text in every canvas.
+- **The first `<style>` in `<head>`** is the stylesheet above, the same text in every canvas. **`<style data-role="fonts">`** after it is derived, as a layer's `style` is (see [Canvas layers](#canvas-layers)).
 - **`<ol data-role="layers">`** is the canvas: `data-width` and `data-height` its size in whole pixels, each `<li>` a layer, top layer first. A group's `<li>` holds an `<ol>` of its own layers.
 - **`data-ppi`** on the list, when written, is the whole number of pixels per inch it prints at. It sets a print size and changes no pixel.
 
 #### Canvas layers
 
-A layer is an image or a group. An image layer is drawn at its image's own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`; a layer that sets a size is resampled to it, and a vector image is drawn at it as a browser draws an SVG in an image that size. A vector image's own size is its root's `width` and `height` in CSS pixels, 96 to the inch, its `viewBox`'s shape filling in one it doesn't set, else its `viewBox`'s extent, else 300 × 150. Browsers don't agree on that size for an SVG that sets none, so a writer gives every vector layer it adds a size. The canvas crops what lies outside its size, and keeps it.
+A layer is an image, text or a group. An image layer is drawn at its image's own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`; a layer that sets a size is resampled to it, and a vector image is drawn at it as a browser draws an SVG in an image that size. A vector image's own size is its root's `width` and `height` in CSS pixels, 96 to the inch, its `viewBox`'s shape filling in one it doesn't set, else its `viewBox`'s extent, else 300 × 150. Browsers don't agree on that size for an SVG that sets none, so a writer gives every vector layer it adds a size. The canvas crops what lies outside its size, and keeps it.
 
-- **`data-kind`** is `image`, the default, or `group`.
+A **text layer**'s content is its text, plain and escaped as any HTML text is, with no elements in it. It is set in a box whose top left corner is at `data-x`, `data-y`, as CSS sets `white-space: pre-line`: each line feed starts a line, one ending the text excepted; a run of spaces and tabs is one space, and none starts or ends a line; within a box `data-width` wide, a line breaks at the last place that keeps it within the width: after a space, after a hyphen or dash between letters, or on either side of an ideograph. A word wider than the box overflows it. A box without a width is as wide as its longest line. Each line is `data-size` × `data-line-height` pixels tall and lined up left, center or right in the box, its baseline where CSS puts it: the font's ascent and descent, each rounded to whole pixels, centered in the line. Text is set in its font's regular face, upright at weight 400, a variable font at that weight and its optical size the text's size, with the font's own kerning and ligatures and no style synthesized.
+
+A text layer's font is the font file `data-font` names, where that is there; else the installed family `data-font-family` names, where the host drawing it has that family; else the host's default font. Each character is set in that font if it has one, else in the host's default font. A browser opening the file sets the text in the font file, else in the family where it is installed, else in its own `sans-serif`. A browser that rounds each glyph's advance to whole pixels may break a line that comes within a pixel or two of its box's width elsewhere.
+
+- **`data-kind`** is `image`, the default, `text` or `group`.
 - **`data-src`** is an image's path, raster or vector, written as any [link](#links) is and read from the canvas's folder. A layer whose image isn't there draws as nothing.
-- **`data-name`** is the layer's name; without one, its image's file name without the extension, or for a group `Layer` and its place in the file.
+- **`data-name`** is the layer's name; without one, its image's file name without the extension, a text layer's first line that isn't blank, cut to 40 characters, or otherwise `Layer` and its place in the file.
 - **`data-x`** and **`data-y`** are whole pixels, may be negative, and default to `0`; **`data-opacity`** runs from `0` to `1` and defaults to `1`.
-- **`data-width`** and **`data-height`**, on an image layer only, are the size it's drawn at, in whole pixels from `1`, set together or not at all.
+- **`data-width`** and **`data-height`**, on an image layer, are the size it's drawn at, in whole pixels from `1`, set together or not at all. On a text layer, **`data-width`** alone is its box's width, in whole pixels from `1`.
+- **`data-font`**, on a text layer, is a font file's path, written as any [link](#links) is and read from the canvas's folder; **`data-font-family`** is an installed font's family name.
+- **`data-size`**, on a text layer, is its size in pixels, a number above `0`, always written; **`data-line-height`** is a multiple of it above `0`, by default `1.2`; **`data-color`** is a `#rrggbb` color, by default `#000000`; **`data-align`** is `left`, the default, `center` or `right`.
 - **`data-visibility`** is `visible`, the default, or `hidden`. A hidden layer draws as nothing and keeps its other values; a hidden group hides its layers.
 - **`data-blend`** is `normal`, the default, or a blend mode as CSS `mix-blend-mode` names it: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity` or `plus-lighter`.
 - **`data-isolation`**, on a group only, is `isolate`, the default, or `pass-through`.
 
-A group takes `data-name`, `data-opacity`, `data-visibility`, `data-blend` and `data-isolation`, and an image layer every attribute but `data-isolation`.
+A group takes `data-name`, `data-opacity`, `data-visibility`, `data-blend` and `data-isolation`. An image layer takes those but `data-isolation`, and `data-src`, `data-x`, `data-y`, `data-width` and `data-height`. A text layer takes those but `data-isolation`, and `data-x`, `data-y`, `data-width` and the text attributes above.
 
 Layers composite bottom first in 8-bit sRGB over transparency, as W3C Compositing and Blending Level 1 defines: each layer blended with what lies beneath it in its mode, then laid source-over it at its opacity; `plus-lighter` adds instead. A group is **isolated** when it is marked so, its opacity is below 1 or its mode isn't `normal`: its layers composite over transparency into one picture, which then composites as a layer does. Otherwise it **passes through**: its layers composite over what lies beneath the group, as if it weren't there.
 
-**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites the list's `style` (its size), each image layer's `<img>` (its `src` relative from the canvas's folder for an image in the canvas's own root, absent for a library's, and its `width` and `height` the layer's size, absent when it sets none) and each layer's `style`: `left` and `top` for an image, then `opacity` below 1, `mix-blend-mode` other than normal, `visibility: hidden` when hidden, and `z-index`. A pass-through group has no `style` but `visibility: hidden` when hidden, and no `z-index`: `z-index` counts from 1 at the bottom of the canvas or of the isolated group holding the layer, and a pass-through group's layers are counted with those around it. A reader never reads them, and editing them by hand does nothing.
+**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites the list's `style` (its size), each image layer's `<img>` (its `src` relative from the canvas's folder for an image in the canvas's own root, absent for a library's, and its `width` and `height` the layer's size, absent when it sets none) and each layer's `style`: `left` and `top` for an image; for text `left`, `top`, `width` (`max-content` without one), `font-family`, `font-size`, `line-height`, `color` and `text-align`; then `opacity` below 1, `mix-blend-mode` other than normal, `visibility: hidden` when hidden, and `z-index`. A pass-through group has no `style` but `visibility: hidden` when hidden, and no `z-index`: `z-index` counts from 1 at the bottom of the canvas or of the isolated group holding the layer, and a pass-through group's layers are counted with those around it. A text layer's `font-family` lists its font file's face, named by `data-font` as written, then `data-font-family`, then `sans-serif`, each name a CSS string. The fonts block holds an `@font-face` for each font file the text layers link in the canvas's own root, its `src` the file's path relative from the canvas's folder, and is absent when none does: a browser loads no library's file. A reader never reads them, and editing them by hand does nothing.
 
 #### Writing a canvas
 
 **A save patches the file and re-serializes nothing.** What a save didn't change keeps its bytes: an untouched element keeps its text, and an edited one keeps every attribute it didn't change, unknown ones included, where and as written. A changed value is replaced where it stands; an added `data-*` goes before `style`.
 
-**What a host can't draw opens the canvas read-only**, with a notice naming the layer: a `data-*` name this section doesn't define, or a value it doesn't allow, on the layer list or a layer, or one its kind doesn't take; a `data-kind` other than `image` or `group`; a size that isn't two whole numbers; a newer major version. Any other attribute, and any metadata key, leaves it editable and survives. So does a layer whose image is missing.
+**What a host can't draw opens the canvas read-only**, with a notice naming the layer: a `data-*` name this section doesn't define, or a value it doesn't allow, on the layer list or a layer, or one its kind doesn't take; a `data-kind` other than `image`, `text` or `group`; a text layer holding an element; a size that isn't two whole numbers; a newer major version. Any other attribute, and any metadata key, leaves it editable and survives. So does a layer whose image or font file is missing.
 
 **Export names what it leaves out.** Before a host writes a picture of a canvas, it names each visible layer it can't draw or can't find.
 
-**A canvas leaves whole.** A download or a drag out carries the canvas with each image layer's `src` its image as a `data:` URL, a library's included, so the file draws wherever it is saved; `data-src` and every other byte stay as written.
+**A canvas leaves whole.** A download or a drag out carries the canvas with each image layer's `src` its image as a `data:` URL, a library's included, and a face in the fonts block for each font file its text is set in, its `src` the file as a `data:` URL, so the file draws wherever it is saved; `data-src`, `data-font` and every other byte stay as written.
 
 ### LUTs
 
@@ -1054,7 +1066,7 @@ A `readFile` may name a declared library's file by its `lib:` address. **Only a 
 
 A read against a granted `readFile`, or a write against a granted `writeDocument`, matches **by address: the target's own, or its folder's equaling a granted folder's** — flat containment, matching the folder nodes' non-recursive listing. The read returns a Table as `{ kind: "table", columns, rows }`, a raster image, or a canvas in the space as its flattened picture, as `{ kind: "image", mediaType, data }` (base64), a video clip as `{ kind: "video", mediaType, digest, width, height, duration, frameRate, variableFrameRate }`, its facts and never its bytes, and anything else, SVG too, as `{ kind: "text", content }`. A private document of any of these kinds is refused, as every other space read refuses one.
 
-**A canvas's picture holds the pixels of every image its layers draw**, so every read of it reads each of them too. Each is allowed by a granted `readLayers:<address>`, the address of the folder of the [scope](#scopes) the image sits in, one grant letting the Flow's canvases draw any image from there, or by a grant that covers the image itself; otherwise the read is refused, naming the layer. A run's one prompt asks for the scopes of a configured canvas's layers, and a wired canvas's, or a scope a layer gained during the run sits in, is asked for at that read. A host accepts such a key while a canvas the Flow reads draws from that scope, or a wire could bring one, and lists the ones it holds beside its derived set, so each can be revoked.
+**A canvas's picture holds the pixels of every image its layers draw, and the shapes of every font file its text is set in**, so every read of it reads each of them too. Each is allowed by a granted `readLayers:<address>`, the address of the folder of the [scope](#scopes) the file sits in, one grant letting the Flow's canvases draw any image or font from there, or by a grant that covers the file itself; otherwise the read is refused, naming the layer. A run's one prompt asks for the scopes of a configured canvas's layers, and a wired canvas's, or a scope a layer gained during the run sits in, is asked for at that read. A host accepts such a key while a canvas the Flow reads draws from that scope, or a wire could bring one, and lists the ones it holds beside its derived set, so each can be revoked.
 
 A run asks for every grant it will use in one prompt before any node starts, and a refusal stops it there. Grants are user-granted only and revocable per capability. A path supplied during a run follows [Wired paths](#wired-paths).
 
@@ -1193,7 +1205,7 @@ The source map below is the only part of this document that names implementation
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
-| Canvas read, patching write, derived `style` and `src`; its compositing, flattened picture, export and self-contained download | `src/protocol/canvasFile.ts`, `src/server/compositing.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts`, `src/server/selfContainedCanvas.ts` |
+| Canvas read, patching write, derived `style`, `src` and faces; its compositing, text layout, installed fonts, flattened picture, export and self-contained download | `src/protocol/canvasFile.ts`, `src/server/compositing.ts`, `src/server/textOutlines.ts`, `src/server/systemFonts.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts`, `src/server/selfContainedCanvas.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |

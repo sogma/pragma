@@ -599,6 +599,45 @@ describe("a Canvas's layers", () => {
     ]);
   });
 
+  it("retargets a text layer whose font file moved, and the face it derives from it", async () => {
+    const titled = (canvasPath: string, font: string) =>
+      newCanvasHtml(
+        {
+          width: 10,
+          height: 10,
+          layers: [
+            {
+              kind: "text",
+              name: "Title",
+              text: "Hi",
+              x: 0,
+              y: 0,
+              opacity: 1,
+              size: 8,
+              lineHeight: 1.2,
+              color: "#000000",
+              align: "left",
+              font,
+            },
+          ],
+        },
+        canvasPath,
+      );
+    const root = await space({
+      "fonts/Face.woff2": "woff2",
+      "projects/poster.canvas.html": titled("projects/poster.canvas.html", "../fonts/Face.woff2"),
+    });
+
+    const result = await move(root, "fonts/Face.woff2", "type/Face.woff2");
+
+    const moved = await read(root, "projects/poster.canvas.html");
+    expect(moved).toBe(titled("projects/poster.canvas.html", "../type/Face.woff2"));
+    expect(moved).toContain("src: url('../type/Face.woff2')");
+    expect(result.rewrites["projects/poster.canvas.html"]).toEqual([
+      { was: "../fonts/Face.woff2", now: "../type/Face.woff2" },
+    ]);
+  });
+
   it("derives a moved canvas's src again though its path still names the image", async () => {
     const root = await space({
       "projects/AGENTS.md": SCOPE,

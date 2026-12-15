@@ -232,6 +232,21 @@ describe("buildTree — LUTs", () => {
   });
 });
 
+describe("buildTree — font files", () => {
+  beforeEach(() => {
+    writeFileSync(path.join(library, "shots", "Display.woff2"), "");
+    writeFileSync(path.join(library, "shots", "Body.TTF"), "");
+  });
+
+  const shotNames = async (root: "space" | "library") =>
+    (await buildTree(library, library, root)).find((node) => node.name === "shots")?.children?.map((node) => node.name);
+
+  it("lists them in the space and in a library, for a canvas to link", async () => {
+    expect(await shotNames("space")).toEqual(["day1", "Body.TTF", "Display.woff2"]);
+    expect(await shotNames("library")).toEqual(["day1", "Body.TTF", "Display.woff2"]);
+  });
+});
+
 describe("listRootPaths", () => {
   // What every written path is checked against: a list missing a folder
   // would pass a path it never saw.

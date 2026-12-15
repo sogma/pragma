@@ -455,7 +455,8 @@ const TYPED_INPUT_TYPES = new Set(["text", "search", "url", "email", "tel", "pas
 export function takesTyping(element: Element): boolean {
   if (element instanceof HTMLInputElement) return TYPED_INPUT_TYPES.has(element.type);
   return (
-    element instanceof HTMLTextAreaElement || element.closest('[contenteditable=""], [contenteditable="true"]') !== null
+    element instanceof HTMLTextAreaElement ||
+    element.closest('[contenteditable]:not([contenteditable="false"])') !== null
   );
 }
 

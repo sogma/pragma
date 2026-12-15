@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
-import type { CanvasFileResponse, CanvasLayerImage } from "../../../../src/protocol/api.ts";
-import { type CanvasGroup, type CanvasImageLayer, newCanvasHtml } from "../../../../src/protocol/canvasFile.ts";
+import type { CanvasFileResponse, CanvasLayerFont, CanvasLayerImage } from "../../../../src/protocol/api.ts";
+import {
+  type CanvasGroup,
+  type CanvasImageLayer,
+  type CanvasTextLayer,
+  newCanvasHtml,
+} from "../../../../src/protocol/canvasFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -63,25 +68,32 @@ const layer = (fields: Partial<CanvasImageLayer> & Pick<CanvasImageLayer, "name"
 const TOP = layer({ name: "Top", src: "art/top.png", x: 1, y: 1, opacity: 0.8 });
 const UNDER = layer({ name: "Under", src: "art/under.png" });
 
-function canvasFile(content: string, images: Record<string, CanvasLayerImage>): CanvasFileResponse {
-  return { kind: "canvas", path: PATH, revision: "r1", content, images };
+function canvasFile(
+  content: string,
+  images: Record<string, CanvasLayerImage>,
+  fonts: Record<string, CanvasLayerFont> = {},
+): CanvasFileResponse {
+  return { kind: "canvas", path: PATH, revision: "r1", content, images, fonts };
 }
 
 function setup(
   content: string,
   images: Record<string, CanvasLayerImage> = {},
   last?: { width: number; height: number },
+  { fonts = {}, families = [] }: { fonts?: Record<string, CanvasLayerFont>; families?: string[] } = {},
 ) {
   let found = images;
+  let foundFonts = fonts;
   let lastSize = last;
   const dialog = {
     confirm: vi.fn(async () => false),
     form: vi.fn(async () => null),
   } as unknown as DialogService & { confirm: ReturnType<typeof vi.fn>; form: ReturnType<typeof vi.fn> };
   const deps = {
-    loadFile: vi.fn(async () => canvasFile(content, images)),
+    loadFile: vi.fn(async () => canvasFile(content, images, fonts)),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => ({
       images: Object.fromEntries(srcs.flatMap((src) => (found[src] ? [[src, found[src]]] : []))),
+      fonts: Object.fromEntries(srcs.flatMap((src) => (foundFonts[src] ? [[src, foundFonts[src]]] : []))),
     })),
     noteRevision: vi.fn(),
     scheduleSave: vi.fn(),
@@ -90,6 +102,8 @@ function setup(
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
     openPath: vi.fn(),
     pickImage: vi.fn(),
+    pickFont: vi.fn(),
+    fetchFonts: vi.fn(async () => ({ families })),
     fetchPicture: vi.fn(async () => new Blob()),
     upload: vi.fn(async () => undefined),
     lastSize: {
@@ -124,7 +138,10 @@ function setup(
   const replaceImages = (next: Record<string, CanvasLayerImage>) => {
     found = next;
   };
-  return { pane, deps, group, dialog, open, stage, rows, info, saved, replaceImages };
+  const replaceFonts = (next: Record<string, CanvasLayerFont>) => {
+    foundFonts = next;
+  };
+  return { pane, deps, group, dialog, open, stage, rows, info, saved, replaceImages, replaceFonts };
 }
 
 const BOTH = {
@@ -537,8 +554,8 @@ describe("groups and blend modes", () => {
     await open();
     pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Group"]);
-    items[1].run();
+    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Group"]);
+    items[2].run();
 
     expect(levels(pane)).toEqual([
       ["Group 1", "1"],
@@ -893,5 +910,157 @@ describe("canvas settings", () => {
     const f = fields(pane);
     expect([f.width().disabled, f.height().disabled, f.match()?.disabled]).toEqual([true, true, true]);
     expect(pane.layers?.querySelector<HTMLButtonElement>(".canvas-ratio")?.disabled).toBe(true);
+  });
+});
+
+describe("text layers", () => {
+  const SALE: CanvasTextLayer = {
+    kind: "text",
+    name: "Big sale",
+    text: "Big sale",
+    x: 10,
+    y: 20,
+    width: 200,
+    size: 40,
+    lineHeight: 1.2,
+    color: "#112233",
+    align: "center",
+    opacity: 1,
+  };
+  const FONT = { "fonts/Display.woff2": { path: "fonts/Display.woff2", version: "f1" } };
+  const withSale = (fields: Partial<CanvasTextLayer> = {}) =>
+    newCanvasHtml({ width: 600, height: 400, layers: [{ ...SALE, ...fields }, TOP] }, PATH);
+  const control = <T extends HTMLElement>(pane: { layers?: HTMLElement }, label: string) => {
+    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+    if (!found) throw new Error(`no ${label}`);
+    return found;
+  };
+  const settingsText = (pane: { layers?: HTMLElement }) =>
+    pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent ?? "";
+  const change = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("change"));
+  };
+  interface Row {
+    label: string;
+    run(): void;
+  }
+  const lastMenu = (deps: { contextMenu: { open: Mock } }): Row[] => deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
+
+  it("adds one across the middle with its text selected, and saves what is typed, its name following", async () => {
+    const { open, pane, deps, saved, stage, rows } = setup(
+      newCanvasHtml({ width: 600, height: 400, layers: [TOP] }, PATH),
+      BOTH,
+    );
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    lastMenu(deps)
+      .find((item) => item.label === "Text")
+      ?.run();
+    expect(saved()).toContain(
+      '<li data-kind="text" data-name="Text" data-x="60" data-y="180" data-width="480" data-size="33" data-color="#000000" data-align="center"',
+    );
+    const typed = stage()[0];
+    expect(typed.getAttribute("contenteditable")).toBe("plaintext-only");
+    expect(document.activeElement).toBe(typed);
+    expect(String(document.getSelection())).toBe("Text");
+
+    typed.replaceChildren("Big ", document.createElement("br"), "sale");
+    typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(stage()[0].hasAttribute("contenteditable")).toBe(false);
+    expect(saved()).toContain('data-name="Big"');
+    expect(saved()).toContain(">Big \nsale</li>");
+    expect(rows()[0]).toEqual(["Big", ""]);
+  });
+
+  it("sets its text in its linked font file's face, the default face behind it", async () => {
+    const { open, stage, info } = setup(withSale({ font: "fonts/Display.woff2" }), BOTH, undefined, { fonts: FONT });
+    await open();
+    expect(stage()[0].style.fontFamily).toMatch(/^pragma-canvas-font-\d+, pragma-canvas-default$/);
+    expect(stage()[0].textContent).toBe("Big sale");
+    expect(info()).toContainEqual(["Layers", "1 image, 1 text"]);
+    expect(info()).toContainEqual(["Linked", "2 files"]);
+  });
+
+  it("says its font file is missing, sets it in the default font, and relinks it", async () => {
+    const { open, pane, deps, saved, stage, rows, info, replaceFonts } = setup(
+      withSale({ font: "fonts/Display.woff2" }),
+      BOTH,
+    );
+    await open();
+    expect(rows()[0]).toEqual(["Big sale", "Missing font"]);
+    expect(stage()[0].style.fontFamily).toBe("pragma-canvas-default");
+    expect(info()).toContainEqual(["Linked", "2 files, 1 missing"]);
+    expect(settingsText(pane)).toContain(
+      "fonts/Display.woff2 isn't in the space. The text is set in DINish until it's relinked.",
+    );
+    replaceFonts({ "fonts/Other.ttf": { path: "fonts/Other.ttf", version: "o1" } });
+    [...(pane.layers?.querySelectorAll<HTMLButtonElement>(".canvas-layer-settings-body .btn") ?? [])]
+      .find((button) => button.textContent === "Relink…")
+      ?.click();
+    deps.pickFont.mock.calls.at(-1)?.[3]("fonts/Other.ttf");
+    await vi.waitFor(() => expect(saved()).toContain('data-font="fonts/Other.ttf"'));
+    expect(saved()).toContain("@font-face { font-family: 'fonts/Other.ttf'; src: url('fonts/Other.ttf'); }");
+    expect(rows()[0]).toEqual(["Big sale", ""]);
+  });
+
+  it("draws its text as typed in its settings, and saves it, size, line height, align and box width", async () => {
+    const { open, pane, deps, saved, stage } = setup(withSale(), BOTH);
+    await open();
+    const text = control<HTMLTextAreaElement>(pane, "Text");
+    text.value = "Half price\ntoday";
+    text.dispatchEvent(new Event("input"));
+    expect(stage()[0].textContent).toBe("Half price\ntoday");
+    expect(saved()).toBeUndefined();
+    change(control<HTMLTextAreaElement>(pane, "Text"), "Half price\ntoday");
+    expect(saved()).toContain('data-name="Half price"');
+    expect(saved()).toContain(">Half price\ntoday</li>");
+    change(control<HTMLInputElement>(pane, "Text size"), "64");
+    expect(saved()).toContain('data-size="64"');
+    change(control<HTMLInputElement>(pane, "Line height"), "1.5");
+    expect(saved()).toContain('data-line-height="1.5"');
+    control<HTMLButtonElement>(pane, "Align: Center").click();
+    lastMenu(deps)
+      .find((item) => item.label === "Left")
+      ?.run();
+    expect(saved()).not.toContain("data-align");
+    change(control<HTMLInputElement>(pane, "Box width"), "");
+    expect(saved()).not.toMatch(/data-kind="text"[^>]*data-width/);
+    expect(saved()).toContain("width: max-content");
+  });
+
+  it("offers a font file, the default font and the installed families, and saves the one picked", async () => {
+    const { open, pane, deps, saved } = setup(withSale({ font: "fonts/Display.woff2" }), BOTH, undefined, {
+      fonts: FONT,
+      families: ["India Sans", "Golf Serif"],
+    });
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-font-picker")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    expect(lastMenu(deps).map((item) => item.label)).toEqual([
+      "Display",
+      "Font file…",
+      "DINish",
+      "Golf Serif",
+      "India Sans",
+    ]);
+    lastMenu(deps)
+      .find((item) => item.label === "India Sans")
+      ?.run();
+    expect(saved()).toContain('data-font-family="India Sans"');
+    expect(saved()).not.toContain("data-font=");
+    expect(saved()).not.toContain('data-role="fonts"');
+    expect(pane.layers?.querySelector(".canvas-font-picker")?.textContent).toBe("India Sans");
+  });
+
+  it("says when the family it names isn't installed where its picture is drawn", async () => {
+    const { open, pane, stage } = setup(withSale({ fontFamily: "Nope" }), BOTH, undefined, {
+      families: ["India Sans"],
+    });
+    await open();
+    await vi.waitFor(() =>
+      expect(settingsText(pane)).toContain("Nope isn't installed on this computer, so the text is set in DINish."),
+    );
+    expect(stage()[0].style.fontFamily).toBe("pragma-canvas-default");
   });
 });

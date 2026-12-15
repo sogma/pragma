@@ -2,7 +2,7 @@
 // library through this interface and never the library itself
 // (docs/architecture.md); only the default implementation imports one. A
 // host with other image work installs its own before any is done.
-import type { BlendMode } from "../protocol/canvasFile.ts";
+import type { BlendMode, TextAlign } from "../protocol/canvasFile.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import {
   type InlineImageMediaType,
@@ -50,6 +50,30 @@ export interface StackImage {
   blend?: BlendMode;
 }
 
+/** Text laid out as a browser lays out a canvas's text layer (docs/protocol.md's
+ * "Canvas layers"), its box's top left corner at `x`, `y`, `width` wide or
+ * as wide as its longest line. Each character is set in the first of
+ * `fonts` that has it, the first giving the lines their height; a font
+ * file holding several takes the one `postscriptName` names. */
+export interface StackText {
+  kind: "text";
+  text: string;
+  fonts: readonly { data: Uint8Array; postscriptName?: string }[];
+  /** In pixels. */
+  size: number;
+  /** A multiple of the size. */
+  lineHeight: number;
+  /** `#rrggbb`. */
+  color: string;
+  align: TextAlign;
+  width?: number;
+  x: number;
+  y: number;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+}
+
 /** Layers drawn as one picture first when `isolated`, then blended at its
  * opacity; otherwise each over what lies beneath the group. */
 export interface StackGroup {
@@ -61,7 +85,7 @@ export interface StackGroup {
   layers: readonly StackLayer[];
 }
 
-export type StackLayer = StackImage | StackGroup;
+export type StackLayer = StackImage | StackText | StackGroup;
 
 /** Pictures to draw as one, in Pragma's own terms so no library's cross the
  * interface: the size drawn, and the layers top first. */
@@ -89,9 +113,9 @@ export interface ImageProcessor {
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
   /** The stack as one PNG, over transparency in 8-bit sRGB: each layer, its
    * orientation applied, the first frame of one that moves and resampled to
-   * its size, or an SVG drawn at it loading nothing it names, over what lies
-   * beneath it in its blend mode at its opacity, as compositing.ts draws it,
-   * and cropped to the stack's size. */
+   * its size, an SVG drawn at it loading nothing it names, or text drawn as
+   * its glyphs' outlines, over what lies beneath it in its blend mode at its
+   * opacity, as compositing.ts draws it, and cropped to the stack's size. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

@@ -6,7 +6,7 @@
 // A Flow's and an Applet's paths are left as written: grants are pinned to
 // that code, and a rewrite no one made there would leave them behind.
 
-import { mapImages, parseCanvasFile, writeCanvas } from "../protocol/canvasFile.ts";
+import { mapLayerPaths, parseCanvasFile, writeCanvas } from "../protocol/canvasFile.ts";
 import { isFolderRule } from "../protocol/class.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { serializeClassFile } from "../protocol/classHtml.ts";
@@ -74,13 +74,14 @@ export function rewriteDocumentPaths(
     const links = file.links.map((each) => next(each) ?? each);
     return written(serializeClassFile({ ...file, filter, views, fields, links }));
   }
-  // A layer's `src` is derived from its path and the canvas's place, so a
-  // moved canvas needs it again though its path still names its image. A
-  // canvas read as read-only can't be patched, and a blank one holds none.
+  // A layer's `src`, and a font face's URL, are derived from its path and the
+  // canvas's place, so a moved canvas needs them again though its paths
+  // still name their files. A canvas read as read-only can't be patched, and
+  // a blank one holds none.
   if (isCanvasFile(docPath)) {
     const canvas = parseCanvasFile(content);
     if (!canvas?.source || canvas.readOnly) return undefined;
-    const layers = mapImages(canvas.layers, (layer) => ({ ...layer, src: next(layer.src) ?? layer.src }));
+    const layers = mapLayerPaths(canvas.layers, (held) => next(held) ?? held);
     if (!changed && !moved) return undefined;
     const patched = writeCanvas(canvas, { width: canvas.width, height: canvas.height, layers }, docPath);
     return patched === content ? undefined : patched;

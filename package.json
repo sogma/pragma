@@ -70,6 +70,7 @@
     "electron-log": "^5.4.4",
     "electron-updater": "^6.8.11",
     "entities": "^9.0.0",
+    "fontkit": "^3.0.0",
     "hono": "^4.13.23",
     "jose": "^6.3.0",
     "linkedom": "^0.18.15",

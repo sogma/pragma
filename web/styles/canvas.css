@@ -32,6 +32,15 @@
   box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
 }
 
+/* Text being typed in takes the caret and the selection the stage keeps
+   for dragging. */
+.canvas-box li.editing {
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  outline: none;
+}
+
 /* Past 200%, a pixel shows as a square rather than a blur. */
 .canvas-box-pixels img {
   image-rendering: pixelated;

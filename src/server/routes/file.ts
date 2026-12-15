@@ -62,7 +62,7 @@ import {
 import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
 import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
-import { findLayerImages, layerImage } from "../canvasPicture.ts";
+import { layerFiles } from "../canvasPicture.ts";
 import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
@@ -168,7 +168,7 @@ const VECTOR_IMAGE_PAGE_POLICY =
  * the range asked for: the raw-file route's answer, and the trash's. */
 export async function serveRawFile(c: Context, filePath: string): Promise<Response> {
   const mediaType = rawFileTypeForPath(filePath);
-  if (!mediaType) return c.text("Not a recognized image, video, PDF or LUT file", 404);
+  if (!mediaType) return c.text("Not a recognized image, video, PDF, LUT or font file", 404);
 
   const { size } = await stat(filePath);
   const range = parseByteRange(c.req.header("range"), size);
@@ -750,11 +750,10 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       if (bytes === undefined) return c.text("Not found", 404);
 
       // Canvases: the text, which the editor reads and patches itself, and
-      // where its layers' images are now.
+      // where its layers' images and fonts are now.
       if (isCanvasFile(filePath)) {
         const canvas = parseCanvasFile(text);
-        const found = canvas ? findLayerImages(spaceRoot, rootedHere, canvasPaths(canvas)) : {};
-        const images = Object.fromEntries(Object.entries(found).map(([src, image]) => [src, layerImage(image)]));
+        const { images, fonts } = layerFiles(spaceRoot, rootedHere, canvas ? canvasPaths(canvas) : []);
         return c.json<CanvasFileResponse>({
           kind: "canvas",
           path: relativePath,
@@ -762,6 +761,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
           ...(canvas?.name ? { name: canvas.name } : {}),
           content: text,
           images,
+          fonts,
         });
       }
 

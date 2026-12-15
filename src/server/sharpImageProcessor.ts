@@ -7,6 +7,7 @@ import { svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
 import { composite, type PixelNode } from "./compositing.ts";
 import type { ImageProcessor, InlinePicture, NamedBox, Picture, StackLayer, VectorPicture } from "./imageProcessor.ts";
+import { textOutlines } from "./textOutlines.ts";
 
 type Sharp = typeof import("sharp").default;
 
@@ -86,15 +87,21 @@ export function createSharpImageProcessor(): ImageProcessor {
     // extract after a resize cuts the resized picture.
     async flatten(stack) {
       const sharp = await load();
-      const decode = async (layer: StackLayer): Promise<PixelNode | undefined> => {
-        if (layer.opacity <= 0) return undefined;
-        if (layer.kind === "group") {
-          const layers: PixelNode[] = [];
-          for (const each of layer.layers) {
-            const decoded = await decode(each);
-            if (decoded) layers.push(decoded);
-          }
-          return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
+      // A layer's picture at the size and place it is drawn at; text as the
+      // part of its ink inside the stack, which may reach past its box.
+      const place = async (layer: Exclude<StackLayer, { kind: "group" }>) => {
+        if (layer.kind === "text") {
+          const drawn = await textOutlines(layer);
+          if (!drawn) return undefined;
+          const left = Math.max(drawn.left, -layer.x);
+          const top = Math.max(drawn.top, -layer.y);
+          const width = Math.min(drawn.left + drawn.width, stack.width - layer.x) - left;
+          const height = Math.min(drawn.top + drawn.height, stack.height - layer.y) - top;
+          if (width <= 0 || height <= 0) return undefined;
+          const window = { left, top, width, height };
+          const svg = { mediaType: "image/svg+xml" as const, data: new TextEncoder().encode(drawn.svg(window)) };
+          const opened = await openVector(svg, window);
+          return { image: opened.image, x: layer.x + left, y: layer.y + top, width, height };
         }
         const { picture } = layer;
         const opened =
@@ -107,13 +114,28 @@ export function createSharpImageProcessor(): ImageProcessor {
           width === opened.width && height === opened.height
             ? opened.image
             : opened.image.resize({ width, height, fit: "fill" });
-        const left = Math.max(0, layer.x);
-        const top = Math.max(0, layer.y);
-        const right = Math.min(stack.width, layer.x + width);
-        const bottom = Math.min(stack.height, layer.y + height);
+        return { image, x: layer.x, y: layer.y, width, height };
+      };
+      const decode = async (layer: StackLayer): Promise<PixelNode | undefined> => {
+        if (layer.opacity <= 0) return undefined;
+        if (layer.kind === "group") {
+          const layers: PixelNode[] = [];
+          for (const each of layer.layers) {
+            const decoded = await decode(each);
+            if (decoded) layers.push(decoded);
+          }
+          return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
+        }
+        const placed = await place(layer);
+        if (!placed) return undefined;
+        const { image, x, y, width, height } = placed;
+        const left = Math.max(0, x);
+        const top = Math.max(0, y);
+        const right = Math.min(stack.width, x + width);
+        const bottom = Math.min(stack.height, y + height);
         if (right <= left || bottom <= top) return undefined;
         const { data, info } = await image
-          .extract({ left: left - layer.x, top: top - layer.y, width: right - left, height: bottom - top })
+          .extract({ left: left - x, top: top - y, width: right - left, height: bottom - top })
           .toColourspace("srgb")
           .ensureAlpha()
           .raw({ depth: "uchar" })

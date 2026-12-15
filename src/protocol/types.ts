@@ -1041,11 +1041,32 @@ export function isLutFile(filePath: string): boolean {
   return extensionMediaType(LUT_EXTENSIONS, filePath) !== undefined;
 }
 
-/** What the raw-file route serves a file as: media or a LUT, the files a
- * pane reads as bytes, never as a document's text. They are also the files
- * a drop copies in through the upload route. */
-export function rawFileTypeForPath(filePath: string): SpaceMediaType | LutMediaType | undefined {
-  return mediaTypeForPath(filePath) ?? extensionMediaType(LUT_EXTENSIONS, filePath);
+/** A font file, which a canvas's text layer names: neither a document nor
+ * media, its bytes read only to draw text. */
+export type FontMediaType = "font/ttf" | "font/otf" | "font/woff" | "font/woff2";
+
+export const FONT_EXTENSIONS: Record<string, FontMediaType> = {
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+export function fontMediaTypeForPath(filePath: string): FontMediaType | undefined {
+  return extensionMediaType(FONT_EXTENSIONS, filePath);
+}
+
+/** Whether a file is a font file: listed with the files a tree shows, for a
+ * canvas to link, though no pane opens one. */
+export function isFontFile(filePath: string): boolean {
+  return fontMediaTypeForPath(filePath) !== undefined;
+}
+
+/** What the raw-file route serves a file as: media, a LUT or a font, the
+ * files a pane reads as bytes, never as a document's text. They are also the
+ * files a drop copies in through the upload route. */
+export function rawFileTypeForPath(filePath: string): SpaceMediaType | LutMediaType | FontMediaType | undefined {
+  return mediaTypeForPath(filePath) ?? extensionMediaType(LUT_EXTENSIONS, filePath) ?? fontMediaTypeForPath(filePath);
 }
 
 // A document's text never travels under these: the file route sends it

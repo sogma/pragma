@@ -19,6 +19,7 @@ import type {
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
+  CanvasFontsResponse,
   CanvasImagesResponse,
   CanvasLayerRead,
   CanvasLayersResponse,
@@ -1459,12 +1460,18 @@ export function canvasPictureUrl(path: string, version?: string): string {
   return `/api/canvas/picture?path=${encodeURIComponent(path)}${v}`;
 }
 
-// Where each layer path in `srcs` lands, read from the canvas at `path`.
+// Where each layer path in `srcs` lands, read from the canvas at `path`: an
+// image or a font file.
 export async function fetchCanvasImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse> {
   const query = srcs.map((src) => `&src=${encodeURIComponent(src)}`).join("");
   return request<CanvasImagesResponse>(`/api/canvas/images?path=${encodeURIComponent(path)}${query}`, {
     fallback: "Failed to find the canvas's images",
   });
+}
+
+// The installed font families a canvas's text can be set in.
+export async function fetchCanvasFonts(): Promise<CanvasFontsResponse> {
+  return request<CanvasFontsResponse>("/api/canvas/fonts", { fallback: "Failed to list the installed fonts" });
 }
 
 // The images the canvas at the rooted path `path` draws now, by the address

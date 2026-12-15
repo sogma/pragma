@@ -1,10 +1,17 @@
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type CanvasImageLayer, type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  type CanvasImageLayer,
+  type CanvasLayer,
+  type CanvasTextLayer,
+  newCanvasHtml,
+} from "../../src/protocol/canvasFile.ts";
 import { canvasLayerReads, canvasPicture, findCanvas, UndrawableCanvas } from "../../src/server/canvasPicture.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
+import { createFolderFonts, installSystemFonts } from "../../src/server/systemFonts.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const solid = (background: string, width = 4, height = 4) =>
@@ -211,5 +218,80 @@ describe("a canvas's picture", () => {
       .toBuffer({ resolveWithObject: true });
     const alpha = (x: number, y: number) => data[(y * 4 + x) * 4 + 3];
     expect([alpha(0, 0), alpha(1, 0), alpha(3, 0), alpha(1, 1)]).toEqual([0, 255, 255, 0]);
+  });
+});
+
+describe("a canvas's text", () => {
+  const COURIER = readFileSync("web/public/fonts/courier-prime/CourierPrime-Regular.woff2");
+  const DINISH = readFileSync("web/public/fonts/dinish/DINish-Regular.woff2");
+  const text = (fields: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
+    kind: "text",
+    name: "Title",
+    text: "Hi",
+    x: 10,
+    y: 10,
+    size: 40,
+    lineHeight: 1.2,
+    color: "#ff0000",
+    align: "left",
+    opacity: 1,
+    ...fields,
+  });
+  const SIZE = { width: 120, height: 70 };
+
+  async function draw(canvasPath: string, layers: CanvasLayer[]) {
+    const file = await canvasAt(canvasPath, layers, SIZE);
+    const found = await findCanvas(root, canvasPath, file);
+    if (!found) throw new Error("no canvas");
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const picture = Buffer.from(await canvasPicture(found, root, file, store));
+    const { data } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+    return { found, picture, pixels: data };
+  }
+
+  afterEach(() => installSystemFonts(createFolderFonts([])));
+
+  it("draws its text in its color, set in the font file it links, which the picture's version follows", async () => {
+    await put("fonts/Face.woff2", COURIER);
+    const linked = await draw("poster.canvas.html", [text({ font: "fonts/Face.woff2" })]);
+    expect(linked.found.texts[0].font?.path).toBe("fonts/Face.woff2");
+    expect(canvasLayerReads(root, linked.found).map((read) => read.name)).toEqual(["Title"]);
+    const inked = [];
+    for (let at = 0; at < linked.pixels.length; at += 4) if (linked.pixels[at + 3] === 255) inked.push(at / 4);
+    expect(inked.length).toBeGreaterThan(50);
+    for (const pixel of inked) {
+      expect([...linked.pixels.subarray(pixel * 4, pixel * 4 + 3)]).toEqual([255, 0, 0]);
+      expect([pixel % SIZE.width >= 10, Math.floor(pixel / SIZE.width) >= 10]).toEqual([true, true]);
+    }
+
+    await put("fonts/Face.woff2", DINISH);
+    const swapped = await draw("poster.canvas.html", [text({ font: "fonts/Face.woff2" })]);
+    expect(swapped.found.version).not.toBe(linked.found.version);
+    expect(swapped.picture.equals(linked.picture)).toBe(false);
+  });
+
+  it("sets its text in an installed family, else in Pragma's default font", async () => {
+    const courier = await put("installed/Courier.woff2", COURIER);
+    installSystemFonts({
+      families: async () => ["Courier"],
+      find: async (family) => (family === "Courier" ? { path: courier, version: "1" } : undefined),
+    });
+    await put("fonts/Courier.woff2", COURIER);
+    await put("fonts/DINish.woff2", DINISH);
+    const installed = await draw("a.canvas.html", [text({ fontFamily: "Courier" })]);
+    expect(installed.found.texts[0].installed?.path).toBe(courier);
+    expect(
+      installed.picture.equals((await draw("b.canvas.html", [text({ font: "fonts/Courier.woff2" })])).picture),
+    ).toBe(true);
+    const fallback = (await draw("c.canvas.html", [text({ fontFamily: "Nope", font: "fonts/gone.woff2" })])).picture;
+    expect(fallback.equals((await draw("d.canvas.html", [text({ font: "fonts/DINish.woff2" })])).picture)).toBe(true);
+    expect(fallback.equals((await draw("e.canvas.html", [text()])).picture)).toBe(true);
+  });
+
+  it("leaves a hidden text layer out, its font file never read", async () => {
+    await put("fonts/Face.woff2", COURIER);
+    const drawn = await draw("poster.canvas.html", [text({ font: "fonts/Face.woff2", hidden: true })]);
+    expect(canvasLayerReads(root, drawn.found)).toEqual([]);
+    expect(drawn.pixels.every((value) => value === 0)).toBe(true);
   });
 });

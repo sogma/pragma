@@ -2,14 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   type CanvasGroup,
   type CanvasLayer,
-  derivedImageSrc,
+  type CanvasTextLayer,
+  cssString,
+  derivedSrc,
+  fileFontFamily,
   groupStyle,
   layerStyle,
+  mapLayerPaths,
   newCanvasHtml,
   type ParsedCanvas,
   parseCanvasFile,
   stackPositions,
-  withImageSources,
+  TEXT_DEFAULTS,
+  textName,
+  textStyle,
+  withInlinedFiles,
   writeCanvas,
 } from "../../src/protocol/canvasFile.ts";
 
@@ -70,8 +77,8 @@ describe("reading a canvas", () => {
     expect(
       parseCanvasFile(page('<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>'))?.readOnly,
     ).toBe('Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.');
-    expect(parseCanvasFile(page('<li data-kind="text" data-name="Title"></li>'))?.readOnly).toBe(
-      'Layer "Title" is a text layer, which this version of Pragma can\'t draw.',
+    expect(parseCanvasFile(page('<li data-kind="shape" data-name="Box"></li>'))?.readOnly).toBe(
+      'Layer "Box" is a shape layer, which this version of Pragma can\'t draw.',
     );
     expect(parseCanvasFile(page('<li data-src="a.png" data-opacity="2"></li>'))?.readOnly).toBe(
       'Layer 1 sets data-opacity to "2", which this version of Pragma can\'t draw.',
@@ -95,12 +102,12 @@ describe("reading a canvas", () => {
     const canvas = parseCanvasFile(
       `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">` +
         `<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>` +
-        `<li data-kind="text" data-name="Title"></li>` +
+        `<li data-kind="shape" data-name="Box"></li>` +
         `<li data-src="art/logo.png" data-blend="dissolve"></li>` +
         `<li data-src="art/sky.png"></li>` +
         `</ol></body></html>`,
     );
-    expect(canvas?.undrawn).toEqual(["Shadow", "Title", "logo"]);
+    expect(canvas?.undrawn).toEqual(["Shadow", "Box", "logo"]);
     expect(canvas?.layers.map((layer) => layer.name)).toEqual(["sky"]);
     expect(canvas?.readOnly).toContain('Layer "Shadow"');
     expect(made([BEACH]).undrawn).toEqual([]);
@@ -297,7 +304,7 @@ describe("groups and blend modes", () => {
     );
     const inner = parseCanvasFile(
       page(
-        '<li data-kind="group" data-name="G"><ol><li data-kind="text" data-name="T"></li><li data-src="b.png"></li></ol></li>',
+        '<li data-kind="group" data-name="G"><ol><li data-kind="shape" data-name="T"></li><li data-src="b.png"></li></ol></li>',
       ),
     );
     expect(inner?.readOnly).toContain('Layer "T"');
@@ -452,15 +459,15 @@ describe("a layer's size", () => {
 
 describe("the derived img src", () => {
   it("is relative from the canvas's folder within its root", () => {
-    expect(derivedImageSrc("generated/beach.png", PATH)).toBe("generated/beach.png");
-    expect(derivedImageSrc("/art/logo.png", PATH)).toBe("../art/logo.png");
-    expect(derivedImageSrc("/art/logo.png", "projects/drafts/poster.canvas.html")).toBe("../../art/logo.png");
-    expect(derivedImageSrc("../art/a b.png", PATH)).toBe("../art/a%20b.png");
+    expect(derivedSrc("generated/beach.png", PATH)).toBe("generated/beach.png");
+    expect(derivedSrc("/art/logo.png", PATH)).toBe("../art/logo.png");
+    expect(derivedSrc("/art/logo.png", "projects/drafts/poster.canvas.html")).toBe("../../art/logo.png");
+    expect(derivedSrc("../art/a b.png", PATH)).toBe("../art/a%20b.png");
   });
 
   it("is none for a library image or a path naming nothing", () => {
-    expect(derivedImageSrc("lib:stock/sky.png", PATH)).toBeUndefined();
-    expect(derivedImageSrc("../../outside.png", PATH)).toBeUndefined();
+    expect(derivedSrc("lib:stock/sky.png", PATH)).toBeUndefined();
+    expect(derivedSrc("../../outside.png", PATH)).toBeUndefined();
   });
 
   it("is rewritten when a move leaves data-src naming the same image", () => {
@@ -480,7 +487,9 @@ describe("a canvas with its images inlined", () => {
       { ...BEACH, src: "lib:stock/sky.png" },
       { ...BEACH, name: "Gone", src: "gone.png" },
     ]);
-    const inlined = withImageSources(canvas, (layer) => (layer.name === "Gone" ? undefined : `data:${layer.name}`));
+    const inlined = withInlinedFiles(canvas, PATH, (layer) =>
+      layer.name === "Gone" ? undefined : `data:${layer.name}`,
+    );
     expect(lineDiff(canvas.html, inlined)).toEqual([
       [
         expect.stringContaining('<img src="generated/bottle-02.png" alt="" width="30" height="40">'),
@@ -493,12 +502,181 @@ describe("a canvas with its images inlined", () => {
   it("gives a layer written without an img one", () => {
     const html = newCanvasHtml({ width: 10, height: 10, layers: [BEACH] }, PATH).replace(/<img [^>]*>/, "");
     const canvas = parseCanvasFile(html) as ParsedCanvas;
-    expect(withImageSources(canvas, () => "data:x")).toBe(
+    expect(withInlinedFiles(canvas, PATH, () => "data:x")).toBe(
       html.replace(
         'style="left: 0px; top: 0px; z-index: 1">',
         'style="left: 0px; top: 0px; z-index: 1"><img src="data:x" alt="">',
       ),
     );
+  });
+});
+
+const TITLE: CanvasTextLayer = {
+  kind: "text",
+  name: "Title",
+  text: "Summer & <sale>\nAll week",
+  x: 40,
+  y: 60,
+  width: 500,
+  font: "../fonts/Display%20Bold.woff2",
+  fontFamily: "India Sans",
+  size: 64,
+  lineHeight: 1.2,
+  color: "#c0392b",
+  align: "center",
+  opacity: 1,
+};
+const TITLE_HTML =
+  '<li data-kind="text" data-name="Title" data-x="40" data-y="60" data-width="500" data-font="../fonts/Display%20Bold.woff2" data-font-family="India Sans" data-size="64" data-color="#c0392b" data-align="center" style="left: 40px; top: 60px; width: 500px; font-family: \'../fonts/Display%20Bold.woff2\', \'India Sans\', sans-serif; font-size: 64px; line-height: 1.2; color: #c0392b; text-align: center; z-index: 1">Summer &amp; &lt;sale&gt;\nAll week</li>';
+const FACES =
+  "  <style data-role=\"fonts\">\n@font-face { font-family: '../fonts/Display%20Bold.woff2'; src: url('../fonts/Display%20Bold.woff2'); }\n</style>\n";
+
+describe("a text layer", () => {
+  const page = (li: string) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+
+  it("writes its text as the element's content and its type as data-*, reading back as written", () => {
+    const html = newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [TITLE] }, PATH);
+    expect(html).toContain(TITLE_HTML);
+    expect(parseCanvasFile(html)?.layers).toEqual([{ ...TITLE, key: 0 }]);
+  });
+
+  it("leaves out what is at its default, but its size", () => {
+    const plain = { ...TITLE, x: 0, y: 0, width: undefined, font: undefined, fontFamily: undefined, ...TEXT_DEFAULTS };
+    const html = newCanvasHtml({ width: 10, height: 10, layers: [{ ...plain, text: "Hi" }] }, PATH);
+    expect(html).toContain(
+      '<li data-kind="text" data-name="Title" data-size="48" data-color="#000000" style="left: 0px; top: 0px; width: max-content; font-family: sans-serif; font-size: 48px; line-height: 1.2; color: #000000; text-align: left; z-index: 1">Hi</li>',
+    );
+    expect(html).not.toContain('data-role="fonts"');
+  });
+
+  it("reads one written with no type but its kind at the defaults, named by its first line with words", () => {
+    const canvas = parseCanvasFile(page('<li data-kind="text">\n  \n  Hello   there,  world \nagain</li>'));
+    expect(canvas?.readOnly).toBeUndefined();
+    expect(canvas?.layers).toEqual([
+      {
+        kind: "text",
+        name: "Hello there, world",
+        text: "\n  \n  Hello   there,  world \nagain",
+        x: 0,
+        y: 0,
+        opacity: 1,
+        key: 0,
+        ...TEXT_DEFAULTS,
+      },
+    ]);
+    expect(parseCanvasFile(page('<li data-kind="text"></li>'))?.layers[0].name).toBe("Layer 1");
+  });
+
+  it("opens read-only for markup in its text, or a type it can't draw", () => {
+    const refused = (li: string) => parseCanvasFile(page(li))?.readOnly;
+    expect(refused('<li data-kind="text" data-name="T">a <b>bold</b> word</li>')).toBe(
+      'Layer "T" holds markup, which this version of Pragma can\'t draw.',
+    );
+    expect(refused('<li data-kind="text" data-name="T" data-weight="700">a</li>')).toBe(
+      'Layer "T" uses data-weight, which this version of Pragma can\'t draw.',
+    );
+    expect(refused('<li data-kind="text" data-name="T" data-src="a.png">a</li>')).toContain("uses data-src");
+    for (const [attribute, value] of [
+      ["data-size", "0"],
+      ["data-size", "big"],
+      ["data-line-height", "-1"],
+      ["data-color", "red"],
+      ["data-align", "justify"],
+      ["data-width", "0"],
+    ]) {
+      expect(refused(`<li data-kind="text" data-name="T" ${attribute}="${value}">a</li>`)).toBe(
+        `Layer "T" sets ${attribute} to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+  });
+
+  it("writes a text change as its content alone, and a type change as its attributes and style", () => {
+    const canvas = made([TITLE, BEACH]);
+    const edit = (change: Partial<CanvasTextLayer>) =>
+      writeCanvas(
+        canvas,
+        { width: 900, height: 1200, layers: [{ ...canvas.layers[0], ...change } as CanvasLayer, canvas.layers[1]] },
+        PATH,
+      );
+    expect(lineDiff(canvas.html, edit({ text: "Summer & <sale>\nAll month" }))).toEqual([
+      ["All week</li>", "All month</li>"],
+    ]);
+    expect(lineDiff(canvas.html, edit({ color: "#ffffff", align: "left" }))).toEqual([
+      [
+        expect.stringContaining('data-color="#c0392b" data-align="center"'),
+        expect.stringContaining('data-color="#ffffff" style="left: 40px; top: 60px; width: 500px;'),
+      ],
+    ]);
+    expect(edit({ color: "#ffffff", align: "left" })).toContain("color: #ffffff; text-align: left; z-index: 2");
+  });
+
+  it("keeps a face in the head for each font file its text layers link, and drops the block with the last", () => {
+    const canvas = made([TITLE]);
+    expect(canvas.html).toContain(`</style>\n${FACES}</head>`);
+    const relinked = writeCanvas(
+      canvas,
+      { width: 900, height: 1200, layers: [{ ...canvas.layers[0], font: "/fonts/Other.ttf" } as CanvasLayer] },
+      PATH,
+    );
+    expect(relinked).toContain("@font-face { font-family: '/fonts/Other.ttf'; src: url('../fonts/Other.ttf'); }");
+    expect(relinked).not.toContain("Display");
+    const unlinked = writeCanvas(
+      canvas,
+      { width: 900, height: 1200, layers: [{ ...canvas.layers[0], font: undefined } as CanvasLayer] },
+      PATH,
+    );
+    expect(unlinked).not.toContain('data-role="fonts"');
+    expect(unlinked).toContain("</style>\n</head>");
+    const added = writeCanvas(made([BEACH]), { width: 900, height: 1200, layers: [TITLE, BEACH] }, PATH);
+    expect(added).toContain(`</style>\n${FACES}</head>`);
+  });
+
+  it("gives a library's font file no face, which a browser can't load", () => {
+    const html = newCanvasHtml({ width: 10, height: 10, layers: [{ ...TITLE, font: "lib:type/Display.woff2" }] }, PATH);
+    expect(html).not.toContain("@font-face");
+    expect(html).toContain("font-family: 'lib:type/Display.woff2', 'India Sans', sans-serif");
+  });
+
+  it("inlines each font file's face it's given", () => {
+    const canvas = made([TITLE]);
+    const inlined = withInlinedFiles(
+      canvas,
+      PATH,
+      () => undefined,
+      () => "data:font/woff2;base64,AAAA",
+    );
+    expect(lineDiff(canvas.html, inlined)).toEqual([
+      [
+        "@font-face { font-family: '../fonts/Display%20Bold.woff2'; src: url('../fonts/Display%20Bold.woff2'); }",
+        "@font-face { font-family: '../fonts/Display%20Bold.woff2'; src: url('data:font/woff2;base64,AAAA'); }",
+      ],
+    ]);
+  });
+
+  it("moves its font file's path with the file", () => {
+    const moved = mapLayerPaths([group([TITLE]), BEACH], (path) => `moved/${path}`);
+    expect(((moved[0] as CanvasGroup).layers[0] as CanvasTextLayer).font).toBe("moved/../fonts/Display%20Bold.woff2");
+    expect((moved[1] as typeof BEACH).src).toBe("moved/generated/beach-04.png");
+    expect(mapLayerPaths([{ ...TITLE, font: undefined }], () => "x")).toEqual([{ ...TITLE, font: undefined }]);
+  });
+
+  it("names its font in CSS strings that neither quotes nor a style element's end break out of", () => {
+    expect(cssString("it's \\ </style>\n")).toBe("'it\\'s \\\\ \\3c /style>\\a '");
+    expect(fileFontFamily({ fontFamily: "Font's" })).toBe("'Font\\'s', sans-serif");
+    expect(fileFontFamily({})).toBe("sans-serif");
+  });
+
+  it("styles its box as wide as its longest line without a width", () => {
+    expect(textStyle({ ...TITLE, width: undefined, opacity: 0.5, blend: "screen" }, 2, "x")).toBe(
+      "left: 40px; top: 60px; width: max-content; font-family: x; font-size: 64px; line-height: 1.2; color: #c0392b; text-align: center; opacity: 0.5; mix-blend-mode: screen; z-index: 2",
+    );
+  });
+
+  it("goes by its first line with words, shortened", () => {
+    expect(textName("\n  \n Big   sale ")).toBe("Big sale");
+    expect(textName(" \n ")).toBeUndefined();
+    expect(textName("x".repeat(50))).toBe(`${"x".repeat(39)}…`);
   });
 });
 

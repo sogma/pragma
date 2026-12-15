@@ -1,12 +1,13 @@
 // A Canvas's markup (docs/protocol.md's "Canvases"): layers listed top first
-// in `<ol data-role="layers">`, each an image linked from a file elsewhere or
-// a group listing its own.
+// in `<ol data-role="layers">`, each an image linked from a file elsewhere,
+// text, or a group listing its own.
 //
 // A save patches the file's own text and re-serializes nothing. An element a
 // save didn't change keeps its bytes; an edited one keeps every attribute it
 // didn't change where and as it was written, unknown ones included. Only
-// `data-*` values and what is derived from them (each layer's `style` and
-// `<img>`, the list's `style`, the stylesheet) are ever rewritten.
+// `data-*` values, a text layer's text and what derives from them (styles,
+// each `<img>`, the stylesheet and the font faces) are ever rewritten.
+import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
@@ -74,7 +75,36 @@ export interface CanvasGroup extends LayerFields {
   layers: CanvasLayer[];
 }
 
-export type CanvasLayer = CanvasImageLayer | CanvasGroup;
+/** How a text layer's lines line up in its box. */
+export const TEXT_ALIGNS = ["left", "center", "right"] as const;
+export type TextAlign = (typeof TEXT_ALIGNS)[number];
+
+/** Text set in a font, its box's top left corner at `x`, `y`: `width` wide
+ * with lines breaking to fit, or without one as wide as its longest line. */
+export interface CanvasTextLayer extends LayerFields {
+  kind: "text";
+  text: string;
+  x: number;
+  y: number;
+  width?: number;
+  /** A font file's path as the file writes it, read from the canvas's
+   * folder as an image's is. */
+  font?: string;
+  /** An installed font's family, drawn when no font file is set or found. */
+  fontFamily?: string;
+  /** In pixels. */
+  size: number;
+  /** A multiple of the size. */
+  lineHeight: number;
+  /** `#rrggbb`. */
+  color: string;
+  align: TextAlign;
+}
+
+/** What a text layer's file leaves out takes. */
+export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", align: "left" } as const;
+
+export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup;
 
 export interface CanvasFile {
   version: string;
@@ -110,6 +140,7 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] ol { margin: 0; padding: 0; list-style: none; }',
   'ol[data-role="layers"] li { position: absolute; left: 0; top: 0; margin: 0; padding: 0; }',
   'ol[data-role="layers"] li > img { display: block; max-width: none; }',
+  'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi"]);
@@ -125,6 +156,22 @@ const LAYER_ATTRIBUTES = new Set([
   "data-visibility",
   "data-blend",
 ]);
+const TEXT_ATTRIBUTES = new Set([
+  "data-kind",
+  "data-name",
+  "data-x",
+  "data-y",
+  "data-width",
+  "data-opacity",
+  "data-visibility",
+  "data-blend",
+  "data-font",
+  "data-font-family",
+  "data-size",
+  "data-line-height",
+  "data-color",
+  "data-align",
+]);
 const GROUP_ATTRIBUTES = new Set([
   "data-kind",
   "data-name",
@@ -139,6 +186,9 @@ const OPACITY = /^(?:0|1|0?\.\d+|[01]\.\d*)$/;
 const VISIBILITY = /^(?:visible|hidden)$/;
 const BLEND = new RegExp(`^(?:${BLEND_MODES.join("|")})$`);
 const ISOLATION = /^(?:isolate|pass-through)$/;
+const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+const COLOR = /^#[0-9a-fA-F]{6}$/;
+const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
 
 interface LayerSource {
   start: number;
@@ -147,6 +197,8 @@ interface LayerSource {
   image?: StartTag;
   /** A group's own list of layers. */
   list?: ListSource;
+  /** A text layer's text, as written. */
+  text?: { start: number; end: number };
   /** Where an `<img>`, or a group's list, goes when the layer has none. */
   contentEnd: number;
 }
@@ -170,6 +222,8 @@ export interface ParsedCanvas extends CanvasFile {
     /** Every layer's element, by its key. */
     layers: LayerSource[];
     style?: { start: number; end: number };
+    /** The font faces' `<style data-role="fonts">`. */
+    fonts?: { start: number; end: number };
     headEnd?: number;
   };
 }
@@ -192,7 +246,11 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const metadata = readMetadataBlock(root);
   const found = root.querySelector("head");
   const head = written(html, found) ? found : undefined;
-  const style = head?.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "STYLE");
+  const styles = (head?.childNodes ?? []).filter(
+    (node): node is HTMLElement => isElement(node) && node.tagName === "STYLE",
+  );
+  const style = styles.find((each) => each.getAttribute("data-role") === undefined);
+  const fonts = styles.find((each) => each.getAttribute("data-role") === "fonts");
 
   const list = root.querySelector('ol[data-role="layers"]');
   if (!list) {
@@ -233,6 +291,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
       list: read.list,
       layers: sources,
       style: style && { start: style.range[0], end: style.range[1] },
+      fonts: fonts && { start: fonts.range[0], end: fonts.range[1] },
       headEnd: head && closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head"),
     },
   };
@@ -258,16 +317,24 @@ function readList(
     const key = found.sources.length;
     const itemTag = readStartTag(html, item.range[0]);
     const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
+    const contentEnd = closingTagStart(html, itemTag.end, item.range[1], "li");
     const layer: LayerSource = {
       start: item.range[0],
       end: item.range[1],
       tag: itemTag,
       image: img && readStartTag(html, img.range[0]),
-      contentEnd: closingTagStart(html, itemTag.end, item.range[1], "li"),
+      contentEnd,
+      text: { start: itemTag.end, end: contentEnd },
     };
     found.sources.push(layer);
     source.layers.push(layer);
-    const read = readLayer(itemTag, key);
+    const marked = item.childNodes.some(isElement);
+    const read = readLayer(
+      itemTag,
+      key,
+      decodeHTML(html.slice(itemTag.end, contentEnd)).replace(/\r\n?/g, "\n"),
+      marked,
+    );
     if ("problem" in read) {
       found.problems.push(read.problem);
       found.undrawn.push(read.name);
@@ -287,17 +354,25 @@ function readList(
 }
 
 // A layer's element as a layer, or why the host can't draw it, with the
-// name it goes by. A group's layers are read apart.
-function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string; name: string } {
+// name it goes by. A group's layers are read apart; `content` is what a text
+// layer says, and `marked` whether elements sit in it.
+function readLayer(
+  tag: StartTag,
+  key: number,
+  content: string,
+  marked: boolean,
+): CanvasLayer | { problem: string; name: string } {
   const named = value(tag, "data-name");
   const src = value(tag, "data-src")?.trim();
-  const name = named || (src ? imageName(src) : `Layer ${key + 1}`);
+  const kind = value(tag, "data-kind")?.trim();
+  const fallback = kind === "text" ? textName(content) : src ? imageName(src) : undefined;
+  const name = named || fallback || `Layer ${key + 1}`;
   const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
   const refuse = (problem: string) => ({ problem, name });
-  const kind = value(tag, "data-kind")?.trim();
-  if (kind !== undefined && kind !== "image" && kind !== "group") {
+  if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text") {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
+  if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked });
   const group = kind === "group";
   const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
@@ -351,28 +426,122 @@ function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string;
   };
 }
 
+// A text layer's element as one, or why the host can't draw it.
+function readText(
+  tag: StartTag,
+  key: number,
+  read: {
+    name: string;
+    label: string;
+    refuse: (problem: string) => { problem: string; name: string };
+    content: string;
+    marked: boolean;
+  },
+): CanvasTextLayer | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !TEXT_ATTRIBUTES.has(a.name));
+  if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
+  if (read.marked) return refuse(`${label} holds markup, which this version of Pragma can't draw.`);
+  const written = (name: string, fallback: string) => (value(tag, name) ?? fallback).trim();
+  const fields = {
+    "data-x": written("data-x", "0"),
+    "data-y": written("data-y", "0"),
+    "data-width": written("data-width", "1"),
+    "data-opacity": written("data-opacity", "1"),
+    "data-visibility": written("data-visibility", "visible"),
+    "data-blend": written("data-blend", "normal"),
+    "data-size": written("data-size", String(TEXT_DEFAULTS.size)),
+    "data-line-height": written("data-line-height", String(TEXT_DEFAULTS.lineHeight)),
+    "data-color": written("data-color", TEXT_DEFAULTS.color),
+    "data-align": written("data-align", TEXT_DEFAULTS.align),
+  };
+  for (const [attribute, valid] of [
+    ["data-x", INTEGER],
+    ["data-y", INTEGER],
+    ["data-width", POSITIVE],
+    ["data-opacity", OPACITY],
+    ["data-visibility", VISIBILITY],
+    ["data-blend", BLEND],
+    ["data-size", DECIMAL],
+    ["data-line-height", DECIMAL],
+    ["data-color", COLOR],
+    ["data-align", ALIGN],
+  ] as const) {
+    const text = fields[attribute];
+    const out = attribute === "data-opacity" ? Number(text) > 1 : DECIMAL === valid && !(Number(text) > 0);
+    if (!valid.test(text) || out) {
+      return refuse(
+        `${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`,
+      );
+    }
+  }
+  const font = value(tag, "data-font")?.trim();
+  const fontFamily = value(tag, "data-font-family")?.trim();
+  const blend = fields["data-blend"];
+  return {
+    kind: "text",
+    name: read.name,
+    opacity: Number(fields["data-opacity"]),
+    ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
+    ...(fields["data-visibility"] === "hidden" ? { hidden: true } : {}),
+    key,
+    text: read.content,
+    x: Number(fields["data-x"]),
+    y: Number(fields["data-y"]),
+    ...(value(tag, "data-width") === undefined ? {} : { width: Number(fields["data-width"]) }),
+    ...(font ? { font } : {}),
+    ...(fontFamily ? { fontFamily } : {}),
+    size: Number(fields["data-size"]),
+    lineHeight: Number(fields["data-line-height"]),
+    color: fields["data-color"].toLowerCase(),
+    align: fields["data-align"] as TextAlign,
+  };
+}
+
+/** The name a text layer goes by without one of its own: its first line
+ * with words in it, shortened. */
+export function textName(text: string): string | undefined {
+  const line = text
+    .split("\n")
+    .map((each) => each.replace(/\s+/g, " ").trim())
+    .find(Boolean);
+  if (!line) return undefined;
+  return line.length > TEXT_NAME_LENGTH ? `${line.slice(0, TEXT_NAME_LENGTH - 1).trimEnd()}…` : line;
+}
+
+const TEXT_NAME_LENGTH = 40;
+
 /** Every layer, groups included, each group before its own layers. */
 export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
   return layers.flatMap((layer) => (layer.kind === "group" ? [layer, ...everyLayer(layer.layers)] : [layer]));
 }
 
-/** The image layers a picture of the canvas draws, top first: each shown, in
- * groups that are shown. */
-export function drawnImages(layers: readonly CanvasLayer[]): CanvasImageLayer[] {
+/** The image and text layers a picture of the canvas draws, top first: each
+ * shown, in groups that are shown. */
+export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer)[] {
   return layers.flatMap((layer) => {
     if (layer.hidden) return [];
-    return layer.kind === "group" ? drawnImages(layer.layers) : [layer];
+    return layer.kind === "group" ? drawnLeaves(layer.layers) : [layer];
   });
 }
 
-/** The layers with each image layer, in groups too, passed through `change`. */
-export function mapImages(
-  layers: readonly CanvasLayer[],
-  change: (layer: CanvasImageLayer) => CanvasImageLayer,
-): CanvasLayer[] {
-  return layers.map((layer) =>
-    layer.kind === "group" ? { ...layer, layers: mapImages(layer.layers, change) } : change(layer),
-  );
+/** The image layers a picture of the canvas draws, top first. */
+export function drawnImages(layers: readonly CanvasLayer[]): CanvasImageLayer[] {
+  return drawnLeaves(layers).filter(isImageLayer);
+}
+
+export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
+  return layer.kind === undefined || layer.kind === "image";
+}
+
+/** The layers with each path they hold, an image's and a font file's, in
+ * groups too, passed through `next`. */
+export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
+  return layers.map((layer) => {
+    if (layer.kind === "group") return { ...layer, layers: mapLayerPaths(layer.layers, next) };
+    if (layer.kind === "text") return layer.font === undefined ? layer : { ...layer, font: next(layer.font) };
+    return { ...layer, src: next(layer.src) };
+  });
 }
 
 /** Whether a group draws as one picture blended into what lies beneath it:
@@ -396,13 +565,16 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
-/** Every layer's `data-src` as written, one this host can't draw included:
- * the paths the canvas holds, as a delete's warning and a move read them. */
+/** Every layer's `data-src` and `data-font` as written, one this host can't
+ * draw included: the paths the canvas holds, as a delete's warning and a
+ * move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
-  return (canvas.source?.layers ?? []).flatMap(({ tag }) => {
-    const src = value(tag, "data-src")?.trim();
-    return src ? [src] : [];
-  });
+  return (canvas.source?.layers ?? []).flatMap(({ tag }) =>
+    ["data-src", "data-font"].flatMap((name) => {
+      const path = value(tag, name)?.trim();
+      return path ? [path] : [];
+    }),
+  );
 }
 
 /** Where a layer's image is, read from the canvas at `canvasPath`, or
@@ -411,10 +583,11 @@ export function layerAddress(src: string, canvasPath: string): ReturnType<typeof
   return readWrittenPath(dirnameOf(canvasPath), src, "markdown");
 }
 
-/** The `<img src>` a layer's path derives: relative from the canvas's folder
- * for an image in the canvas's own root, so the file opened from disk finds
- * it wherever it sits; none for a library image or a path naming nothing. */
-export function derivedImageSrc(src: string, canvasPath: string): string | undefined {
+/** The URL a layer's path derives, an `<img src>` or a font face's: relative
+ * from the canvas's folder for a file in the canvas's own root, so the file
+ * opened from disk finds it wherever it sits; none for a library's file or a
+ * path naming nothing. */
+export function derivedSrc(src: string, canvasPath: string): string | undefined {
   const target = layerAddress(src, canvasPath)?.target;
   const canvas = parseRootedPath(canvasPath);
   if (!target || !sameRoot(target.root, canvas.root) || isLibraryRoot(target.root)) return undefined;
@@ -446,6 +619,61 @@ export function layerStyle(
   return [`left: ${layer.x}px`, `top: ${layer.y}px`, ...drawing(layer, stack)].join("; ");
 }
 
+/** A text layer's inline `style`: its box, its type set in `family`, a CSS
+ * font-family list, and its opacity, blending, visibility and stacking
+ * position. */
+export function textStyle(
+  layer: Omit<CanvasTextLayer, "kind" | "name" | "text">,
+  stack: number,
+  family: string,
+): string {
+  return [
+    `left: ${layer.x}px`,
+    `top: ${layer.y}px`,
+    `width: ${layer.width === undefined ? "max-content" : `${layer.width}px`}`,
+    `font-family: ${family}`,
+    `font-size: ${formatNumber(layer.size)}px`,
+    `line-height: ${formatNumber(layer.lineHeight)}`,
+    `color: ${layer.color}`,
+    `text-align: ${layer.align}`,
+    ...drawing(layer, stack),
+  ].join("; ");
+}
+
+/** The font-family list a text layer's file writes: its font file's face,
+ * named by its path as written, then its installed family, then the
+ * browser's sans-serif. */
+export function fileFontFamily(layer: Pick<CanvasTextLayer, "font" | "fontFamily">): string {
+  return [layer.font, layer.fontFamily]
+    .flatMap((name) => (name ? [cssString(name)] : []))
+    .concat("sans-serif")
+    .join(", ");
+}
+
+/** `text` as a CSS string, which neither an attribute's quotes nor a style
+ * element's end can break out of. */
+export function cssString(text: string): string {
+  return `'${text.replace(/['\\]/g, "\\$&").replace(/\n/g, "\\a ").replace(/</g, "\\3c ")}'`;
+}
+
+/** The `<style data-role="fonts">` a canvas's text layers derive: a face for
+ * each font file they name, at the URL `urlOf` gives it, or the file's
+ * derived one; none when no face has a URL. */
+export function fontFaces(
+  layers: readonly CanvasLayer[],
+  canvasPath: string,
+  urlOf: (font: string) => string | undefined = (font) => derivedSrc(font, canvasPath),
+): string | undefined {
+  const fonts = new Set(
+    everyLayer(layers).flatMap((layer) => (layer.kind === "text" && layer.font ? [layer.font] : [])),
+  );
+  const faces = [...fonts].flatMap((font) => {
+    const url = urlOf(font);
+    return url === undefined ? [] : [`@font-face { font-family: ${cssString(font)}; src: url(${cssString(url)}); }`];
+  });
+  return faces.length ? `<style data-role="fonts">\n${faces.join("\n")}\n</style>` : undefined;
+}
+
 /** A group's inline `style`, empty for a pass-through one that is shown. A
  * pass-through group takes no stacking position, which would isolate it. */
 export function groupStyle(
@@ -456,7 +684,7 @@ export function groupStyle(
   return group.hidden ? "visibility: hidden" : "";
 }
 
-function drawing(layer: Pick<CanvasImageLayer, "opacity" | "blend" | "hidden">, stack: number | undefined): string[] {
+function drawing(layer: Pick<CanvasLayer, "opacity" | "blend" | "hidden">, stack: number | undefined): string[] {
   const parts: string[] = [];
   if (layer.opacity !== 1) parts.push(`opacity: ${formatNumber(layer.opacity)}`);
   if (layer.blend && layer.blend !== "normal") parts.push(`mix-blend-mode: ${layer.blend}`);
@@ -542,19 +770,45 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   } else if (source.headEnd !== undefined) {
     edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
   }
+  edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
   return applyEdits(html, edits);
 }
 
-/** The canvas's text with each image layer's `<img>` given the `src` that
- * `srcOf` names, one without an `<img>` given one, and every other byte as
- * written: how a canvas leaves a host, its images inlined. A layer `srcOf`
- * names nothing for keeps its `<img>` as it is. */
-export function withImageSources(parsed: ParsedCanvas, srcOf: (layer: CanvasImageLayer) => string | undefined): string {
+// What puts `faces` in the file's head in place of the font faces it has: in
+// their place, else after the stylesheet; none removes them.
+function facesEdits(
+  html: string,
+  source: NonNullable<ParsedCanvas["source"]>,
+  faces: string | undefined,
+): { start: number; end: number; text: string }[] {
+  const { fonts } = source;
+  if (fonts) {
+    if (faces === undefined) return [{ start: spaceBefore(html, fonts.start), end: fonts.end, text: "" }];
+    return html.slice(fonts.start, fonts.end) === faces ? [] : [{ ...fonts, text: faces }];
+  }
+  if (faces === undefined) return [];
+  if (source.style) return [{ start: source.style.end, end: source.style.end, text: `\n  ${faces}` }];
+  if (source.headEnd !== undefined) return [{ start: source.headEnd, end: source.headEnd, text: `  ${faces}\n` }];
+  return [];
+}
+
+/** The canvas at `canvasPath` with each image layer's `<img>` given the
+ * `src` that `srcOf` names, one without an `<img>` given one, its font faces
+ * at the URLs `fontOf` names, and every other byte as written: how a canvas
+ * leaves a host, its files inlined. A layer or font they name nothing for
+ * keeps its `<img>` as it is, or its derived URL. */
+export function withInlinedFiles(
+  parsed: ParsedCanvas,
+  canvasPath: string,
+  srcOf: (layer: CanvasImageLayer) => string | undefined,
+  fontOf: (font: string) => string | undefined = () => undefined,
+): string {
   const { html, source } = parsed;
   if (!source) return html;
-  const edits: { start: number; end: number; text: string }[] = [];
+  const faces = fontFaces(parsed.layers, canvasPath, (font) => fontOf(font) ?? derivedSrc(font, canvasPath));
+  const edits = facesEdits(html, source, faces);
   for (const layer of everyLayer(parsed.layers)) {
-    if (layer.kind === "group" || layer.key === undefined) continue;
+    if (!isImageLayer(layer) || layer.key === undefined) continue;
     const from = source.layers[layer.key];
     const src = from && srcOf(layer);
     if (!from || src === undefined) continue;
@@ -590,6 +844,11 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
   }
   writing.seen.add(layer.key);
   if (layer.kind === "group") return patchGroup(writing, from, was as CanvasGroup, layer);
+  if (layer.kind === "text") {
+    if (was.kind !== "text") throw new Error(`Layer ${layer.key} isn't text`);
+    return patchText(writing, from, was, layer);
+  }
+  if (was.kind === "text") throw new Error(`Layer ${layer.key} is text`);
   return patchLayer(writing, from, was as CanvasImageLayer, layer);
 }
 
@@ -643,7 +902,7 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
-  const src = derivedImageSrc(layer.src, writing.canvasPath);
+  const src = derivedSrc(layer.src, writing.canvasPath);
   if (from.image) {
     const size = imageSize(layer);
     const image = patchTag(html, from.image, [
@@ -656,6 +915,50 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src, layer) });
   }
   return applyEdits(element, edits);
+}
+
+// What a text layer's element says about its type, as `[name, value,
+// changed]` for patchTag: a value at its default is left out, but the size,
+// which is always written.
+function typeAttributes(layer: CanvasTextLayer, was?: CanvasTextLayer): [string, string | undefined, boolean][] {
+  const unless = <T>(value: T, fallback: T, text: string) => (value === fallback ? undefined : text);
+  return [
+    ["data-x", String(layer.x), layer.x !== was?.x],
+    ["data-y", String(layer.y), layer.y !== was?.y],
+    ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was?.width],
+    ["data-font", layer.font, layer.font !== was?.font],
+    ["data-font-family", layer.fontFamily, layer.fontFamily !== was?.fontFamily],
+    ["data-size", formatNumber(layer.size), layer.size !== was?.size],
+    [
+      "data-line-height",
+      unless(layer.lineHeight, TEXT_DEFAULTS.lineHeight, formatNumber(layer.lineHeight)),
+      layer.lineHeight !== was?.lineHeight,
+    ],
+    ["data-color", layer.color, layer.color !== was?.color],
+    ["data-align", unless<string>(layer.align, TEXT_DEFAULTS.align, layer.align), layer.align !== was?.align],
+  ];
+}
+
+function patchText(writing: Writing, from: LayerSource, was: CanvasTextLayer, layer: CanvasTextLayer): string {
+  const { html } = writing;
+  const element = html.slice(from.start, from.end);
+  const at = (n: number) => n - from.start;
+  const tag = patchTag(html, from.tag, [
+    ...drawingAttributes(layer, was),
+    ...typeAttributes(layer, was),
+    ["style", textStyle(layer, writing.stacks.get(layer) ?? 1, fileFontFamily(layer)), true],
+  ]);
+  const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
+  if (layer.text !== was.text && from.text) {
+    edits.push({ start: at(from.text.start), end: at(from.text.end), text: escapeText(layer.text) });
+  }
+  return applyEdits(element, edits);
+}
+
+// Text as an element's content: what would start markup or a character
+// reference escaped, so it reads back as written.
+function escapeText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 // A group's element with its tag patched and its own list rebuilt; one
@@ -755,6 +1058,7 @@ function newLayerHtml(
   child: (layer: CanvasLayer, indent: string) => string = (each, at) =>
     newLayerHtml(each, stacks, canvasPath, at, child),
 ): string {
+  if (layer.kind === "text") return newTextHtml(layer, stacks);
   const attributes = layer.kind === "group" ? ['data-kind="group"'] : [];
   attributes.push(`data-name="${escapeHtml(layer.name)}"`);
   if (layer.kind !== "group") {
@@ -771,11 +1075,26 @@ function newLayerHtml(
   if (layer.hidden) attributes.push('data-visibility="hidden"');
   if (layer.kind !== "group") {
     attributes.push(`style="${layerStyle(layer, stacks.get(layer) ?? 1)}"`);
-    return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath), layer)}</li>`;
+    return `<li ${attributes.join(" ")}>${imageHtml(derivedSrc(layer.src, canvasPath), layer)}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer));
   if (style) attributes.push(`style="${style}"`);
   return `<li ${attributes.join(" ")}>${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
+}
+
+function newTextHtml(layer: CanvasTextLayer, stacks: Map<CanvasLayer, number>): string {
+  const attributes = ['data-kind="text"', `data-name="${escapeHtml(layer.name)}"`];
+  for (const [name, written] of typeAttributes(layer)) {
+    const skipped =
+      written === undefined || (name === "data-x" && layer.x === 0) || (name === "data-y" && layer.y === 0);
+    if (!skipped) attributes.push(`${name}="${escapeHtml(written)}"`);
+  }
+  if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
+  if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
+  if (layer.hidden) attributes.push('data-visibility="hidden"');
+  const style = textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer));
+  attributes.push(`style="${escapeHtml(style)}"`);
+  return `<li ${attributes.join(" ")}>${escapeText(layer.text)}</li>`;
 }
 
 // A group's new list, on the lines after its element's start at `indent`.
@@ -798,6 +1117,7 @@ export function newCanvasHtml(
   const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, stacks, canvasPath, "    ")}\n`).join("");
   const ppi = canvas.ppi ? ` data-ppi="${canvas.ppi}"` : "";
   const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}`;
+  const faces = fontFaces(canvas.layers, canvasPath);
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <head>
@@ -805,7 +1125,7 @@ export function newCanvasHtml(
   <title>${escapeHtml(canvas.name ?? "")}</title>
   <style>
 ${CANVAS_STYLESHEET}
-</style>
+</style>${faces ? `\n  ${faces}` : ""}
 </head>
 <body>
 

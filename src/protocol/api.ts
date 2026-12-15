@@ -1084,6 +1084,14 @@ export interface CanvasFileResponse {
   name?: string;
   content: string;
   images: Record<string, CanvasLayerImage>;
+  fonts: Record<string, CanvasLayerFont>;
+}
+
+/** Where a text layer's font path lands: the font file's rooted path, and
+ * its version, which changes with its bytes. */
+export interface CanvasLayerFont {
+  path: string;
+  version: string;
 }
 
 /** Where a layer's path lands: the image's rooted path, and its version,
@@ -1097,9 +1105,17 @@ export interface CanvasLayerImage {
 }
 
 // GET /api/canvas/images — where each `src` asked for lands, read from the
-// canvas at `path`; one naming nothing that is there is absent.
+// canvas at `path`, as an image or a font file; one naming nothing that is
+// there is absent.
 export interface CanvasImagesResponse {
   images: Record<string, CanvasLayerImage>;
+  fonts: Record<string, CanvasLayerFont>;
+}
+
+// GET /api/canvas/fonts — the font families installed where the space is
+// served, which a text layer can name and its picture be drawn in.
+export interface CanvasFontsResponse {
+  families: string[];
 }
 
 /** A layer whose image is there: its image's address, and the address of

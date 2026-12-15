@@ -145,7 +145,7 @@ describe("searchSpaceContent on a PDF", () => {
 });
 
 describe("searchSpaceContent on a canvas", () => {
-  it("matches its title, its metadata and its layers' names, never its markup", async () => {
+  it("matches its title, its metadata, its layers' names and its text, never its markup", async () => {
     writeFileSync(
       path.join(space, "poster.canvas.html"),
       newCanvasHtml(
@@ -154,7 +154,21 @@ describe("searchSpaceContent on a canvas", () => {
           metadata: [{ key: "description", values: ["A layered fox"] }],
           width: 4,
           height: 4,
-          layers: [{ name: "Fox head", src: "head.png", x: 0, y: 0, opacity: 1 }],
+          layers: [
+            {
+              kind: "text",
+              name: "Slogan",
+              text: "Quick brown\nfox jumps",
+              x: 0,
+              y: 0,
+              opacity: 1,
+              size: 8,
+              lineHeight: 1.2,
+              color: "#000000",
+              align: "left",
+            },
+            { name: "Fox head", src: "head.png", x: 0, y: 0, opacity: 1 },
+          ],
         },
         "poster.canvas.html",
       ),
@@ -167,6 +181,7 @@ describe("searchSpaceContent on a canvas", () => {
       { label: "Title", text: "Fox poster" },
       { label: "Description", text: "A layered fox" },
       { label: "Layer", text: "Fox head" },
+      { label: "Text", text: "Quick brown fox jumps" },
     ]);
     expect(await matchesOf("data-role")).toBeUndefined();
   });
