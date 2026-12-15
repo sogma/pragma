@@ -1086,13 +1086,30 @@ describe("an infinite canvas", () => {
   const RIGHT = layer({ name: "Right", src: "art/under.png", x: 50, y: 60, width: 40, height: 10 });
   const HIDDEN = layer({ name: "Hidden", src: "art/under.png", x: 500, y: 500, width: 10, height: 10, hidden: true });
   const content = newCanvasHtml({ width: 100, height: 80, layers: [LEFT, RIGHT, HIDDEN] }, PATH);
-  const settingsHeading = (pane: ReturnType<typeof setup>["pane"]) =>
+  type Pane = ReturnType<typeof setup>["pane"];
+  const settingsHeading = (pane: Pane) =>
     pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+  const infiniteSwitch = (pane: Pane) =>
+    pane.layers?.querySelector('button[role="switch"][aria-label="Infinite"]') as HTMLButtonElement;
+  // The Canvas settings rows shown, by their labels.
+  const shownRows = (pane: Pane) =>
+    [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-settings > .canvas-field") ?? [])]
+      .filter((row) => !row.hidden)
+      .map((row) => row.querySelector(".canvas-field-label")?.textContent);
+  const fitCaption = (pane: Pane) =>
+    [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-settings > .canvas-caption") ?? [])]
+      .filter((caption) => !caption.hidden)
+      .map((caption) => caption.textContent)
+      .find((text) => text?.startsWith("Fits"));
 
-  it("fits what its layers draw when switched on, every layer moved, and hides its size", async () => {
+  it("fits what its layers draw when switched on in Canvas settings, every layer moved, its size rows hidden", async () => {
     const { open, pane, saved, stage, group, canvasMode } = setup(content, BOTH);
     await open();
-    pane.setInfinite(true);
+    pane.showCanvasSettings();
+    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(infiniteSwitch(pane).getAttribute("aria-checked")).toBe("false");
+    expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    infiniteSwitch(pane).click();
 
     const after = saved() ?? "";
     expect(after).toContain(
@@ -1102,22 +1119,27 @@ describe("an infinite canvas", () => {
     expect(after).toContain('data-name="Right" data-src="art/under.png" data-x="60" data-y="40"');
     expect(after).toContain('data-name="Hidden" data-src="art/under.png" data-x="510" data-y="480"');
     expect(canvasMode.mode.set).toHaveBeenCalledWith("infinite");
-    expect(pane.isInfinite()).toBe(true);
-    expect(group.reportReadout).toHaveBeenLastCalledWith("3 layers");
+    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(infiniteSwitch(pane).getAttribute("aria-checked")).toBe("true");
+    expect(shownRows(pane)).toEqual(["Infinite", "Resolution"]);
+    expect(fitCaption(pane)).toBe("Fits what its layers draw, now 100\u00a0×\u00a050.");
+    expect(group.reportReadout).toHaveBeenLastCalledWith(
+      "3 layers · 100 × 50",
+      expect.objectContaining({ label: "Canvas size" }),
+    );
     const box = pane.element.querySelector(".canvas-box") as HTMLElement;
     expect(box.classList.contains("canvas-box-infinite")).toBe(true);
     expect(box.getAttribute("style")).toBe("width: 100px; height: 50px; overflow: visible");
     expect(stage()[0].getAttribute("style")).toContain("left: 0px; top: 0px");
 
     pane.showCanvasSettings();
-    expect(settingsHeading(pane)).not.toBe("Canvas");
+    expect(document.activeElement).toBe(infiniteSwitch(pane));
   });
 
   it("refits as a layer moves past its edge, and keeps its size when switched back to Fixed", async () => {
     const infinite = newCanvasHtml({ width: 100, height: 50, infinite: true, layers: [LEFT, RIGHT] }, PATH);
     const { open, pane, saved } = setup(infinite.replace('data-x="-10" data-y="20"', 'data-y="0"'), BOTH);
     await open();
-    expect(pane.isInfinite()).toBe(true);
     const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
     x.value = "-25";
     x.dispatchEvent(new Event("change"));
@@ -1125,27 +1147,38 @@ describe("an infinite canvas", () => {
     expect(saved()).toContain('data-name="Left" data-src="art/top.png" data-y="0" data-width="30"');
     expect(saved()).toContain('data-name="Right" data-src="art/under.png" data-x="75" data-y="60"');
 
-    pane.setInfinite(false);
+    pane.showCanvasSettings();
+    infiniteSwitch(pane).click();
     expect(saved()).toContain('data-width="115" data-height="70" style="width: 115px; height: 70px"');
     expect(saved()).not.toContain("data-extent");
-    pane.showCanvasSettings();
-    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    expect(fitCaption(pane)).toBeUndefined();
   });
 
   it("keeps its size and places while a drawn image's size isn't known yet", async () => {
     const unsized = layer({ name: "Unsized", src: "art/top.png", x: -10, y: -10 });
     const { open, pane, saved } = setup(newCanvasHtml({ width: 100, height: 80, layers: [unsized] }, PATH), BOTH);
     await open();
-    pane.setInfinite(true);
+    pane.showCanvasSettings();
+    infiniteSwitch(pane).click();
     expect(saved()).toContain('data-width="100" data-height="80" data-extent="infinite"');
     expect(saved()).toContain('data-x="-10" data-y="-10"');
   });
 
-  it("starts a blank canvas in the mode its context was last switched to, and shows no settings for it", async () => {
-    const { open, pane, saved } = setup("", {}, { width: 300, height: 200 }, { mode: "infinite" });
+  it("starts a blank canvas in the mode its context was last switched to, its switch in view", async () => {
+    const { open, pane, saved, canvasMode } = setup("", {}, { width: 300, height: 200 }, { mode: "infinite" });
     await open();
-    expect(pane.isInfinite()).toBe(true);
-    expect(settingsHeading(pane)).not.toBe("Canvas");
+    expect(settingsHeading(pane)).toBe("Canvas");
+    expect(infiniteSwitch(pane).getAttribute("aria-checked")).toBe("true");
+    expect(shownRows(pane)).toEqual(["Infinite", "Resolution"]);
+    expect(fitCaption(pane)).toBe("Fits what its layers draw, once it has some.");
+
+    // A blank canvas writes nothing for a switch: its first layer does.
+    infiniteSwitch(pane).click();
+    expect(saved()).toBeUndefined();
+    expect(canvasMode.mode.set).toHaveBeenLastCalledWith("fixed");
+    expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    infiniteSwitch(pane).click();
     pane.addText();
     expect(saved()).toContain('data-extent="infinite"');
   });

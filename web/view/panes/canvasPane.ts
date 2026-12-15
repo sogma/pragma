@@ -70,6 +70,7 @@ import {
   setPickerName,
   wireChoicePicker,
 } from "../../lib/picker.ts";
+import { createSwitch } from "../../lib/toggleRow.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
@@ -225,11 +226,8 @@ export interface CanvasPane extends EditorPane {
   /** Wraps the selected layer in a new group, or adds an empty one on top. */
   newGroup(): void;
   exportPng(): Promise<void>;
-  /** Shows Canvas settings in the Layers tab, its width field focused. */
+  /** Shows Canvas settings in the Layers tab, its first field focused. */
   showCanvasSettings(): void;
-  /** Whether the open canvas's size follows what its layers draw. */
-  isInfinite(): boolean;
-  setInfinite(on: boolean): void;
 }
 
 export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
@@ -260,20 +258,8 @@ export function canvasPane(
   commands.register({
     id: "canvas.size",
     label: "Canvas size…",
-    when: (context) => {
-      const pane = canvasOf(context.pane);
-      return pane?.isOpen() === true && !pane.isInfinite();
-    },
+    when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
     run: (context) => canvasOf(context.pane)?.showCanvasSettings(),
-  });
-  commands.register({
-    id: "canvas.infinite",
-    label: "Infinite mode",
-    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
-    run: (context) => {
-      const pane = canvasOf(context.pane);
-      pane?.setInfinite(!pane.isInfinite());
-    },
   });
   commands.register({
     id: "canvas.addImage",
@@ -298,12 +284,6 @@ export function canvasPane(
       ? [
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
-          {
-            command: "canvas.infinite",
-            group: "canvas-size",
-            checked: (context) => canvasOf(context.pane)?.isInfinite() ?? false,
-            glyph: "var(--icon-infinity)",
-          },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
           { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-layer)" },
           { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
@@ -1090,18 +1070,14 @@ export function createCanvasPane(
     if (!parsed || !canEdit() || isInfinite() === on) return;
     stopTyping();
     deps.canvasMode(context).mode.set(on ? "infinite" : "fixed");
-    if (on && showingCanvas) {
-      showingCanvas = false;
-      selected = layers.length ? [0] : undefined;
-    }
     if (isBlank()) {
       const { infinite: _, ...fixed } = parsed;
       parsed = on ? { ...fixed, infinite: true } : fixed;
       draw();
-      if (!on) showCanvasSettings(false);
       return;
     }
     commit(layers, canvasSize(), undefined, on);
+    if (fitted) fitCanvas();
   }
 
   // Selecting a layer opens the groups it sits in.
@@ -2130,15 +2106,26 @@ export function createCanvasPane(
     if (layer && layer.kind !== "group" && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
   });
 
-  canvasFields.append(
+  const infiniteSwitch = createSwitch("Infinite", false, (on) => setInfinite(on));
+  const fitCaption = el("p", "canvas-caption");
+  // What an infinite canvas has no use for: its size follows its layers.
+  const sizeRows = [
     field("Ratio", ratios, "above"),
     customRatio,
     field("Size", sizePair),
     field("Anchor", anchorRow, "top"),
-    field("Resolution", resolution),
-    printCaption,
+  ];
+  const matchRows = [
     field("Match", match),
     el("p", "canvas-caption", "Shrinking keeps what falls outside the canvas, so a later resize brings it back."),
+  ];
+  canvasFields.append(
+    field("Infinite", infiniteSwitch),
+    fitCaption,
+    ...sizeRows,
+    field("Resolution", resolution),
+    printCaption,
+    ...matchRows,
   );
 
   // Sizes the canvas, each side kept to whole pixels from 16 to 16000. The
@@ -2162,12 +2149,20 @@ export function createCanvasPane(
   function drawCanvasFields(): void {
     const { width, height } = canvasSize();
     const editable = canEdit();
+    const infinite = isInfinite();
+    infiniteSwitch.setAttribute("aria-checked", String(infinite));
+    infiniteSwitch.disabled = !editable;
+    for (const row of [...sizeRows, ...matchRows]) row.hidden = infinite;
+    fitCaption.hidden = !infinite;
+    fitCaption.textContent = isBlank()
+      ? "Fits what its layers draw, once it has some."
+      : `Fits what its layers draw, now ${width}\u00a0×\u00a0${height}.`;
     const tile = tileRatio(width, height);
     for (const button of ratioTiles) {
       button.setAttribute("aria-pressed", String(button.dataset.ratio === tile));
       button.disabled = !editable;
     }
-    customRatio.hidden = tile !== undefined;
+    customRatio.hidden = infinite || tile !== undefined;
     customRatio.textContent = `Custom ratio, ${formatAspectRatio(width, height)}.`;
     showValue(widthInput, String(width));
     showValue(heightInput, String(height));
@@ -2201,7 +2196,7 @@ export function createCanvasPane(
   }
 
   function showCanvasSettings(focus = true): void {
-    if (!parsed || isInfinite()) return;
+    if (!parsed) return;
     selected = undefined;
     showingCanvas = true;
     sections.settings = true;
@@ -2210,7 +2205,8 @@ export function createCanvasPane(
     drawList();
     drawSettings();
     drawSelection();
-    if (focus && canEdit()) {
+    if (focus && canEdit() && isInfinite()) infiniteSwitch.focus();
+    else if (focus && canEdit()) {
       widthInput.focus();
       widthInput.select();
     }
@@ -2273,11 +2269,9 @@ export function createCanvasPane(
     drawInfo();
     const { width, height } = canvasSize();
     const count = layerNodes(layers).length;
-    const counted = `${count} ${count === 1 ? "layer" : "layers"}`;
     if (!parsed) group.reportReadout("");
-    else if (isInfinite()) group.reportReadout(counted);
     else
-      group.reportReadout(`${counted} · ${width} × ${height}`, {
+      group.reportReadout(`${count} ${count === 1 ? "layer" : "layers"} · ${width} × ${height}`, {
         label: "Canvas size",
         run: () => showCanvasSettings(),
       });
@@ -2356,7 +2350,7 @@ export function createCanvasPane(
     renaming = undefined;
     if (opened) {
       selected = layers.length ? [0] : undefined;
-      showingCanvas = isBlank() && !isInfinite();
+      showingCanvas = isBlank();
       fitted = true;
     }
     draw();
@@ -2419,8 +2413,6 @@ export function createCanvasPane(
     newGroup,
     exportPng,
     showCanvasSettings: () => showCanvasSettings(),
-    isInfinite,
-    setInfinite,
     dispose() {
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();

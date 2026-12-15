@@ -639,7 +639,7 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
 });
 
-test("switches to Infinite mode from ⋮, grows as a layer is dragged past its edge, the view kept, and the editor, the file from disk and the PNG agree", async ({
+test("switches to Infinite in Canvas settings, grows as a layer is dragged past its edge, the view kept, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
 }) => {
@@ -648,21 +648,18 @@ test("switches to Infinite mode from ⋮, grows as a layer is dragged past its e
   await noteTabs(page);
   await inEditor(page, canvasPath);
   const text = fileText(root, canvasPath);
-  const more = page.locator('.editor-toolbar-box button[aria-label="More options"]');
-  const infiniteMode = page.locator('.context-menu [role="menuitemcheckbox"]', { hasText: "Infinite mode" });
-
-  await more.click();
-  await expect(infiniteMode).toHaveAttribute("aria-checked", "false");
-  await infiniteMode.click();
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Canvas size…" }).click();
+  const infinite = page.locator('#inspector-layers button[role="switch"][aria-label="Infinite"]');
+  const width = page.locator('#inspector-layers input[aria-label="Canvas width"]');
+  await expect(infinite).toHaveAttribute("aria-checked", "false");
+  await expect(width).toBeVisible();
+  await infinite.click();
   await expect.poll(text, { timeout: 10_000 }).toContain('data-width="20" data-height="40" data-extent="infinite"');
-  // Plain text now: no button opens Canvas settings.
-  const readout = page.locator(".editor-statusbar-wordcount");
-  await expect(readout).toHaveText("2 layers");
-  await expect(readout.locator(".editor-statusbar-readout")).toHaveCount(0);
-  await more.click();
-  await expect(infiniteMode).toHaveAttribute("aria-checked", "true");
-  await expect(page.locator(".context-menu button", { hasText: "Canvas size…" })).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await expect(infinite).toHaveAttribute("aria-checked", "true");
+  await expect(width).toBeHidden();
+  const readout = page.locator(".editor-statusbar-readout");
+  await expect(readout).toHaveText("2 layers · 20 × 40");
 
   // Dot, 10 × 10 at 5, 8, goes 20 left, 15 past the edge: the canvas grows
   // to 35 × 40 and every layer moves 15 right, Side drawn where it was.
@@ -695,9 +692,11 @@ test("switches to Infinite mode from ⋮, grows as a layer is dragged past its e
   expect(await sharp(picture).metadata()).toMatchObject({ width: 35, height: 40 });
   expectNear(await sample(picture, points), drawn, "the PNG");
 
-  await more.click();
-  await infiniteMode.click();
+  await expect(readout).toHaveText("2 layers · 35 × 40");
+  await readout.click();
+  await expect(infinite).toBeFocused();
+  await infinite.click();
   await expect.poll(text, { timeout: 10_000 }).not.toContain("data-extent");
   expect(await text()).toContain('data-width="35" data-height="40"');
-  await expect(readout).toHaveText("2 layers · 35 × 40");
+  await expect(width).toBeVisible();
 });
