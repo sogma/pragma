@@ -489,6 +489,53 @@ describe("editor area", () => {
     installed.dispose();
   });
 
+  // The Reveal commands as their views register them: each takes its own root.
+  it("opens a node chip's file or folder three ways, then reveals it where it sits", async () => {
+    const { tabs, workspace, area, commands, menus } = await setup();
+    const { galleryPane } = await import("../../web/view/panes/galleryPane.ts");
+    galleryPane({
+      commands,
+      menus,
+      contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
+      treeActions: { draggedPaths: vi.fn(), dropInto: vi.fn(), createItems: vi.fn(() => []) },
+      tabs: () => tabs,
+      dialog: vi.fn(),
+      formats: testFormats(),
+    });
+    const inLibrary = (arg: unknown) => JSON.stringify(arg).includes('"lib:');
+    commands.register({
+      id: "space.reveal",
+      label: "Reveal in space",
+      when: (_, arg) => !inLibrary(arg),
+      run: vi.fn(),
+    });
+    commands.register({
+      id: "library.show",
+      label: "Reveal in library",
+      when: (_, arg) => inLibrary(arg),
+      run: vi.fn(),
+    });
+    await tabs.openEntry("a.md");
+    const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
+    const rows = (arg: unknown) => menus.resolve(CHIP_MENU, context, arg).map((item) => [item.label, item.command]);
+    expect(rows({ file: "b.md" })).toEqual([
+      ["Open", "editor.open"],
+      ["Open in new tab", "editor.openInNewTab"],
+      ["Open to the side", "editor.openToSide"],
+      ["Reveal in space", "space.reveal"],
+    ]);
+    expect(rows({ file: "tools/make.applet.html" }).slice(3, 5)).toEqual([
+      ["Edit on the side", "editor.editToSide"],
+      ["Reveal in space", "space.reveal"],
+    ]);
+    expect(rows({ folder: "lib:refs/shots" })).toEqual([
+      ["Open", "gallery.openFolder"],
+      ["Open in new tab", "gallery.openFolderInNewTab"],
+      ["Open to the side", "gallery.openFolderToSide"],
+      ["Reveal in library", "library.show"],
+    ]);
+  });
+
   it("offers a tab's Rename as its tree row's, the name typed in a dialog", async () => {
     const prompt = vi.fn(async () => "c");
     const harness = await setup(splitSetting(), { prompt } as unknown as DialogService);

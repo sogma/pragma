@@ -817,14 +817,12 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     when: (_, arg) => chipClearOf(arg) !== undefined,
     run: (_, arg) => chipClearOf(arg)?.(),
   });
-  // Nothing here opens in the current tab, as a link's Open does: that
-  // would put the file or folder in the Flow's place.
+  // A chip's click opens nothing, so its menu names no clicks.
   deps.menus.register(CHIP_MENU, [
-    { command: "editor.openInNewTab", group: "open", glyph: TAB },
-    { command: "editor.openToSide", group: "open", glyph: SIDE },
+    ...opens,
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
-    { command: "gallery.openFolderInNewTab", group: "open", glyph: TAB },
-    { command: "gallery.openFolderToSide", group: "open", glyph: SIDE },
+    { command: "space.reveal", group: "show", glyph: SPACE },
+    { command: "library.show", group: "show", glyph: LIBRARY },
     copyPathItem({ group: "copy", icons: true }),
     { command: CLEAR_CHIP, group: "clear", glyph: CLOSE },
   ]);
