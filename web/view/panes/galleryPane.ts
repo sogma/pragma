@@ -26,7 +26,7 @@ import {
   parseRootedPath,
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
-import { documentTypeFor, hasKnownKind } from "../../../src/protocol/types.ts";
+import { documentTypeFor, hasKnownKind, isCanvasFile } from "../../../src/protocol/types.ts";
 import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipFactsResponse,
@@ -228,7 +228,7 @@ function tileFrame(icon: EntryIcon): HTMLElement {
 interface ThumbnailSource {
   path: string;
   version: string;
-  kind: "image" | "svg" | "video";
+  kind: "image" | "svg" | "video" | "canvas";
   thumbnail: boolean;
 }
 
@@ -661,9 +661,10 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
         );
       };
       const thumbnailKind = source.kind;
-      if (thumbnailKind === "svg") {
+      if (thumbnailKind === "svg" || thumbnailKind === "canvas") {
         img.addEventListener("error", () => on.failed("image"), { once: true });
-        img.src = deps.rawFileUrl(source.path);
+        img.src =
+          thumbnailKind === "svg" ? deps.rawFileUrl(source.path) : deps.canvasPictureUrl(source.path, source.version);
       } else if (!source.thumbnail) make(thumbnailKind);
       else {
         img.addEventListener("error", () => make(thumbnailKind), { once: true });
@@ -727,7 +728,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       tile.classList.add("has-page");
       const shown = entry.notePicture;
       if (picture && shown) {
-        const pictureKind = previewKind(shown.path) === "svg" ? "svg" : "image";
+        const pictureKind = isCanvasFile(shown.path) ? "canvas" : previewKind(shown.path) === "svg" ? "svg" : "image";
         // A picture that can't be shown leaves the page its text.
         showThumbnail(
           picture,

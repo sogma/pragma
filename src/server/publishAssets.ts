@@ -11,12 +11,21 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { PublishNote } from "../protocol/api.ts";
 import { applyReferenceEdits, findMarkdownReferences, type MarkdownReference } from "../protocol/markdownLinks.ts";
+import { isPrivateContent } from "../protocol/privacy.ts";
 import { type PublisherConnection, putSogmaFileBytes, type SogmaFile, stageSogmaFile } from "../protocol/publisher.ts";
 import { resolveFileReference } from "../protocol/relativeReference.ts";
 import { dirnameOf, hasPathScheme, isLibraryPath } from "../protocol/rootedPath.ts";
-import { extensionForMediaType, imageMediaTypeForPath, rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import {
+  extensionForMediaType,
+  imageMediaTypeForPath,
+  isCanvasFile,
+  rasterImageMediaTypeForPath,
+  splitDocumentName,
+} from "../protocol/types.ts";
+import { canvasPicture, findCanvas, pictureImages, UndrawableCanvas } from "./canvasPicture.ts";
+import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { inlinePicture } from "./imageProcessor.ts";
-import { PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
+import { PathAccessError, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 
 /** The publisher's ceiling for an image, which is lower than its ceiling for
  * a file because the image pipeline has its own input limit. The publisher's
@@ -57,11 +66,12 @@ export interface PublishImage {
   mimeType: string;
   bytes: Uint8Array<ArrayBuffer>;
   references: MarkdownReference[];
-  /** Outside the site folder, which is the published tree. Allowed, and
-   * named in the result so a user is told which files leave the site by
-   * being published rather than finding out from the live page. A library
-   * file is always outside. */
-  outsideSite: boolean;
+  /** The files it carries from outside the site folder, which is the
+   * published tree: its own, and a canvas's the images its picture draws.
+   * Allowed, and named in the result so a user is told which files leave
+   * the site by being published rather than finding out from the live page.
+   * A library file is always outside. */
+  outside: string[];
 }
 
 export type CollectImagesResult =
@@ -73,29 +83,22 @@ export type CollectImagesResult =
 // never resolved against the space, where it would upload the wrong file.
 const WEB_URL = /^https?:/i;
 
+type PublishableRead =
+  | { ok: true; filename: string; mimeType: string; bytes: Uint8Array<ArrayBuffer>; sha256: string }
+  | { ok: false; reason: string; fatal?: boolean };
+
 /** Reads one image — a space path, or a `lib:` path into a library — as the
  * publisher will take it, or says why it can't be sent. `fatal` marks the one
  * refusal that stops a whole publish — an image over the size ceiling —
  * rather than leaving an embed as written. The publisher takes no AVIF, so
  * one goes as a WebP, named for it. */
-export async function readPublishableImage(
-  spaceRoot: string,
-  spacePath: string,
-): Promise<
-  | { ok: true; filename: string; mimeType: string; bytes: Uint8Array<ArrayBuffer>; sha256: string }
-  | { ok: false; reason: string; fatal?: boolean }
-> {
+export async function readPublishableImage(spaceRoot: string, spacePath: string): Promise<PublishableRead> {
   const mimeType = imageMediaTypeForPath(spacePath);
   if (!mimeType) return { ok: false, reason: "not an image Pragma recognizes" };
 
-  let absolute: string;
-  try {
-    absolute = resolveHeldPath(spaceRoot, spacePath, "read").filePath;
-  } catch (error) {
-    if (error instanceof PathAccessError) return { ok: false, reason: error.message };
-    throw error;
-  }
-  if (!existsSync(absolute)) return { ok: false, reason: "the file is missing" };
+  const held = heldFile(spaceRoot, spacePath);
+  if (!held.ok) return held;
+  const absolute = held.resolved.filePath;
 
   const raster = rasterImageMediaTypeForPath(spacePath);
   let sent: { mediaType: string; data: Uint8Array } = { mediaType: mimeType, data: await readFile(absolute) };
@@ -108,11 +111,62 @@ export async function readPublishableImage(
     }
   }
 
-  // Copied out of the Buffer `readFile` hands back rather than passed
-  // along: a Buffer's backing store is wider than a request body accepts,
-  // so sending one directly does not compile. The copy costs about a
-  // millisecond per megabyte and is what keeps the upload untyped-cast-free.
-  const bytes = new Uint8Array(sent.data);
+  const name = path.basename(spacePath);
+  const filename =
+    sent.mediaType === mimeType ? name : `${path.parse(name).name}.${extensionForMediaType(sent.mediaType)}`;
+  return publishable(spacePath, filename, sent.mediaType, sent.data);
+}
+
+/** Reads the canvas at `spacePath` as the publisher takes it: its flattened
+ * picture, a PNG named for the canvas, with the images that picture draws.
+ * A private canvas is left as written, since a private note can't be
+ * published either. */
+async function readPublishableCanvas(
+  spaceRoot: string,
+  spacePath: string,
+  store: CanvasPictureStore,
+): Promise<PublishableRead & { drawn?: string[] }> {
+  const held = heldFile(spaceRoot, spacePath);
+  if (!held.ok) return held;
+  const { filePath, rootDir } = held.resolved;
+  if (isPrivateContent(filePath, await readFile(filePath, "utf8")))
+    return { ok: false, reason: "the canvas is private" };
+  const found = await findCanvas(spaceRoot, spacePath, filePath);
+  if (!found) return { ok: false, reason: "not a canvas Pragma can read" };
+  let data: Uint8Array;
+  try {
+    data = await canvasPicture(found, rootDir, filePath, store);
+  } catch (error) {
+    if (error instanceof UndrawableCanvas)
+      return { ok: false, reason: `it can't be drawn. ${error.detail.replace(/\.$/, "")}` };
+    throw error;
+  }
+  const filename = `${splitDocumentName(path.basename(spacePath)).stem}.png`;
+  return { ...publishable(spacePath, filename, "image/png", data), drawn: pictureImages(found) };
+}
+
+// The file a path names in the space or a located library, when it is there.
+function heldFile(
+  spaceRoot: string,
+  spacePath: string,
+): { ok: true; resolved: ResolvedRootedPath } | { ok: false; reason: string } {
+  let resolved: ResolvedRootedPath;
+  try {
+    resolved = resolveHeldPath(spaceRoot, spacePath, "read");
+  } catch (error) {
+    if (error instanceof PathAccessError) return { ok: false, reason: error.message };
+    throw error;
+  }
+  if (!existsSync(resolved.filePath)) return { ok: false, reason: "the file is missing" };
+  return { ok: true, resolved };
+}
+
+// Copied out of the Buffer a read hands back rather than passed along: a
+// Buffer's backing store is wider than a request body accepts, so sending
+// one directly does not compile. The copy costs about a millisecond per
+// megabyte and is what keeps the upload untyped-cast-free.
+function publishable(spacePath: string, filename: string, mimeType: string, data: Uint8Array): PublishableRead {
+  const bytes = new Uint8Array(data);
   if (bytes.byteLength > MAX_PUBLISHED_IMAGE_BYTES) {
     return {
       ok: false,
@@ -122,17 +176,14 @@ export async function readPublishableImage(
         `${describeSize(MAX_PUBLISHED_IMAGE_BYTES)} the publisher accepts for images.`,
     };
   }
-  const name = path.basename(spacePath);
-  const filename =
-    sent.mediaType === mimeType ? name : `${path.parse(name).name}.${extensionForMediaType(sent.mediaType)}`;
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  return { ok: true, filename, mimeType: sent.mediaType, bytes, sha256 };
+  return { ok: true, filename, mimeType, bytes, sha256 };
 }
 
 /** Finds every image embed in `markdown`, resolves each to a file in the
- * space or a library, and reads the bytes it will upload. A library is read
- * one embedded file at a time, never listed: the embed is the author naming
- * that file for the page.
+ * space or a library, and reads the bytes it will upload, a canvas's being
+ * its flattened picture. A library is read one embedded file at a time,
+ * never listed: the embed is the author naming that file for the page.
  *
  * `markdown` must be the exact string that gets sent, because the spans this
  * returns are offsets into it.
@@ -142,6 +193,7 @@ export async function collectPublishImages(
   relativeFilePath: string,
   siteDir: string,
   markdown: string,
+  canvasPictures: CanvasPictureStore,
 ): Promise<CollectImagesResult> {
   const documentDir = dirnameOf(relativeFilePath);
   const byDigest = new Map<string, PublishImage>();
@@ -168,13 +220,16 @@ export async function collectPublishImages(
       continue;
     }
 
-    const read = await readPublishableImage(spaceRoot, spacePath);
+    const read: PublishableRead & { drawn?: string[] } = isCanvasFile(spacePath)
+      ? await readPublishableCanvas(spaceRoot, spacePath, canvasPictures)
+      : await readPublishableImage(spaceRoot, spacePath);
     if (!read.ok) {
       if (read.fatal) return { ok: false, message: read.reason };
       skipped.push({ raw, reason: read.reason });
       continue;
     }
     const { filename, mimeType, bytes, sha256 } = read;
+    const carried = [spacePath, ...(read.drawn ?? [])];
     const existing = byDigest.get(sha256);
     if (existing) {
       existing.references.push(reference);
@@ -188,7 +243,7 @@ export async function collectPublishImages(
       mimeType,
       bytes,
       references: [reference],
-      outsideSite: isLibraryPath(spacePath) || (siteDir !== "" && !spacePath.startsWith(`${siteDir}/`)),
+      outside: carried.filter((each) => isLibraryPath(each) || (siteDir !== "" && !each.startsWith(`${siteDir}/`))),
     });
   }
 
@@ -307,13 +362,10 @@ export function describeImageNotes(images: PublishImage[], skipped: SkippedEmbed
     text: `Left "${entry.raw}" as written: ${entry.reason}.`,
   }));
 
-  const outside = images.filter((image) => image.outsideSite);
+  const outside = [...new Set(images.flatMap((image) => image.outside))];
   if (outside.length > 0) {
     const count = outside.length === 1 ? "1 image" : `${outside.length} images`;
-    notes.push({
-      level: "info",
-      text: `Published ${count} from outside the site folder: ${outside.map((image) => image.spacePath).join(", ")}.`,
-    });
+    notes.push({ level: "info", text: `Published ${count} from outside the site folder: ${outside.join(", ")}.` });
   }
   return notes;
 }

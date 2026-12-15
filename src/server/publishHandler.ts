@@ -21,6 +21,7 @@ import {
   updateSogmaDocument,
 } from "../protocol/publisher.ts";
 import { splitDocumentName } from "../protocol/types.ts";
+import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { writeDocument } from "./history.ts";
 import { collectPublishImages, describeImageNotes, rewriteImageEmbeds, uploadPublishImages } from "./publishAssets.ts";
 import { resolvePublisherSchemas } from "./publisherSchemas.ts";
@@ -109,6 +110,7 @@ async function ensurePublishedParent(
   publisher: PublisherConnection,
   relativeFilePath: string,
   siteDir: string,
+  canvasPictures: CanvasPictureStore,
 ): Promise<ParentResult> {
   const parentPath = parentIndexPath(relativeFilePath, siteDir);
   if (!parentPath) return { ok: true };
@@ -126,7 +128,7 @@ async function ensurePublishedParent(
     await writeFileAtomic(absolute, `# ${path.posix.basename(path.posix.dirname(parentPath))}\n`);
   }
 
-  const published = await runPublish(spaceRoot, publisher, sectionIndex);
+  const published = await runPublish(spaceRoot, publisher, sectionIndex, canvasPictures);
   if (!published.ok) {
     return {
       ok: false,
@@ -148,6 +150,7 @@ export async function runPublish(
   spaceRoot: string,
   publisher: PublisherConnection,
   relativeFilePath: string,
+  canvasPictures: CanvasPictureStore,
 ): Promise<PublishResult> {
   // A publish writes the document's id back into it, so its path goes
   // through the write doorway, which refuses one under a dot-prefixed folder.
@@ -222,7 +225,7 @@ export async function runPublish(
 
   const parent: ParentResult = isHomePage
     ? { ok: true }
-    : await ensurePublishedParent(spaceRoot, publisher, relativeFilePath, target.siteDir);
+    : await ensurePublishedParent(spaceRoot, publisher, relativeFilePath, target.siteDir, canvasPictures);
   if (!parent.ok) return parent;
 
   // Images travel first, and the document carries references to them. A
@@ -233,7 +236,7 @@ export async function runPublish(
   // Collected against `markdown`, not `body`: the spans are offsets into
   // whichever string gets rewritten, and the title lift above has already
   // moved everything after the leading heading.
-  const collected = await collectPublishImages(spaceRoot, relativeFilePath, target.siteDir, markdown);
+  const collected = await collectPublishImages(spaceRoot, relativeFilePath, target.siteDir, markdown, canvasPictures);
   if (!collected.ok) return { ok: false, message: collected.message, status: 400 };
 
   const uploaded = await uploadPublishImages(publisher, target.site.id, collected.images);

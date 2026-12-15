@@ -831,7 +831,8 @@ describe("the gallery pane", () => {
 
   // A note draws as a page of its opening, with the first picture it embeds
   // across the top: the host's thumbnail where it holds one, else one made
-  // here, and an SVG as itself. A note with neither keeps its icon.
+  // here, an SVG as itself and a canvas as its flattened picture. A note
+  // with neither keeps its icon.
   it("draws a note as a page of its opening under its first picture", async () => {
     const picture = (path: string, version: string, thumbnail: boolean) => ({ path, version, thumbnail });
     const { pane, deps } = setup([
@@ -839,6 +840,7 @@ describe("the gallery pane", () => {
       file("cast.md", { excerpt: "The lead.", notePicture: picture("lib:footage/pics/lina.png", "3-9", true) }),
       file("board.md", { notePicture: picture("lib:footage/new.png", "4-1", false) }),
       file("logo.md", { notePicture: picture("lib:footage/mark.svg", "5-1", false) }),
+      file("poster.md", { notePicture: picture("art/poster.canvas.html", "c0ffee", false) }),
       file("empty.md"),
     ]);
     await open(pane);
@@ -860,6 +862,8 @@ describe("the gallery pane", () => {
     expect(pictureOf("board")?.getAttribute("src")).toBe("blob:made");
     expect(pictureOf("board")?.draggable).toBe(false);
     expect(pictureOf("logo")?.getAttribute("src")).toBe("/raw?path=lib:footage/mark.svg");
+    // A canvas shows its flattened picture, at the version listed.
+    expect(pictureOf("poster")?.getAttribute("src")).toBe("/picture?path=art/poster.canvas.html&v=c0ffee");
 
     const empty = tileNamed(pane, "empty");
     expect(empty.classList.contains("has-page")).toBe(false);

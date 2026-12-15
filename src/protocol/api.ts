@@ -399,8 +399,9 @@ export interface FolderEntry {
   canvasPicture?: string;
 }
 
-/** A picture file a note embeds, with what its tile needs to show it: the
- * version its thumbnail is kept under, and whether the host holds one. */
+/** A picture file or a canvas a note embeds, with what its tile needs to
+ * show it: the version its thumbnail, or the canvas's flattened picture, is
+ * kept under, and whether the host holds a thumbnail. */
 export interface NotePicture {
   path: string;
   version: string;

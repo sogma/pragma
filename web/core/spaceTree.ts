@@ -24,17 +24,25 @@ import {
   type RootedPath,
 } from "../../src/protocol/rootedPath.ts";
 import { isAgentsFile, rootedScopeOf, type ScopeFolders } from "../../src/protocol/scopes.ts";
-import { type DocumentType, documentTypeFor, imageMediaTypeForPath, isMarkdownFile } from "../../src/protocol/types.ts";
+import {
+  type DocumentType,
+  documentTypeFor,
+  imageMediaTypeForPath,
+  isCanvasFile,
+  isMarkdownFile,
+} from "../../src/protocol/types.ts";
 import { createWorldIndex, resolveWorldName, worldFolder } from "../../src/protocol/worldNames.ts";
 import type { PathNames } from "../lib/pathLabel.ts";
 import type { LinkLead } from "../markdownRender.ts";
 import {
+  canvasPictureUrl,
   fetchLibraryPaths,
   fetchLibraryTree,
   fetchSpacePaths,
   fetchSpacePresets,
   fetchTree,
   type RootPathsResponse,
+  rawFileUrl,
   type SpaceTreeNode,
 } from "./apiClient.ts";
 import { ownSortOf } from "./folderOrder.ts";
@@ -470,7 +478,8 @@ export function readingResolvers(docPath: string) {
 
 /** The same for text read as a document in the folder `docDir` reads it,
  * `""` being the space root. A wikilink into a root whose listing is still
- * to land is pending: neither a link nor missing until the listing lands. */
+ * to land is pending: neither a link nor missing until the listing lands.
+ * An embedded canvas shows its flattened picture. */
 export function readingResolversIn(docDir: string) {
   const found = (written: string, form: PathForm) => linkTarget(resolveWrittenPath(docDir, written, form, pathIndexOf));
   const markdown = (href: string) => found(href, "markdown") ?? resolveFileReference(docDir, href);
@@ -478,9 +487,9 @@ export function readingResolversIn(docDir: string) {
   return {
     image(href: string): string | undefined {
       const path = markdown(href);
-      return path !== undefined && imageMediaTypeForPath(path)
-        ? `/api/file/raw?path=${encodeURIComponent(path)}`
-        : undefined;
+      if (path === undefined) return undefined;
+      if (isCanvasFile(path)) return canvasPictureUrl(path);
+      return imageMediaTypeForPath(path) ? rawFileUrl(path) : undefined;
     },
     link: (href: string) => (href.startsWith("#") ? undefined : markdown(href)),
     wikilink: (target: string) => found(target, "wikilink"),

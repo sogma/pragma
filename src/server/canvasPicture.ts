@@ -62,9 +62,11 @@ export interface FoundCanvas {
 
 /** A canvas that can't be drawn at all, saying why. */
 export class UndrawableCanvas extends Error {
+  readonly detail: string;
   constructor(detail: string) {
     super(`This canvas can't be drawn: ${detail}`);
     this.name = "UndrawableCanvas";
+    this.detail = detail;
   }
 }
 
@@ -122,7 +124,13 @@ export async function drawCanvasFor(
   if (!found) return undefined;
   for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
   const data = await canvasPicture(found, rootDir, filePath, store);
-  return { data, images: drawnLayers(found).map(({ image }) => image.path) };
+  return { data, images: pictureImages(found) };
+}
+
+/** The rooted paths of the images the found canvas's picture draws, top
+ * first. */
+export function pictureImages(found: FoundCanvas): string[] {
+  return drawnLayers(found).map(({ image }) => image.path);
 }
 
 // The layers the picture holds: each drawn one whose image is there. A hidden

@@ -55,7 +55,7 @@ function refusalStatus(error: unknown): 400 | 403 | 404 {
 
 const isTextOrAbsent = (value: unknown) => value === undefined || typeof value === "string";
 
-export function mountPublishingRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountPublishingRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
   // Publishers (docs/publishing.md): the same shape as /api/providers, but
   // with their own config field and credential kind, so a publisher's key
   // never collides with a model provider's of the same id.
@@ -260,7 +260,7 @@ export function mountPublishingRoutes(app: Hono, { spaceRoot }: RouteContext): v
       const resolved = await requirePublisher(resolveSiteForPath(spaceRoot, body.path)?.site.publisherId);
       if (!resolved.ok) return c.json<ErrorBody>({ message: resolved.message, need: resolved.need }, 400);
 
-      const result = await runPublish(spaceRoot, resolved.publisher, body.path);
+      const result = await runPublish(spaceRoot, resolved.publisher, body.path, canvasPictures);
       if (!result.ok) return c.json({ message: result.message }, result.status);
       return c.json<PublishDocumentResponse>({
         id: result.document.id,

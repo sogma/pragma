@@ -113,6 +113,32 @@ describe("a canvas's flattened picture", () => {
   });
 });
 
+describe("a note that embeds a canvas", () => {
+  it("lists the canvas as its tile's picture, under the picture's version", async () => {
+    const listed = async () => {
+      const response = await app.request(`/api/space/folder?path=${encodeURIComponent("projects")}`);
+      const { entries } = (await response.json()) as FolderListingResponse;
+      return entries.find((entry) => entry.name === "cast.md")?.notePicture;
+    };
+    await put("art/beach.png", await solid("#ff0000"));
+    await put(
+      "projects/poster.canvas.html",
+      newCanvasHtml(
+        { width: 4, height: 4, layers: [{ name: "Beach", src: "../art/beach.png", x: 0, y: 0, opacity: 1 }] },
+        "projects/poster.canvas.html",
+      ),
+    );
+    await put("projects/cast.md", "# Cast\n\n![Poster](poster.canvas.html)\n");
+    const version = await listedVersion("projects", "poster.canvas.html");
+    expect(await listed()).toEqual({ path: "projects/poster.canvas.html", version, thumbnail: false });
+
+    await put("art/beach.png", await solid("#0000ff", 5, 5));
+    const next = await listedVersion("projects", "poster.canvas.html");
+    expect(next).not.toBe(version);
+    expect((await listed())?.version).toBe(next);
+  });
+});
+
 describe("an open canvas", () => {
   const poster = (layers: { name: string; src: string; opacity?: number }[]) =>
     newCanvasHtml(

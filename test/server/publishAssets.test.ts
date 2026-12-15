@@ -1,6 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { type CanvasImageLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import type { MetadataEntry } from "../../src/protocol/types.ts";
+import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import {
   collectPublishImages,
   describeImageNotes,
@@ -31,8 +35,10 @@ async function space(files: Record<string, string | Buffer>): Promise<string> {
   return root;
 }
 
+const pictures = () => createDiskCanvasPictureStore(tempDir("pragma-publish-pictures-"));
+
 async function collect(root: string, docPath: string, siteDir: string, markdown: string) {
-  const result = await collectPublishImages(root, docPath, siteDir, markdown);
+  const result = await collectPublishImages(root, docPath, siteDir, markdown, pictures());
   if (!result.ok) throw new Error(`expected collecting to succeed: ${result.message}`);
   return result;
 }
@@ -131,7 +137,7 @@ describe("collecting the images a publish has to upload", () => {
     expect(images[0]).toMatchObject({
       spacePath: "lib:shots/stills/hero.png",
       filename: "hero.png",
-      outsideSite: true,
+      outside: ["lib:shots/stills/hero.png"],
     });
   });
 
@@ -186,7 +192,7 @@ describe("collecting the images a publish has to upload", () => {
   it("refuses the whole publish when one image is over the image limit", async () => {
     const root = await space({ "blog/post.md": "", "blog/huge.png": Buffer.alloc(10 * 1024 * 1024 + 1) });
 
-    const result = await collectPublishImages(root, "blog/post.md", "blog", "![H](huge.png)");
+    const result = await collectPublishImages(root, "blog/post.md", "blog", "![H](huge.png)", pictures());
 
     expect(result.ok).toBe(false);
     // Names the file, its size and the ceiling. The size rounds up, so a
@@ -209,7 +215,7 @@ describe("collecting the images a publish has to upload", () => {
 
     const { images } = await collect(root, "blog/post.md", "blog", "![Hero](../media/hero.png)");
 
-    expect(images[0]).toMatchObject({ spacePath: "media/hero.png", outsideSite: true });
+    expect(images[0]).toMatchObject({ spacePath: "media/hero.png", outside: ["media/hero.png"] });
   });
 
   it("counts nothing as outside when the site is the space root", async () => {
@@ -217,7 +223,78 @@ describe("collecting the images a publish has to upload", () => {
 
     const { images } = await collect(root, "post.md", "", "![Hero](media/hero.png)");
 
-    expect(images[0].outsideSite).toBe(false);
+    expect(images[0].outside).toEqual([]);
+  });
+});
+
+describe("publishing a note that embeds a canvas", () => {
+  const solid = (background: string) =>
+    sharp({ create: { width: 2, height: 2, channels: 4, background } })
+      .png()
+      .toBuffer();
+  const layer = (src: string): CanvasImageLayer => ({ name: src, src, x: 0, y: 0, opacity: 1 });
+  const canvas = (canvasPath: string, layers: CanvasImageLayer[], size = 4, metadata: MetadataEntry[] = []) =>
+    newCanvasHtml({ width: size, height: size, layers, metadata }, canvasPath);
+
+  it("sends the canvas as its flattened picture, a PNG named for it", async () => {
+    const root = await space({
+      "blog/post.md": "",
+      "blog/red.png": await solid("#ff0000"),
+      "blog/poster.canvas.html": canvas("blog/poster.canvas.html", [layer("red.png")]),
+    });
+    isolateConfig();
+
+    const { images, skipped } = await collect(root, "blog/post.md", "blog", "![Poster](poster.canvas.html)");
+
+    expect(skipped).toEqual([]);
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({
+      spacePath: "blog/poster.canvas.html",
+      filename: "poster.png",
+      mimeType: "image/png",
+      outside: [],
+    });
+    const { data, info } = await sharp(Buffer.from(images[0].bytes)).raw().toBuffer({ resolveWithObject: true });
+    expect([info.format, info.width, info.height]).toEqual(["raw", 4, 4]);
+    expect([...data.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
+  });
+
+  it("names the images the canvas draws from outside the site folder", async () => {
+    const root = await space({
+      "blog/post.md": "",
+      "media/red.png": await solid("#ff0000"),
+      "blog/poster.canvas.html": canvas("blog/poster.canvas.html", [layer("/media/red.png")]),
+    });
+    isolateConfig();
+    const { images, skipped } = await collect(root, "blog/post.md", "blog", "![Poster](poster.canvas.html)");
+
+    expect(images[0].outside).toEqual(["media/red.png"]);
+    expect(describeImageNotes(images, skipped)).toEqual([
+      { level: "info", text: "Published 1 image from outside the site folder: media/red.png." },
+    ]);
+  });
+
+  it("leaves a private canvas, and one that can't be drawn, as written", async () => {
+    const root = await space({
+      "blog/post.md": "",
+      "blog/red.png": await solid("#ff0000"),
+      "blog/secret.canvas.html": canvas("blog/secret.canvas.html", [layer("red.png")], 4, [
+        { key: "visibility", values: ["private"] },
+      ]),
+      "blog/huge.canvas.html": canvas("blog/huge.canvas.html", [layer("red.png")], 20000),
+    });
+    isolateConfig();
+    const markdown = "![S](secret.canvas.html) ![H](huge.canvas.html)";
+    const { images, skipped } = await collect(root, "blog/post.md", "blog", markdown);
+
+    expect(images).toEqual([]);
+    expect(describeImageNotes(images, skipped)).toEqual([
+      { level: "warn", text: 'Left "secret.canvas.html" as written: the canvas is private.' },
+      {
+        level: "warn",
+        text: 'Left "huge.canvas.html" as written: it can\'t be drawn. At 20000 × 20000 pixels it is too large.',
+      },
+    ]);
   });
 });
 

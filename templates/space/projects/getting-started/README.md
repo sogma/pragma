@@ -22,6 +22,10 @@ Open [[sample-scene]], select a sentence or two in the story, and click **Tighte
 
 Open [[poster.canvas.html|Poster]], a canvas of three images. Each layer links an image in `images/` rather than copying it, so replacing `images/sky.jpg` changes the poster too. Drag a layer on the canvas to move it, or a corner of the selected layer to scale it. The birds are a vector image, `images/birds.svg`, so they stay sharp at any size. In the inspector's **Layers** tab, drag a row to change the order or into a group, click a row's eye to hide its layer, or right-click a row to rename, duplicate or delete it. Select a layer to set its blend mode, opacity, position and size, or click **+** to add an image or a group. The sun sits in the Light group in Screen mode, lightening the sky beneath it; set the group's **Mode** to **Isolated** and the sun no longer blends with the sky. `⋮` › **Canvas size…** changes its size, keeping each layer where the anchor says, and **Export as PNG…** saves the picture as an image of its own.
 
+A note embeds a canvas the way it embeds an image, and shows it as one picture:
+
+![Poster](poster.canvas.html)
+
 ## Files in this example
 
 - [[writing-prompts.table.html]]: a Table of story starters you can edit.

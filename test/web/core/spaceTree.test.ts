@@ -321,6 +321,8 @@ describe("resolving a written path", () => {
     expect(resolvers.link("gone.md")).toBe("projects/gone.md");
     expect(resolvers.image("photo.png")).toBe("/api/file/raw?path=projects%2Fphoto.png");
     expect(resolvers.image("a.md")).toBeUndefined();
+    // A canvas embeds as its flattened picture.
+    expect(resolvers.image("poster.canvas.html")).toBe("/api/canvas/picture?path=projects%2Fposter.canvas.html");
   });
 
   it("gives a link no page shows a hint: its file's path, its web address, or what isn't found", async () => {

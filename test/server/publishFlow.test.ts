@@ -2,11 +2,14 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import type { PublisherConnection } from "../../src/protocol/publisher.ts";
+import { type CanvasPictureStore, createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { runPublish } from "../../src/server/publishHandler.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
-import { tempDir } from "../support/isolation.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 // The whole publish, end to end, against a stand-in for the service: images
 // staged and uploaded, the body rewritten to what came back, the file on disk
@@ -199,8 +202,11 @@ async function startStub(): Promise<Stub> {
 }
 
 let stub: Stub;
+let pictures: CanvasPictureStore;
+
 beforeEach(async () => {
   stub = await startStub();
+  pictures = createDiskCanvasPictureStore(tempDir("pragma-publish-pictures-"));
 });
 
 afterEach(async () => {
@@ -231,13 +237,35 @@ describe("publishing a document that embeds images", () => {
       "blog/hero.png": PNG,
     });
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok).toBe(true);
     expect(stub.staged).toHaveLength(1);
     expect(stub.staged[0].bytes?.equals(PNG)).toBe(true);
     expect(stub.documents[0].content).toBe("Before\n\n![Hero](asset:pub0)\n\nAfter\n");
     expect(stub.documents[0].content_format).toBe("markdown");
+  });
+
+  it("uploads an embedded canvas as its flattened picture", async () => {
+    const red = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#ff0000" } })
+      .png()
+      .toBuffer();
+    const canvasPath = "blog/poster.canvas.html";
+    const layers = [{ name: "Red", src: "red.png", x: 0, y: 0, opacity: 1 }];
+    const root = await space({
+      "blog/_site.json": siteFile,
+      "blog/post.md": "# A post\n\n![Poster](poster.canvas.html)\n",
+      "blog/red.png": red,
+      [canvasPath]: newCanvasHtml({ width: 3, height: 2, layers }, canvasPath),
+    });
+    isolateConfig();
+
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
+
+    expect(result.ok).toBe(true);
+    expect(stub.staged.map((file) => file.filename)).toEqual(["poster.png"]);
+    expect(await sharp(stub.staged[0].bytes).metadata()).toMatchObject({ format: "png", width: 3, height: 2 });
+    expect(stub.documents[0].content).toBe("![Poster](asset:pub0)\n");
   });
 
   it("leaves the document on disk holding its own relative embed", async () => {
@@ -247,7 +275,7 @@ describe("publishing a document that embeds images", () => {
       "blog/hero.png": PNG,
     });
 
-    await runPublish(root, publisher(), "blog/post.md");
+    await runPublish(root, publisher(), "blog/post.md", pictures);
 
     const onDisk = await readFile(path.join(root, "blog/post.md"), "utf8");
     expect(onDisk).toContain("![Hero](hero.png)");
@@ -264,7 +292,7 @@ describe("publishing a document that embeds images", () => {
       "blog/other.png": OTHER_PNG,
     });
 
-    await runPublish(root, publisher(), "blog/post.md");
+    await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(stub.staged).toHaveLength(2);
     const sent = stub.documents[0].content as string;
@@ -278,8 +306,8 @@ describe("publishing a document that embeds images", () => {
       "blog/hero.png": PNG,
     });
 
-    await runPublish(root, publisher(), "blog/post.md");
-    await runPublish(root, publisher(), "blog/post.md");
+    await runPublish(root, publisher(), "blog/post.md", pictures);
+    await runPublish(root, publisher(), "blog/post.md", pictures);
 
     // Staged both times, because that is how the site is asked whether it
     // already holds these bytes — but uploaded only on the first answer.
@@ -297,7 +325,7 @@ describe("publishing a document that embeds images", () => {
       "blog/post.md": "# A post\n\nJust words.\n",
     });
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok).toBe(true);
     expect(stub.staged).toEqual([]);
@@ -310,7 +338,7 @@ describe("publishing a document that embeds images", () => {
       "blog/post.md": "# A post\n\n![Gone](missing.png)\n",
     });
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok).toBe(true);
     if (result.ok)
@@ -331,7 +359,7 @@ describe("publishing a document that embeds images", () => {
       limitBytes: 4 * 1024 * 1024,
     };
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok).toBe(false);
     // The cap reported is the service's, read from `limit_bytes`, not this
@@ -349,7 +377,7 @@ describe("publishing a document that embeds images", () => {
       "blog/huge.png": Buffer.alloc(10 * 1024 * 1024 + 1),
     });
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok).toBe(false);
     // Nothing is sent when the page cannot go out whole.
@@ -365,7 +393,7 @@ describe("publishing a document inside a section", () => {
   it("creates and publishes a missing section index.md first, then parents the document under it", async () => {
     const root = await space({ "blog/_site.json": siteFile, "blog/News/first.md": post("First") });
 
-    const result = await runPublish(root, publisher(), "blog/News/first.md");
+    const result = await runPublish(root, publisher(), "blog/News/first.md", pictures);
 
     expect(result.ok).toBe(true);
     expect(sent()).toEqual([
@@ -380,7 +408,7 @@ describe("publishing a document inside a section", () => {
   it("publishes every missing level, outermost first", async () => {
     const root = await space({ "blog/_site.json": siteFile, "blog/posts/2026/first.md": post("First") });
 
-    await runPublish(root, publisher(), "blog/posts/2026/first.md");
+    await runPublish(root, publisher(), "blog/posts/2026/first.md", pictures);
 
     expect(sent()).toEqual([
       { slug: "posts", parent_id: undefined },
@@ -396,7 +424,7 @@ describe("publishing a document inside a section", () => {
       "blog/posts/first.md": post("First"),
     });
 
-    await runPublish(root, publisher(), "blog/posts/first.md");
+    await runPublish(root, publisher(), "blog/posts/first.md", pictures);
 
     expect((await readdir(path.join(root, "blog/posts"))).sort()).toEqual(["Index.md", "first.md"]);
     expect(stub.documents[0]).toMatchObject({ slug: "posts", title: "All posts" });
@@ -406,7 +434,7 @@ describe("publishing a document inside a section", () => {
   it("refuses a document under a dot-prefixed folder, sending and writing nothing", async () => {
     const root = await space({ "blog/_site.json": siteFile, "blog/.drafts/first.md": post("First") });
 
-    const result = await runPublish(root, publisher(), "blog/.drafts/first.md");
+    const result = await runPublish(root, publisher(), "blog/.drafts/first.md", pictures);
 
     expect(result).toMatchObject({ ok: false, status: 403 });
     expect(stub.documents).toEqual([]);
@@ -420,7 +448,7 @@ describe("publishing a document inside a section", () => {
       "blog/posts/first.md": post("First"),
     });
 
-    await runPublish(root, publisher(), "blog/posts/first.md");
+    await runPublish(root, publisher(), "blog/posts/first.md", pictures);
 
     expect(stub.documents[0]).toMatchObject({ slug: "posts", title: "All posts", content: "Intro.\n" });
     expect(stub.documents[1]).toMatchObject({ slug: "first", parent_id: "doc_1" });
@@ -434,7 +462,7 @@ describe("publishing a document inside a section", () => {
       "blog/three.md": "## Not a title\n\nBody.\n",
     });
 
-    for (const file of ["one", "two", "three"]) await runPublish(root, publisher(), `blog/${file}.md`);
+    for (const file of ["one", "two", "three"]) await runPublish(root, publisher(), `blog/${file}.md`, pictures);
 
     expect(stub.documents.map(({ title, content }) => ({ title, content }))).toEqual([
       { title: "The Forbidden [draft]", content: "Body.\n" },
@@ -450,7 +478,7 @@ describe("publishing a document inside a section", () => {
       "blog/posts/first.md": post("First"),
     });
 
-    await runPublish(root, publisher(), "blog/posts/first.md");
+    await runPublish(root, publisher(), "blog/posts/first.md", pictures);
 
     expect(sent()).toEqual([{ slug: "first", parent_id: "doc_posts" }]);
   });
@@ -462,7 +490,7 @@ describe("publishing a document inside a section", () => {
       "blog/posts/first.md": post("First"),
     });
 
-    const result = await runPublish(root, publisher(), "blog/posts/first.md");
+    const result = await runPublish(root, publisher(), "blog/posts/first.md", pictures);
 
     expect(result).toMatchObject({ ok: false, status: 400 });
     expect(stub.documents).toEqual([]);
@@ -476,8 +504,8 @@ describe("publishing a document inside a section", () => {
       "blog/posts/first.md": "---\nid: doc_first\n---\n\n# First\n",
     });
 
-    expect((await runPublish(root, publisher(), "blog/about.md")).ok).toBe(true);
-    expect((await runPublish(root, publisher(), "blog/posts/first.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/about.md", pictures)).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/posts/first.md", pictures)).ok).toBe(true);
 
     expect(sent()).toEqual([
       { slug: "about", parent_id: null },
@@ -491,7 +519,7 @@ describe("publishing a document inside a section", () => {
       "blog/Interviews/sasha.md": "---\nid: doc_sasha\n---\n\n# Sasha\n",
     });
 
-    const result = await runPublish(root, publisher(), "blog/Interviews/sasha.md");
+    const result = await runPublish(root, publisher(), "blog/Interviews/sasha.md", pictures);
 
     expect(result.ok).toBe(true);
     expect(sent()).toEqual([
@@ -511,8 +539,8 @@ describe("publishing a document's publication date", () => {
       "blog/stamp.md": "---\nid: doc_stamp\ndate: 2019-04-02T09:30:00+02:00\n---\n\n# Stamp\n",
     });
 
-    expect((await runPublish(root, publisher(), "blog/day.md")).ok).toBe(true);
-    expect((await runPublish(root, publisher(), "blog/stamp.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/day.md", pictures)).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/stamp.md", pictures)).ok).toBe(true);
 
     expect(sentDates()).toEqual(["2019-04-02", "2019-04-02T09:30:00+02:00"]);
   });
@@ -524,7 +552,7 @@ describe("publishing a document's publication date", () => {
       .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, "0"))
       .join("-");
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok && result.date).toBe(expected);
     expect(sentDates()).toEqual([expected]);
@@ -538,8 +566,8 @@ describe("publishing a document's publication date", () => {
       "blog/news/index.md": "# News\n",
     });
 
-    expect((await runPublish(root, publisher(), "blog/index.md")).ok).toBe(true);
-    expect((await runPublish(root, publisher(), "blog/news/index.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/index.md", pictures)).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/news/index.md", pictures)).ok).toBe(true);
 
     expect(sentDates()).toEqual(["absent", "absent"]);
     expect(await readFile(path.join(root, "blog/news/index.md"), "utf8")).not.toContain("date:");
@@ -554,7 +582,7 @@ describe("publishing a document's publication date", () => {
     });
 
     for (const file of ["blank", "old", "cleared"]) {
-      expect((await runPublish(root, publisher(), `blog/${file}.md`)).ok).toBe(true);
+      expect((await runPublish(root, publisher(), `blog/${file}.md`, pictures)).ok).toBe(true);
     }
 
     expect(sentDates()).toEqual(["absent", null, null]);
@@ -564,7 +592,7 @@ describe("publishing a document's publication date", () => {
   it("refuses a date that isn't text", async () => {
     const root = await space({ "blog/_site.json": siteFile, "blog/post.md": "---\ndate: 2019\n---\n\n# Post\n" });
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result.ok).toBe(false);
     expect(stub.documents).toEqual([]);
@@ -585,7 +613,7 @@ describe("recording a push", () => {
       await writeFile(path.join(root, "blog/_queue.json"), JSON.stringify([{ op: "publish", path: "blog/post.md" }]));
     };
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
     expect(result.ok).toBe(true);
 
     const written = await readFile(postPath, "utf8");
@@ -603,7 +631,7 @@ describe("recording a push", () => {
       "blog/essays/post.md": "# Post\n",
     });
 
-    const result = await runPublish(root, publisher(), "blog/essays/post.md");
+    const result = await runPublish(root, publisher(), "blog/essays/post.md", pictures);
     if (!result.ok) throw new Error(result.message);
 
     expect(result.writeBacks.map((writeBack) => writeBack.path)).toEqual([
@@ -619,7 +647,7 @@ describe("recording a push", () => {
     const post = "---\ntitle: Chapter 1: The Start\n---\n\n# Post\n";
     const root = await space({ "blog/_site.json": siteFile, "blog/post.md": post });
 
-    const result = await runPublish(root, publisher(), "blog/post.md");
+    const result = await runPublish(root, publisher(), "blog/post.md", pictures);
 
     expect(result).toMatchObject({ ok: false, status: 400 });
     expect(result.ok ? "" : result.message).toContain(
@@ -633,7 +661,7 @@ describe("recording a push", () => {
     const post = "---\n# reviewed\ndate: 2026-09-01   # launch\ntags: [essay, draft]\n---\n\n# Post\n";
     const root = await space({ "blog/_site.json": siteFile, "blog/post.md": post });
 
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
 
     expect(await readFile(path.join(root, "blog/post.md"), "utf8")).toBe(
       post.replace("draft]\n", "draft]\nid: doc_1\npushed: 2026-01-01T00:00:00Z\n"),
@@ -646,7 +674,7 @@ describe("recording a push", () => {
       "blog/post.md": "---\nid: doc_post\n---\n\n# Post\n",
     });
 
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
 
     const written = await readFile(path.join(root, "blog/post.md"), "utf8");
     expect(written).toContain("pushed: 2026-01-02T00:00:00Z");
@@ -674,7 +702,7 @@ describe("publishing a page's params", () => {
       "blog/post.md": "---\ndate: 2026-11-17\ntags: [release]\nanchor: v0.6.1\n---\n# A post\n",
     });
 
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
 
     expect(stub.documents[0].params).toEqual({ anchor: "v0.6.1" });
     expect(stub.documents[0].published_at).toBe("2026-11-17");
@@ -687,10 +715,10 @@ describe("publishing a page's params", () => {
     const root = await space({ "blog/_site.json": siteFile, "blog/post.md": "---\nanchor: v0.6.1\n---\n# A post\n" });
     const file = path.join(root, "blog/post.md");
 
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
     await writeFile(file, (await readFile(file, "utf8")).replace("anchor: v0.6.1\n", ""));
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
 
     expect(stub.documents.map((body) => body.params)).toEqual([{ anchor: "v0.6.1" }, { anchor: "v0.6.1" }, {}]);
   });
@@ -702,9 +730,9 @@ describe("publishing a page's params", () => {
       "blog/other.md": "---\nanchor: v0.6.2\n---\n# Another\n",
     });
 
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
     stub.description = { components: { schemas: { SiteSettings: { type: "object", properties: {} } } } };
-    expect((await runPublish(root, publisher(), "blog/other.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/other.md", pictures)).ok).toBe(true);
 
     expect(stub.documents.map((body) => "params" in body)).toEqual([false, false]);
   });
@@ -717,7 +745,7 @@ describe("publishing a page's params", () => {
       "blog/posts/hero.png": PNG,
     });
 
-    const result = await runPublish(root, publisher(), "blog/posts/post.md");
+    const result = await runPublish(root, publisher(), "blog/posts/post.md", pictures);
 
     expect(result).toMatchObject({
       ok: false,
@@ -734,9 +762,9 @@ describe("publishing a page's params", () => {
     stub.description = takesAnchor;
     const root = await space({ "blog/_site.json": siteFile, "blog/post.md": "---\nanchor: v0.6.1\n---\n# A post\n" });
 
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
     stub.descriptionStatus = 500;
-    expect((await runPublish(root, publisher(), "blog/post.md")).ok).toBe(true);
+    expect((await runPublish(root, publisher(), "blog/post.md", pictures)).ok).toBe(true);
 
     expect(stub.documents.map((body) => body.params)).toEqual([{ anchor: "v0.6.1" }, { anchor: "v0.6.1" }]);
   });
@@ -753,7 +781,7 @@ describe("publishing a page's params", () => {
     };
     const root = await space({ "blog/_site.json": siteFile, "blog/post.md": "---\nanchor: #v0.6.1\n---\n# A post\n" });
 
-    expect(await runPublish(root, publisher(), "blog/post.md")).toMatchObject({
+    expect(await runPublish(root, publisher(), "blog/post.md", pictures)).toMatchObject({
       ok: false,
       message:
         "The publisher refused the anchor property. 'params.anchor' must not be null: leave the key out to unset it.",
@@ -769,7 +797,7 @@ describe("publishing a page's params", () => {
       status: 409,
       error: { code: "anchor_conflict", message: "'params.anchor' is taken.", field: "/params/anchor" },
     };
-    expect(await runPublish(root, publisher(), "blog/post.md")).toMatchObject({
+    expect(await runPublish(root, publisher(), "blog/post.md", pictures)).toMatchObject({
       ok: false,
       message: 'Another page at the same level already has the anchor "v0.6.1".',
     });
@@ -778,7 +806,7 @@ describe("publishing a page's params", () => {
       status: 409,
       error: { code: "anchor_conflict", message: "'slug' is taken.", field: "/slug" },
     };
-    expect(await runPublish(root, publisher(), "blog/post.md")).toMatchObject({
+    expect(await runPublish(root, publisher(), "blog/post.md", pictures)).toMatchObject({
       ok: false,
       message:
         'Another page at the same level uses "post", this page\'s name on the site, as its anchor. Give this page an anchor of its own, or rename it.',
