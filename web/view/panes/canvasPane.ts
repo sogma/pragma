@@ -74,6 +74,7 @@ import {
   setPickerName,
   wireChoicePicker,
 } from "../../lib/picker.ts";
+import { createSliderField } from "../../lib/sliderField.ts";
 import { createSwitch } from "../../lib/toggleRow.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
@@ -1340,14 +1341,9 @@ export function createCanvasPane(
   // kind; the settings below hold only what its kind has.
   const strip = el("div", "canvas-layer-strip");
   const blendSlot = el("div", "canvas-strip-blend");
-  const opacityInput = el("input", "form-input");
-  opacityInput.type = "number";
-  opacityInput.min = "0";
-  opacityInput.max = "100";
-  opacityInput.step = "1";
-  opacityInput.setAttribute("aria-label", "Opacity");
-  const opacityLabel = el("label", "canvas-strip-opacity");
-  opacityLabel.append(el("span", "canvas-field-label", "Opacity"), opacityInput, el("span", "canvas-strip-unit", "%"));
+  const opacityField = createSliderField({ label: "Opacity", min: 0, max: 100, reset: 100, look: "boxed" });
+  const opacityLabel = el("div", "canvas-strip-opacity");
+  opacityLabel.append(el("span", "canvas-field-label", "Opacity"), opacityField.element);
   strip.append(blendSlot, opacityLabel);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
@@ -1770,41 +1766,28 @@ export function createCanvasPane(
     return button;
   }
 
-  // The opacity typed, a whole percent from 0 to 100, or undefined while it
-  // isn't a number.
-  function typedOpacity(): number | undefined {
-    const value = Number(opacityInput.value);
-    if (opacityInput.value.trim() === "" || !Number.isFinite(value)) return undefined;
-    return Math.min(100, Math.max(0, Math.round(value)));
+  // Drawn as it is typed or slid, saved once it is applied.
+  function previewOpacity(percent: number): void {
+    const layer = selectedLayer();
+    if (selected && layer) drawStage(replaceAt(layers, selected, { ...layer, opacity: percent / 100 }));
   }
-
-  // Drawn as it is typed or stepped, saved once it is applied.
-  opacityInput.addEventListener("input", () => {
-    const layer = selectedLayer();
-    const percent = typedOpacity();
-    if (selected && layer && percent !== undefined)
-      drawStage(replaceAt(layers, selected, { ...layer, opacity: percent / 100 }));
-  });
-  opacityInput.addEventListener("change", () => {
-    const layer = selectedLayer();
-    const percent = typedOpacity();
-    if (!selected || !layer) return;
-    if (percent === undefined || percent / 100 === layer.opacity) {
-      opacityInput.value = String(Math.round(layer.opacity * 100));
-      drawStage();
-      return;
-    }
-    opacityInput.value = String(percent);
-    changeLayer(selected, { opacity: percent / 100 });
+  opacityField.connect({
+    preview: previewOpacity,
+    previewTyped: previewOpacity,
+    change: (percent) => {
+      const layer = selectedLayer();
+      if (!selected || !layer) return;
+      if (percent / 100 === layer.opacity) drawStage();
+      else changeLayer(selected, { opacity: percent / 100 });
+    },
+    cancel: () => drawStage(),
   });
 
   function drawStrip(): void {
     const layer = selectedLayer();
     blendSlot.replaceChildren(blendPicker(layer && selected, layer));
-    opacityInput.disabled = !layer || !canEdit();
-    if (document.activeElement !== opacityInput) {
-      opacityInput.value = layer ? String(Math.round(layer.opacity * 100)) : "";
-    }
+    opacityField.setDisabled(!layer || !canEdit());
+    opacityField.show(layer ? layer.opacity * 100 : undefined);
   }
 
   function groupSettings(group: CanvasGroup): HTMLElement[] {
@@ -2576,8 +2559,8 @@ export function createCanvasPane(
     },
     title: () => parsed?.name || undefined,
     spaceChanged: () => void refreshImages(),
-    hasTransient: () => zoom.isOpen(),
-    dismissTransient: () => zoom.dismiss(),
+    hasTransient: () => zoom.isOpen() || opacityField.isOpen(),
+    dismissTransient: () => (opacityField.isOpen() ? opacityField.dismiss() : zoom.dismiss()),
     selectedFile() {
       const layer = selectedLayer();
       const image = layer && imageOf(layer);
@@ -2595,6 +2578,7 @@ export function createCanvasPane(
       resizes.disconnect();
       panZoom.destroy();
       zoom.dispose();
+      opacityField.dispose();
     },
   };
   return pane;

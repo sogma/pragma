@@ -275,7 +275,7 @@ describe("flowView default view", () => {
     } as unknown as Parameters<typeof createFlowView>[1]);
     // The toolbar's zoom slider: a d3-zoom gesture that ends at once.
     const zoomTo = async (percent: number) => {
-      const slider = elements.canvasToolbar.querySelector(".zoom-controls-slider") as HTMLInputElement;
+      const slider = elements.canvasToolbar.querySelector(".slider-field-slider") as HTMLInputElement;
       slider.value = String(percent);
       slider.dispatchEvent(new Event("input"));
       await tick();

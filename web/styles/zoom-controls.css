@@ -7,49 +7,17 @@
   z-index: var(--z-pane-toolbar);
 }
 
-/* Opens the zoom popover on click: a plain button, not a <select>, since a
-   slider beats fixed presets. Keeps a background-image chevron rather than a
-   mask: a mask needs a child element a button's text can't host, and its
-   glyph bakes in --text-primary's hex per theme because currentColor inside
-   a CSS-referenced SVG did not resolve reliably. */
-.zoom-controls-button {
-  font-size: var(--small-font-size);
-  font-weight: 600;
-  padding: 4px 22px 4px 10px;
-  min-width: 44px;
-  border-radius: var(--control-radius);
-  color: var(--text-primary);
-  background-image: var(--icon-chevron-down-colored);
-  background-repeat: no-repeat;
-  background-position: right 4px center;
-  background-size: 14px;
+/* The zoom's slider opens upward from the box, since the controls sit at
+   the pane's bottom edge. */
+.zoom-controls > .slider-field {
+  position: static;
 }
 
-/* Opens upward, since the controls sit at the pane's bottom edge. Wears
-   .floating-toolbar for the box; only layout and spacing are overridden
-   here. */
-.zoom-controls-popover {
-  position: absolute;
+.zoom-controls .slider-field-popover {
+  top: auto;
   bottom: 100%;
   right: 0;
   margin-bottom: 8px;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-}
-
-.zoom-controls-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.zoom-controls-value {
-  font-family: var(--font-default);
-  font-size: var(--small-font-size);
-  font-weight: 600;
-  color: var(--text-primary);
-  min-width: 36px;
 }
 
 .zoom-controls-fit-icon {

@@ -19,7 +19,7 @@ describe("createFlowElements", () => {
     expect(elements.appModePane.hidden).toBe(true);
     expect(elements.canvasToolbar).toBe(elements.zoom.element);
     expect(elements.root.contains(elements.canvasToolbar)).toBe(true);
-    const slider = elements.canvasToolbar.querySelector<HTMLInputElement>(".zoom-controls-slider");
+    const slider = elements.canvasToolbar.querySelector<HTMLInputElement>(".slider-field-slider");
     expect([slider?.min, slider?.max]).toEqual(["25", "200"]);
     expect(elements.host).toBe(elements.root);
   });

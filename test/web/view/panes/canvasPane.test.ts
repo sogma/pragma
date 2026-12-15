@@ -204,17 +204,18 @@ describe("an open canvas", () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
     const { open, pane, saved, stage } = setup(content, BOTH);
     await open();
-    const opacity = pane.layers?.querySelector<HTMLInputElement>('.canvas-layer-strip input[aria-label="Opacity"]');
+    const opacity = pane.layers?.querySelector<HTMLInputElement>(
+      '.canvas-layer-strip input[type="text"][aria-label="Opacity"]',
+    );
     if (!opacity) throw new Error("no opacity field");
-    expect(opacity.value).toBe("80");
-    const slider = opacity;
+    expect(opacity.value).toBe("80%");
 
-    slider.value = "50";
-    slider.dispatchEvent(new Event("input"));
+    opacity.value = "50";
+    opacity.dispatchEvent(new Event("input"));
     expect(stage()[0].getAttribute("style")).toContain("opacity: 0.5");
     expect(saved()).toBeUndefined();
 
-    slider.dispatchEvent(new Event("change"));
+    opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const after = saved() ?? "";
     expect(changedLines(content, after)).toEqual([
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.5" style="left: 1px; top: 1px; opacity: 0.5; z-index: 2"><img src="art/top.png" alt=""></li>',
@@ -346,7 +347,7 @@ describe("an image replaced under an open canvas", () => {
       BOTH,
     );
     await open();
-    const slider = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]');
+    const slider = pane.layers?.querySelector<HTMLInputElement>('input[type="range"][aria-label="Opacity"]');
     if (!slider) throw new Error("no opacity slider");
     slider.value = "50";
     slider.dispatchEvent(new Event("change"));
@@ -615,7 +616,8 @@ describe("groups and blend modes", () => {
 
     const opacity = control<HTMLInputElement>(pane, "Opacity");
     opacity.value = "50";
-    opacity.dispatchEvent(new Event("change"));
+    opacity.dispatchEvent(new Event("input"));
+    opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Normal");
     expect(row(menu(deps, picker(pane, "Blend mode")), "Pass through").disabled?.()).toBe(true);
     expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
@@ -629,7 +631,7 @@ describe("groups and blend modes", () => {
     const strip = pane.layers?.querySelector(".canvas-layer-strip");
     const settingsBody = pane.layers?.querySelector(".canvas-layer-settings-body");
     expect(strip?.querySelector('button.picker[aria-label="Blend mode: Normal"]')).not.toBeNull();
-    expect(strip?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.value).toBe("80");
+    expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("80%");
     expect(settingsBody?.querySelector('[aria-label^="Blend mode"], [aria-label="Opacity"]')).toBeNull();
     expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
@@ -639,7 +641,7 @@ describe("groups and blend modes", () => {
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(rows()[1][0]).toBe("Under");
-    expect(strip?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.value).toBe("100");
+    expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("100%");
   });
 
   it("folds a group, its layers out of the list through an edit, selecting it if they held the selection", async () => {

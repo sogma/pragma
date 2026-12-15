@@ -351,7 +351,7 @@ describe("flowPane", () => {
 
     canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [button], edges: [] });
     expect([tryOn?.hidden, tryOn?.textContent]).toEqual([false, "Try on…"]);
-    expect(tryOn?.nextElementSibling?.classList.contains("zoom-controls-button")).toBe(true);
+    expect(tryOn?.nextElementSibling?.classList.contains("slider-field")).toBe(true);
     beside = { path: "notes/sample-scene.md" };
     for (const listener of listeners) listener();
     expect(tryOn?.textContent).toBe("Try on sample-scene");

@@ -87,17 +87,6 @@
   margin-right: 2px;
 }
 
-.canvas-strip-opacity .form-input {
-  width: 4.2em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  user-select: text;
-}
-
-.canvas-strip-unit {
-  color: var(--text-muted);
-}
-
 .canvas-layer-list-wrap {
   position: relative;
   padding: 0 6px 6px;

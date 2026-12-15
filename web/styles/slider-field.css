@@ -1,0 +1,100 @@
+/* A number in a field with a slider under its chevron (sliderField.ts).
+   Boxed, it wears .form-input, padded as a picker is so it stands as tall
+   as one beside it; flat, it fills under the pointer as a .flat-button
+   does. The slider opens under the field's end unless its surface places
+   it. */
+.slider-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* The digits in tabular figures, then the percent sign, wider than a digit. */
+.slider-field-input {
+  box-sizing: content-box;
+  width: calc(var(--slider-field-digits) * 1ch + 1.6ch);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  user-select: text;
+}
+
+.slider-field-chevron {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.slider-field:has(.slider-field-input:disabled) {
+  color: var(--text-muted);
+}
+
+.slider-field :disabled {
+  cursor: default;
+}
+
+/* The box shows focus for the number inside it, which draws none. */
+.slider-field-boxed {
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+.slider-field-boxed:is(:focus-within, .open) {
+  border-color: var(--border-focus);
+}
+
+.slider-field-boxed .slider-field-chevron {
+  align-self: stretch;
+}
+
+.slider-field-flat {
+  border-radius: var(--control-radius);
+  color: var(--text-primary);
+  font-size: var(--small-font-size);
+  font-weight: 600;
+}
+
+.slider-field-flat:is(:hover, .open) {
+  background-color: var(--bg-hover);
+}
+
+/* The ring marks the number being typed in, never a focused chevron. */
+.slider-field-flat:has(.slider-field-input:focus) {
+  background-color: var(--bg-primary);
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+}
+
+.slider-field-flat .slider-field-input {
+  padding: 4px 0 4px 8px;
+  text-align: right;
+}
+
+.slider-field-flat .slider-field-chevron {
+  width: 22px;
+  height: 22px;
+}
+
+/* Wears .floating-toolbar for the box. */
+.slider-field-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -1px;
+  z-index: var(--z-popover);
+  gap: 6px;
+  padding: 8px 6px 8px 12px;
+  color: var(--text-primary);
+  cursor: default;
+}
+
+.slider-field-slider {
+  width: 140px;
+}

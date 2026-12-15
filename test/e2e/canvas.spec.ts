@@ -218,7 +218,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
   await page.locator("#inspector-tab-layers").click();
 
-  const opacity = page.locator('#inspector-layers .canvas-layer-strip input[aria-label="Opacity"]');
+  const opacity = page.getByRole("textbox", { name: "Opacity" });
   await opacity.fill("100");
   await opacity.press("Enter");
   await put(root, `${folder}/art/dot.png`, await solid("#ffffff", 10, 10));

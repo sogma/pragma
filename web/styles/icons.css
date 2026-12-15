@@ -285,13 +285,4 @@
      Spaces in the space switcher. The center dot keeps the one-color ring
      from reading as a loading spinner. */
   --icon-manage-spaces: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black'%3E%3Ccircle cx='8.2' cy='5.42' r='3.1'/%3E%3Ccircle cx='15.8' cy='5.42' r='3.1'/%3E%3Ccircle cx='19.6' cy='12' r='3.1'/%3E%3Ccircle cx='15.8' cy='18.58' r='3.1'/%3E%3Ccircle cx='8.2' cy='18.58' r='3.1'/%3E%3Ccircle cx='4.4' cy='12' r='3.1'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3C/svg%3E");
-
-  /* Not a mask but a background image, so it carries --text-primary's value
-     in its stroke and is redrawn for the dark theme below; flow/toolbar.css
-     says why its one user can't take a mask. */
-  --icon-chevron-down-colored: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231c1c1a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-
-html[data-theme="dark"] {
-  --icon-chevron-down-colored: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ccc' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
