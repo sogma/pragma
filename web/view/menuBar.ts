@@ -60,7 +60,8 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
   const unless = (command: string) => (context: CommandContext) => !commands.isEnabled(command, context);
   // A tree's Undo and Redo, while a tree or a gallery has the focus they act from.
   const inTree = (command: string) => (context: CommandContext) => entriesHaveFocus() && applies(command)(context);
-  const notInTree = (command: string) => (context: CommandContext) => !inTree(command)(context);
+  const neither = (tree: string, canvas: string) => (context: CommandContext) =>
+    !inTree(tree)(context) && unless(canvas)(context);
   return [
     {
       label: "Pragma",
@@ -106,12 +107,26 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
     {
       label: "Edit",
       rows: [
-        // A tree's moves and renames, else a Flow canvas's own history, which
-        // a field's Undo can't reach, else macOS's.
+        // A tree's moves and renames, else a canvas's or a Flow's own history,
+        // which a field's Undo can't reach, else macOS's.
         { command: "tree.undoMove", when: inTree("tree.undoMove"), group: "history" },
-        { command: "flow.undo", label: "Undo", role: "undo", when: notInTree("tree.undoMove"), group: "history" },
+        { command: "canvas.undo", label: "Undo", when: applies("canvas.undo"), group: "history" },
+        {
+          command: "flow.undo",
+          label: "Undo",
+          role: "undo",
+          when: neither("tree.undoMove", "canvas.undo"),
+          group: "history",
+        },
         { command: "tree.redoMove", when: inTree("tree.redoMove"), group: "history" },
-        { command: "flow.redo", label: "Redo", role: "redo", when: notInTree("tree.redoMove"), group: "history" },
+        { command: "canvas.redo", label: "Redo", when: applies("canvas.redo"), group: "history" },
+        {
+          command: "flow.redo",
+          label: "Redo",
+          role: "redo",
+          when: neither("tree.redoMove", "canvas.redo"),
+          group: "history",
+        },
         { role: "cut", group: "clipboard" },
         { role: "copy", group: "clipboard" },
         { role: "paste", group: "clipboard" },

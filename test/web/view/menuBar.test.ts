@@ -105,6 +105,30 @@ describe("the menu bar", () => {
     expect(menu("Edit")[0]).toEqual({ label: "Undo", command: "flow.undo", enabled: true, chord: "Meta+Z" });
   });
 
+  it("gives Undo and Redo to a canvas while it has a step to take, ahead of the Flow canvas", async () => {
+    const { commands, keybindings, menuBar, menu } = setup();
+    let steps = false;
+    for (const [id, word, key] of [
+      ["canvas.undo", "Undo", "Mod+Z"],
+      ["canvas.redo", "Redo", "Mod+Shift+Z"],
+      ["flow.undo", "Undo", "Mod+Z"],
+      ["flow.redo", "Redo", "Mod+Shift+Z"],
+    ] as const) {
+      commands.register({ id, label: word, when: () => steps && id.startsWith("canvas"), run: vi.fn() });
+      keybindings.register({ key, command: id });
+    }
+    await tick();
+    expect(menu("Edit").slice(0, 2)).toEqual([{ role: "undo" }, { role: "redo" }]);
+
+    steps = true;
+    menuBar?.sync();
+    await tick();
+    expect(menu("Edit").slice(0, 2)).toEqual([
+      { label: "Undo", command: "canvas.undo", enabled: true, chord: "Meta+Z" },
+      { label: "Redo", command: "canvas.redo", enabled: true, chord: "Shift+Meta+Z" },
+    ]);
+  });
+
   it("gives Undo and Redo to a tree or gallery with focus and a step to take", async () => {
     const { commands, keybindings, menu } = setup();
     let step: "rename" | undefined;

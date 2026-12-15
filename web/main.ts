@@ -695,10 +695,10 @@ async function main(): Promise<void> {
       tabs: dataPaneDeps.tabs,
     }),
   );
-  editorPanes.register(canvasPane(commands, menus, { saveQueue, contextMenu, dialog: () => dialog, tabs: () => tabs }));
+  const lazy = { tabs: () => tabs, dialog: () => dialog };
+  editorPanes.register(canvasPane(commands, menus, { ...lazy, keybindings, saveQueue, contextMenu }));
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
-  const galleryWiring = { commands, menus, contextMenu, treeActions: space.treeActions, formats };
-  editorPanes.register(galleryPane({ ...galleryWiring, tabs: () => tabs, dialog: () => dialog }));
+  editorPanes.register(galleryPane({ ...lazy, commands, menus, contextMenu, treeActions: space.treeActions, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
   editorPanes.register(appletPane({ loadFile: fetchFile, injectRuntime: injectAppletRuntime, saveQueue }));
   // The tab session (services/tabs.ts): each group's tabs, focus, opening,

@@ -12,11 +12,14 @@
   background-color: var(--bg-primary);
 }
 
+/* The stage takes focus on a press, for the canvas's keys: a ring around
+   the whole pane would mark nothing. */
 .canvas-stage {
   position: absolute;
   inset: 0;
   overflow: hidden;
   touch-action: none;
+  outline: none;
 }
 
 .canvas-viewport {

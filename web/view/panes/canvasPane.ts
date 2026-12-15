@@ -68,8 +68,9 @@ import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import { createColorChip } from "../../lib/colorChip.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
-import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton } from "../../lib/dom.ts";
+import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
+import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
@@ -92,6 +93,7 @@ import type { CommandRegistry } from "../../services/commands.ts";
 import { type ContextCanvasMode, contextCanvasMode } from "../../services/contextPicks.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
+import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
 import type { MenuItem, MenuRegistry } from "../../services/menus.ts";
 import {
   managePresetsItem,
@@ -293,7 +295,13 @@ export interface CanvasPane extends EditorPane {
   exportPng(): Promise<void>;
   /** Shows Canvas settings in the Layers tab, its first field focused. */
   showCanvasSettings(): void;
+  /** Whether a key's edit applies now: the canvas holds the keyboard, and
+   * there is a step to take or a selected layer to delete. */
+  canKeyEdit(edit: CanvasKeyEdit): boolean;
+  keyEdit(edit: CanvasKeyEdit): void;
 }
+
+export type CanvasKeyEdit = "undo" | "redo" | "delete";
 
 export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
   return pane?.kind === "canvas";
@@ -302,6 +310,7 @@ export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
 const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: [] } as const;
 
 export interface CanvasPaneWiring {
+  keybindings: Pick<KeybindingRegistry, "register">;
   saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush">;
   dialog(): DialogService;
   contextMenu: PickerMenus;
@@ -311,9 +320,30 @@ export interface CanvasPaneWiring {
 export function canvasPane(
   commands: Pick<CommandRegistry, "register">,
   menus: Pick<MenuRegistry, "register">,
-  { saveQueue, dialog, contextMenu, tabs }: CanvasPaneWiring,
+  { keybindings, saveQueue, dialog, contextMenu, tabs }: CanvasPaneWiring,
 ): EditorPaneDescriptor {
   const canvasOf = (pane: EditorPane | undefined) => (isCanvasPane(pane) ? pane : undefined);
+  const keyEdits: { id: string; label: string; edit: CanvasKeyEdit; keys: string[] }[] = [
+    { id: "canvas.undo", label: "Undo", edit: "undo", keys: ["Mod+Z"] },
+    // Ctrl+Y is Redo too where Mod is Ctrl.
+    {
+      id: "canvas.redo",
+      label: "Redo",
+      edit: "redo",
+      keys: ["Mod+Shift+Z", ...(currentPlatform() === "mac" ? [] : ["Ctrl+Y"])],
+    },
+    // Backspace too: a key some keyboards label Delete sends it.
+    { id: "canvas.deleteLayer", label: "Delete layer", edit: "delete", keys: ["Delete", "Backspace"] },
+  ];
+  for (const { id, label, edit, keys } of keyEdits) {
+    commands.register({
+      id,
+      label,
+      when: (context) => canvasOf(context.pane)?.canKeyEdit(edit) ?? false,
+      run: (context) => canvasOf(context.pane)?.keyEdit(edit),
+    });
+    for (const key of keys) keybindings.register({ key, command: id });
+  }
   commands.register({
     id: "canvas.exportPng",
     label: "Export as PNG…",
@@ -413,6 +443,13 @@ interface Size {
   height: number;
 }
 
+// What an Undo or Redo shows beside the text it restores.
+interface ShownEdit {
+  selected: LayerPath | undefined;
+  showingCanvas: boolean;
+  origin: { x: number; y: number };
+}
+
 export function createCanvasPane(
   group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showLayers">,
   deps: CanvasPaneDeps,
@@ -454,6 +491,12 @@ export function createCanvasPane(
   const elements = new Map<string, HTMLImageElement[]>();
   // Each layer's element on the stage, by its path.
   const stageItems = new Map<string, HTMLElement>();
+  // How far an infinite canvas's refits have moved every layer: an Undo or
+  // Redo across a refit pans by the difference, so the layers stay where
+  // they are on screen.
+  let origin = { x: 0, y: 0 };
+  const history = createEditHistory<ShownEdit>();
+  const shownNow = (): ShownEdit => ({ selected, showingCanvas, origin });
 
   // ---- The stage ----
 
@@ -479,6 +522,7 @@ export function createCanvasPane(
   });
   viewport.append(checker, box, outline);
   stage.append(viewport);
+  stage.tabIndex = -1;
   const hint = el("p", "canvas-hint", "Drop an image here from the space, or add one in the Layers tab.");
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
@@ -818,8 +862,12 @@ export function createCanvasPane(
     const typed = editing;
     if (!typed) return;
     editing = undefined;
+    // Escape leaves the keyboard with the stage, for Undo and Delete, not
+    // lost with the text's caret.
+    const focused = typed.item.contains(document.activeElement);
     typed.item.removeAttribute("contenteditable");
     typed.item.classList.remove("editing");
+    if (focused) stage.focus({ preventScroll: true });
     const layer = layerAtPath(layers, typed.at);
     const text = typedText(typed.item);
     if (layer?.kind !== "text" || text === layer.text) {
@@ -934,12 +982,31 @@ export function createCanvasPane(
     return drawnNodes().find((node) => covers(node.layer, node.path, event))?.path;
   }
 
-  // A drag ends in a click, which mustn't select the layer on top.
+  // A press gives the stage the keyboard, for Delete, Undo and Redo, unless
+  // it lands in text being typed in.
+  let pressedAt: { x: number; y: number } | undefined;
+  stage.addEventListener(
+    "pointerdown",
+    (event) => {
+      pressedAt = { x: event.clientX, y: event.clientY };
+      if (!editing?.item.contains(event.target as Node)) stage.focus({ preventScroll: true });
+    },
+    true,
+  );
+
+  // A click selects the top layer under the pointer, or none where no layer
+  // is drawn. A drag or a pan ends in a click too, which selects nothing;
+  // so does one on a corner handle, which reaches past the layer's edge.
   let dragEnded = false;
   stage.addEventListener("click", (event) => {
+    const press = pressedAt;
+    pressedAt = undefined;
     if (dragEnded || editing?.item.contains(event.target as Node)) return;
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) return;
+    if ((event.target as Element).closest(".canvas-handle")) return;
     const at = layerAt(event);
     if (at) select(at);
+    else if (selected) select(undefined);
   });
 
   // A press on the selected layer, or else on the top one under the
@@ -1109,6 +1176,7 @@ export function createCanvasPane(
     infinite?: boolean,
   ): void {
     if (!format || !parsed || !path || !canEdit()) return;
+    const before = { text: parsed.html, view: shownNow() };
     const fit = (infinite ?? isInfinite()) ? refit(next) : undefined;
     const content = format.writeCanvas(
       parsed,
@@ -1123,13 +1191,63 @@ export function createCanvasPane(
     carryFolds(next, layers);
     if (changed) deps.scheduleSave(path, content);
     draw();
-    if (fit && (fit.shift.x || fit.shift.y)) {
-      const kept = { ...view, x: view.x - fit.shift.x * view.zoom, y: view.y - fit.shift.y * view.zoom };
-      if (fitted) fittedView = kept;
-      void panZoom.setViewport(kept);
-      apply(kept);
-    }
+    if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
+    if (changed) history.changed(before, { text: content, view: shownNow() });
     if (fit?.capped) group.announce(`A canvas stops at ${MAX_SIDE} pixels a side, so its picture leaves out the rest.`);
+  }
+
+  // Keeps the layers where they are on screen as every one moves by `shift`.
+  function panBy(shift: { x: number; y: number }): void {
+    origin = { x: origin.x + shift.x, y: origin.y + shift.y };
+    const kept = { ...view, x: view.x - shift.x * view.zoom, y: view.y - shift.y * view.zoom };
+    if (fitted) fittedView = kept;
+    void panZoom.setViewport(kept);
+    apply(kept);
+  }
+
+  // An Undo or Redo writes the step's text back as it was, and shows what
+  // the canvas showed then: the selection, or Canvas settings.
+  function restore(step: EditStep<ShownEdit>): void {
+    if (!format || !path) return;
+    const read = format.parseCanvasFile(step.text);
+    if (!read) return;
+    const was = layers;
+    adopt(read);
+    layers = [...read.layers];
+    carryFolds(was, layers);
+    renaming = undefined;
+    deps.scheduleSave(path, step.text);
+    const shown = step.view;
+    if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
+      panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
+    }
+    selected = shown.selected && layerAtPath(layers, shown.selected) ? shown.selected : undefined;
+    openGroupsTo(selected);
+    showingCanvas = shown.showingCanvas;
+    draw();
+    if (fitted && !isInfinite()) fitCanvas();
+  }
+
+  // Keys are the canvas's while focus is on its stage or in its Layers tab,
+  // never in a field that takes typing, which keeps its own Undo and Delete.
+  // Delete takes a layer only from the stage or the list of layers: a
+  // focused slider or button keeps the key.
+  function canKeyEdit(edit: CanvasKeyEdit): boolean {
+    const focused = document.activeElement;
+    if (!canEdit() || !focused || takesTyping(focused)) return false;
+    if (edit === "delete") return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer();
+    if (!element.contains(focused) && !layersPart.contains(focused)) return false;
+    return edit === "undo" ? history.canUndo() : history.canRedo();
+  }
+
+  function keyEdit(edit: CanvasKeyEdit): void {
+    if (!canKeyEdit(edit)) return;
+    if (edit === "delete") {
+      if (selected) deleteLayer(selected);
+      return;
+    }
+    const step = edit === "undo" ? history.undo(shownNow()) : history.redo(shownNow());
+    if (step) restore(step);
   }
 
   // An infinite canvas's size is the bounds of what its layers draw, every
@@ -1189,15 +1307,19 @@ export function createCanvasPane(
 
   // Selecting a layer opens the groups it sits in.
   function select(at: LayerPath | undefined): void {
-    for (let depth = 1; at && depth < at.length; depth++) {
-      const group = layerAtPath(layers, at.slice(0, depth));
-      if (group?.kind === "group") setFolded(group, false);
-    }
+    openGroupsTo(at);
     selected = at;
     showingCanvas = false;
     drawList();
     drawSettings();
     drawSelection();
+  }
+
+  function openGroupsTo(at: LayerPath | undefined): void {
+    for (let depth = 1; at && depth < at.length; depth++) {
+      const group = layerAtPath(layers, at.slice(0, depth));
+      if (group?.kind === "group") setFolded(group, false);
+    }
   }
 
   function moveTo(from: LayerPath, to: LayerPath): void {
@@ -2838,6 +2960,15 @@ export function createCanvasPane(
     if (written) group.announce(`Exported ${written}`);
   }
 
+  // A blank file shows the last size made, in the mode its context's
+  // canvases were last switched to.
+  function adopt(read: ParsedCanvas | undefined): void {
+    parsed = read;
+    if (!isBlank()) return;
+    const infinite = deps.canvasMode(context).mode.get() === "infinite";
+    parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get(), ...(infinite ? { infinite: true } : {}) };
+  }
+
   function show(file: CanvasFileResponse, loaded: CanvasFormat): void {
     const opened = file.path !== path;
     format = loaded;
@@ -2849,11 +2980,9 @@ export function createCanvasPane(
     luts = file.luts;
     deps.noteRevision(file.path, file.revision);
     const read = loaded.parseCanvasFile(file.content);
-    parsed = read;
-    if (isBlank()) {
-      const infinite = deps.canvasMode(context).mode.get() === "infinite";
-      parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get(), ...(infinite ? { infinite: true } : {}) };
-    }
+    adopt(read);
+    const kept = history.opened(file.path, file.content);
+    if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
     layers = read ? [...read.layers] : [];
     if (!opened) carryFolds(was, layers);
@@ -2892,6 +3021,7 @@ export function createCanvasPane(
     clearInput() {
       loads++;
       stopTyping();
+      history.closed();
       path = undefined;
       parsed = undefined;
       layers = [];
@@ -2926,6 +3056,8 @@ export function createCanvasPane(
     newGroup,
     exportPng,
     showCanvasSettings: () => showCanvasSettings(),
+    canKeyEdit,
+    keyEdit,
     dispose() {
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
@@ -2934,6 +3066,7 @@ export function createCanvasPane(
       opacityField.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
+      history.dispose();
     },
   };
   return pane;

@@ -1652,3 +1652,167 @@ describe("an infinite canvas", () => {
     expect(saved()).toContain('data-extent="infinite"');
   });
 });
+
+describe("selecting, deleting and taking edits back", () => {
+  const BIG = layer({ name: "Big", src: "art/top.png", x: 20, y: 10, width: 60, height: 40 });
+  const SMALL = layer({ name: "Small", src: "art/under.png", width: 10, height: 10 });
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [BIG, SMALL] }, PATH);
+  type SetUp = ReturnType<typeof setup>;
+
+  const selectedRow = ({ pane }: SetUp) =>
+    pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+  const caption = ({ pane }: SetUp) => pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent;
+  const stageAt = ({ pane }: SetUp) => pane.element.querySelector(".canvas-stage") as HTMLElement;
+  const press = (target: Element, x: number, y: number) =>
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+  const click = (target: Element, x: number, y: number) =>
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+  const typeX = ({ pane }: SetUp, value: string) => {
+    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
+    x.value = value;
+    x.dispatchEvent(new Event("change"));
+  };
+
+  async function opened(text = content): Promise<SetUp> {
+    const setUp = setup(text, BOTH);
+    await setUp.open();
+    return setUp;
+  }
+
+  it("selects the top layer clicked, and none where no layer is drawn, but not at the end of a pan or on a handle", async () => {
+    const setUp = await opened();
+    const checker = setUp.pane.element.querySelector(".canvas-checker") as HTMLElement;
+    expect(selectedRow(setUp)).toBe("Big");
+
+    click(checker, 90, 70);
+    expect(selectedRow(setUp)).toBeUndefined();
+    expect(caption(setUp)).toBe("Select a layer.");
+
+    click(checker, 5, 5);
+    expect(selectedRow(setUp)).toBe("Small");
+
+    press(checker, 90, 70);
+    click(checker, 96, 74);
+    expect(selectedRow(setUp)).toBe("Small");
+
+    const corner = setUp.pane.element.querySelector(".canvas-handle-bottom-right") as HTMLElement;
+    click(corner, 95, 75);
+    expect(selectedRow(setUp)).toBe("Small");
+  });
+
+  it("deletes the selected layer with Delete from the stage or the list, the one below taking the selection, never while typing", async () => {
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [BIG, SMALL, UNDER] }, PATH));
+    const { pane, rows, saved } = setUp;
+    expect(pane.canKeyEdit("delete")).toBe(false);
+
+    press(stageAt(setUp), 90, 70);
+    expect(document.activeElement).toBe(stageAt(setUp));
+    expect(pane.canKeyEdit("delete")).toBe(true);
+    pane.keyEdit("delete");
+    expect(rows().map(([name]) => name)).toEqual(["Small", "Under"]);
+    expect(saved()).not.toContain('data-name="Big"');
+    expect(selectedRow(setUp)).toBe("Small");
+
+    pane.layers?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
+    pane.keyEdit("delete");
+    expect(rows().map(([name]) => name)).toEqual(["Under"]);
+
+    pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.focus();
+    expect(pane.canKeyEdit("delete")).toBe(false);
+    expect(pane.canKeyEdit("undo")).toBe(false);
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.focus();
+    expect(pane.canKeyEdit("delete")).toBe(false);
+    expect(pane.canKeyEdit("undo")).toBe(true);
+  });
+
+  it("takes each edit back as the text it was, selecting the layer selected then, and Redo makes it again", async () => {
+    const setUp = await opened();
+    const { pane, saved } = setUp;
+    press(stageAt(setUp), 90, 70);
+    typeX(setUp, "30");
+    const moved = saved();
+    press(stageAt(setUp), 5, 5);
+    click(stageAt(setUp), 5, 5);
+    pane.keyEdit("delete");
+    const deleted = saved();
+    expect(selectedRow(setUp)).toBe("Big");
+
+    pane.keyEdit("undo");
+    expect(saved()).toBe(moved);
+    expect(selectedRow(setUp)).toBe("Small");
+    pane.keyEdit("undo");
+    expect(saved()).toBe(content);
+    expect(selectedRow(setUp)).toBe("Big");
+    expect(pane.canKeyEdit("undo")).toBe(false);
+
+    pane.keyEdit("redo");
+    expect(saved()).toBe(moved);
+    pane.keyEdit("redo");
+    expect(saved()).toBe(deleted);
+    expect(pane.canKeyEdit("redo")).toBe(false);
+  });
+
+  it("leaves the keyboard with the stage as typing on it ends, so Undo takes back the text, then the layer", async () => {
+    const setUp = await opened();
+    const { pane, saved, stage } = setUp;
+    press(stageAt(setUp), 90, 70);
+    pane.addText();
+    const added = saved();
+    const typed = stage()[0];
+    typed.replaceChildren("Sale");
+    typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.activeElement).toBe(stageAt(setUp));
+    expect(saved()).toContain(">Sale</li>");
+
+    pane.keyEdit("undo");
+    expect(saved()).toBe(added);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(content);
+  });
+
+  it("takes back what one action changed as one step, and an action that changes it back as none", async () => {
+    const setUp = await opened();
+    const { pane, saved } = setUp;
+    press(stageAt(setUp), 90, 70);
+    typeX(setUp, "30");
+    typeX(setUp, "40");
+    pane.keyEdit("undo");
+    expect(saved()).toBe(content);
+
+    press(stageAt(setUp), 90, 70);
+    typeX(setUp, "30");
+    typeX(setUp, "20");
+    expect(pane.canKeyEdit("undo")).toBe(false);
+  });
+
+  it("keeps a canvas's history across a reopen of the text it saved, and starts it over when the file changed", async () => {
+    const setUp = await opened();
+    const { pane, saved } = setUp;
+    press(stageAt(setUp), 90, 70);
+    typeX(setUp, "30");
+    const tab = { kind: "canvas", path: PATH } as const;
+
+    pane.clearInput();
+    await pane.setInput(tab, { isCurrent: () => true }, canvasFile(saved() ?? "", BOTH));
+    stageAt(setUp).focus();
+    expect(pane.canKeyEdit("undo")).toBe(true);
+
+    await pane.setInput(tab, { isCurrent: () => true }, canvasFile(content.replace('data-x="20"', 'data-x="5"'), BOTH));
+    expect(pane.canKeyEdit("undo")).toBe(false);
+  });
+
+  it("keeps the layers where they are on screen as an Undo takes back an infinite canvas's refit", async () => {
+    const infinite = newCanvasHtml({ width: 70, height: 50, infinite: true, layers: [BIG, SMALL] }, PATH);
+    const setUp = await opened(infinite.replace('data-x="20" data-y="10"', 'data-x="0" data-y="0"'));
+    const { pane, saved } = setUp;
+    const viewport = pane.element.querySelector(".canvas-viewport") as HTMLElement;
+    const before = viewport.style.transform;
+    press(stageAt(setUp), 90, 70);
+    typeX(setUp, "-15");
+    expect(saved()).toContain('data-x="15" style="left: 15px; top: 0px; z-index: 1"');
+    expect(viewport.style.transform).not.toBe(before);
+
+    pane.keyEdit("undo");
+    expect(viewport.style.transform).toBe(before);
+  });
+});

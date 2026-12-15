@@ -459,6 +459,46 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await expect.poll(text, { timeout: 10_000 }).not.toContain("Spot 2");
 });
 
+test("selects no layer from empty stage, deletes the one clicked with Delete, and takes that back with Undo and Redo", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const names = rows.locator(".canvas-layer-name");
+  const chosen = page.locator('#inspector-layers .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  const stage = await page.locator(".editor-canvas .canvas-stage").boundingBox();
+  if (!at || !stage) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  await expect(chosen).toHaveText("Dot");
+
+  await page.mouse.click(stage.x + 8, stage.y + 8);
+  await expect(chosen).toHaveCount(0);
+
+  // Dot, 10 × 10 at 5, 8.
+  await page.mouse.click(at.x + 10 * zoom, at.y + 13 * zoom);
+  await expect(chosen).toHaveText("Dot");
+  await page.keyboard.press("Delete");
+  await expect(names).toHaveText(["Side"]);
+  await expect(chosen).toHaveText("Side");
+  await expect.poll(text, { timeout: 10_000 }).not.toContain('data-name="Dot"');
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(names).toHaveText(["Dot", "Side"]);
+  await expect(chosen).toHaveText("Dot");
+  await expect.poll(text, { timeout: 10_000 }).toBe(written);
+
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(names).toHaveText(["Side"]);
+  await expect.poll(text, { timeout: 10_000 }).not.toContain('data-name="Dot"');
+});
+
 // Every blend mode, a cell each, over one warm backdrop, then Multiply at
 // half opacity, then the nested fixture: a Multiply layer in a group that
 // passes through, is isolated, and is isolated at half opacity.
