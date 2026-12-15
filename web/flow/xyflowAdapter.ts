@@ -287,7 +287,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     findHandle: measures.handle,
     portTypeOf,
     startConnection,
-    openHandleMenu: (...args) => menus.openHandleMenu(...args),
+    openPinMenu: (...args) => menus.openPinMenu(...args),
     connectionPath: elements.connectionPath,
     locked,
   });

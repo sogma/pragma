@@ -97,6 +97,12 @@
   margin: 0;
 }
 
+/* An exposed Prompt's or Text's fill (flow/config.css), which the dark
+   theme's editor background below would cover. */
+html[data-theme="dark"] #editor .flow-text-field:where(:has(> .output > .exposed)) > .cm-editor {
+  background: var(--exposed-fill);
+}
+
 /* A drawn change's fill on the text box it marks (flow/review.css), which
    the dark theme's editor background below would cover. */
 html[data-theme="dark"]

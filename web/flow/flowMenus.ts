@@ -46,18 +46,22 @@ export interface FlowMenuDeps {
   showNodeInfo: () => void;
 }
 
+/** What a pin's menu offers, from its dot, its name or a wire on it, and a
+ * field's with no pin. */
+export interface PinMenu {
+  // A pin whose type isn't known, one its node lacks with nothing typed at
+  // the wire's other end, gets no type row rather than a guessed one.
+  portType: FlowPortType | null;
+  // The wires one Disconnect removes; absent for a field with no pin.
+  edges?: FlowEdgeInstance[];
+  // A field App mode can show. Without `onToggle` it can't be exposed and
+  // the menu offers no Expose; `actions` are what the field itself offers.
+  field?: { exposed: boolean; onToggle?: () => void; actions?: MenuItem[] };
+}
+
 export interface FlowMenus {
   openContextMenu(clientX: number, clientY: number, flowX: number, flowY: number): void;
-  openHandleMenu(clientX: number, clientY: number, portType: FlowPortType | null, edges: FlowEdgeInstance[]): void;
-  // Without `onToggle`, the field can't be exposed and the menu offers none.
-  openExposeMenu(
-    clientX: number,
-    clientY: number,
-    portType: FlowPortType,
-    exposed: boolean,
-    onToggle: (() => void) | undefined,
-    actions?: MenuItem[],
-  ): void;
+  openPinMenu(clientX: number, clientY: number, pin: PinMenu): void;
   openNodeMenu(
     clientX: number,
     clientY: number,
@@ -101,63 +105,41 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     openContextMenu(event.clientX, event.clientY, position.x, position.y);
   });
 
-  // A handle's right-click — left-click-drag is reserved for drawing
-  // connections, even from a connected handle. `edges` is every edge on the
-  // clicked handle — one for a target (an input takes at most one edge),
-  // possibly several for a fanned-out source — and one Disconnect removes
-  // them all; an unconnected handle gets only the type row.
+  // A pin's right-click, on its dot, its name or a wire, and a field's: its
+  // type, Expose or Unexpose, named for the way the toggle is about to go,
+  // what the field offers, then one Disconnect for every wire on the pin.
   //
-  // A pin whose type isn't known, one its node lacks with nothing typed at
-  // the wire's other end, gets no type row rather than a guessed one.
-  function openHandleMenu(
-    clientX: number,
-    clientY: number,
-    portType: FlowPortType | null,
-    edges: FlowEdgeInstance[],
-  ): void {
-    if (deps.locked()) return;
+  // Locked, Disconnect goes, so a pin with no field opens nothing.
+  function openPinMenu(clientX: number, clientY: number, { portType, edges, field }: PinMenu): void {
+    const locked = deps.locked();
+    if (locked && !field) return;
+    const wires = locked ? [] : (edges ?? []);
     const disconnect = (): void => {
       const graph = deps.graph();
       const cards = deps.cards();
-      const edgeIds = new Set(edges.map((e) => e.id));
+      const edgeIds = new Set(wires.map((e) => e.id));
       graph.edges = graph.edges.filter((e) => !edgeIds.has(e.id));
       deps.renderEdges();
       deps.persistGraph();
-      for (const edge of edges) {
+      for (const edge of wires) {
         cards.updateInputWidgetVisibility(edge.target, edge.targetPort);
         cards.updateSourceDependents(edge.target);
         cards.updateOutputHandleVisibility(edge.source, edge.sourcePort);
       }
     };
-    deps.contextMenu.open({
-      at: { x: clientX, y: clientY },
-      ariaLabel: "Pin",
-      items: [
-        ...(portType ? [pinTypeRow(portType)] : []),
-        ...(edges.length > 0 ? [{ label: "Disconnect", glyph: "var(--icon-unlink)", run: disconnect }] : []),
-      ],
-    });
-  }
-
-  // A field's right-click: the same type row a pin's menu leads with, then
-  // Expose or Unexpose, named for whichever way the toggle is about to go,
-  // then what the field itself offers.
-  function openExposeMenu(
-    clientX: number,
-    clientY: number,
-    portType: FlowPortType,
-    exposed: boolean,
-    onToggle: (() => void) | undefined,
-    actions: MenuItem[] = [],
-  ): void {
     // App mode's glyph: an exposed field is what App mode's form shows.
-    const toggle = onToggle
-      ? [{ label: exposed ? "Unexpose" : "Expose", glyph: "var(--icon-tiles)", run: onToggle }]
+    const toggle = field?.onToggle
+      ? [{ label: field.exposed ? "Unexpose" : "Expose", glyph: "var(--icon-tiles)", run: field.onToggle }]
       : [];
     deps.contextMenu.open({
       at: { x: clientX, y: clientY },
-      ariaLabel: "Field",
-      items: [pinTypeRow(portType), ...toggle, ...actions],
+      ariaLabel: edges ? "Pin" : "Field",
+      items: [
+        ...(portType ? [pinTypeRow(portType)] : []),
+        ...toggle,
+        ...(field?.actions ?? []),
+        ...(wires.length > 0 ? [{ label: "Disconnect", glyph: "var(--icon-unlink)", run: disconnect }] : []),
+      ],
     });
   }
 
@@ -267,8 +249,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
 
   return {
     openContextMenu,
-    openHandleMenu,
-    openExposeMenu,
+    openPinMenu,
     openNodeMenu,
     openChipMenu,
     toggleDisabled,

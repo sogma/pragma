@@ -306,37 +306,53 @@
   cursor: pointer;
 }
 
-/* A Prompt's `text` pins, on its field's first line and unnamed, as a path
-   pin is beside its file: the field shows the text. Wired into `text`, the
-   field hides and the pins take their own row, named. Only the pins take
-   the pointer, so a click or a drop still reaches the field. */
-.flow-prompt-field {
+/* A Prompt's or Text's `text` pins, on its field's first line and unnamed,
+   as a path pin is beside its file: the field shows the text. Wired into a
+   Prompt's `text`, the field hides and the pins take their own row, named.
+   Only the pins take the pointer, so a click or a drop still reaches the
+   field. */
+.flow-text-field {
   position: relative;
 }
 
-.flow-prompt-field:not(.wired) > .flow-port-row {
+.flow-text-field:not(.wired) > .flow-port-row {
   position: absolute;
   top: 8px;
   pointer-events: none;
 }
 
-.flow-prompt-field:not(.wired) > .flow-port-row.input {
+.flow-text-field:not(.wired) > .flow-port-row.input {
   left: 0;
 }
 
-.flow-prompt-field:not(.wired) > .flow-port-row.output {
+.flow-text-field:not(.wired) > .flow-port-row.output {
   right: 0;
 }
 
-.flow-prompt-field:not(.wired) > .flow-port-row > .flow-port-label {
+.flow-text-field:not(.wired) > .flow-port-row > .flow-port-label {
   display: none;
 }
 
-.flow-prompt-field:not(.wired) .handle {
+.flow-text-field:not(.wired) .handle {
   pointer-events: auto;
 }
 
-.flow-prompt-field.wired {
+/* Exposed, the box shows the tint its hidden label holds, the output being
+   always text: a faint fill, which focus never draws, so the two never look
+   alike, and a border, which focus takes over (codemirror.css). The dark
+   theme's editor background covers the fill, so codemirror.css repaints it.
+
+   :where keeps this under review.css's marks on the same box. */
+.flow-text-field {
+  --exposed-fill: color-mix(in srgb, var(--type-text) 6%, var(--bg-primary));
+}
+
+.flow-text-field:where(:has(> .output > .exposed)) > .cm-editor {
+  border-color: var(--type-text);
+  background: var(--exposed-fill);
+}
+
+.flow-text-field.wired {
   flex-direction: row;
   justify-content: space-between;
   padding: 0 0 4px;
@@ -344,7 +360,7 @@
 
 /* CodeMirror's own sheet sets `.cm-editor { display: flex !important }`, so
    neither [hidden] nor a plain display hides the field; only this does. */
-.flow-prompt-field.wired > .cm-editor {
+.flow-text-field.wired > .cm-editor {
   /* biome-ignore lint/complexity/noImportantStyles: see the CodeMirror note above. */
   display: none !important;
 }

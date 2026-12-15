@@ -20,6 +20,7 @@ import {
   type FlowPortType,
   flowPortTypesCompatible,
 } from "../../src/protocol/types.ts";
+import type { PinMenu } from "./flowMenus.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 // How far a loose end reaches from its pin, and how far it drops below one it
@@ -58,7 +59,7 @@ export interface WiresDeps {
     handleEl: Element,
     loose: FlowEdgeInstance,
   ): void;
-  openHandleMenu(clientX: number, clientY: number, portType: FlowPortType | null, edges: FlowEdgeInstance[]): void;
+  openPinMenu(clientX: number, clientY: number, pin: PinMenu): void;
   // The line a connection drag draws, in pane coordinates.
   connectionPath: SVGPathElement;
   // A locked Flow takes no edits, so its loose ends offer none.
@@ -138,7 +139,7 @@ export function createWires(deps: WiresDeps): Wires {
     el.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      deps.openHandleMenu(event.clientX, event.clientY, portType, [edge]);
+      deps.openPinMenu(event.clientX, event.clientY, { portType, edges: [edge] });
     });
     deps.viewport.append(el);
   }

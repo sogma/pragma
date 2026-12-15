@@ -248,7 +248,7 @@ describe("flowMenus: pin menu", () => {
   it("offers only the type row when the handle has no edges", () => {
     const { menus, opened } = setup();
 
-    menus.openHandleMenu(1, 2, "text", []);
+    menus.openPinMenu(1, 2, { portType: "text", edges: [] });
 
     expect(opened[0].ariaLabel).toBe("Pin");
     expect(labels(opened[0].items)).toEqual(["TEXT"]);
@@ -257,7 +257,7 @@ describe("flowMenus: pin menu", () => {
 
   it("leaves the type row out for a pin whose type isn't known", () => {
     const { menus, opened } = setup();
-    menus.openHandleMenu(0, 0, null, [edge("showText-1", "renamed", "gone-1", "text")]);
+    menus.openPinMenu(0, 0, { portType: null, edges: [edge("showText-1", "renamed", "gone-1", "text")] });
     expect(labels(opened[0].items)).toEqual(["Disconnect"]);
   });
 
@@ -268,7 +268,7 @@ describe("flowMenus: pin menu", () => {
     const unrelated = edge("x", "out", "y", "in");
     graph.edges = [a, b, unrelated];
 
-    menus.openHandleMenu(1, 2, "image", [a, b]);
+    menus.openPinMenu(1, 2, { portType: "image", edges: [a, b] });
     expect(labels(opened[0].items)).toEqual(["IMAGE", "Disconnect"]);
     expect(opened[0].items?.[1].glyph).toBe("var(--icon-unlink)");
 
@@ -290,26 +290,41 @@ describe("flowMenus: pin menu", () => {
   });
 });
 
-describe("flowMenus: field menu", () => {
+describe("flowMenus: a field's menu", () => {
   it("names the direction the toggle is about to go", () => {
     const { menus, opened } = setup();
 
-    menus.openExposeMenu(0, 0, "text", false, vi.fn());
-    menus.openExposeMenu(0, 0, "text", true, vi.fn());
+    menus.openPinMenu(0, 0, { portType: "text", field: { exposed: false, onToggle: vi.fn() } });
+    menus.openPinMenu(0, 0, { portType: "text", field: { exposed: true, onToggle: vi.fn() } });
 
+    expect(opened[0].ariaLabel).toBe("Field");
     expect(labels(opened[0].items)).toEqual(["TEXT", "Expose"]);
     expect(labels(opened[1].items)).toEqual(["TEXT", "Unexpose"]);
     expect(opened.map((menu) => menu.items?.[1].glyph)).toEqual(["var(--icon-tiles)", "var(--icon-tiles)"]);
   });
 
-  it("ends with what the field itself offers", () => {
+  it("puts what the field itself offers after Expose", () => {
     const { menus, opened } = setup();
+    const clear = { label: "Clear", run: vi.fn() };
 
-    menus.openExposeMenu(0, 0, "image", false, vi.fn(), [{ label: "Clear", run: vi.fn() }]);
-    menus.openExposeMenu(0, 0, "text", false, undefined, [{ label: "Clear", run: vi.fn() }]);
-    expect(labels(opened.at(-1)?.items)).toEqual(["TEXT", "Clear"]);
+    menus.openPinMenu(0, 0, { portType: "image", field: { exposed: false, onToggle: vi.fn(), actions: [clear] } });
+    menus.openPinMenu(0, 0, { portType: "text", field: { exposed: false, actions: [clear] } });
 
     expect(labels(opened[0].items)).toEqual(["IMAGE", "Expose", "Clear"]);
+    expect(labels(opened[1].items)).toEqual(["TEXT", "Clear"]);
+  });
+
+  it("is one menu with its pin's: Expose, then Disconnect", () => {
+    const { menus, opened } = setup();
+
+    menus.openPinMenu(0, 0, {
+      portType: "text",
+      edges: [edge("a", "text", "b", "text_1")],
+      field: { exposed: false, onToggle: vi.fn() },
+    });
+
+    expect(opened[0].ariaLabel).toBe("Pin");
+    expect(labels(opened[0].items)).toEqual(["TEXT", "Expose", "Disconnect"]);
   });
 });
 
@@ -352,16 +367,20 @@ describe("flowMenus: a locked flow", () => {
 
     menus.openContextMenu(0, 0, 10, 20);
     menus.openNodeMenu(0, 0, "n1", vi.fn(), vi.fn(), vi.fn());
-    menus.openHandleMenu(0, 0, "text", [edge("a", "out", "b", "in")]);
+    menus.openPinMenu(0, 0, { portType: "text", edges: [edge("a", "out", "b", "in")] });
 
     expect(opened).toEqual([]);
     expect(deps.createNode).not.toHaveBeenCalled();
   });
 
-  it("still opens the field menu, whose toggle the caller has already gated", () => {
+  it("still offers Expose, whose toggle the caller has already gated, but no Disconnect", () => {
     const { menus, opened } = setup({ locked: () => true });
 
-    menus.openExposeMenu(0, 0, "text", false, vi.fn());
+    menus.openPinMenu(0, 0, {
+      portType: "text",
+      edges: [edge("a", "out", "b", "in")],
+      field: { exposed: false, onToggle: vi.fn() },
+    });
 
     expect(labels(opened[0].items)).toEqual(["TEXT", "Expose"]);
   });

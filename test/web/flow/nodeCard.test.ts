@@ -47,8 +47,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     onLayoutChange: vi.fn(),
     menus: {
       openNodeMenu: vi.fn(),
-      openHandleMenu: vi.fn(),
-      openExposeMenu: vi.fn(),
+      openPinMenu: vi.fn(),
       openChipMenu: vi.fn(),
       toggleUnusedPins: vi.fn(),
     },
@@ -68,6 +67,9 @@ function setup(edges: FlowEdgeInstance[] = []) {
 const contextMenuOn = (el: Element) =>
   el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 6 }));
 
+// What the last pin or field menu a card opened offers.
+const lastPinMenu = (deps: NodeCardDeps) => vi.mocked(deps.menus.openPinMenu).mock.calls.at(-1)?.[2];
+
 describe("an output a For Each zone gives per item", () => {
   it("is offered no Expose, but an old exposure can still be taken back", () => {
     const { cards, deps, graph } = setup([
@@ -77,11 +79,11 @@ describe("an output a For Each zone gives per item", () => {
     graph.nodes.push(node("forEach"), field);
     const label = cards.build(field).querySelector(".flow-node-outputs .flow-port-label") as HTMLElement;
     contextMenuOn(label);
-    expect(vi.mocked(deps.menus.openExposeMenu).mock.calls.at(-1)?.[4]).toBeUndefined();
+    expect(lastPinMenu(deps)?.field?.onToggle).toBeUndefined();
 
     field.exposed = ["text"];
     contextMenuOn(label);
-    expect(vi.mocked(deps.menus.openExposeMenu).mock.calls.at(-1)?.[4]).toEqual(expect.any(Function));
+    expect(lastPinMenu(deps)?.field?.onToggle).toEqual(expect.any(Function));
   });
 });
 
@@ -395,12 +397,15 @@ describe("nodeCard", () => {
       (row) => row.querySelector(".flow-port-label")?.textContent === "text",
     ) as Element;
     contextMenuOn(textRow.querySelector(".handle") as Element);
-    expect(deps.menus.openHandleMenu).toHaveBeenCalledWith(5, 6, "text", [edge]);
+    expect(deps.menus.openPinMenu).toHaveBeenLastCalledWith(5, 6, { portType: "text", edges: [edge] });
 
     contextMenuOn(el.querySelector(".flow-port-label") as Element); // the "true" widget row
-    expect(deps.menus.openExposeMenu).toHaveBeenCalledWith(5, 6, "boolean", false, expect.any(Function), []);
-    const toggle = (deps.menus.openExposeMenu as ReturnType<typeof vi.fn>).mock.calls[0][4] as () => void;
-    toggle();
+    expect(deps.menus.openPinMenu).toHaveBeenLastCalledWith(5, 6, {
+      portType: "boolean",
+      edges: [],
+      field: { exposed: false, onToggle: expect.any(Function), actions: [] },
+    });
+    lastPinMenu(deps)?.field?.onToggle?.();
     expect(flowNode.exposed).toEqual(["true"]);
     expect(el.querySelector(".flow-port-label")?.classList.contains("exposed")).toBe(true);
   });
@@ -430,7 +435,7 @@ describe("nodeCard", () => {
     expect(pin.dataset.handleid).toBe("image1");
     expect(pin.classList.contains("connectable")).toBe(false);
     contextMenuOn(pin);
-    expect(deps.menus.openHandleMenu).toHaveBeenCalledWith(5, 6, "image", [into]);
+    expect(deps.menus.openPinMenu).toHaveBeenCalledWith(5, 6, { portType: "image", edges: [into] });
 
     const output = el.querySelector(".flow-node-outputs .flow-port-row.missing") as HTMLElement;
     expect(output.querySelector(".handle.source")?.getAttribute("data-handleid")).toBe("reply");
@@ -446,7 +451,7 @@ describe("nodeCard", () => {
     const wire = { id: "e1", source: "gone-1", sourcePort: "text", target: "generateText-1", targetPort: "image1" };
     const { cards, deps } = setup([wire]);
     contextMenuOn(cards.build(node("generateText")).querySelector(".flow-port-row.missing .handle") as HTMLElement);
-    expect(deps.menus.openHandleMenu).toHaveBeenCalledWith(5, 6, null, [wire]);
+    expect(deps.menus.openPinMenu).toHaveBeenCalledWith(5, 6, { portType: null, edges: [wire] });
   });
 
   it("offers nothing from a locked Flow's missing pin", () => {
@@ -464,8 +469,7 @@ describe("nodeCard", () => {
     graph.runAppModeOrder = 0;
     const el = cards.build(flowNode);
     contextMenuOn(el.querySelector(".flow-port-label") as Element);
-    const toggle = (deps.menus.openExposeMenu as ReturnType<typeof vi.fn>).mock.calls[0][4] as () => void;
-    toggle();
+    lastPinMenu(deps)?.field?.onToggle?.();
     expect([flowNode.appModeOrder, graph.runAppModeOrder]).toEqual([0, 1]);
   });
 
@@ -481,7 +485,7 @@ describe("nodeCard", () => {
     graph.runAppModeOrder = 0;
     for (const flowNode of [hidden, shown])
       contextMenuOn(cards.build(flowNode).querySelector(".flow-port-label") as Element);
-    for (const call of (deps.menus.openExposeMenu as ReturnType<typeof vi.fn>).mock.calls) (call[4] as () => void)();
+    for (const [, , menu] of vi.mocked(deps.menus.openPinMenu).mock.calls) menu.field?.onToggle?.();
     expect([hidden.appModeSize, shown.appModeSize]).toEqual([undefined, { columns: 4, rows: 2 }]);
     expect(shown.exposed).toEqual(["on_true", "true"]);
   });
@@ -992,8 +996,7 @@ describe("a Choice node's card", () => {
     const flowNode = node("choice", { options: "Wide" });
     const el = cards.build(flowNode);
     contextMenuOn(el.querySelector(".flow-node-config .flow-config-field") as HTMLElement);
-    const toggle = vi.mocked(deps.menus.openExposeMenu).mock.calls[0][4];
-    toggle?.();
+    lastPinMenu(deps)?.field?.onToggle?.();
     expect(flowNode.exposed).toEqual(["text"]);
     const pinLabel = el.querySelector(".flow-node-outputs .flow-port-label") as HTMLElement;
     expect(pinLabel.classList.contains("exposed")).toBe(true);
@@ -1092,9 +1095,9 @@ describe("an Int node's card", () => {
     const el = cards.build(flowNode);
     const field = box(el).closest(".flow-config-field") as HTMLElement;
     contextMenuOn(field);
-    const [, , portType, exposed, toggle] = vi.mocked(deps.menus.openExposeMenu).mock.calls[0];
-    expect([portType, exposed]).toEqual(["number", false]);
-    toggle?.();
+    const menu = lastPinMenu(deps);
+    expect([menu?.portType, menu?.edges, menu?.field?.exposed]).toEqual(["number", undefined, false]);
+    menu?.field?.onToggle?.();
     expect(flowNode.exposed).toEqual(["value"]);
     const label = field.querySelector(".flow-config-label") as HTMLElement;
     expect(label.classList.contains("exposed") && label.classList.contains("type-number")).toBe(true);
@@ -2270,7 +2273,7 @@ describe("a Prompt's images", () => {
     const el = cards.build(prompt);
     const inputs = [...el.querySelectorAll<HTMLElement>(".flow-node-inputs .handle.target")];
     expect(inputs.map((handle) => handle.dataset.handleid)).toEqual(["prompt"]);
-    const field = el.querySelector(".flow-prompt-field") as HTMLElement;
+    const field = el.querySelector(".flow-text-field") as HTMLElement;
     const pin = field.querySelector<HTMLElement>(':scope > .flow-port-row > .handle.target[data-handleid="text"]');
     const output = field.querySelector<HTMLElement>(':scope > .flow-port-row > .handle.source[data-handleid="text"]');
     expect([pin?.dataset.tooltip, output?.dataset.tooltip]).toEqual(["Takes the place of the typed text.", "hello"]);
@@ -2360,16 +2363,52 @@ describe("a Text", () => {
     return drop;
   }
 
-  it("is its typed text and one text output, with no images and no error line", () => {
+  it("is its typed text and one text output on its field's first line, with no images and no error line", () => {
     const { cards, graph } = setup();
     const text = node("text", { text: "Expand {{starter}}" });
     graph.nodes.push(text);
     const el = cards.build(text);
-    const outputs = [...el.querySelectorAll<HTMLElement>(".flow-node-outputs .handle.source")];
+    const outputs = [...el.querySelectorAll<HTMLElement>(".handle.source")];
     expect(outputs.map((handle) => handle.dataset.handleid)).toEqual(["text"]);
-    expect(el.querySelector(".flow-node-inputs .handle, .flow-prompt-images")).toBeNull();
+    expect(outputs[0]?.closest(".flow-node-outputs")).toBeNull();
+    expect(outputs[0]?.parentElement?.parentElement?.classList.contains("flow-text-field")).toBe(true);
+    expect(outputs[0]?.dataset.tooltip).toBe("Expand {{starter}}");
+    expect(el.querySelector(".handle.target, .flow-prompt-images")).toBeNull();
     expect(el.querySelector(".cm-content")?.textContent).toBe("Expand {{starter}}");
     expect(el.querySelector(".flow-node-result, .flow-node-error")).toBeNull();
+  });
+
+  it("offers Expose and Disconnect from its unnamed dot, marking the label the box is tinted from", () => {
+    const wire = { id: "e1", source: "text-1", sourcePort: "text", target: "joinText-1", targetPort: "text_1" };
+    const { cards, deps, graph } = setup([wire]);
+    const text = node("text", { text: "Lina" });
+    graph.nodes.push(text);
+    const el = cards.build(text);
+    const dot = el.querySelector(".flow-text-field .handle.source") as HTMLElement;
+    const label = dot.parentElement?.querySelector(".flow-port-label") as HTMLElement;
+
+    contextMenuOn(dot);
+    expect(deps.menus.openPinMenu).toHaveBeenLastCalledWith(5, 6, {
+      portType: "text",
+      edges: [wire],
+      field: { exposed: false, onToggle: expect.any(Function), actions: [] },
+    });
+    lastPinMenu(deps)?.field?.onToggle?.();
+    expect(text.exposed).toEqual(["text"]);
+    expect(label.classList.contains("exposed")).toBe(true);
+    contextMenuOn(dot);
+    expect(lastPinMenu(deps)?.field?.exposed).toBe(true);
+  });
+
+  it("leaves its box's right-click to the text menu", () => {
+    const { cards, deps, graph } = setup();
+    const text = node("text", { text: "Lina" });
+    graph.nodes.push(text);
+    const el = cards.build(text);
+    const click = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    (el.querySelector(".cm-content") as HTMLElement).dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(deps.menus.openPinMenu).not.toHaveBeenCalled();
   });
 
   it("writes an entry dragged from the tree as a link by its path from the root, and asks nothing", () => {

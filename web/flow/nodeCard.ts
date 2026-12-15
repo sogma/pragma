@@ -160,6 +160,15 @@ const BOX_OUTPUTS: Record<string, string> = {
   generateVideo: "folder",
 };
 
+// A field App mode can show: `labelEl` carries its exposed mark.
+interface ExposeBinding {
+  node: FlowNodeInstance;
+  id: string;
+  portType: FlowPortType;
+  labelEl: HTMLElement;
+  actions: () => MenuItem[];
+}
+
 // A pin's row, built among the ports, and its port, for moving it beside
 // the file the node names.
 interface PlacedPin {
@@ -344,7 +353,7 @@ export interface NodeCardDeps {
   onLayoutChange(nodeId: string): void;
   // A card's right-click menus: its title bar, a pin, a field, a Load chip.
   // And the node menu's Hide or Show unused pins, which the title's count runs.
-  menus: Pick<FlowMenus, "openNodeMenu" | "openHandleMenu" | "openExposeMenu" | "openChipMenu" | "toggleUnusedPins">;
+  menus: Pick<FlowMenus, "openNodeMenu" | "openPinMenu" | "openChipMenu" | "toggleUnusedPins">;
   // A locked Flow takes no edits, so a missing pin offers none.
   locked(): boolean;
   // A file a node names, read from the Flow's folder: an Applet node's, a
@@ -477,6 +486,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // A dot beside its file, whose label is hidden, with the name it shows
   // while it has no value of its own to show.
   const unnamedDots = new WeakMap<HTMLElement, string>();
+  // A field App mode can show, keyed by what its right-click opens on: for a
+  // pin, its row, where the pin's dot finds it, so the dot's menu and its
+  // name's are one.
+  const exposeBindings = new WeakMap<HTMLElement, ExposeBinding>();
   // Each Load Video's clip, by node id, so its player goes with the card.
   const clipPickers = new Map<string, ClipPicker>();
   // Each Prompt's images.
@@ -670,9 +683,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       deps.startConnection(event, nodeId, handleId, type, el);
     });
     el.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation(); // the pane's own contextmenu handler already no-ops inside a .flow-node; this just skips the redundant work
-      deps.menus.openHandleMenu(event.clientX, event.clientY, portType, wiresAt(nodeId, handleId, type));
+      const field = el.parentElement ? exposeBindings.get(el.parentElement) : undefined;
+      openPinMenu(event, portType, wiresAt(nodeId, handleId, type), field?.id === handleId ? field : undefined);
     });
     return el;
   }
@@ -711,10 +723,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       handle.dataset.handlepos = type === "source" ? "right" : "left";
       handle.dataset.nodeid = node.id;
       handle.addEventListener("contextmenu", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
         const wires = wiresAt(node.id, portId, type);
-        deps.menus.openHandleMenu(event.clientX, event.clientY, wireType(wires[0], type), wires);
+        openPinMenu(event, wireType(wires[0], type), wires, undefined);
       });
       if (type === "target") row.append(handle, label);
       else row.append(label, handle);
@@ -847,15 +857,17 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     nameInTooltip(pin);
   }
 
-  // A Prompt's `text` pins, moved beside the field they stand for: on its
-  // first line and unnamed while it shows the text, named on a row of their
-  // own once a wire into `text` hides it.
-  function placePromptTextPins(node: FlowNodeInstance, field: HTMLElement, pin: PlacedPin, output: PlacedPin): void {
-    field.classList.add("flow-prompt-field");
-    field.prepend(pin.row);
+  // A Prompt's or Text's `text` pins, moved beside the field they stand for:
+  // on its first line and unnamed while it shows the text, named on a row of
+  // their own once a wire into a Prompt's `text` hides it.
+  function placeTextPins(node: FlowNodeInstance, field: HTMLElement, output: PlacedPin, pin?: PlacedPin): void {
+    field.classList.add("flow-text-field");
+    if (pin) {
+      field.prepend(pin.row);
+      pathPickerEls.set(`${node.id}:${pin.port.id}`, field);
+      nameInTooltip(pin);
+    }
     field.append(output.row);
-    pathPickerEls.set(`${node.id}:${pin.port.id}`, field);
-    nameInTooltip(pin);
     nameInTooltip(output);
     showConfigPinValues(node);
   }
@@ -1034,11 +1046,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     el.classList.toggle(`type-${portType}`, exposed);
   }
 
-  // Right-click a widget fallback, an output, a config field, or a bespoke
-  // picker to mark it exposed for Flow's App mode form (docs/protocol.md's
-  // App mode section). Callers may pass the whole row as `contextTarget` so
-  // right-clicking anywhere on it works, and `actions` for what the field
-  // itself offers there, read as the menu opens.
+  // Right-click a widget fallback, an output, a config field, a bespoke
+  // picker, or the dot of a pin it belongs to, to mark it exposed for Flow's
+  // App mode form (docs/protocol.md's App mode section). Callers may pass the
+  // whole row as `contextTarget` so right-clicking anywhere on it works, and
+  // `actions` for what the field itself offers there, read as the menu opens.
   //
   // Deliberately never bound on a connect-only socket (a plain input,
   // toggleText's text row, a template-variable row) — it has no value of
@@ -1052,28 +1064,55 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     actions: () => MenuItem[] = () => [],
   ): void {
     setExposedClass(labelEl, portType, isExposed(node, id));
+    const field = { node, id, portType, labelEl, actions };
+    exposeBindings.set(contextTarget, field);
     contextTarget.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation(); // same reasoning as createHandleEl's own contextmenu listener above
-      const toggle = () => {
-        const exposed = new Set(node.exposed ?? []);
-        const firstExposed = exposed.size === 0;
-        if (exposed.has(id)) exposed.delete(id);
-        else exposed.add(id);
-        node.exposed = exposed.size > 0 ? Array.from(exposed) : undefined;
-        if (firstExposed) placeExposedNode(deps.graph(), node);
-        setExposedClass(labelEl, portType, isExposed(node, id));
-        persistGraph();
-      };
-      // An output a For Each zone gives per item is no result, so it is
-      // offered only to take back an exposure made before it joined one.
-      const perItem =
-        nodePorts(node).outputs.some((port) => port.id === id) &&
-        !isFieldOutput(node, id, deps.graph()) &&
-        perItemNodes(deps.graph()).has(node.id);
-      const offered = isExposed(node, id) || !perItem ? toggle : undefined;
-      deps.menus.openExposeMenu(event.clientX, event.clientY, portType, isExposed(node, id), offered, actions());
+      const dot = contextTarget.querySelector<HTMLElement>(":scope > .handle");
+      const pin = dot?.dataset.handleid === id ? dot : undefined;
+      const edges = pin && wiresAt(node.id, id, pin.classList.contains("source") ? "source" : "target");
+      openPinMenu(event, portType, edges, field);
     });
+  }
+
+  // A pin's menu, from its dot or its name, or a field's with no pin.
+  function openPinMenu(
+    event: MouseEvent,
+    portType: FlowPortType | null,
+    edges: FlowEdgeInstance[] | undefined,
+    field: ExposeBinding | undefined,
+  ): void {
+    event.preventDefault();
+    event.stopPropagation(); // the pane's own contextmenu handler already no-ops inside a .flow-node; this just skips the redundant work
+    deps.menus.openPinMenu(event.clientX, event.clientY, {
+      portType,
+      edges,
+      field: field && {
+        exposed: isExposed(field.node, field.id),
+        onToggle: exposeToggle(field),
+        actions: field.actions(),
+      },
+    });
+  }
+
+  // What Expose runs, or undefined where it isn't offered: an output a For
+  // Each zone gives per item is no result, so it is offered only to take
+  // back an exposure made before it joined one.
+  function exposeToggle({ node, id, portType, labelEl }: ExposeBinding): (() => void) | undefined {
+    const perItem =
+      nodePorts(node).outputs.some((port) => port.id === id) &&
+      !isFieldOutput(node, id, deps.graph()) &&
+      perItemNodes(deps.graph()).has(node.id);
+    if (perItem && !isExposed(node, id)) return undefined;
+    return () => {
+      const exposed = new Set(node.exposed ?? []);
+      const firstExposed = exposed.size === 0;
+      if (exposed.has(id)) exposed.delete(id);
+      else exposed.add(id);
+      node.exposed = exposed.size > 0 ? Array.from(exposed) : undefined;
+      if (firstExposed) placeExposedNode(deps.graph(), node);
+      setExposedClass(labelEl, portType, isExposed(node, id));
+      persistGraph();
+    };
   }
 
   // A widget input's port row (see FlowNodeInputWidget in flowNodes.ts):
@@ -2690,7 +2729,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     let textPortLabelEl: HTMLElement | undefined;
     let pathOutput: PlacedPin | undefined;
     let pickOutput: PlacedPin | undefined;
-    let promptTextOutput: PlacedPin | undefined;
+    let textOutput: PlacedPin | undefined;
     for (const port of ports.outputs) {
       // Get Field's field1-field10 are its slot rows, rendered below.
       if (flowNode.type === "getField" || flowNode.type === "forEachEnd") continue;
@@ -2701,7 +2740,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (Object.hasOwn(BOX_OUTPUTS, flowNode.type) && port.id === BOX_OUTPUTS[flowNode.type])
         pathOutput = { port, row };
       if (flowNode.type === "loadRow" && port.id === "row") pickOutput = { port, row };
-      if (flowNode.type === "prompt" && port.id === "text") promptTextOutput = { port, row };
+      if ((flowNode.type === "prompt" || flowNode.type === "text") && port.id === "text") textOutput = { port, row };
       outputsEl.appendChild(row);
     }
     if (flowNode.type === "getField") {
@@ -2834,9 +2873,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(picker.el);
     } else if (flowNode.type === "prompt" || flowNode.type === "comment") {
       const field = contentEl.appendChild(createEditableTextbox(flowNode, promptImages?.editor));
-      if (promptTextPin && promptTextOutput) placePromptTextPins(flowNode, field, promptTextPin, promptTextOutput);
+      if (textOutput) placeTextPins(flowNode, field, textOutput, promptTextPin);
     } else if (flowNode.type === "text") {
-      contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
+      const field = contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
+      if (textOutput) placeTextPins(flowNode, field, textOutput);
     } else if (definition.configFields.length > 0 || definition.contextPort) {
       const configEl = document.createElement("div");
       configEl.className = "flow-node-config";
