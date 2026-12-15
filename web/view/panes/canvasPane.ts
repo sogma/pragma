@@ -59,6 +59,7 @@ import { scopeOfTab } from "../../core/tabContext.ts";
 import { createColorChip } from "../../lib/colorChip.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton } from "../../lib/dom.ts";
+import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
@@ -413,6 +414,7 @@ export function createCanvasPane(
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
+    moveDotGrid(element, next);
     box.classList.toggle("canvas-box-pixels", next.zoom >= 2);
     zoom.show(next.zoom);
   }

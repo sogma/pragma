@@ -4,6 +4,7 @@
 // default view, which a user sets on purpose (docs/protocol.md, Graph shape).
 import type { PanZoomInstance, Transform, Viewport } from "@xyflow/system";
 import { roundedViewport } from "../../src/protocol/flowHtml.ts";
+import { moveDotGrid } from "../lib/dotGrid.ts";
 import { createPanZoom } from "../lib/panZoom.ts";
 import { FLOW_MAX_ZOOM, FLOW_MIN_ZOOM } from "./canvasZoom.ts";
 import type { FlowElements } from "./flowElements.ts";
@@ -32,6 +33,7 @@ export function createCanvasView(elements: FlowElements, onMove: (viewport: View
     transform = [viewport.x, viewport.y, viewport.zoom];
     elements.viewport.style.transform = `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`;
     elements.edgeGroup.setAttribute("transform", `translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`);
+    moveDotGrid(elements.pane, viewport);
     // No zoom here — the canvas toolbar's zoom button already
     // shows it more prominently; this HUD is the only place x/y ever show.
     elements.hudPosition.textContent = `x: ${viewport.x.toFixed(0)}  y: ${viewport.y.toFixed(0)}`;

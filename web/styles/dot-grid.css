@@ -1,10 +1,31 @@
 /* The dotted ground a work surface lies on: a Flow's, and an infinite
-   canvas's, which has no edge to show where it ends. The dots keep to the
-   screen as the view pans and zooms.
+   canvas's, which has no edge to show where it ends. The view sets where the
+   dots sit and how far apart they are as it pans and zooms (lib/dotGrid.ts);
+   these defaults are its 100% at the origin.
+
+   Each tile is two steps wide and holds four dots: one kept, which never
+   fades, and three between, which fade as the view thins or fills them. They
+   are separate layers so no dot is painted twice: a translucent dot color
+   would darken where two overlap.
 
    A surface sets its own color with background-color: the background
    shorthand, in the later components layer, would wipe the dots. */
 .dot-grid {
-  background-image: radial-gradient(circle, var(--border-muted) 1px, transparent 1px);
-  background-size: 24px 24px;
+  --dot-step: 24px;
+  --dot-x: 0px;
+  --dot-y: 0px;
+  --dot-fade: 1;
+  --dot-kept: radial-gradient(circle, var(--border-muted) 1px, transparent 1px);
+  --dot-between: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--border-muted) calc(var(--dot-fade) * 100%), transparent) 1px,
+    transparent 1px
+  );
+  background-image: var(--dot-kept), var(--dot-between), var(--dot-between), var(--dot-between);
+  background-size: calc(var(--dot-step) * 2) calc(var(--dot-step) * 2);
+  background-position:
+    calc(var(--dot-x) - var(--dot-step)) calc(var(--dot-y) - var(--dot-step)),
+    var(--dot-x) calc(var(--dot-y) - var(--dot-step)),
+    calc(var(--dot-x) - var(--dot-step)) var(--dot-y),
+    var(--dot-x) var(--dot-y);
 }
