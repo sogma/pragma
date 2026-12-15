@@ -4,7 +4,12 @@
 // host with other image work installs its own before any is done.
 import type { BlendMode } from "../protocol/canvasFile.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
-import { type InlineImageMediaType, isInlineImageMediaType, type RasterImageMediaType } from "../protocol/types.ts";
+import {
+  type InlineImageMediaType,
+  isInlineImageMediaType,
+  type RasterImageMediaType,
+  type VectorImageMediaType,
+} from "../protocol/types.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
 import { createSharpImageProcessor } from "./sharpImageProcessor.ts";
@@ -24,12 +29,18 @@ export interface NamedBox {
   box: RegionBox;
 }
 
+/** An SVG's text, which a stack draws at the size its layer gives. */
+export interface VectorPicture {
+  mediaType: VectorImageMediaType;
+  data: Uint8Array;
+}
+
 /** A picture in a stack, drawn at `width` × `height`, or its own size
  * without them, with its top left corner at `x`, `y` in the stack's pixels,
- * at `opacity` from 0 to 1. */
+ * at `opacity` from 0 to 1. A vector picture always has a size. */
 export interface StackImage {
   kind?: "image";
-  picture: Picture;
+  picture: Picture | VectorPicture;
   x: number;
   y: number;
   width?: number;
@@ -78,8 +89,9 @@ export interface ImageProcessor {
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
   /** The stack as one PNG, over transparency in 8-bit sRGB: each layer, its
    * orientation applied, the first frame of one that moves and resampled to
-   * its size, over what lies beneath it in its blend mode at its opacity, as
-   * compositing.ts draws it, and cropped to the stack's size. */
+   * its size, or an SVG drawn at it loading nothing it names, over what lies
+   * beneath it in its blend mode at its opacity, as compositing.ts draws it,
+   * and cropped to the stack's size. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

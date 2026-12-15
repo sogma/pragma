@@ -54,7 +54,7 @@ describe("a canvas's picture version", () => {
     expect((await findCanvas(root, "projects/poster.canvas.html", file))?.version).not.toBe(relinked?.version);
   });
 
-  it("finds no image for a path naming nothing there or a file that isn't a raster image", async () => {
+  it("finds no image for a path naming nothing there or a file that isn't an image", async () => {
     await put("notes/plan.md", "# Plan\n");
     const file = await canvasAt("poster.canvas.html", [layer("gone.png"), layer("notes/plan.md"), layer("../out.png")]);
     const found = await findCanvas(root, "poster.canvas.html", file);
@@ -176,6 +176,28 @@ describe("a canvas's picture", () => {
     await expect(canvasPicture(tooLarge, root, stretched, store)).rejects.toThrow(
       `Layer "art/red.png" at 20000 × 20000 pixels is too large.`,
     );
+  });
+
+  it("finds an SVG layer with its own size, and draws one written without a size at it", async () => {
+    await put(
+      "art/mark.svg",
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><rect width="2" height="1" fill="#00f"/></svg>',
+    );
+    const file = await canvasAt("poster.canvas.html", [layer("art/mark.svg", { x: 1, y: 1 })]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    expect(found.layers[0].image).toMatchObject({ mediaType: "image/svg+xml", size: { width: 2, height: 1 } });
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const { data } = await sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const pixel = (x: number, y: number) => [...data.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4)];
+    expect([pixel(1, 1), pixel(2, 1), pixel(3, 1), pixel(1, 2)]).toEqual([
+      [0, 0, 255, 255],
+      [0, 0, 255, 255],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ]);
   });
 
   it("draws a layer at the size it sets", async () => {

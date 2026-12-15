@@ -20,7 +20,7 @@ import type {
 } from "../../../src/protocol/canvasFile.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
-import { rasterImageMediaTypeForPath } from "../../../src/protocol/types.ts";
+import { imageMediaTypeForPath } from "../../../src/protocol/types.ts";
 import {
   type CanvasImagesResponse,
   canvasPictureUrl,
@@ -160,7 +160,7 @@ export interface CanvasPaneDeps {
   dialog(): DialogService;
   contextMenu: PickerMenus;
   openPath(path: string): void;
-  /** Opens a picker of the space's raster images under `anchor`. */
+  /** Opens a picker of the space's images under `anchor`. */
   pickImage(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   /** The canvas's flattened picture, for Export. */
   fetchPicture(path: string): Promise<Blob>;
@@ -252,7 +252,7 @@ export function canvasPane(
           openTreePicker({
             anchor,
             picks: "files",
-            offers: (path) => rasterImageMediaTypeForPath(path) !== undefined,
+            offers: (path) => imageMediaTypeForPath(path) !== undefined,
             reveal,
             label,
             onPick,
@@ -410,10 +410,18 @@ export function createCanvasPane(
     return img;
   }
 
-  // The size its image has of its own.
+  // The size its image has of its own: an SVG's as the server reads it, since
+  // a browser gives one that sets none a size of its own choosing.
   function ownSize(layer: CanvasLayer): Size | undefined {
     const image = imageOf(layer);
-    return image && sizes.get(stillOf(image));
+    return image && (image.size ?? sizes.get(stillOf(image)));
+  }
+
+  // What Reset, and a new link, set a layer's size to: a vector image's own,
+  // which the layer always holds so the file draws it the same in a browser,
+  // or none, so a raster image follows its file.
+  function startingSize(image: CanvasLayerImage): Pick<CanvasImageLayer, "width" | "height"> {
+    return { width: image.size?.width, height: image.size?.height };
   }
 
   // The size it is drawn at.
@@ -685,7 +693,7 @@ export function createCanvasPane(
   // ---- Drops from the tree ----
 
   const droppable = (dragged: string | undefined) =>
-    dragged !== undefined && rasterImageMediaTypeForPath(dragged) !== undefined && canEdit();
+    dragged !== undefined && imageMediaTypeForPath(dragged) !== undefined && canEdit();
   stage.addEventListener("dragover", (event) => {
     const dragged = draggedPathInFlight();
     if (!droppable(dragged && formatRootedPath(dragged))) return;
@@ -797,6 +805,7 @@ export function createCanvasPane(
 
   // The image's size as the browser draws it, read before it is placed.
   function measure(image: CanvasLayerImage): Promise<Size | undefined> {
+    if (image.size) return Promise.resolve(image.size);
     const url = stillOf(image);
     const known = sizes.get(url);
     if (known) return Promise.resolve(known);
@@ -846,6 +855,7 @@ export function createCanvasPane(
       src: linked.src,
       x: empty ? 0 : Math.floor((canvas.width - size.width) / 2),
       y: empty ? 0 : Math.floor((canvas.height - size.height) / 2),
+      ...(linked.image.size ? linked.image.size : {}),
       opacity: 1,
     };
     const at = selected && selectedLayer() ? selected : [0];
@@ -856,7 +866,7 @@ export function createCanvasPane(
 
   async function relink(at: LayerPath, target: string): Promise<void> {
     const linked = await linkTo(target);
-    if (linked) changeLayer(at, { src: linked.src, width: undefined, height: undefined });
+    if (linked) changeLayer(at, { src: linked.src, ...startingSize(linked.image) });
   }
 
   function addImage(anchor: HTMLElement = addButton): void {
@@ -1236,11 +1246,13 @@ export function createCanvasPane(
     });
     pair.append(widthLabel, lockButton, heightLabel);
     for (const input of pair.querySelectorAll("input")) input.min = "1";
+    const image = imageOf(layer);
+    const own = image && startingSize(image);
     const reset = el("button", "btn canvas-size-reset", "Reset");
     reset.type = "button";
     reset.dataset.tooltip = "Draw it at its image's own size";
-    reset.disabled = !canEdit() || layer.width === undefined;
-    reset.addEventListener("click", () => changeLayer(at, { width: undefined, height: undefined }));
+    reset.disabled = !own || !canEdit() || (layer.width === own.width && layer.height === own.height);
+    reset.addEventListener("click", () => own && changeLayer(at, own));
     const control = el("div", "canvas-layer-size");
     control.append(pair, reset);
     return field("Size", control, "top");

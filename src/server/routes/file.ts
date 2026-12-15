@@ -62,7 +62,7 @@ import {
 import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
 import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
-import { findLayerImages } from "../canvasPicture.ts";
+import { findLayerImages, layerImage } from "../canvasPicture.ts";
 import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
@@ -271,16 +271,18 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     return serveRawFile(c, filePath);
   });
 
-  // A raster image as a still, as a canvas draws its layer: the file's bytes
-  // as they are, or for one that moves its first frame, as a PNG. One the
-  // image processor can't convert goes as it is.
+  // An image as a still, as a canvas draws its layer: the file's bytes as
+  // they are, an SVG's under the raw route's policy, or for a raster image
+  // that moves its first frame, as a PNG. One the image processor can't
+  // convert goes as it is.
   app.get("/api/file/still", async (c) => {
     const relativePath = c.req.query("path");
     if (!relativePath) return c.text("Missing path query parameter", 400);
 
     const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
+    if (vectorImageMediaTypeForPath(filePath)) return serveRawFile(c, filePath);
     const mediaType = rasterImageMediaTypeForPath(filePath);
-    if (!mediaType) return c.text("Not a raster image", 400);
+    if (!mediaType) return c.text("Not an image", 400);
     const moves = await withHeaderReader(filePath, imageMoves).catch(() => false);
     if (!moves) return serveRawFile(c, filePath);
     const etag = `"${fileVersion(await stat(filePath))}"`;
@@ -738,9 +740,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       if (isCanvasFile(filePath)) {
         const canvas = parseCanvasFile(text);
         const found = canvas ? findLayerImages(spaceRoot, rootedHere, canvasPaths(canvas)) : {};
-        const images = Object.fromEntries(
-          Object.entries(found).map(([src, image]) => [src, { path: image.path, version: image.version }]),
-        );
+        const images = Object.fromEntries(Object.entries(found).map(([src, image]) => [src, layerImage(image)]));
         return c.json<CanvasFileResponse>({
           kind: "canvas",
           path: relativePath,

@@ -162,6 +162,12 @@ describe("an open canvas", () => {
     };
     expect(again.images["../art/beach.png"].version).not.toBe(before);
     expect((await imagesOf("note.md", ["art/beach.png"])).status).toBe(400);
+
+    await put("art/mark.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="1in" viewBox="0 0 2 1"/>');
+    const vector = (await (await imagesOf("projects/poster.canvas.html", ["../art/mark.svg"])).json()) as {
+      images: Record<string, { path: string; size?: { width: number; height: number } }>;
+    };
+    expect(vector.images["../art/mark.svg"]).toMatchObject({ path: "art/mark.svg", size: { width: 96, height: 48 } });
   });
 
   it("lists the images its layers draw, top first, each with the scope a grant names", async () => {
@@ -263,7 +269,17 @@ describe("a layer's image as a still", () => {
     expect(green + blue).toBeLessThan(40);
   });
 
-  it("refuses a file that isn't a raster image", async () => {
+  it("serves an SVG as it is, under the policy that keeps it from loading or running anything", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><script>alert(1)</script></svg>';
+    await put("art/mark.svg", svg);
+    const response = await still("art/mark.svg");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/svg+xml");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(await response.text()).toBe(svg);
+  });
+
+  it("refuses a file that isn't an image", async () => {
     await put("note.md", "# Note\n");
     expect((await still("note.md")).status).toBe(400);
     expect(await readFile(path.join(space, "note.md"), "utf8")).toBe("# Note\n");

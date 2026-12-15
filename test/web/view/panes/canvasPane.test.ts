@@ -366,6 +366,36 @@ describe("adding an image", () => {
     expect(rows().map(([name]) => name)).toEqual(["moon", "sun"]);
     expect(pane.element.querySelector<HTMLElement>(".canvas-hint")?.hidden).toBe(true);
   });
+
+  it("adds an SVG at its own size as the server reads it, written into the layer, which Reset returns to", async () => {
+    const mark = { path: "art/mark.svg", version: "v1", size: { width: 120, height: 60 } };
+    // The browser's own idea of an SVG's size, which the pane never uses.
+    naturalSizes.set(stillFileUrl(mark.path, mark.version), [300, 150]);
+    const { open, pane, deps, saved, stage, replaceImages } = setup(
+      newCanvasHtml({ width: 400, height: 200, layers: [UNDER] }, PATH),
+      BOTH,
+    );
+    replaceImages({ ...BOTH, "art/mark.svg": mark });
+    await open();
+    pane.addImage();
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("art/mark.svg");
+    await vi.waitFor(() => expect(saved()).toBeDefined());
+    expect(saved()).toContain(
+      '<li data-name="mark" data-src="art/mark.svg" data-x="140" data-y="70" data-width="120" data-height="60"',
+    );
+    expect(stage()[0].querySelector("img")?.getAttribute("width")).toBe("120");
+
+    const root = pane.layers as HTMLElement;
+    const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
+    expect(reset().disabled).toBe(true);
+    const width = root.querySelector<HTMLInputElement>('input[aria-label="Layer width"]') as HTMLInputElement;
+    width.value = "240";
+    width.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-width="240" data-height="120"');
+    reset().click();
+    expect(saved()).toContain('data-width="120" data-height="60"');
+  });
 });
 
 describe("groups and blend modes", () => {

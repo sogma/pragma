@@ -45,6 +45,7 @@ describe("scaffoldSpace", () => {
       "writing-prompts.table.html",
     ]);
     expect((await readdir(path.join(target, "projects/getting-started/images"))).sort()).toEqual([
+      "birds.svg",
       "sky.jpg",
       "sun.png",
     ]);

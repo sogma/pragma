@@ -585,3 +585,44 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
   await expect.poll(text, { timeout: 10_000 }).not.toMatch(/data-name="Dot"[^>]*data-width/);
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor at its own size");
 });
+
+test("adds an SVG from Add image… at its own size, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, folder, canvasPath } = await made(request);
+  // Sized only by its viewBox, which a browser alone would draw at 75 × 150.
+  await put(
+    root,
+    `${folder}/art/mark.svg`,
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="10" fill="#00f"/><rect y="10" width="10" height="10" fill="#ff0"/></svg>',
+  );
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const text = fileText(root, canvasPath);
+
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Add image…" }).click();
+  await page.locator(".tree-picker .context-menu-search").fill("mark");
+  await page.getByRole("dialog", { name: "Choose an image to add" }).getByRole("treeitem", { name: "mark" }).click();
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(
+      /data-name="mark" data-src="[^"]*\/art\/mark\.svg" data-x="5" data-y="10" data-width="10" data-height="20"/,
+    );
+
+  const points: readonly (readonly [number, number])[] = [
+    [0.5, 0.375],
+    [0.5, 0.625],
+    [0.1, 0.325],
+    [0.5, 0.85],
+  ];
+  const drawn: Rgb[] = [BLUE, [255, 255, 0], RED, BLUE];
+  const box = page.locator(".editor-canvas .canvas-box");
+  await expect(box.locator(":scope > li")).toHaveCount(3);
+  await loaded(page, ".editor-canvas .canvas-box img");
+  expectNear(await sample(await box.screenshot(), points), drawn, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
+  expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
+});

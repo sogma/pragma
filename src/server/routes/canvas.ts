@@ -5,7 +5,14 @@
 import type { Hono } from "hono";
 import type { CanvasImagesResponse, CanvasLayersResponse } from "../../protocol/api.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
-import { canvasLayerReads, canvasPicture, findCanvas, findLayerImages, UndrawableCanvas } from "../canvasPicture.ts";
+import {
+  canvasLayerReads,
+  canvasPicture,
+  findCanvas,
+  findLayerImages,
+  layerImage,
+  UndrawableCanvas,
+} from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
 import type { RouteContext } from "./shared.ts";
 
@@ -19,9 +26,7 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
     const resolved = resolveRootedPath(spaceRoot, target, "read");
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
     const found = findLayerImages(spaceRoot, formatWithinRoot(resolved, resolved.filePath), c.req.queries("src") ?? []);
-    const images = Object.fromEntries(
-      Object.entries(found).map(([src, image]) => [src, { path: image.path, version: image.version }]),
-    );
+    const images = Object.fromEntries(Object.entries(found).map(([src, image]) => [src, layerImage(image)]));
     return c.json<CanvasImagesResponse>({ images });
   });
 

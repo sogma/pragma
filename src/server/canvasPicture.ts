@@ -4,9 +4,9 @@
 // text and each image's version, so a layer a Flow regenerates makes it stale
 // though the canvas file never changed.
 import { createHash } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import type { CanvasLayerRead } from "../protocol/api.ts";
+import type { CanvasLayerImage, CanvasLayerRead } from "../protocol/api.ts";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
@@ -19,7 +19,8 @@ import {
 } from "../protocol/canvasFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
-import { type RasterImageMediaType, rasterImageMediaTypeForPath } from "../protocol/types.ts";
+import { readSvgRoot, type SvgSize, svgOwnSize } from "../protocol/svgSize.ts";
+import { type ImageMediaType, imageMediaTypeForPath } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { imageProcessor, type StackLayer } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
@@ -27,7 +28,7 @@ import { readSpaceFile } from "./spaceFiles.ts";
 import { fileVersion } from "./thumbnailStore.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
-/** An image layer with the raster image its path lands on now; none where
+/** An image layer with the image its path lands on now; none where
  * it names nothing that is there, which draws as nothing. `drawn` is false
  * for one hidden, or in a hidden group, which the picture leaves out too. */
 export interface FoundLayer {
@@ -36,12 +37,19 @@ export interface FoundLayer {
   drawn: boolean;
 }
 
-/** A layer's image: its rooted path, its file and that file's version. */
+/** A layer's image: its rooted path, its file and that file's version, and
+ * for a vector image its own size. */
 export interface FoundImage {
   path: string;
   filePath: string;
-  mediaType: RasterImageMediaType;
+  mediaType: ImageMediaType;
   version: string;
+  size?: SvgSize;
+}
+
+/** A found image as a canvas's editor is told of it. */
+export function layerImage(image: FoundImage): CanvasLayerImage {
+  return { path: image.path, version: image.version, ...(image.size ? { size: image.size } : {}) };
 }
 
 export interface FoundCanvas {
@@ -144,12 +152,33 @@ function findImage(spaceRoot: string, src: string, canvasPath: string): FoundIma
   try {
     const path = formatRootedPath(target);
     const { filePath } = resolveHeldPath(spaceRoot, path, "read");
-    const mediaType = rasterImageMediaTypeForPath(filePath);
+    const mediaType = imageMediaTypeForPath(filePath);
     const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
-    return mediaType && stats?.isFile() ? { path, filePath, mediaType, version: fileVersion(stats) } : undefined;
+    if (!mediaType || !stats?.isFile()) return undefined;
+    const found = { path, filePath, mediaType, version: fileVersion(stats) };
+    return mediaType === "image/svg+xml" ? { ...found, size: ownSizeOf(filePath) } : found;
   } catch {
     return undefined;
   }
+}
+
+// Where an SVG's root sits, past any doctype, without reading a large file
+// whole.
+const SVG_HEAD = 64 * 1024;
+
+// An SVG's own size in whole pixels: one whose root isn't found early is
+// given the size of one that sets none.
+function ownSizeOf(filePath: string): SvgSize {
+  const head = Buffer.alloc(SVG_HEAD);
+  const file = openSync(filePath, "r");
+  let read: number;
+  try {
+    read = readSync(file, head, 0, SVG_HEAD, 0);
+  } finally {
+    closeSync(file);
+  }
+  const size = svgOwnSize(readSvgRoot(head.subarray(0, read).toString("utf8")) ?? {});
+  return { width: Math.max(1, Math.round(size.width)), height: Math.max(1, Math.round(size.height)) };
 }
 
 // The pictures being drawn, by canvas and version: a flatten can take
@@ -210,7 +239,7 @@ async function stackOf(layers: readonly CanvasLayer[], images: Map<CanvasLayer, 
     }
     const image = images.get(layer);
     if (!image) continue;
-    const { width, height } = layer;
+    const { width, height } = layer.width !== undefined && layer.height !== undefined ? layer : (image.size ?? {});
     if (width !== undefined && height !== undefined && width * height > MAX_PIXELS) {
       throw new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
     }

@@ -3,9 +3,10 @@
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
 import type { RegionBox } from "../protocol/pictureRegions.ts";
+import { svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
 import { composite, type PixelNode } from "./compositing.ts";
-import type { ImageProcessor, InlinePicture, NamedBox, Picture, StackLayer } from "./imageProcessor.ts";
+import type { ImageProcessor, InlinePicture, NamedBox, Picture, StackLayer, VectorPicture } from "./imageProcessor.ts";
 
 type Sharp = typeof import("sharp").default;
 
@@ -30,6 +31,21 @@ export function createSharpImageProcessor(): ImageProcessor {
     const image = sharp(picture.data, { autoOrient: true, failOn: "error" });
     const { autoOrient } = await image.metadata();
     return { image, width: autoOrient.width, height: autoOrient.height };
+  }
+
+  // An SVG drawn at `size`. The library reads one at the density asked, which
+  // also turns its inches into pixels, and then scales it by that over 72: at
+  // 96, the inch a browser uses, its root is written three quarters the size
+  // so it comes out at `size`. It loads nothing the SVG names.
+  async function openVector(picture: VectorPicture, size: { width: number; height: number }) {
+    const sharp = await load();
+    const sized = svgAtSize(Buffer.from(picture.data).toString("utf8"), size, 72 / 96);
+    const image = sharp(sized === undefined ? picture.data : Buffer.from(sized), {
+      density: 96,
+      failOn: "error",
+      limitInputPixels: Math.max((size.width + 2) * (size.height + 2), 0x3fff * 0x3fff),
+    }).resize({ ...size, fit: "fill" });
+    return { image, ...size };
   }
 
   return {
@@ -80,7 +96,11 @@ export function createSharpImageProcessor(): ImageProcessor {
           }
           return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
         }
-        const opened = await open(layer.picture);
+        const { picture } = layer;
+        const opened =
+          picture.mediaType === "image/svg+xml"
+            ? await openVector(picture, { width: layer.width ?? 0, height: layer.height ?? 0 })
+            : await open(picture);
         const width = layer.width ?? opened.width;
         const height = layer.height ?? opened.height;
         const image =

@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
+import { tempDir } from "../support/isolation.ts";
 
 const processor = createSharpImageProcessor();
 const sizeOf = async (data: Uint8Array) => {
@@ -146,6 +147,62 @@ describe("ratchet: image library", () => {
     expect(at(1, 3)[3]).toBe(255);
     expect(at(3, 0)[3]).toBe(0);
     near(at(5, 1), [255, 0, 0, 255]);
+  });
+
+  it("draws an SVG at its layer's size as a browser draws one in an image that size", async () => {
+    const svg = (text: string) => ({ mediaType: "image/svg+xml" as const, data: Buffer.from(text) });
+    // A half-inch square of red, 48 pixels to a browser, in a viewBox; and a
+    // 10 × 10 square with no viewBox, stretched as a browser stretches it.
+    const inch = svg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="0.5in" height="0.5in" fill="#f00"/></svg>',
+    );
+    const boxless = svg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="10" fill="#00f"/></svg>',
+    );
+    const flat = await processor.flatten({
+      width: 40,
+      height: 20,
+      layers: [
+        { picture: inch, x: 0, y: 0, width: 20, height: 20, opacity: 1 },
+        { picture: boxless, x: 20, y: 0, width: 20, height: 10, opacity: 1 },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(8, 8)).toEqual([255, 0, 0, 255]);
+    expect(at(12, 12)).toEqual([0, 0, 0, 0]);
+    expect(at(29, 9)).toEqual([0, 0, 255, 255]);
+    expect(at(31, 1)).toEqual([0, 0, 0, 0]);
+    expect(at(25, 15)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("draws an SVG loading nothing it names, beside it, on disk or on the web", async () => {
+    const dir = tempDir("pragma-svg-");
+    writeFileSync(path.join(dir, "dot.png"), await solid("#ff0000"));
+    // The picture it carries in itself draws, at the right.
+    const carried = `data:image/png;base64,${(await solid("#ff0000")).toString("base64")}`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4">
+      <image href="dot.png" width="4" height="4"/>
+      <image href="file://${dir}/dot.png" width="4" height="4"/>
+      <image href="https://example.com/dot.png" width="4" height="4"/>
+      <image href="${carried}" x="4" width="4" height="4"/>
+    </svg>`;
+    const flat = await processor.flatten({
+      width: 8,
+      height: 4,
+      layers: [
+        {
+          picture: { mediaType: "image/svg+xml", data: Buffer.from(svg) },
+          x: 0,
+          y: 0,
+          width: 8,
+          height: 4,
+          opacity: 1,
+        },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(2, 2)).toEqual([0, 0, 0, 0]);
+    expect(at(6, 2)).toEqual([255, 0, 0, 255]);
   });
 
   it("resamples a layer to its size, its orientation applied first, and cuts it to the stack after", async () => {

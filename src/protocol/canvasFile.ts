@@ -7,10 +7,10 @@
 // didn't change where and as it was written, unknown ones included. Only
 // `data-*` values and what is derived from them (each layer's `style` and
 // `<img>`, the list's `style`, the stylesheet) are ever rewritten.
-import { decodeHTMLAttribute } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
+import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
 import { isNewerFormatVersion, type MetadataEntry } from "./types.ts";
@@ -139,23 +139,6 @@ const OPACITY = /^(?:0|1|0?\.\d+|[01]\.\d*)$/;
 const VISIBILITY = /^(?:visible|hidden)$/;
 const BLEND = new RegExp(`^(?:${BLEND_MODES.join("|")})$`);
 const ISOLATION = /^(?:isolate|pass-through)$/;
-
-interface Attribute {
-  name: string;
-  value: string;
-  /** From the name's first character to the value's last, quotes included. */
-  start: number;
-  end: number;
-}
-
-interface StartTag {
-  start: number;
-  /** Just past its `>`, or the text's end. */
-  end: number;
-  /** Where a new attribute goes: before `>` or `/>`. */
-  insertAt: number;
-  attributes: Attribute[];
-}
 
 interface LayerSource {
   start: number;
@@ -832,46 +815,4 @@ function closingTagStart(html: string, contentStart: number, end: number, name: 
 // An element the parser found in the text itself, not one it supplied.
 function written(html: string, element: HTMLElement | undefined | null): element is HTMLElement {
   return !!element && element.range[0] >= 0 && html[element.range[0]] === "<";
-}
-
-// A start tag's attributes with their places, read as HTML reads them: a
-// name runs to whitespace, `/`, `>` or `=`; a value is quoted or runs to
-// whitespace or `>`; a name written twice keeps its first value.
-function readStartTag(html: string, start: number): StartTag {
-  let i = start + 1;
-  while (i < html.length && /[A-Za-z0-9-]/.test(html[i])) i++;
-  const attributes: Attribute[] = [];
-  let insertAt = i;
-  while (i < html.length) {
-    while (i < html.length && /[\s/]/.test(html[i])) i++;
-    if (i >= html.length || html[i] === ">") break;
-    const nameStart = i;
-    while (i < html.length && !/[\s/>=]/.test(html[i])) i++;
-    const name = html.slice(nameStart, i).toLowerCase();
-    let j = i;
-    while (j < html.length && /\s/.test(html[j])) j++;
-    let raw = "";
-    if (html[j] === "=") {
-      j++;
-      while (j < html.length && /\s/.test(html[j])) j++;
-      const quote = html[j];
-      if (quote === '"' || quote === "'") {
-        const close = html.indexOf(quote, j + 1);
-        const stop = close === -1 ? html.length : close;
-        raw = html.slice(j + 1, stop);
-        i = Math.min(stop + 1, html.length);
-      } else {
-        const valueStart = j;
-        while (j < html.length && !/[\s>]/.test(html[j])) j++;
-        raw = html.slice(valueStart, j);
-        i = j;
-      }
-    }
-    if (!attributes.some((a) => a.name === name)) {
-      attributes.push({ name, value: decodeHTMLAttribute(raw), start: nameStart, end: i });
-    }
-    insertAt = i;
-  }
-  const end = Math.min(i + 1, html.length);
-  return { start, end, insertAt, attributes };
 }

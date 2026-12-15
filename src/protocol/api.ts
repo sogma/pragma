@@ -1090,6 +1090,9 @@ export interface CanvasFileResponse {
 export interface CanvasLayerImage {
   path: string;
   version: string;
+  /** A vector image's own size, which a browser can't be trusted to give for
+   * an SVG that sets none. */
+  size?: { width: number; height: number };
 }
 
 // GET /api/canvas/images — where each `src` asked for lands, read from the

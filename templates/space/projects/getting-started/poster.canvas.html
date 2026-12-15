@@ -13,10 +13,11 @@ ol[data-role="layers"] li > img { display: block; max-width: none; }
 <body>
 
   <dl data-role="metadata">
-    <dt>description</dt><dd>A canvas of two linked images, the sun in a group and blended in Screen mode.</dd>
+    <dt>description</dt><dd>A canvas of three linked images: birds drawn from a vector image, and the sun in a group, blended in Screen mode.</dd>
   </dl>
 
   <ol data-role="layers" data-width="480" data-height="320" style="width: 480px; height: 320px">
+    <li data-name="Birds" data-src="images/birds.svg" data-x="40" data-y="36" data-width="180" data-height="90" style="left: 40px; top: 36px; z-index: 3"><img src="images/birds.svg" alt="" width="180" height="90"></li>
     <li data-kind="group" data-name="Light" data-isolation="pass-through">
       <ol>
         <li data-name="Sun" data-src="images/sun.png" data-x="300" data-y="90" data-opacity="0.9" data-blend="screen" style="left: 300px; top: 90px; opacity: 0.9; mix-blend-mode: screen; z-index: 2"><img src="images/sun.png" alt=""></li>
