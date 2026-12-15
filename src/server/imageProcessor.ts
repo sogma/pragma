@@ -2,6 +2,7 @@
 // library through this interface and never the library itself
 // (docs/architecture.md); only the default implementation imports one. A
 // host with other image work installs its own before any is done.
+import type { BlendMode } from "../protocol/canvasFile.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { type InlineImageMediaType, isInlineImageMediaType, type RasterImageMediaType } from "../protocol/types.ts";
 import { bytesReader } from "./headerReader.ts";
@@ -25,12 +26,28 @@ export interface NamedBox {
 
 /** A picture in a stack, drawn at its own size with its top left corner at
  * `x`, `y` in the stack's pixels, at `opacity` from 0 to 1. */
-export interface StackLayer {
+export interface StackImage {
+  kind?: "image";
   picture: Picture;
   x: number;
   y: number;
   opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
 }
+
+/** Layers drawn as one picture first when `isolated`, then blended at its
+ * opacity; otherwise each over what lies beneath the group. */
+export interface StackGroup {
+  kind: "group";
+  isolated: boolean;
+  opacity: number;
+  blend?: BlendMode;
+  /** Top first. */
+  layers: readonly StackLayer[];
+}
+
+export type StackLayer = StackImage | StackGroup;
 
 /** Pictures to draw as one, in Pragma's own terms so no library's cross the
  * interface: the size drawn, and the layers top first. */
@@ -58,8 +75,8 @@ export interface ImageProcessor {
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
   /** The stack as one PNG, over transparency in 8-bit sRGB: each layer, its
    * orientation applied and the first frame of one that moves, over what
-   * lies beneath it with normal blending at its opacity, and cropped to the
-   * stack's size. */
+   * lies beneath it in its blend mode at its opacity, as compositing.ts
+   * draws it, and cropped to the stack's size. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

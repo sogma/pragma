@@ -7,22 +7,33 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { CanvasLayerRead } from "../protocol/api.ts";
-import { type CanvasLayer, layerAddress, type ParsedCanvas, parseCanvasFile } from "../protocol/canvasFile.ts";
+import {
+  type CanvasImageLayer,
+  type CanvasLayer,
+  drawnImages,
+  everyLayer,
+  isIsolated,
+  layerAddress,
+  type ParsedCanvas,
+  parseCanvasFile,
+} from "../protocol/canvasFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import { type RasterImageMediaType, rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
-import { imageProcessor } from "./imageProcessor.ts";
+import { imageProcessor, type StackLayer } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { fileVersion } from "./thumbnailStore.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
-/** A layer with the raster image its path lands on now; none where it names
- * nothing that is there, which draws as nothing, as a hidden layer does. */
+/** An image layer with the raster image its path lands on now; none where
+ * it names nothing that is there, which draws as nothing. `drawn` is false
+ * for one hidden, or in a hidden group, which the picture leaves out too. */
 export interface FoundLayer {
-  layer: CanvasLayer;
+  layer: CanvasImageLayer;
   image?: FoundImage;
+  drawn: boolean;
 }
 
 /** A layer's image: its rooted path, its file and that file's version. */
@@ -35,6 +46,7 @@ export interface FoundImage {
 
 export interface FoundCanvas {
   canvas: ParsedCanvas;
+  /** Every image layer, in groups too, top first. */
   layers: FoundLayer[];
   /** The flattened picture's version. */
   version: string;
@@ -63,7 +75,12 @@ export async function findCanvas(
   const text = await readFile(absolute, "utf8");
   const canvas = parseCanvasFile(text);
   if (!canvas) return undefined;
-  const layers = canvas.layers.map((layer) => ({ layer, image: findImage(spaceRoot, layer.src, canvasPath) }));
+  const drawn = new Set(drawnImages(canvas.layers));
+  const layers = everyLayer(canvas.layers).flatMap((layer) =>
+    layer.kind === "group"
+      ? []
+      : [{ layer, image: findImage(spaceRoot, layer.src, canvasPath), drawn: drawn.has(layer) }],
+  );
   const digest = createHash("sha256").update(text);
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   return { canvas, layers, version: digest.digest("hex").slice(0, 32) };
@@ -99,10 +116,10 @@ export async function drawCanvasFor(
   return { data, images: drawnLayers(found).map(({ image }) => image.path) };
 }
 
-// The layers the picture holds: each shown one whose image is there. A hidden
+// The layers the picture holds: each drawn one whose image is there. A hidden
 // layer's image never reaches it, so a read of the picture never needs it.
 function drawnLayers(found: FoundCanvas): (FoundLayer & { image: FoundImage })[] {
-  return found.layers.flatMap((each) => (each.image && !each.layer.hidden ? [{ ...each, image: each.image }] : []));
+  return found.layers.flatMap((each) => (each.image && each.drawn ? [{ ...each, image: each.image }] : []));
 }
 
 /** Where each layer path in `srcs` lands, read from the canvas at the
@@ -134,6 +151,10 @@ function findImage(spaceRoot: string, src: string, canvasPath: string): FoundIma
   }
 }
 
+// The pictures being drawn, by canvas and version: a flatten can take
+// seconds, so a second ask for the same version waits on the first.
+const drawing = new Map<string, Promise<Uint8Array>>();
+
 /** The found canvas's flattened picture as a PNG, from the store or drawn now
  * and kept there under its version. `root` is the canvas's root's directory
  * and `file` the canvas, absolute. */
@@ -146,19 +167,24 @@ export async function canvasPicture(
   const key = { root, file, version: found.version };
   const held = await store.read(key);
   if (held) return held;
+  const id = `${file}\0${found.version}`;
+  const pending = drawing.get(id);
+  if (pending) return pending;
+  const drawn = drawPicture(found, key, store).finally(() => drawing.delete(id));
+  drawing.set(id, drawn);
+  return drawn;
+}
+
+async function drawPicture(
+  found: FoundCanvas,
+  key: Parameters<CanvasPictureStore["write"]>[0],
+  store: CanvasPictureStore,
+): Promise<Uint8Array> {
   const { width, height, readOnly } = found.canvas;
   if (width <= 0 || height <= 0) throw new UndrawableCanvas(readOnly ?? "It has no size.");
   if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
-  const layers = await Promise.all(
-    drawnLayers(found).map(({ layer, image }) =>
-      readFile(image.filePath).then((data) => ({
-        picture: { mediaType: image.mediaType, data },
-        x: layer.x,
-        y: layer.y,
-        opacity: layer.opacity,
-      })),
-    ),
-  );
+  const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
+  const layers = await stackOf(found.canvas.layers, images);
   let data: Uint8Array;
   try {
     ({ data } = await imageProcessor().flatten({ width, height, layers }));
@@ -167,4 +193,24 @@ export async function canvasPicture(
   }
   await store.write(key, data, { width, height });
   return data;
+}
+
+// The layers as the image processor draws them, each image read: a hidden
+// layer, and one whose image isn't there, draw as nothing.
+async function stackOf(layers: readonly CanvasLayer[], images: Map<CanvasLayer, FoundImage>): Promise<StackLayer[]> {
+  const stack: StackLayer[] = [];
+  for (const layer of layers) {
+    if (layer.hidden) continue;
+    const blend = layer.blend;
+    if (layer.kind === "group") {
+      const inner = await stackOf(layer.layers, images);
+      stack.push({ kind: "group", isolated: isIsolated(layer), opacity: layer.opacity, blend, layers: inner });
+      continue;
+    }
+    const image = images.get(layer);
+    if (!image) continue;
+    const picture = { mediaType: image.mediaType, data: await readFile(image.filePath) };
+    stack.push({ picture, x: layer.x, y: layer.y, opacity: layer.opacity, blend });
+  }
+  return stack;
 }

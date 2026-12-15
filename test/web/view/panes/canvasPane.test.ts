@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasFileResponse, CanvasLayerImage } from "../../../../src/protocol/api.ts";
-import { type CanvasLayer, newCanvasHtml } from "../../../../src/protocol/canvasFile.ts";
+import { type CanvasGroup, type CanvasImageLayer, newCanvasHtml } from "../../../../src/protocol/canvasFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
@@ -53,7 +53,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const layer = (fields: Partial<CanvasLayer> & Pick<CanvasLayer, "name" | "src">): Omit<CanvasLayer, "key"> => ({
+const layer = (fields: Partial<CanvasImageLayer> & Pick<CanvasImageLayer, "name" | "src">): CanvasImageLayer => ({
   x: 0,
   y: 0,
   opacity: 1,
@@ -220,7 +220,7 @@ describe("a canvas Pragma can't fully draw", () => {
 <html data-format="canvas" data-format-version="1.0">
 <body>
   <ol data-role="layers" data-width="4" data-height="4">
-    <li data-name="Shadow" data-src="art/top.png" data-blend="multiply"></li>
+    <li data-name="Shadow" data-src="art/top.png" data-filter="blur(2px)"></li>
     <li data-name="Under" data-src="art/under.png"></li>
   </ol>
 </body>
@@ -233,7 +233,7 @@ describe("a canvas Pragma can't fully draw", () => {
     expect(pane.isOpen()).toBe(true);
     expect(pane.canEdit()).toBe(false);
     expect(pane.element.querySelector(".canvas-notice")?.textContent).toBe(
-      'This canvas is read-only. Layer "Shadow" uses data-blend, which this version of Pragma can\'t draw.',
+      'This canvas is read-only. Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.',
     );
     expect(pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled).toBe(true);
     expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.disabled).toBe(true);
@@ -365,6 +365,191 @@ describe("adding an image", () => {
     expect(saved()).toContain('data-name="moon" data-src="art/moon.png" data-x="69" data-y="49"');
     expect(rows().map(([name]) => name)).toEqual(["moon", "sun"]);
     expect(pane.element.querySelector<HTMLElement>(".canvas-hint")?.hidden).toBe(true);
+  });
+});
+
+describe("groups and blend modes", () => {
+  const things = (fields: Partial<CanvasGroup> = {}): CanvasGroup => ({
+    kind: "group",
+    name: "Things",
+    opacity: 1,
+    isolation: "pass-through",
+    layers: [TOP],
+    ...fields,
+  });
+  const nested = () => newCanvasHtml({ width: 4, height: 4, layers: [things(), UNDER] }, PATH);
+  const rowsAt = (pane: { layers?: HTMLElement }) => [
+    ...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? []),
+  ];
+  const levels = (pane: { layers?: HTMLElement }) =>
+    rowsAt(pane).map((row) => [row.querySelector(".canvas-layer-name")?.textContent, row.getAttribute("aria-level")]);
+  const heading = (pane: { layers?: HTMLElement }) =>
+    pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+  const control = <T extends HTMLElement>(pane: { layers?: HTMLElement }, label: string) => {
+    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+    if (!found) throw new Error(`no ${label}`);
+    return found;
+  };
+  const choose = (picker: HTMLSelectElement, value: string) => {
+    picker.value = value;
+    picker.dispatchEvent(new Event("change"));
+  };
+
+  it("draws a pass-through group unstyled, its layers stacked with those around it", async () => {
+    const { open, pane, stage, rows, info, group } = setup(nested(), BOTH);
+    await open();
+    expect(stage().map((item) => [item.dataset.name, item.dataset.kind, item.getAttribute("style")])).toEqual([
+      ["Things", "group", null],
+      ["Under", undefined, "left: 0px; top: 0px; z-index: 1"],
+    ]);
+    expect(stage()[0].querySelector(":scope > ol > li")?.getAttribute("style")).toBe(
+      "left: 1px; top: 1px; opacity: 0.8; z-index: 2",
+    );
+    expect(levels(pane)).toEqual([
+      ["Things", "1"],
+      ["Top", "2"],
+      ["Under", "1"],
+    ]);
+    expect(rows()[0][1]).toBe("");
+    expect(info()).toContainEqual(["Layers", "2 images, 1 group"]);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("3 layers · 4 × 4", expect.anything());
+  });
+
+  it("draws each use of one image with an element of its own", async () => {
+    const copy = { ...TOP, name: "Copy" };
+    const { open, stage } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, copy] }, PATH), BOTH);
+    await open();
+    const [first, second] = stage().map((item) => item.querySelector("img"));
+    expect(first?.getAttribute("src")).toBe(stillFileUrl("art/top.png", "t1"));
+    expect(second?.getAttribute("src")).toBe(stillFileUrl("art/top.png", "t1"));
+    expect(first).not.toBe(second);
+  });
+
+  it("saves a blend mode picked in a layer's settings, and Normal by taking it away", async () => {
+    const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
+    const { open, pane, saved, rows } = setup(content, BOTH);
+    await open();
+    const blend = control<HTMLSelectElement>(pane, "Blend mode");
+    expect([...blend.querySelectorAll("optgroup")].map((each) => each.label)).toEqual([
+      "Darken",
+      "Lighten",
+      "Contrast",
+      "Inversion",
+      "Component",
+    ]);
+    choose(blend, "multiply");
+    expect(changedLines(content, saved() ?? "")).toEqual([
+      '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.8" data-blend="multiply" style="left: 1px; top: 1px; opacity: 0.8; mix-blend-mode: multiply; z-index: 2"><img src="art/top.png" alt=""></li>',
+    ]);
+    expect(rows()[0]).toEqual(["Top", "Multiply · 80%"]);
+    choose(control<HTMLSelectElement>(pane, "Blend mode"), "normal");
+    expect(saved()).toBe(content);
+  });
+
+  it("wraps the selected layer in a new pass-through group from the add menu", async () => {
+    const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Group"]);
+    items[1].run();
+
+    expect(levels(pane)).toEqual([
+      ["Group 1", "1"],
+      ["Top", "2"],
+      ["Under", "1"],
+    ]);
+    expect(saved()).toContain(
+      '    <li data-kind="group" data-name="Group 1" data-isolation="pass-through">\n      <ol>\n        <li data-name="Top"',
+    );
+    expect(heading(pane)).toBe("Group");
+    expect(control<HTMLSelectElement>(pane, "Group mode").value).toBe("pass-through");
+    expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
+      "Its layers blend with everything beneath the group.",
+    );
+    pane.newGroup();
+    expect(levels(pane).map(([name]) => name)).toEqual(["Group 2", "Group 1", "Top", "Under"]);
+  });
+
+  it("isolates a group from its Mode, and offers no pass-through below full opacity", async () => {
+    const { open, pane, saved, rows } = setup(nested(), BOTH);
+    await open();
+    choose(control<HTMLSelectElement>(pane, "Group mode"), "isolate");
+    expect(saved()).toContain('<li data-kind="group" data-name="Things" style="z-index: 2">');
+    expect(rows()[0]).toEqual(["Things", "Isolated"]);
+    choose(control<HTMLSelectElement>(pane, "Group mode"), "pass-through");
+    expect(saved()).toBe(nested());
+
+    const opacity = control<HTMLInputElement>(pane, "Opacity");
+    opacity.value = "50";
+    opacity.dispatchEvent(new Event("change"));
+    const mode = control<HTMLSelectElement>(pane, "Group mode");
+    expect(mode.value).toBe("isolate");
+    expect(mode.querySelector<HTMLOptionElement>('option[value="pass-through"]')?.disabled).toBe(true);
+    expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
+      "Below 100% opacity a group is isolated.",
+    );
+  });
+
+  it("folds a group, its layers out of the list through an edit, selecting it if they held the selection", async () => {
+    const { open, pane } = setup(nested(), BOTH);
+    await open();
+    rowsAt(pane)[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    expect(heading(pane)).toBe("Layer");
+
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-fold")?.click();
+    expect(levels(pane).map(([name]) => name)).toEqual(["Things", "Under"]);
+    expect(rowsAt(pane)[0].getAttribute("aria-selected")).toBe("true");
+    rowsAt(pane)[1].querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();
+    expect(levels(pane).map(([name]) => name)).toEqual(["Things", "Under"]);
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-fold")?.click();
+    expect(levels(pane).map(([name]) => name)).toEqual(["Things", "Top", "Under"]);
+  });
+
+  it("drags a row into the top of an open group, and out where the group ends by the list's left edge", async () => {
+    const { open, pane, saved } = setup(nested(), BOTH);
+    await open();
+    const drag = (from: number, x: number, y: number) => {
+      const rows = rowsAt(pane);
+      for (const [index, row] of rows.entries()) {
+        vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
+      }
+      const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) =>
+        target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX, clientY }));
+      pointer("pointerdown", rows[from], 100, from * 40 + 20);
+      pointer("pointermove", window, x, y);
+      pointer("pointerup", window, x, y);
+    };
+
+    drag(2, 100, 30);
+    expect(levels(pane)).toEqual([
+      ["Things", "1"],
+      ["Under", "2"],
+      ["Top", "2"],
+    ]);
+    expect(saved()).toContain('        <li data-name="Under"');
+
+    drag(1, 100, 130);
+    expect(levels(pane)).toEqual([
+      ["Things", "1"],
+      ["Top", "2"],
+      ["Under", "2"],
+    ]);
+    drag(2, 4, 130);
+    expect(levels(pane)).toEqual([
+      ["Things", "1"],
+      ["Top", "2"],
+      ["Under", "1"],
+    ]);
+    expect(saved()).toBe(nested());
+
+    drag(0, 100, 70);
+    expect(levels(pane)).toEqual([
+      ["Things", "1"],
+      ["Top", "2"],
+      ["Under", "1"],
+    ]);
   });
 });
 

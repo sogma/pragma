@@ -70,12 +70,13 @@
   outline: none;
 }
 
+/* --indent is set per row: how many groups hold the layer. */
 .canvas-layer-row {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 6px;
+  padding: 0 6px 0 calc(2px + var(--indent, 0px));
   border-radius: var(--control-radius);
   color: var(--text-primary);
 }
@@ -102,6 +103,45 @@
   border-radius: var(--control-radius);
   background: repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 / 8px 8px;
   box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+.canvas-layer-fold {
+  width: 14px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-right: -6px;
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.canvas-layer-fold-glyph {
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  mask: var(--icon-chevron-right) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+
+.canvas-layer-fold[aria-expanded="true"] .canvas-layer-fold-glyph {
+  transform: rotate(90deg);
+}
+
+.canvas-layer-fold:hover {
+  color: var(--text-primary);
+}
+
+.canvas-layer-thumb.group {
+  background: none;
+  box-shadow: none;
+}
+
+.canvas-layer-group-glyph {
+  width: 20px;
+  height: 20px;
+  background-color: var(--text-muted);
+  mask: var(--icon-folder) center / contain no-repeat;
 }
 
 .canvas-layer-thumb img {
@@ -206,7 +246,7 @@
 
 .canvas-layer-drop {
   position: absolute;
-  left: 12px;
+  left: calc(12px + var(--indent, 0px));
   right: 12px;
   height: 2px;
   border-radius: var(--pill-radius);

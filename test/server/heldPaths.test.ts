@@ -46,7 +46,7 @@ describe("what a Canvas holds", () => {
   it("holds each layer's path as written, a layer the host can't draw included, and never its src", async () => {
     const written = canvas("projects/poster.canvas.html", "../art/beach.png").replace(
       "<li ",
-      '<li data-name="Glow" data-src="../art/glow.png" data-blend="screen"><img src="elsewhere.png" alt=""></li>\n    <li ',
+      '<li data-name="Glow" data-src="../art/glow.png" data-filter="blur(2px)"><img src="elsewhere.png" alt=""></li>\n    <li ',
     );
     const root = await space({ "projects/poster.canvas.html": written });
     const held = await readHeldPaths("projects/poster.canvas.html", path.join(root, "projects", "poster.canvas.html"));

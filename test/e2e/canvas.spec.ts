@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { APIRequestContext, Page } from "@playwright/test";
 import sharp from "sharp";
-import { type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { BLEND_MODES, type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
@@ -104,14 +104,14 @@ const loaded = (page: Page, images: string) =>
     )
     .toBe(true);
 
-async function inEditor(page: Page, canvasPath: string): Promise<Rgb[]> {
+async function inEditor(page: Page, canvasPath: string, points = POINTS, layers = 2): Promise<Rgb[]> {
   const parts = canvasPath.split("/");
   for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
   await (await treeRow(page, canvasPath)).click();
   const box = page.locator(".editor-canvas .canvas-box");
-  await expect(box.locator(":scope > li")).toHaveCount(2);
+  await expect(box.locator(":scope > li")).toHaveCount(layers);
   await loaded(page, ".editor-canvas .canvas-box img");
-  return sample(await box.screenshot());
+  return sample(await box.screenshot(), points);
 }
 
 async function fromDisk(page: Page, file: string, points = POINTS): Promise<Rgb[]> {
@@ -127,10 +127,10 @@ async function fromDisk(page: Page, file: string, points = POINTS): Promise<Rgb[
 
 const pictureUrl = (canvasPath: string) => `/api/canvas/picture?path=${encodeURIComponent(canvasPath)}`;
 
-async function asPng(request: APIRequestContext, canvasPath: string): Promise<Rgb[]> {
+async function asPng(request: APIRequestContext, canvasPath: string, points = POINTS): Promise<Rgb[]> {
   const picture = await request.get(pictureUrl(canvasPath));
   expect(picture.status()).toBe(200);
-  return sample(await picture.body());
+  return sample(await picture.body(), points);
 }
 
 // The suite shares one space and one layout, and later tests click rows
@@ -248,11 +248,11 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   request,
 }) => {
   const { root, folder, canvasPath } = await made(request);
-  // A blend mode this version can't draw, written as a later version would.
+  // A filter this version can't draw, written as a later version would.
   const file = path.join(root, ...canvasPath.split("/"));
   await writeFile(
     file,
-    (await readFile(file, "utf8")).replace('data-name="Dot"', 'data-name="Dot" data-blend="multiply"'),
+    (await readFile(file, "utf8")).replace('data-name="Dot"', 'data-name="Dot" data-filter="blur(2px)"'),
   );
 
   await page.goto("/");
@@ -261,7 +261,7 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   for (let end = 1; end < parts.length; end++) await openFolder(page, parts.slice(0, end).join("/"));
   await (await treeRow(page, canvasPath)).click();
   await expect(page.locator(".editor-canvas .canvas-notice")).toHaveText(
-    'This canvas is read-only. Layer "Dot" uses data-blend, which this version of Pragma can\'t draw.',
+    'This canvas is read-only. Layer "Dot" uses data-filter, which this version of Pragma can\'t draw.',
   );
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
@@ -437,4 +437,87 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await expect(names).toHaveText(["Spot", "Side"]);
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
   await expect.poll(text, { timeout: 10_000 }).not.toContain("Spot 2");
+});
+
+// Every blend mode, a cell each, over one warm backdrop, then Multiply at
+// half opacity, then the nested fixture: a Multiply layer in a group that
+// passes through, is isolated, and is isolated at half opacity.
+const CELL = 6;
+const CELLS = BLEND_MODES.length + 4;
+
+test("draws every blend mode and group alike in the editor, from disk and as its PNG", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/modes.canvas.html`;
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL * CELLS, CELL));
+  await put(root, `${folder}/cool.png`, await solid("#3366cc", CELL, CELL));
+  const cool = (cell: number, fields: Partial<CanvasLayer> = {}) =>
+    ({ name: `Cell ${cell}`, src: "cool.png", x: cell * CELL, y: 0, opacity: 1, ...fields }) as CanvasLayer;
+  const shade = (cell: number) => [cool(cell, { blend: "multiply" })];
+  const first = BLEND_MODES.length;
+  const layers: CanvasLayer[] = [
+    { kind: "group", name: "Through", opacity: 1, isolation: "pass-through", layers: shade(first + 1) },
+    { kind: "group", name: "Isolated", opacity: 1, isolation: "isolate", layers: shade(first + 2) },
+    { kind: "group", name: "Faded", opacity: 0.5, isolation: "isolate", layers: shade(first + 3) },
+    cool(first, { opacity: 0.5, blend: "multiply" }),
+    ...BLEND_MODES.map((blend, cell) => cool(cell, blend === "normal" ? {} : { blend })),
+    { name: "Warm", src: "warm.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: CELL * CELLS, height: CELL, layers }, canvasPath));
+  const points = Array.from({ length: CELLS }, (_, cell) => [(cell + 0.5) / CELLS, 0.5] as const);
+
+  const png = await asPng(request, canvasPath, points);
+  // Multiply alone, passed through, and the isolated group's gray as it is.
+  expect(png[BLEND_MODES.indexOf("multiply")]).toEqual([41, 41, 41]);
+  expect(png[first + 1]).toEqual([41, 41, 41]);
+  expect(png[first + 2]).toEqual([51, 102, 204]);
+  await page.goto("/");
+  await noteTabs(page);
+  const name = (cell: number) =>
+    cell < first ? BLEND_MODES[cell] : ["multiply 50%", "through", "isolated", "faded"][cell - first];
+  const agree = (seen: readonly Rgb[], where: string) => {
+    const far = seen.flatMap((color, cell) =>
+      color.some((channel, at) => Math.abs(channel - png[cell][at]) > 3)
+        ? [`${name(cell)}: ${color.join(",")} for ${png[cell].join(",")}`]
+        : [],
+    );
+    expect(far, `${where} drew apart from the PNG`).toEqual([]);
+  };
+  agree(await inEditor(page, canvasPath, points, layers.length), "the editor");
+  agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
+});
+
+test("sets a blend mode and wraps a layer in a group from the Layers tab", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const text = fileText(root, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  const settings = page.locator("#inspector-layers .canvas-layer-settings");
+
+  // Green multiplied into red is black, at half opacity.
+  await rows.first().click();
+  await settings.locator('select[aria-label="Blend mode"]').selectOption("multiply");
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-blend="multiply"/);
+  await expect(rows.first().locator(".canvas-layer-detail")).toHaveText("Multiply · 50%");
+  const multiplied: Rgb[] = [RED, [128, 0, 0], RED, BLUE];
+  expectNear(await sample(await box.screenshot()), multiplied, "the editor");
+  expectNear(await asPng(request, canvasPath), multiplied, "the PNG");
+
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "New group" }).click();
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="group" data-name="Group 1"');
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Group 1", "Dot", "Side"]);
+  await expect(rows.nth(1)).toHaveAttribute("aria-level", "2");
+  expectNear(await sample(await box.screenshot()), multiplied, "the editor, passed through");
+
+  // Isolated, the Dot multiplies only what the group holds, which is nothing.
+  await settings.locator('select[aria-label="Group mode"]').selectOption("isolate");
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-kind="group" data-name="Group 1" style="z-index: 2"/);
+  expectNear(await sample(await box.screenshot()), DRAWN, "the editor, isolated");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk, isolated");
+  expectNear(await asPng(request, canvasPath), DRAWN, "the PNG, isolated");
 });

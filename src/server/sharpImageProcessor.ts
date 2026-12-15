@@ -4,7 +4,8 @@
 // the picture as it is.
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
-import type { ImageProcessor, InlinePicture, NamedBox, Picture } from "./imageProcessor.ts";
+import { composite, type PixelNode } from "./compositing.ts";
+import type { ImageProcessor, InlinePicture, NamedBox, Picture, StackLayer } from "./imageProcessor.ts";
 
 type Sharp = typeof import("sharp").default;
 
@@ -64,40 +65,43 @@ export function createSharpImageProcessor(): ImageProcessor {
       return encode(image, mediaType);
     },
 
-    // sharp refuses an overlay larger than what it goes over, or one placed
-    // past its edge, so each layer is cut to the part inside the stack first.
-    //
-    // It has no opacity of its own, and its `linear` runs before
-    // `ensureAlpha` adds the channel to scale, so the alpha is scaled here.
+    // The math is compositing.ts's, so sharp only decodes each layer, cut to
+    // the part inside the stack, and encodes the result.
     async flatten(stack) {
       const sharp = await load();
-      const overlays: import("sharp").OverlayOptions[] = [];
-      for (const layer of stack.layers.toReversed()) {
-        if (layer.opacity <= 0) continue;
+      const decode = async (layer: StackLayer): Promise<PixelNode | undefined> => {
+        if (layer.opacity <= 0) return undefined;
+        if (layer.kind === "group") {
+          const layers: PixelNode[] = [];
+          for (const each of layer.layers) {
+            const decoded = await decode(each);
+            if (decoded) layers.push(decoded);
+          }
+          return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
+        }
         const { image, width, height } = await open(layer.picture);
         const left = Math.max(0, layer.x);
         const top = Math.max(0, layer.y);
         const right = Math.min(stack.width, layer.x + width);
         const bottom = Math.min(stack.height, layer.y + height);
-        if (right <= left || bottom <= top) continue;
+        if (right <= left || bottom <= top) return undefined;
         const { data, info } = await image
           .extract({ left: left - layer.x, top: top - layer.y, width: right - left, height: bottom - top })
           .toColourspace("srgb")
           .ensureAlpha()
           .raw({ depth: "uchar" })
           .toBuffer({ resolveWithObject: true });
-        if (layer.opacity < 1)
-          for (let at = 3; at < data.length; at += 4) data[at] = Math.round(data[at] * layer.opacity);
-        overlays.push({
-          input: data,
-          raw: { width: info.width, height: info.height, channels: info.channels },
-          left,
-          top,
-        });
+        const pixels = { width: info.width, height: info.height, data };
+        return { pixels, x: left, y: top, opacity: layer.opacity, blend: layer.blend };
+      };
+      const layers: PixelNode[] = [];
+      for (const layer of stack.layers) {
+        const decoded = await decode(layer);
+        if (decoded) layers.push(decoded);
       }
-      const clear = { r: 0, g: 0, b: 0, alpha: 0 };
-      const base = sharp({ create: { width: stack.width, height: stack.height, channels: 4, background: clear } });
-      return { mediaType: "image/png", data: await base.composite(overlays).png().toBuffer() };
+      const data = await composite(stack.width, stack.height, layers);
+      const raw = { width: stack.width, height: stack.height, channels: 4 as const };
+      return { mediaType: "image/png", data: await sharp(data, { raw }).png().toBuffer() };
     },
   };
 }

@@ -637,7 +637,7 @@ describe("a Canvas's layers", () => {
   });
 
   it("leaves a canvas it can't draw as written", async () => {
-    const unknown = canvas("poster.canvas.html", "art/logo.png").replace("<li ", '<li data-blend="screen" ');
+    const unknown = canvas("poster.canvas.html", "art/logo.png").replace("<li ", '<li data-filter="blur(2px)" ');
     const root = await space({ "art/logo.png": "png", "poster.canvas.html": unknown });
 
     await move(root, "art/logo.png", "marks/logo.png");

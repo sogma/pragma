@@ -11,7 +11,13 @@
 // writer reads with an HTML parser, loaded with the first canvas opened.
 import type { CanvasFileResponse, CanvasLayerImage } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
-import type { CanvasLayer, ParsedCanvas } from "../../../src/protocol/canvasFile.ts";
+import type {
+  BlendMode,
+  CanvasGroup,
+  CanvasImageLayer,
+  CanvasLayer,
+  ParsedCanvas,
+} from "../../../src/protocol/canvasFile.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { rasterImageMediaTypeForPath } from "../../../src/protocol/types.ts";
@@ -25,6 +31,21 @@ import {
   stillFileUrl,
   type Tab,
 } from "../../core/apiClient.ts";
+import {
+  BLEND_GROUPS,
+  blendName,
+  freshCopy,
+  insertAt,
+  isWithin,
+  type LayerNode,
+  type LayerPath,
+  layerAtPath,
+  layerNodes,
+  moveLayer,
+  removeAt,
+  replaceAt,
+  samePath,
+} from "../../core/canvasLayerTree.ts";
 import { draggedPathInFlight, isEntryDrop, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton } from "../../lib/dom.ts";
@@ -73,6 +94,35 @@ const MAX_SIDE = 16000;
 const MAX_PPI = 2400;
 const ANCHOR_ROWS = ["top", "middle", "bottom"];
 const ANCHOR_COLUMNS = ["left", "center", "right"];
+// How far each group's layers sit in from it in the list.
+const INDENT = 14;
+
+type LayerChange = Partial<Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "opacity" | "blend" | "hidden">> & {
+  isolation?: CanvasGroup["isolation"];
+};
+
+const pathKey = (at: LayerPath) => at.join(".");
+const parsePath = (key: string): LayerPath => key.split(".").map(Number);
+
+// A group folded in the list carries this mark. An edit's copies spread it
+// along with the group, and a commit hands it to the groups it reads back.
+const FOLDED = Symbol("folded");
+type Foldable = CanvasGroup & { [FOLDED]?: true };
+const isFolded = (group: CanvasGroup) => (group as Foldable)[FOLDED] === true;
+function setFolded(group: CanvasGroup, folded: boolean): void {
+  if (folded) (group as Foldable)[FOLDED] = true;
+  else delete (group as Foldable)[FOLDED];
+}
+
+// Folds each group in `to` as the group in the same place in `from` is.
+function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): void {
+  to.forEach((layer, index) => {
+    const was = from[index];
+    if (layer.kind !== "group" || was?.kind !== "group") return;
+    setFolded(layer, isFolded(was));
+    carryFolds(was.layers, layer.layers);
+  });
+}
 
 // The tile whose ratio a size has, allowing for each side's rounding to
 // whole pixels.
@@ -112,6 +162,8 @@ export interface CanvasPane extends EditorPane {
   /** Whether the open canvas can be changed: open, read, and not read-only. */
   canEdit(): boolean;
   addImage(anchor?: HTMLElement): void;
+  /** Wraps the selected layer in a new group, or adds an empty one on top. */
+  newGroup(): void;
   exportPng(): Promise<void>;
   /** Shows Canvas settings in the Layers tab, its width field focused. */
   showCanvasSettings(): void;
@@ -154,12 +206,19 @@ export function canvasPane(
     when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
     run: (context) => canvasOf(context.pane)?.addImage(),
   });
+  commands.register({
+    id: "canvas.newGroup",
+    label: "New group",
+    when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
+    run: (context) => canvasOf(context.pane)?.newGroup(),
+  });
   menus.register("editor.toolbar", (context) =>
     context.tab.kind === "canvas"
       ? [
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
+          { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
         ]
       : [],
   );
@@ -212,7 +271,7 @@ export function createCanvasPane(
   let parsed: ParsedCanvas | undefined;
   let layers: CanvasLayer[] = [];
   let images: Record<string, CanvasLayerImage> = {};
-  let selected: number | undefined;
+  let selected: LayerPath | undefined;
   // The settings section shows the canvas's own, not a layer's.
   let showingCanvas = false;
   // Canvas settings' ratio lock and anchor, kept as the pane shows another
@@ -223,7 +282,11 @@ export function createCanvasPane(
   // Each image's size as the browser draws it, its stored orientation
   // applied, by its still's address.
   const sizes = new Map<string, Size>();
-  const elements = new Map<string, HTMLImageElement>();
+  // The elements drawing each still, kept across draws so a redraw never
+  // reloads one: a still two layers draw takes an element for each.
+  const elements = new Map<string, HTMLImageElement[]>();
+  // Each layer's element on the stage, by its path.
+  const stageItems = new Map<string, HTMLElement>();
 
   // ---- The stage ----
 
@@ -299,30 +362,30 @@ export function createCanvasPane(
   resizes.observe(stage);
 
   function imageOf(layer: CanvasLayer): CanvasLayerImage | undefined {
-    return images[layer.src];
+    return layer.kind === "group" ? undefined : images[layer.src];
   }
 
   function stillOf(image: CanvasLayerImage): string {
     return stillFileUrl(image.path, image.version);
   }
 
-  // One element per still, kept across draws so a redraw never reloads it.
-  function pictureOf(image: CanvasLayerImage): HTMLImageElement {
+  // The element for the `nth` use of a still in one draw.
+  function pictureOf(image: CanvasLayerImage, nth: number): HTMLImageElement {
     const url = stillOf(image);
-    let img = elements.get(url);
-    if (!img) {
-      img = el("img");
-      img.alt = "";
-      img.draggable = false;
-      img.addEventListener("load", () => {
-        if (!img) return;
-        sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
-        drawSelection();
-        drawSettings();
-      });
-      img.src = url;
-      elements.set(url, img);
-    }
+    const held = elements.get(url) ?? [];
+    elements.set(url, held);
+    const kept = held[nth];
+    if (kept) return kept;
+    const img = el("img");
+    img.alt = "";
+    img.draggable = false;
+    img.addEventListener("load", () => {
+      sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
+      drawSelection();
+      drawSettings();
+    });
+    img.src = url;
+    held.push(img);
     return img;
   }
 
@@ -331,99 +394,164 @@ export function createCanvasPane(
     return image && sizes.get(stillOf(image));
   }
 
-  function drawStage(): void {
+  // `tree` stands in for the layers while an edit is previewed.
+  function drawStage(tree: readonly CanvasLayer[] = layers): void {
     if (!format) return;
+    const drawn = format;
     const { width, height } = canvasSize();
-    box.setAttribute("style", format.listStyle(width, height));
-    box.replaceChildren(
-      ...layers.map((layer, index) => {
+    box.setAttribute("style", drawn.listStyle(width, height));
+    const stacks = drawn.stackPositions(tree);
+    const uses = new Map<string, number>();
+    stageItems.clear();
+    const items = (list: readonly CanvasLayer[], parent: LayerPath): HTMLElement[] =>
+      list.map((layer, index) => {
+        const at = [...parent, index];
         // A press on a layer drags it, so the pan leaves it alone.
         const item = el("li", canEdit() ? "nopan" : undefined);
         item.dataset.name = layer.name;
-        item.setAttribute("style", format?.layerStyle(layer, layers.length - index) ?? "");
+        stageItems.set(pathKey(at), item);
+        if (layer.kind === "group") {
+          item.dataset.kind = "group";
+          const style = drawn.groupStyle(layer, stacks.get(layer));
+          if (style) item.setAttribute("style", style);
+          const inner = el("ol");
+          inner.append(...items(layer.layers, at));
+          item.append(inner);
+          return item;
+        }
+        item.setAttribute("style", drawn.layerStyle(layer, stacks.get(layer) ?? 1));
         const image = imageOf(layer);
-        if (image) item.append(pictureOf(image));
+        if (image) {
+          const url = stillOf(image);
+          const nth = uses.get(url) ?? 0;
+          uses.set(url, nth + 1);
+          item.append(pictureOf(image, nth));
+        }
         return item;
-      }),
-    );
-    const live = new Set(
-      layers.flatMap((layer) => (imageOf(layer) ? [stillOf(imageOf(layer) as CanvasLayerImage)] : [])),
-    );
-    for (const url of elements.keys()) if (!live.has(url)) elements.delete(url);
+      });
+    box.replaceChildren(...items(tree, []));
+    for (const [url, held] of elements) {
+      const used = uses.get(url) ?? 0;
+      if (used === 0) elements.delete(url);
+      else held.length = Math.min(held.length, used);
+    }
     hint.hidden = !parsed || parsed.readOnly !== undefined || layers.length > 0;
     drawSelection();
   }
 
-  // `at` stands in for the selected layer's offset while it is dragged.
+  function selectedLayer(): CanvasLayer | undefined {
+    return selected && layerAtPath(layers, selected);
+  }
+
+  // The image layers drawn, in groups that are shown too, top first.
+  function drawnNodes(): (LayerNode & { layer: CanvasImageLayer })[] {
+    const drawn = new Set<CanvasLayer>(format?.drawnImages(layers) ?? []);
+    return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer } => drawn.has(node.layer));
+  }
+
+  // Every image layer, in groups too, top first.
+  function imageNodes(): (LayerNode & { layer: CanvasImageLayer })[] {
+    return layerNodes(layers).filter(
+      (node): node is LayerNode & { layer: CanvasImageLayer } => node.layer.kind !== "group",
+    );
+  }
+
+  // Where `layer` is drawn, in canvas pixels: a group's, around every layer
+  // it draws. `at` stands in for an image layer's offset while it is dragged.
+  function boundsOf(layer: CanvasLayer, at?: { x: number; y: number }): DOMRect | undefined {
+    if (layer.hidden) return undefined;
+    if (layer.kind !== "group") {
+      const size = sizeOf(layer);
+      return size && new DOMRect(at?.x ?? layer.x, at?.y ?? layer.y, size.width, size.height);
+    }
+    const inner = layer.layers.flatMap((each) => boundsOf(each) ?? []);
+    if (!inner.length) return undefined;
+    const left = Math.min(...inner.map((rect) => rect.left));
+    const top = Math.min(...inner.map((rect) => rect.top));
+    const right = Math.max(...inner.map((rect) => rect.right));
+    const bottom = Math.max(...inner.map((rect) => rect.bottom));
+    return new DOMRect(left, top, right - left, bottom - top);
+  }
+
   function drawSelection(at?: { x: number; y: number }): void {
-    const layer = selected === undefined ? undefined : layers[selected];
-    const size = layer && sizeOf(layer);
-    outline.hidden = !layer || !size || layer.hidden === true;
-    if (!layer || !size) return;
+    const layer = selectedLayer();
+    const shown = layer !== undefined && drawnSelection(layer);
+    const rect = shown ? boundsOf(layer, at) : undefined;
+    outline.hidden = !rect;
+    if (!rect) return;
     Object.assign(outline.style, {
-      left: `${at?.x ?? layer.x}px`,
-      top: `${at?.y ?? layer.y}px`,
-      width: `${size.width}px`,
-      height: `${size.height}px`,
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
     });
   }
 
+  // Whether the selected layer is drawn: shown, in groups that are shown.
+  function drawnSelection(layer: CanvasLayer): boolean {
+    if (!selected) return false;
+    for (let depth = 1; depth < selected.length; depth++) {
+      if (layerAtPath(layers, selected.slice(0, depth))?.hidden) return false;
+    }
+    return !layer.hidden;
+  }
+
   // Whether `layer` is drawn at the pointer, in canvas pixels.
-  function covers(layer: CanvasLayer, event: MouseEvent): boolean {
+  function covers(layer: CanvasImageLayer, event: MouseEvent): boolean {
     const size = sizeOf(layer);
     const rect = box.getBoundingClientRect();
     const x = (event.clientX - rect.left) / view.zoom;
     const y = (event.clientY - rect.top) / view.zoom;
-    return (
-      !layer.hidden &&
-      size !== undefined &&
-      x >= layer.x &&
-      y >= layer.y &&
-      x < layer.x + size.width &&
-      y < layer.y + size.height
-    );
+    return size !== undefined && x >= layer.x && y >= layer.y && x < layer.x + size.width && y < layer.y + size.height;
   }
 
-  // The top layer drawn under the pointer.
-  function layerAt(event: MouseEvent): number | undefined {
-    const index = layers.findIndex((layer) => covers(layer, event));
-    return index === -1 ? undefined : index;
+  // The top image layer drawn under the pointer.
+  function layerAt(event: MouseEvent): LayerPath | undefined {
+    return drawnNodes().find((node) => covers(node.layer, event))?.path;
   }
 
   // A drag ends in a click, which mustn't select the layer on top.
   let dragEnded = false;
   stage.addEventListener("click", (event) => {
     if (dragEnded) return;
-    const index = layerAt(event);
-    if (index !== undefined) select(index);
+    const at = layerAt(event);
+    if (at) select(at);
   });
 
-  // A press on the selected layer, or else on the top layer under the
+  // A press on the selected image layer, or else on the top one under the
   // pointer, drags that layer once it has moved a few pixels, drawn as it
   // moves and saved where it stops.
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !canEdit() || !format) return;
-    if (!(event.target as Element).closest(".canvas-box > li")) return;
-    const index = selected !== undefined && covers(layers[selected], event) ? selected : layerAt(event);
-    const layer = index === undefined ? undefined : layers[index];
-    const item = index === undefined ? undefined : (box.children[index] as HTMLElement | undefined);
-    if (index === undefined || !layer || !item) return;
+    if (!(event.target as Element).closest(".canvas-box li")) return;
+    const current = selectedLayer();
+    const onSelected =
+      selected &&
+      current &&
+      current.kind !== "group" &&
+      drawnNodes().some((node) => node.layer === current) &&
+      covers(current, event);
+    const at = onSelected ? selected : layerAt(event);
+    const layer = at && layerAtPath(layers, at);
+    const item = at && stageItems.get(pathKey(at));
+    if (!at || !layer || layer.kind === "group" || !item) return;
     const drawn = format;
+    const stack = drawn.stackPositions(layers).get(layer) ?? 1;
     const start = { x: event.clientX, y: event.clientY };
-    let at = { x: layer.x, y: layer.y };
+    let offset = { x: layer.x, y: layer.y };
     let moving = false;
-    const place = (next: typeof at) => {
-      item.setAttribute("style", drawn.layerStyle({ ...layer, ...next }, layers.length - index));
+    const place = (next: typeof offset) => {
+      item.setAttribute("style", drawn.layerStyle({ ...layer, ...next }, stack));
       drawSelection(next);
     };
     const move = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - start.x;
       const dy = moveEvent.clientY - start.y;
       if (!moving && Math.hypot(dx, dy) < 4) return;
-      if (!moving && selected !== index) select(index);
+      if (!moving && !samePath(selected, at)) select(at);
       moving = true;
-      at = { x: layer.x + Math.round(dx / view.zoom), y: layer.y + Math.round(dy / view.zoom) };
-      place(at);
+      offset = { x: layer.x + Math.round(dx / view.zoom), y: layer.y + Math.round(dy / view.zoom) };
+      place(offset);
     };
     const stop = (keep: boolean) => {
       window.removeEventListener("pointermove", move);
@@ -434,7 +562,7 @@ export function createCanvasPane(
       window.setTimeout(() => {
         dragEnded = false;
       });
-      if (keep && (at.x !== layer.x || at.y !== layer.y)) changeLayer(index, at);
+      if (keep && (offset.x !== layer.x || offset.y !== layer.y)) changeLayer(at, offset);
       else place(layer);
     };
     const up = () => stop(true);
@@ -485,56 +613,76 @@ export function createCanvasPane(
     const changed = content !== parsed.html;
     parsed = read;
     layers = [...read.layers];
+    carryFolds(next, layers);
     if (changed) deps.scheduleSave(path, content);
     draw();
   }
 
-  function select(index: number | undefined): void {
-    selected = index;
+  // Selecting a layer opens the groups it sits in.
+  function select(at: LayerPath | undefined): void {
+    for (let depth = 1; at && depth < at.length; depth++) {
+      const group = layerAtPath(layers, at.slice(0, depth));
+      if (group?.kind === "group") setFolded(group, false);
+    }
+    selected = at;
     showingCanvas = false;
     drawList();
     drawSettings();
     drawSelection();
   }
 
-  function moveLayer(from: number, to: number): void {
-    if (from === to) return;
-    const next = [...layers];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    commit(next);
-    select(to);
+  function moveTo(from: LayerPath, to: LayerPath): void {
+    const moved = moveLayer(layers, from, to);
+    if (samePath(moved.at, from)) return;
+    commit(moved.layers);
+    select(moved.at);
   }
 
-  function changeLayer(
-    index: number,
-    change: Partial<Pick<CanvasLayer, "name" | "src" | "x" | "y" | "opacity" | "hidden">>,
-  ): void {
-    const layer = layers[index];
+  function changeLayer(at: LayerPath, change: LayerChange): void {
+    const layer = layerAtPath(layers, at);
+    if (layer) commit(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
+  }
+
+  function takenNames(): Set<string> {
+    return new Set(layerNodes(layers).map(({ layer }) => entryNameKey(layer.name)));
+  }
+
+  function duplicateLayer(at: LayerPath): void {
+    const layer = layerAtPath(layers, at);
     if (!layer) return;
-    const next = [...layers];
-    next[index] = { ...layer, ...change };
-    commit(next);
+    commit(insertAt(layers, at, { ...freshCopy(layer), name: copyName(layer.name, "", takenNames()) }));
+    select(at);
   }
 
-  // The copy is a new element, so it carries no key of the one it copies.
-  function duplicateLayer(index: number): void {
-    const layer = layers[index];
-    if (!layer) return;
-    const { key: _key, ...copy } = layer;
-    const taken = new Set(layers.map((each) => entryNameKey(each.name)));
-    const next = [...layers];
-    next.splice(index, 0, { ...copy, name: copyName(layer.name, "", taken) });
-    commit(next);
-    select(index);
+  // The layer below takes the selection, or the one above when it was last,
+  // or the group it was in.
+  function deleteLayer(at: LayerPath): void {
+    if (!layerAtPath(layers, at)) return;
+    commit(removeAt(layers, at));
+    const parent = at.slice(0, -1);
+    const index = at[at.length - 1];
+    if (layerAtPath(layers, at)) select(at);
+    else if (index > 0) select([...parent, index - 1]);
+    else select(parent.length ? parent : undefined);
   }
 
-  // The layer below takes the selection, or the one above when it was last.
-  function deleteLayer(index: number): void {
-    if (!layers[index]) return;
-    const next = layers.filter((_, at) => at !== index);
-    commit(next);
-    select(next.length ? Math.min(index, next.length - 1) : undefined);
+  // Wraps the selected layer in a new group, or adds an empty group on top.
+  function newGroup(): void {
+    if (!canEdit()) return;
+    const taken = takenNames();
+    let n = 1;
+    while (taken.has(entryNameKey(`Group ${n}`))) n++;
+    const wrapped = selectedLayer();
+    const at = wrapped && selected ? selected : [0];
+    const group: CanvasGroup = {
+      kind: "group",
+      name: `Group ${n}`,
+      opacity: 1,
+      isolation: "pass-through",
+      layers: wrapped ? [wrapped] : [],
+    };
+    commit(wrapped ? replaceAt(layers, at, group) : insertAt(layers, at, group));
+    select(at);
   }
 
   // The image's size as the browser draws it, read before it is placed.
@@ -575,32 +723,30 @@ export function createCanvasPane(
   // canvas whose size is written, comes in at its own size, centered, above
   // the selected layer.
   async function addImageFrom(target: string): Promise<void> {
-    const at = path;
+    const opened = path;
     const linked = await linkTo(target);
-    if (!linked || at !== path) return;
+    if (!linked || opened !== path) return;
     const size = await measure(linked.image);
-    if (!size || at !== path || !canEdit()) return;
+    if (!size || opened !== path || !canEdit()) return;
     const empty = isBlank();
     const canvas = empty ? size : canvasSize();
     if (empty) deps.lastSize.set(size);
-    const layer: CanvasLayer = {
+    const layer: CanvasImageLayer = {
       name: stripExtension(basenameOf(target)),
       src: linked.src,
       x: empty ? 0 : Math.floor((canvas.width - size.width) / 2),
       y: empty ? 0 : Math.floor((canvas.height - size.height) / 2),
       opacity: 1,
     };
-    const index = selected ?? 0;
-    const next = [...layers];
-    next.splice(index, 0, layer);
-    commit(next, canvas);
+    const at = selected && selectedLayer() ? selected : [0];
+    commit(insertAt(layers, at, layer), canvas);
     if (empty) fitCanvas();
-    select(index);
+    select(at);
   }
 
-  async function relink(index: number, target: string): Promise<void> {
+  async function relink(at: LayerPath, target: string): Promise<void> {
     const linked = await linkTo(target);
-    if (linked) changeLayer(index, { src: linked.src });
+    if (linked) changeLayer(at, { src: linked.src });
   }
 
   function addImage(anchor: HTMLElement = addButton): void {
@@ -619,7 +765,7 @@ export function createCanvasPane(
   head.append(listToggle, addButton);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
-  list.setAttribute("role", "listbox");
+  list.setAttribute("role", "tree");
   list.setAttribute("aria-label", "Layers");
   list.tabIndex = 0;
   const dropLine = el("div", "canvas-layer-drop");
@@ -655,19 +801,28 @@ export function createCanvasPane(
     deps.contextMenu.open({
       anchor: addButton,
       ariaLabel: "Add a layer",
-      items: [{ label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton) }],
+      items: [
+        { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton) },
+        { label: "Group", glyph: "var(--icon-folder)", run: newGroup },
+      ],
     });
   });
 
   function detailOf(layer: CanvasLayer): string {
-    if (!imageOf(layer)) return "Missing";
-    return layer.opacity < 1 ? `${Math.round(layer.opacity * 100)}%` : "";
+    if (layer.kind !== "group" && !imageOf(layer)) return "Missing";
+    return [
+      layer.kind === "group" && format?.isIsolated(layer) ? "Isolated" : "",
+      layer.blend && layer.blend !== "normal" ? blendName(layer.blend) : "",
+      layer.opacity < 1 ? `${Math.round(layer.opacity * 100)}%` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   // The layer whose name is being typed in its row.
-  let renaming: number | undefined;
+  let renaming: LayerPath | undefined;
 
-  function nameField(index: number, layer: CanvasLayer): HTMLInputElement {
+  function nameField(at: LayerPath, layer: CanvasLayer): HTMLInputElement {
     const input = el("input", "canvas-layer-rename");
     input.type = "text";
     input.value = layer.name;
@@ -678,7 +833,7 @@ export function createCanvasPane(
     const settle = (name?: string) => {
       const typing = document.activeElement === input;
       renaming = undefined;
-      if (name && name !== layer.name) changeLayer(index, { name });
+      if (name && name !== layer.name) changeLayer(at, { name });
       else drawList();
       if (typing) list.focus();
     };
@@ -690,47 +845,82 @@ export function createCanvasPane(
     return input;
   }
 
-  function startRename(index: number): void {
-    if (!layers[index] || !canEdit()) return;
-    renaming = index;
+  function startRename(at: LayerPath): void {
+    if (!layerAtPath(layers, at) || !canEdit()) return;
+    renaming = at;
     drawList();
     const input = list.querySelector<HTMLInputElement>(".canvas-layer-rename");
     input?.focus();
     input?.select();
   }
 
-  function eyeButton(index: number, layer: CanvasLayer): HTMLButtonElement {
+  function eyeButton(at: LayerPath, layer: CanvasLayer): HTMLButtonElement {
     const eye = iconButton("canvas-layer-eye", `${layer.hidden ? "Show" : "Hide"} ${layer.name}`);
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEdit();
-    eye.addEventListener("click", () => changeLayer(index, { hidden: !layer.hidden }));
+    eye.addEventListener("click", () => changeLayer(at, { hidden: !layer.hidden }));
     return eye;
+  }
+
+  // Folding a group with the selection inside selects the group.
+  function fold(at: LayerPath, group: CanvasGroup, folded: boolean): void {
+    setFolded(group, folded);
+    if (folded && selected && selected.length > at.length && isWithin(selected, at)) select(at);
+    else drawList();
+  }
+
+  function foldButton(at: LayerPath, group: CanvasGroup): HTMLButtonElement {
+    const open = !isFolded(group);
+    const button = iconButton("canvas-layer-fold", `${open ? "Collapse" : "Expand"} ${group.name}`);
+    button.setAttribute("aria-expanded", String(open));
+    button.append(el("span", "canvas-layer-fold-glyph"));
+    button.addEventListener("click", () => fold(at, group, open));
+    return button;
+  }
+
+  function thumbOf(layer: CanvasLayer): HTMLElement {
+    if (layer.kind === "group") {
+      const thumb = el("span", "canvas-layer-thumb group");
+      thumb.append(el("span", "canvas-layer-group-glyph"));
+      return thumb;
+    }
+    const image = imageOf(layer);
+    const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
+    if (!image) {
+      thumb.append(el("span", "canvas-layer-missing-glyph"));
+      return thumb;
+    }
+    const picture = el("img");
+    picture.alt = "";
+    picture.draggable = false;
+    picture.src = stillOf(image);
+    thumb.append(picture);
+    return thumb;
   }
 
   function drawList(): void {
     list.replaceChildren(
-      ...layers.map((layer, index) => {
-        const image = imageOf(layer);
+      ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
         const row = el("div", "canvas-layer-row");
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", String(index === selected));
-        row.dataset.index = String(index);
-        row.classList.toggle("missing", !image);
+        row.setAttribute("role", "treeitem");
+        row.setAttribute("aria-level", String(depth + 1));
+        row.setAttribute("aria-selected", String(samePath(at, selected)));
+        row.dataset.path = pathKey(at);
+        row.style.setProperty("--indent", `${depth * INDENT}px`);
         row.classList.toggle("concealed", layer.hidden === true);
-        row.dataset.tooltip = image ? layer.src : `${layer.src}, missing`;
-        const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
-        if (image) {
-          const picture = el("img");
-          picture.alt = "";
-          picture.draggable = false;
-          picture.src = stillOf(image);
-          thumb.append(picture);
-        } else thumb.append(el("span", "canvas-layer-missing-glyph"));
+        if (layer.kind === "group") {
+          row.classList.add("group");
+          row.setAttribute("aria-expanded", String(!isFolded(layer)));
+        } else {
+          row.classList.toggle("missing", !imageOf(layer));
+          row.dataset.tooltip = imageOf(layer) ? layer.src : `${layer.src}, missing`;
+        }
         row.append(
-          thumb,
-          index === renaming ? nameField(index, layer) : el("span", "canvas-layer-name", layer.name),
+          layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
+          thumbOf(layer),
+          samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
           el("span", "canvas-layer-detail", detailOf(layer)),
-          eyeButton(index, layer),
+          eyeButton(at, layer),
         );
         return row;
       }),
@@ -739,20 +929,22 @@ export function createCanvasPane(
     addButton.disabled = !canEdit();
   }
 
+  const rowPath = (row: HTMLElement): LayerPath => parsePath(row.dataset.path ?? "");
+
   // A row pressed and dragged past a few pixels moves; pressed and let go, it
   // selects.
   list.addEventListener("pointerdown", (event) => {
     const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
     if (!row || event.button !== 0 || (event.target as Element).closest("button, input")) return;
-    const from = Number(row.dataset.index);
+    const from = rowPath(row);
     const startY = event.clientY;
-    let to: number | undefined;
+    let to: LayerPath | undefined;
     let dragging = false;
     const move = (moveEvent: PointerEvent) => {
       if (!dragging && (Math.abs(moveEvent.clientY - startY) < 4 || !canEdit())) return;
       dragging = true;
       row.classList.add("dragging");
-      to = dropIndex(moveEvent.clientY, from);
+      to = dropTarget(moveEvent.clientX, moveEvent.clientY, from);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -760,7 +952,7 @@ export function createCanvasPane(
       row.classList.remove("dragging");
       dropLine.hidden = true;
       if (!dragging) select(from);
-      else if (to !== undefined) moveLayer(from, to);
+      else if (to) moveTo(from, to);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -768,55 +960,91 @@ export function createCanvasPane(
     list.focus();
   });
 
-  // Where a row dragged to `y` lands, as an index once it is taken out, and
-  // the line that shows it.
-  function dropIndex(y: number, from: number): number {
+  // Where a row dragged to (`x`, `y`) lands, counted before it is taken out,
+  // and the line that shows it. Just below an open group is its top. Where
+  // groups end, the pointer's distance from the list's left edge picks how
+  // many of them the layer lands in; none of them is the dragged layer.
+  function dropTarget(x: number, y: number, from: LayerPath): LayerPath | undefined {
+    const nodes = layerNodes(layers, isFolded);
     const rows = [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")];
     let gap = rows.findIndex((row) => {
       const rect = row.getBoundingClientRect();
       return y < rect.top + rect.height / 2;
     });
     if (gap === -1) gap = rows.length;
+    const above = nodes[gap - 1];
+    const below = nodes[gap];
+    let target: LayerPath;
+    let depth: number;
+    if (above?.layer.kind === "group" && !isFolded(above.layer)) {
+      target = [...above.path, 0];
+      depth = above.depth + 1;
+    } else {
+      const floor = below?.depth ?? 0;
+      const reach = Math.floor((x - list.getBoundingClientRect().left) / INDENT) - 1;
+      depth = Math.max(floor, Math.min(above?.depth ?? 0, reach));
+      if (below && depth === floor) target = below.path;
+      else if (above) target = [...above.path.slice(0, depth), above.path[depth] + 1];
+      else target = [0];
+    }
+    if (isWithin(target, from)) {
+      dropLine.hidden = true;
+      return undefined;
+    }
     const wrap = listWrap.getBoundingClientRect();
     const edge =
       gap < rows.length
         ? rows[gap].getBoundingClientRect().top
         : (rows.at(-1)?.getBoundingClientRect().bottom ?? wrap.top);
     dropLine.style.top = `${edge - wrap.top - 1}px`;
+    dropLine.style.setProperty("--indent", `${depth * INDENT}px`);
     dropLine.hidden = false;
-    return gap > from ? gap - 1 : gap;
+    return target;
   }
 
   list.addEventListener("contextmenu", (event) => {
     const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
     if (!row || (event.target as Element).closest("input")) return;
     event.preventDefault();
-    const index = Number(row.dataset.index);
-    if (index !== selected) select(index);
+    const at = rowPath(row);
+    if (!samePath(at, selected)) select(at);
     if (!canEdit()) return;
     deps.contextMenu.open({
       at: { x: event.clientX, y: event.clientY },
       ariaLabel: "Layer",
       items: [
-        { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => startRename(index) },
-        { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(index) },
-        { label: "Delete", glyph: "var(--icon-trash)", group: "layer", danger: true, run: () => deleteLayer(index) },
+        { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => startRename(at) },
+        { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
+        { label: "Delete", glyph: "var(--icon-trash)", group: "layer", danger: true, run: () => deleteLayer(at) },
       ],
     });
   });
 
+  // Up and Down step through the rows shown; Left folds a group or steps
+  // out to the one holding the layer, Right opens a group or steps into it.
   list.addEventListener("keydown", (event) => {
-    if (event.key === "F2" && selected !== undefined) {
+    const layer = selectedLayer();
+    if (event.key === "F2" && selected && layer) {
       event.preventDefault();
       startRename(selected);
       return;
     }
+    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && selected && layer) {
+      event.preventDefault();
+      const opening = event.key === "ArrowRight";
+      if (layer.kind === "group" && isFolded(layer) === opening) fold(selected, layer, !opening);
+      else if (!opening && selected.length > 1) select(selected.slice(0, -1));
+      else if (opening && layer.kind === "group" && layer.layers.length) select([...selected, 0]);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (layers.length === 0) return;
+    const nodes = layerNodes(layers, isFolded);
+    if (nodes.length === 0) return;
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const at = selected === undefined ? (step > 0 ? 0 : layers.length - 1) : selected + step;
-    select(Math.max(0, Math.min(layers.length - 1, at)));
+    const current = nodes.findIndex((node) => samePath(node.path, selected));
+    const next = current === -1 ? (step > 0 ? 0 : nodes.length - 1) : current + step;
+    select(nodes[Math.max(0, Math.min(nodes.length - 1, next))].path);
   });
 
   // ---- The selected layer's settings ----
@@ -843,7 +1071,7 @@ export function createCanvasPane(
     return input;
   }
 
-  function opacityField(index: number, layer: CanvasLayer): HTMLElement {
+  function opacityField(at: LayerPath, layer: CanvasLayer): HTMLElement {
     const percent = Math.round(layer.opacity * 100);
     const slider = el("div", "canvas-slider");
     const input = el("input", "settings-slider");
@@ -855,42 +1083,103 @@ export function createCanvasPane(
     input.setAttribute("aria-label", "Opacity");
     input.disabled = !canEdit();
     const output = el("output", "", `${percent}%`);
-    const show = (value: number) => {
-      output.textContent = `${value}%`;
-    };
     // Drawn as it moves, saved where it stops.
     input.addEventListener("input", () => {
       const value = Number(input.value);
-      show(value);
-      const item = box.children[index] as HTMLElement | undefined;
-      if (item && format)
-        item.setAttribute("style", format.layerStyle({ ...layer, opacity: value / 100 }, layers.length - index));
+      output.textContent = `${value}%`;
+      drawStage(replaceAt(layers, at, { ...layer, opacity: value / 100 }));
     });
-    input.addEventListener("change", () => changeLayer(index, { opacity: Number(input.value) / 100 }));
+    input.addEventListener("change", () => changeLayer(at, { opacity: Number(input.value) / 100 }));
     slider.append(input, output);
     return field("Opacity", slider);
   }
 
+  // Normal stands alone; every other mode sits in its family.
+  function blendField(at: LayerPath, layer: CanvasLayer): HTMLElement {
+    const picker = el("select", "form-input");
+    picker.setAttribute("aria-label", "Blend mode");
+    for (const [family, modes] of BLEND_GROUPS) {
+      const options = modes.map(([mode, name]) => {
+        const option = el("option", "", name);
+        option.value = mode;
+        return option;
+      });
+      if (modes.length === 1) {
+        picker.append(...options);
+        continue;
+      }
+      const optgroup = el("optgroup");
+      optgroup.label = family;
+      optgroup.append(...options);
+      picker.append(optgroup);
+    }
+    picker.value = layer.blend ?? "normal";
+    picker.disabled = !canEdit();
+    picker.addEventListener("change", () => {
+      const blend = picker.value as BlendMode;
+      changeLayer(at, { blend: blend === "normal" ? undefined : blend });
+    });
+    return field("Blend", picker);
+  }
+
+  // A group below full opacity, or blended, is isolated whatever it is
+  // marked, so Pass through is offered only where it can draw that way.
+  function modeField(at: LayerPath, group: CanvasGroup): HTMLElement {
+    const picker = el("select", "form-input");
+    picker.setAttribute("aria-label", "Group mode");
+    const through = el("option", "", "Pass through");
+    through.value = "pass-through";
+    through.disabled = group.opacity < 1;
+    const isolated = el("option", "", "Isolated");
+    isolated.value = "isolate";
+    picker.append(through, isolated);
+    picker.value = format?.isIsolated(group) ? "isolate" : "pass-through";
+    picker.disabled = !canEdit();
+    picker.addEventListener("change", () =>
+      changeLayer(
+        at,
+        picker.value === "isolate" ? { isolation: "isolate" } : { isolation: "pass-through", blend: undefined },
+      ),
+    );
+    return field("Mode", picker);
+  }
+
+  function groupSettings(at: LayerPath, group: CanvasGroup): HTMLElement[] {
+    const isolated = format?.isIsolated(group) ?? true;
+    return [
+      modeField(at, group),
+      isolated
+        ? blendField(at, group)
+        : el("p", "canvas-caption", "Its layers blend with everything beneath the group."),
+      opacityField(at, group),
+      ...(group.opacity < 1 ? [el("p", "canvas-caption", "Below 100% opacity a group is isolated.")] : []),
+    ];
+  }
+
   function drawSettings(): void {
-    const layer = selected === undefined ? undefined : layers[selected];
+    const layer = selectedLayer();
     if (!parsed) {
       settings.hidden = true;
       return;
     }
     settings.hidden = false;
-    settingsHeading.textContent = showingCanvas ? "Canvas" : "Layer";
+    settingsHeading.textContent = showingCanvas ? "Canvas" : layer?.kind === "group" ? "Group" : "Layer";
     if (showingCanvas) {
       if (settingsBody.firstChild !== canvasFields) settingsBody.replaceChildren(canvasFields);
       drawCanvasFields();
       return;
     }
-    if (selected === undefined || !layer) {
+    if (!selected || !layer) {
       settingsBody.replaceChildren(
         el("p", "canvas-caption", layers.length ? "Select a layer." : "Add an image to start the canvas."),
       );
       return;
     }
-    const index = selected;
+    const at = selected;
+    if (layer.kind === "group") {
+      settingsBody.replaceChildren(...groupSettings(at, layer));
+      return;
+    }
     const image = imageOf(layer);
     if (!image) {
       const warning = el("div", "inline-warning", `${layer.src} isn't in the space. The canvas draws without it.`);
@@ -899,16 +1188,16 @@ export function createCanvasPane(
       button.disabled = !canEdit();
       button.addEventListener("click", () => {
         if (!path) return;
-        deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(index, target));
+        deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));
       });
       settingsBody.replaceChildren(warning, button);
       return;
     }
     const position = el("div", "canvas-pair");
     const xLabel = el("label", "", "X ");
-    xLabel.append(numberInput("X", layer.x, (x) => changeLayer(index, { x })));
+    xLabel.append(numberInput("X", layer.x, (x) => changeLayer(at, { x })));
     const yLabel = el("label", "", "Y ");
-    yLabel.append(numberInput("Y", layer.y, (y) => changeLayer(index, { y })));
+    yLabel.append(numberInput("Y", layer.y, (y) => changeLayer(at, { y })));
     position.append(xLabel, yLabel);
     const size = sizeOf(layer);
     const linked = el("button", "canvas-linked");
@@ -916,7 +1205,8 @@ export function createCanvasPane(
     linked.append(createPathLabel(image.path, pathNames, { type: "file" }));
     linked.addEventListener("click", () => deps.openPath(image.path));
     settingsBody.replaceChildren(
-      opacityField(index, layer),
+      blendField(at, layer),
+      opacityField(at, layer),
       field("Position", position),
       field("Size", el("span", "", size ? formatDimensions(size.width, size.height) : "…")),
       field("Linked", linked),
@@ -1042,11 +1332,10 @@ export function createCanvasPane(
   const match = el("select", "form-input");
   match.setAttribute("aria-label", "Match a layer's size");
   match.addEventListener("change", () => {
-    const index = Number(match.value);
-    const layer = match.value ? layers[index] : undefined;
+    const layer = match.value ? layerAtPath(layers, parsePath(match.value)) : undefined;
     const size = layer && sizeOf(layer);
     match.value = "";
-    if (layer && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
+    if (layer && layer.kind !== "group" && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
   });
 
   canvasFields.append(
@@ -1071,8 +1360,9 @@ export function createCanvasPane(
     const [ax, ay] = sizing.anchor;
     const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
     const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
+    if (!format) return;
     commit(
-      layers.map((layer) => ({ ...layer, x: layer.x + dx, y: layer.y + dy })),
+      format.mapImages(layers, (layer) => ({ ...layer, x: layer.x + dx, y: layer.y + dy })),
       next,
     );
     deps.lastSize.set(next);
@@ -1103,17 +1393,17 @@ export function createCanvasPane(
     printCaption.textContent = ppi
       ? `Prints at ${printSize(width, height, ppi)} at ${ppi} ppi.`
       : "No resolution: sized for screens. Set one to print at a size.";
-    const sized = layers.flatMap((layer, index) => {
+    const sized = imageNodes().flatMap(({ layer, path: at }) => {
       const size = sizeOf(layer);
-      return size ? [{ layer, index, size }] : [];
+      return size ? [{ layer, at, size }] : [];
     });
     const placeholder = el("option", "", "A layer's size…");
     placeholder.value = "";
     match.replaceChildren(
       placeholder,
-      ...sized.map(({ layer, index, size }) => {
+      ...sized.map(({ layer, at, size }) => {
         const option = el("option", "", `${layer.name}, ${size.width} × ${size.height}`);
-        option.value = String(index);
+        option.value = pathKey(at);
         return option;
       }),
     );
@@ -1151,9 +1441,14 @@ export function createCanvasPane(
     if (parsed.ppi)
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
-    const drawn = `${layers.length} ${layers.length === 1 ? "image" : "images"}`;
+    const pictures = imageNodes().length;
+    const groups = layerNodes(layers).length - pictures;
+    const drawn = [
+      `${pictures} ${pictures === 1 ? "image" : "images"}`,
+      ...(groups ? [`${groups} ${groups === 1 ? "group" : "groups"}`] : []),
+    ].join(", ");
     appendMetaRow(info.body, "Layers", undrawn ? `${drawn}, ${undrawn} Pragma can't draw` : drawn);
-    const files = new Set(layers.map((layer) => layer.src));
+    const files = new Set(imageNodes().map(({ layer }) => layer.src));
     const missing = [...files].filter((src) => !images[src]).length;
     const linked = `${files.size} ${files.size === 1 ? "file" : "files"}${missing ? `, ${missing} missing` : ""}`;
     appendMetaRow(info.body, "Linked", linked);
@@ -1161,8 +1456,14 @@ export function createCanvasPane(
 
   // ---- Drawing it all ----
 
+  // A selection the layers no longer hold falls to the layer above it, or
+  // the group it was in.
   function draw(): void {
-    if (selected !== undefined && selected >= layers.length) selected = layers.length ? layers.length - 1 : undefined;
+    while (selected?.length && !layerAtPath(layers, selected)) {
+      const last = selected[selected.length - 1];
+      selected = last > 0 ? [...selected.slice(0, -1), last - 1] : selected.slice(0, -1);
+    }
+    if (selected?.length === 0) selected = undefined;
     const problem =
       path !== undefined && !parsed
         ? "This file isn't a canvas Pragma can read."
@@ -1174,9 +1475,10 @@ export function createCanvasPane(
     drawSettings();
     drawInfo();
     const { width, height } = canvasSize();
+    const count = layerNodes(layers).length;
     if (!parsed) group.reportReadout("");
     else
-      group.reportReadout(`${layers.length} ${layers.length === 1 ? "layer" : "layers"} · ${width} × ${height}`, {
+      group.reportReadout(`${count} ${count === 1 ? "layer" : "layers"} · ${width} × ${height}`, {
         label: "Canvas size",
         run: () => showCanvasSettings(),
       });
@@ -1187,7 +1489,7 @@ export function createCanvasPane(
   async function refreshImages(): Promise<void> {
     if (!path || !parsed) return;
     const at = path;
-    const srcs = [...new Set(layers.map((layer) => layer.src))];
+    const srcs = [...new Set(imageNodes().map(({ layer }) => layer.src))];
     const found = await deps.fetchImages(at, srcs).catch(() => undefined);
     if (!found || at !== path) return;
     const same = (a: CanvasLayerImage | undefined, b: CanvasLayerImage | undefined) =>
@@ -1200,8 +1502,8 @@ export function createCanvasPane(
 
   function leftOut(): LeftOutLayer[] {
     return [
-      ...layers
-        .filter((layer) => !layer.hidden && !imageOf(layer))
+      ...(format?.drawnImages(layers) ?? [])
+        .filter((layer) => !imageOf(layer))
         .map((layer) => ({ name: layer.name, why: "missing" as const })),
       ...(parsed?.undrawn ?? []).map((name) => ({ name, why: "undrawn" as const })),
     ];
@@ -1233,10 +1535,12 @@ export function createCanvasPane(
     const read = loaded.parseCanvasFile(file.content);
     parsed = read;
     if (isBlank()) parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get() };
+    const was = layers;
     layers = read ? [...read.layers] : [];
+    if (!opened) carryFolds(was, layers);
     renaming = undefined;
     if (opened) {
-      selected = layers.length ? 0 : undefined;
+      selected = layers.length ? [0] : undefined;
       showingCanvas = isBlank();
       fitted = true;
     }
@@ -1269,6 +1573,7 @@ export function createCanvasPane(
       renaming = undefined;
       showingCanvas = false;
       elements.clear();
+      stageItems.clear();
       box.replaceChildren();
       notice.hidden = true;
       hint.hidden = true;
@@ -1279,13 +1584,14 @@ export function createCanvasPane(
     hasTransient: () => zoom.isOpen(),
     dismissTransient: () => zoom.dismiss(),
     selectedFile() {
-      const layer = selected === undefined ? undefined : layers[selected];
+      const layer = selectedLayer();
       const image = layer && imageOf(layer);
       return image ? { path: image.path, previewing: false } : undefined;
     },
     isOpen: () => parsed !== undefined,
     canEdit,
     addImage,
+    newGroup,
     exportPng,
     showCanvasSettings: () => showCanvasSettings(),
     dispose() {

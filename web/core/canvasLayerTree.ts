@@ -1,0 +1,164 @@
+// A canvas's layers as the editor walks and changes them: a tree, groups
+// holding their own layers, each place a path of indexes from the top of the
+// canvas. Every change returns new lists and keeps every layer it didn't
+// touch, so a save patches only what changed.
+import type { BlendMode, CanvasGroup, CanvasLayer } from "../../src/protocol/canvasFile.ts";
+
+export type LayerPath = readonly number[];
+
+/** A layer with where it sits: its path and how many groups hold it. */
+export interface LayerNode {
+  layer: CanvasLayer;
+  path: LayerPath;
+  depth: number;
+}
+
+/** Every layer, each group before its own layers, as the list shows them;
+ * a group `folded` names keeps its layers out. */
+export function layerNodes(
+  layers: readonly CanvasLayer[],
+  folded: (group: CanvasGroup) => boolean = () => false,
+  parent: LayerPath = [],
+): LayerNode[] {
+  return layers.flatMap((layer, index) => {
+    const path = [...parent, index];
+    const node = { layer, path, depth: parent.length };
+    if (layer.kind !== "group" || folded(layer)) return [node];
+    return [node, ...layerNodes(layer.layers, folded, path)];
+  });
+}
+
+export function layerAtPath(layers: readonly CanvasLayer[], path: LayerPath): CanvasLayer | undefined {
+  let list = layers;
+  let found: CanvasLayer | undefined;
+  for (const index of path) {
+    found = list[index];
+    if (!found) return undefined;
+    list = found.kind === "group" ? found.layers : [];
+  }
+  return found;
+}
+
+export function samePath(a: LayerPath | undefined, b: LayerPath | undefined): boolean {
+  return a !== undefined && b !== undefined && a.length === b.length && a.every((index, at) => index === b[at]);
+}
+
+/** Whether `path` is `within` or one of the layers inside it. */
+export function isWithin(path: LayerPath, within: LayerPath): boolean {
+  return within.length <= path.length && within.every((index, at) => index === path[at]);
+}
+
+// The list at `parent`, changed by `change`, with each group above it copied.
+function changeList(
+  layers: readonly CanvasLayer[],
+  parent: LayerPath,
+  change: (list: CanvasLayer[]) => void,
+): CanvasLayer[] {
+  const next = [...layers];
+  if (parent.length === 0) {
+    change(next);
+    return next;
+  }
+  const [index, ...rest] = parent;
+  const group = next[index];
+  if (group?.kind !== "group") throw new Error(`No group at ${parent.join(".")}`);
+  next[index] = { ...group, layers: changeList(group.layers, rest, change) };
+  return next;
+}
+
+export function replaceAt(layers: readonly CanvasLayer[], path: LayerPath, layer: CanvasLayer): CanvasLayer[] {
+  return changeList(layers, path.slice(0, -1), (list) => {
+    list[path[path.length - 1]] = layer;
+  });
+}
+
+export function removeAt(layers: readonly CanvasLayer[], path: LayerPath): CanvasLayer[] {
+  return changeList(layers, path.slice(0, -1), (list) => {
+    list.splice(path[path.length - 1], 1);
+  });
+}
+
+/** `layer` put at `path`, the layers from there on moving down one. */
+export function insertAt(layers: readonly CanvasLayer[], path: LayerPath, layer: CanvasLayer): CanvasLayer[] {
+  return changeList(layers, path.slice(0, -1), (list) => {
+    list.splice(path[path.length - 1], 0, layer);
+  });
+}
+
+/** Where the place `path` names is once the layer at `removed` is taken out. */
+export function afterRemoval(path: LayerPath, removed: LayerPath): LayerPath {
+  const last = removed.length - 1;
+  const sameList = path.length > last && removed.slice(0, last).every((index, at) => index === path[at]);
+  if (!sameList || path[last] <= removed[last]) return path;
+  return path.map((index, at) => (at === last ? index - 1 : index));
+}
+
+/** The layer at `from` moved to `to`, a place counted before it was taken
+ * out; the place it lands at. */
+export function moveLayer(
+  layers: readonly CanvasLayer[],
+  from: LayerPath,
+  to: LayerPath,
+): { layers: CanvasLayer[]; at: LayerPath } {
+  const moved = layerAtPath(layers, from);
+  if (!moved || isWithin(to, from)) return { layers: [...layers], at: from };
+  const at = afterRemoval(to, from);
+  return { layers: insertAt(removeAt(layers, from), at, moved), at };
+}
+
+/** A copy of `layer`, its groups' layers too, written as new elements. */
+export function freshCopy(layer: CanvasLayer): CanvasLayer {
+  const { key: _key, ...rest } = layer;
+  return rest.kind === "group" ? { ...rest, layers: rest.layers.map(freshCopy) } : rest;
+}
+
+/** The blend modes as a picker groups them. */
+export const BLEND_GROUPS: readonly (readonly [string, readonly (readonly [BlendMode, string])[]])[] = [
+  ["Normal", [["normal", "Normal"]]],
+  [
+    "Darken",
+    [
+      ["darken", "Darken"],
+      ["multiply", "Multiply"],
+      ["color-burn", "Color burn"],
+    ],
+  ],
+  [
+    "Lighten",
+    [
+      ["lighten", "Lighten"],
+      ["screen", "Screen"],
+      ["color-dodge", "Color dodge"],
+      ["plus-lighter", "Linear dodge (Add)"],
+    ],
+  ],
+  [
+    "Contrast",
+    [
+      ["overlay", "Overlay"],
+      ["soft-light", "Soft light"],
+      ["hard-light", "Hard light"],
+    ],
+  ],
+  [
+    "Inversion",
+    [
+      ["difference", "Difference"],
+      ["exclusion", "Exclusion"],
+    ],
+  ],
+  [
+    "Component",
+    [
+      ["hue", "Hue"],
+      ["saturation", "Saturation"],
+      ["color", "Color"],
+      ["luminosity", "Luminosity"],
+    ],
+  ],
+];
+
+export function blendName(blend: BlendMode | undefined): string {
+  const mode = blend ?? "normal";
+  return BLEND_GROUPS.flatMap(([, modes]) => modes).find(([value]) => value === mode)?.[1] ?? mode;
+}

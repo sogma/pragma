@@ -947,7 +947,7 @@ A Flow has two views over the same graph: the **graph** and **App mode**, a form
 
 ### Canvases
 
-A **Canvas** is a layered picture: images stacked over one another, each linked from a file elsewhere in the space or a library. The file draws itself in a browser, and a host flattens it into one picture.
+A **Canvas** is a layered picture: images stacked over one another, each linked from a file elsewhere in the space or a library, and gathered in groups. The file draws itself in a browser, and a host flattens it into one picture.
 
 #### Canvas storage
 
@@ -961,8 +961,9 @@ A **Canvas** is a layered picture: images stacked over one another, each linked 
   <title>Poster</title>
   <style>
 ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; isolation: isolate; }
-ol[data-role="layers"] > li { position: absolute; margin: 0; padding: 0; }
-ol[data-role="layers"] > li > img { display: block; max-width: none; }
+ol[data-role="layers"] ol { margin: 0; padding: 0; list-style: none; }
+ol[data-role="layers"] li { position: absolute; left: 0; top: 0; margin: 0; padding: 0; }
+ol[data-role="layers"] li > img { display: block; max-width: none; }
 </style>
 </head>
 <body>
@@ -971,7 +972,12 @@ ol[data-role="layers"] > li > img { display: block; max-width: none; }
   </dl>
 
   <ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px">
-    <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>
+    <li data-kind="group" data-name="Product" data-isolation="pass-through">
+      <ol>
+        <li data-name="Shadow" data-src="generated/shadow.png" data-y="900" data-blend="multiply" style="left: 0px; top: 900px; mix-blend-mode: multiply; z-index: 3"><img src="generated/shadow.png" alt=""></li>
+        <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>
+      </ol>
+    </li>
     <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>
   </ol>
 
@@ -982,28 +988,32 @@ ol[data-role="layers"] > li > img { display: block; max-width: none; }
 - **`<html data-format>`** must be `"canvas"`; otherwise the file reads as empty and, unless blank, read-only. `data-format-version` follows [Format versions and safe writes](#format-versions-and-safe-writes). A blank file is a new canvas with no layers, its size the host's to pick.
 - **`<head><title>`** is its display name, and **`<dl data-role="metadata">`** holds its [metadata](#metadata).
 - **The first `<style>` in `<head>`** is the stylesheet above, the same text in every canvas.
-- **`<ol data-role="layers">`** is the canvas: `data-width` and `data-height` its size in whole pixels, each `<li>` a layer, top layer first.
+- **`<ol data-role="layers">`** is the canvas: `data-width` and `data-height` its size in whole pixels, each `<li>` a layer, top layer first. A group's `<li>` holds an `<ol>` of its own layers.
 - **`data-ppi`** on the list, when written, is the whole number of pixels per inch it prints at. It sets a print size and changes no pixel.
 
 #### Canvas layers
 
-A layer is an image drawn at its own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`. The canvas crops what lies outside its size, and keeps it.
+A layer is an image or a group. An image layer is drawn at its own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`. The canvas crops what lies outside its size, and keeps it.
 
+- **`data-kind`** is `image`, the default, or `group`.
 - **`data-src`** is a raster image's path, written as any [link](#links) is and read from the canvas's folder. A layer whose image isn't there draws as nothing.
-- **`data-name`** is the layer's name; without one, its image's file name without the extension.
+- **`data-name`** is the layer's name; without one, its image's file name without the extension, or for a group `Layer` and its place in the file.
 - **`data-x`** and **`data-y`** are whole pixels, may be negative, and default to `0`; **`data-opacity`** runs from `0` to `1` and defaults to `1`.
-- **`data-visibility`** is `visible`, the default, or `hidden`. A hidden layer draws as nothing and keeps its offset and opacity.
-- **`data-kind`**, when written, is `image`.
+- **`data-visibility`** is `visible`, the default, or `hidden`. A hidden layer draws as nothing and keeps its other values; a hidden group hides its layers.
+- **`data-blend`** is `normal`, the default, or a blend mode as CSS `mix-blend-mode` names it: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity` or `plus-lighter`.
+- **`data-isolation`**, on a group only, is `isolate`, the default, or `pass-through`.
 
-Layers composite bottom first, each over what lies beneath with normal blending at its opacity, in 8-bit sRGB, over transparency.
+A group takes `data-name`, `data-opacity`, `data-visibility`, `data-blend` and `data-isolation`, and an image layer every attribute but `data-isolation`.
 
-**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites each layer's `style` (`left`, `top`, `opacity` below 1, `visibility: hidden` for a hidden layer, and `z-index` counting from 1 at the bottom), its `<img src>` (relative from the canvas's folder for an image in the canvas's own root, absent for a library's) and the list's `style` (its size). A reader never reads them, and editing them by hand does nothing.
+Layers composite bottom first in 8-bit sRGB over transparency, as W3C Compositing and Blending Level 1 defines: each layer blended with what lies beneath it in its mode, then laid source-over it at its opacity; `plus-lighter` adds instead. A group is **isolated** when it is marked so, its opacity is below 1 or its mode isn't `normal`: its layers composite over transparency into one picture, which then composites as a layer does. Otherwise it **passes through**: its layers composite over what lies beneath the group, as if it weren't there.
+
+**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites the list's `style` (its size), each image layer's `<img src>` (relative from the canvas's folder for an image in the canvas's own root, absent for a library's) and each layer's `style`: `left` and `top` for an image, then `opacity` below 1, `mix-blend-mode` other than normal, `visibility: hidden` when hidden, and `z-index`. A pass-through group has no `style` but `visibility: hidden` when hidden, and no `z-index`: `z-index` counts from 1 at the bottom of the canvas or of the isolated group holding the layer, and a pass-through group's layers are counted with those around it. A reader never reads them, and editing them by hand does nothing.
 
 #### Writing a canvas
 
 **A save patches the file and re-serializes nothing.** What a save didn't change keeps its bytes: an untouched element keeps its text, and an edited one keeps every attribute it didn't change, unknown ones included, where and as written. A changed value is replaced where it stands; an added `data-*` goes before `style`.
 
-**What a host can't draw opens the canvas read-only**, with a notice naming the layer: a `data-*` name this section doesn't define, or a value it doesn't allow, on the layer list or a layer; a `data-kind` other than `image`; a size that isn't two whole numbers; a newer major version. Any other attribute, and any metadata key, leaves it editable and survives. So does a layer whose image is missing.
+**What a host can't draw opens the canvas read-only**, with a notice naming the layer: a `data-*` name this section doesn't define, or a value it doesn't allow, on the layer list or a layer, or one its kind doesn't take; a `data-kind` other than `image` or `group`; a size that isn't two whole numbers; a newer major version. Any other attribute, and any metadata key, leaves it editable and survives. So does a layer whose image is missing.
 
 **Export names what it leaves out.** Before a host writes a picture of a canvas, it names each visible layer it can't draw or can't find.
 
@@ -1180,7 +1190,7 @@ The source map below is the only part of this document that names implementation
 | Flow read / write, node registry, capability derivation | `src/protocol/flowFile.ts`, `src/protocol/flowHtml.ts`, `src/protocol/flowNodes.ts` |
 | Flow execution, For Each zones, node executors | `src/protocol/flowCompile.ts`, `src/protocol/flowRuntime.ts`, `src/protocol/flowZones.ts`, `src/protocol/flowExecutors.ts` |
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
-| Canvas read, patching write, derived `style` and `src`; its flattened picture and export | `src/protocol/canvasFile.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts` |
+| Canvas read, patching write, derived `style` and `src`; its compositing, flattened picture and export | `src/protocol/canvasFile.ts`, `src/server/compositing.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts` |
 | Grant storage | `src/server/grants.ts` |
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |

@@ -1,5 +1,6 @@
-// A Canvas's markup (docs/protocol.md's "Canvases"): image layers listed top
-// first in `<ol data-role="layers">`, each linked from a file elsewhere.
+// A Canvas's markup (docs/protocol.md's "Canvases"): layers listed top first
+// in `<ol data-role="layers">`, each an image linked from a file elsewhere or
+// a group listing its own.
 //
 // A save patches the file's own text and re-serializes nothing. An element a
 // save didn't change keeps its bytes; an edited one keeps every attribute it
@@ -14,22 +15,63 @@ import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
 import { isNewerFormatVersion, type MetadataEntry } from "./types.ts";
 
-/** A layer: an image drawn at its own size, its top left corner at `x`, `y`
- * in canvas pixels. */
-export interface CanvasLayer {
+/** The blend modes a layer composites with, by their W3C names: CSS's
+ * `mix-blend-mode` keywords. `plus-lighter` adds. */
+export const BLEND_MODES = [
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "color-burn",
+  "hard-light",
+  "soft-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+  "plus-lighter",
+] as const;
+export type BlendMode = (typeof BLEND_MODES)[number];
+
+interface LayerFields {
   name: string;
-  /** The image's path as the file writes it, read from the canvas's folder. */
-  src: string;
-  x: number;
-  y: number;
   /** 0 to 1. */
   opacity: number;
-  /** Drawn as nothing, its offset and opacity kept. */
+  /** Absent is normal. */
+  blend?: BlendMode;
+  /** Drawn as nothing, its other fields kept. */
   hidden?: boolean;
   /** Which layer of the file as read this one is, so a save patches its
    * element. A new layer has none. */
   readonly key?: number;
 }
+
+/** An image drawn at its own size, its top left corner at `x`, `y` in canvas
+ * pixels. */
+export interface CanvasImageLayer extends LayerFields {
+  kind?: "image";
+  /** The image's path as the file writes it, read from the canvas's folder. */
+  src: string;
+  x: number;
+  y: number;
+}
+
+/** Layers drawn as one. A pass-through group's layers blend with what lies
+ * beneath the group, which holds only at full opacity and normal blending;
+ * otherwise a group is isolated. */
+export interface CanvasGroup extends LayerFields {
+  kind: "group";
+  isolation: "isolate" | "pass-through";
+  /** Top first. */
+  layers: CanvasLayer[];
+}
+
+export type CanvasLayer = CanvasImageLayer | CanvasGroup;
 
 export interface CanvasFile {
   version: string;
@@ -62,8 +104,9 @@ export const DEFAULT_CANVAS_SIZE = { width: 1920, height: 1080 } as const;
  * browser. Each layer's own numbers are its inline `style`. */
 export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] { position: relative; overflow: hidden; margin: 0; padding: 0; list-style: none; isolation: isolate; }',
-  'ol[data-role="layers"] > li { position: absolute; margin: 0; padding: 0; }',
-  'ol[data-role="layers"] > li > img { display: block; max-width: none; }',
+  'ol[data-role="layers"] ol { margin: 0; padding: 0; list-style: none; }',
+  'ol[data-role="layers"] li { position: absolute; left: 0; top: 0; margin: 0; padding: 0; }',
+  'ol[data-role="layers"] li > img { display: block; max-width: none; }',
 ].join("\n");
 
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi"]);
@@ -75,11 +118,22 @@ const LAYER_ATTRIBUTES = new Set([
   "data-y",
   "data-opacity",
   "data-visibility",
+  "data-blend",
+]);
+const GROUP_ATTRIBUTES = new Set([
+  "data-kind",
+  "data-name",
+  "data-opacity",
+  "data-visibility",
+  "data-blend",
+  "data-isolation",
 ]);
 const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
 const OPACITY = /^(?:0|1|0?\.\d+|[01]\.\d*)$/;
 const VISIBILITY = /^(?:visible|hidden)$/;
+const BLEND = new RegExp(`^(?:${BLEND_MODES.join("|")})$`);
+const ISOLATION = /^(?:isolate|pass-through)$/;
 
 interface Attribute {
   name: string;
@@ -103,7 +157,9 @@ interface LayerSource {
   end: number;
   tag: StartTag;
   image?: StartTag;
-  /** Where an `<img>` goes when the layer has none. */
+  /** A group's own list of layers. */
+  list?: ListSource;
+  /** Where an `<img>`, or a group's list, goes when the layer has none. */
   contentEnd: number;
 }
 
@@ -111,6 +167,7 @@ interface ListSource {
   tag: StartTag;
   contentStart: number;
   contentEnd: number;
+  /** The layers listed in it, its groups' own not included. */
   layers: LayerSource[];
 }
 
@@ -120,7 +177,13 @@ export interface ParsedCanvas extends CanvasFile {
   /** The names of the layers this host can't draw, which a picture leaves
    * out and an export names. */
   readonly undrawn: readonly string[];
-  readonly source?: { list: ListSource; style?: { start: number; end: number }; headEnd?: number };
+  readonly source?: {
+    list: ListSource;
+    /** Every layer's element, by its key. */
+    layers: LayerSource[];
+    style?: { start: number; end: number };
+    headEnd?: number;
+  };
 }
 
 /** Reads a canvas: blank text is a new, empty one; non-blank text that isn't
@@ -163,27 +226,9 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   if (ppi !== undefined && !POSITIVE.test(ppi))
     problems.push(`Its layer list sets data-ppi to "${ppi}", which this version of Pragma can't read.`);
 
-  const layers: CanvasLayer[] = [];
   const undrawn: string[] = [];
   const sources: LayerSource[] = [];
-  const items = list.childNodes.filter((node): node is HTMLElement => isElement(node) && node.tagName === "LI");
-  items.forEach((item, key) => {
-    const tag = readStartTag(html, item.range[0]);
-    const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
-    const end = item.range[1];
-    sources.push({
-      start: item.range[0],
-      end,
-      tag,
-      image: img && readStartTag(html, img.range[0]),
-      contentEnd: closingTagStart(html, tag.end, end, "li"),
-    });
-    const read = readLayer(tag, key);
-    if ("problem" in read) {
-      problems.push(read.problem);
-      undrawn.push(read.name);
-    } else layers.push(read);
-  });
+  const read = readList(html, list, { problems, undrawn, sources });
 
   return {
     version,
@@ -192,54 +237,144 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
     width: Number(width) || 0,
     height: Number(height) || 0,
     ...(ppi !== undefined && POSITIVE.test(ppi) ? { ppi: Number(ppi) } : {}),
-    layers,
+    layers: read.layers,
     readOnly: problems[0],
     html,
     undrawn,
     source: {
-      list: {
-        tag: listTag,
-        contentStart: listTag.end,
-        contentEnd: closingTagStart(html, listTag.end, list.range[1], "ol"),
-        layers: sources,
-      },
+      list: read.list,
+      layers: sources,
       style: style && { start: style.range[0], end: style.range[1] },
       headEnd: head && closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head"),
     },
   };
 }
 
+// A list's layers, each element's key its place among every layer element
+// in the file, a group's before its own layers'. What can't be drawn is
+// named in `found`, and a group that can't be drawn isn't read into.
+function readList(
+  html: string,
+  list: HTMLElement,
+  found: { problems: string[]; undrawn: string[]; sources: LayerSource[] },
+): { list: ListSource; layers: CanvasLayer[] } {
+  const tag = readStartTag(html, list.range[0]);
+  const source: ListSource = {
+    tag,
+    contentStart: tag.end,
+    contentEnd: closingTagStart(html, tag.end, list.range[1], "ol"),
+    layers: [],
+  };
+  const layers: CanvasLayer[] = [];
+  for (const item of list.childNodes.filter((node): node is HTMLElement => isElement(node) && node.tagName === "LI")) {
+    const key = found.sources.length;
+    const itemTag = readStartTag(html, item.range[0]);
+    const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
+    const layer: LayerSource = {
+      start: item.range[0],
+      end: item.range[1],
+      tag: itemTag,
+      image: img && readStartTag(html, img.range[0]),
+      contentEnd: closingTagStart(html, itemTag.end, item.range[1], "li"),
+    };
+    found.sources.push(layer);
+    source.layers.push(layer);
+    const read = readLayer(itemTag, key);
+    if ("problem" in read) {
+      found.problems.push(read.problem);
+      found.undrawn.push(read.name);
+      continue;
+    }
+    if (read.kind === "group") {
+      const inner = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "OL");
+      if (inner) {
+        const within = readList(html, inner, found);
+        layer.list = within.list;
+        read.layers = within.layers;
+      }
+    }
+    layers.push(read);
+  }
+  return { list: source, layers };
+}
+
 // A layer's element as a layer, or why the host can't draw it, with the
-// name it goes by.
+// name it goes by. A group's layers are read apart.
 function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string; name: string } {
   const named = value(tag, "data-name");
   const src = value(tag, "data-src")?.trim();
   const name = named || (src ? imageName(src) : `Layer ${key + 1}`);
   const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
   const refuse = (problem: string) => ({ problem, name });
-  const kind = value(tag, "data-kind");
-  if (kind !== undefined && kind !== "image") {
+  const kind = value(tag, "data-kind")?.trim();
+  if (kind !== undefined && kind !== "image" && kind !== "group") {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
-  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !LAYER_ATTRIBUTES.has(a.name));
+  const group = kind === "group";
+  const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
+  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
   if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
-  if (!src) return refuse(`${label} names no image.`);
+  if (!group && !src) return refuse(`${label} names no image.`);
   const x = value(tag, "data-x") ?? "0";
   const y = value(tag, "data-y") ?? "0";
   const opacity = value(tag, "data-opacity") ?? "1";
   const visibility = value(tag, "data-visibility") ?? "visible";
+  const blend = value(tag, "data-blend") ?? "normal";
+  const isolation = value(tag, "data-isolation") ?? "isolate";
   for (const [attribute, written, valid] of [
     ["data-x", x, INTEGER],
     ["data-y", y, INTEGER],
     ["data-opacity", opacity, OPACITY],
     ["data-visibility", visibility, VISIBILITY],
+    ["data-blend", blend, BLEND],
+    ["data-isolation", isolation, ISOLATION],
   ] as const) {
     if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
       return refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
     }
   }
-  const hidden = visibility.trim() === "hidden" ? { hidden: true } : {};
-  return { name: named ?? imageName(src), src, x: Number(x), y: Number(y), opacity: Number(opacity), ...hidden, key };
+  const fields = {
+    name,
+    opacity: Number(opacity),
+    ...(blend.trim() === "normal" ? {} : { blend: blend.trim() as BlendMode }),
+    ...(visibility.trim() === "hidden" ? { hidden: true } : {}),
+    key,
+  };
+  if (group) {
+    const mode = isolation.trim() === "pass-through" ? "pass-through" : "isolate";
+    return { kind: "group", ...fields, isolation: mode, layers: [] };
+  }
+  return { ...fields, name: named ?? imageName(src as string), src: src as string, x: Number(x), y: Number(y) };
+}
+
+/** Every layer, groups included, each group before its own layers. */
+export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
+  return layers.flatMap((layer) => (layer.kind === "group" ? [layer, ...everyLayer(layer.layers)] : [layer]));
+}
+
+/** The image layers a picture of the canvas draws, top first: each shown, in
+ * groups that are shown. */
+export function drawnImages(layers: readonly CanvasLayer[]): CanvasImageLayer[] {
+  return layers.flatMap((layer) => {
+    if (layer.hidden) return [];
+    return layer.kind === "group" ? drawnImages(layer.layers) : [layer];
+  });
+}
+
+/** The layers with each image layer, in groups too, passed through `change`. */
+export function mapImages(
+  layers: readonly CanvasLayer[],
+  change: (layer: CanvasImageLayer) => CanvasImageLayer,
+): CanvasLayer[] {
+  return layers.map((layer) =>
+    layer.kind === "group" ? { ...layer, layers: mapImages(layer.layers, change) } : change(layer),
+  );
+}
+
+/** Whether a group draws as one picture blended into what lies beneath it:
+ * when marked so, and whenever its opacity or blending needs it to. */
+export function isIsolated(group: Pick<CanvasGroup, "isolation" | "opacity" | "blend">): boolean {
+  return group.isolation === "isolate" || group.opacity < 1 || (group.blend ?? "normal") !== "normal";
 }
 
 // A path's file name without its extension: a layer's name when it has none.
@@ -260,7 +395,7 @@ function decodeURIComponentSafe(text: string): string {
 /** Every layer's `data-src` as written, one this host can't draw included:
  * the paths the canvas holds, as a delete's warning and a move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
-  return (canvas.source?.list.layers ?? []).flatMap(({ tag }) => {
+  return (canvas.source?.layers ?? []).flatMap(({ tag }) => {
     const src = value(tag, "data-src")?.trim();
     return src ? [src] : [];
   });
@@ -298,14 +433,54 @@ function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-/** A layer's inline `style`: its offset, opacity, visibility and stacking
- * position, counted from 1 at the bottom. */
-export function layerStyle(layer: Pick<CanvasLayer, "x" | "y" | "opacity" | "hidden">, stack: number): string {
-  const parts = [`left: ${layer.x}px`, `top: ${layer.y}px`];
+/** An image layer's inline `style`: its offset, opacity, blending,
+ * visibility and stacking position. */
+export function layerStyle(
+  layer: Pick<CanvasImageLayer, "x" | "y" | "opacity" | "blend" | "hidden">,
+  stack: number,
+): string {
+  return [`left: ${layer.x}px`, `top: ${layer.y}px`, ...drawing(layer, stack)].join("; ");
+}
+
+/** A group's inline `style`, empty for a pass-through one that is shown. A
+ * pass-through group takes no stacking position, which would isolate it. */
+export function groupStyle(
+  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "hidden">,
+  stack: number | undefined,
+): string {
+  if (isIsolated(group)) return drawing(group, stack).join("; ");
+  return group.hidden ? "visibility: hidden" : "";
+}
+
+function drawing(layer: Pick<CanvasImageLayer, "opacity" | "blend" | "hidden">, stack: number | undefined): string[] {
+  const parts: string[] = [];
   if (layer.opacity !== 1) parts.push(`opacity: ${formatNumber(layer.opacity)}`);
+  if (layer.blend && layer.blend !== "normal") parts.push(`mix-blend-mode: ${layer.blend}`);
   if (layer.hidden) parts.push("visibility: hidden");
-  parts.push(`z-index: ${stack}`);
-  return parts.join("; ");
+  if (stack !== undefined) parts.push(`z-index: ${stack}`);
+  return parts;
+}
+
+/** Each layer's stacking position, counted from 1 at the bottom of the
+ * canvas or of the isolated group it sits in. A pass-through group's layers
+ * are counted with those around the group, so they paint among them; the
+ * group itself has none. */
+export function stackPositions(layers: readonly CanvasLayer[]): Map<CanvasLayer, number> {
+  const positions = new Map<CanvasLayer, number>();
+  const count = (list: readonly CanvasLayer[], from: number): number => {
+    let next = from;
+    for (const layer of list.toReversed()) {
+      if (layer.kind === "group" && !isIsolated(layer)) {
+        next = count(layer.layers, next);
+        continue;
+      }
+      positions.set(layer, next++);
+      if (layer.kind === "group") count(layer.layers, 1);
+    }
+    return next;
+  };
+  count(layers, 1);
+  return positions;
 }
 
 /** The layer list's inline `style`: the canvas's size. */
@@ -317,6 +492,15 @@ function formatNumber(n: number): string {
   return String(Math.round(n * 1000) / 1000);
 }
 
+interface Writing {
+  html: string;
+  sources: LayerSource[];
+  read: Map<number, CanvasLayer>;
+  seen: Set<number>;
+  stacks: Map<CanvasLayer, number>;
+  canvasPath: string;
+}
+
 /** The file after `edit`, patched into the text `parsed` was read from, or
  * written whole for a blank file. Throws for a canvas read read-only. */
 export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: string): string {
@@ -325,19 +509,17 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   if (!source) return newCanvasHtml({ name: parsed.name, metadata: parsed.metadata, ...edit }, canvasPath);
   const { html } = parsed;
   const { list } = source;
-  const count = edit.layers.length;
-  const seen = new Set<number>();
-  const items = edit.layers.map((layer, index) => {
-    const stack = count - index;
-    if (layer.key === undefined) return newLayerHtml(layer, stack, canvasPath);
-    const from = list.layers[layer.key];
-    const was = parsed.layers.find((read) => read.key === layer.key);
-    if (!from || !was || seen.has(layer.key)) throw new Error(`No layer ${layer.key} to keep`);
-    seen.add(layer.key);
-    return patchLayer(html, from, was, layer, stack, canvasPath);
-  });
-
-  const content = rebuildList(html, list, items);
+  const read = new Map<number, CanvasLayer>();
+  for (const layer of everyLayer(parsed.layers)) if (layer.key !== undefined) read.set(layer.key, layer);
+  const writing: Writing = {
+    html,
+    sources: source.layers,
+    read,
+    seen: new Set(),
+    stacks: stackPositions(edit.layers),
+    canvasPath,
+  };
+  const content = listContent(writing, list, edit.layers);
   const ppi = edit.ppi === undefined ? parsed.ppi : (edit.ppi ?? undefined);
   const listTag = patchTag(html, list.tag, [
     ["data-width", String(edit.width), true],
@@ -357,6 +539,32 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
   }
   return applyEdits(html, edits);
+}
+
+// A list's content holding `layers`, each kept element patched where its
+// text now goes, so a layer moved into or out of a group moves whole.
+function listContent(writing: Writing, list: ListSource, layers: readonly CanvasLayer[]): string {
+  const { html } = writing;
+  const indent = list.layers.length ? lineIndent(html, list.layers[0].start) : `${lineIndent(html, list.tag.start)}  `;
+  return rebuildList(
+    html,
+    list,
+    layers.map((layer) => writeLayer(writing, layer, indent)),
+  );
+}
+
+function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): string {
+  if (layer.key === undefined) {
+    return newLayerHtml(layer, writing.stacks, writing.canvasPath, indent, (each, at) => writeLayer(writing, each, at));
+  }
+  const from = writing.sources[layer.key];
+  const was = writing.read.get(layer.key);
+  if (!from || !was || writing.seen.has(layer.key) || (was.kind === "group") !== (layer.kind === "group")) {
+    throw new Error(`No layer ${layer.key} to keep`);
+  }
+  writing.seen.add(layer.key);
+  if (layer.kind === "group") return patchGroup(writing, from, was as CanvasGroup, layer);
+  return patchLayer(writing, from, was as CanvasImageLayer, layer);
 }
 
 // The list's content with `items` in its layers' places: each gap between
@@ -383,33 +591,60 @@ function lineIndent(html: string, at: number): string {
   return /^[ \t]*/.exec(html.slice(lineStart, at))?.[0] ?? "";
 }
 
-function patchLayer(
-  html: string,
-  from: LayerSource,
-  was: CanvasLayer,
-  layer: CanvasLayer,
-  stack: number,
-  canvasPath: string,
-): string {
+// What a layer's element says about its drawing, as `[name, value, changed]`
+// for patchTag: a value at its default is left out.
+function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, string | undefined, boolean][] {
+  const blend = layer.blend ?? "normal";
+  return [
+    ["data-name", layer.name, layer.name !== was.name],
+    ["data-opacity", formatNumber(layer.opacity), layer.opacity !== was.opacity],
+    ["data-blend", blend === "normal" ? undefined : blend, blend !== (was.blend ?? "normal")],
+    ["data-visibility", layer.hidden ? "hidden" : undefined, Boolean(layer.hidden) !== Boolean(was.hidden)],
+  ];
+}
+
+function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, layer: CanvasImageLayer): string {
+  const { html } = writing;
   const element = html.slice(from.start, from.end);
   const at = (n: number) => n - from.start;
-  const changes: [string, string | undefined, boolean][] = [
-    ["data-name", layer.name, layer.name !== was.name],
+  const tag = patchTag(html, from.tag, [
+    ...drawingAttributes(layer, was),
     ["data-src", layer.src, layer.src !== was.src],
     ["data-x", String(layer.x), layer.x !== was.x],
     ["data-y", String(layer.y), layer.y !== was.y],
-    ["data-opacity", formatNumber(layer.opacity), layer.opacity !== was.opacity],
-    ["data-visibility", layer.hidden ? "hidden" : undefined, Boolean(layer.hidden) !== Boolean(was.hidden)],
-    ["style", layerStyle(layer, stack), true],
-  ];
-  const tag = patchTag(html, from.tag, changes);
+    ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
+  ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
-  const src = derivedImageSrc(layer.src, canvasPath);
+  const src = derivedImageSrc(layer.src, writing.canvasPath);
   if (from.image) {
     const image = patchTag(html, from.image, [["src", src, true]]);
     edits.push({ start: at(from.image.start), end: at(from.image.end), text: image });
   } else {
     edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src) });
+  }
+  return applyEdits(element, edits);
+}
+
+// A group's element with its tag patched and its own list rebuilt; one
+// written with no list gets one once it holds a layer.
+function patchGroup(writing: Writing, from: LayerSource, was: CanvasGroup, group: CanvasGroup): string {
+  const { html } = writing;
+  const element = html.slice(from.start, from.end);
+  const at = (n: number) => n - from.start;
+  const style = groupStyle(group, writing.stacks.get(group));
+  const tag = patchTag(html, from.tag, [
+    ...drawingAttributes(group, was),
+    ["data-isolation", group.isolation === "isolate" ? undefined : group.isolation, group.isolation !== was.isolation],
+    ["style", style || undefined, true],
+  ]);
+  const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
+  if (from.list) {
+    const content = listContent(writing, from.list, group.layers);
+    edits.push({ start: at(from.list.contentStart), end: at(from.list.contentEnd), text: content });
+  } else if (group.layers.length) {
+    const indent = lineIndent(html, from.start);
+    const list = newListHtml(group.layers, indent, (each, at) => writeLayer(writing, each, at));
+    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: `${list}\n${indent}` });
   }
   return applyEdits(element, edits);
 }
@@ -461,14 +696,46 @@ function imageHtml(src: string | undefined): string {
   return src === undefined ? '<img alt="">' : `<img src="${escapeHtml(src)}" alt="">`;
 }
 
-function newLayerHtml(layer: CanvasLayer, stack: number, canvasPath: string): string {
-  const attributes = [`data-name="${escapeHtml(layer.name)}"`, `data-src="${escapeHtml(layer.src)}"`];
-  if (layer.x !== 0) attributes.push(`data-x="${layer.x}"`);
-  if (layer.y !== 0) attributes.push(`data-y="${layer.y}"`);
+// A new layer's element, its first line at `indent`: a group's own list
+// takes the lines after it, each of its layers written by `child`, so one
+// kept from the file keeps its text.
+function newLayerHtml(
+  layer: CanvasLayer,
+  stacks: Map<CanvasLayer, number>,
+  canvasPath: string,
+  indent: string,
+  child: (layer: CanvasLayer, indent: string) => string = (each, at) =>
+    newLayerHtml(each, stacks, canvasPath, at, child),
+): string {
+  const attributes = layer.kind === "group" ? ['data-kind="group"'] : [];
+  attributes.push(`data-name="${escapeHtml(layer.name)}"`);
+  if (layer.kind !== "group") {
+    attributes.push(`data-src="${escapeHtml(layer.src)}"`);
+    if (layer.x !== 0) attributes.push(`data-x="${layer.x}"`);
+    if (layer.y !== 0) attributes.push(`data-y="${layer.y}"`);
+  }
   if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
+  if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
+  if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(`data-isolation="${layer.isolation}"`);
   if (layer.hidden) attributes.push('data-visibility="hidden"');
-  attributes.push(`style="${layerStyle(layer, stack)}"`);
-  return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath))}</li>`;
+  if (layer.kind !== "group") {
+    attributes.push(`style="${layerStyle(layer, stacks.get(layer) ?? 1)}"`);
+    return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath))}</li>`;
+  }
+  const style = groupStyle(layer, stacks.get(layer));
+  if (style) attributes.push(`style="${style}"`);
+  return `<li ${attributes.join(" ")}>${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
+}
+
+// A group's new list, on the lines after its element's start at `indent`.
+function newListHtml(
+  layers: readonly CanvasLayer[],
+  indent: string,
+  child: (layer: CanvasLayer, indent: string) => string,
+): string {
+  const inner = `${indent}    `;
+  const items = layers.map((layer) => `\n${inner}${child(layer, inner)}`).join("");
+  return `\n${indent}  <ol>${items}\n${indent}  </ol>`;
 }
 
 /** A new canvas file, written whole. */
@@ -476,8 +743,8 @@ export function newCanvasHtml(
   canvas: CanvasEdit & { name?: string; metadata?: readonly MetadataEntry[] },
   canvasPath: string,
 ): string {
-  const count = canvas.layers.length;
-  const layers = canvas.layers.map((layer, i) => `    ${newLayerHtml(layer, count - i, canvasPath)}\n`).join("");
+  const stacks = stackPositions(canvas.layers);
+  const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, stacks, canvasPath, "    ")}\n`).join("");
   const ppi = canvas.ppi ? ` data-ppi="${canvas.ppi}"` : "";
   const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}`;
   return `<!DOCTYPE html>

@@ -16,7 +16,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
-import { parseCanvasFile } from "../protocol/canvasFile.ts";
+import { everyLayer, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { readClassFile } from "../protocol/classFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
@@ -99,7 +99,7 @@ async function canvasValues(filePath: string): Promise<Value[]> {
   const values: Value[] = [];
   if (canvas.name) values.push({ label: "Title", text: canvas.name });
   values.push(...metadataValues(canvas.metadata));
-  for (const name of [...canvas.layers.map((layer) => layer.name), ...canvas.undrawn]) {
+  for (const name of [...everyLayer(canvas.layers).map((layer) => layer.name), ...canvas.undrawn]) {
     values.push({ label: "Layer", text: name });
   }
   return values;

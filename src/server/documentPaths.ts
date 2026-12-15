@@ -6,7 +6,7 @@
 // A Flow's and an Applet's paths are left as written: grants are pinned to
 // that code, and a rewrite no one made there would leave them behind.
 
-import { parseCanvasFile, writeCanvas } from "../protocol/canvasFile.ts";
+import { mapImages, parseCanvasFile, writeCanvas } from "../protocol/canvasFile.ts";
 import { isFolderRule } from "../protocol/class.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { serializeClassFile } from "../protocol/classHtml.ts";
@@ -80,7 +80,7 @@ export function rewriteDocumentPaths(
   if (isCanvasFile(docPath)) {
     const canvas = parseCanvasFile(content);
     if (!canvas?.source || canvas.readOnly) return undefined;
-    const layers = canvas.layers.map((layer) => ({ ...layer, src: next(layer.src) ?? layer.src }));
+    const layers = mapImages(canvas.layers, (layer) => ({ ...layer, src: next(layer.src) ?? layer.src }));
     if (!changed && !moved) return undefined;
     const patched = writeCanvas(canvas, { width: canvas.width, height: canvas.height, layers }, docPath);
     return patched === content ? undefined : patched;

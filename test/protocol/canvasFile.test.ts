@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  type CanvasGroup,
   type CanvasLayer,
   derivedImageSrc,
+  groupStyle,
   layerStyle,
   newCanvasHtml,
   type ParsedCanvas,
   parseCanvasFile,
+  stackPositions,
   writeCanvas,
 } from "../../src/protocol/canvasFile.ts";
 
 const PATH = "projects/poster.canvas.html";
 
-function made(layers: Omit<CanvasLayer, "key">[], size = { width: 900, height: 1200 }): ParsedCanvas {
+function made(layers: CanvasLayer[], size = { width: 900, height: 1200 }): ParsedCanvas {
   const parsed = parseCanvasFile(newCanvasHtml({ name: "Poster", ...size, layers }, PATH));
   if (!parsed) throw new Error("not a canvas");
   return parsed;
@@ -63,11 +66,11 @@ describe("reading a canvas", () => {
   it("opens read-only, naming the layer, what it can't draw", () => {
     const page = (li: string, list = 'data-width="10" data-height="10"') =>
       `<html data-format="canvas"><body><ol data-role="layers" ${list}>${li}</ol></body></html>`;
-    expect(parseCanvasFile(page('<li data-name="Shadow" data-src="a.png" data-blend="multiply"></li>'))?.readOnly).toBe(
-      'Layer "Shadow" uses data-blend, which this version of Pragma can\'t draw.',
-    );
-    expect(parseCanvasFile(page('<li data-kind="group" data-name="Products"></li>'))?.readOnly).toBe(
-      'Layer "Products" is a group layer, which this version of Pragma can\'t draw.',
+    expect(
+      parseCanvasFile(page('<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>'))?.readOnly,
+    ).toBe('Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.');
+    expect(parseCanvasFile(page('<li data-kind="text" data-name="Title"></li>'))?.readOnly).toBe(
+      'Layer "Title" is a text layer, which this version of Pragma can\'t draw.',
     );
     expect(parseCanvasFile(page('<li data-src="a.png" data-opacity="2"></li>'))?.readOnly).toBe(
       'Layer 1 sets data-opacity to "2", which this version of Pragma can\'t draw.',
@@ -90,13 +93,13 @@ describe("reading a canvas", () => {
   it("names every layer it can't draw, which a picture leaves out and an export lists", () => {
     const canvas = parseCanvasFile(
       `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">` +
-        `<li data-name="Shadow" data-src="a.png" data-blend="multiply"></li>` +
-        `<li data-kind="group" data-name="Products"></li>` +
-        `<li data-src="art/logo.png" data-blend="screen"></li>` +
+        `<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>` +
+        `<li data-kind="text" data-name="Title"></li>` +
+        `<li data-src="art/logo.png" data-blend="dissolve"></li>` +
         `<li data-src="art/sky.png"></li>` +
         `</ol></body></html>`,
     );
-    expect(canvas?.undrawn).toEqual(["Shadow", "Products", "logo"]);
+    expect(canvas?.undrawn).toEqual(["Shadow", "Title", "logo"]);
     expect(canvas?.layers.map((layer) => layer.name)).toEqual(["sky"]);
     expect(canvas?.readOnly).toContain('Layer "Shadow"');
     expect(made([BEACH]).undrawn).toEqual([]);
@@ -110,7 +113,7 @@ describe("reading a canvas", () => {
   });
 
   it("refuses to write a read-only canvas", () => {
-    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li data-src="a.png" data-blend="screen"></li></ol></body></html>`;
+    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li data-src="a.png" data-filter="blur(2px)"></li></ol></body></html>`;
     const canvas = parseCanvasFile(page) as ParsedCanvas;
     expect(() => writeCanvas(canvas, { width: 10, height: 10, layers: [] }, PATH)).toThrow(/read-only/);
   });
@@ -246,6 +249,153 @@ describe("writing a canvas", () => {
   });
 });
 
+const SHADE = { name: "Shade", src: "art/shade.png", x: 0, y: 0, opacity: 1, blend: "multiply" as const };
+const group = (layers: CanvasLayer[], fields: Partial<CanvasGroup> = {}): CanvasGroup => ({
+  kind: "group",
+  name: "Things",
+  opacity: 1,
+  isolation: "pass-through",
+  layers,
+  ...fields,
+});
+
+describe("groups and blend modes", () => {
+  it("reads a group's layers inside it and a layer's blend mode, keyed in the order they're written", () => {
+    const canvas = made([group([SHADE, BOTTLE]), BEACH]);
+    expect(canvas.layers).toEqual([
+      {
+        ...group([
+          { ...SHADE, key: 1 },
+          { ...BOTTLE, key: 2 },
+        ]),
+        key: 0,
+      },
+      { ...BEACH, key: 3 },
+    ]);
+    const page = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li data-kind="group" data-name="G"></li><li data-kind="image" data-src="b.png"></li></ol></body></html>`;
+    expect(parseCanvasFile(page)?.layers).toEqual([
+      { kind: "group", name: "G", opacity: 1, isolation: "isolate", layers: [], key: 0 },
+      { name: "b", src: "b.png", x: 0, y: 0, opacity: 1, key: 1 },
+    ]);
+  });
+
+  it("opens read-only for a mode it doesn't know or an attribute the kind doesn't take, inside a group too", () => {
+    const page = (li: string) =>
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    expect(parseCanvasFile(page('<li data-name="Shade" data-src="a.png" data-blend="dissolve"></li>'))?.readOnly).toBe(
+      'Layer "Shade" sets data-blend to "dissolve", which this version of Pragma can\'t draw.',
+    );
+    expect(parseCanvasFile(page('<li data-kind="group" data-name="G" data-isolation="auto"></li>'))?.readOnly).toBe(
+      'Layer "G" sets data-isolation to "auto", which this version of Pragma can\'t draw.',
+    );
+    expect(parseCanvasFile(page('<li data-name="S" data-src="a.png" data-isolation="isolate"></li>'))?.readOnly).toBe(
+      'Layer "S" uses data-isolation, which this version of Pragma can\'t draw.',
+    );
+    expect(parseCanvasFile(page('<li data-kind="group" data-name="G" data-src="a.png"></li>'))?.readOnly).toBe(
+      'Layer "G" uses data-src, which this version of Pragma can\'t draw.',
+    );
+    const inner = parseCanvasFile(
+      page(
+        '<li data-kind="group" data-name="G"><ol><li data-kind="text" data-name="T"></li><li data-src="b.png"></li></ol></li>',
+      ),
+    );
+    expect(inner?.readOnly).toContain('Layer "T"');
+    expect(inner?.undrawn).toEqual(["T"]);
+    expect(((inner as ParsedCanvas).layers[0] as CanvasGroup).layers.map((layer) => layer.name)).toEqual(["b"]);
+  });
+
+  it("writes a group's layers in a list of its own, its defaults left out", () => {
+    const html = made([group([SHADE, BOTTLE]), BEACH]).html;
+    expect(html).toContain(
+      [
+        '    <li data-kind="group" data-name="Things" data-isolation="pass-through">',
+        "      <ol>",
+        '        <li data-name="Shade" data-src="art/shade.png" data-blend="multiply" style="left: 0px; top: 0px; mix-blend-mode: multiply; z-index: 3"><img src="art/shade.png" alt=""></li>',
+        '        <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>',
+        "      </ol>",
+        "    </li>",
+        '    <li data-name="Background"',
+      ].join("\n"),
+    );
+    expect(made([group([], { isolation: "isolate", name: "Empty" })]).html).toContain(
+      '<li data-kind="group" data-name="Empty" style="z-index: 1">\n      <ol>\n      </ol>\n    </li>',
+    );
+  });
+
+  it("moves a layer into a group and out again, keeping its text", () => {
+    const html = made([group([SHADE]), BEACH]).html.replace(
+      '<li data-name="Background"',
+      "<li title='kept' data-name=\"Background\"",
+    );
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const [things, beach] = canvas.layers as [CanvasGroup, CanvasLayer];
+    const inside = writeCanvas(canvas, { ...canvas, layers: [{ ...things, layers: [...things.layers, beach] }] }, PATH);
+    expect(inside).toContain(
+      `        <li title='kept' data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1">`,
+    );
+    const read = parseCanvasFile(inside) as ParsedCanvas;
+    const moved = read.layers[0] as CanvasGroup;
+    const out = writeCanvas(
+      read,
+      { ...read, layers: [{ ...moved, layers: [moved.layers[0]] }, moved.layers[1]] },
+      PATH,
+    );
+    expect(out).toBe(html);
+  });
+
+  it("wraps kept layers in a new group, each keeping its text", () => {
+    const html = made([BOTTLE, BEACH]).html.replace('<li data-name="Bottle"', "<li title='kept' data-name=\"Bottle\"");
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const out = writeCanvas(canvas, { ...canvas, layers: [group([canvas.layers[0]]), canvas.layers[1]] }, PATH);
+    expect(out).toContain(
+      [
+        '    <li data-kind="group" data-name="Things" data-isolation="pass-through">',
+        "      <ol>",
+        `        <li title='kept' data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2">`,
+      ].join("\n"),
+    );
+  });
+
+  it("takes data-blend and data-isolation away when set back to their defaults", () => {
+    const canvas = made([group([SHADE], { blend: "screen" })]);
+    const things = canvas.layers[0] as CanvasGroup;
+    const shade = { ...things.layers[0], blend: "normal" } as CanvasLayer;
+    const reset: CanvasGroup = { ...things, isolation: "isolate", blend: undefined, layers: [shade] };
+    const out = writeCanvas(canvas, { ...canvas, layers: [reset] }, PATH);
+    expect(out).toContain('<li data-kind="group" data-name="Things" style="z-index: 1">');
+    expect(out).toContain('<li data-name="Shade" data-src="art/shade.png" style="left: 0px; top: 0px; z-index: 1">');
+  });
+
+  it("numbers an isolated group's layers within it and a pass-through group's among those around it", () => {
+    const through = group([SHADE, BOTTLE]);
+    const isolated = group([SHADE, BOTTLE], { opacity: 0.5 });
+    const positions = (layers: CanvasLayer[]) =>
+      [...stackPositions(layers)].map(([layer, at]) => [layer.name, at] as const);
+    expect(positions([through, BEACH])).toEqual([
+      ["Background", 1],
+      ["Bottle", 2],
+      ["Shade", 3],
+    ]);
+    expect(positions([isolated, BEACH])).toEqual([
+      ["Background", 1],
+      ["Things", 2],
+      ["Bottle", 1],
+      ["Shade", 2],
+    ]);
+  });
+
+  it("styles a pass-through group only to hide it, and an isolated one as a layer", () => {
+    expect(groupStyle({ isolation: "pass-through", opacity: 1 }, undefined)).toBe("");
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, hidden: true }, undefined)).toBe("visibility: hidden");
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, blend: "screen" }, 2)).toBe(
+      "mix-blend-mode: screen; z-index: 2",
+    );
+    expect(groupStyle({ isolation: "isolate", opacity: 0.25, hidden: true }, 1)).toBe(
+      "opacity: 0.25; visibility: hidden; z-index: 1",
+    );
+  });
+});
+
 describe("the derived img src", () => {
   it("is relative from the canvas's folder within its root", () => {
     expect(derivedImageSrc("generated/beach.png", PATH)).toBe("generated/beach.png");
@@ -272,6 +422,12 @@ describe("the derived img src", () => {
 describe("a layer's style", () => {
   it("leaves out full opacity", () => {
     expect(layerStyle({ x: -4, y: 0, opacity: 1 }, 3)).toBe("left: -4px; top: 0px; z-index: 3");
+  });
+
+  it("blends after its opacity", () => {
+    expect(layerStyle({ x: 0, y: 0, opacity: 0.5, blend: "color-dodge" }, 1)).toBe(
+      "left: 0px; top: 0px; opacity: 0.5; mix-blend-mode: color-dodge; z-index: 1",
+    );
   });
 
   it("hides a hidden layer after its opacity", () => {
