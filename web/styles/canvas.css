@@ -1,14 +1,15 @@
 /* A canvas's tab (web/view/panes/canvasPane.ts): the canvas on a plain
    stage, its edge a hairline and its clear parts a checker, as an image's
-   are. The file's own stylesheet places the layers; these rules only frame
-   them, and scale with the zoom so a hairline stays one pixel. */
+   are; an infinite one on a Flow's dots. The file's own stylesheet places
+   the layers; these rules only frame them, and scale with the zoom so a
+   hairline stays one pixel. */
 .editor-canvas {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg-primary);
+  background-color: var(--bg-primary);
 }
 
 .canvas-stage {

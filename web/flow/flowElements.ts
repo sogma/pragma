@@ -45,7 +45,7 @@ export function createFlowElements(): FlowElements {
 
   // The canvas: edges drawn in an SVG under the nodes' viewport, both
   // panned and zoomed as one.
-  const pane = div("flow-pane");
+  const pane = div("flow-pane dot-grid");
   const edges = document.createElementNS(SVG_NS, "svg");
   edges.setAttribute("class", "flow-edges");
   const edgeGroup = document.createElementNS(SVG_NS, "g");

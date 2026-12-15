@@ -1102,13 +1102,14 @@ describe("an infinite canvas", () => {
       .map((caption) => caption.textContent)
       .find((text) => text?.startsWith("Fits"));
 
-  it("fits what its layers draw when switched on in Canvas settings, every layer moved, its size rows hidden", async () => {
+  it("fits what its layers draw when switched on in Canvas settings, every layer moved, its size rows hidden, on a Flow's dots", async () => {
     const { open, pane, saved, stage, group, canvasMode } = setup(content, BOTH);
     await open();
     pane.showCanvasSettings();
     expect(settingsHeading(pane)).toBe("Canvas");
     expect(infiniteSwitch(pane).getAttribute("aria-checked")).toBe("false");
     expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    expect(pane.element.classList.contains("dot-grid")).toBe(false);
     infiniteSwitch(pane).click();
 
     const after = saved() ?? "";
@@ -1130,6 +1131,7 @@ describe("an infinite canvas", () => {
     const box = pane.element.querySelector(".canvas-box") as HTMLElement;
     expect(box.classList.contains("canvas-box-infinite")).toBe(true);
     expect(box.getAttribute("style")).toBe("width: 100px; height: 50px; overflow: visible");
+    expect(pane.element.classList.contains("dot-grid")).toBe(true);
     expect(stage()[0].getAttribute("style")).toContain("left: 0px; top: 0px");
 
     pane.showCanvasSettings();
@@ -1153,6 +1155,7 @@ describe("an infinite canvas", () => {
     expect(saved()).not.toContain("data-extent");
     expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
     expect(fitCaption(pane)).toBeUndefined();
+    expect(pane.element.classList.contains("dot-grid")).toBe(false);
   });
 
   it("keeps its size and places while a drawn image's size isn't known yet", async () => {

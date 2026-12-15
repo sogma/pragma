@@ -3,8 +3,6 @@
   inset: 0;
   overflow: hidden;
   cursor: grab;
-  background-image: radial-gradient(circle, var(--border-muted) 1px, transparent 1px);
-  background-size: 24px 24px;
 }
 
 .flow-pane:active {

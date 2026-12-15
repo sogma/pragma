@@ -157,6 +157,7 @@
 @import "./styles/date-picker.css" layer(primitives);
 @import "./styles/canvas-stat.css" layer(primitives);
 @import "./styles/corner-grip.css" layer(primitives);
+@import "./styles/dot-grid.css" layer(primitives);
 @import "./styles/frost-header.css" layer(primitives);
 @import "./styles/disclosure.css" layer(primitives);
 @import "./styles/more-icon.css" layer(primitives);

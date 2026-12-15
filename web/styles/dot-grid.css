@@ -1,0 +1,10 @@
+/* The dotted ground a work surface lies on: a Flow's, and an infinite
+   canvas's, which has no edge to show where it ends. The dots keep to the
+   screen as the view pans and zooms.
+
+   A surface sets its own color with background-color: the background
+   shorthand, in the later components layer, would wipe the dots. */
+.dot-grid {
+  background-image: radial-gradient(circle, var(--border-muted) 1px, transparent 1px);
+  background-size: 24px 24px;
+}

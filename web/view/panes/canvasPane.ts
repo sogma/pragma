@@ -582,6 +582,7 @@ export function createCanvasPane(
     const infinite = isInfinite();
     box.setAttribute("style", `${drawn.listStyle(width, height)}${infinite ? "; overflow: visible" : ""}`);
     box.classList.toggle("canvas-box-infinite", infinite);
+    element.classList.toggle("dot-grid", infinite);
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
     stageItems.clear();
