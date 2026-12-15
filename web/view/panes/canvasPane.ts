@@ -463,8 +463,9 @@ export function createCanvasPane(
   let images: Record<string, CanvasLayerImage> = {};
   let fonts: Record<string, CanvasLayerFont> = {};
   let luts: Record<string, CanvasLayerLut> = {};
-  // Each LUT file's table, read once for each version of the file.
-  const cubes = new Map<string, LutRead | "loading">();
+  // Each LUT file's table, read once for each version of the file: a read
+  // under way is its promise.
+  const cubes = new Map<string, LutRead | Promise<LutRead>>();
   // The layers the stage drew last, a previewed edit's included.
   let staged: readonly CanvasLayer[] = [];
   // The installed families the server lists, asked for once a text layer
@@ -1334,6 +1335,14 @@ export function createCanvasPane(
     if (layer) commit(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
   }
 
+  // A change that waited on the server lands only on the layer it was
+  // asked for, one of its kind and name still at that place: the canvas
+  // may have changed meanwhile, or another one opened.
+  function changeLater(at: LayerPath, asked: CanvasLayer, change: LayerChange): void {
+    const now = layerAtPath(layers, at);
+    if (now && now.kind === asked.kind && now.name === asked.name) changeLayer(at, change);
+  }
+
   function takenNames(): Set<string> {
     return new Set(layerNodes(layers).map(({ layer }) => entryNameKey(layer.name)));
   }
@@ -1396,13 +1405,15 @@ export function createCanvasPane(
 
   // How the canvas writes the path to `target`, and where that lands.
   async function linkTo(target: string): Promise<{ src: string; image: CanvasLayerImage } | undefined> {
-    if (!path) return undefined;
-    const src = writePathFrom(dirnameOf(path), parseRootedPath(target));
+    const opened = path;
+    if (!opened) return undefined;
+    const src = writePathFrom(dirnameOf(opened), parseRootedPath(target));
     if (src === undefined) {
       group.announce("A canvas in a library can only link images in that library.");
       return undefined;
     }
-    const found = (await deps.fetchImages(path, [src])).images[src];
+    const found = (await deps.fetchImages(opened, [src])).images[src];
+    if (opened !== path) return undefined;
     if (!found) {
       group.announce(`${basenameOf(target)} isn't an image Pragma can draw.`);
       return undefined;
@@ -1438,8 +1449,9 @@ export function createCanvasPane(
   }
 
   async function relink(at: LayerPath, target: string): Promise<void> {
+    const asked = layerAtPath(layers, at);
     const linked = await linkTo(target);
-    if (linked) changeLayer(at, { src: linked.src, ...startingSize(linked.image) });
+    if (linked && asked) changeLater(at, asked, { src: linked.src, ...startingSize(linked.image) });
   }
 
   // A box across the middle of the canvas, its text selected to type over.
@@ -2023,19 +2035,22 @@ export function createCanvasPane(
   };
 
   async function linkFont(at: LayerPath, target: string): Promise<void> {
-    if (!path) return;
-    const src = writePathFrom(dirnameOf(path), parseRootedPath(target));
+    const opened = path;
+    const asked = layerAtPath(layers, at);
+    if (!opened || !asked) return;
+    const src = writePathFrom(dirnameOf(opened), parseRootedPath(target));
     if (src === undefined) {
       group.announce("A canvas in a library can only link fonts in that library.");
       return;
     }
-    const found = (await deps.fetchImages(path, [src])).fonts[src];
+    const found = (await deps.fetchImages(opened, [src])).fonts[src];
+    if (opened !== path) return;
     if (!found) {
       group.announce(`${basenameOf(target)} isn't a font Pragma can read.`);
       return;
     }
     fonts = { ...fonts, [src]: found };
-    changeLayer(at, { font: src, fontFamily: undefined });
+    changeLater(at, asked, { font: src, fontFamily: undefined });
   }
 
   function pickFontFile(at: LayerPath, anchor: HTMLElement): void {
@@ -2211,24 +2226,31 @@ export function createCanvasPane(
     return drawsLutFiles();
   }
 
-  // A LUT layer's file as read: its table, what keeps it from being one,
-  // or "loading". A read that lands draws the stage again.
-  function cubeOf(layer: CanvasLutLayer): LutRead | "loading" | undefined {
-    const file = lutFileOf(layer);
-    if (!file) return undefined;
+  // A LUT file's table, or what keeps it from being one. A read that lands
+  // draws the stage again.
+  function readCube(file: CanvasLayerLut): LutRead | Promise<LutRead> {
     const key = `${file.path}\0${file.version}`;
     const held = cubes.get(key);
     if (held !== undefined) return held;
-    cubes.set(key, "loading");
-    void deps
+    const reading = deps
       .readLut(file.path)
       .catch((): LutRead => ({ problem: "Pragma couldn't read it." }))
       .then((read) => {
         cubes.set(key, read);
         drawStage(staged);
         drawSettings();
+        return read;
       });
-    return "loading";
+    cubes.set(key, reading);
+    return reading;
+  }
+
+  // A LUT layer's file as read, or "loading".
+  function cubeOf(layer: CanvasLutLayer): LutRead | "loading" | undefined {
+    const file = lutFileOf(layer);
+    if (!file) return undefined;
+    const read = readCube(file);
+    return read instanceof Promise ? "loading" : read;
   }
 
   // The LUT layers whose file's look the stage draws, lowest first: one in
@@ -2302,15 +2324,18 @@ export function createCanvasPane(
   }
 
   // How the canvas writes the path to the LUT file at `target`, and where
-  // that lands.
+  // that lands; undefined once another canvas has opened meanwhile, whose
+  // folder the path doesn't start from.
   async function linkLut(target: string): Promise<string | undefined> {
-    if (!path) return undefined;
-    const src = writePathFrom(dirnameOf(path), parseRootedPath(target));
+    const opened = path;
+    if (!opened) return undefined;
+    const src = writePathFrom(dirnameOf(opened), parseRootedPath(target));
     if (src === undefined) {
       group.announce("A canvas in a library can only link LUTs in that library.");
       return undefined;
     }
-    const found = (await deps.fetchImages(path, [src])).luts[src];
+    const found = (await deps.fetchImages(opened, [src])).luts[src];
+    if (opened !== path) return undefined;
     if (!found) {
       group.announce(`${basenameOf(target)} isn't a LUT Pragma can read.`);
       return undefined;
@@ -2320,9 +2345,10 @@ export function createCanvasPane(
   }
 
   // Where each LUT file the space lists lands, so pointing at its row in the
-  // LUT field draws it.
+  // LUT field draws it, the row pointed at while they were found included.
   async function findListedLuts(): Promise<void> {
-    if (!path || !showsLutFiles()) return;
+    const opened = path;
+    if (!opened || !showsLutFiles()) return;
     const files = (rows: readonly PresetRow[]): PresetRow[] =>
       rows.flatMap((row) => (row.rows ? files(row.rows) : [row]));
     const written = presetSources("luts")
@@ -2332,8 +2358,10 @@ export function createCanvasPane(
         return lut !== undefined && !luts[lut] ? [lut] : [];
       });
     if (!written.length) return;
-    const found = (await deps.fetchImages(path, written)).luts;
+    const found = (await deps.fetchImages(opened, written)).luts;
+    if (opened !== path || !Object.keys(found).length) return;
     luts = { ...luts, ...found };
+    drawStage(staged);
   }
 
   // The look a Looks row names, as the layer writes it: one of Pragma's by
@@ -2356,7 +2384,7 @@ export function createCanvasPane(
         if (row.pragma) changeLayer(at, { lut: row.path });
         else
           void linkLut(row.path).then((lut) => {
-            if (lut !== undefined) changeLayer(at, { lut });
+            if (lut !== undefined) changeLater(at, layer, { lut });
           });
       },
       preview: { show: () => tryLook(writtenLook(row)), end: () => drawStage() },
@@ -2932,14 +2960,22 @@ export function createCanvasPane(
     draw();
   }
 
-  function leftOut(): LeftOutLayer[] {
+  // A LUT file that can't be read draws nothing in the picture either, so
+  // each drawn one is read before the export says what it leaves out.
+  async function leftOut(): Promise<LeftOutLayer[]> {
+    const lutsLeftOut = await Promise.all(
+      drawnLuts().map(async (layer): Promise<LeftOutLayer[]> => {
+        if (isLutMissing(layer)) return [{ name: layer.name, why: "missing LUT" }];
+        const file = lutFileOf(layer);
+        const read = file && (await readCube(file));
+        return read && "problem" in read ? [{ name: layer.name, why: "unreadable LUT" }] : [];
+      }),
+    );
     return [
       ...(format?.drawnImages(layers) ?? [])
         .filter((layer) => !imageOf(layer))
         .map((layer) => ({ name: layer.name, why: "missing" as const })),
-      ...drawnLuts()
-        .filter(isLutMissing)
-        .map((layer) => ({ name: layer.name, why: "missing" as const })),
+      ...lutsLeftOut.flat(),
       ...(parsed?.undrawn ?? []).map((name) => ({ name, why: "undrawn" as const })),
     ];
   }
@@ -2952,10 +2988,12 @@ export function createCanvasPane(
       return;
     }
     const dialog = () => dialogsOver(deps.dialog(), group.element);
+    const left = await leftOut();
+    if (at !== path) return;
     const written = await exportCanvasPng(
       { dialog, fetchPicture: deps.fetchPicture, upload: deps.upload, roots: writableRoots, namesIn },
       at,
-      leftOut(),
+      left,
     );
     if (written) group.announce(`Exported ${written}`);
   }

@@ -683,4 +683,21 @@ describe("a Canvas's layers", () => {
 
     expect(await read(root, "poster.canvas.html")).toBe(unknown);
   });
+
+  it("follows a LUT file to its new name, but keeps the path when the name is no LUT file's", async () => {
+    const graded = (lut: string) =>
+      newCanvasHtml(
+        { width: 10, height: 10, layers: [{ kind: "adjustment", name: "Look", filter: "lut", lut, opacity: 1 }] },
+        "poster.canvas.html",
+      );
+    const root = await space({ "luts/warm.cube": "LUT_3D_SIZE 2", "poster.canvas.html": graded("luts/warm.cube") });
+
+    await move(root, "luts/warm.cube", "luts/sun.cube");
+    expect(await read(root, "poster.canvas.html")).toBe(graded("luts/sun.cube"));
+
+    await move(root, "luts/sun.cube", "luts/sun.txt");
+    expect(await read(root, "poster.canvas.html")).toBe(graded("luts/sun.cube"));
+    await move(root, "luts/sun.txt", "luts/sun.cube");
+    expect(await read(root, "poster.canvas.html")).toBe(graded("luts/sun.cube"));
+  });
 });

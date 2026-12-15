@@ -17,17 +17,23 @@ export interface CanvasExportDeps {
   namesIn(folder: string): Promise<string[]>;
 }
 
-/** A layer the picture leaves out: missing, or one this host can't draw. */
+/** A layer the picture leaves out: its image or LUT file missing, its LUT
+ * file unreadable, or one this host can't draw. */
 export interface LeftOutLayer {
   name: string;
-  why: "missing" | "undrawn";
+  why: "missing" | "missing LUT" | "unreadable LUT" | "undrawn";
 }
+
+const LEFT_OUT_BECAUSE: Record<LeftOutLayer["why"], string> = {
+  missing: "its image isn't in the space",
+  "missing LUT": "its LUT file isn't in the space",
+  "unreadable LUT": "its LUT file can't be read",
+  undrawn: "Pragma can't draw it",
+};
 
 /** What the confirmation says of the layers left out. */
 export function leftOutText(layers: readonly LeftOutLayer[]): string {
-  const named = layers.map(
-    ({ name, why }) => `"${name}" (${why === "missing" ? "its image isn't in the space" : "Pragma can't draw it"})`,
-  );
+  const named = layers.map(({ name, why }) => `"${name}" (${LEFT_OUT_BECAUSE[why]})`);
   const list = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0];
   return `The PNG will leave out ${named.length === 1 ? "one layer" : `${named.length} layers`}: ${list}.`;
 }

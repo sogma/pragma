@@ -18,14 +18,25 @@ interface PaintedCanvas extends HTMLCanvasElement {
   requestPaint(): void;
 }
 
-/** Whether this browser draws HTML in a canvas, which a LUT file's look on
- * the stage needs. */
+let gpu: boolean | undefined;
+
+/** Whether this browser draws HTML in a canvas and a LUT on the GPU, which
+ * a LUT file's look on the stage needs. */
 export function drawsLutFiles(): boolean {
-  return (
+  const html =
     typeof CanvasRenderingContext2D === "function" &&
     "drawElementImage" in CanvasRenderingContext2D.prototype &&
-    "requestPaint" in HTMLCanvasElement.prototype
-  );
+    "requestPaint" in HTMLCanvasElement.prototype;
+  if (html) gpu ??= drawsWebGl2();
+  return html && gpu === true;
+}
+
+// Asked once, the context given back at once: a page holds only so many.
+function drawsWebGl2(): boolean {
+  if (typeof OffscreenCanvas !== "function") return false;
+  const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return gl !== null;
 }
 
 /** A LUT layer whose file's look the stage draws. */

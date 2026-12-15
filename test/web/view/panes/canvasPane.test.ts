@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import type {
   CanvasFileResponse,
+  CanvasImagesResponse,
   CanvasLayerFont,
   CanvasLayerImage,
   CanvasLayerLut,
@@ -18,7 +19,7 @@ import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
-import { type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 
 // The gestures need a page laid out, which a test has none of; the pane
 // only hands them a viewport.
@@ -185,6 +186,31 @@ const BOTH = {
   "art/top.png": { path: "art/top.png", version: "t1" },
   "art/under.png": { path: "art/under.png", version: "u1" },
 };
+
+// The next images answer, held till the test gives it.
+function heldAnswer(deps: { fetchImages: Mock }): (answer: CanvasImagesResponse) => Promise<void> {
+  let give: (answer: CanvasImagesResponse) => void = () => undefined;
+  deps.fetchImages.mockImplementationOnce(
+    () =>
+      new Promise<CanvasImagesResponse>((resolve) => {
+        give = resolve;
+      }),
+  );
+  return async (answer) => {
+    give(answer);
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+}
+
+// Another canvas opened in the same pane.
+function openOther(pane: { setInput: CanvasPane["setInput"] }, content: string, images = BOTH) {
+  const other = "other.canvas.html";
+  return pane.setInput(
+    { kind: "canvas", path: other },
+    { isCurrent: () => true },
+    { ...canvasFile(content, images), path: other },
+  );
+}
 
 // The lines of `after` that differ from `before`'s, which keep their count.
 function changedLines(before: string, after: string): string[] {
@@ -798,6 +824,21 @@ describe("scaling a layer", () => {
     expect(saved()).toContain('<li data-name="Logo" data-src="art/logo2.png" style=');
     expect(saved()).toContain('<img src="art/logo2.png" alt=""></li>');
   });
+
+  it("relinks nothing in another canvas opened while the new image was found", async () => {
+    const sized = layer({ name: "Logo", src: "art/logo.png", width: 30, height: 20 });
+    const missing = newCanvasHtml({ width: 100, height: 80, layers: [sized, UNDER] }, PATH);
+    const { open, pane, deps } = setup(missing, { "art/under.png": BOTH["art/under.png"] });
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    const answer = heldAnswer(deps);
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("art/logo2.png");
+
+    await openOther(pane, newCanvasHtml({ width: 100, height: 80, layers: [sized, UNDER] }, "other.canvas.html"));
+    await answer({ images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } }, fonts: {}, luts: {} });
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
 });
 
 describe("canvas settings", () => {
@@ -1358,6 +1399,33 @@ describe("LUT layers", () => {
   );
   afterEach(() => setPresets({ folders: [] }));
 
+  // jsdom draws no HTML in a canvas and has no GPU: these stand in for a
+  // browser that does both.
+  async function inDrawingBrowser(run: () => Promise<void>): Promise<void> {
+    const prototype = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint?: () => void };
+    const context = globalThis as { CanvasRenderingContext2D?: unknown };
+    const hadContext = "CanvasRenderingContext2D" in context;
+    context.CanvasRenderingContext2D ??= class {};
+    const drawing = (context.CanvasRenderingContext2D as { prototype: Record<string, unknown> }).prototype;
+    drawing.drawElementImage = () => undefined;
+    prototype.requestPaint = vi.fn();
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return { getExtension: () => null };
+        }
+      },
+    );
+    try {
+      await run();
+    } finally {
+      delete drawing.drawElementImage;
+      delete prototype.requestPaint;
+      if (!hadContext) delete context.CanvasRenderingContext2D;
+    }
+  }
+
   it("adds one from + › Adjustment › LUT naming no look, which changes nothing", async () => {
     const { open, pane, deps, rows, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
@@ -1467,15 +1535,7 @@ describe("LUT layers", () => {
   });
 
   it("draws a LUT file's look over a copy of the layers below it, as far as its nearest isolated group", async () => {
-    // jsdom draws no HTML in a canvas: these stand in for a browser that does.
-    const prototype = HTMLCanvasElement.prototype as HTMLCanvasElement & { requestPaint?: () => void };
-    const context = globalThis as { CanvasRenderingContext2D?: unknown };
-    const hadContext = "CanvasRenderingContext2D" in context;
-    context.CanvasRenderingContext2D ??= class {};
-    const drawing = (context.CanvasRenderingContext2D as { prototype: Record<string, unknown> }).prototype;
-    drawing.drawElementImage = () => undefined;
-    prototype.requestPaint = vi.fn();
-    try {
+    await inDrawingBrowser(async () => {
       const film = { ...FILM, lut: "looks/warm.cube" };
       const group = (name: string, isolation: CanvasGroup["isolation"], layers: CanvasLayer[]): CanvasGroup => ({
         kind: "group",
@@ -1514,11 +1574,72 @@ describe("LUT layers", () => {
       expect(copied(inner)).toEqual(["Inner"]);
       // The copy of the isolated group holds a copy of its LUT layer's canvas.
       expect(outer?.querySelectorAll("canvas.canvas-lut")).toHaveLength(1);
-    } finally {
-      delete drawing.drawElementImage;
-      delete prototype.requestPaint;
-      if (!hadContext) delete context.CanvasRenderingContext2D;
-    }
+    });
+  });
+
+  it("draws the LUT file pointed at in the LUT field once the space's LUT files are found", async () => {
+    await inDrawingBrowser(async () => {
+      const { open, pane, deps, saved, stage } = setup(
+        newCanvasHtml({ width: 4, height: 4, layers: [FILM, TOP] }, PATH),
+        BOTH,
+      );
+      await open();
+      pick(pane, 0);
+      const answer = heldAnswer(deps);
+      const items = lutMenu(pane, deps);
+      row(items, "warm").preview?.show();
+      expect(stage()[0].querySelector("canvas.canvas-lut")).toBeNull();
+
+      await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+      await vi.waitFor(() => expect(stage()[0].querySelector("canvas.canvas-lut")).not.toBeNull());
+      expect(saved()).toBeUndefined();
+    });
+  });
+
+  it("links a LUT file picked to neither another canvas opened meanwhile, nor the layer that took its place", async () => {
+    const grade = { ...FILM, name: "Grade" };
+    const { open, pane, deps, saved } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [FILM, grade, TOP] }, PATH),
+      BOTH,
+      undefined,
+      { luts: WARM_FILE },
+    );
+    await open();
+    pick(pane, 0);
+    let answer = heldAnswer(deps);
+    row(lutMenu(pane, deps), "warm").run?.();
+    pane.keyEdit("delete");
+    const deleted = saved();
+    expect(deleted).not.toContain('data-name="Film"');
+    await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+    expect(saved()).toBe(deleted);
+
+    pick(pane, 0);
+    answer = heldAnswer(deps);
+    row(lutMenu(pane, deps), "warm").run?.();
+    await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [grade, TOP] }, "other.canvas.html"));
+    await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+    expect(saved()).toBe(deleted);
+  });
+
+  it("names a LUT file it can't read, or can't find, among the layers Export leaves out", async () => {
+    const film = { ...FILM, lut: "looks/warm.cube" };
+    const gone = { ...FILM, name: "Gone", lut: "gone.cube" };
+    const { open, pane, deps, dialog } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [film, gone, TOP] }, PATH),
+      BOTH,
+      undefined,
+      { luts: WARM_FILE },
+    );
+    deps.readLut.mockResolvedValue({ problem: "This is a 1D LUT, which Pragma can't apply yet." });
+    await open();
+    await pane.exportPng();
+    expect(dialog.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'The PNG will leave out 2 layers: "Film" (its LUT file can\'t be read) and "Gone" (its LUT file isn\'t in the space).',
+      }),
+    );
   });
 
   it("says a LUT file that isn't there is missing, and links no file Pragma can't read", async () => {

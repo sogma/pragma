@@ -683,13 +683,16 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
 }
 
 /** The layers with each path they hold, an image's, a font file's and a LUT
- * file's, in groups too, passed through `next`. */
+ * file's, in groups too, passed through `next`. A LUT path keeps what it
+ * says when `next` names a file that isn't a LUT, which the layer couldn't
+ * hold: the canvas would read as read-only. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
   return layers.map((layer) => {
     if (layer.kind === "group") return { ...layer, layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text") return layer.font === undefined ? layer : { ...layer, font: next(layer.font) };
     if (layer.kind === "adjustment") {
-      return layer.filter === "lut" && isLutPath(layer.lut) ? { ...layer, lut: next(layer.lut) } : layer;
+      const lut = layer.filter === "lut" && isLutPath(layer.lut) ? next(layer.lut) : undefined;
+      return lut !== undefined && isLutPath(lut) ? { ...layer, lut } : layer;
     }
     return { ...layer, src: next(layer.src) };
   });
