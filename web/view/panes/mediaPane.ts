@@ -34,6 +34,7 @@ import {
   formatFrameRate,
   must,
 } from "../../lib/dom.ts";
+import { createLevelMeter, type LevelMeter } from "../../lib/levelMeter.ts";
 import {
   audioDetailRows,
   audioFormatText,
@@ -114,6 +115,9 @@ export interface AudioPaneDeps extends MediaPaneDeps {
   lanes: LanesChoice;
   views: (context: string) => ContextView;
   contextMenu: ContextMenuService;
+  // A new audio graph for the level meter to read the sound through; absent,
+  // the meter stays at rest.
+  audioGraph?: () => AudioContext;
 }
 
 const CHROME = { toolbar: false, readingView: false, statusbar: true, actions: [] } as const;
@@ -190,6 +194,7 @@ function audioDeps(contextMenu: ContextMenuService): AudioPaneDeps {
     lanes: audioChannels,
     views: contextView,
     contextMenu,
+    audioGraph: () => new AudioContext(),
   };
 }
 
@@ -705,6 +710,7 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
   let mounted: HTMLAudioElement | undefined;
   let player: VideoPlayer | undefined;
   let wave: WaveformView | undefined;
+  let meter: LevelMeter | undefined;
 
   // The player's keys go to the pane, as the video pane's do.
   element.tabIndex = 0;
@@ -727,6 +733,8 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
     player = undefined;
     wave?.dispose();
     wave = undefined;
+    meter?.dispose();
+    meter = undefined;
     if (!mounted) return;
     mounted.pause();
     mounted.removeAttribute("src");
@@ -761,10 +769,13 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
       audio.preload = "metadata";
       audio.src = deps.rawFileUrl(tab.path);
       mounted = audio;
+      const levels = createLevelMeter({ media: audio, graph: deps.audioGraph });
+      meter = levels;
       const shown = createVideoPlayer(audio, {
         layout: "review",
         loop: deps.loop,
         volume: deps.volume,
+        applyVolume: (volume) => levels.applyVolume(volume),
         rangeKey: deps.pathless ? undefined : tab.path,
         moreOptions: moreOptionsMenu(deps.contextMenu, tab.path, {
           context: view.context,
@@ -780,6 +791,7 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
         seek: (seconds) => shown.seek(seconds),
         lanes: deps.lanes,
         rulers: true,
+        meter: levels.element,
       });
       wave = waveform;
       const body = document.createElement("div");
@@ -819,6 +831,7 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
         (format) => {
           if (!ctx.isCurrent()) return;
           codec = format.codec;
+          if (format.channels) levels.setChannels(format.channels);
           facts.textContent = audioFormatText(format);
           const duration = values.get("Duration");
           if (duration && duration.textContent === "…") {
@@ -834,6 +847,7 @@ export function createAudioPane(deps: AudioPaneDeps): EditorPane {
       deps.waveform(tab.path).then(
         (made) => {
           if (ctx.isCurrent() && wave === waveform) waveform.show(made ?? "none");
+          if (ctx.isCurrent() && made) levels.setChannels(made.channels);
         },
         () => {
           if (ctx.isCurrent() && wave === waveform) waveform.show("none");

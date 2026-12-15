@@ -51,6 +51,10 @@ export interface VideoPlayerOptions {
    * a LOOK badge says it is on and turns it off: a picture graded with no
    * badge reads as the file's own colors. */
   lut?: LutChoice;
+  /** Puts the shared volume on the sound, in place of the element's own.
+   * Where a meter reads the sound, the volume goes after it, so the reading
+   * stays the file's level. */
+  applyVolume?(volume: Volume): void;
   /** Names the clip's In/Out range for the rest of the page's life, so a
    * tab switched away from and back finds it again. Never saved. */
   rangeKey?: string;
@@ -556,9 +560,12 @@ export function createVideoPlayer(
   // The clip takes the shared volume before its first frame, so none plays
   // a moment at the browser's own.
   store.add(
-    volume.subscribe(({ level, muted }) => {
-      video.volume = level;
-      video.muted = muted;
+    volume.subscribe((current) => {
+      if (options.applyVolume) options.applyVolume(current);
+      else {
+        video.volume = current.level;
+        video.muted = current.muted;
+      }
       drawVolume();
     }),
   );

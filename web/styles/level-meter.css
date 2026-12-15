@@ -1,0 +1,115 @@
+/* A live level meter (web/lib/levelMeter.ts) at the audio track's right
+   edge: the highest peak in the time ruler's row, then a solid bar per
+   channel with its dB scale beside it, green to amber at −18 dB and red at
+   −6, the floor being −48. */
+.level-meter {
+  --meter-bands: linear-gradient(
+    to top,
+    var(--color-success) 62.5%,
+    var(--color-warning) 62.5% 87.5%,
+    var(--color-danger) 87.5%
+  );
+  grid-area: meter;
+  display: grid;
+  grid-template-rows: var(--ruler-height, 22px) minmax(0, 1fr);
+  min-height: 0;
+  background: var(--bg-secondary);
+  box-shadow: inset 1px 0 var(--border-color);
+  color: var(--text-secondary);
+  font-family: var(--font-hud);
+  font-size: var(--small-font-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.level-meter-peak {
+  padding: 0 6px;
+  border: none;
+  background: none;
+  box-shadow: inset 0 -1px var(--border-color);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.level-meter-peak.is-hot {
+  color: var(--color-danger);
+}
+
+.level-meter-body {
+  display: flex;
+  gap: 4px;
+  min-height: 0;
+  padding: 8px 8px 0;
+}
+
+/* The scale spans the bars alone, not the channel names under them. */
+.level-meter-scale {
+  position: relative;
+  width: 26px;
+  margin-bottom: 18px;
+}
+
+.level-meter-mark {
+  position: absolute;
+  right: 2px;
+  top: calc(var(--at) * 100%);
+  transform: translateY(-50%);
+  line-height: 1;
+}
+
+.level-meter-channels {
+  display: flex;
+  gap: 4px;
+}
+
+.level-meter-channel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 7px;
+}
+
+.level-meter-channel:only-child {
+  width: 9px;
+}
+
+.level-meter-bar {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: calc(var(--control-radius) / 2);
+  background: var(--bg-secondary);
+}
+
+/* The bands paint the whole bar each time, faint for its track, and are
+   clipped to the level and to a line at the held peak, so each color keeps
+   its dB range however high the bar reaches. */
+.level-meter-bar::before,
+.level-meter-fill,
+.level-meter-hold {
+  position: absolute;
+  inset: 0;
+  background: var(--meter-bands);
+}
+
+.level-meter-bar::before {
+  content: "";
+  opacity: 0.18;
+}
+
+.level-meter-fill {
+  clip-path: inset(calc((1 - var(--level, 0)) * 100%) 0 0 0);
+}
+
+.level-meter-hold {
+  clip-path: inset(calc((1 - var(--held, 0)) * 100%) 0 calc(var(--held, 0) * 100% - 2px) 0);
+}
+
+.level-meter-name {
+  height: 14px;
+  line-height: 14px;
+  text-align: center;
+  font-weight: 600;
+}

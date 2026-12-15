@@ -72,6 +72,18 @@
   }
 }
 
+/* The level meter takes the right edge, across both rows. */
+.audio-track.has-meter {
+  grid-template: "wave meter" minmax(0, 1fr) / minmax(0, 1fr) auto;
+}
+
+.audio-track.has-rulers.has-meter {
+  grid-template:
+    "corner time meter" var(--ruler-height)
+    "level wave meter" minmax(0, 1fr)
+    / var(--ruler-width) minmax(0, 1fr) auto;
+}
+
 /* The light theme's tab and preview: a white track in a grey frame, and the
    overlay's tokens turned dark for the whole of either, so its facts,
    playhead, hover line and player take dark ink on light fills. The

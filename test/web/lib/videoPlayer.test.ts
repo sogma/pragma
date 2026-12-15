@@ -173,6 +173,25 @@ describe("createVideoPlayer for a sound", () => {
     player.seek(90);
     expect(audio.currentTime).toBe(64);
   });
+
+  it("hands the volume to its caller in place of the element's own", () => {
+    const audio = standIn(document.createElement("audio"), 64);
+    const volume = memorySetting({ level: 0.4, muted: false });
+    const applyVolume = vi.fn();
+    const player = createVideoPlayer(audio, {
+      layout: "review",
+      loop: memorySetting(false),
+      volume,
+      applyVolume,
+      moreOptions: vi.fn(),
+    });
+    players.push(player);
+    expect(applyVolume).toHaveBeenLastCalledWith({ level: 0.4, muted: false });
+    volume.set({ level: 0.4, muted: true });
+    expect(applyVolume).toHaveBeenLastCalledWith({ level: 0.4, muted: true });
+    expect(audio.volume).toBe(1);
+    expect(audio.muted).toBe(false);
+  });
 });
 
 describe("createVideoPlayer", () => {

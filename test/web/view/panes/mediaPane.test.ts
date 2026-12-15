@@ -1323,6 +1323,15 @@ describe("audioPane", () => {
     expect(rows(pane)).toMatchObject({ Codec: "MP3", "Sample rate": "44.1 kHz", Bitrate: "320 kbps" });
   });
 
+  it("shows a level meter at the track's edge, a bar per channel the header names", async () => {
+    const pane = audioSetup({ ...header, codec: "PCM", bitDepth: 16, channels: 1 });
+    await pane.setInput({ kind: "audio", path: "sounds/memo.wav" }, current);
+    await settle();
+    const track = pane.element.querySelector(".audio-track.has-meter");
+    expect(track?.lastElementChild?.classList.contains("level-meter")).toBe(true);
+    expect(pane.element.querySelectorAll(".level-meter-channel")).toHaveLength(1);
+  });
+
   it("fills it in for a sampled codec", async () => {
     const pane = audioSetup({ ...header, codec: "FLAC", bitDepth: 24 });
     await pane.setInput({ kind: "audio", path: "sounds/song.flac" }, current);

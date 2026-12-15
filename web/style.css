@@ -60,6 +60,7 @@
 @import "./styles/media-hud-badges.css" layer(components);
 @import "./styles/video-player.css" layer(components);
 @import "./styles/waveform.css" layer(components);
+@import "./styles/level-meter.css" layer(components);
 @import "./styles/media-bands.css" layer(components);
 @import "./styles/regions.css" layer(components);
 @import "./styles/video-volume.css" layer(components);

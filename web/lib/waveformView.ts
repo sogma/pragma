@@ -142,6 +142,8 @@ export interface WaveformViewOptions {
   /** A time ruler above and a dB ruler beside, which the stylesheet shows
    * where the waveform lies on a light track. */
   rulers?: boolean;
+  /** A level meter, at the track's right edge across both rows. */
+  meter?: HTMLElement;
 }
 
 export interface WaveformView {
@@ -186,6 +188,10 @@ export function createWaveformView(options: WaveformViewOptions): WaveformView {
     element.append(corner, timeRuler, levelRuler);
   }
   element.append(wave);
+  if (options.meter) {
+    element.classList.add("has-meter");
+    element.append(options.meter);
+  }
   let waveform: Waveform | undefined;
   let frameRequest = 0;
   let scrubbing = false;
