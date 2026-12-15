@@ -147,4 +147,34 @@ describe("ratchet: image library", () => {
     expect(at(3, 0)[3]).toBe(0);
     near(at(5, 1), [255, 0, 0, 255]);
   });
+
+  it("resamples a layer to its size, its orientation applied first, and cuts it to the stack after", async () => {
+    // Stored 4 wide and 2 tall, shown 2 wide and 4 tall: drawn at 6 × 12.
+    const turned = await sharp(await solid("#ffffff", 4, 2))
+      .withMetadata({ orientation: 6 })
+      .png()
+      .toBuffer();
+    const flat = await processor.flatten({
+      width: 8,
+      height: 8,
+      layers: [
+        {
+          picture: { mediaType: "image/png", data: await solid("#ff0000", 2, 2) },
+          x: -2,
+          y: 4,
+          width: 6,
+          height: 3,
+          opacity: 1,
+        },
+        { picture: { mediaType: "image/png", data: turned }, x: 5, y: -4, width: 6, height: 12, opacity: 1 },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    near(at(0, 4), [255, 0, 0, 255]);
+    near(at(3, 6), [255, 0, 0, 255]);
+    expect(at(4, 6)).toEqual([0, 0, 0, 0]);
+    expect(at(3, 7)).toEqual([0, 0, 0, 0]);
+    near(at(7, 7), [255, 255, 255, 255]);
+    expect(at(4, 0)).toEqual([0, 0, 0, 0]);
+  });
 });

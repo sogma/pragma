@@ -65,8 +65,9 @@ export function createSharpImageProcessor(): ImageProcessor {
       return encode(image, mediaType);
     },
 
-    // The math is compositing.ts's, so sharp only decodes each layer, cut to
-    // the part inside the stack, and encodes the result.
+    // The math is compositing.ts's, so sharp only decodes each layer, sized
+    // and then cut to the part inside the stack, and encodes the result. An
+    // extract after a resize cuts the resized picture.
     async flatten(stack) {
       const sharp = await load();
       const decode = async (layer: StackLayer): Promise<PixelNode | undefined> => {
@@ -79,7 +80,13 @@ export function createSharpImageProcessor(): ImageProcessor {
           }
           return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
         }
-        const { image, width, height } = await open(layer.picture);
+        const opened = await open(layer.picture);
+        const width = layer.width ?? opened.width;
+        const height = layer.height ?? opened.height;
+        const image =
+          width === opened.width && height === opened.height
+            ? opened.image
+            : opened.image.resize({ width, height, fit: "fill" });
         const left = Math.max(0, layer.x);
         const top = Math.max(0, layer.y);
         const right = Math.min(stack.width, layer.x + width);

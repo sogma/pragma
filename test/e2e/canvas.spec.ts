@@ -537,3 +537,51 @@ test("sets a blend mode and wraps a layer in a group from the Layers tab", async
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk, isolated");
   expectNear(await asPng(request, canvasPath), DRAWN, "the PNG, isolated");
 });
+
+test("scales a layer from a corner handle and its Size fields, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const text = fileText(root, canvasPath);
+
+  // Dot, 10 × 10 at 5, 8 and selected, grows from its bottom right corner to
+  // 15 × 15, its top left held.
+  const corner = await page.locator(".editor-canvas .canvas-handle-bottom-right").boundingBox();
+  const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  if (!corner || !at) throw new Error("no handle");
+  const zoom = at.width / SIZE.width;
+  const from = { x: corner.x + corner.width / 2, y: corner.y + corner.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 5 * zoom, from.y + 2 * zoom, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(text, { timeout: 10_000 })
+    .toMatch(/data-name="Dot"[^>]*data-x="5" data-y="8"[^>]*data-width="15" data-height="15"/);
+
+  const points: readonly (readonly [number, number])[] = [
+    [0.9, 0.45],
+    [0.9, 0.525],
+    [0.1, 0.325],
+    [0.5, 0.85],
+  ];
+  const drawn: Rgb[] = [HALF_GREEN_ON_RED, [0, 128, 128], RED, BLUE];
+  const box = page.locator(".editor-canvas .canvas-box");
+  expectNear(await sample(await box.screenshot(), points), drawn, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
+  expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
+
+  // Typed with the ratio locked, then drawn at its own size again.
+  await layersTab(page);
+  const width = page.locator('.canvas-layer-settings input[aria-label="Layer width"]');
+  await width.fill("4");
+  await width.press("Enter");
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-width="4" data-height="4"/);
+  await page.locator(".canvas-layer-settings .canvas-size-reset").click();
+  await expect.poll(text, { timeout: 10_000 }).not.toMatch(/data-name="Dot"[^>]*data-width/);
+  expectNear(await sample(await box.screenshot()), DRAWN, "the editor at its own size");
+});

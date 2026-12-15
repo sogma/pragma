@@ -396,6 +396,59 @@ describe("groups and blend modes", () => {
   });
 });
 
+describe("a layer's size", () => {
+  it("reads data-width and data-height, and opens read-only for one without the other or a size not above 0", () => {
+    const html = made([BOTTLE, BEACH]).html;
+    const sized = parseCanvasFile(
+      html.replace('data-name="Bottle"', 'data-name="Bottle" data-width="80" data-height="40"'),
+    );
+    expect(sized?.readOnly).toBeUndefined();
+    expect(sized?.layers[0]).toMatchObject({ name: "Bottle", width: 80, height: 40 });
+    expect(sized?.layers[1]).not.toHaveProperty("width");
+    const half = parseCanvasFile(html.replace('data-name="Bottle"', 'data-name="Bottle" data-width="80"'));
+    expect(half?.readOnly).toBe(
+      `Layer "Bottle" sets data-width without data-height, which this version of Pragma can't draw.`,
+    );
+    const none = parseCanvasFile(
+      html.replace('data-name="Bottle"', 'data-name="Bottle" data-width="0" data-height="40"'),
+    );
+    expect(none?.readOnly).toBe(`Layer "Bottle" sets data-width to "0", which this version of Pragma can't draw.`);
+  });
+
+  it("opens read-only for a group given a size", () => {
+    const group: CanvasGroup = { kind: "group", name: "Light", opacity: 1, isolation: "isolate", layers: [BOTTLE] };
+    const html = made([group]).html.replace('data-kind="group"', 'data-kind="group" data-width="8" data-height="8"');
+    expect(parseCanvasFile(html)?.readOnly).toBe(
+      `Layer "Light" uses data-width, which this version of Pragma can't draw.`,
+    );
+  });
+
+  it("writes a size into data-* and the img, and takes both away when it is cleared", () => {
+    const html = made([BOTTLE, BEACH]).html;
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const scale = (layer: CanvasLayer) => (layer.name === "Bottle" ? { ...layer, width: 120, height: 60 } : layer);
+    const scaled = writeCanvas(canvas, { ...canvas, layers: canvas.layers.map(scale) }, PATH);
+    expect(lineDiff(html, scaled)).toEqual([
+      [
+        `    <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>`,
+        `    <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" data-width="120" data-height="60" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt="" width="120" height="60"></li>`,
+      ],
+    ]);
+    const read = parseCanvasFile(scaled) as ParsedCanvas;
+    const clear = (layer: CanvasLayer) => ({ ...layer, width: undefined, height: undefined });
+    expect(writeCanvas(read, { ...read, layers: read.layers.map(clear) }, PATH)).toBe(html);
+  });
+
+  it("writes a new layer's size, which reads back as written", () => {
+    const canvas = made([{ ...BOTTLE, width: 30, height: 90 }]);
+    expect(canvas.html).toContain(
+      '<li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-width="30" data-height="90" data-opacity="0.6"',
+    );
+    expect(canvas.html).toContain('<img src="generated/bottle-02.png" alt="" width="30" height="90">');
+    expect(canvas.layers[0]).toMatchObject({ width: 30, height: 90 });
+  });
+});
+
 describe("the derived img src", () => {
   it("is relative from the canvas's folder within its root", () => {
     expect(derivedImageSrc("generated/beach.png", PATH)).toBe("generated/beach.png");

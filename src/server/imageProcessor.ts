@@ -24,13 +24,16 @@ export interface NamedBox {
   box: RegionBox;
 }
 
-/** A picture in a stack, drawn at its own size with its top left corner at
- * `x`, `y` in the stack's pixels, at `opacity` from 0 to 1. */
+/** A picture in a stack, drawn at `width` × `height`, or its own size
+ * without them, with its top left corner at `x`, `y` in the stack's pixels,
+ * at `opacity` from 0 to 1. */
 export interface StackImage {
   kind?: "image";
   picture: Picture;
   x: number;
   y: number;
+  width?: number;
+  height?: number;
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
@@ -74,9 +77,9 @@ export interface ImageProcessor {
    * frame of one that moves. */
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
   /** The stack as one PNG, over transparency in 8-bit sRGB: each layer, its
-   * orientation applied and the first frame of one that moves, over what
-   * lies beneath it in its blend mode at its opacity, as compositing.ts
-   * draws it, and cropped to the stack's size. */
+   * orientation applied, the first frame of one that moves and resampled to
+   * its size, over what lies beneath it in its blend mode at its opacity, as
+   * compositing.ts draws it, and cropped to the stack's size. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

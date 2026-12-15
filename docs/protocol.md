@@ -993,12 +993,13 @@ ol[data-role="layers"] li > img { display: block; max-width: none; }
 
 #### Canvas layers
 
-A layer is an image or a group. An image layer is drawn at its own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`. The canvas crops what lies outside its size, and keeps it.
+A layer is an image or a group. An image layer is drawn at its image's own pixel size, its stored orientation applied and, for a moving image, its first frame, with its top left corner at `data-x`, `data-y`; a layer that sets a size is resampled to it. The canvas crops what lies outside its size, and keeps it.
 
 - **`data-kind`** is `image`, the default, or `group`.
 - **`data-src`** is a raster image's path, written as any [link](#links) is and read from the canvas's folder. A layer whose image isn't there draws as nothing.
 - **`data-name`** is the layer's name; without one, its image's file name without the extension, or for a group `Layer` and its place in the file.
 - **`data-x`** and **`data-y`** are whole pixels, may be negative, and default to `0`; **`data-opacity`** runs from `0` to `1` and defaults to `1`.
+- **`data-width`** and **`data-height`**, on an image layer only, are the size it's drawn at, in whole pixels from `1`, set together or not at all.
 - **`data-visibility`** is `visible`, the default, or `hidden`. A hidden layer draws as nothing and keeps its other values; a hidden group hides its layers.
 - **`data-blend`** is `normal`, the default, or a blend mode as CSS `mix-blend-mode` names it: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity` or `plus-lighter`.
 - **`data-isolation`**, on a group only, is `isolate`, the default, or `pass-through`.
@@ -1007,7 +1008,7 @@ A group takes `data-name`, `data-opacity`, `data-visibility`, `data-blend` and `
 
 Layers composite bottom first in 8-bit sRGB over transparency, as W3C Compositing and Blending Level 1 defines: each layer blended with what lies beneath it in its mode, then laid source-over it at its opacity; `plus-lighter` adds instead. A group is **isolated** when it is marked so, its opacity is below 1 or its mode isn't `normal`: its layers composite over transparency into one picture, which then composites as a layer does. Otherwise it **passes through**: its layers composite over what lies beneath the group, as if it weren't there.
 
-**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites the list's `style` (its size), each image layer's `<img src>` (relative from the canvas's folder for an image in the canvas's own root, absent for a library's) and each layer's `style`: `left` and `top` for an image, then `opacity` below 1, `mix-blend-mode` other than normal, `visibility: hidden` when hidden, and `z-index`. A pass-through group has no `style` but `visibility: hidden` when hidden, and no `z-index`: `z-index` counts from 1 at the bottom of the canvas or of the isolated group holding the layer, and a pass-through group's layers are counted with those around it. A reader never reads them, and editing them by hand does nothing.
+**`data-*` is the truth; `style` and `src` are derived from it.** On every save a writer rewrites the list's `style` (its size), each image layer's `<img>` (its `src` relative from the canvas's folder for an image in the canvas's own root, absent for a library's, and its `width` and `height` the layer's size, absent when it sets none) and each layer's `style`: `left` and `top` for an image, then `opacity` below 1, `mix-blend-mode` other than normal, `visibility: hidden` when hidden, and `z-index`. A pass-through group has no `style` but `visibility: hidden` when hidden, and no `z-index`: `z-index` counts from 1 at the bottom of the canvas or of the isolated group holding the layer, and a pass-through group's layers are counted with those around it. A reader never reads them, and editing them by hand does nothing.
 
 #### Writing a canvas
 

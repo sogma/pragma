@@ -5,8 +5,8 @@
 // A save patches the file's own text and re-serializes nothing. An element a
 // save didn't change keeps its bytes; an edited one keeps every attribute it
 // didn't change where and as it was written, unknown ones included. Only
-// `data-*` values and what is derived from them (each layer's `style`, its
-// `<img src>`, the list's `style` and the stylesheet) are ever rewritten.
+// `data-*` values and what is derived from them (each layer's `style` and
+// `<img>`, the list's `style`, the stylesheet) are ever rewritten.
 import { decodeHTMLAttribute } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { readWrittenPath } from "./relativeReference.ts";
@@ -51,14 +51,17 @@ interface LayerFields {
   readonly key?: number;
 }
 
-/** An image drawn at its own size, its top left corner at `x`, `y` in canvas
- * pixels. */
+/** An image drawn at `width` × `height`, or its own size without them, its
+ * top left corner at `x`, `y` in canvas pixels. */
 export interface CanvasImageLayer extends LayerFields {
   kind?: "image";
   /** The image's path as the file writes it, read from the canvas's folder. */
   src: string;
   x: number;
   y: number;
+  /** Set together, or neither. */
+  width?: number;
+  height?: number;
 }
 
 /** Layers drawn as one. A pass-through group's layers blend with what lies
@@ -116,6 +119,8 @@ const LAYER_ATTRIBUTES = new Set([
   "data-src",
   "data-x",
   "data-y",
+  "data-width",
+  "data-height",
   "data-opacity",
   "data-visibility",
   "data-blend",
@@ -321,6 +326,12 @@ function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string;
   const visibility = value(tag, "data-visibility") ?? "visible";
   const blend = value(tag, "data-blend") ?? "normal";
   const isolation = value(tag, "data-isolation") ?? "isolate";
+  const width = value(tag, "data-width");
+  const height = value(tag, "data-height");
+  if ((width === undefined) !== (height === undefined)) {
+    const [set, unset] = width === undefined ? ["data-height", "data-width"] : ["data-width", "data-height"];
+    return refuse(`${label} sets ${set} without ${unset}, which this version of Pragma can't draw.`);
+  }
   for (const [attribute, written, valid] of [
     ["data-x", x, INTEGER],
     ["data-y", y, INTEGER],
@@ -328,6 +339,8 @@ function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string;
     ["data-visibility", visibility, VISIBILITY],
     ["data-blend", blend, BLEND],
     ["data-isolation", isolation, ISOLATION],
+    ["data-width", width ?? "1", POSITIVE],
+    ["data-height", height ?? "1", POSITIVE],
   ] as const) {
     if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
       return refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
@@ -344,7 +357,15 @@ function readLayer(tag: StartTag, key: number): CanvasLayer | { problem: string;
     const mode = isolation.trim() === "pass-through" ? "pass-through" : "isolate";
     return { kind: "group", ...fields, isolation: mode, layers: [] };
   }
-  return { ...fields, name: named ?? imageName(src as string), src: src as string, x: Number(x), y: Number(y) };
+  const size = width === undefined ? {} : { width: Number(width), height: Number(height) };
+  return {
+    ...fields,
+    name: named ?? imageName(src as string),
+    src: src as string,
+    x: Number(x),
+    y: Number(y),
+    ...size,
+  };
 }
 
 /** Every layer, groups included, each group before its own layers. */
@@ -612,15 +633,22 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["data-src", layer.src, layer.src !== was.src],
     ["data-x", String(layer.x), layer.x !== was.x],
     ["data-y", String(layer.y), layer.y !== was.y],
+    ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
+    ["data-height", layer.height === undefined ? undefined : String(layer.height), layer.height !== was.height],
     ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
   const src = derivedImageSrc(layer.src, writing.canvasPath);
   if (from.image) {
-    const image = patchTag(html, from.image, [["src", src, true]]);
+    const size = imageSize(layer);
+    const image = patchTag(html, from.image, [
+      ["src", src, true],
+      ["width", size?.width, true],
+      ["height", size?.height, true],
+    ]);
     edits.push({ start: at(from.image.start), end: at(from.image.end), text: image });
   } else {
-    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src) });
+    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src, layer) });
   }
   return applyEdits(element, edits);
 }
@@ -692,8 +720,23 @@ function applyEdits(text: string, edits: { start: number; end: number; text: str
   return out;
 }
 
-function imageHtml(src: string | undefined): string {
-  return src === undefined ? '<img alt="">' : `<img src="${escapeHtml(src)}" alt="">`;
+function imageHtml(src: string | undefined, layer: CanvasImageLayer): string {
+  const size = imageSize(layer);
+  const attributes = [
+    ...(src === undefined ? [] : [`src="${escapeHtml(src)}"`]),
+    'alt=""',
+    ...(size ? [`width="${size.width}" height="${size.height}"`] : []),
+  ];
+  return `<img ${attributes.join(" ")}>`;
+}
+
+/** The `width` and `height` an image layer's `<img>` takes: its size, when it
+ * sets one. A browser draws an image at the size its element is given. */
+export function imageSize(
+  layer: Pick<CanvasImageLayer, "width" | "height">,
+): { width: string; height: string } | undefined {
+  if (layer.width === undefined || layer.height === undefined) return undefined;
+  return { width: String(layer.width), height: String(layer.height) };
 }
 
 // A new layer's element, its first line at `indent`: a group's own list
@@ -713,6 +756,9 @@ function newLayerHtml(
     attributes.push(`data-src="${escapeHtml(layer.src)}"`);
     if (layer.x !== 0) attributes.push(`data-x="${layer.x}"`);
     if (layer.y !== 0) attributes.push(`data-y="${layer.y}"`);
+    if (layer.width !== undefined && layer.height !== undefined) {
+      attributes.push(`data-width="${layer.width}"`, `data-height="${layer.height}"`);
+    }
   }
   if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
   if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
@@ -720,7 +766,7 @@ function newLayerHtml(
   if (layer.hidden) attributes.push('data-visibility="hidden"');
   if (layer.kind !== "group") {
     attributes.push(`style="${layerStyle(layer, stacks.get(layer) ?? 1)}"`);
-    return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath))}</li>`;
+    return `<li ${attributes.join(" ")}>${imageHtml(derivedImageSrc(layer.src, canvasPath), layer)}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer));
   if (style) attributes.push(`style="${style}"`);

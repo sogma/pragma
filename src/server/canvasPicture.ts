@@ -61,7 +61,8 @@ export class UndrawableCanvas extends Error {
 }
 
 // What an image library decodes by default before calling a picture too
-// large: a canvas past it is refused rather than drawn.
+// large: a canvas past it, or a layer sized past it, is refused rather than
+// drawn.
 const MAX_PIXELS = 0x3fff * 0x3fff;
 
 /** The canvas at the rooted path `canvasPath`, stored at `absolute`, as it is
@@ -209,8 +210,12 @@ async function stackOf(layers: readonly CanvasLayer[], images: Map<CanvasLayer, 
     }
     const image = images.get(layer);
     if (!image) continue;
+    const { width, height } = layer;
+    if (width !== undefined && height !== undefined && width * height > MAX_PIXELS) {
+      throw new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
+    }
     const picture = { mediaType: image.mediaType, data: await readFile(image.filePath) };
-    stack.push({ picture, x: layer.x, y: layer.y, opacity: layer.opacity, blend });
+    stack.push({ picture, x: layer.x, y: layer.y, width, height, opacity: layer.opacity, blend });
   }
   return stack;
 }

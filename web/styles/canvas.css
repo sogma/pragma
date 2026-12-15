@@ -43,6 +43,42 @@
   outline: calc(1px / var(--canvas-zoom, 1)) solid var(--color-accent);
 }
 
+/* The same size on screen at any zoom, so a corner stays easy to catch. */
+.canvas-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: calc(8px / var(--canvas-zoom, 1));
+  height: calc(8px / var(--canvas-zoom, 1));
+  border: calc(1px / var(--canvas-zoom, 1)) solid var(--color-accent);
+  background: var(--bg-primary);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+
+.canvas-handle-top-left {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+
+.canvas-handle-top-right {
+  left: 100%;
+  top: 0;
+  cursor: nesw-resize;
+}
+
+.canvas-handle-bottom-left {
+  left: 0;
+  top: 100%;
+  cursor: nesw-resize;
+}
+
+.canvas-handle-bottom-right {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
+}
+
 .canvas-hint {
   position: absolute;
   left: 50%;

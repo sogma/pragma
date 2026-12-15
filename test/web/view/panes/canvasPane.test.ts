@@ -609,6 +609,80 @@ describe("groups and blend modes", () => {
   });
 });
 
+describe("scaling a layer", () => {
+  const PLACED = layer({ name: "Placed", src: "art/top.png", x: 20, y: 10 });
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [PLACED, UNDER] }, PATH);
+
+  // Opens the canvas with its top layer, selected, loaded at 60 × 40.
+  async function opened() {
+    const setUp = setup(content, BOTH);
+    await setUp.open();
+    const img = setUp.stage()[0].querySelector("img") as HTMLImageElement;
+    Object.defineProperty(img, "naturalWidth", { value: 60 });
+    Object.defineProperty(img, "naturalHeight", { value: 40 });
+    img.dispatchEvent(new Event("load"));
+    return setUp;
+  }
+
+  function drag(handle: Element, by: { x: number; y: number }, shiftKey = false) {
+    handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 0, clientY: 0 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: by.x, clientY: by.y, shiftKey }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  }
+
+  const handle = (pane: ReturnType<typeof setup>["pane"], corner: string) =>
+    pane.element.querySelector(`.canvas-handle-${corner}`) as HTMLElement;
+
+  it("scales from a corner, the corner across from it held, keeping its proportions unless Shift is held", async () => {
+    const { pane, saved, stage } = await opened();
+    expect(handle(pane, "bottom-right").hidden).toBe(false);
+
+    drag(handle(pane, "bottom-right"), { x: 30, y: 0 });
+    expect(saved()).toContain(
+      'data-name="Placed" data-src="art/top.png" data-x="20" data-y="10" data-width="90" data-height="60"',
+    );
+    expect(stage()[0].querySelector("img")?.getAttribute("width")).toBe("90");
+
+    drag(handle(pane, "top-left"), { x: -10, y: 5 }, true);
+    expect(saved()).toContain('data-x="10" data-y="15" data-width="100" data-height="55"');
+  });
+
+  it("sets the size in the layer's settings, kept in proportion while locked, and Reset takes it away", async () => {
+    const { pane, saved } = await opened();
+    const root = pane.layers as HTMLElement;
+    const type = (label: string, value: string) => {
+      const input = root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event("change"));
+    };
+    const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
+    expect(reset().disabled).toBe(true);
+
+    type("Layer width", "120");
+    expect(saved()).toContain('data-width="120" data-height="80"');
+    root.querySelector<HTMLButtonElement>(".canvas-layer-size .canvas-lock")?.click();
+    type("Layer height", "50");
+    expect(saved()).toContain('data-width="120" data-height="50"');
+
+    reset().click();
+    expect(saved()).toBe(content);
+  });
+
+  it("starts a relinked layer at its new image's own size", async () => {
+    const sized = layer({ name: "Logo", src: "art/logo.png", width: 30, height: 20 });
+    const missing = newCanvasHtml({ width: 100, height: 80, layers: [sized, UNDER] }, PATH);
+    const { open, pane, deps, saved, replaceImages } = setup(missing, { "art/under.png": BOTH["art/under.png"] });
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    replaceImages({ ...BOTH, "art/logo2.png": { path: "art/logo2.png", version: "l2" } });
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("art/logo2.png");
+    await vi.waitFor(() => expect(saved()).toBeDefined());
+    expect(saved()).toContain('<li data-name="Logo" data-src="art/logo2.png" style=');
+    expect(saved()).toContain('<img src="art/logo2.png" alt=""></li>');
+  });
+});
+
 describe("canvas settings", () => {
   const WIDE = layer({ name: "Wide", src: "art/top.png", x: 10, y: 10 });
   const PLACED = layer({ name: "Placed", src: "art/under.png", x: 20, y: 10 });

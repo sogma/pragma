@@ -97,8 +97,20 @@ const ANCHOR_ROWS = ["top", "middle", "bottom"];
 const ANCHOR_COLUMNS = ["left", "center", "right"];
 // How far each group's layers sit in from it in the list.
 const INDENT = 14;
+// The most a layer is scaled to, each side.
+const MAX_LAYER_SIDE = 16000;
+// The selected layer's corners, each with the corner across from it, which a
+// drag on it holds still.
+const CORNERS = [
+  { name: "top-left", x: 0, y: 0 },
+  { name: "top-right", x: 1, y: 0 },
+  { name: "bottom-left", x: 0, y: 1 },
+  { name: "bottom-right", x: 1, y: 1 },
+] as const;
 
-type LayerChange = Partial<Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "opacity" | "blend" | "hidden">> & {
+type LayerChange = Partial<
+  Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "opacity" | "blend" | "hidden">
+> & {
   isolation?: CanvasGroup["isolation"];
 };
 
@@ -279,6 +291,8 @@ export function createCanvasPane(
   // canvas. The anchor is where the layers stay as the size changes, as a
   // share of each side.
   const sizing = { lock: true, anchor: [0.5, 0.5] as [number, number] };
+  // A layer's Size fields keep its proportions while this holds.
+  let layerLock = true;
   let loads = 0;
   // Each image's size as the browser draws it, its stored orientation
   // applied, by its still's address.
@@ -299,6 +313,12 @@ export function createCanvasPane(
   box.dataset.role = "layers";
   const outline = el("div", "canvas-selection");
   outline.hidden = true;
+  const handles = CORNERS.map((corner) => {
+    const handle = el("div", `canvas-handle canvas-handle-${corner.name} nopan`);
+    handle.addEventListener("pointerdown", (event) => scaleFrom(corner, event));
+    outline.append(handle);
+    return handle;
+  });
   viewport.append(box, outline);
   stage.append(viewport);
   const hint = el("p", "canvas-hint", "Drop an image here from the space, or add one in the Layers tab.");
@@ -390,9 +410,18 @@ export function createCanvasPane(
     return img;
   }
 
-  function sizeOf(layer: CanvasLayer): Size | undefined {
+  // The size its image has of its own.
+  function ownSize(layer: CanvasLayer): Size | undefined {
     const image = imageOf(layer);
     return image && sizes.get(stillOf(image));
+  }
+
+  // The size it is drawn at.
+  function sizeOf(layer: CanvasLayer): Size | undefined {
+    if (layer.kind !== "group" && layer.width !== undefined && layer.height !== undefined) {
+      return { width: layer.width, height: layer.height };
+    }
+    return ownSize(layer);
   }
 
   // `tree` stands in for the layers while an edit is previewed.
@@ -426,7 +455,7 @@ export function createCanvasPane(
           const url = stillOf(image);
           const nth = uses.get(url) ?? 0;
           uses.set(url, nth + 1);
-          item.append(pictureOf(image, nth));
+          item.append(sized(pictureOf(image, nth), layer));
         }
         return item;
       });
@@ -438,6 +467,16 @@ export function createCanvasPane(
     }
     hint.hidden = !parsed || parsed.readOnly !== undefined || layers.length > 0;
     drawSelection();
+  }
+
+  // The element sized as the file's `<img>` is.
+  function sized(img: HTMLImageElement, layer: CanvasImageLayer): HTMLImageElement {
+    const size = format?.imageSize(layer);
+    for (const side of ["width", "height"] as const) {
+      if (size) img.setAttribute(side, size[side]);
+      else img.removeAttribute(side);
+    }
+    return img;
   }
 
   function selectedLayer(): CanvasLayer | undefined {
@@ -474,12 +513,16 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  function drawSelection(at?: { x: number; y: number }): void {
+  // `at` stands in for where the selected layer is, and `scaled` for where
+  // and how large, while a drag changes them.
+  function drawSelection(at?: { x: number; y: number }, scaled?: DOMRect): void {
     const layer = selectedLayer();
     const shown = layer !== undefined && drawnSelection(layer);
-    const rect = shown ? boundsOf(layer, at) : undefined;
+    const rect = shown ? (scaled ?? boundsOf(layer, at)) : undefined;
     outline.hidden = !rect;
     if (!rect) return;
+    const scalable = layer?.kind !== "group" && canEdit();
+    for (const handle of handles) handle.hidden = !scalable;
     Object.assign(outline.style, {
       left: `${rect.left}px`,
       top: `${rect.top}px`,
@@ -572,6 +615,72 @@ export function createCanvasPane(
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
   });
+
+  // A drag on a corner scales the selected layer from the corner across from
+  // it, keeping its proportions unless Shift is held. Drawn as it moves,
+  // saved where it stops.
+  function scaleFrom(corner: (typeof CORNERS)[number], event: PointerEvent): void {
+    if (event.button !== 0 || !canEdit() || !format || !selected) return;
+    const at = selected;
+    const layer = selectedLayer();
+    const from = layer && sizeOf(layer);
+    const item = stageItems.get(pathKey(at));
+    if (!layer || layer.kind === "group" || !from || !item) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const drawn = format;
+    const stack = drawn.stackPositions(layers).get(layer) ?? 1;
+    const img = item.querySelector("img");
+    const start = { x: event.clientX, y: event.clientY };
+    // Which way each side grows as the corner moves out, and the corner held.
+    const out = { x: corner.x ? 1 : -1, y: corner.y ? 1 : -1 };
+    const held = { x: layer.x + (corner.x ? 0 : from.width), y: layer.y + (corner.y ? 0 : from.height) };
+    let next = { x: layer.x, y: layer.y, width: from.width, height: from.height };
+    let moved = false;
+    const side = (n: number) => Math.max(1, Math.min(MAX_LAYER_SIDE, Math.round(n)));
+    const place = (rect: typeof next) => {
+      item.setAttribute("style", drawn.layerStyle({ ...layer, ...rect }, stack));
+      if (img) sized(img, { ...layer, ...rect });
+      drawSelection(undefined, new DOMRect(rect.x, rect.y, rect.width, rect.height));
+    };
+    const move = (moveEvent: PointerEvent) => {
+      const dx = ((moveEvent.clientX - start.x) / view.zoom) * out.x;
+      const dy = ((moveEvent.clientY - start.y) / view.zoom) * out.y;
+      if (!moved && Math.hypot(dx, dy) * view.zoom < 2) return;
+      moved = true;
+      let width = side(from.width + dx);
+      let height = side(from.height + dy);
+      if (!moveEvent.shiftKey) {
+        const scale = Math.max((from.width + dx) / from.width, (from.height + dy) / from.height);
+        width = side(from.width * scale);
+        height = side(from.height * scale);
+      }
+      next = {
+        x: corner.x ? held.x : held.x - width,
+        y: corner.y ? held.y : held.y - height,
+        width,
+        height,
+      };
+      place(next);
+    };
+    const stop = (keep: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (!moved) return;
+      dragEnded = true;
+      window.setTimeout(() => {
+        dragEnded = false;
+      });
+      if (keep && (next.width !== from.width || next.height !== from.height)) changeLayer(at, next);
+      else drawStage();
+    };
+    const up = () => stop(true);
+    const cancel = () => stop(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
 
   // ---- Drops from the tree ----
 
@@ -747,7 +856,7 @@ export function createCanvasPane(
 
   async function relink(at: LayerPath, target: string): Promise<void> {
     const linked = await linkTo(target);
-    if (linked) changeLayer(at, { src: linked.src });
+    if (linked) changeLayer(at, { src: linked.src, width: undefined, height: undefined });
   }
 
   function addImage(anchor: HTMLElement = addButton): void {
@@ -1095,6 +1204,48 @@ export function createCanvasPane(
     return field("Opacity", slider);
   }
 
+  // W and H, kept in proportion while the lock holds, and Reset, which draws
+  // the layer at its image's own size again.
+  function sizeField(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
+    const size = sizeOf(layer);
+    if (!size) return field("Size", el("span", "", "…"));
+    const side = (n: number) => Math.max(1, Math.min(MAX_LAYER_SIDE, Math.round(n)));
+    const resize = (width: number, height: number) => changeLayer(at, { width: side(width), height: side(height) });
+    const pair = el("div", "canvas-pair canvas-size");
+    const widthLabel = el("label", "", "W ");
+    widthLabel.append(
+      numberInput("Layer width", size.width, (width) =>
+        resize(width, layerLock ? (width * size.height) / size.width : size.height),
+      ),
+    );
+    const heightLabel = el("label", "", "H ");
+    heightLabel.append(
+      numberInput("Layer height", size.height, (height) =>
+        resize(layerLock ? (height * size.width) / size.height : size.width, height),
+      ),
+    );
+    const lockButton = iconButton("canvas-lock", "Lock the ratio");
+    const glyph = el("span", "canvas-lock-glyph");
+    glyph.style.setProperty("--glyph", layerLock ? "var(--icon-link)" : "var(--icon-unlink)");
+    lockButton.append(glyph);
+    lockButton.setAttribute("aria-pressed", String(layerLock));
+    lockButton.disabled = !canEdit();
+    lockButton.addEventListener("click", () => {
+      layerLock = !layerLock;
+      drawSettings();
+    });
+    pair.append(widthLabel, lockButton, heightLabel);
+    for (const input of pair.querySelectorAll("input")) input.min = "1";
+    const reset = el("button", "btn canvas-size-reset", "Reset");
+    reset.type = "button";
+    reset.dataset.tooltip = "Draw it at its image's own size";
+    reset.disabled = !canEdit() || layer.width === undefined;
+    reset.addEventListener("click", () => changeLayer(at, { width: undefined, height: undefined }));
+    const control = el("div", "canvas-layer-size");
+    control.append(pair, reset);
+    return field("Size", control, "top");
+  }
+
   function pickerButton(): HTMLButtonElement {
     const button = el("button", "form-input settings-select");
     button.disabled = !canEdit();
@@ -1196,7 +1347,6 @@ export function createCanvasPane(
     const yLabel = el("label", "", "Y ");
     yLabel.append(numberInput("Y", layer.y, (y) => changeLayer(at, { y })));
     position.append(xLabel, yLabel);
-    const size = sizeOf(layer);
     const linked = el("button", "canvas-linked");
     linked.type = "button";
     linked.append(createPathLabel(image.path, pathNames, { type: "file" }));
@@ -1205,7 +1355,7 @@ export function createCanvasPane(
       blendField(at, layer),
       opacityField(at, layer),
       field("Position", position),
-      field("Size", el("span", "", size ? formatDimensions(size.width, size.height) : "…")),
+      sizeField(at, layer),
       field("Linked", linked),
     );
   }

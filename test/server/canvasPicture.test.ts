@@ -168,5 +168,26 @@ describe("a canvas's picture", () => {
     const large = await findCanvas(root, "b.canvas.html", huge);
     if (!large) throw new Error("no canvas");
     await expect(canvasPicture(large, root, huge, store)).rejects.toThrow("too large");
+
+    await put("art/red.png", await solid("#ff0000", 2, 2));
+    const stretched = await canvasAt("d.canvas.html", [layer("art/red.png", { width: 20000, height: 20000 })]);
+    const tooLarge = await findCanvas(root, "d.canvas.html", stretched);
+    if (!tooLarge) throw new Error("no canvas");
+    await expect(canvasPicture(tooLarge, root, stretched, store)).rejects.toThrow(
+      `Layer "art/red.png" at 20000 × 20000 pixels is too large.`,
+    );
+  });
+
+  it("draws a layer at the size it sets", async () => {
+    await put("art/red.png", await solid("#ff0000", 2, 2));
+    const file = await canvasAt("poster.canvas.html", [layer("art/red.png", { x: 1, width: 3, height: 1 })]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const { data } = await sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const alpha = (x: number, y: number) => data[(y * 4 + x) * 4 + 3];
+    expect([alpha(0, 0), alpha(1, 0), alpha(3, 0), alpha(1, 1)]).toEqual([0, 255, 255, 0]);
   });
 });
