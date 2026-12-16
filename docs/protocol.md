@@ -365,7 +365,7 @@ The `AGENTS.md`, the `README.md` and what the model reads go only from inside th
 
 ### Presets
 
-A preset is a file a user picks where they use it: a [template](#templates) to start a new file from, a [LUT](#luts) to see media through. A space lists the folders its presets come from in `_presets.json` at its root, one list per kind: `templates` and `luts`. Each entry is a folder written from the space's root, or a library's address, `lib:<id>/` naming its top, with the `/` that marks a folder: `{ "luts": ["presets/luts/", "lib:film/"] }`.
+A preset is a file a user picks where they use it: a [template](#templates) to start a new file from, a [LUT](#luts) to see media through, a Table of [sizes](#sizes) to start a canvas at. A space lists the folders its presets come from in `_presets.json` at its root, one list per kind: `templates`, `luts` and `sizes`. Each entry is a folder written from the space's root, or a library's address, `lib:<id>/` naming its top, with the `/` that marks a folder: `{ "luts": ["presets/luts/", "lib:film/"] }`.
 
 - **The file's order is the order a host offers them in.** An entry naming no folder, such as the space itself or an entry under a dot, lists nothing and stays in the file; a writer keeps what it doesn't read.
 - **A folder is listed once.** One inside a folder its kind already lists is that one's, and a folder belongs to one kind.
@@ -1046,6 +1046,16 @@ A host shows a color through a LUT by blending the eight points around it, and a
 
 The LUTs a host offers as looks are those the folders its [presets](#presets) list for `luts` hold. A look keeps its LUT by the file's rooted path; while the file is not in a listed folder the look shows nothing, and where a listed folder should hold it, the host says it is missing.
 
+### Sizes
+
+The canvas sizes a host offers are what the folders its [presets](#presets) list for `sizes` hold: each [Table](#tables) in one, or in a folder inside one, is a section of sizes named by its file. Its columns are read by field id, so a label can say anything.
+
+- **`width` and `height`** give a size in pixels. A row is a size when both are whole numbers above zero, written as digits alone; any other row is passed over, and a Table holding no size, or a folder holding no such Table, is left out.
+- **`name`** names the size; a row with none is called by its pixels, `1920 × 1080`.
+- **`ppi`**, a whole number above zero, is the resolution a canvas made at that size takes; without one it takes none.
+- **`group`** puts the sizes under headings, in the order a [Class view's](#class-views) groups come in: a `select` column's options in their own order, then other values in natural order, then the sizes with no group, each group keeping the Table's row order.
+- **Pragma's own sizes** are read by the same rule.
+
 ## Execution and authority
 
 Flows combine host-provided node behavior with human-granted authority. The contract defines what a run may do, how its grants are stored and invalidated, how nodes execute, and how a toolkit action binds a run to a document. The graph format is specified under [Flows](#flows), and individual node behavior under [Flow nodes](flow-nodes.md).
@@ -1216,7 +1226,7 @@ The source map below is the only part of this document that names implementation
 | Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |
 | Declared libraries | `src/protocol/libraries.ts`, `src/server/libraries.ts` |
-| Presets: the folders listed, what they hold, and moves | `src/protocol/presets.ts`, `src/server/presets.ts` |
+| Presets: the folders listed, what they hold, and moves; sizes read from their Tables, grouped as Class views group | `src/protocol/presets.ts`, `src/server/presets.ts`, `src/protocol/sizePresets.ts`, `src/server/sizePresets.ts`, `src/protocol/groupOrder.ts` |
 | Tags written in a note, and the tags a host keeps | `src/protocol/inlineTags.ts`, `src/server/documentIndex.ts` |
 | Toolkit resolution | `src/server/resolveToolkits.ts` |
 | Project context, space reads, private-document refusal | `src/server/spaceFiles.ts`, `src/server/tree.ts` |

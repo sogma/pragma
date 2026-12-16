@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { SpacePresetsResponse } from "../../src/protocol/api.ts";
+import type { PragmaSizesResponse, SpacePresetsResponse } from "../../src/protocol/api.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
 // /api/space/presets over real HTTP, against its own copy of the template
@@ -54,6 +54,79 @@ describe("API contract — presets", () => {
     ]);
   });
 
+  it("lists the template space's sizes folder with its size Tables, each grouped in its select's order", async () => {
+    const sizes = (await presets()).folders.find((folder) => folder.kind === "sizes");
+    expect(sizes).toMatchObject({ written: "presets/sizes/", path: "presets/sizes" });
+    expect(sizes?.sizes).toEqual([
+      {
+        kind: "table",
+        name: "Print.table.html",
+        path: "presets/sizes/Print.table.html",
+        groups: [
+          {
+            name: "Paper",
+            sizes: [
+              { name: "A4", width: 2480, height: 3508, ppi: 300 },
+              { name: "Letter", width: 2550, height: 3300, ppi: 300 },
+            ],
+          },
+          {
+            name: "Cards",
+            sizes: [
+              { name: "Postcard, 6 × 4 in", width: 1800, height: 1200, ppi: 300 },
+              { name: "Business card, 3.5 × 2 in", width: 1050, height: 600, ppi: 300 },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("reads a size Table by its columns' ids, leaving out a row with no size and a Table with none", async () => {
+    await place(
+      "kit/sizes/Mixed.table.html",
+      `<html data-format="table" data-format-version="1.0"><body><table data-role="data">
+        <thead><tr><th data-field="height" data-type="integer">Tall</th><th data-field="width" data-type="integer">Wide</th><th data-field="name" data-type="text">Called</th><th data-field="group" data-type="text">Kind</th></tr></thead>
+        <tbody>
+          <tr data-id="r_00000001"><td>200</td><td>100</td><td></td><td>Zebra</td></tr>
+          <tr data-id="r_00000002"><td>abc</td><td>100</td><td>Broken</td><td>Apple</td></tr>
+          <tr data-id="r_00000003"><td>50</td><td>50</td><td>Loose</td><td></td></tr>
+          <tr data-id="r_00000004"><td>10</td><td>20</td><td>Ant</td><td>Apple</td></tr>
+        </tbody></table></body></html>`,
+    );
+    await place(
+      "kit/sizes/Empty/Notes.table.html",
+      `<html data-format="table" data-format-version="1.0"><body><table data-role="data"><thead><tr><th data-field="name" data-type="text">Name</th></tr></thead><tbody><tr data-id="r_00000005"><td>Nothing</td></tr></tbody></table></body></html>`,
+    );
+    await place("kit/sizes/readme.md", "Our sizes\n");
+    const res = await change({ add: "sizes", folder: "kit/sizes" });
+    expect(res.status).toBe(200);
+    const kit = ((await res.json()) as SpacePresetsResponse).folders.find((folder) => folder.written === "kit/sizes/");
+    expect(kit?.sizes).toEqual([
+      {
+        kind: "table",
+        name: "Mixed.table.html",
+        path: "kit/sizes/Mixed.table.html",
+        groups: [
+          { name: "Apple", sizes: [{ name: "Ant", width: 20, height: 10 }] },
+          { name: "Zebra", sizes: [{ name: "100 × 200", width: 100, height: 200 }] },
+          { name: "", sizes: [{ name: "Loose", width: 50, height: 50 }] },
+        ],
+      },
+    ]);
+    expect((await change({ remove: "sizes", folder: "kit/sizes/" })).status).toBe(200);
+  });
+
+  it("answers Pragma's own size Tables, each grouped as its Table says", async () => {
+    const res = await fetch(`${testServer.baseUrl}/api/sizes`);
+    expect(res.status).toBe(200);
+    const { sizes } = (await res.json()) as PragmaSizesResponse;
+    expect(sizes.map((entry) => entry.name)).toEqual(["Broadcast and film.table.html", "Social media.table.html"]);
+    const groups = sizes.flatMap((entry) => (entry.kind === "table" ? entry.groups.map((group) => group.name) : []));
+    expect(groups).toEqual(["HD", "UHD", "DCI", "Vertical video", "Feed posts", "Video", "Banners"]);
+    expect((await fetch(`${testServer.baseUrl}/api/sizes`, { method: "POST" })).status).toBe(405);
+  });
+
   it("lists a folder of LUTs, its folders holding any as groups, one line a folder in the file", async () => {
     await place("looks/warm.cube", "LUT_3D_SIZE 2\n");
     await place("looks/Kodak/2383.cube", "LUT_3D_SIZE 2\n");
@@ -72,7 +145,7 @@ describe("API contract — presets", () => {
       { kind: "lut", name: "warm.cube", path: "looks/warm.cube" },
     ]);
     expect(await presetsFile()).toBe(
-      '{\n  "templates": [\n    "presets/templates/"\n  ],\n  "luts": [\n    "looks/"\n  ]\n}\n',
+      '{\n  "templates": [\n    "presets/templates/"\n  ],\n  "sizes": [\n    "presets/sizes/"\n  ],\n  "luts": [\n    "looks/"\n  ]\n}\n',
     );
   });
 

@@ -1,5 +1,5 @@
 // docs/protocol.md's Presets: the folders a space lists in `_presets.json` at
-// its root, per kind, where its templates and LUTs come from. Nothing inside
+// its root, per kind, where its templates, LUTs and sizes come from. Nothing inside
 // a listed folder counts as the space's content. One reading for the
 // server's reader and writer, the browser, and every surface that leaves
 // preset files out.
@@ -12,10 +12,10 @@ import { isLutFile } from "./types.ts";
 export const PRESETS_FILENAME = "_presets.json";
 
 /** The kinds a folder can be listed for, each a key of the file. */
-export const PRESET_KINDS = ["templates", "luts"] as const;
+export const PRESET_KINDS = ["templates", "luts", "sizes"] as const;
 export type PresetKind = (typeof PRESET_KINDS)[number];
 
-const KIND_NAMES: Record<PresetKind, string> = { templates: "templates", luts: "LUTs" };
+const KIND_NAMES: Record<PresetKind, string> = { templates: "templates", luts: "LUTs", sizes: "sizes" };
 
 /** A listed folder: as the file writes it, and the folder that names. */
 export interface PresetFolder {

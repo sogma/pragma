@@ -3,6 +3,7 @@
 // against the file as it stands, as `_tags.json` is, and kept on its folders
 // through a move or delete.
 import { existsSync, statSync } from "node:fs";
+import path from "node:path";
 import type { PresetFolderView, SpacePresetsResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { libraryDeclarations } from "../protocol/libraries.ts";
 import {
@@ -20,11 +21,12 @@ import {
   serializePresetsFile,
   withPresetChange,
 } from "../protocol/presets.ts";
-import { formatRootedPath, isLibraryRoot, type PathRoot } from "../protocol/rootedPath.ts";
+import { formatRootedPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import { readTemplates, type TemplateSource } from "../protocol/templates.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { readLibraries, readLibrariesFile } from "./libraries.ts";
 import { namedEntryPath, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
+import { readSizeTree } from "./sizePresets.ts";
 import { changeEntryListFile } from "./spaceFiles.ts";
 import { buildTree, spaceListing } from "./tree.ts";
 
@@ -115,7 +117,9 @@ export async function presetFolderView(spaceRoot: string, preset: PresetFolder):
   const tree = rootedTree(nodes, resolved.rooted.root);
   view.path = formatRootedPath(resolved.rooted);
   if (preset.kind === "templates") view.templates = readTemplates(tree);
-  else view.luts = readLuts(tree);
+  else if (preset.kind === "luts") view.luts = readLuts(tree);
+  else
+    view.sizes = await readSizeTree(tree, (at) => path.join(resolved.rootDir, ...parseRootedPath(at).path.split("/")));
   return view;
 }
 

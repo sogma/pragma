@@ -32,6 +32,7 @@ import type {
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
+import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
 import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../../../src/protocol/types.ts";
 import {
   type CanvasFontsResponse,
@@ -65,8 +66,10 @@ import {
 } from "../../core/canvasLayerTree.ts";
 import { onLibraryRows } from "../../core/libraries.ts";
 import { draggedPathInFlight, isEntryDrop, isReadOnlyTab, readDraggedPath, stripExtension } from "../../core/paths.ts";
+import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
+import { clampCanvasSide, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
@@ -84,6 +87,7 @@ import {
   type PickerChoice,
   type PickerMenus,
   setPickerName,
+  togglePickerMenu,
   wireChoicePicker,
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
@@ -102,9 +106,12 @@ import {
   managePresetsItem,
   PRAGMA_LOOK_ROWS,
   type PresetRow,
+  pragmaSizeRows,
   presetMenuItems,
   presetSearch,
   presetSources,
+  sizeItems,
+  sizeSearch,
 } from "../../services/presetMenu.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
@@ -137,8 +144,6 @@ const RATIOS: readonly (readonly [number, number])[] = [
   [1.91, 1],
   [2.39, 1],
 ];
-const MIN_SIDE = 16;
-const MAX_SIDE = 16000;
 const MAX_PPI = 2400;
 const ANCHOR_ROWS = ["top", "middle", "bottom"];
 const ANCHOR_COLUMNS = ["left", "center", "right"];
@@ -1276,8 +1281,8 @@ export function createCanvasPane(
     if (parsed && canEdit() !== drawnEditable) draw();
   });
 
-  // A blank file is a new canvas whose size isn't written yet: it shows the
-  // last size made, and its first image sizes it.
+  // A blank file is a canvas whose size isn't written yet: it shows the last
+  // size made, which its first edit writes.
   function isBlank(): boolean {
     return parsed !== undefined && parsed.source === undefined && parsed.readOnly === undefined;
   }
@@ -1321,7 +1326,8 @@ export function createCanvasPane(
     draw();
     if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
     if (changed) history.changed(before, { text: content, view: shownNow() });
-    if (fit?.capped) group.announce(`A canvas stops at ${MAX_SIDE} pixels a side, so its picture leaves out the rest.`);
+    if (fit?.capped)
+      group.announce(`A canvas stops at ${MAX_CANVAS_SIDE} pixels a side, so its picture leaves out the rest.`);
   }
 
   // Keeps the layers where they are on screen as every one moves by `shift`.
@@ -1428,9 +1434,9 @@ export function createCanvasPane(
     const height = Math.ceil(Math.max(...rects.map((rect) => rect.bottom))) - top;
     return {
       layers: shiftLayers(next, -left, -top),
-      size: { width: Math.min(MAX_SIDE, width), height: Math.min(MAX_SIDE, height) },
+      size: { width: Math.min(MAX_CANVAS_SIDE, width), height: Math.min(MAX_CANVAS_SIDE, height) },
       shift: { x: -left, y: -top },
-      capped: width > MAX_SIDE || height > MAX_SIDE,
+      capped: width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE,
     };
   }
 
@@ -1568,29 +1574,26 @@ export function createCanvasPane(
     return { src, image: found };
   }
 
-  // The first image sizes a blank canvas; each later one, and any image on a
-  // canvas whose size is written, comes in at its own size, centered, above
-  // the selected layer.
+  // An image comes in at its own size, centered, above the selected layer.
+  // It never sizes the canvas: New Canvas picks the size, and a blank file
+  // keeps the one it shows.
   async function addImageFrom(target: string): Promise<void> {
     const opened = path;
     const linked = await linkTo(target);
     if (!linked || opened !== path) return;
     const size = await measure(linked.image);
     if (!size || opened !== path || !canEdit()) return;
-    const empty = isBlank();
-    const canvas = empty ? size : canvasSize();
-    if (empty && !isInfinite()) deps.lastSize.set(size);
+    const canvas = canvasSize();
     const layer: CanvasImageLayer = {
       name: stripExtension(basenameOf(target)),
       src: linked.src,
-      x: empty ? 0 : Math.floor((canvas.width - size.width) / 2),
-      y: empty ? 0 : Math.floor((canvas.height - size.height) / 2),
+      x: Math.floor((canvas.width - size.width) / 2),
+      y: Math.floor((canvas.height - size.height) / 2),
       ...(linked.image.size ? linked.image.size : {}),
       opacity: 1,
     };
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, layer), canvas);
-    if (empty) fitCanvas();
     select(at);
   }
 
@@ -2921,8 +2924,8 @@ export function createCanvasPane(
   function sideInput(label: string): HTMLInputElement {
     const input = el("input", "form-input");
     input.type = "number";
-    input.min = String(MIN_SIDE);
-    input.max = String(MAX_SIDE);
+    input.min = String(MIN_CANVAS_SIDE);
+    input.max = String(MAX_CANVAS_SIDE);
     input.step = "1";
     input.setAttribute("aria-label", label);
     return typedIn(input);
@@ -3005,10 +3008,57 @@ export function createCanvasPane(
     if (isPlaced(layer) && size) resize(size.width, size.height, { x: -layer.x, y: -layer.y });
   });
 
+  // The sizes New Canvas offers: a pick sizes the canvas and gives it the
+  // size's resolution, or none.
+  const presetButton = createPickerButton("form-input settings-select canvas-size-preset");
+  presetButton.addEventListener("click", () =>
+    togglePickerMenu(deps.contextMenu, presetButton, {
+      items: sizePresetItems,
+      search: "Search sizes",
+      ariaLabel: "Size preset",
+    }),
+  );
+  const isCanvasSize = (size: SizePreset) => {
+    const { width, height } = canvasSize();
+    return size.width === width && size.height === height && size.ppi === (parsed?.ppi ?? undefined);
+  };
+  function sizePresetItems(query: string): MenuItem[] {
+    const sources = presetSources("sizes", pragmaSizeRows(pragmaSizes()));
+    const leaf = (size: SizePreset): MenuItem => ({
+      label: size.name,
+      checked: () => isCanvasSize(size),
+      run: () => resize(size.width, size.height, undefined, size.ppi ?? null),
+    });
+    if (query.trim()) return sizeSearch(sources, leaf).filter(query);
+    const table = (row: PresetRow): MenuItem => ({ label: row.label, submenu: sizeItems(row.groups ?? [], leaf) });
+    return [...presetMenuItems(sources, table), managePresetsItem("sizes")];
+  }
+  // The first size the canvas is, by the presets' order, else Custom.
+  function presetName(): string {
+    const named = (rows: readonly PresetRow[]): string | undefined => {
+      for (const row of rows) {
+        const found = row.rows ? named(row.rows) : row.groups?.flatMap((group) => group.sizes).find(isCanvasSize)?.name;
+        if (found) return found;
+      }
+      return undefined;
+    };
+    for (const source of presetSources("sizes", pragmaSizeRows(pragmaSizes()))) {
+      for (const folder of source.folders) {
+        const found = named(folder.rows);
+        if (found) return found;
+      }
+    }
+    return "Custom";
+  }
+  const offPresets = onPresetsChanged(() => {
+    if (showingCanvas && parsed) drawCanvasFields();
+  });
+
   const infiniteSwitch = createSwitch("Infinite", false, (on) => setInfinite(on));
   const fitCaption = el("p", "canvas-caption");
   // What an infinite canvas has no use for: its size follows its layers.
   const sizeRows = [
+    field("Preset", presetButton),
     field("Ratio", ratios, "above"),
     customRatio,
     field("Size", sizePair),
@@ -3027,19 +3077,19 @@ export function createCanvasPane(
     ...matchRows,
   );
 
-  // Sizes the canvas, each side kept to whole pixels from 16 to 16000. The
+  // Sizes the canvas, each side kept to whole pixels a canvas takes. The
   // layers move by the anchor's share of the change, measured from the
   // anchor point rounded down, so growing and shrinking back puts each where
-  // it was; `shift` moves them by that instead.
-  function resize(width: number, height: number, shift?: { x: number; y: number }): void {
-    const side = (n: number) => Math.max(MIN_SIDE, Math.min(MAX_SIDE, Math.round(n)));
-    const next = { width: side(width), height: side(height) };
+  // it was; `shift` moves them by that instead. A `ppi` left out keeps the
+  // canvas's.
+  function resize(width: number, height: number, shift?: { x: number; y: number }, ppi?: number | null): void {
+    const next = { width: clampCanvasSide(width), height: clampCanvasSide(height) };
     const was = canvasSize();
     const [ax, ay] = sizing.anchor;
     const dx = shift?.x ?? Math.floor(next.width * ax) - Math.floor(was.width * ax);
     const dy = shift?.y ?? Math.floor(next.height * ay) - Math.floor(was.height * ay);
     if (!format) return;
-    commit(shiftLayers(layers, dx, dy), next);
+    commit(shiftLayers(layers, dx, dy), next, ppi);
     deps.lastSize.set(next);
     drawCanvasFields();
     if (fitted) fitCanvas();
@@ -3065,6 +3115,7 @@ export function createCanvasPane(
     customRatio.textContent = `Custom ratio, ${formatAspectRatio(width, height)}.`;
     showValue(widthInput, String(width));
     showValue(heightInput, String(height));
+    setPickerName(presetButton, presetName());
     lock.setAttribute("aria-pressed", String(sizing.lock));
     lockGlyph.style.setProperty("--glyph", sizing.lock ? "var(--icon-link)" : "var(--icon-unlink)");
     for (const { cell, x, y } of anchorCells) {
@@ -3090,7 +3141,7 @@ export function createCanvasPane(
         return option;
       }),
     );
-    for (const control of [widthInput, heightInput, lock, ppiInput]) control.disabled = !editable;
+    for (const control of [presetButton, widthInput, heightInput, lock, ppiInput]) control.disabled = !editable;
     match.disabled = !editable || sized.length === 0;
   }
 
@@ -3379,6 +3430,7 @@ export function createCanvasPane(
     keyEdit,
     dispose() {
       offLibraries();
+      offPresets();
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
       panZoom.destroy();

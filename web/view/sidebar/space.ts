@@ -34,7 +34,7 @@ import {
 } from "../../../src/protocol/scopeSettings.ts";
 import { isAgentsFile, isScopeAgentsFile, opensScope } from "../../../src/protocol/scopes.ts";
 import type { TemplateEntry } from "../../../src/protocol/templates.ts";
-import { isLutFile, isMarkdownFile } from "../../../src/protocol/types.ts";
+import { CANVAS_EXTENSION, isLutFile, isMarkdownFile, isTableFile } from "../../../src/protocol/types.ts";
 import {
   fetchFile,
   fetchLayout,
@@ -61,13 +61,14 @@ import {
   fileTypeClass,
   fileTypeLabel,
   flattenTreeFilePaths,
+  joinSpacePath,
   opensFromTrash,
   removalDialog,
   TRASH_DRAG_TYPE,
   trashedPath,
   treeTotalsLabel,
 } from "../../core/paths.ts";
-import { changePresets, onPresetsChanged, presetFoldersOf, presets } from "../../core/presets.ts";
+import { changePresets, onPresetsChanged, pragmaSizes, presetFoldersOf, presets } from "../../core/presets.ts";
 import * as spaceTree from "../../core/spaceTree.ts";
 import { onWritten } from "../../core/written.ts";
 import { menuEntryOf } from "../../lib/copyPath.ts";
@@ -84,6 +85,7 @@ import { createSpaceIcon, SPACE_ICON } from "../../lib/spaceIcon.ts";
 import { toggleSettingRow } from "../../lib/toggleRow.ts";
 import type { CollapsedFolders } from "../../services/collapsedFolders.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
+import { contextCanvasMode } from "../../services/contextPicks.ts";
 import { contextSettingsGroups, inheritedSetting, type SettingRow } from "../../services/contextSettings.ts";
 import type { DialogService } from "../../services/dialog.ts";
 import { onFolderSortChanged, setOwnArrangement } from "../../services/folderSorts.ts";
@@ -99,6 +101,7 @@ import {
   PRESET_KIND_NAMES,
   type PresetRow,
   type PresetSource,
+  pragmaSizeRows,
   pragmaTemplateRows,
   presetSources,
 } from "../../services/presetMenu.ts";
@@ -290,6 +293,9 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   const actions = createTreeActions({
     ...deps,
     templateSources: () => presetSources("templates", pragmaRows("templates")),
+    sizeSources: () => presetSources("sizes", pragmaRows("sizes")),
+    // Any name in the folder sits in the scope the canvas will.
+    canvasMode: (folder) => contextCanvasMode(spaceTree.scopeOfEntry(joinSpacePath(folder, CANVAS_EXTENSION))),
   });
   actions.attach((root) => root === "space", {
     findEntry: (path) => spaceTree.findEntry(path),
@@ -590,7 +596,11 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // ---- presets -----------------------------------------------------------
 
   const pragmaRows = (kind: PresetKind): readonly PresetRow[] =>
-    kind === "templates" ? pragmaTemplateRows(pragmaTemplates) : PRAGMA_LOOK_ROWS;
+    kind === "templates"
+      ? pragmaTemplateRows(pragmaTemplates)
+      : kind === "luts"
+        ? PRAGMA_LOOK_ROWS
+        : pragmaSizeRows(pragmaSizes());
   const isShut = (kind: PresetKind) => shutKinds.get().split(",").includes(kind);
   function setShut(kind: PresetKind, shut: boolean): void {
     const others = shutKinds
@@ -600,11 +610,12 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     shutKinds.set([...others, ...(shut ? [kind] : [])].join(","));
   }
 
-  // A LUTs folder shows its LUTs, and the folders holding any.
-  function lutNodes(nodes: readonly SpaceTreeNode[]): SpaceTreeNode[] {
+  // A LUTs folder shows its LUTs, a sizes folder its Tables, and each the
+  // folders holding any.
+  function nodesHolding(nodes: readonly SpaceTreeNode[], holds: (name: string) => boolean): SpaceTreeNode[] {
     return nodes.flatMap((node): SpaceTreeNode[] => {
-      if (node.type === "file") return isLutFile(node.name) ? [node] : [];
-      const children = lutNodes(node.children ?? []);
+      if (node.type === "file") return holds(node.name) ? [node] : [];
+      const children = nodesHolding(node.children ?? [], holds);
       return children.length > 0 ? [{ ...node, children }] : [];
     });
   }
@@ -625,7 +636,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     const nodesOf = (folder: PresetSource["folders"][number]): SpaceTreeNode[] => {
       if (source.key !== "space") return folder.rows.map(rowNode);
       const children = spaceTree.findDirectoryChildren(folder.path) ?? [];
-      return kind === "luts" ? lutNodes(children) : children;
+      if (kind === "luts") return nodesHolding(children, isLutFile);
+      return kind === "sizes" ? nodesHolding(children, isTableFile) : children;
     };
     if (found.length === 1) return nodesOf(found[0]);
     return found.map((folder) => {

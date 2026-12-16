@@ -562,7 +562,7 @@ describe("an image replaced under an open canvas", () => {
 });
 
 describe("adding an image", () => {
-  it("sizes an empty canvas to its first image, and centers a later one above the selected layer", async () => {
+  it("centers each image above the selected layer, a blank canvas's first at the size it shows", async () => {
     const sun = { path: "art/sun.png", version: "s1" };
     const moon = { path: "art/moon.png", version: "m1" };
     naturalSizes.set(stillFileUrl(sun.path, sun.version), [240, 160]);
@@ -581,12 +581,12 @@ describe("adding an image", () => {
     };
 
     await pick("art/sun.png");
-    expect(saved()).toContain('data-width="240" data-height="160"');
-    expect(deps.lastSize.set).toHaveBeenLastCalledWith({ width: 240, height: 160 });
-    expect(saved()).toContain('<li data-name="sun" data-src="art/sun.png" style="left: 0px; top: 0px; z-index: 1">');
+    expect(saved()).toContain('data-width="1920" data-height="1080"');
+    expect(deps.lastSize.set).not.toHaveBeenCalled();
+    expect(saved()).toContain('data-name="sun" data-src="art/sun.png" data-x="840" data-y="460"');
 
     await pick("art/moon.png");
-    expect(saved()).toContain('data-name="moon" data-src="art/moon.png" data-x="69" data-y="49"');
+    expect(saved()).toContain('data-name="moon" data-src="art/moon.png" data-x="909" data-y="509"');
     expect(rows().map(([name]) => name)).toEqual(["moon", "sun"]);
     expect(pane.element.querySelector<HTMLElement>(".canvas-hint")?.hidden).toBe(true);
   });
@@ -1175,6 +1175,61 @@ describe("canvas settings", () => {
     expect(saved()).toContain('data-width="500" data-height="625"');
     expect(saved()).toContain('data-name="sun" data-src="art/sun.png" data-x="130" data-y="232"');
     expect(deps.lastSize.set).toHaveBeenLastCalledWith({ width: 500, height: 625 });
+  });
+
+  it("sizes the canvas from a size Table, giving it the size's resolution or none, and names the size it is", async () => {
+    setPresets({
+      folders: [
+        {
+          kind: "sizes",
+          written: "sizes/",
+          path: "sizes",
+          sizes: [
+            {
+              kind: "table",
+              name: "Print.table.html",
+              path: "sizes/Print.table.html",
+              groups: [
+                { name: "Paper", sizes: [{ name: "A4", width: 2480, height: 3508, ppi: 300 }] },
+                { name: "", sizes: [{ name: "Square", width: 400, height: 400 }] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    try {
+      const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 400, height: 200, ppi: 72, layers: [] }, PATH));
+      await open();
+      pane.showCanvasSettings();
+      const button = pane.layers?.querySelector<HTMLButtonElement>(".canvas-size-preset");
+      expect(button?.textContent).toBe("Custom");
+      button?.click();
+      interface SizeRow {
+        label: string;
+        detail?: string;
+        submenu?: SizeRow[];
+        run?(): void;
+      }
+      const items: SizeRow[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+      expect(items.map((item) => item.label)).toEqual(["This space", "Print", "Manage Sizes"]);
+      const sizes = items[1].submenu ?? [];
+      expect(sizes.map((item) => [item.label, item.detail])).toEqual([
+        ["Paper", undefined],
+        ["A4", "2480 × 3508 @ 300 ppi"],
+        ["Square", "400 × 400 · 1:1"],
+      ]);
+
+      sizes[1].run?.();
+      expect(saved()).toContain('data-width="2480" data-height="3508" data-ppi="300"');
+      expect(button?.textContent).toBe("A4");
+      sizes[2].run?.();
+      expect(saved()).toContain('data-width="400" data-height="400"');
+      expect(saved()).not.toContain("data-ppi");
+      expect(button?.textContent).toBe("Square");
+    } finally {
+      setPresets({ folders: [] });
+    }
   });
 
   it("shows a read-only canvas's settings without letting them change it", async () => {
@@ -1984,7 +2039,7 @@ describe("an infinite canvas", () => {
     pane.showCanvasSettings();
     expect(settingsHeading(pane)).toBe("Canvas");
     expect(infiniteSwitch(pane).getAttribute("aria-checked")).toBe("false");
-    expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    expect(shownRows(pane)).toEqual(["Infinite", "Preset", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
     expect(pane.element.classList.contains("dot-grid")).toBe(false);
     infiniteSwitch(pane).click();
 
@@ -2029,7 +2084,7 @@ describe("an infinite canvas", () => {
     infiniteSwitch(pane).click();
     expect(saved()).toContain('data-width="115" data-height="70" style="width: 115px; height: 70px"');
     expect(saved()).not.toContain("data-extent");
-    expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    expect(shownRows(pane)).toEqual(["Infinite", "Preset", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
     expect(fitCaption(pane)).toBeUndefined();
     expect(pane.element.classList.contains("dot-grid")).toBe(false);
   });
@@ -2056,7 +2111,7 @@ describe("an infinite canvas", () => {
     infiniteSwitch(pane).click();
     expect(saved()).toBeUndefined();
     expect(canvasMode.mode.set).toHaveBeenLastCalledWith("fixed");
-    expect(shownRows(pane)).toEqual(["Infinite", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
+    expect(shownRows(pane)).toEqual(["Infinite", "Preset", "Ratio", "Size", "Anchor", "Resolution", "Match"]);
     infiniteSwitch(pane).click();
     pane.addText();
     expect(saved()).toContain('data-extent="infinite"');

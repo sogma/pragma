@@ -3,6 +3,7 @@
 // a value reads.
 import { isNamed } from "./entryName.ts";
 import { compareSortValues, orderByProperty, toSortValue } from "./folderSort.ts";
+import { groupInOrder } from "./groupOrder.ts";
 import { metadataProperties } from "./metadata.ts";
 import { hasFixedType, type PropertyTypes } from "./propertyTypes.ts";
 import { formatRootPath } from "./relativeReference.ts";
@@ -584,23 +585,13 @@ export interface RowGroup {
  * order: a select field's options in their order, then any other values in
  * natural order, then the rows with none. A list groups by all its items. */
 export function groupRows(rows: readonly ClassRow[], property: string, field?: TableColumn): RowGroup[] {
-  const groups = new Map<string, ClassRow[]>();
-  for (const row of rows) {
-    const value = rowValue(row, property);
-    const key = isEmpty(value) ? "" : texts(value).join(", ");
-    const group = groups.get(key);
-    if (group) group.push(row);
-    else groups.set(key, [row]);
-  }
   const read = fieldAsRead(field ?? { id: property, type: "text", label: property });
   const options = read.type === "select" ? (read.options ?? []) : [];
-  const rank = (key: string) => (key === "" ? 2 : options.includes(key) ? 0 : 1);
-  return [...groups.keys()]
-    .sort(
-      (a, b) =>
-        rank(a) - rank(b) || (rank(a) === 0 ? options.indexOf(a) - options.indexOf(b) : compareSortValues(a, b)),
-    )
-    .map((value) => ({ value, rows: groups.get(value) ?? [] }));
+  const keyOf = (row: ClassRow) => {
+    const value = rowValue(row, property);
+    return isEmpty(value) ? "" : texts(value).join(", ");
+  };
+  return groupInOrder(rows, keyOf, options).map(({ value, items }) => ({ value, rows: items }));
 }
 
 /** How a field's value reads in a cell. `fits` is false for a value that

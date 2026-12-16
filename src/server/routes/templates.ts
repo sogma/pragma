@@ -1,12 +1,15 @@
 // Templates: Pragma's own, listed for New ▸ Template, the name a copy starts
 // with, and a copy of one or of the space's own, made where New was chosen.
+// Pragma's own size Tables are listed here too, as the presets it ships.
 import type { Hono } from "hono";
 import type {
   CreateEntryResponse,
   CreateFromTemplateRequestBody,
+  PragmaSizesResponse,
   PragmaTemplatesResponse,
   TemplateNameResponse,
 } from "../../protocol/api.ts";
+import { listPragmaSizes } from "../sizePresets.ts";
 import { copyTemplate, listPragmaTemplates, templateStartingName } from "../templateCopy.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
@@ -14,6 +17,11 @@ export function mountTemplateRoutes(app: Hono, { spaceRoot }: RouteContext): voi
   app.all("/api/templates", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
     return c.json<PragmaTemplatesResponse>({ templates: await listPragmaTemplates() });
+  });
+
+  app.all("/api/sizes", async (c) => {
+    if (c.req.method !== "GET") return c.body(null, 405);
+    return c.json<PragmaSizesResponse>({ sizes: await listPragmaSizes() });
   });
 
   app.all("/api/space/template-name", async (c) => {

@@ -1,5 +1,8 @@
 {
   "templates": [
     "presets/templates/"
+  ],
+  "sizes": [
+    "presets/sizes/"
   ]
 }

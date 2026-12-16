@@ -1,12 +1,14 @@
-// The one menu every preset picker draws, New ▸ Template and a player's
-// Looks: each source under a heading with its mark, in `_presets.json` order
+// The one menu every preset picker draws, New ▸ Template, a player's Looks
+// and a canvas's sizes: each source under a heading with its mark, in `_presets.json` order
 // and Pragma's own last, folders as flyouts, and a search over all of them.
 // A picker passes what a row does; the shape and the words are this
 // module's, so no two pickers' lists drift apart.
 import type { PresetFolderView } from "../../src/protocol/api.ts";
+import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { LOOKS } from "../../src/protocol/looks.ts";
 import { type LutEntry, type PresetKind, presetFolderOf } from "../../src/protocol/presets.ts";
 import { dirnameOf, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import type { SizeEntry, SizeGroup, SizePreset } from "../../src/protocol/sizePresets.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import { type EntryIcon, fileTypeClass, stripExtension } from "../core/paths.ts";
 import { presetFoldersOf } from "../core/presets.ts";
@@ -19,6 +21,8 @@ export interface PresetRow {
   label: string;
   icon: EntryIcon;
   rows?: PresetRow[];
+  /** A size Table's sizes, by group. */
+  groups?: SizeGroup[];
   pragma?: true;
 }
 
@@ -46,6 +50,18 @@ const lutRow = (entry: LutEntry): PresetRow =>
     ? { path: entry.path, label: entry.name, icon: { glyph: "folder" }, rows: entry.entries.map(lutRow) }
     : { path: entry.path, label: stripExtension(entry.name), icon: { glyph: "lut" } };
 
+const sizeRow = (entry: SizeEntry): PresetRow =>
+  entry.kind === "folder"
+    ? { path: entry.path, label: entry.name, icon: { glyph: "folder" }, rows: entry.entries.map(sizeRow) }
+    : { path: entry.path, label: stripExtension(entry.name), icon: { glyph: "table" }, groups: entry.groups };
+
+// One of Pragma's own, and what it holds.
+const pragmaRow = (row: PresetRow): PresetRow => ({
+  ...row,
+  pragma: true,
+  ...(row.rows ? { rows: row.rows.map(pragmaRow) } : {}),
+});
+
 /** Pragma's own looks as preset rows, each path the look's name. */
 export const PRAGMA_LOOK_ROWS: readonly PresetRow[] = LOOKS.map(({ lut, label }) => ({
   path: lut,
@@ -56,12 +72,12 @@ export const PRAGMA_LOOK_ROWS: readonly PresetRow[] = LOOKS.map(({ lut, label })
 
 /** Pragma's own templates as preset rows, their paths Pragma's. */
 export function pragmaTemplateRows(entries: readonly TemplateEntry[]): PresetRow[] {
-  const own = (row: PresetRow): PresetRow => ({
-    ...row,
-    pragma: true,
-    ...(row.rows ? { rows: row.rows.map(own) } : {}),
-  });
-  return entries.map((entry) => own(templateRow(entry)));
+  return entries.map((entry) => pragmaRow(templateRow(entry)));
+}
+
+/** Pragma's own size Tables as preset rows, their paths Pragma's. */
+export function pragmaSizeRows(entries: readonly SizeEntry[]): PresetRow[] {
+  return entries.map((entry) => pragmaRow(sizeRow(entry)));
 }
 
 // The folder a listed one is shown as, within its root.
@@ -85,7 +101,12 @@ export function presetSources(kind: PresetKind, pragma: readonly PresetRow[] = [
     }
     const missing =
       view.missing === "library" ? "Not on this computer" : view.missing === "folder" ? "Missing" : undefined;
-    const rows = kind === "templates" ? (view.templates ?? []).map(templateRow) : (view.luts ?? []).map(lutRow);
+    const rows =
+      kind === "templates"
+        ? (view.templates ?? []).map(templateRow)
+        : kind === "luts"
+          ? (view.luts ?? []).map(lutRow)
+          : (view.sizes ?? []).map(sizeRow);
     source.folders.push({ path: view.path, label: folderLabel(view), ...(missing ? { missing } : {}), rows });
   }
   if (pragma.length > 0) {
@@ -192,8 +213,57 @@ export function presetSearch(
   };
 }
 
+/** A size as its picker says it: its pixels, then the ppi it prints at or
+ * its ratio. */
+export function sizeDetail(size: Pick<SizePreset, "width" | "height" | "ppi">): string {
+  const pixels = `${size.width} × ${size.height}`;
+  return size.ppi ? `${pixels} @ ${size.ppi} ppi` : `${pixels} · ${formatAspectRatio(size.width, size.height)}`;
+}
+
+/** A size Table's sizes as menu items: each group under its heading, set in,
+ * and the sizes with no group last, under none. */
+export function sizeItems(groups: readonly SizeGroup[], pick: (size: SizePreset) => MenuItem): MenuItem[] {
+  return groups.flatMap((group, index) => {
+    const key = `size-group-${index}`;
+    const sizes = group.sizes.map((size): MenuItem => ({ ...pick(size), detail: sizeDetail(size), group: key }));
+    if (!group.name) return sizes;
+    return [{ label: group.name, group: key }, ...sizes.map(indented)];
+  });
+}
+
+/** A search over every size the sources' Tables hold: the matches under
+ * the heading of where they sit, its source, Table and group. */
+export function sizeSearch(sources: readonly PresetSource[], pick: (size: SizePreset) => MenuItem): MenuSearch {
+  return {
+    placeholder: "Search sizes",
+    filter(query) {
+      const wanted = query.trim().toLocaleLowerCase();
+      const matches: MenuItem[] = [];
+      const walk = (source: PresetSource, rows: readonly PresetRow[]) => {
+        for (const row of rows) {
+          if (row.rows) walk(source, row.rows);
+          for (const group of row.groups ?? []) {
+            const where = [source.label, row.label, group.name].filter(Boolean).join(" › ");
+            const key = `matches-${matches.length}`;
+            const found = group.sizes.filter((size) =>
+              `${size.name} ${sizeDetail(size)} ${where}`.toLocaleLowerCase().includes(wanted),
+            );
+            if (found.length === 0) continue;
+            matches.push(
+              { label: where, group: key },
+              ...found.map((size) => indented({ ...pick(size), detail: sizeDetail(size), group: key })),
+            );
+          }
+        }
+      };
+      for (const source of sources) for (const folder of source.folders) walk(source, folder.rows);
+      return matches;
+    },
+  };
+}
+
 /** The words a kind of preset goes by on every surface. */
-export const PRESET_KIND_NAMES: Record<PresetKind, string> = { templates: "Templates", luts: "LUTs" };
+export const PRESET_KIND_NAMES: Record<PresetKind, string> = { templates: "Templates", luts: "LUTs", sizes: "Sizes" };
 
 /** Opens the Presets section at a kind's heading, given `{ kind }`. */
 export const MANAGE_PRESETS = "presets.manage";

@@ -1,6 +1,6 @@
 // The folders the space's `_presets.json` lists, read with the space's tree:
 // what a picker offering the space's content leaves out, and what New ▸
-// Template, Looks and the Presets section offer.
+// Template, Looks, a canvas's sizes and the Presets section offer.
 import type { PresetFolderView, SpacePresetsResponse } from "../../src/protocol/api.ts";
 import {
   isPresetPath as holds,
@@ -9,7 +9,8 @@ import {
   presetFolderAt,
   presetFolderOf,
 } from "../../src/protocol/presets.ts";
-import { postSpacePresetChange } from "./apiClient.ts";
+import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
+import { fetchPragmaSizes, postSpacePresetChange } from "./apiClient.ts";
 
 let current: SpacePresetsResponse = { folders: [] };
 let folders: PresetFolder[] = [];
@@ -45,6 +46,28 @@ export function isPresetPath(path: string): boolean {
 /** Whether the entry at a rooted path is in a folder listed for templates. */
 export function inTemplateFolders(path: string): boolean {
   return presetFolderAt(folders, path, "templates") !== undefined;
+}
+
+// Pragma's own sizes, asked for once: they ship with the app, so they never
+// change while it runs. Until they arrive, or if they can't, the space's are
+// offered alone.
+let pragmaSizeEntries: SizeEntry[] = [];
+let pragmaSizesAsked = false;
+
+/** Pragma's own size Tables, as far as they have arrived; whoever listens
+ * for the presets hears when they do. */
+export function pragmaSizes(): readonly SizeEntry[] {
+  if (!pragmaSizesAsked) {
+    pragmaSizesAsked = true;
+    void fetchPragmaSizes().then(
+      (entries) => {
+        pragmaSizeEntries = entries;
+        for (const listener of listeners) listener();
+      },
+      () => undefined,
+    );
+  }
+  return pragmaSizeEntries;
 }
 
 export function onPresetsChanged(listener: () => void): () => void {

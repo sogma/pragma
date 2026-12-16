@@ -7,7 +7,8 @@ This is a Pragma space — a folder of plain files that Pragma edits and any oth
 - `projects/`: deliverables go here, one folder per project. A project folder's own `README.md` describes the project: anything nested under it can pull that README into AI context automatically.
 - `_tags.json`: colors for the space's tags, and tags to suggest before any document carries them. Tags, below the file tree, lists every tag the space's documents carry, and edits this file. A Class can hold every document carrying a tag and give each one a Flow's buttons in its Tools tab.
 - `presets/templates/`: the space's templates, listed under Presets below the file tree. New ▸ Template makes a file or folder from one, such as today's Daily Note or a new Project.
-- `_presets.json`: the folders the space keeps its presets in, templates and LUTs. Presets lists them; + there adds a folder.
+- `presets/sizes/`: the space's canvas sizes, one Table each, which New Canvas offers beside Pragma's own. Add a row to make a size.
+- `_presets.json`: the folders the space keeps its presets in: templates, LUTs and sizes. Presets lists them; + there adds a folder.
 
 ## Where to go from here
 

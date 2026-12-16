@@ -32,6 +32,7 @@ describe("scaffoldSpace", () => {
       "Project",
       "README.md",
     ]);
+    expect(await readdir(path.join(target, "presets/sizes"))).toEqual(["Print.table.html"]);
     expect((await readdir(path.join(target, "projects/getting-started"))).sort()).toEqual([
       "AGENTS.md",
       "README.md",
@@ -91,6 +92,7 @@ describe("scaffoldSpace", () => {
       "Project",
       "README.md",
     ]);
+    expect(await readdir(path.join(target, "presets/sizes"))).toEqual(["Print.table.html"]);
     expect(await readFile(path.join(target, "_tags.json"), "utf8")).toBe('{\n  "tags": []\n}\n');
     expect(await readFile(path.join(target, "AGENTS.md"), "utf8")).toBe(
       await readFile(path.join(TEMPLATE, "AGENTS.md"), "utf8"),

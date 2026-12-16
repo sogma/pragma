@@ -1,0 +1,361 @@
+/* New Canvas (services/newCanvasDialog.ts): the name, Fixed or Infinite, and
+   the size Tables beside their sizes' tiles. The picker and the Infinite
+   panel share one height with the size line, so switching mode leaves the
+   dialog where it was. */
+.dialog-panel.new-canvas-dialog {
+  width: 760px;
+}
+
+.new-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+.new-canvas-body {
+  gap: 12px;
+}
+
+.new-canvas-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Fixed and Infinite wear their glyphs beside their names. */
+.new-canvas-mode .segmented-option {
+  gap: 6px;
+  padding: 0 10px 0 8px;
+}
+
+.new-canvas-mode .segmented-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.new-canvas-fixed {
+  --segmented-icon: var(--icon-frame);
+}
+
+.new-canvas-infinite-mode {
+  --segmented-icon: var(--icon-infinity);
+}
+
+.new-canvas-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 240px;
+}
+
+.new-canvas-search[hidden] {
+  display: none;
+}
+
+.new-canvas-search-icon {
+  position: absolute;
+  left: 8px;
+  width: 14px;
+  height: 14px;
+  background-color: var(--text-muted);
+  mask: var(--icon-search) center / contain no-repeat;
+  pointer-events: none;
+}
+
+.new-canvas-search-input {
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px 0 28px;
+}
+
+.new-canvas-picker {
+  display: flex;
+  height: 340px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--box-radius);
+  overflow: hidden;
+}
+
+.new-canvas-picker[hidden],
+.new-canvas-size[hidden],
+.new-canvas-infinite[hidden] {
+  display: none;
+}
+
+.new-canvas-tables {
+  flex: 0 0 240px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px 8px;
+  overflow-y: auto;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border-muted);
+}
+
+.new-canvas-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 4px;
+  font-size: var(--small-font-size);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.new-canvas-source > [data-entry-icon] {
+  width: 14px;
+  height: 14px;
+}
+
+.new-canvas-table {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 18px;
+  border: none;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-default);
+  text-align: left;
+  cursor: pointer;
+}
+
+.new-canvas-table:hover,
+.new-canvas-table.is-selected {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.new-canvas-table.is-selected {
+  font-weight: 600;
+}
+
+.new-canvas-table-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-table) center / contain no-repeat;
+}
+
+.new-canvas-table-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.new-canvas-table-count {
+  font-size: var(--small-font-size);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.new-canvas-sizes {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 2px 10px 10px;
+}
+
+.new-canvas-group,
+.new-canvas-matches {
+  padding: 12px 2px 6px;
+  font-size: var(--small-font-size);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.new-canvas-matches {
+  padding-bottom: 0;
+}
+
+.new-canvas-group-gap {
+  height: 10px;
+}
+
+.new-canvas-empty {
+  margin: 0;
+  padding: 16px 2px;
+  color: var(--text-muted);
+}
+
+/* Three across, each group starting a row of its own. */
+.new-canvas-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.new-canvas-tile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--box-radius);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: var(--font-default);
+  cursor: pointer;
+}
+
+.new-canvas-tile:hover {
+  background: var(--bg-card-hover);
+}
+
+/* The gallery tile's selection ring. */
+.new-canvas-tile.is-selected {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.new-canvas-tile-picture {
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.new-canvas-tile.is-selected .new-canvas-tile-picture {
+  color: var(--text-secondary);
+}
+
+.new-canvas-tile-words {
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.new-canvas-tile-name,
+.new-canvas-tile-detail {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.new-canvas-tile-name {
+  font-size: var(--control-font-size);
+  font-weight: 600;
+}
+
+.new-canvas-tile-detail {
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.new-canvas-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.new-canvas-side {
+  width: 72px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.new-canvas-unit {
+  color: var(--text-muted);
+}
+
+.new-canvas-ratio {
+  margin-left: 4px;
+}
+
+.new-canvas-from {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* As tall as the picker and the size line under it. */
+.new-canvas-infinite {
+  height: 380px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-color);
+  border-radius: var(--box-radius);
+  background-color: var(--bg-primary);
+  background-image: radial-gradient(circle, var(--border-color) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.new-canvas-infinite-note {
+  max-width: 300px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--box-radius);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.new-canvas .is-invalid {
+  border-color: var(--color-danger);
+}
+
+.new-canvas-error {
+  margin: 0;
+  font-size: var(--small-font-size);
+  color: var(--color-danger);
+}
+
+.new-canvas-error[hidden] {
+  display: none;
+}
+
+.new-canvas-actions {
+  align-items: center;
+}
+
+.new-canvas-spacer {
+  flex: 1;
+}
+
+.new-canvas-manage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-default);
+  cursor: pointer;
+}
+
+.new-canvas-manage:hover {
+  color: var(--text-primary);
+}
+
+.new-canvas-manage-icon {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-template) center / contain no-repeat;
+}

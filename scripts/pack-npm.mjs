@@ -27,6 +27,7 @@ const SHIPPED = [
   "dist/web",
   "templates/space",
   "templates/builtin",
+  "templates/sizes",
   "docs/protocol.md",
   "docs/flow-nodes.md",
   "src/server/modelSupport.json",

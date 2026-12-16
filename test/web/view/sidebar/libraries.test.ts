@@ -94,6 +94,11 @@ function deps(overrides: Partial<LibrariesViewDeps> = {}): TestDeps {
     onDeleted: vi.fn(),
     announce: vi.fn(),
     templateSources: () => [],
+    sizeSources: () => [],
+    canvasMode: () => ({
+      mode: { get: () => undefined, set: vi.fn(), subscribe: () => () => undefined },
+      read: Promise.resolve(),
+    }),
   });
   return {
     move,

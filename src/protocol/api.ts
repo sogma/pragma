@@ -19,6 +19,7 @@ import type { PragmaFileRole } from "./pragmaFiles.ts";
 import type { LutEntry, PresetChange, PresetKind } from "./presets.ts";
 import type { ReferenceQuery, ReferenceSelection } from "./resolveReferencesNode.ts";
 import type { SetupNeed } from "./setupNeed.ts";
+import type { SizeEntry } from "./sizePresets.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
 import type { TemplateEntry } from "./templates.ts";
 import type {
@@ -762,8 +763,10 @@ export interface SpaceBookmarksResponse {
 // One listed folder, as this host finds it. `path` is the folder rooted and
 // spelled as found, `library` the library holding one outside the space.
 // `missing` says why it holds nothing here: its folder is gone, or its
-// library isn't located on this computer. A templates folder answers its
-// templates, a LUTs folder its LUTs, each path rooted.
+// library isn't located on this computer.
+//
+// Each kind answers what it holds, each path rooted: templates, LUTs, or a
+// sizes folder's size Tables.
 export interface PresetFolderView {
   kind: PresetKind;
   written: string;
@@ -772,6 +775,7 @@ export interface PresetFolderView {
   missing?: "folder" | "library";
   templates?: TemplateEntry[];
   luts?: LutEntry[];
+  sizes?: SizeEntry[];
 }
 
 // Every listed folder, kind by kind, each kind's in file order. GET answers
@@ -2346,6 +2350,12 @@ export interface TemplateNameResponse {
 // after the space's.
 export interface PragmaTemplatesResponse {
   templates: TemplateEntry[];
+}
+
+// GET /api/sizes: Pragma's own size Tables, which a size picker offers after
+// the space's, each path relative to where Pragma keeps them.
+export interface PragmaSizesResponse {
+  sizes: SizeEntry[];
 }
 
 // POST /api/space/upload has no request-body shape to name: it carries the

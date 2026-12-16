@@ -16,11 +16,17 @@ import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { COPY_PATH, COPY_SYSTEM_PATH } from "../../../web/lib/copyPath.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
-import type { ChooseOptions, ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
+import {
+  type ChooseOptions,
+  type ConfirmOptions,
+  createDialogService,
+  type DialogService,
+} from "../../../web/services/dialog.ts";
 import type { MoveOptions, TakenMove } from "../../../web/services/entryMove.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { importDroppedFiles } from "../../../web/services/mediaImport.ts";
 import { createMenus, type ResolvedMenuItem } from "../../../web/services/menus.ts";
+import { lastCanvasSize } from "../../../web/services/settings.ts";
 import { createTreeActions, type TreeHost, type TreeTarget } from "../../../web/services/treeActions.ts";
 import { fakeDrag } from "../support/drag.ts";
 
@@ -144,6 +150,11 @@ function harness(host: Partial<TreeHost> = {}, { confirmed = true, library = {} 
     onDeleted: vi.fn(),
     announce: vi.fn(),
     templateSources: () => [],
+    sizeSources: () => [],
+    canvasMode: () => ({
+      mode: { get: () => undefined, set: vi.fn(), subscribe: () => () => undefined },
+      read: Promise.resolve(),
+    }),
   };
   const actions = createTreeActions(deps);
   actions.attach((root) => root === "space", tree);
@@ -264,6 +275,32 @@ describe("creating", () => {
       expect.any(Function),
     );
     expect(actions.editing().pendingCreate).toBeUndefined();
+  });
+
+  it("makes a canvas through New Canvas, written with the size picked, and opens it", async () => {
+    const made = file("notes/Poster.canvas.html");
+    const { commands, deps } = harness({
+      findEntry: (path) =>
+        path === made.path && vi.mocked(postCreateEntry).mock.calls.length ? made : find(listing, path),
+    });
+    deps.dialog = () => createDialogService(document.body);
+    await commands.run("tree.newCanvas", emptyContext, { node: notes } satisfies TreeTarget);
+    await vi.waitFor(() => expect(document.querySelector(".new-canvas-dialog")).not.toBeNull());
+    const name = document.querySelector<HTMLInputElement>(".new-canvas-name") as HTMLInputElement;
+    name.value = "Poster";
+    const width = document.querySelector<HTMLInputElement>('input[aria-label="Width"]') as HTMLInputElement;
+    width.value = "800";
+    width.dispatchEvent(new Event("input"));
+    [...document.querySelectorAll("button")].find((button) => button.textContent === "Create")?.click();
+
+    await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("notes/Poster.canvas.html", true));
+    const [parent, fileName, type, content] = vi.mocked(postCreateEntry).mock.calls[0];
+    expect([parent, fileName, type]).toEqual(["notes", "Poster.canvas.html", "file"]);
+    expect(content).toContain('data-width="800" data-height="1080"');
+    expect(content).not.toContain("data-extent");
+    expect(lastCanvasSize.get()).toEqual({ width: 800, height: 1080 });
+    expect(document.querySelector(".new-canvas-dialog")).toBeNull();
+    lastCanvasSize.set(undefined);
   });
 
   it("creates in the focused file's folder when no row is named, bringing that folder into view", () => {

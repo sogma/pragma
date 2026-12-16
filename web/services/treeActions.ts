@@ -79,14 +79,16 @@ import {
 import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
 import { saveChatImageCopy } from "./chatImageCopies.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
+import type { ContextCanvasMode } from "./contextPicks.ts";
 import type { DialogService } from "./dialog.ts";
 import type { EntryMove, MoveOptions, TakenAnswer, TakenMove } from "./entryMove.ts";
 import { currentPlatform, type KeybindingRegistry } from "./keybindings.ts";
 import { describeImportProblems, importDroppedFiles as importDropped } from "./mediaImport.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./menus.ts";
 import { createMoveUndo, type MoveDirection } from "./moveUndo.ts";
-import { type PresetRow, type PresetSource, presetMenuItems, presetSearch } from "./presetMenu.ts";
-import type { Setting } from "./settings.ts";
+import { openNewCanvasDialog } from "./newCanvasDialog.ts";
+import { MANAGE_PRESETS, type PresetRow, type PresetSource, presetMenuItems, presetSearch } from "./presetMenu.ts";
+import { lastCanvasSize, type Setting } from "./settings.ts";
 import type { PlacedOpenOptions } from "./tabs.ts";
 
 /** What a tree's owner answers for the actions on its rows. Every path is
@@ -150,6 +152,10 @@ export interface TreeActionsDeps {
   onDeleted(path: string): void;
   /** The templates New ▸ Template offers. */
   templateSources(): PresetSource[];
+  /** The sizes New Canvas offers. */
+  sizeSources(): PresetSource[];
+  /** The mode a canvas made in `folder` starts in: its context's. */
+  canvasMode(folder: string): ContextCanvasMode;
 }
 
 /** The fields of a tree's render context that write. */
@@ -290,8 +296,9 @@ const TRASH = "var(--icon-trash)";
 
 // New ▸ Table/Class/Flow/Canvas's seed content. A table gets one starter
 // "Name" text column, written by the same serializer every real save uses. A
-// Class's depends on its folder, so it is made as the Class is, and an empty
-// file is already a valid Flow, and a new canvas whose size the host picks.
+// Class's depends on its folder, so it is made as the Class is; an empty
+// file is already a valid Flow; and a canvas's is written from the size New
+// Canvas picks.
 function seedForKind(kind: CreateKind | undefined, name: string): { fileName: string; content?: string } {
   if (kind === "table") {
     return {
@@ -443,6 +450,29 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
       const kindLabel = template ? template.label : (kind ?? (type === "file" ? "note" : "folder"));
       window.alert(error instanceof Error ? error.message : `Failed to create ${kindLabel}.`);
     }
+  }
+
+  // New Canvas asks for the name and the size together, so the file is
+  // written with its size, or as infinite, from the start.
+  async function newCanvas(context: CommandContext, parentPath: string): Promise<void> {
+    const format = await import("../../src/protocol/canvasFile.ts");
+    const picks = deps.canvasMode(parentPath);
+    await openNewCanvasDialog(deps.dialog(), {
+      sources: () => deps.sizeSources(),
+      size: lastCanvasSize.get() ?? format.DEFAULT_CANVAS_SIZE,
+      startsInfinite: () => picks.mode.get() === "infinite",
+      modeRead: picks.read,
+      manage: () => void deps.commands.run(MANAGE_PRESETS, context, { kind: "sizes" }),
+      create: async ({ name, width, height, ppi, infinite }) => {
+        const { fileName } = seedForKind("canvas", name);
+        const canvas = { width, height, ...(ppi ? { ppi } : {}), ...(infinite ? { infinite } : {}), layers: [] };
+        const content = format.newCanvasHtml(canvas, joinSpacePath(parentPath, fileName));
+        const created = await postCreateEntry(parentPath, fileName, "file", content);
+        if (!infinite) lastCanvasSize.set({ width, height });
+        if ((picks.mode.get() === "infinite") !== infinite) picks.mode.set(infinite ? "infinite" : "fixed");
+        await revealCreated(created, true, isListed);
+      },
+    });
   }
 
   // A Class made in a folder reads its own folder, its fields the keys the
@@ -801,7 +831,8 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     id: "tree.newCanvas",
     label: "New Canvas",
     when: seedsHere,
-    run: creates("file", "canvas"),
+    run: (context, arg?: TreeTarget) =>
+      void newCanvas(context, arg ? targetFolder(arg) : parentPathOf(focusedEntry(context))),
   });
   commands.register({
     id: "tree.newClass",

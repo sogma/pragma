@@ -129,6 +129,7 @@ import type {
   NewSkillRequest,
   NewSkillResponse,
   PixelFormatResponse,
+  PragmaSizesResponse,
   PragmaTemplatesResponse,
   PropertyTypeRequestBody,
   PropertyTypesResponse,
@@ -242,6 +243,7 @@ import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
 import type { ReferenceQuery } from "../../src/protocol/resolveReferencesNode.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
+import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import type { DocumentType, TableShape } from "../../src/protocol/types.ts";
 import type { ChangeView } from "./changeView.ts";
@@ -974,6 +976,12 @@ export async function fetchTemplateStartingName(template: string, source?: "prag
     fallback: "Failed to read the template",
   });
   return body.name;
+}
+
+/** Pragma's own size Tables, which a size picker lists after the space's. */
+export async function fetchPragmaSizes(): Promise<SizeEntry[]> {
+  const body = await request<PragmaSizesResponse>("/api/sizes", { fallback: "Failed to list sizes" });
+  return body.sizes;
 }
 
 /** Pragma's own templates, which New ▸ Template lists after the space's. */
