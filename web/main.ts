@@ -670,6 +670,7 @@ async function main(): Promise<void> {
   const dataPaneDeps = {
     ...paneDeps,
     noteRevision: saveQueue.noteRevision,
+    pendingContent: saveQueue.pendingContent,
     scheduleSave: saveQueue.schedule,
     tabs: () => tabs,
     metadataProperties: () =>
@@ -679,20 +680,13 @@ async function main(): Promise<void> {
   editorPanes.register(classPane({ ...dataPaneDeps, editProperties: documents.editProperties }));
   editorPanes.register(
     flowPane({
-      dialog,
-      contextMenu,
+      ...dataPaneDeps,
       modelLists,
-      loadFile: fetchFile,
-      formats,
-      noteRevision: saveQueue.noteRevision,
-      scheduleSave: saveQueue.schedule,
       saveNow: saveQueue.saveNow,
       documentWritten: (path) => void tabs.reloadPath(path),
       modelConsole,
       logEntry: (level, kind, label, content) => modelConsole.logEntry(level, kind, label, content),
       reportProblems: fileNotices.reportProblems,
-      metadataProperties: dataPaneDeps.metadataProperties,
-      tabs: dataPaneDeps.tabs,
     }),
   );
   const lazy = { tabs: () => tabs, dialog: () => dialog };

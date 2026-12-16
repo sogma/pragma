@@ -5,8 +5,8 @@
 // entries flashed and the status bar told.
 import type { ProposedFileEdit } from "../src/protocol/api.ts";
 import { type KeptTableEdit, mergeTableChange, type TableChange, type TableMerge } from "../src/protocol/tableMerge.ts";
-import { readTablePage } from "../src/protocol/tableReader.ts";
-import { emptyTable, type TableFile, type TableRow } from "../src/protocol/types.ts";
+import type { TableFile, TableRow } from "../src/protocol/types.ts";
+import { readTableHtml } from "./core/htmlFiles.ts";
 import { type ProposalLines, type ProposalOutcome, type ProposalShowing, wholeChangeControls } from "./editProposal.ts";
 import { countText } from "./lib/dom.ts";
 import { copilotSave, type SaveSource } from "./services/saveQueue.ts";
@@ -96,13 +96,6 @@ interface Applied {
 
 const KEPT_APPLIES = 20;
 
-// A Table file read as the server reads one: blank text is an empty Table,
-// and a page that isn't a Table is none.
-function tableOf(html: string): TableFile | undefined {
-  if (!html.trim()) return emptyTable();
-  return readTablePage(new DOMParser().parseFromString(html, "text/html"));
-}
-
 const entriesText = (count: number): string => (count === 1 ? "1 entry" : `${count.toLocaleString()} entries`);
 
 // The entries a change added, removed or changed.
@@ -178,7 +171,7 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
       (each) => each.path === edit.path && each.after === edit.before && each.before === edit.newContent,
     );
     if (undo) return { base: undo.left, theirs: undo.prior, undo };
-    const [base, theirs] = [tableOf(edit.before), tableOf(edit.newContent)];
+    const [base, theirs] = [readTableHtml(edit.before), readTableHtml(edit.newContent)];
     return base && theirs ? { base, theirs } : undefined;
   }
 

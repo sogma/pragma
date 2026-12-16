@@ -27,6 +27,7 @@ import {
   postTableLayout,
   type TableFileResponse,
 } from "../../core/apiClient.ts";
+import { readTableHtml } from "../../core/htmlFiles.ts";
 import { DRAGGED_ENTRY_TYPE, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { entryIconAt, offeredFiles, pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
@@ -1180,6 +1181,8 @@ export interface TablePaneDeps
   cardModes: (context: string) => Setting<CardMode | undefined>;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
+  /** What is queued or held for `path` and not yet on disk. */
+  pendingContent: (path: string) => string | undefined;
   metadataProperties: () => MetadataProperties;
   // Keeps the layout picked for the Table at `path` on this install.
   saveLayout: (path: string, layout: TableLayout) => Promise<void>;
@@ -1329,6 +1332,19 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     });
   }
 
+  // An edit still queued, or held by a failed save or a conflict, is newer
+  // than the disk: opening on the disk's copy and taking its revision would
+  // build the next save on it and overwrite that edit. What only the server
+  // works out (toolkits, property types) stays from its read.
+  function withQueued(file: TableFileResponse): TableFileResponse {
+    const queued = deps.pendingContent(file.path);
+    const table = queued === undefined ? undefined : readTableHtml(queued);
+    if (queued === undefined) deps.noteRevision(file.path, file.revision);
+    if (!table) return file;
+    const { version, name, metadata, columns, rows, layout, rowHeight, card, smallCard, links } = table;
+    return { ...file, version, name, metadata, columns, rows, layout, rowHeight, card, smallCard, links };
+  }
+
   const pane: TablePane = {
     kind: "table",
     element: frame,
@@ -1338,10 +1354,10 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     properties: properties.section,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "table") throw new Error(`the table pane can't show a "${tab.kind}" tab`);
-      const file = prefetched ?? (await deps.loadFile(tab.path));
+      const loaded = prefetched ?? (await deps.loadFile(tab.path));
       if (!ctx.isCurrent()) return;
-      if (file.kind !== "table") throw new Error(`${tab.path} is not a table`);
-      deps.noteRevision(file.path, file.revision);
+      if (loaded.kind !== "table") throw new Error(`${tab.path} is not a table`);
+      const file = withQueued(loaded);
       if (shown?.path !== file.path) media.close(false);
       context = scopeOfTab(tab) ?? "";
       // Asked now, so a card opened soon after finds the mode in hand.

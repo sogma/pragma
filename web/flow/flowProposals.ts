@@ -4,9 +4,9 @@
 // leaves it whole (flowReview.ts); an applied one lands as one Undo step,
 // its nodes flashed and the status bar told.
 import type { ProposedFileEdit } from "../../src/protocol/api.ts";
-import { emptyGraph, readGraph } from "../../src/protocol/flowGraph.ts";
 import { type FlowChange, type FlowMerge, type KeptEdit, mergeFlowChange } from "../../src/protocol/flowMerge.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
+import { readFlowHtml } from "../core/htmlFiles.ts";
 import type { ProposalLines, ProposalOutcome } from "../editProposal.ts";
 import { countText } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
@@ -83,21 +83,6 @@ interface Applied {
 
 const KEPT_APPLIES = 20;
 
-// A Flow file's graph, read as the server reads the file it opens
-// (src/protocol/flowFile.ts): blank text is an empty graph, and text that
-// isn't a Flow, or whose block isn't JSON, is none.
-function graphOf(html: string): FlowGraph | undefined {
-  if (!html.trim()) return emptyGraph();
-  const page = new DOMParser().parseFromString(html, "text/html");
-  if (page.documentElement.getAttribute("data-format") !== "flow") return undefined;
-  const block = page.querySelector('script[data-role="graph"]')?.textContent?.trim();
-  try {
-    return block ? readGraph(JSON.parse(block)) : emptyGraph();
-  } catch {
-    return undefined;
-  }
-}
-
 // The nodes a change touched, as the user sees them: a wire counts with
 // a node added or removed at either end, else with the node it feeds.
 function touchedNodes(changes: readonly FlowChange[]): { all: Set<string>; removed: Set<string> } {
@@ -159,7 +144,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
       (each) => each.path === edit.path && each.after === edit.before && each.before === edit.newContent,
     );
     if (undo) return { base: undo.left, theirs: undo.prior, undo };
-    const [base, theirs] = [graphOf(edit.before), graphOf(edit.newContent)];
+    const [base, theirs] = [readFlowHtml(edit.before)?.graph, readFlowHtml(edit.newContent)?.graph];
     return base && theirs ? { base, theirs } : undefined;
   }
 

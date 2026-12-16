@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { serializeFlowFile } from "../../../../src/protocol/flowHtml.ts";
 import type { FlowNodeInstance } from "../../../../src/protocol/types.ts";
 import type { FlowFileResponse, Tab } from "../../../../web/core/apiClient.ts";
 import type { FlowViewDeps } from "../../../../web/flow/xyflowAdapter.ts";
@@ -74,6 +75,7 @@ function setup(reportProblems = vi.fn(), hooks: Record<string, unknown> = {}) {
   return createFlowPane({
     loadFile: vi.fn(),
     noteRevision: vi.fn(),
+    pendingContent: () => undefined,
     reportProblems,
     modelLists: emptyModelLists(),
     metadataProperties: testMetadataProperties(),
@@ -308,6 +310,41 @@ describe("flowPane", () => {
     );
     expect(pane.properties?.querySelector("textarea")).toBeNull();
     expect(pane.properties?.textContent).toContain("draft");
+  });
+
+  it("opens on the copy still queued for it, not the fetch, keeping what only the server reads", async () => {
+    const noteRevision = vi.fn();
+    const node = { id: "show-1", type: "showText", position: { x: 0, y: 0 }, config: {} };
+    const queued = serializeFlowFile({
+      version: "1.0",
+      name: "Queued",
+      metadata: [{ key: "description", values: ["Queued"] }],
+      graph: { nodes: [node], edges: [] },
+    });
+    const pane = setup(vi.fn(), {
+      noteRevision,
+      pendingContent: (path: string) => (path === tab.path ? queued : undefined),
+    });
+    await pane.setInput(tab, current, file({ metadata: [DESCRIPTION], grantedCapabilities: ["fs:read"] }));
+
+    expect(noteRevision).not.toHaveBeenCalled();
+    expect(canvas.render).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Queued",
+        metadata: [{ key: "description", values: ["Queued"] }],
+        graph: { nodes: [node], edges: [] },
+        grantedCapabilities: ["fs:read"],
+      }),
+      expect.anything(),
+    );
+    expect(descriptionField(pane)?.value).toBe("Queued");
+  });
+
+  it("takes the fetch's revision when nothing is queued for it", async () => {
+    const noteRevision = vi.fn();
+    const pane = setup(vi.fn(), { noteRevision });
+    await pane.setInput(tab, current, file());
+    expect(noteRevision).toHaveBeenCalledWith(tab.path, "rev-1");
   });
 
   it("clearInput hides the section", async () => {

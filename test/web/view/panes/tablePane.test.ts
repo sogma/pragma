@@ -57,9 +57,12 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
   onTestFinished(() => contextMenu.dispose());
   let reading = false;
   const cardModes = memoryCardModes();
+  const noteRevision = vi.fn<(path: string, revision: string) => void>();
+  const pendingContent = vi.fn<(path: string) => string | undefined>(() => undefined);
   const pane = createTablePane({
     loadFile,
-    noteRevision: vi.fn(),
+    noteRevision,
+    pendingContent,
     dialog: createDialogService(),
     contextMenu,
     isReadingView: () => reading,
@@ -85,6 +88,8 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     pane,
     announce,
     loadFile,
+    noteRevision,
+    pendingContent,
     onRendered,
     scheduleSave,
     saveLayout,
@@ -216,6 +221,40 @@ describe("tablePane", () => {
     pane.properties?.querySelector<HTMLButtonElement>(".data-table-add-row")?.click();
     const saved = parseTableFile(scheduleSave.mock.calls.at(-1)?.[1] ?? "");
     expect(saved?.metadata?.map((entry) => entry.key)).toEqual(["property", "created", "modified"]);
+  });
+
+  it("opens on the copy still queued for it, not the fetch, and builds the next change on that", async () => {
+    const { pane, scheduleSave, noteRevision, pendingContent } = setup(file({ metadata: [DESCRIPTION] }));
+    const queued = serializeTableFile({
+      version: "1.0",
+      name: "Models",
+      metadata: [{ key: "description", values: ["Queued"] }],
+      columns: [{ id: "value", label: "Model", type: "text" }],
+      rows: [{ values: { value: "one" } }, { values: { value: "two" } }],
+    });
+    pendingContent.mockImplementation((path) => (path === "models.table.html" ? queued : undefined));
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+
+    expect(noteRevision).not.toHaveBeenCalled();
+    expect([...pane.element.querySelectorAll("tbody tr")].map((row) => row.textContent?.trim())).toEqual([
+      "one",
+      "two",
+    ]);
+    const field = pane.properties?.querySelector<HTMLTextAreaElement>('[data-key="description"] textarea');
+    if (!field) throw new Error("no description field");
+    expect(field.value).toBe("Queued");
+    field.value = "Every model.";
+    field.dispatchEvent(new Event("input"));
+
+    const saved = parseTableFile(scheduleSave.mock.calls.at(-1)?.[1] ?? "");
+    expect(metadataText(saved?.metadata, "description")).toBe("Every model.");
+    expect(saved?.rows).toEqual([{ values: { value: "one" } }, { values: { value: "two" } }]);
+  });
+
+  it("takes the fetch's revision when nothing is queued for it", async () => {
+    const { pane, noteRevision } = setup();
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    expect(noteRevision).toHaveBeenCalledWith("models.table.html", "rev-1");
   });
 
   it("clearInput empties the pane", async () => {

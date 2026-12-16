@@ -5,7 +5,8 @@
 
 import { spendEntry } from "../../../src/protocol/flowExecutors.ts";
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
-import { type FileResponse, postFlowAppMode, type Tab } from "../../core/apiClient.ts";
+import { type FileResponse, type FlowFileResponse, postFlowAppMode, type Tab } from "../../core/apiClient.ts";
+import { readFlowHtml } from "../../core/htmlFiles.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import {
   createFilePreview,
@@ -67,6 +68,8 @@ export interface FlowPaneDeps
   loadFile: (path: string) => Promise<FileResponse>;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
+  /** What is queued or held for `path` and not yet on disk. */
+  pendingContent: (path: string) => string | undefined;
   // What's wrong with the flow (services/fileNotices.ts), as it opens, after
   // every change, and as its cards find a file gone.
   reportProblems: (path: string, problems: readonly string[]) => void;
@@ -324,6 +327,19 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   const proposals = createFlowProposals({ view: flowView, shown: () => shown, elements, announce });
   const properties = metadataProperties();
 
+  // An edit still queued, or held by a failed save or a conflict, is newer
+  // than the disk: opening on the disk's copy and taking its revision would
+  // build the next save on it and overwrite that edit. Grants and property
+  // types stay from the server's read; capabilities follow the graph.
+  function withQueued(file: FlowFileResponse): FlowFileResponse {
+    const queued = deps.pendingContent(file.path);
+    const flow = queued === undefined ? undefined : readFlowHtml(queued);
+    if (queued === undefined) deps.noteRevision(file.path, file.revision);
+    if (!flow) return file;
+    const { version, name, metadata, graph } = flow;
+    return { ...file, version, name, metadata, graph };
+  }
+
   return {
     kind: "flow",
     element: elements.root,
@@ -344,11 +360,11 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     showProposalLine: proposals.showLine,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "flow") throw new Error(`the flow pane can't show a "${tab.kind}" tab`);
-      const file = prefetched ?? (await loadFile(tab.path));
+      const loaded = prefetched ?? (await loadFile(tab.path));
       if (!ctx.isCurrent()) return;
       context = scopeOfTab(tab) ?? "";
-      if (file.kind !== "flow") throw new Error(`${tab.path} is not a flow`);
-      deps.noteRevision(file.path, file.revision);
+      if (loaded.kind !== "flow") throw new Error(`${tab.path} is not a flow`);
+      const file = withQueued(loaded);
       // Before the cards are built, not after: one may save while it's built,
       // and that report would list the last Flow's missing files under this one.
       problems.opened(file.path, file.graph);
