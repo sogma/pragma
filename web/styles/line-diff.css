@@ -1,6 +1,7 @@
 /* Diff preview in a copilot propose card. Scrolls within its own box, so a
    large change never stretches the chat panel. */
 .diff {
+  user-select: text;
   font-family: var(--font-monospace);
   font-size: var(--small-font-size);
   line-height: 1.5;
@@ -16,12 +17,18 @@
   white-space: pre;
 }
 
+/* The +/− mark and a fold's label are generated content, which never copies.
+   Not text with `user-select: none`: Firefox splits a selection around such
+   text and pastes the lines run together. */
 .diff-gutter {
   flex: none;
   width: 2ch;
   text-align: center;
-  user-select: none;
   color: var(--text-faint);
+}
+
+.diff-gutter::before {
+  content: attr(data-mark);
 }
 
 .diff-text {
@@ -63,4 +70,8 @@
   padding: 2px 2ch;
   color: var(--text-muted);
   font-style: italic;
+}
+
+.diff-fold::before {
+  content: attr(data-label);
 }

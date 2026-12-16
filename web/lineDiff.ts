@@ -396,7 +396,7 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
   if (ops.length === 0) {
     const empty = document.createElement("div");
     empty.className = "diff-fold";
-    empty.textContent = "No changes.";
+    empty.dataset.label = "No changes.";
     container.appendChild(empty);
     return container;
   }
@@ -411,10 +411,12 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
   const appendLine = (type: DiffOpType, text: string, own: Marks = []): void => {
     const row = document.createElement("div");
     row.className = `diff-line diff-line-${type}`;
+    // The mark and a fold's label are attributes the stylesheet draws, never
+    // text: a copy carries only the file's lines (see line-diff.css).
     const gutter = document.createElement("span");
     gutter.className = "diff-gutter";
     gutter.setAttribute("aria-hidden", "true");
-    gutter.textContent = type === "add" ? "+" : type === "remove" ? "−" : " ";
+    gutter.dataset.mark = type === "add" ? "+" : type === "remove" ? "−" : " ";
     const body = document.createElement("span");
     body.className = "diff-text";
     let pos = 0;
@@ -427,7 +429,8 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
       pos = to;
     }
     if (pos < text.length) body.append(text.slice(pos));
-    if (text === "") body.textContent = " ";
+    // A <br>, not a space: an empty line drops out of a copy, a space copies.
+    if (text === "") body.append(document.createElement("br"));
     row.append(gutter, body);
     container.appendChild(row);
   };
@@ -445,7 +448,7 @@ export function renderLineDiff(ops: LineDiffOp[]): HTMLElement {
     if (count > 1) {
       const fold = document.createElement("div");
       fold.className = "diff-fold";
-      fold.textContent = `⋯ ${count} unchanged lines`;
+      fold.dataset.label = `⋯ ${count} unchanged lines`;
       container.appendChild(fold);
     } else {
       appendLine("equal", ops[i].text);
