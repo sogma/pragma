@@ -2078,3 +2078,80 @@ describe("a layer's menu", () => {
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
   });
 });
+
+describe("a drag on the stage", () => {
+  const BIG = layer({ name: "Big", src: "art/top.png", x: 20, y: 10, width: 60, height: 40 });
+  const SMALL = layer({ name: "Small", src: "art/under.png", width: 10, height: 10 });
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [BIG, SMALL] }, PATH);
+  const press = (target: Element, x: number, y: number) =>
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+  const moveTo = (x: number, y: number) =>
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y }));
+  const letGo = () => window.dispatchEvent(new PointerEvent("pointerup"));
+  const placed = (item: HTMLElement) => [item.style.left, item.style.top];
+
+  it("keeps the layer under the pointer while the stage would redraw, and redraws once it's let go", async () => {
+    const { open, pane, deps, stage, saved, replaceImages } = setup(content, BOTH);
+    await open();
+    const big = stage()[0];
+    press(big, 30, 20);
+    moveTo(40, 30);
+    expect(placed(big)).toEqual(["30px", "20px"]);
+
+    const asked = deps.fetchImages.mock.calls.length;
+    replaceImages({ ...BOTH, "art/top.png": { path: "art/top.png", version: "t2" } });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(deps.fetchImages.mock.calls.length).toBeGreaterThan(asked));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(stage()[0]).toBe(big);
+    moveTo(50, 40);
+    expect(placed(big)).toEqual(["40px", "30px"]);
+
+    letGo();
+    expect(saved()).toMatch(/data-name="Big"[^>]*data-x="40" data-y="30"/);
+    expect(stage()[0].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl("art/top.png", "t2"));
+  });
+
+  it("drops nothing on another canvas opened before it's let go", async () => {
+    const { open, pane, deps, stage } = setup(content, BOTH);
+    await open();
+    press(stage()[0], 30, 20);
+    moveTo(40, 30);
+    await openOther(pane, content);
+    const saves = deps.scheduleSave.mock.calls.length;
+    letGo();
+    expect(deps.scheduleSave.mock.calls.length).toBe(saves);
+    expect(placed(stage()[0])).toEqual(["20px", "10px"]);
+  });
+
+  it("stretches the adjustments over a layer dragged past an infinite canvas's edge till the canvas grows to it", async () => {
+    const WARM: CanvasAdjustmentLayer = {
+      kind: "adjustment",
+      name: "Warm",
+      filter: "saturate",
+      amount: 150,
+      opacity: 1,
+    };
+    const { open, stage, saved } = setup(
+      newCanvasHtml({ width: 100, height: 80, infinite: true, layers: [WARM, BIG, SMALL] }, PATH),
+      BOTH,
+    );
+    await open();
+    const covers = () => {
+      const { left, top, width, height } = stage()[0].style;
+      return { left, top, width, height };
+    };
+    expect(covers()).toEqual({ left: "", top: "", width: "100px", height: "80px" });
+
+    press(stage()[1], 30, 20);
+    moveTo(0, 20);
+    expect(covers()).toEqual({ left: "-10px", top: "0px", width: "110px", height: "80px" });
+    moveTo(30, 20);
+    expect(covers()).toEqual({ left: "0px", top: "0px", width: "100px", height: "80px" });
+
+    moveTo(0, 20);
+    letGo();
+    expect(saved()).toContain('data-width="60" data-height="50" data-extent="infinite"');
+    expect(covers()).toEqual({ left: "", top: "", width: "60px", height: "50px" });
+  });
+});

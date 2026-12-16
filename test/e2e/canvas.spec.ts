@@ -985,6 +985,58 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
 });
 
+test("keeps an adjustment, a LUT file's look among them, on a layer dragged past an infinite canvas's edge", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
+  await put(
+    root,
+    `${folder}/invert.cube`,
+    cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
+  );
+  const INVERTED: Rgb = [51, 153, 204];
+  const adjustments: [string, CanvasLayer][] = [
+    ["filter", { kind: "adjustment", name: "Invert", filter: "invert", amount: 100, opacity: 1 }],
+    ["look", { kind: "adjustment", name: "Invert", filter: "lut", lut: "invert.cube", opacity: 1 }],
+  ];
+  await page.goto("/");
+  await noteTabs(page);
+  for (const [name, adjustment] of adjustments) {
+    const canvasPath = `${folder}/${name}.canvas.html`;
+    const layers: CanvasLayer[] = [
+      adjustment,
+      { name: "Warm", src: "warm.png", x: 0, y: 0, opacity: 1 },
+      { name: "Base", src: "warm.png", x: 0, y: CELL, opacity: 1 },
+    ];
+    const content = newCanvasHtml({ width: CELL, height: CELL * 2, infinite: true, layers }, canvasPath);
+    await put(root, canvasPath, content);
+    await inEditor(page, canvasPath, [[0.5, 0.25]], layers.length);
+    const box = page.locator(".editor-canvas .canvas-box");
+    await expect
+      .poll(async () => (await sample(await box.screenshot(), [[0.5, 0.25]]))[0], { timeout: 10_000 })
+      .toEqual(INVERTED);
+
+    // Warm goes half its width past the left edge, held there; let go, the
+    // canvas grows to it.
+    const at = await box.boundingBox();
+    if (!at) throw new Error("no canvas box");
+    const zoom = at.width / CELL;
+    await page.mouse.move(at.x + (CELL / 2) * zoom, at.y + (CELL / 2) * zoom);
+    await page.mouse.down();
+    await page.mouse.move(at.x, at.y + (CELL / 2) * zoom, { steps: 8 });
+    const past = { x: at.x - (CELL / 2) * zoom, y: at.y, width: (CELL / 2) * zoom, height: CELL * zoom };
+    await expect
+      .poll(async () => (await sample(await page.screenshot({ clip: past }), [[0.5, 0.5]]))[0], { timeout: 5_000 })
+      .toEqual(INVERTED);
+    await page.mouse.up();
+    await expect.poll(fileText(root, canvasPath), { timeout: 10_000 }).toContain(`data-width="${CELL * 1.5}"`);
+  }
+});
+
 test("switches to Infinite in Canvas settings, grows as a layer is dragged past its edge, the view kept, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

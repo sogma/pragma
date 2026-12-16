@@ -469,6 +469,14 @@ export function createCanvasPane(
   const cubes = new Map<string, LutRead | Promise<LutRead>>();
   // The layers the stage drew last, a previewed edit's included.
   let staged: readonly CanvasLayer[] = [];
+  // A stage drag moves or sizes its layer's element in place, and a redraw
+  // builds every element anew from the saved numbers: one asked for during
+  // a drag waits for it to end.
+  let dragging = false;
+  let redrawHeld = false;
+  // The area the adjustments stretch over while a layer is dragged past an
+  // infinite canvas's edge, in canvas pixels.
+  let reach: { x: number; y: number; width: number; height: number } | undefined;
   // The installed families the server lists, asked for once a text layer
   // names one or the Font menu opens.
   let families: Promise<string[]> | undefined;
@@ -711,6 +719,10 @@ export function createCanvasPane(
   // `tree` stands in for the layers while an edit is previewed.
   function drawStage(tree: readonly CanvasLayer[] = layers): void {
     if (!format) return;
+    if (dragging) {
+      redrawHeld = true;
+      return;
+    }
     const drawn = format;
     staged = tree;
     const { width, height } = canvasSize();
@@ -1024,14 +1036,18 @@ export function createCanvasPane(
     const layer = at && layerAtPath(layers, at);
     const item = at && stageItems.get(pathKey(at));
     if (!at || !isPlaced(layer) || !item) return;
+    dragging = true;
+    const opened = path;
     const drawn = format;
     const stack = drawn.stackPositions(layers).get(layer) ?? 1;
+    const size = sizeOf(layer, at);
     const start = { x: event.clientX, y: event.clientY };
     let offset = { x: layer.x, y: layer.y };
     let moving = false;
     const place = (next: typeof offset) => {
       item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
       drawSelection(next);
+      if (dragging && size) reachOver({ ...next, ...size });
     };
     const move = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - start.x;
@@ -1046,12 +1062,14 @@ export function createCanvasPane(
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
+      const current = endDrag(opened);
       if (!moving) return;
       dragEnded = true;
       window.setTimeout(() => {
         dragEnded = false;
       });
-      if (keep && (offset.x !== layer.x || offset.y !== layer.y)) changeLayer(at, offset);
+      if (!current) return;
+      if (keep && (offset.x !== layer.x || offset.y !== layer.y)) changeLater(at, layer, offset);
       else place(layer);
     };
     const up = () => stop(true);
@@ -1072,6 +1090,43 @@ export function createCanvasPane(
       drawnNodes().some((node) => node.layer === current) &&
       covers(current, selected, event);
     return onSelected ? selected : layerAt(event);
+  }
+
+  // Ends a stage drag begun on the canvas at `opened`, drawing a redraw it
+  // held, and says whether that canvas is still the one open.
+  function endDrag(opened: string | undefined): boolean {
+    dragging = false;
+    const owed = redrawHeld || reach !== undefined;
+    redrawHeld = false;
+    reach = undefined;
+    if (owed) drawStage();
+    return opened === path;
+  }
+
+  // A layer dragged past an infinite canvas's edge shows there before the
+  // canvas grows to it, and an adjustment covers only the canvas's size, as
+  // the file draws it: each stretches over the layer meanwhile.
+  function reachOver(rect: { x: number; y: number; width: number; height: number }): void {
+    if (!isInfinite()) return;
+    const { width, height } = canvasSize();
+    const x = Math.min(0, rect.x);
+    const y = Math.min(0, rect.y);
+    const next = {
+      x,
+      y,
+      width: Math.max(width, rect.x + rect.width) - x,
+      height: Math.max(height, rect.y + rect.height) - y,
+    };
+    const was = reach ?? { x: 0, y: 0, width, height };
+    if (next.x === was.x && next.y === was.y && next.width === was.width && next.height === was.height) return;
+    reach = next;
+    for (const item of stageItems.values()) {
+      if (item.dataset.kind !== "adjustment") continue;
+      item.style.left = `${next.x}px`;
+      item.style.top = `${next.y}px`;
+      item.style.width = `${next.width}px`;
+      item.style.height = `${next.height}px`;
+    }
   }
 
   // Text being typed in keeps the browser's own menu.
@@ -1096,6 +1151,8 @@ export function createCanvasPane(
     if (!isImage(layer) || !from || !item) return;
     event.preventDefault();
     event.stopPropagation();
+    dragging = true;
+    const opened = path;
     const drawn = format;
     const stack = drawn.stackPositions(layers).get(layer) ?? 1;
     const img = item.querySelector("img");
@@ -1110,6 +1167,7 @@ export function createCanvasPane(
       item.setAttribute("style", drawn.layerStyle({ ...layer, ...rect }, stack));
       if (img) sized(img, { ...layer, ...rect });
       drawSelection(undefined, new DOMRect(rect.x, rect.y, rect.width, rect.height));
+      if (dragging) reachOver(rect);
     };
     const move = (moveEvent: PointerEvent) => {
       const dx = ((moveEvent.clientX - start.x) / view.zoom) * out.x;
@@ -1135,12 +1193,14 @@ export function createCanvasPane(
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
+      const current = endDrag(opened);
       if (!moved) return;
       dragEnded = true;
       window.setTimeout(() => {
         dragEnded = false;
       });
-      if (keep && (next.width !== from.width || next.height !== from.height)) changeLayer(at, next);
+      if (!current) return;
+      if (keep && (next.width !== from.width || next.height !== from.height)) changeLater(at, layer, next);
       else drawStage();
     };
     const up = () => stop(true);
@@ -1353,9 +1413,9 @@ export function createCanvasPane(
     if (layer) commit(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
   }
 
-  // A change that waited on the server lands only on the layer it was
-  // asked for, one of its kind and name still at that place: the canvas
-  // may have changed meanwhile, or another one opened.
+  // A change that waited, on the server or a drag's end, lands only on the
+  // layer it was asked for, one of its kind and name still at that place:
+  // the canvas may have changed meanwhile, or another one opened.
   function changeLater(at: LayerPath, asked: CanvasLayer, change: LayerChange): void {
     const now = layerAtPath(layers, at);
     if (now && now.kind === asked.kind && now.name === asked.name) changeLayer(at, change);
@@ -2368,7 +2428,17 @@ export function createCanvasPane(
     root.append(...copies(scope.layers, scope.path));
     const svg = filters.firstElementChild;
     if (svg) root.append(svg.cloneNode(true));
-    return root;
+    if (!reach) return root;
+    // Stretched past an infinite canvas's edge, the copy spans the same area,
+    // the canvas's corner where it falls in it.
+    root.style.position = "absolute";
+    root.style.left = `${-reach.x}px`;
+    root.style.top = `${-reach.y}px`;
+    root.style.overflow = "visible";
+    const span = el("div");
+    span.setAttribute("style", `position: relative; width: ${reach.width}px; height: ${reach.height}px`);
+    span.append(root);
+    return span;
   }
 
   // How the canvas writes the path to the LUT file at `target`, and where
