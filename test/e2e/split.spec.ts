@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
@@ -282,6 +283,39 @@ test("opens a note picked in the tree on both sides of a pair, from either side"
   await closeSecondGroup(page);
 });
 
+// Read both panes in one layout. A blank line between beats counts as a
+// miss, even if the last line with text above it was the intended beat.
+async function screenplayPositions(groups: Locator) {
+  return groups.locator(".cm-scroller").evaluateAll((scrollers) =>
+    scrollers.map((scroller) => {
+      const { scrollTop, scrollHeight } = scroller;
+      const edge = scroller.getBoundingClientRect().top + 1;
+      let lastText = "";
+      for (const row of scroller.querySelectorAll(".cm-line")) {
+        const { top, bottom } = row.getBoundingClientRect();
+        if (top > edge) break;
+        const text = row.textContent?.trim();
+        if (edge < bottom) return { scrollTop, scrollHeight, line: text || `(blank after ${lastText})` };
+        if (text) lastText = text;
+      }
+      return { scrollTop, scrollHeight, line: "(no line)" };
+    }),
+  );
+}
+
+async function expectScreenplaySettled(groups: Locator, beat?: string): Promise<void> {
+  const line = beat ?? expect.any(String);
+  let previous: Awaited<ReturnType<typeof screenplayPositions>> = [];
+  await expect
+    .poll(async () => {
+      const current = await screenplayPositions(groups);
+      const settled = current.length === 2 && isDeepStrictEqual(current, previous);
+      previous = current;
+      return { editing: current[0]?.line, reading: current[1]?.line, settled };
+    })
+    .toEqual({ editing: line, reading: line, settled: true });
+}
+
 test("keeps a screenplay read beside its editor level, its lines formatted however far it jumps", async ({
   page,
   request,
@@ -304,13 +338,20 @@ test("keeps a screenplay read beside its editor level, its lines formatted howev
   await expect(groups).toHaveCount(2);
   const [editing, reading] = [groups.nth(0), groups.nth(1)];
   await reading.locator(".editor-toolbar-reading-toggle").click();
+  await expect(page.locator(".editor-tab.active > .editor-tab-sync")).toHaveCount(2);
 
-  // Far past what the reading side has parsed: its formatting has to catch up.
+  // Both views must finish formatting the jump before the smaller scroll.
+  // Measuring newly drawn lines can pull the editor back off the beat.
   await editing.locator(".cm-scroller").evaluate((scroller) => {
     scroller.scrollTop = scroller.scrollHeight * 0.8;
   });
-  const beat = await scrollRowToTop(editing, /^Beat \d+\.\d+\.$/);
-  await expect.poll(() => topText(reading)).toBe(beat);
+  const lateBeat = /^Beat [45]\d\.\d\.$/;
+  for (const pane of [editing, reading]) {
+    await expect(pane.locator(".cm-fountain-action", { hasText: lateBeat }).first()).toBeVisible();
+  }
+  await expectScreenplaySettled(groups);
+  const beat = await scrollRowToTop(editing, lateBeat);
+  await expectScreenplaySettled(groups, beat);
   await expect(reading.locator(".cm-fountain-character").first()).toBeVisible();
 
   await closeSecondGroup(page);
