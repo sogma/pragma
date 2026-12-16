@@ -7,23 +7,24 @@ afterEach(() => {
   document.documentElement.className = "";
 });
 
-function box(options: Partial<NumberBoxOptions> = {}) {
+function box(options: Partial<NumberBoxOptions> & { value?: number; disabled?: boolean } = {}) {
   const actions = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn() };
-  const element = createNumberBox({
+  const { value = "value" in options ? undefined : 40, disabled = false, ...rest } = options;
+  const field = createNumberBox({
     label: "Size",
     mark: { letter: "S" },
-    value: 40,
     min: 1,
     max: 400,
     step: 1,
-    disabled: false,
     ...actions,
-    ...options,
+    ...rest,
   });
-  document.body.append(element);
-  const input = element.querySelector("input") as HTMLInputElement;
-  const mark = element.querySelector(".number-box-mark") as HTMLElement;
-  return { element, input, mark, actions };
+  field.show(value);
+  field.setDisabled(disabled);
+  document.body.append(field.element);
+  const input = field.element.querySelector("input") as HTMLInputElement;
+  const mark = field.element.querySelector(".field-mark") as HTMLElement;
+  return { field, input, mark, actions };
 }
 
 const type = (input: HTMLInputElement, text: string) => {
@@ -42,7 +43,7 @@ describe("createNumberBox", () => {
     expect(input.value).toBe("40");
     expect(mark.dataset.tooltip).toBe("Size");
     expect(mark.getAttribute("aria-hidden")).toBe("true");
-    expect(mark.querySelector<HTMLElement>(".number-box-glyph")?.style.getPropertyValue("--glyph")).toBe(
+    expect(mark.querySelector<HTMLElement>(".field-mark-glyph")?.style.getPropertyValue("--glyph")).toBe(
       "var(--icon-text-size)",
     );
     expect(box({ mark: { letter: "X" } }).mark.textContent).toBe("X");
@@ -150,6 +151,19 @@ describe("createNumberBox", () => {
     expect(input.value).toBe("40");
     expect(actions.cancel).toHaveBeenCalledTimes(1);
     expect(actions.change).not.toHaveBeenCalled();
+  });
+
+  it("shows a new value, and keeps a number being typed until it is applied against that value", () => {
+    const { field, input, actions } = box();
+    field.show(64);
+    expect(input.value).toBe("64");
+    type(input, "70");
+    field.show(80);
+    expect(input.value).toBe("70");
+    type(input, "80");
+    key(input, "Enter");
+    expect(actions.change).not.toHaveBeenCalled();
+    expect(actions.cancel).toHaveBeenCalledTimes(1);
   });
 
   it("takes no drag while disabled", () => {

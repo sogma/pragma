@@ -9,10 +9,11 @@
   align-items: center;
 }
 
-/* The digits in tabular figures, then the percent sign, wider than a digit. */
+/* The digits in tabular figures, then the unit: a percent sign is wider
+   than a digit. */
 .slider-field-input {
   box-sizing: content-box;
-  width: calc(var(--slider-field-digits) * 1ch + 1.6ch);
+  width: calc((var(--slider-field-digits) + var(--slider-field-unit)) * 1ch + 0.6ch);
   min-width: 0;
   padding: 0;
   border: 0;

@@ -1,24 +1,16 @@
-// A number in a box that carries its own label, a letter or a glyph whose
-// name shows as its tooltip: a canvas text layer's Size, X and Box width.
-// Dragging the label sideways changes the number, one step every two pixels
-// and ten with Shift; a press that doesn't move puts the caret in the number.
+// A number in a box that carries its own label (fieldMark.ts): a canvas text
+// layer's line height, X and box width.
 //
-// Typing, the arrow keys and a drag all draw as they go and keep nothing until
-// the number is applied, so each is one edit.
+// Typing, the arrow keys and a drag of the label all draw as they go and keep
+// nothing until the number is applied, so each is one edit.
 import { el } from "./dom.ts";
-
-// Pixels of travel for one step, and the travel a press may wobble by and
-// still count as a click.
-const DRAG_STEP = 2;
-const DRAG_SLOP = 3;
+import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
 
 export interface NumberBoxOptions {
   /** What the number sets, as its name reads: "Line height". Its tooltip,
    * and the field's accessible name. */
   label: string;
-  /** What the box shows of its label: a letter, or a glyph token's var(). */
-  mark: { letter: string } | { glyph: string };
-  value: number | undefined;
+  mark: FieldMarkShape;
   min: number;
   max: number;
   /** One arrow press or drag step: 1 for whole pixels, 0.05 for a line
@@ -27,7 +19,6 @@ export interface NumberBoxOptions {
   /** Shown while the field is empty. With it, an empty field applies as
    * undefined; without it, an empty field puts the number back. */
   empty?: string;
-  disabled: boolean;
   /** The number a drag or an arrow starts from while the field is empty. */
   emptyStart?(): number | undefined;
   /** Draw this number, keep nothing. */
@@ -38,36 +29,31 @@ export interface NumberBoxOptions {
   cancel(): void;
 }
 
-export function createNumberBox(options: NumberBoxOptions): HTMLDivElement {
+export interface NumberBox {
+  element: HTMLDivElement;
+  /** Shows a value, or none. A number typed, stepped or dragged to stays
+   * until it is applied or dropped. */
+  show(value: number | undefined): void;
+  setDisabled(disabled: boolean): void;
+}
+
+export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const { label, min, max, step, empty } = options;
   const decimals = (String(step).split(".")[1] ?? "").length;
   const round = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
   const text = (n: number | undefined) => (n === undefined ? "" : String(n));
+  let value: number | undefined;
+  // Set while the field shows a number other than the value: typed, stepped
+  // or dragged to, and not yet applied.
+  let pending = false;
 
-  const element = el("div", "number-box form-input");
-  const mark = el("span", "number-box-mark");
-  mark.setAttribute("aria-hidden", "true");
-  mark.dataset.tooltip = label;
-  if ("letter" in options.mark) mark.textContent = options.mark.letter;
-  else {
-    const glyph = el("span", "number-box-glyph");
-    glyph.style.setProperty("--glyph", options.mark.glyph);
-    mark.append(glyph);
-  }
   const input = el("input", "number-box-input");
   input.type = "text";
   input.inputMode = "decimal";
   input.autocomplete = "off";
   input.spellcheck = false;
-  input.value = text(options.value);
   input.placeholder = empty ?? "";
-  input.disabled = options.disabled;
   input.setAttribute("aria-label", label);
-  element.append(mark, input);
-
-  // Set while the field shows a number other than the value: typed, stepped
-  // or dragged to, and not yet applied.
-  let pending = false;
 
   // The number the field reads, held to the ends; null while empty and an
   // empty field is allowed; undefined while it isn't a number.
@@ -80,10 +66,10 @@ export function createNumberBox(options: NumberBoxOptions): HTMLDivElement {
 
   function startValue(): number | undefined {
     const shown = pending ? read() : undefined;
-    return typeof shown === "number" ? shown : (options.value ?? options.emptyStart?.());
+    return typeof shown === "number" ? shown : (value ?? options.emptyStart?.());
   }
 
-  function show(n: number): void {
+  function preview(n: number): void {
     pending = true;
     input.value = text(n);
     options.preview(n);
@@ -92,7 +78,7 @@ export function createNumberBox(options: NumberBoxOptions): HTMLDivElement {
   function drop(): void {
     if (!pending) return;
     pending = false;
-    input.value = text(options.value);
+    input.value = text(value);
     options.cancel();
   }
 
@@ -101,11 +87,26 @@ export function createNumberBox(options: NumberBoxOptions): HTMLDivElement {
     pending = false;
     const n = read();
     const next = n === null ? undefined : n;
-    if (n === undefined || next === options.value) {
-      input.value = text(options.value);
+    if (n === undefined || next === value) {
+      input.value = text(value);
       options.cancel();
     } else options.change(next);
   }
+
+  const mark = createFieldMark(label, options.mark, {
+    start: () => (input.disabled ? undefined : startValue()),
+    move(from, steps) {
+      const next = round(from + steps * step);
+      if (next !== read() || !pending) preview(next);
+    },
+    end: (kept) => (kept ? apply() : drop()),
+    click() {
+      input.focus();
+      input.select();
+    },
+  });
+  const element = el("div", "number-box form-input");
+  element.append(mark, input);
 
   input.addEventListener("input", () => {
     pending = true;
@@ -122,46 +123,19 @@ export function createNumberBox(options: NumberBoxOptions): HTMLDivElement {
       event.preventDefault();
       const from = startValue();
       if (from === undefined) return;
-      show(round(from + (event.key === "ArrowUp" ? 1 : -1) * step * (event.shiftKey ? 10 : 1)));
+      preview(round(from + (event.key === "ArrowUp" ? 1 : -1) * step * (event.shiftKey ? 10 : 1)));
     }
   });
   input.addEventListener("blur", apply);
 
-  mark.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || input.disabled) return;
-    const from = startValue();
-    if (from === undefined) return;
-    event.preventDefault();
-    mark.setPointerCapture?.(event.pointerId);
-    let moved = false;
-    // The resize cursor's hold (panel-resize.css), so the cursor stays put
-    // while the pointer runs past the label.
-    const root = document.documentElement;
-    const move = (at: PointerEvent) => {
-      const travel = at.clientX - event.clientX;
-      if (!moved && Math.abs(travel) < DRAG_SLOP) return;
-      if (!moved) root.classList.add("resizing-ew");
-      moved = true;
-      const next = round(from + Math.round(travel / DRAG_STEP) * step * (at.shiftKey ? 10 : 1));
-      if (next !== read() || !pending) show(next);
-    };
-    const end = (at: PointerEvent) => {
-      mark.removeEventListener("pointermove", move);
-      mark.removeEventListener("pointerup", end);
-      mark.removeEventListener("pointercancel", end);
-      root.classList.remove("resizing-ew");
-      if (!moved) {
-        if (at.type === "pointerup") {
-          input.focus();
-          input.select();
-        }
-      } else if (at.type === "pointerup") apply();
-      else drop();
-    };
-    mark.addEventListener("pointermove", move);
-    mark.addEventListener("pointerup", end);
-    mark.addEventListener("pointercancel", end);
-  });
-
-  return element;
+  return {
+    element,
+    show(next) {
+      value = next;
+      if (!pending) input.value = text(next);
+    },
+    setDisabled(disabled) {
+      input.disabled = disabled;
+    },
+  };
 }

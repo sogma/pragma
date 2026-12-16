@@ -1344,12 +1344,25 @@ describe("text layers", () => {
       [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));
     expect(rows.map(named)).toEqual([
       ["Font: DINish", "Text color: #112233"],
-      ["Size", "Line height", "Align", "Left", "Center", "Right", "X", "Y", "Box width"],
+      [
+        "Size",
+        "Show the size slider",
+        "Size",
+        "Reset size to 48 px",
+        "Line height",
+        "Align",
+        "Left",
+        "Center",
+        "Right",
+        "X",
+        "Y",
+        "Box width",
+      ],
     ]);
     const swatch = control<HTMLButtonElement>(pane, "Text color: #112233");
     expect(swatch.textContent).toBe("");
     expect(swatch.querySelector<HTMLElement>(".canvas-text-swatch-fill")?.style.background).toBe("rgb(17, 34, 51)");
-    expect([...rows[1].querySelectorAll(".number-box-mark")].map((mark) => mark.textContent)).toEqual([
+    expect([...rows[1].querySelectorAll(".field-mark")].map((mark) => mark.textContent)).toEqual([
       "",
       "",
       "X",
@@ -1365,7 +1378,7 @@ describe("text layers", () => {
     const { open, pane, saved, stage } = setup(withSale(), BOTH);
     await open();
     const before = saved();
-    const mark = control<HTMLInputElement>(pane, "Size").parentElement?.querySelector<HTMLElement>(".number-box-mark");
+    const mark = control<HTMLInputElement>(pane, "Size").parentElement?.querySelector<HTMLElement>(".field-mark");
     if (!mark) throw new Error("no Size label");
     const pointer = (type: string, clientX: number) =>
       mark.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
@@ -1375,7 +1388,28 @@ describe("text layers", () => {
     expect(saved()).toBe(before);
     pointer("pointerup", 120);
     expect(saved()).toContain('data-size="50"');
-    expect(control<HTMLInputElement>(pane, "Size").value).toBe("50");
+    expect(control<HTMLInputElement>(pane, "Size").value).toBe("50 px");
+  });
+
+  it("keeps its fields, their focus and the open size slider as a change redraws them", async () => {
+    const { open, pane, saved } = setup(withSale(), BOTH);
+    await open();
+    const x = control<HTMLInputElement>(pane, "X");
+    x.focus();
+    enter(x, "30");
+    expect(saved()).toContain('data-x="30"');
+    expect([control(pane, "X"), document.activeElement]).toEqual([x, x]);
+
+    const chevron = control<HTMLButtonElement>(pane, "Show the size slider");
+    chevron.click();
+    const slider = chevron.parentElement?.querySelector<HTMLInputElement>(".slider-field-slider");
+    if (!slider) throw new Error("no Size slider");
+    slider.value = slider.max;
+    slider.dispatchEvent(new Event("input"));
+    slider.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-size="4000"');
+    expect([control(pane, "Show the size slider"), chevron.getAttribute("aria-expanded")]).toEqual([chevron, "true"]);
+    expect(control<HTMLInputElement>(pane, "Size").value).toBe("4000 px");
   });
 
   it("offers a font file, the default font and the installed families, and saves the one picked", async () => {

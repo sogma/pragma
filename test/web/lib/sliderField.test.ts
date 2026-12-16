@@ -35,6 +35,8 @@ const type = (input: HTMLInputElement, text: string) => {
 };
 const key = (target: HTMLElement, name: string, init: KeyboardEventInit = {}) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
+const pointer = (target: HTMLElement, type: string, clientX: number) =>
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
 const slide = (slider: HTMLInputElement, position: number, event = "input") => {
   slider.value = String(position);
   slider.dispatchEvent(new Event(event));
@@ -179,11 +181,55 @@ describe("createSliderField", () => {
     expect([input.value, slider.value, slider.getAttribute("aria-valuetext")]).toEqual(["1200%", "1000", "1200%"]);
   });
 
-  it("stops listening for outside clicks once disposed", () => {
+  it("writes its unit after the number, and drags the number from its mark, keeping it on release", () => {
+    const {
+      field: made_,
+      actions,
+      input,
+      reset,
+    } = field({
+      label: "Size",
+      min: 1,
+      max: 4000,
+      logarithmic: true,
+      reset: 48,
+      unit: " px",
+      mark: { glyph: "var(--icon-text-size)" },
+    });
+    expect([input.value, reset.getAttribute("aria-label")]).toEqual(["80 px", "Reset size to 48 px"]);
+    type(input, "120 px");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(120);
+    made_.show(80);
+    const mark = made_.element.querySelector(".field-mark") as HTMLElement;
+    expect([made_.element.firstElementChild, mark.dataset.tooltip]).toEqual([mark, "Size"]);
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 120);
+    expect([actions.preview.mock.calls.at(-1)?.[0], input.value]).toEqual([90, "90 px"]);
+    expect(actions.change).toHaveBeenCalledTimes(1);
+    pointer(mark, "pointerup", 120);
+    expect(actions.change).toHaveBeenLastCalledWith(90);
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 140);
+    pointer(mark, "pointercancel", 140);
+    expect([input.value, actions.cancel.mock.calls.length, actions.change.mock.calls.length]).toEqual(["90 px", 1, 2]);
+  });
+
+  it("listens for outside clicks only while open, and closes when disposed", () => {
+    const adds = vi.spyOn(document, "addEventListener");
+    const removes = vi.spyOn(document, "removeEventListener");
+    const clicks = (spy: typeof adds) => spy.mock.calls.filter(([type]) => type === "click").length;
     const { field: made_, chevron } = field();
+    expect(clicks(adds)).toBe(0);
+    chevron.click();
+    expect(made_.isOpen()).toBe(true);
+    document.body.click();
+    expect(made_.isOpen()).toBe(false);
     chevron.click();
     made_.dispose();
-    document.body.click();
-    expect(made_.isOpen()).toBe(true);
+    expect(made_.isOpen()).toBe(false);
+    expect([clicks(adds), clicks(removes) >= clicks(adds)]).toEqual([2, true]);
+    adds.mockRestore();
+    removes.mockRestore();
   });
 });

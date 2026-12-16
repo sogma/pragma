@@ -20,7 +20,8 @@
   gap: 8px;
 }
 
-.canvas-layer-settings-body > .btn {
+.canvas-layer-settings-body > .btn,
+.canvas-text-warning > .btn {
   align-self: flex-start;
 }
 
@@ -56,8 +57,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+/* The first column is the wider, for Size's "4000 px" between its label
+   and chevron; line height and Y run short. */
 .canvas-text-fields {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) auto;
 }
 
 .canvas-text-swatch {
@@ -79,6 +82,23 @@
 /* The track takes the row's height, not its own 28px. */
 .canvas-text-fields .segmented-option {
   height: auto;
+}
+
+/* Size fills its column, and its slider opens rightward: from the
+   column's end it would run out past the panel's left edge. */
+.canvas-text-fields .slider-field-input {
+  flex: 1;
+  width: 0;
+}
+
+.canvas-text-fields .slider-field-popover {
+  right: auto;
+  left: -1px;
+}
+
+/* A font's warning lies in the settings' column as if it had no box. */
+.canvas-text-warning {
+  display: contents;
 }
 
 .canvas-align-left {

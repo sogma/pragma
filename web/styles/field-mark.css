@@ -1,0 +1,34 @@
+/* A field's label drawn inside its box (fieldMark.ts), first in a box padded
+   4px 8px as a picker is: a number box, a boxed slider field. */
+
+/* The label is the drag handle, so it reaches over the box's padding to
+   the edges: a press anywhere left of the number takes it. */
+.field-mark {
+  flex: none;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  min-width: 10px;
+  margin: -4px 0 -4px -8px;
+  padding-left: 8px;
+  color: var(--text-muted);
+  font-size: var(--control-font-size);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.field-mark:hover {
+  color: var(--text-primary);
+}
+
+.field-mark:has(~ input:disabled) {
+  color: inherit;
+  cursor: default;
+}
+
+.field-mark-glyph {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
+}

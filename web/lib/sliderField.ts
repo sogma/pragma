@@ -1,8 +1,9 @@
 // A number in a field, with a slider under its chevron: the canvas's Opacity,
-// a pane's zoom. A click on the number selects it to type over and opens the
-// slider; the chevron opens and closes it. Every such field draws from here,
-// so none drifts from the others in look or keys.
+// a pane's zoom, a text layer's size. A click on the number selects it to type
+// over and opens the slider; the chevron opens and closes it. Every such field
+// draws from here, so none drifts from the others in look or keys.
 import { el, iconButton } from "./dom.ts";
+import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
 
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></svg>';
@@ -13,7 +14,7 @@ const LOG_STEPS = 1000;
 export interface SliderFieldOptions {
   /** What the field sets, as its name reads: "Opacity". */
   label: string;
-  /** The ends, in percent. A typed value past one is held at it. */
+  /** The ends, in the field's unit. A typed value past one is held at it. */
   min: number;
   max: number;
   /** Multiplies the value alike for equal travel, for a range spanning
@@ -21,11 +22,15 @@ export interface SliderFieldOptions {
   logarithmic?: boolean;
   /** The value Reset returns to. */
   reset: number;
+  /** Written after the number: "%" by default, " px". */
+  unit?: string;
+  /** The label drawn inside the box, which drags the number sideways. */
+  mark?: FieldMarkShape;
   /** Boxed as a form field is, or flat as a floating toolbar's buttons. */
   look: "boxed" | "flat";
 }
 
-/** What the field does with a value, in percent. */
+/** What the field does with a value, in its unit. */
 export interface SliderFieldActions {
   /** The slider moves: draw it, keep nothing. */
   preview(value: number): void;
@@ -57,11 +62,10 @@ export interface SliderField {
   dispose(): void;
 }
 
-const percentText = (value: number) => `${Math.round(value)}%`;
-
 export function createSliderField(options: SliderFieldOptions): SliderField {
-  const { label, min, max, reset: resetValue } = options;
+  const { label, min, max, reset: resetValue, unit = "%" } = options;
   const name = label.toLowerCase();
+  const valueText = (value: number) => `${Math.round(value)}${unit}`;
   let actions: SliderFieldActions | undefined;
   let value: number | undefined;
   // The text typed since the number was last shown, until it is applied.
@@ -74,6 +78,7 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   // The number is as wide as its widest value, so it never scrolls and the
   // field never jumps in width as the value changes.
   element.style.setProperty("--slider-field-digits", String(String(Math.round(max)).length));
+  element.style.setProperty("--slider-field-unit", String(unit.length));
   const input = el("input", "slider-field-input");
   input.type = "text";
   input.inputMode = "numeric";
@@ -93,9 +98,11 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   slider.type = "range";
   slider.step = "1";
   slider.setAttribute("aria-label", label);
-  const reset = iconButton("slider-field-reset", `Reset ${name} to ${resetValue}%`);
+  const reset = iconButton("slider-field-reset", `Reset ${name} to ${valueText(resetValue)}`);
   reset.innerHTML = RESET_ICON;
   popover.append(slider, reset);
+  if (options.mark)
+    element.append(createFieldMark(label, options.mark, { start, move, end, click: () => input.focus() }));
   element.append(input, chevron, popover);
 
   const ratio = Math.log(max / min);
@@ -107,26 +114,29 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   slider.max = String(toSlider(max));
 
   const clamp = (percent: number) => Math.min(max, Math.max(min, percent));
-  // The number typed, held to the ends, or undefined while it isn't one.
-  function typedValue(): number | undefined {
-    const text = input.value.replace(/[%\s]/g, "");
+  // The number written, held to the ends, or undefined while it isn't one.
+  function typedValueOf(written: string): number | undefined {
+    const text = written.replaceAll(unit.trim(), "").replace(/\s/g, "");
     const number = Number(text);
     return text === "" || !Number.isFinite(number) ? undefined : clamp(Math.round(number));
   }
+  const typedValue = () => typedValueOf(input.value);
 
   function place(percent: number | undefined): void {
     slider.value = percent === undefined ? slider.min : String(toSlider(percent));
-    slider.setAttribute("aria-valuetext", percent === undefined ? "" : percentText(percent));
+    slider.setAttribute("aria-valuetext", percent === undefined ? "" : valueText(percent));
     reset.disabled = input.disabled || percent === undefined || Math.round(percent) === resetValue;
   }
 
   function show(next: number | undefined): void {
     value = next;
-    if (!typed) input.value = next === undefined ? "" : percentText(next);
+    if (!typed) input.value = next === undefined ? "" : valueText(next);
     place(typed ? (typedValue() ?? next) : next);
   }
 
   function setOpen(open: boolean): void {
+    if (open) document.addEventListener("click", onOutside);
+    else document.removeEventListener("click", onOutside);
     popover.hidden = !open;
     element.classList.toggle("open", open);
     chevron.setAttribute("aria-expanded", String(open));
@@ -167,6 +177,29 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
     input.select();
     if (changed) actions?.change(next);
     else if (previewed) actions?.cancel?.();
+  }
+
+  // A drag of the mark draws as it goes and keeps the number where it stops.
+  function start(): number | undefined {
+    if (input.disabled) return undefined;
+    return (typed ? typedValue() : undefined) ?? value;
+  }
+  function move(from: number, steps: number): void {
+    typed = false;
+    const next = clamp(Math.round(from) + steps);
+    input.value = valueText(next);
+    place(next);
+    actions?.preview(next);
+  }
+  function end(kept: boolean): void {
+    const next = typedValueOf(input.value);
+    if (kept && next !== undefined && next !== value) {
+      show(next);
+      actions?.change(next);
+    } else {
+      show(value);
+      actions?.cancel?.();
+    }
   }
 
   // A press on the number opens the slider; the press's own mouseup would
@@ -224,8 +257,8 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   slider.addEventListener("input", () => {
     typed = false;
     const next = fromSlider(Number(slider.value));
-    input.value = percentText(next);
-    slider.setAttribute("aria-valuetext", percentText(next));
+    input.value = valueText(next);
+    slider.setAttribute("aria-valuetext", valueText(next));
     actions?.preview(next);
   });
   slider.addEventListener("change", () => {
@@ -243,11 +276,11 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   });
 
   // An outside click closes it, never a blur: the slider keeps focus while
-  // it is dragged.
-  const onOutside = (event: MouseEvent) => {
-    if (isOpen() && !element.contains(event.target as Node)) close();
-  };
-  document.addEventListener("click", onOutside);
+  // it is dragged. Listened for only while open, so a field dropped with its
+  // surface leaves nothing behind.
+  function onOutside(event: MouseEvent): void {
+    if (!element.contains(event.target as Node)) close();
+  }
 
   return {
     element,
@@ -268,8 +301,6 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
       close();
       input.focus();
     },
-    dispose() {
-      document.removeEventListener("click", onOutside);
-    },
+    dispose: close,
   };
 }

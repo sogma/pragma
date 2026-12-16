@@ -2273,12 +2273,9 @@ export function createCanvasPane(
   // The families the server last listed, for the font menu.
   let familyList: string[] | undefined;
 
-  function fontPicker(at: LayerPath, layer: CanvasTextLayer): HTMLButtonElement {
+  function fontPicker(at: LayerPath, current: () => CanvasTextLayer | undefined): HTMLButtonElement {
     const button = createPickerButton("form-input settings-select canvas-font-picker");
-    setPickerName(button, fontName(layer));
-    button.setAttribute("aria-label", `Font: ${fontName(layer)}`);
     button.dataset.tooltip = "Font";
-    button.disabled = !canEdit();
     button.addEventListener("click", () => {
       if (deps.contextMenu.isOpen(button)) {
         deps.contextMenu.close();
@@ -2288,7 +2285,8 @@ export function createCanvasPane(
         familyList = listed;
         // The list's arrival may have drawn the settings anew.
         const anchor = button.isConnected ? button : settingsBody.querySelector<HTMLElement>(".canvas-font-picker");
-        if (!anchor || !samePath(selected, at)) return;
+        const layer = current();
+        if (!anchor || !layer || !samePath(selected, at)) return;
         openPickerMenu(deps.contextMenu, anchor, {
           items: (query) => fontItems(at, layer, anchor, query),
           search: "Search fonts",
@@ -2652,95 +2650,155 @@ export function createCanvasPane(
     return parts;
   }
 
+  interface TextPanel {
+    at: LayerPath;
+    nodes: HTMLElement[];
+    show(layer: CanvasTextLayer): void;
+    dispose(): void;
+  }
+  // A text layer's settings, built once while it stays selected and set anew
+  // after each change, so a field keeps its focus, its typing and an open
+  // slider as an edit redraws.
+  let textPanel: TextPanel | undefined;
+
   // Four rows, each field's label inside its box: the font and its color,
   // the type, the place and box, then the text.
-  function textSettings(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
+  function textSettings(at: LayerPath, defaults: CanvasFormat["TEXT_DEFAULTS"]): TextPanel {
+    const current = (): CanvasTextLayer | undefined => {
+      const layer = layerAtPath(layers, at);
+      return layer?.kind === "text" ? layer : undefined;
+    };
+    const preview = (change: LayerChange) => {
+      const layer = current();
+      if (layer) drawStage(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
+    };
+
     const text = el("textarea", "form-input canvas-text-input");
-    text.value = layer.text;
     text.rows = 2;
     text.setAttribute("aria-label", "Text");
-    text.disabled = !canEdit();
     // Drawn and saved as it is typed, one change once the field is left.
     text.addEventListener("input", () => {
-      drawStage(replaceAt(layers, at, { ...layer, text: text.value }));
+      preview({ text: text.value });
       saveTyping(at, text.value);
     });
-    text.addEventListener("change", () => changeLayer(at, { text: text.value, ...renamedFor(layer, text.value) }));
+    text.addEventListener("change", () => {
+      const layer = current();
+      if (layer) changeLayer(at, { text: text.value, ...renamedFor(layer, text.value) });
+    });
 
+    const fontButton = fontPicker(at, current);
     const color = el("button", "form-input canvas-text-swatch");
     color.type = "button";
-    color.setAttribute("aria-label", `Text color: ${layer.color}`);
     color.dataset.tooltip = "Color";
-    color.disabled = !canEdit();
     const fill = el("span", "canvas-text-swatch-fill");
-    fill.style.background = layer.color;
     color.append(fill);
-    color.addEventListener("click", () =>
+    color.addEventListener("click", () => {
+      const layer = current();
+      if (!layer) return;
       openColorPicker({
         anchor: color,
         value: layer.color,
-        fallback: format?.TEXT_DEFAULTS.color,
-        onPick: (hex) => changeLayer(at, { color: hex || (format?.TEXT_DEFAULTS.color ?? "#000000") }),
-      }),
-    );
+        fallback: defaults.color,
+        onPick: (hex) => changeLayer(at, { color: hex || defaults.color }),
+      });
+    });
     const font = el("div", "canvas-text-row canvas-text-font");
-    font.append(fontPicker(at, layer), color);
+    font.append(fontButton, color);
+    const warning = el("div", "canvas-text-warning");
 
+    // A slider's sizes run on a log scale; a layer keeps whole pixels.
+    const size = createSliderField({
+      label: "Size",
+      min: 1,
+      max: MAX_TEXT_SIZE,
+      logarithmic: true,
+      reset: defaults.size,
+      unit: " px",
+      mark: { glyph: "var(--icon-text-size)" },
+      look: "boxed",
+    });
+    size.connect({
+      preview: (next) => preview({ size: Math.round(next) }),
+      change: (next) => changeLayer(at, { size: Math.round(next) }),
+      cancel: () => drawStage(),
+    });
     const number = (
       label: string,
       mark: NumberBoxOptions["mark"],
-      value: number | undefined,
       range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart">,
       set: (value: number | undefined) => LayerChange,
     ) =>
       createNumberBox({
         label,
         mark,
-        value,
         ...range,
-        disabled: !canEdit(),
-        preview: (next) => drawStage(replaceAt(layers, at, { ...layer, ...set(next) } as CanvasLayer)),
+        preview: (next) => preview(set(next)),
         change: (next) => changeLayer(at, set(next)),
         cancel: () => drawStage(),
       });
     const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, step: 1 };
+    const lineHeight = number(
+      "Line height",
+      { glyph: "var(--icon-line-height)" },
+      { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
+      (next) => (next === undefined ? {} : { lineHeight: next }),
+    );
+    const x = number("X", { letter: "X" }, whole, (next) => (next === undefined ? {} : { x: next }));
+    const y = number("Y", { letter: "Y" }, whole, (next) => (next === undefined ? {} : { y: next }));
+    // Left empty, the box is as wide as its longest line.
+    const width = number(
+      "Box width",
+      { letter: "W" },
+      {
+        min: 1,
+        max: MAX_LAYER_SIDE,
+        step: 1,
+        empty: "Auto",
+        emptyStart: () => {
+          const layer = current();
+          return layer && sizeOf(layer, at)?.width;
+        },
+      },
+      (next) => ({ width: next }),
+    );
     const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
     align.setCompact(true);
-    align.select(layer.align);
-    for (const button of align.element.querySelectorAll("button")) button.disabled = !canEdit();
     // Size, line height and align, then X, Y and the box's width, in one
-    // grid so the two rows' columns line up. Left empty, the box is as wide
-    // as its longest line.
+    // grid so the two rows' columns line up.
     const fields = el("div", "canvas-text-row canvas-text-fields");
-    fields.append(
-      number(
-        "Size",
-        { glyph: "var(--icon-text-size)" },
-        layer.size,
-        { min: 1, max: MAX_TEXT_SIZE, step: 1 },
-        (size) => ({
-          size: size ?? layer.size,
-        }),
-      ),
-      number(
-        "Line height",
-        { glyph: "var(--icon-line-height)" },
-        layer.lineHeight,
-        { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
-        (lineHeight) => ({ lineHeight: lineHeight ?? layer.lineHeight }),
-      ),
-      align.element,
-      number("X", { letter: "X" }, layer.x, whole, (x) => ({ x: x ?? layer.x })),
-      number("Y", { letter: "Y" }, layer.y, whole, (y) => ({ y: y ?? layer.y })),
-      number(
-        "Box width",
-        { letter: "W" },
-        layer.width,
-        { min: 1, max: MAX_LAYER_SIDE, step: 1, empty: "Auto", emptyStart: () => sizeOf(layer, at)?.width },
-        (width) => ({ width }),
-      ),
-    );
-    return [font, ...fontWarning(at, layer), fields, text];
+    fields.append(size.element, lineHeight.element, align.element, x.element, y.element, width.element);
+
+    return {
+      at,
+      nodes: [font, warning, fields, text],
+      show(layer) {
+        const disabled = !canEdit();
+        const name = fontName(layer);
+        setPickerName(fontButton, name);
+        fontButton.setAttribute("aria-label", `Font: ${name}`);
+        fontButton.disabled = disabled;
+        color.setAttribute("aria-label", `Text color: ${layer.color}`);
+        fill.style.background = layer.color;
+        color.disabled = disabled;
+        warning.replaceChildren(...fontWarning(at, layer));
+        size.show(layer.size);
+        size.setDisabled(disabled);
+        for (const [box, value] of [
+          [lineHeight, layer.lineHeight],
+          [x, layer.x],
+          [y, layer.y],
+          [width, layer.width],
+        ] as const) {
+          box.show(value);
+          box.setDisabled(disabled);
+        }
+        align.select(layer.align);
+        for (const button of align.element.querySelectorAll("button")) button.disabled = disabled;
+        if (document.activeElement !== text) text.value = layer.text;
+        text.disabled = disabled;
+      },
+      dispose: () => size.dispose(),
+    };
   }
 
   function drawSettings(): void {
@@ -2751,6 +2809,10 @@ export function createCanvasPane(
       return;
     }
     settings.hidden = false;
+    if (textPanel && (showingCanvas || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
+      textPanel.dispose();
+      textPanel = undefined;
+    }
     settingsBody.classList.toggle("adjustment", !showingCanvas && layer?.kind === "adjustment");
     settingsHeading.textContent = showingCanvas
       ? "Canvas"
@@ -2778,7 +2840,12 @@ export function createCanvasPane(
       return;
     }
     if (layer.kind === "text") {
-      settingsBody.replaceChildren(...textSettings(at, layer));
+      if (!format) return;
+      if (settingsBody.firstChild !== textPanel?.nodes[0]) {
+        textPanel = textSettings(at, format.TEXT_DEFAULTS);
+        settingsBody.replaceChildren(...textPanel.nodes);
+      }
+      textPanel.show(layer);
       return;
     }
     if (layer.kind === "adjustment") {
@@ -3317,6 +3384,7 @@ export function createCanvasPane(
       panZoom.destroy();
       zoom.dispose();
       opacityField.dispose();
+      textPanel?.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
       history.dispose();
