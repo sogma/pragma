@@ -12,6 +12,7 @@ import type { TableColumn } from "../../src/protocol/types.ts";
 import { coerceScalarPropertyValue } from "../core/documentContent.ts";
 import { openColorPicker } from "../lib/colorPicker.ts";
 import { openDatePicker, parseDatePrefix } from "../lib/datePicker.ts";
+import { scrollParent } from "../lib/dom.ts";
 import { type CellControls, createCell, propertyField } from "../lib/fieldValue.ts";
 import { carryFrom } from "../lib/listCarry.ts";
 import { propertyIcon } from "../lib/propertyIcon.ts";
@@ -655,12 +656,4 @@ export function createPropertyEditor(
   }
 
   return { render, addProperty };
-}
-
-// The nearest ancestor that scrolls, which a drag scrolls near its edges.
-function scrollParent(from: HTMLElement): HTMLElement | undefined {
-  for (let el = from.parentElement; el; el = el.parentElement) {
-    if (/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) return el;
-  }
-  return undefined;
 }

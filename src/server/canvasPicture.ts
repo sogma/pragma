@@ -27,9 +27,12 @@ import {
   isImageLayer,
   isIsolated,
   isLutPath,
+  type LayerEffects,
   layerAddress,
   type ParsedCanvas,
   parseCanvasFile,
+  shadowOffset,
+  shownEffects,
 } from "../protocol/canvasFile.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
@@ -43,7 +46,7 @@ import {
   isLutFile,
 } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
-import type { ColorChange } from "./compositing.ts";
+import type { ColorChange, Effects } from "./compositing.ts";
 import { imageProcessor, type StackLayer } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
@@ -459,7 +462,8 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
     const blend = layer.blend;
     if (layer.kind === "group") {
       const inner = await stackOf(layer.layers, found);
-      stack.push({ kind: "group", isolated: isIsolated(layer), opacity: layer.opacity, blend, layers: inner });
+      const effects = drawnEffects(layer);
+      stack.push({ kind: "group", isolated: isIsolated(layer), opacity: layer.opacity, blend, effects, layers: inner });
       continue;
     }
     if (layer.kind === "text") {
@@ -471,7 +475,22 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
           : [];
       const fonts = [...own, { data: await bytes(defaultFontFile()) }];
       const { text: words, size, lineHeight, color, align, width, x, y, opacity } = layer;
-      stack.push({ kind: "text", text: words, fonts, size, lineHeight, color, align, width, x, y, opacity, blend });
+      const effects = drawnEffects(layer);
+      stack.push({
+        kind: "text",
+        text: words,
+        fonts,
+        size,
+        lineHeight,
+        color,
+        align,
+        width,
+        x,
+        y,
+        opacity,
+        blend,
+        effects,
+      });
       continue;
     }
     if (layer.kind === "adjustment") {
@@ -486,7 +505,17 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       throw new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
     }
     const picture = { mediaType: image.mediaType, data: await readFile(image.filePath) };
-    stack.push({ picture, x: layer.x, y: layer.y, width, height, opacity: layer.opacity, blend });
+    const effects = drawnEffects(layer);
+    stack.push({ picture, x: layer.x, y: layer.y, width, height, opacity: layer.opacity, blend, effects });
   }
   return stack;
+}
+
+// A layer's shown effects as the image library draws them, its shadow moved
+// by the offsets its angle and distance come to.
+function drawnEffects(layer: LayerEffects): Effects | undefined {
+  const { stroke, shadow } = shownEffects(layer) ?? {};
+  if (!stroke && !shadow) return undefined;
+  const moved = shadow && { ...shadowOffset(shadow), blur: shadow.blur, color: shadow.color, opacity: shadow.opacity };
+  return { ...(stroke ? { stroke } : {}), ...(moved ? { shadow: moved } : {}) };
 }

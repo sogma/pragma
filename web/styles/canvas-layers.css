@@ -6,7 +6,8 @@
   flex-direction: column;
 }
 
-.canvas-layers-head {
+.canvas-layers-head,
+.canvas-effects-head {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -43,7 +44,8 @@
   background-color: var(--text-primary);
 }
 
-.canvas-layers-add {
+.canvas-layers-add,
+.canvas-effects-add {
   width: 24px;
   height: 24px;
   display: grid;

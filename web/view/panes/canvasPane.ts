@@ -69,6 +69,7 @@ import { draggedPathInFlight, isEntryDrop, isReadOnlyTab, readDraggedPath, strip
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
+import { createEffectsSection, type EffectsSection } from "../../lib/canvasEffects.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE, MIN_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
@@ -128,8 +129,8 @@ const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 32;
 const FIT_MARGIN = 32;
 
-// Which of the Layers tab's two sections are open, held across canvases.
-const sections = { list: true, settings: true };
+// Which of the Layers tab's sections are open, held across canvases.
+const sections = { list: true, settings: true, effects: true };
 
 // The ratio tiles, each keeping the long edge.
 const RATIOS: readonly (readonly [number, number])[] = [
@@ -165,7 +166,8 @@ type LayerChange = Partial<
 > &
   Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
-  Partial<Pick<CanvasLutLayer, "lut">> & {
+  Partial<Pick<CanvasLutLayer, "lut">> &
+  Partial<Pick<CanvasImageLayer, "stroke" | "shadow">> & {
     isolation?: CanvasGroup["isolation"];
   };
 
@@ -536,7 +538,7 @@ export function createCanvasPane(
   const checker = el("div", "canvas-checker");
   const box = el("ol", "canvas-box");
   box.dataset.role = "layers";
-  // The adjustments' SVG filters, which their backdrop filters name.
+  // The SVG filters that strokes and adjustments name.
   const filters = el("div", "canvas-filters");
   const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
   const outline = el("div", "canvas-selection");
@@ -751,7 +753,7 @@ export function createCanvasPane(
     box.classList.toggle("canvas-box-infinite", infinite);
     checker.hidden = infinite;
     // Built from the parsed numbers and names, never from the file's text.
-    filters.innerHTML = drawn.adjustmentFilters(tree) ?? "";
+    filters.innerHTML = drawn.canvasFilters(tree) ?? "";
     element.classList.toggle("dot-grid", infinite);
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
@@ -1754,6 +1756,16 @@ export function createCanvasPane(
       .join(" · ");
   }
 
+  // A row's mark for the effects its layer draws, named in its tooltip.
+  function fxMark(layer: CanvasLayer): HTMLElement[] {
+    if (layer.kind === "adjustment" || !format) return [];
+    const shown = format.shownEffects(layer);
+    if (!shown) return [];
+    const mark = el("span", "canvas-layer-fx", "fx");
+    mark.dataset.tooltip = [shown.stroke ? "Stroke" : "", shown.shadow ? "Shadow" : ""].filter(Boolean).join(" and ");
+    return [mark];
+  }
+
   // The layer whose name is being typed in its row.
   let renaming: LayerPath | undefined;
 
@@ -1870,6 +1882,7 @@ export function createCanvasPane(
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
           thumbOf(layer),
           samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
+          ...fxMark(layer),
           el("span", "canvas-layer-detail", detailOf(layer)),
           eyeButton(at, layer),
         );
@@ -2197,6 +2210,7 @@ export function createCanvasPane(
         "Its layers draw as one picture first, which then blends with what lies beneath the group.",
       ),
       ...(group.opacity < 1 ? [el("p", "canvas-caption", "Below 100% opacity a group is isolated.")] : []),
+      ...(format.drawsEffects(group) ? [el("p", "canvas-caption", "A group with effects is isolated.")] : []),
     ];
   }
 
@@ -2653,6 +2667,47 @@ export function createCanvasPane(
     return parts;
   }
 
+  // The selected layer's Effects section, under its settings, built anew
+  // for each layer selected as its text settings are.
+  let effectsPanel: { at: LayerPath; section: EffectsSection } | undefined;
+
+  function drawEffects(): void {
+    if (!format) return;
+    const layer = showingCanvas || !parsed ? undefined : selectedLayer();
+    const takes = layer && layer.kind !== "adjustment" ? layer : undefined;
+    const at = selected;
+    if (takes && at && !(effectsPanel && samePath(effectsPanel.at, at))) {
+      const section = effectsSection(at, format.EFFECT_LIMITS);
+      if (effectsPanel) {
+        effectsPanel.section.element.replaceWith(section.element);
+        effectsPanel.section.dispose();
+      } else {
+        layersPart.append(section.element);
+      }
+      effectsPanel = { at, section };
+    }
+    effectsPanel?.section.show(takes, canEdit());
+  }
+
+  function effectsSection(at: LayerPath, limits: CanvasFormat["EFFECT_LIMITS"]): EffectsSection {
+    return createEffectsSection({
+      contextMenu: deps.contextMenu,
+      limits,
+      open: {
+        get: () => sections.effects,
+        set: (open) => {
+          sections.effects = open;
+        },
+      },
+      preview: (effects) => {
+        const layer = layerAtPath(layers, at);
+        if (layer && layer.kind !== "adjustment") drawStage(replaceAt(layers, at, { ...layer, ...effects }));
+      },
+      change: (effects) => changeLayer(at, effects),
+      cancel: () => drawStage(),
+    });
+  }
+
   interface TextPanel {
     at: LayerPath;
     nodes: HTMLElement[];
@@ -2806,6 +2861,7 @@ export function createCanvasPane(
 
   function drawSettings(): void {
     drawStrip();
+    drawEffects();
     const layer = selectedLayer();
     if (!parsed) {
       settings.hidden = true;
@@ -3437,6 +3493,7 @@ export function createCanvasPane(
       zoom.dispose();
       opacityField.dispose();
       textPanel?.dispose();
+      effectsPanel?.section.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
       history.dispose();

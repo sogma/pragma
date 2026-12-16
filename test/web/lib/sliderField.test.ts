@@ -78,6 +78,27 @@ describe("createSliderField", () => {
     expect(made_.isOpen()).toBe(false);
   });
 
+  it("scrolls the panel it sits in when its slider opens past the panel's end, and only that panel", () => {
+    const { field: made_, chevron, popover } = field();
+    const clip = document.createElement("div");
+    clip.style.overflowY = "hidden";
+    const panel = document.createElement("div");
+    panel.style.overflowY = "auto";
+    document.body.append(clip);
+    clip.append(panel);
+    panel.append(made_.element);
+    for (const box of [clip, panel]) Object.defineProperty(box, "scrollTop", { value: 0, writable: true });
+    panel.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+    popover.getBoundingClientRect = () => new DOMRect(0, 380, 180, 46);
+    chevron.click();
+    expect([panel.scrollTop, clip.scrollTop]).toEqual([34, 0]);
+    chevron.click();
+    popover.getBoundingClientRect = () => new DOMRect(0, 300, 180, 46);
+    chevron.click();
+    expect(panel.scrollTop).toBe(34);
+    clip.remove();
+  });
+
   it("draws a number as it is typed, and applies it on Enter, held to its ends, closing the slider", () => {
     const { field: made_, actions, input, slider } = field();
     input.dispatchEvent(new PointerEvent("pointerdown"));
@@ -179,6 +200,23 @@ describe("createSliderField", () => {
     expect(actions.preview.mock.calls.at(-1)?.[0]).toBeCloseTo(800);
     made_.show(1200);
     expect([input.value, slider.value, slider.getAttribute("aria-valuetext")]).toEqual(["1200%", "1000", "1200%"]);
+  });
+
+  it("counts a logarithmic slider from 0 as from 1, reaching both ends", () => {
+    const {
+      field: made_,
+      actions,
+      slider,
+    } = field({ label: "Blur", min: 0, max: 250, logarithmic: true, unit: " px" });
+    expect([slider.min, slider.max]).toEqual(["0", "1000"]);
+    made_.show(0);
+    expect(slider.value).toBe("0");
+    made_.show(15);
+    expect(Math.abs(Number(slider.value) - 500)).toBeLessThan(5);
+    slide(slider, 0);
+    expect(actions.preview.mock.calls.at(-1)?.[0]).toBeCloseTo(0);
+    slide(slider, 1000);
+    expect(actions.preview.mock.calls.at(-1)?.[0]).toBeCloseTo(250);
   });
 
   it("writes its unit after the number, and drags the number from its mark, keeping it on release", () => {

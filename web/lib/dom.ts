@@ -36,6 +36,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** The nearest ancestor that scrolls. */
+export function scrollParent(from: HTMLElement): HTMLElement | undefined {
+  for (let up = from.parentElement; up; up = up.parentElement) {
+    if (/auto|scroll|overlay/.test(getComputedStyle(up).overflowY)) return up;
+  }
+  return undefined;
+}
+
 /** The muted line a tree shows where rows are still being listed. */
 export function renderTreeLoading(tag: "p" | "li"): HTMLElement {
   const line = document.createElement(tag);

@@ -5,7 +5,7 @@
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
-import { composite, type PixelNode } from "./compositing.ts";
+import { composite, type Effects, effectNeeds, grow, type PixelNode, type Rect } from "./compositing.ts";
 import type { ImageProcessor, InlinePicture, NamedBox, Picture, StackLayer, VectorPicture } from "./imageProcessor.ts";
 import { textOutlines } from "./textOutlines.ts";
 
@@ -83,20 +83,25 @@ export function createSharpImageProcessor(): ImageProcessor {
     },
 
     // The math is compositing.ts's, so sharp only decodes each layer, sized
-    // and then cut to the part inside the stack, and encodes the result. An
-    // extract after a resize cuts the resized picture.
+    // and then cut to the part inside the stack, or as far past it as the
+    // effects on it and its groups read, and encodes the result. An extract
+    // after a resize cuts the resized picture.
     async flatten(stack) {
       const sharp = await load();
       // A layer's picture at the size and place it is drawn at; text as the
-      // part of its ink inside the stack, which may reach past its box.
-      const place = async (layer: Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" }>) => {
+      // part of its ink in `within`, which may reach past its box, its stroke
+      // along its outlines drawn with it.
+      const place = async (layer: Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" }>, within: Rect) => {
         if (layer.kind === "text") {
-          const drawn = await textOutlines(layer);
+          const stroke = layer.effects?.stroke;
+          const outlined =
+            stroke && stroke.position !== "inside" ? { ...stroke, position: stroke.position } : undefined;
+          const drawn = await textOutlines(layer, outlined);
           if (!drawn) return undefined;
-          const left = Math.max(drawn.left, -layer.x);
-          const top = Math.max(drawn.top, -layer.y);
-          const width = Math.min(drawn.left + drawn.width, stack.width - layer.x) - left;
-          const height = Math.min(drawn.top + drawn.height, stack.height - layer.y) - top;
+          const left = Math.max(drawn.left, within.left - layer.x);
+          const top = Math.max(drawn.top, within.top - layer.y);
+          const width = Math.min(drawn.left + drawn.width, within.right - layer.x) - left;
+          const height = Math.min(drawn.top + drawn.height, within.bottom - layer.y) - top;
           if (width <= 0 || height <= 0) return undefined;
           const window = { left, top, width, height };
           const svg = { mediaType: "image/svg+xml" as const, data: new TextEncoder().encode(drawn.svg(window)) };
@@ -116,24 +121,28 @@ export function createSharpImageProcessor(): ImageProcessor {
             : opened.image.resize({ width, height, fit: "fill" });
         return { image, x: layer.x, y: layer.y, width, height };
       };
-      const decode = async (layer: StackLayer): Promise<PixelNode | undefined> => {
+      const decode = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
         if (layer.opacity <= 0) return undefined;
         if (layer.kind === "group") {
+          const { isolated, opacity, blend, effects } = layer;
+          const reads = effects ? grow(within, effectNeeds(effects)) : within;
           const layers: PixelNode[] = [];
           for (const each of layer.layers) {
-            const decoded = await decode(each);
+            const decoded = await decode(each, reads);
             if (decoded) layers.push(decoded);
           }
-          return { kind: "group", isolated: layer.isolated, opacity: layer.opacity, blend: layer.blend, layers };
+          return { kind: "group", isolated, opacity, blend, effects, layers };
         }
         if (layer.kind === "adjustment") return layer;
-        const placed = await place(layer);
+        const effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
+        const reads = effects ? grow(within, effectNeeds(effects)) : within;
+        const placed = await place(layer, reads);
         if (!placed) return undefined;
         const { image, x, y, width, height } = placed;
-        const left = Math.max(0, x);
-        const top = Math.max(0, y);
-        const right = Math.min(stack.width, x + width);
-        const bottom = Math.min(stack.height, y + height);
+        const left = Math.max(reads.left, x);
+        const top = Math.max(reads.top, y);
+        const right = Math.min(reads.right, x + width);
+        const bottom = Math.min(reads.bottom, y + height);
         if (right <= left || bottom <= top) return undefined;
         const { data, info } = await image
           .extract({ left: left - x, top: top - y, width: right - left, height: bottom - top })
@@ -142,11 +151,12 @@ export function createSharpImageProcessor(): ImageProcessor {
           .raw({ depth: "uchar" })
           .toBuffer({ resolveWithObject: true });
         const pixels = { width: info.width, height: info.height, data };
-        return { pixels, x: left, y: top, opacity: layer.opacity, blend: layer.blend };
+        return { pixels, x: left, y: top, opacity: layer.opacity, blend: layer.blend, effects };
       };
+      const canvas = { left: 0, top: 0, right: stack.width, bottom: stack.height };
       const layers: PixelNode[] = [];
       for (const layer of stack.layers) {
-        const decoded = await decode(layer);
+        const decoded = await decode(layer, canvas);
         if (decoded) layers.push(decoded);
       }
       const data = await composite(stack.width, stack.height, layers);
@@ -154,6 +164,12 @@ export function createSharpImageProcessor(): ImageProcessor {
       return { mediaType: "image/png", data: await sharp(data, { raw }).png().toBuffer() };
     },
   };
+}
+
+// A text layer's effects but a stroke drawn along its outlines.
+function outlinedApart(effects: Effects | undefined): Effects | undefined {
+  if (!effects?.stroke || effects.stroke.position === "inside") return effects;
+  return effects.shadow ? { shadow: effects.shadow } : undefined;
 }
 
 // A box in whole pixels, at least one each way and inside the picture.

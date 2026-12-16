@@ -10,7 +10,7 @@ import {
   type RasterImageMediaType,
   type VectorImageMediaType,
 } from "../protocol/types.ts";
-import type { ColorChange } from "./compositing.ts";
+import type { ColorChange, Effects } from "./compositing.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
 import { createSharpImageProcessor } from "./sharpImageProcessor.ts";
@@ -49,6 +49,7 @@ export interface StackImage {
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
+  effects?: Effects;
 }
 
 /** Text laid out as a browser lays out a canvas's text layer (docs/protocol.md's
@@ -73,6 +74,8 @@ export interface StackText {
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
+  /** A stroke outside or centered follows the glyphs' outlines. */
+  effects?: Effects;
 }
 
 /** Layers drawn as one picture first when `isolated`, then blended at its
@@ -82,6 +85,7 @@ export interface StackGroup {
   isolated: boolean;
   opacity: number;
   blend?: BlendMode;
+  effects?: Effects;
   /** Top first. */
   layers: readonly StackLayer[];
 }
@@ -126,7 +130,7 @@ export interface ImageProcessor {
    * draws it, cropped to its size: each layer, its orientation applied, the
    * first frame of one that moves and resampled to its size, an SVG drawn at
    * it loading nothing it names, text as its glyphs' outlines, or what lies
-   * beneath an adjustment changed. */
+   * beneath an adjustment changed, and each layer's effects drawn. */
   flatten(stack: PictureStack): Promise<Picture<"image/png">>;
 }
 

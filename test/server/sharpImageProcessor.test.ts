@@ -236,6 +236,65 @@ describe("ratchet: image library", () => {
     expect(at(4, 0)).toEqual([0, 0, 0, 0]);
   });
 
+  it("reads a layer past the stack as far as its effects and its group's reach into it", async () => {
+    const shadow = { x: 6, y: 0, blur: 0, color: "#000000", opacity: 1 };
+    const red = { mediaType: "image/png" as const, data: await solid("#ff0000", 4, 2) };
+    const flat = await processor.flatten({
+      width: 8,
+      height: 4,
+      layers: [
+        { picture: red, x: -5, y: 0, opacity: 1, effects: { shadow } },
+        {
+          kind: "group",
+          isolated: true,
+          opacity: 1,
+          effects: { stroke: { width: 1, color: "#0000ff", position: "outside" } },
+          layers: [{ picture: red, x: -4, y: 3, opacity: 1 }],
+        },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    // Both layers lie wholly past the stack's left edge: a shadow and a
+    // stroke drawn from them land in it.
+    expect(at(0, 0)).toEqual([0, 0, 0, 0]);
+    expect(at(1, 0)).toEqual([0, 0, 0, 255]);
+    expect(at(4, 0)).toEqual([0, 0, 0, 255]);
+    expect(at(5, 0)).toEqual([0, 0, 0, 0]);
+    expect(at(0, 2)).toEqual([0, 0, 255, 255]);
+    expect(at(0, 3)).toEqual([0, 0, 255, 255]);
+    expect(at(1, 3)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("strokes text along its outlines, and inside it through its coverage", async () => {
+    const font = { data: new Uint8Array(readFileSync("web/public/fonts/dinish/DINish-Regular.woff2")) };
+    const text = (position: "outside" | "inside") => ({
+      kind: "text" as const,
+      text: "I",
+      fonts: [font],
+      size: 40,
+      lineHeight: 1,
+      color: "#ff0000",
+      align: "left" as const,
+      x: 10,
+      y: 0,
+      opacity: 1,
+      effects: { stroke: { width: 3, color: "#0000ff", position } },
+    });
+    const row = async (position: "outside" | "inside") => {
+      const at = await pixelsOf((await processor.flatten({ width: 40, height: 40, layers: [text(position)] })).data);
+      return Array.from({ length: 40 }, (_, x) => at(x, 20));
+    };
+    const blue = (pixel: number[]) => pixel[2] > 200 && pixel[0] < 60 && pixel[3] > 200;
+    const red = (pixel: number[]) => pixel[0] > 200 && pixel[2] < 60 && pixel[3] > 200;
+    const outside = await row("outside");
+    const firstInk = outside.findIndex((pixel) => pixel[3] > 0);
+    expect(blue(outside[firstInk + 1])).toBe(true);
+    expect(outside.some(red)).toBe(true);
+    const inside = await row("inside");
+    expect(inside.findIndex((pixel) => pixel[3] > 0)).toBeGreaterThan(firstInk + 2);
+    expect(inside.some(blue)).toBe(true);
+  });
+
   it("filters what lies beneath an adjustment, its clear parts left clear", async () => {
     const flat = await processor.flatten({
       width: 8,

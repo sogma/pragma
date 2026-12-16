@@ -53,9 +53,49 @@ interface LayerFields {
   readonly key?: number;
 }
 
+/** Where a stroke lies against the edge of what its layer draws. */
+export const STROKE_POSITIONS = ["outside", "center", "inside"] as const;
+export type StrokePosition = (typeof STROKE_POSITIONS)[number];
+
+/** A line `width` pixels wide along the edge of what its layer draws. */
+export interface LayerStroke {
+  width: number;
+  /** `#rrggbb`. */
+  color: string;
+  position: StrokePosition;
+  /** Switched off: drawn as nothing, its values kept. */
+  hidden?: boolean;
+}
+
+/** What its layer draws, stroke included, as a shadow beneath it: its
+ * coverage blurred by `blur`, a Gaussian's standard deviation in pixels,
+ * moved `distance` pixels away from a light at `angle`, in `color` at
+ * `opacity` from 0 to 1. */
+export interface LayerShadow {
+  /** Whole degrees from 0 to 359, counterclockwise from the right. */
+  angle: number;
+  distance: number;
+  blur: number;
+  /** `#rrggbb`. */
+  color: string;
+  opacity: number;
+  /** Switched off: drawn as nothing, its values kept. */
+  hidden?: boolean;
+}
+
+/** The effects an image, a text layer or a group draws, one of each. */
+export interface LayerEffects {
+  stroke?: LayerStroke;
+  shadow?: LayerShadow;
+}
+
+/** The widest stroke and the largest blur the file takes: a browser draws
+ * no wider a dilation. A shadow's distance keeps to the same reach. */
+export const EFFECT_LIMITS = { strokeWidth: 250, blur: 250, distance: 250 } as const;
+
 /** An image drawn at `width` × `height`, or its own size without them, its
  * top left corner at `x`, `y` in canvas pixels. */
-export interface CanvasImageLayer extends LayerFields {
+export interface CanvasImageLayer extends LayerFields, LayerEffects {
   kind?: "image";
   /** The image's path as the file writes it, read from the canvas's folder. */
   src: string;
@@ -69,7 +109,7 @@ export interface CanvasImageLayer extends LayerFields {
 /** Layers drawn as one. A pass-through group's layers blend with what lies
  * beneath the group, which holds only at full opacity and normal blending;
  * otherwise a group is isolated. */
-export interface CanvasGroup extends LayerFields {
+export interface CanvasGroup extends LayerFields, LayerEffects {
   kind: "group";
   isolation: "isolate" | "pass-through";
   /** Top first. */
@@ -82,7 +122,7 @@ export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
 /** Text set in a font, its box's top left corner at `x`, `y`: `width` wide
  * with lines breaking to fit, or without one as wide as its longest line. */
-export interface CanvasTextLayer extends LayerFields {
+export interface CanvasTextLayer extends LayerFields, LayerEffects {
   kind: "text";
   text: string;
   x: number;
@@ -197,6 +237,8 @@ const LAYER_ATTRIBUTES = new Set([
   "data-opacity",
   "data-visibility",
   "data-blend",
+  "data-stroke",
+  "data-shadow",
 ]);
 const TEXT_ATTRIBUTES = new Set([
   "data-kind",
@@ -213,6 +255,8 @@ const TEXT_ATTRIBUTES = new Set([
   "data-line-height",
   "data-color",
   "data-align",
+  "data-stroke",
+  "data-shadow",
 ]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-kind",
@@ -230,6 +274,8 @@ const GROUP_ATTRIBUTES = new Set([
   "data-visibility",
   "data-blend",
   "data-isolation",
+  "data-stroke",
+  "data-shadow",
 ]);
 const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
@@ -240,6 +286,8 @@ const ISOLATION = /^(?:isolate|pass-through)$/;
 const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
+const WHOLE = /^\d+$/;
+const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
 // A filter function as CSS writes it: an amount as a number or a percentage,
 // hue-rotate's in degrees.
 const AMOUNT_FILTER = /^(brightness|contrast|saturate|grayscale|sepia|invert)\((\d+(?:\.\d*)?|\.\d+)(%?)\)$/;
@@ -480,12 +528,15 @@ function readLayer(
       return refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
     }
   }
+  const effects = readEffects(tag, label);
+  if ("problem" in effects) return refuse(effects.problem);
   const fields = {
     name,
     opacity: Number(opacity),
     ...(blend.trim() === "normal" ? {} : { blend: blend.trim() as BlendMode }),
     ...(visibility.trim() === "hidden" ? { hidden: true } : {}),
     key,
+    ...effects,
   };
   if (group) {
     const mode = isolation.trim() === "pass-through" ? "pass-through" : "isolate";
@@ -551,6 +602,8 @@ function readText(
       );
     }
   }
+  const effects = readEffects(tag, label);
+  if ("problem" in effects) return refuse(effects.problem);
   const font = value(tag, "data-font")?.trim();
   const fontFamily = value(tag, "data-font-family")?.trim();
   const blend = fields["data-blend"];
@@ -571,7 +624,91 @@ function readText(
     lineHeight: Number(fields["data-line-height"]),
     color: fields["data-color"].toLowerCase(),
     align: fields["data-align"] as TextAlign,
+    ...effects,
   };
+}
+
+// A layer's stroke and shadow as written, or why the host can't draw them:
+// each value's words in order, `hidden` last when switched off.
+function readEffects(tag: StartTag, label: string): LayerEffects | { problem: string } {
+  const effects: LayerEffects = {};
+  const cant = (attribute: string) => ({
+    problem: `${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`,
+  });
+  const words = (attribute: string, count: number) => {
+    const written = value(tag, attribute)?.trim().split(/\s+/);
+    if (!written) return undefined;
+    const hidden = written.length === count + 1 && written[count] === "hidden";
+    return written.length === count || hidden ? { said: written.slice(0, count), hidden } : null;
+  };
+  const stroke = words("data-stroke", 3);
+  if (stroke === null) return cant("data-stroke");
+  if (stroke) {
+    const [width, color, position] = stroke.said;
+    if (!POSITIVE.test(width) || Number(width) > EFFECT_LIMITS.strokeWidth) return cant("data-stroke");
+    if (!COLOR.test(color) || !POSITION.test(position)) return cant("data-stroke");
+    effects.stroke = {
+      width: Number(width),
+      color: color.toLowerCase(),
+      position: position as StrokePosition,
+      ...(stroke.hidden ? { hidden: true } : {}),
+    };
+  }
+  const shadow = words("data-shadow", 5);
+  if (shadow === null) return cant("data-shadow");
+  if (shadow) {
+    const [angle, distance, blur, color, opacity] = shadow.said;
+    if (!WHOLE.test(angle) || Number(angle) > 359 || !COLOR.test(color)) return cant("data-shadow");
+    if (!WHOLE.test(distance) || Number(distance) > EFFECT_LIMITS.distance) return cant("data-shadow");
+    if (!WHOLE.test(blur) || Number(blur) > EFFECT_LIMITS.blur) return cant("data-shadow");
+    if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant("data-shadow");
+    effects.shadow = {
+      angle: Number(angle),
+      distance: Number(distance),
+      blur: Number(blur),
+      color: color.toLowerCase(),
+      opacity: Number(opacity),
+      ...(shadow.hidden ? { hidden: true } : {}),
+    };
+  }
+  return effects;
+}
+
+/** A stroke's `data-stroke`. */
+export function strokeValue(stroke: LayerStroke): string {
+  return [stroke.width, stroke.color, stroke.position, ...(stroke.hidden ? ["hidden"] : [])].join(" ");
+}
+
+/** A shadow's `data-shadow`. */
+export function shadowValue(shadow: LayerShadow): string {
+  const { angle, distance, blur, color, opacity } = shadow;
+  return [angle, distance, blur, color, formatNumber(opacity), ...(shadow.hidden ? ["hidden"] : [])].join(" ");
+}
+
+/** Where a shadow lies from its layer, in whole pixels, y down. Each is
+ * rounded half away from zero once a millionth's float error is dropped,
+ * so a reader computing it in other floats lands on the same pixel. */
+export function shadowOffset(shadow: Pick<LayerShadow, "angle" | "distance">): { x: number; y: number } {
+  const turn = (shadow.angle * Math.PI) / 180;
+  const whole = (value: number) => {
+    const near = Math.round(value * 1e6) / 1e6;
+    return Math.sign(near) * Math.round(Math.abs(near)) + 0;
+  };
+  return { x: whole(-shadow.distance * Math.cos(turn)), y: whole(shadow.distance * Math.sin(turn)) };
+}
+
+/** The effects a layer draws, those it holds switched on; undefined for
+ * none. */
+export function shownEffects(layer: LayerEffects): LayerEffects | undefined {
+  const stroke = layer.stroke?.hidden ? undefined : layer.stroke;
+  const shadow = layer.shadow?.hidden ? undefined : layer.shadow;
+  if (!stroke && !shadow) return undefined;
+  return { ...(stroke ? { stroke } : {}), ...(shadow ? { shadow } : {}) };
+}
+
+/** Whether the layer draws an effect. */
+export function drawsEffects(layer: LayerEffects): boolean {
+  return shownEffects(layer) !== undefined;
 }
 
 // An adjustment layer's element as one, or why the host can't draw it.
@@ -707,9 +844,11 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
 }
 
 /** Whether a group draws as one picture blended into what lies beneath it:
- * when marked so, and whenever its opacity or blending needs it to. */
-export function isIsolated(group: Pick<CanvasGroup, "isolation" | "opacity" | "blend">): boolean {
-  return group.isolation === "isolate" || group.opacity < 1 || (group.blend ?? "normal") !== "normal";
+ * when marked so, and whenever its opacity, blending or effects need it to. */
+export function isIsolated(group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "stroke" | "shadow">): boolean {
+  return (
+    group.isolation === "isolate" || group.opacity < 1 || (group.blend ?? "normal") !== "normal" || drawsEffects(group)
+  );
 }
 
 // A path's file name without its extension: a layer's name when it has none.
@@ -772,18 +911,18 @@ function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-/** An image layer's inline `style`: its offset, opacity, blending,
- * visibility and stacking position. */
+/** An image layer's inline `style`: its offset, effects, opacity,
+ * blending, visibility and stacking position. */
 export function layerStyle(
-  layer: Pick<CanvasImageLayer, "x" | "y" | "opacity" | "blend" | "hidden">,
+  layer: Pick<CanvasImageLayer, "x" | "y" | "opacity" | "blend" | "hidden" | "stroke" | "shadow">,
   stack: number,
 ): string {
-  return [`left: ${layer.x}px`, `top: ${layer.y}px`, ...drawing(layer, stack)].join("; ");
+  return [`left: ${layer.x}px`, `top: ${layer.y}px`, ...effectStyle(layer, false), ...drawing(layer, stack)].join("; ");
 }
 
 /** A text layer's inline `style`: its box, its type set in `family`, a CSS
- * font-family list, and its opacity, blending, visibility and stacking
- * position. */
+ * font-family list, and its effects, opacity, blending, visibility and
+ * stacking position. */
 export function textStyle(
   layer: Omit<CanvasTextLayer, "kind" | "name" | "text">,
   stack: number,
@@ -798,8 +937,83 @@ export function textStyle(
     `line-height: ${formatNumber(layer.lineHeight)}`,
     `color: ${layer.color}`,
     `text-align: ${layer.align}`,
+    ...effectStyle(layer, true),
     ...drawing(layer, stack),
   ].join("; ");
+}
+
+// What draws a layer's shown effects: a text layer's stroke outside or
+// centered on its edge as the text's own stroke, which follows its glyphs'
+// outlines; any other stroke as the filter its id names in the filters
+// block; then its shadow. `backdrop` asks for the filter that bounds an
+// adjustment's backdrop, which any filter already does.
+function effectStyle(layer: LayerEffects, text: boolean, backdrop = false): string[] {
+  const { stroke, shadow } = shownEffects(layer) ?? {};
+  const parts: string[] = [];
+  const filters: string[] = [];
+  if (stroke && text && stroke.position !== "inside") {
+    const outside = stroke.position === "outside";
+    parts.push(`-webkit-text-stroke: ${outside ? stroke.width * 2 : stroke.width}px ${stroke.color}`);
+    if (outside) parts.push("paint-order: stroke fill");
+  } else if (stroke) {
+    filters.push(`url('#${strokeId(stroke)}')`);
+  }
+  if (shadow) {
+    const { x, y } = shadowOffset(shadow);
+    filters.push(`drop-shadow(${x}px ${y}px ${shadow.blur}px ${shadowColor(shadow)})`);
+  }
+  if (!filters.length && backdrop) filters.push("opacity(1)");
+  if (filters.length) parts.push(`filter: ${filters.join(" ")}`);
+  return parts;
+}
+
+function shadowColor(shadow: LayerShadow): string {
+  if (shadow.opacity === 1) return shadow.color;
+  return `rgb(${rgbOf(shadow.color).join(" ")} / ${formatNumber(shadow.opacity)})`;
+}
+
+/** A `#rrggbb` color's channels, 0 to 255. */
+export function rgbOf(color: string): [number, number, number] {
+  const n = Number.parseInt(color.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// Whether the stroke draws through a filter in the filters block: every
+// stroke but a text layer's outside or centered one.
+function filtersStroke(layer: CanvasLayer): LayerStroke | undefined {
+  if (layer.kind === "adjustment" || !layer.stroke || layer.stroke.hidden) return undefined;
+  return layer.kind === "text" && layer.stroke.position !== "inside" ? undefined : layer.stroke;
+}
+
+// Named by what it draws, as an adjustment's filter is.
+function strokeId(stroke: LayerStroke): string {
+  return `stroke-${stroke.position}-${stroke.width}-${stroke.color.slice(1).toLowerCase()}`;
+}
+
+// The layer's coverage grown, shrunk or both by the stroke's width, the band
+// between in its color, then drawn beneath the layer for an outside stroke
+// and over it otherwise. The region spans any layer, a group's empty box
+// included.
+function strokeFilter(stroke: LayerStroke): string {
+  const { width, position } = stroke;
+  const grow = (radius: number, result: string) =>
+    `<feMorphology in="SourceAlpha" operator="dilate" radius="${radius}" result="${result}"/>`;
+  const shrink = (radius: number) =>
+    `<feMorphology in="SourceAlpha" operator="erode" radius="${radius}" result="shrunk"/>`;
+  const out = (from: string, by: string) => `<feComposite in="${from}" in2="${by}" operator="out" result="band"/>`;
+  const inner = Math.floor(width / 2);
+  const band =
+    position === "outside"
+      ? grow(width, "band")
+      : position === "inside"
+        ? shrink(width) + out("SourceAlpha", "shrunk")
+        : grow(Math.ceil(width / 2), "grown") +
+          (inner ? shrink(inner) + out("grown", "shrunk") : out("grown", "SourceAlpha"));
+  const [r, g, b] = rgbOf(stroke.color).map((channel) => formatNumber(channel / 255));
+  const paint = `<feColorMatrix in="band" type="matrix" values="0 0 0 0 ${r} 0 0 0 0 ${g} 0 0 0 0 ${b} 0 0 0 1 0" result="stroke"/>`;
+  const order = position === "outside" ? ["stroke", "SourceGraphic"] : ["SourceGraphic", "stroke"];
+  const merge = `<feMerge>${order.map((each) => `<feMergeNode in="${each}"/>`).join("")}</feMerge>`;
+  return `<filter id="${strokeId(stroke)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${band}${paint}${merge}</filter>`;
 }
 
 /** The font-family list a text layer's file writes: its font file's face,
@@ -837,13 +1051,14 @@ export function fontFaces(
 }
 
 /** A group's inline `style`, empty for a pass-through one that is shown. A
- * pass-through group takes no stacking position, which would isolate it. */
+ * pass-through group takes no stacking position, which would isolate it,
+ * and draws no effects, which isolate a group. */
 export function groupStyle(
-  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "hidden" | "layers">,
+  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "hidden" | "layers" | "stroke" | "shadow">,
   stack: number | undefined,
 ): string {
   if (!isIsolated(group)) return group.hidden ? "visibility: hidden" : "";
-  return [...backdropRoot(group.layers), ...drawing(group, stack)].join("; ");
+  return [...effectStyle(group, false, holdsAdjustment(group.layers)), ...drawing(group, stack)].join("; ");
 }
 
 // What stops an adjustment's backdrop at the canvas or an isolated group
@@ -945,14 +1160,16 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
   ];
 }
 
-/** The `<svg data-role="filters">` that adjustments in a blend mode, or
- * naming one of Pragma's looks, derive, one filter each; none when none
- * does. Each filters what lies beneath it, blends that over it in its mode
- * and keeps what lay beneath's coverage, so the element's own drawing over
- * the backdrop composites it as a layer does. */
-export function adjustmentFilters(layers: readonly CanvasLayer[]): string | undefined {
+/** The `<svg data-role="filters">` the layers derive, none when none does:
+ * a filter for each stroke but a text layer's outside or centered one, and
+ * one for each adjustment in a blend mode or naming one of Pragma's looks.
+ * An adjustment's filters what lies beneath, blends that over it in its mode
+ * and keeps the backdrop's coverage, so its drawing composites as a layer's. */
+export function canvasFilters(layers: readonly CanvasLayer[]): string | undefined {
   const filters = new Map<string, string>();
   for (const layer of everyLayer(layers)) {
+    const stroke = filtersStroke(layer);
+    if (stroke) filters.set(strokeId(stroke), strokeFilter(stroke));
     if (layer.kind !== "adjustment" || !drawsFilter(layer)) continue;
     const values = (adjustmentMatrix(layer) ?? [])
       .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
@@ -1069,7 +1286,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
   }
   edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
-  edits.push(...filtersEdits(html, source, adjustmentFilters(edit.layers)));
+  edits.push(...filtersEdits(html, source, canvasFilters(edit.layers)));
   return applyEdits(html, edits);
 }
 
@@ -1228,6 +1445,24 @@ function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, strin
   ];
 }
 
+// What a layer's element says about its effects, as drawingAttributes says
+// it; a new layer's are all wanted.
+function effectAttributes(layer: LayerEffects, was?: LayerEffects): [string, string | undefined, boolean][] {
+  const stroke = layer.stroke && strokeValue(layer.stroke);
+  const shadow = layer.shadow && shadowValue(layer.shadow);
+  return [
+    ["data-stroke", stroke, stroke !== (was?.stroke && strokeValue(was.stroke))],
+    ["data-shadow", shadow, shadow !== (was?.shadow && shadowValue(was.shadow))],
+  ];
+}
+
+// A new layer's attributes for its effects.
+function newEffectAttributes(layer: LayerEffects): string[] {
+  return effectAttributes(layer).flatMap(([name, written]) =>
+    written === undefined ? [] : [`${name}="${escapeHtml(written)}"`],
+  );
+}
+
 function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, layer: CanvasImageLayer): string {
   const { html } = writing;
   const element = html.slice(from.start, from.end);
@@ -1239,6 +1474,7 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
     ["data-height", layer.height === undefined ? undefined : String(layer.height), layer.height !== was.height],
+    ...effectAttributes(layer, was),
     ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
@@ -1286,6 +1522,7 @@ function patchText(writing: Writing, from: LayerSource, was: CanvasTextLayer, la
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(layer, was),
     ...typeAttributes(layer, was),
+    ...effectAttributes(layer, was),
     ["style", textStyle(layer, writing.stacks.get(layer) ?? 1, fileFontFamily(layer)), true],
   ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
@@ -1311,6 +1548,7 @@ function patchGroup(writing: Writing, from: LayerSource, was: CanvasGroup, group
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(group, was),
     ["data-isolation", group.isolation === "isolate" ? undefined : group.isolation, group.isolation !== was.isolation],
+    ...effectAttributes(group, was),
     ["style", style || undefined, true],
   ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
@@ -1419,12 +1657,13 @@ function newLayerHtml(
   if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
   if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(`data-isolation="${layer.isolation}"`);
   if (layer.hidden) attributes.push('data-visibility="hidden"');
+  attributes.push(...newEffectAttributes(layer));
   if (layer.kind !== "group") {
-    attributes.push(`style="${layerStyle(layer, stacks.get(layer) ?? 1)}"`);
+    attributes.push(`style="${escapeHtml(layerStyle(layer, stacks.get(layer) ?? 1))}"`);
     return `<li ${attributes.join(" ")}>${imageHtml(derivedSrc(layer.src, canvasPath), layer)}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer));
-  if (style) attributes.push(`style="${style}"`);
+  if (style) attributes.push(`style="${escapeHtml(style)}"`);
   return `<li ${attributes.join(" ")}>${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
 }
 
@@ -1452,6 +1691,7 @@ function newTextHtml(layer: CanvasTextLayer, stacks: Map<CanvasLayer, number>): 
   if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
   if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
   if (layer.hidden) attributes.push('data-visibility="hidden"');
+  attributes.push(...newEffectAttributes(layer));
   const style = textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer));
   attributes.push(`style="${escapeHtml(style)}"`);
   return `<li ${attributes.join(" ")}>${escapeText(layer.text)}</li>`;
@@ -1479,7 +1719,7 @@ export function newCanvasHtml(
   const extent = canvas.infinite ? ' data-extent="infinite"' : "";
   const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}${extent}`;
   const faces = fontFaces(canvas.layers, canvasPath);
-  const filters = adjustmentFilters(canvas.layers);
+  const filters = canvasFilters(canvas.layers);
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <head>

@@ -2,7 +2,7 @@
 // a pane's zoom, a text layer's size. A click on the number selects it to type
 // over and opens the slider; the chevron opens and closes it. Every such field
 // draws from here, so none drifts from the others in look or keys.
-import { el, iconButton } from "./dom.ts";
+import { el, iconButton, scrollParent } from "./dom.ts";
 import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
 
 const RESET_ICON =
@@ -10,6 +10,8 @@ const RESET_ICON =
 
 // A logarithmic slider's steps, end to end.
 const LOG_STEPS = 1000;
+// The room left under a slider scrolled into view.
+const REVEAL_MARGIN = 8;
 
 export interface SliderFieldOptions {
   /** What the field sets, as its name reads: "Opacity". */
@@ -18,7 +20,8 @@ export interface SliderFieldOptions {
   min: number;
   max: number;
   /** Multiplies the value alike for equal travel, for a range spanning
-   * tenfold and more, where a linear slider would crowd its low end. */
+   * tenfold and more, where a linear slider would crowd its low end. From a
+   * minimum of 0 it counts from 1, since no ratio reaches 0. */
   logarithmic?: boolean;
   /** The value Reset returns to. */
   reset: number;
@@ -105,11 +108,14 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
     element.append(createFieldMark(label, options.mark, { start, move, end, click: () => input.focus() }));
   element.append(input, chevron, popover);
 
-  const ratio = Math.log(max / min);
+  const shift = min > 0 ? 0 : 1 - min;
+  const ratio = Math.log((max + shift) / (min + shift));
   const toSlider = (percent: number) =>
-    options.logarithmic ? Math.round((LOG_STEPS * Math.log(percent / min)) / ratio) : Math.round(percent);
+    options.logarithmic
+      ? Math.round((LOG_STEPS * Math.log((percent + shift) / (min + shift))) / ratio)
+      : Math.round(percent);
   const fromSlider = (position: number) =>
-    options.logarithmic ? min * Math.exp((position / LOG_STEPS) * ratio) : position;
+    options.logarithmic ? (min + shift) * Math.exp((position / LOG_STEPS) * ratio) - shift : position;
   slider.min = String(toSlider(min));
   slider.max = String(toSlider(max));
 
@@ -140,6 +146,17 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
     popover.hidden = !open;
     element.classList.toggle("open", open);
     chevron.setAttribute("aria-expanded", String(open));
+    if (open) reveal();
+  }
+
+  // A slider opening past the end of the panel it scrolls in scrolls that
+  // panel, never a clipping ancestor: one with overflow hidden scrolls too,
+  // and nothing would scroll it back.
+  function reveal(): void {
+    const scroller = scrollParent(element);
+    if (!scroller) return;
+    const past = popover.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+    if (past > 0) scroller.scrollTop += past + REVEAL_MARGIN;
   }
   const isOpen = () => popover.hidden === false;
   const close = () => setOpen(false);

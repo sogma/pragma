@@ -34,16 +34,24 @@ export interface TextOutlines {
 /** What a text layer's outlines are laid out from. */
 export type TextSetting = Pick<StackText, "text" | "fonts" | "size" | "lineHeight" | "color" | "align" | "width">;
 
+/** A stroke along the glyphs' outlines: twice its width centered on them
+ * and drawn beneath them for one outside, or its width over them. */
+export interface OutlineStroke {
+  width: number;
+  color: string;
+  position: "outside" | "center";
+}
+
 /** The text's outlines, or undefined when it draws no ink. Rejects when no
  * font it names can be read. */
-export async function textOutlines(setting: TextSetting): Promise<TextOutlines | undefined> {
+export async function textOutlines(setting: TextSetting, stroke?: OutlineStroke): Promise<TextOutlines | undefined> {
   const fontkit = await load();
   const fonts = setting.fonts.flatMap((entry) => {
     const font = readFont(fontkit, entry.data, entry.postscriptName, setting.size);
     return font ? [font] : [];
   });
   if (!fonts.length) throw new Error("None of its fonts could be read.");
-  return outlines(setting, fonts);
+  return outlines(setting, fonts, stroke);
 }
 
 // The name picks a face from a collection only: given with a single font,
@@ -85,7 +93,7 @@ interface Placed {
 // in sixty-fourths of a pixel.
 const FIT = 1 / 64;
 
-function outlines(setting: TextSetting, fonts: Font[]): TextOutlines | undefined {
+function outlines(setting: TextSetting, fonts: Font[], stroke?: OutlineStroke): TextOutlines | undefined {
   const { size } = setting;
   const shape = (line: string) => shapeLine(line, fonts, size);
   const lines = layLines(setting.text, (line) => shape(line).width, setting.width);
@@ -125,16 +133,26 @@ function outlines(setting: TextSetting, fonts: Font[]): TextOutlines | undefined
     }
   });
   if (!placed.length) return undefined;
-  const left = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.left)));
-  const top = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.top)));
-  const width = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.right))) - left;
-  const height = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.bottom))) - top;
-  const paths = placed.map((glyph) => {
-    const scale = number(size / glyph.font.unitsPerEm);
-    const matrix = `${scale} 0 0 -${scale} ${number(glyph.x)} ${number(glyph.y)}`;
-    return `<path transform="matrix(${matrix})" d="${glyph.path}"/>`;
-  });
-  const ink = `<g fill="${setting.color}">${paths.join("")}</g>`;
+  // A miter reaches out to twice the stroke's width at a sharp corner, past
+  // which its join is beveled.
+  const lined = stroke ? (stroke.position === "outside" ? 2 * stroke.width : stroke.width) : 0;
+  const reach = 2 * lined;
+  const left = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.left)) - reach);
+  const top = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.top)) - reach);
+  const width = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.right)) + reach) - left;
+  const height = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.bottom)) + reach) - top;
+  const paths = (stroked: boolean) =>
+    placed.map((glyph) => {
+      const scale = size / glyph.font.unitsPerEm;
+      const matrix = `${number(scale)} 0 0 -${number(scale)} ${number(glyph.x)} ${number(glyph.y)}`;
+      const line = stroked ? ` stroke-width="${number(lined / scale)}"` : "";
+      return `<path transform="matrix(${matrix})" d="${glyph.path}"${line}/>`;
+    });
+  // A browser strokes a run of text whole, then fills it whole, or the other
+  // way round: a glyph's stroke never lies over the fill of one beside it.
+  const fill = `<g fill="${setting.color}">${paths(false).join("")}</g>`;
+  const outline = stroke && `<g fill="none" stroke="${stroke.color}">${paths(true).join("")}</g>`;
+  const ink = !outline ? fill : stroke?.position === "outside" ? outline + fill : fill + outline;
   return {
     left,
     top,

@@ -7,6 +7,7 @@ import {
   type AdjustmentFilter,
   BLEND_MODES,
   type CanvasAdjustmentLayer,
+  type CanvasImageLayer,
   type CanvasLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
@@ -567,6 +568,52 @@ test("draws every blend mode and group alike in the editor, from disk and as its
   };
   agree(await inEditor(page, canvasPath, points, layers.length), "the editor");
   agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
+});
+
+test("draws strokes and shadows alike in the editor, from disk and as its PNG, a group's around what it draws", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/effects.canvas.html`;
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 160, 40));
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 12, 12));
+  const red = (x: number, fields: Partial<CanvasImageLayer> = {}): CanvasImageLayer => ({
+    name: `Red ${x}`,
+    src: "red.png",
+    x,
+    y: 14,
+    opacity: 1,
+    ...fields,
+  });
+  const GREEN: Rgb = [0, 255, 0];
+  const layers: CanvasLayer[] = [
+    red(10, { stroke: { width: 4, color: "#0000ff", position: "outside" } }),
+    red(40, { stroke: { width: 3, color: "#0000ff", position: "inside" } }),
+    red(70, { shadow: { angle: 180, distance: 8, blur: 0, color: "#000000", opacity: 1 } }),
+    {
+      kind: "group",
+      name: "Pair",
+      opacity: 1,
+      isolation: "pass-through",
+      stroke: { width: 3, color: "#00ff00", position: "outside" },
+      layers: [red(110), red(124)],
+    },
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 160, height: 40, layers }, canvasPath));
+  // A stroke's band, the layer within it, a shadow past it, and a group's
+  // stroke outside its first layer and between its two.
+  const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
+  const points = [at(8, 20), at(16, 20), at(41, 20), at(46, 20), at(86, 20), at(75, 20), at(108, 20), at(116, 20)];
+  const wanted: Rgb[] = [BLUE, RED, BLUE, RED, [0, 0, 0], RED, GREEN, RED];
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
 });
 
 test("draws every adjustment alike in the editor, from disk and as its PNG, as far as the nearest isolated group", async ({

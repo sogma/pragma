@@ -14,6 +14,7 @@ import {
   newCanvasHtml,
   type ParsedCanvas,
   parseCanvasFile,
+  shadowOffset,
   stackPositions,
   TEXT_DEFAULTS,
   textName,
@@ -963,6 +964,184 @@ describe("a layer's style", () => {
     expect(layerStyle({ x: 0, y: 2, opacity: 0.5, hidden: true }, 1)).toBe(
       "left: 0px; top: 2px; opacity: 0.5; visibility: hidden; z-index: 1",
     );
+  });
+});
+
+describe("a layer's effects", () => {
+  const page = (li: string) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+  const STROKE = { width: 4, color: "#ffffff", position: "outside" } as const;
+  const SHADOW = { angle: 90, distance: 8, blur: 12, color: "#102030", opacity: 0.5 };
+  const TEXT: CanvasTextLayer = {
+    kind: "text",
+    name: "Title",
+    text: "Sale",
+    x: 0,
+    y: 0,
+    size: 48,
+    lineHeight: 1.2,
+    color: "#000000",
+    align: "left",
+    opacity: 1,
+  };
+
+  it("reads a stroke and a shadow on an image, a text layer and a group, each switched off by a last word", () => {
+    const read = (attributes: string, kind = "") =>
+      parseCanvasFile(page(`<li${kind} data-name="L"${kind ? "" : ' data-src="a.png"'} ${attributes}>Sale</li>`))
+        ?.layers[0];
+    expect(read('data-stroke=" 4  #FFFFFF outside "')).toMatchObject({ stroke: STROKE });
+    expect(read('data-shadow="300 8 0 #102030 .5 hidden"')).toMatchObject({
+      shadow: { angle: 300, distance: 8, blur: 0, color: "#102030", opacity: 0.5, hidden: true },
+    });
+    expect(read('data-stroke="1 #000000 inside hidden"', ' data-kind="text"')).toMatchObject({
+      kind: "text",
+      stroke: { width: 1, color: "#000000", position: "inside", hidden: true },
+    });
+    const grouped = parseCanvasFile(
+      page('<li data-kind="group" data-name="G" data-stroke="250 #000000 center"><ol></ol></li>'),
+    );
+    expect(grouped?.layers[0]).toMatchObject({ kind: "group", stroke: { width: 250, position: "center" } });
+    expect(read("")).not.toHaveProperty("stroke");
+  });
+
+  it("casts a shadow away from its light, each offset a whole pixel, halves away from zero", () => {
+    const at = (angle: number, distance: number) => shadowOffset({ angle, distance });
+    expect([at(90, 8), at(0, 8), at(180, 8), at(270, 8)]).toEqual([
+      { x: 0, y: 8 },
+      { x: -8, y: 0 },
+      { x: 8, y: 0 },
+      { x: 0, y: -8 },
+    ]);
+    expect([at(45, 10), at(60, 1), at(120, 5), at(30, 3), at(0, 0)]).toEqual([
+      { x: -7, y: 7 },
+      { x: -1, y: 1 },
+      { x: 3, y: 4 },
+      { x: -3, y: 2 },
+      { x: 0, y: 0 },
+    ]);
+  });
+
+  it("opens read-only for an effect it can't draw, or one on an adjustment", () => {
+    const refused = (attribute: string, value: string) =>
+      parseCanvasFile(page(`<li data-name="L" data-src="a.png" ${attribute}="${value}"></li>`))?.readOnly;
+    for (const value of [
+      "0 #000000 outside",
+      "251 #000000 outside",
+      "4 #000 outside",
+      "4 #000000 around",
+      "4 #000000",
+    ]) {
+      expect(refused("data-stroke", value)).toBe(
+        `Layer "L" sets data-stroke to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+    for (const value of [
+      "360 8 2 #000000 0.5",
+      "-90 8 2 #000000 0.5",
+      "90 251 2 #000000 0.5",
+      "90 -8 2 #000000 0.5",
+      "90 8 251 #000000 0.5",
+      "90 8 1.5 #000000 0.5",
+      "90 8 2 #000000 1.5",
+      "90 8 2 #000000 0.5 off",
+    ]) {
+      expect(refused("data-shadow", value)).toBe(
+        `Layer "L" sets data-shadow to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+    expect(
+      parseCanvasFile(
+        page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-stroke="4 #000000 outside"></li>'),
+      )?.readOnly,
+    ).toBe('Layer "A" uses data-stroke, which this version of Pragma can\'t draw.');
+  });
+
+  it("writes an image's effects as data-* and a filter, its stroke's in the filters block, reading back as written", () => {
+    const html = newCanvasHtml(
+      { width: 900, height: 1200, layers: [{ ...BOTTLE, stroke: STROKE, shadow: SHADOW }] },
+      PATH,
+    );
+    expect(html).toContain(
+      'data-opacity="0.6" data-stroke="4 #ffffff outside" data-shadow="90 8 12 #102030 0.5" style="left: 270px; top: 300px; filter: url(\'#stroke-outside-4-ffffff\') drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5)); opacity: 0.6; z-index: 1">',
+    );
+    expect(html).toContain(
+      '<filter id="stroke-outside-4-ffffff" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="4" result="band"/><feColorMatrix in="band" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0" result="stroke"/><feMerge><feMergeNode in="stroke"/><feMergeNode in="SourceGraphic"/></feMerge></filter>',
+    );
+    expect(parseCanvasFile(html)?.layers).toEqual([{ ...BOTTLE, stroke: STROKE, shadow: SHADOW, key: 0 }]);
+  });
+
+  it("grows, shrinks or both the coverage by a stroke's width, over the layer but outside", () => {
+    const filters = (position: "center" | "inside", width: number) =>
+      made([{ ...BEACH, stroke: { width, color: "#000000", position } }]).html.match(/<filter [\s\S]*?<\/filter>/)?.[0];
+    expect(filters("inside", 3)).toContain(
+      '<feMorphology in="SourceAlpha" operator="erode" radius="3" result="shrunk"/><feComposite in="SourceAlpha" in2="shrunk" operator="out" result="band"/>',
+    );
+    expect(filters("inside", 3)).toContain('<feMergeNode in="SourceGraphic"/><feMergeNode in="stroke"/>');
+    expect(filters("center", 5)).toContain(
+      '<feMorphology in="SourceAlpha" operator="dilate" radius="3" result="grown"/><feMorphology in="SourceAlpha" operator="erode" radius="2" result="shrunk"/><feComposite in="grown" in2="shrunk" operator="out" result="band"/>',
+    );
+    expect(filters("center", 1)).toContain(
+      '<feMorphology in="SourceAlpha" operator="dilate" radius="1" result="grown"/><feComposite in="grown" in2="SourceAlpha" operator="out" result="band"/>',
+    );
+  });
+
+  it("strokes text outside or centered as its own stroke, and inside through a filter", () => {
+    const style = (position: "outside" | "center" | "inside") =>
+      textStyle({ ...TEXT, stroke: { width: 3, color: "#ff0000", position } }, 1, "sans-serif");
+    expect(style("outside")).toContain(
+      "text-align: left; -webkit-text-stroke: 6px #ff0000; paint-order: stroke fill; z-index: 1",
+    );
+    expect(style("center")).toContain("text-align: left; -webkit-text-stroke: 3px #ff0000; z-index: 1");
+    expect(style("inside")).toContain("text-align: left; filter: url('#stroke-inside-3-ff0000'); z-index: 1");
+    expect(made([{ ...TEXT, stroke: { width: 3, color: "#ff0000", position: "outside" } }]).html).not.toContain(
+      'data-role="filters"',
+    );
+  });
+
+  it("draws nothing for an effect switched off, and keeps it", () => {
+    const off = { ...BEACH, stroke: { ...STROKE, hidden: true }, shadow: { ...SHADOW, hidden: true } };
+    const html = newCanvasHtml({ width: 900, height: 1200, layers: [off] }, PATH);
+    expect(html).toContain(
+      'data-stroke="4 #ffffff outside hidden" data-shadow="90 8 12 #102030 0.5 hidden" style="left: 0px; top: 0px; z-index: 1"',
+    );
+    expect(html).not.toContain('data-role="filters"');
+    expect(parseCanvasFile(html)?.layers[0]).toEqual({ ...off, key: 0 });
+  });
+
+  it("patches an effect added, changed and removed, the rest of the element as written", () => {
+    const canvas = made([BEACH]);
+    const size = { width: 900, height: 1200 };
+    const stroked = writeCanvas(
+      canvas,
+      { ...size, layers: [{ ...canvas.layers[0], stroke: STROKE } as CanvasLayer] },
+      PATH,
+    );
+    expect(lineDiff(canvas.html, stroked.replace(/\n {2}<svg[\s\S]*<\/svg>/, ""))).toEqual([
+      [
+        '    <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>',
+        '    <li data-name="Background" data-src="generated/beach-04.png" data-stroke="4 #ffffff outside" style="left: 0px; top: 0px; filter: url(\'#stroke-outside-4-ffffff\'); z-index: 1"><img src="generated/beach-04.png" alt=""></li>',
+      ],
+    ]);
+    const read = parseCanvasFile(stroked);
+    if (!read) throw new Error("not a canvas");
+    const wider = { ...read.layers[0], stroke: { ...STROKE, width: 6 } } as CanvasLayer;
+    const changed = writeCanvas(read, { ...size, layers: [wider] }, PATH);
+    expect(changed).toContain('data-stroke="6 #ffffff outside"');
+    expect(changed).toContain('<filter id="stroke-outside-6-ffffff"');
+    expect(changed).not.toContain("stroke-outside-4");
+    const removed = { ...read.layers[0], stroke: undefined } as CanvasLayer;
+    expect(writeCanvas(read, { ...size, layers: [removed] }, PATH)).toBe(canvas.html);
+  });
+
+  it("isolates a group it draws on, whose filter bounds an adjustment's backdrop in place of opacity(1)", () => {
+    const shaded = group([SHADE], { isolation: "pass-through", shadow: SHADOW });
+    expect(groupStyle(shaded, 2)).toBe("filter: drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5)); z-index: 2");
+    expect(groupStyle({ ...shaded, shadow: { ...SHADOW, hidden: true } }, undefined)).toBe("");
+    const adjusted = group([{ kind: "adjustment", name: "A", filter: "invert", amount: 100, opacity: 1 }, SHADE], {
+      stroke: STROKE,
+    });
+    expect(groupStyle(adjusted, 2)).toBe("filter: url('#stroke-outside-4-ffffff'); z-index: 2");
+    expect(stackPositions([shaded, BEACH]).get(shaded)).toBe(2);
   });
 });
 

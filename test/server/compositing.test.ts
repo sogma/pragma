@@ -216,3 +216,120 @@ describe("a LUT adjustment", () => {
     expect(look).toEqual([95, 95, 95, 255]);
   });
 });
+
+describe("a layer's effects", () => {
+  const RED = [255, 0, 0, 255];
+  const BLUE = "#0000ff";
+  const block = (size: number, x: number, y: number, fields: Partial<PixelLayer> = {}): PixelLayer => ({
+    pixels: solid(RED, size, size),
+    x,
+    y,
+    opacity: 1,
+    ...fields,
+  });
+  // Each pixel's color as a letter, row by row: r red, b blue, k black at
+  // any coverage, . clear.
+  const drawn = async (width: number, height: number, layers: (PixelLayer | PixelGroup)[]) => {
+    const data = await composite(width, height, layers);
+    return Array.from({ length: height }, (_, y) =>
+      Array.from({ length: width }, (_, x) => {
+        const [r, g, b, a] = data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4);
+        if (a === 0) return ".";
+        return r === 255 && g === 0 && b === 0
+          ? "r"
+          : r === 0 && g === 0 && b === 255
+            ? "b"
+            : r + g + b === 0
+              ? "k"
+              : "?";
+      }).join(""),
+    );
+  };
+  const stroke = (width: number, position: "outside" | "center" | "inside") => ({
+    stroke: { width, color: BLUE, position },
+  });
+
+  it("strokes outside the layer's edge beneath it, and inside or centered on it over it, on a square", async () => {
+    expect(await drawn(6, 6, [block(2, 2, 2, { effects: stroke(1, "outside") })])).toEqual([
+      "......",
+      ".bbbb.",
+      ".brrb.",
+      ".brrb.",
+      ".bbbb.",
+      "......",
+    ]);
+    expect(await drawn(6, 6, [block(4, 1, 1, { effects: stroke(1, "inside") })])).toEqual([
+      "......",
+      ".bbbb.",
+      ".brrb.",
+      ".brrb.",
+      ".bbbb.",
+      "......",
+    ]);
+    expect(await drawn(6, 6, [block(4, 1, 1, { effects: stroke(2, "center") })])).toEqual([
+      "bbbbbb",
+      "bbbbbb",
+      "bbrrbb",
+      "bbrrbb",
+      "bbbbbb",
+      "bbbbbb",
+    ]);
+  });
+
+  it("lays a shadow beneath the layer and its stroke, moved and at its opacity", async () => {
+    const shadow = { x: 2, y: 1, blur: 0, color: "#000000", opacity: 0.4 };
+    const data = await composite(5, 4, [block(2, 0, 0, { effects: { ...stroke(1, "outside"), shadow } })]);
+    const at = (x: number, y: number) => [...data.subarray((y * 5 + x) * 4, (y * 5 + x) * 4 + 4)];
+    expect(at(0, 0)).toEqual(RED);
+    expect(at(2, 0)).toEqual([0, 0, 255, 255]);
+    expect(at(4, 3)).toEqual([0, 0, 0, 102]);
+    expect(at(0, 3)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("blurs a shadow evenly each way, keeping its coverage", async () => {
+    // A white dot whose shadow, beneath it, spreads round it.
+    const shadow = { x: 0, y: 0, blur: 3, color: "#000000", opacity: 1 };
+    const dot: PixelLayer = { pixels: solid([255, 255, 255, 255]), x: 10, y: 10, opacity: 1, effects: { shadow } };
+    const data = await composite(21, 21, [dot]);
+    const alpha = (x: number, y: number) => (x === 10 && y === 10 ? 0 : data[(y * 21 + x) * 4 + 3]);
+    let total = 0;
+    for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) total += alpha(x, y);
+    expect(Math.abs(total - 255)).toBeLessThan(20);
+    for (const step of [1, 3, 6]) {
+      expect(alpha(10 + step, 10)).toBe(alpha(10 - step, 10));
+      expect(alpha(10, 10 + step)).toBe(alpha(10, 10 - step));
+    }
+    expect(alpha(11, 10)).toBeGreaterThan(alpha(14, 10));
+  });
+
+  it("draws a group's effects around what it draws, as one picture", async () => {
+    const pair: PixelGroup = {
+      kind: "group",
+      isolated: false,
+      opacity: 1,
+      effects: stroke(1, "outside"),
+      layers: [block(1, 1, 1), block(1, 4, 1)],
+    };
+    expect(await drawn(6, 3, [pair])).toEqual(["bbbbbb", "brbbrb", "bbbbbb"]);
+  });
+
+  it("counts a layer's effects in its isolated group's size, and reads past the canvas for a group's own", async () => {
+    const isolated: PixelGroup = {
+      kind: "group",
+      isolated: true,
+      opacity: 1,
+      layers: [block(1, 1, 1, { effects: stroke(1, "outside") })],
+    };
+    expect(await drawn(3, 3, [isolated])).toEqual(["bbb", "brb", "bbb"]);
+    const shadow = { x: 4, y: 0, blur: 0, color: "#000000", opacity: 1 };
+    expect(await drawn(3, 1, [block(1, -3, 0, { effects: { shadow } })])).toEqual([".k."]);
+    const thrown: PixelGroup = {
+      kind: "group",
+      isolated: true,
+      opacity: 1,
+      effects: { shadow },
+      layers: [block(1, -3, 0)],
+    };
+    expect(await drawn(3, 1, [thrown])).toEqual([".k."]);
+  });
+});

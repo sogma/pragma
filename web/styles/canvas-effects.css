@@ -1,0 +1,106 @@
+/* A canvas layer's Effects section in the Layers tab
+   (web/lib/canvasEffects.ts): a row per effect added, its name,
+   trash and switch over the fields it shows while switched on, each field
+   labeled inside its box as a text layer's are. */
+.canvas-effects {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.canvas-effects-head {
+  padding: 0;
+}
+
+.canvas-effects-body,
+.canvas-effect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-effect-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.canvas-effect-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-effect-remove {
+  width: 24px;
+  height: 24px;
+}
+
+.canvas-effect-remove-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-trash) center / contain no-repeat;
+}
+
+.canvas-effect-fields {
+  display: grid;
+  gap: 8px 6px;
+}
+
+.canvas-effect-stroke {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+/* Color, opacity and blur over angle and distance, which sit under the
+   two fields. */
+.canvas-effect-shadow {
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* The track takes the row's height, not its own 28px. */
+.canvas-effect-stroke .segmented-option {
+  height: auto;
+}
+
+/* Each slider field fills its column. One in the middle column opens
+   rightward: from the column's end it would run out past the panel's left
+   edge. */
+.canvas-effect-fields .slider-field-input {
+  flex: 1;
+  width: 0;
+}
+
+.canvas-effect-rightward .slider-field-popover {
+  right: auto;
+  left: -1px;
+}
+
+.canvas-stroke-outside {
+  --segmented-icon: var(--icon-stroke-outside);
+}
+
+.canvas-stroke-center {
+  --segmented-icon: var(--icon-stroke-center);
+}
+
+.canvas-stroke-inside {
+  --segmented-icon: var(--icon-stroke-inside);
+}
+
+/* A layer row's mark for the effects its layer draws, before its details,
+   which it pushes to the row's end in their place. */
+.canvas-layer-fx {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--small-font-size);
+  font-style: italic;
+  font-weight: 600;
+}
+
+.canvas-layer-fx + .canvas-layer-detail {
+  margin-left: 0;
+}

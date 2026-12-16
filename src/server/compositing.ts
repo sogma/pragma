@@ -6,7 +6,7 @@
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
-import type { BlendMode } from "../protocol/canvasFile.ts";
+import { type BlendMode, rgbOf, type StrokePosition } from "../protocol/canvasFile.ts";
 import type { Lut } from "../protocol/lutFile.ts";
 
 /** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
@@ -14,6 +14,14 @@ export interface Pixels {
   width: number;
   height: number;
   data: Uint8Array;
+}
+
+/** What a layer draws around its pixels, before it blends: a stroke along
+ * their edge, then a shadow of them and the stroke beneath both, each
+ * `#rrggbb`. A shadow's blur is a Gaussian's standard deviation. */
+export interface Effects {
+  stroke?: { width: number; color: string; position: StrokePosition };
+  shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
 /** Pixels drawn with their top left corner at `x`, `y`. */
@@ -24,15 +32,17 @@ export interface PixelLayer {
   y: number;
   opacity: number;
   blend?: BlendMode;
+  effects?: Effects;
 }
 
-/** Layers drawn as one picture first when `isolated`; otherwise each over
- * what lies beneath the group. */
+/** Layers drawn as one picture first when `isolated`, which a group with
+ * effects always is; otherwise each over what lies beneath the group. */
 export interface PixelGroup {
   kind: "group";
   isolated: boolean;
   opacity: number;
   blend?: BlendMode;
+  effects?: Effects;
   layers: readonly PixelNode[];
 }
 
@@ -58,7 +68,8 @@ interface Surface extends Pixels {
   top: number;
 }
 
-interface Rect {
+/** A box in canvas pixels, its right and bottom edges excluded. */
+export interface Rect {
   left: number;
   top: number;
   right: number;
@@ -86,21 +97,26 @@ async function paint(surface: Surface, layers: readonly PixelNode[]): Promise<vo
       continue;
     }
     if (node.kind !== "group") {
-      await blendOnto(surface, node.pixels, node.x, node.y, node.opacity, node.blend ?? "normal");
+      const drawn = node.effects ? await withEffects(node, node.effects, surfaceRect(surface)) : node;
+      if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
       continue;
     }
-    if (!node.isolated) {
+    if (!node.isolated && !node.effects) {
       await paint(surface, node.layers);
       continue;
     }
-    // Only as large as what the group draws, within the surface.
-    const reach = clip(boundsOf(node.layers), surfaceRect(surface));
+    // Only as large as what the group draws, within what its effects read
+    // of it for the surface.
+    const within = node.effects ? grow(surfaceRect(surface), effectNeeds(node.effects)) : surfaceRect(surface);
+    const reach = clip(boundsOf(node.layers), within);
     if (!reach) continue;
     const width = reach.right - reach.left;
     const height = reach.bottom - reach.top;
     const own = { width, height, left: reach.left, top: reach.top, data: new Uint8Array(width * height * 4) };
     await paint(own, node.layers);
-    await blendOnto(surface, own, own.left, own.top, node.opacity, node.blend ?? "normal");
+    const placed = { pixels: own, x: own.left, y: own.top };
+    const drawn = node.effects ? await withEffects(placed, node.effects, surfaceRect(surface)) : placed;
+    if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
   }
 }
 
@@ -117,21 +133,47 @@ function boundsOf(layers: readonly PixelNode[]): Rect | undefined {
   let bounds: Rect | undefined;
   for (const node of layers) {
     if (node.kind === "adjustment") continue;
-    const rect =
-      node.kind === "group"
-        ? boundsOf(node.layers)
-        : { left: node.x, top: node.y, right: node.x + node.pixels.width, bottom: node.y + node.pixels.height };
-    if (!rect) continue;
-    bounds = bounds
-      ? {
-          left: Math.min(bounds.left, rect.left),
-          top: Math.min(bounds.top, rect.top),
-          right: Math.max(bounds.right, rect.right),
-          bottom: Math.max(bounds.bottom, rect.bottom),
-        }
-      : rect;
+    const own = node.kind === "group" ? boundsOf(node.layers) : rectOf(node);
+    const rect = own && node.effects ? grow(own, effectReach(node.effects)) : own;
+    if (rect) bounds = union(bounds, rect);
   }
   return bounds;
+}
+
+function rectOf(placed: Placed): Rect {
+  return {
+    left: placed.x,
+    top: placed.y,
+    right: placed.x + placed.pixels.width,
+    bottom: placed.y + placed.pixels.height,
+  };
+}
+
+function union(a: Rect | undefined, b: Rect): Rect {
+  if (!a) return b;
+  return {
+    left: Math.min(a.left, b.left),
+    top: Math.min(a.top, b.top),
+    right: Math.max(a.right, b.right),
+    bottom: Math.max(a.bottom, b.bottom),
+  };
+}
+
+/** How far past a box each way. */
+export interface Margins {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export function grow(rect: Rect, by: Margins): Rect {
+  return {
+    left: rect.left - by.left,
+    top: rect.top - by.top,
+    right: rect.right + by.right,
+    bottom: rect.bottom + by.bottom,
+  };
 }
 
 function clip(rect: Rect | undefined, within: Rect): Rect | undefined {
@@ -427,3 +469,315 @@ function lookUp(lut: Lut): Recolor {
 }
 
 const lerp = (from: number, to: number, share: number) => from + (to - from) * share;
+
+// ---- Effects, as a browser draws the filters the file derives ----
+
+/** Pixels with their top left corner at `x`, `y`. */
+interface Placed {
+  pixels: Pixels;
+  x: number;
+  y: number;
+}
+
+const even = (n: number): Margins => ({ left: n, top: n, right: n, bottom: n });
+const shift = (rect: Rect, x: number, y: number): Rect => ({
+  left: rect.left + x,
+  top: rect.top + y,
+  right: rect.right + x,
+  bottom: rect.bottom + y,
+});
+
+// How far a stroke draws past the layer's edge, and how far it reads past
+// each pixel it draws: a centered one grows the coverage by half its width,
+// rounded up, and shrinks it by the rest.
+function strokeOut(stroke: Effects["stroke"]): number {
+  if (!stroke || stroke.position === "inside") return 0;
+  return stroke.position === "outside" ? stroke.width : Math.ceil(stroke.width / 2);
+}
+function strokeReads(stroke: Effects["stroke"]): number {
+  if (!stroke) return 0;
+  return stroke.position === "center" ? Math.ceil(stroke.width / 2) : stroke.width;
+}
+
+// The three box blurs W3C Filter Effects Level 1 puts in place of a
+// Gaussian, each as how far it reaches before and after the pixel it sets.
+// A browser draws them at every deviation from 1, where the specification
+// allows the Gaussian itself below 2.
+function boxes(blur: number): [number, number][] {
+  const d = Math.floor((blur * 3 * Math.sqrt(2 * Math.PI)) / 4 + 0.5);
+  const half = Math.floor(d / 2);
+  if (d % 2 === 1)
+    return [
+      [half, half],
+      [half, half],
+      [half, half],
+    ];
+  return [
+    [half, half - 1],
+    [half - 1, half],
+    [half, half],
+  ];
+}
+
+function blurReach(blur: number): number {
+  if (blur <= 0) return 0;
+  return boxes(blur).reduce((sum, [before, after]) => sum + Math.max(before, after), 0);
+}
+
+/** How far a layer's effects draw past its pixels, each way. */
+export function effectReach(effects: Effects): Margins {
+  const out = strokeOut(effects.stroke);
+  const { shadow } = effects;
+  if (!shadow) return even(out);
+  const spread = out + blurReach(shadow.blur);
+  return {
+    left: Math.max(out, spread - shadow.x),
+    top: Math.max(out, spread - shadow.y),
+    right: Math.max(out, spread + shadow.x),
+    bottom: Math.max(out, spread + shadow.y),
+  };
+}
+
+/** How far past a box a layer's effects read its pixels to draw the part
+ * of the layer in that box, each way. */
+export function effectNeeds(effects: Effects): Margins {
+  const reads = strokeReads(effects.stroke);
+  const { shadow } = effects;
+  if (!shadow) return even(reads);
+  const spread = blurReach(shadow.blur);
+  return {
+    left: reads + Math.max(0, spread + shadow.x),
+    top: reads + Math.max(0, spread + shadow.y),
+    right: reads + Math.max(0, spread - shadow.x),
+    bottom: reads + Math.max(0, spread - shadow.y),
+  };
+}
+
+// The layer with its stroke, then its shadow beneath both: the part in
+// `within`, which the stroke is drawn for where the shadow reads it too.
+async function withEffects(layer: Placed, effects: Effects, within: Rect): Promise<Placed | undefined> {
+  const own = rectOf(layer);
+  const area = clip(grow(own, effectReach(effects)), within);
+  if (!area) return undefined;
+  const { stroke, shadow } = effects;
+  let stroked = layer;
+  if (stroke) {
+    const read = shadow ? union(area, grow(shift(area, -shadow.x, -shadow.y), even(blurReach(shadow.blur)))) : area;
+    const span = clip(read, grow(own, even(strokeOut(stroke))));
+    if (span) stroked = await withStroke(layer, stroke, span);
+  }
+  return shadow ? await withShadow(stroked, shadow, area) : stroked;
+}
+
+// The layer's alpha over `field`, clear where the layer isn't.
+function coverage(layer: Placed, field: Rect): Uint8Array {
+  const width = field.right - field.left;
+  const alpha = new Uint8Array(width * (field.bottom - field.top));
+  const reach = clip(rectOf(layer), field);
+  if (!reach) return alpha;
+  const { data, width: stride } = layer.pixels;
+  for (let y = reach.top; y < reach.bottom; y++) {
+    let from = ((y - layer.y) * stride + (reach.left - layer.x)) * 4 + 3;
+    let to = (y - field.top) * width + (reach.left - field.left);
+    for (let x = reach.left; x < reach.right; x++, from += 4) alpha[to++] = data[from];
+  }
+  return alpha;
+}
+
+// The layer's pixel at canvas `x`, `y` into `out`, clear outside it.
+function pixelAt(layer: Placed, x: number, y: number, out: Uint8Array): void {
+  const { width, height, data } = layer.pixels;
+  const column = x - layer.x;
+  const row = y - layer.y;
+  if (column < 0 || row < 0 || column >= width || row >= height) {
+    out.fill(0);
+    return;
+  }
+  const at = (row * width + column) * 4;
+  out[0] = data[at];
+  out[1] = data[at + 1];
+  out[2] = data[at + 2];
+  out[3] = data[at + 3];
+}
+
+// `top` over `bottom`, both unpremultiplied, written into `to` at `at`.
+function over(top: Uint8Array, bottom: Uint8Array, to: Uint8Array, at: number): void {
+  const at1 = UNIT[top[3]];
+  if (at1 === 1 || bottom[3] === 0) {
+    to.set(top, at);
+    return;
+  }
+  if (at1 === 0) {
+    to.set(bottom, at);
+    return;
+  }
+  const ab = UNIT[bottom[3]] * (1 - at1);
+  const ao = at1 + ab;
+  for (let c = 0; c < 3; c++) to[at + c] = Math.round((top[c] * at1 + bottom[c] * ab) / ao);
+  to[at + 3] = Math.round(ao * 255);
+}
+
+// The stroke's band of coverage in its color, beneath the layer outside its
+// edge and over it otherwise, drawn over `span`.
+async function withStroke(layer: Placed, stroke: NonNullable<Effects["stroke"]>, span: Rect): Promise<Placed> {
+  const field = grow(span, even(strokeReads(stroke)));
+  const width = field.right - field.left;
+  const height = field.bottom - field.top;
+  const alpha = coverage(layer, field);
+  const inner = Math.floor(stroke.width / 2);
+  const band =
+    stroke.position === "outside"
+      ? await morph(alpha, width, height, stroke.width, true)
+      : stroke.position === "inside"
+        ? without(alpha, await morph(alpha, width, height, stroke.width, false))
+        : without(
+            await morph(alpha, width, height, Math.ceil(stroke.width / 2), true),
+            inner ? await morph(alpha, width, height, inner, false) : alpha,
+          );
+  const [r, g, b] = rgbOf(stroke.color);
+  const ink = Uint8Array.of(r, g, b, 0);
+  const own = new Uint8Array(4);
+  const spanWidth = span.right - span.left;
+  const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
+  const under = stroke.position === "outside";
+  let to = 0;
+  for (let y = span.top; y < span.bottom; y++) {
+    if (y > span.top && to % (SLICE * 4) < spanWidth * 4) await handBack();
+    for (let x = span.left; x < span.right; x++, to += 4) {
+      ink[3] = band[(y - field.top) * width + (x - field.left)];
+      pixelAt(layer, x, y, own);
+      if (under) over(own, ink, data, to);
+      else over(ink, own, data, to);
+    }
+  }
+  return { pixels: { width: spanWidth, height: span.bottom - span.top, data }, x: span.left, y: span.top };
+}
+
+// A coverage `from`, clear where `by` covers: SVG's `out` on two alphas.
+function without(from: Uint8Array, by: Uint8Array): Uint8Array {
+  const out = new Uint8Array(from.length);
+  for (let i = 0; i < from.length; i++) out[i] = Math.round((from[i] * (255 - by[i])) / 255);
+  return out;
+}
+
+// The layer over its shadow, drawn over `area`: its coverage blurred, moved
+// and in the shadow's color at its opacity.
+async function withShadow(layer: Placed, shadow: NonNullable<Effects["shadow"]>, area: Rect): Promise<Placed> {
+  const reach = blurReach(shadow.blur);
+  const field = clip(grow(shift(area, -shadow.x, -shadow.y), even(reach)), grow(rectOf(layer), even(reach)));
+  const width = field ? field.right - field.left : 0;
+  const height = field ? field.bottom - field.top : 0;
+  const blurred = field ? await gaussian(coverage(layer, field), width, height, shadow.blur) : new Float32Array();
+  const [r, g, b] = rgbOf(shadow.color);
+  const ink = Uint8Array.of(r, g, b, 0);
+  const own = new Uint8Array(4);
+  const areaWidth = area.right - area.left;
+  const data = new Uint8Array(areaWidth * (area.bottom - area.top) * 4);
+  let to = 0;
+  for (let y = area.top; y < area.bottom; y++) {
+    if (y > area.top && to % (SLICE * 4) < areaWidth * 4) await handBack();
+    const row = y - shadow.y - (field?.top ?? 0);
+    for (let x = area.left; x < area.right; x++, to += 4) {
+      const column = x - shadow.x - (field?.left ?? 0);
+      const inside = field && row >= 0 && row < height && column >= 0 && column < width;
+      ink[3] = inside ? Math.round(blurred[row * width + column] * shadow.opacity) : 0;
+      pixelAt(layer, x, y, own);
+      over(own, ink, data, to);
+    }
+  }
+  return { pixels: { width: areaWidth, height: area.bottom - area.top, data }, x: area.left, y: area.top };
+}
+
+// A coverage grown, or shrunk, by the largest, or smallest, value within
+// `radius` pixels each way: a square, as SVG's feMorphology takes it, clear
+// past the edges. Each line runs in time apart from the radius (van Herk and
+// Gil-Werman).
+async function morph(alpha: Uint8Array, width: number, height: number, radius: number, grows: boolean) {
+  const out = new Uint8Array(alpha.length);
+  const longest = Math.max(width, height);
+  const line = new Uint8Array(longest);
+  const result = new Uint8Array(longest);
+  const ahead = new Uint8Array(longest + 2 * radius);
+  const behind = new Uint8Array(longest + 2 * radius);
+  const pass = (n: number) => slide(line, n, radius, grows, result, ahead, behind);
+  for (let y = 0; y < height; y++) {
+    if (y > 0 && (y * width) % SLICE < width) await handBack();
+    line.set(alpha.subarray(y * width, (y + 1) * width));
+    pass(width);
+    out.set(result.subarray(0, width), y * width);
+  }
+  for (let x = 0; x < width; x++) {
+    if (x > 0 && (x * height) % SLICE < height) await handBack();
+    for (let y = 0; y < height; y++) line[y] = out[y * width + x];
+    pass(height);
+    for (let y = 0; y < height; y++) out[y * width + x] = result[y];
+  }
+  return out;
+}
+
+// Each of a line's first `n` values set to the largest, or smallest, within
+// `radius` of it, through the line padded clear on both sides and cut into
+// blocks a window wide: a window's value is one block's run from its start
+// to the window's and the next block's run from the window's end back.
+function slide(
+  line: Uint8Array,
+  n: number,
+  radius: number,
+  grows: boolean,
+  out: Uint8Array,
+  ahead: Uint8Array,
+  behind: Uint8Array,
+): void {
+  const window = 2 * radius + 1;
+  const length = n + 2 * radius;
+  const at = (t: number) => (t >= radius && t < radius + n ? line[t - radius] : 0);
+  const pick = grows ? Math.max : Math.min;
+  for (let t = 0; t < length; t++) ahead[t] = t % window === 0 ? at(t) : pick(ahead[t - 1], at(t));
+  for (let t = length - 1; t >= 0; t--) {
+    behind[t] = t % window === window - 1 || t === length - 1 ? at(t) : pick(behind[t + 1], at(t));
+  }
+  for (let i = 0; i < n; i++) out[i] = pick(behind[i], ahead[i + window - 1]);
+}
+
+// A coverage blurred, as values from 0 to 255: along each row, then each
+// column, by the three box blurs.
+async function gaussian(alpha: Uint8Array, width: number, height: number, blur: number): Promise<Float32Array> {
+  const plane = Float32Array.from(alpha);
+  if (blur <= 0) return plane;
+  const passes = boxes(blur);
+  const longest = Math.max(width, height);
+  const line = new Float32Array(longest);
+  const spare = new Float32Array(longest);
+  const run = (n: number) => {
+    for (const [before, after] of passes) {
+      boxLine(line, spare, n, before, after);
+      line.set(spare.subarray(0, n));
+    }
+  };
+  for (let y = 0; y < height; y++) {
+    if (y > 0 && (y * width) % SLICE < width) await handBack();
+    line.set(plane.subarray(y * width, (y + 1) * width));
+    run(width);
+    plane.set(line.subarray(0, width), y * width);
+  }
+  for (let x = 0; x < width; x++) {
+    if (x > 0 && (x * height) % SLICE < height) await handBack();
+    for (let y = 0; y < height; y++) line[y] = plane[y * width + x];
+    run(height);
+    for (let y = 0; y < height; y++) plane[y * width + x] = line[y];
+  }
+  return plane;
+}
+
+// The mean of the values from `before` ahead of each to `after` past it,
+// clear past the line's ends.
+function boxLine(from: Float32Array, to: Float32Array, n: number, before: number, after: number): void {
+  const size = before + after + 1;
+  let sum = 0;
+  for (let j = 0; j <= Math.min(after, n - 1); j++) sum += from[j];
+  for (let i = 0; i < n; i++) {
+    to[i] = sum / size;
+    if (i + after + 1 < n) sum += from[i + after + 1];
+    if (i - before >= 0) sum -= from[i - before];
+  }
+}

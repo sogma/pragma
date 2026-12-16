@@ -2567,3 +2567,154 @@ describe("a drag on the stage", () => {
     expect(covers()).toEqual({ left: "", top: "", width: "60px", height: "50px" });
   });
 });
+
+describe("layer effects", () => {
+  type Pane = ReturnType<typeof setup>["pane"];
+  interface Row {
+    label: string;
+    run(): void;
+    disabled?(): boolean;
+  }
+  const section = (pane: Pane) => pane.layers?.querySelector<HTMLElement>(".canvas-effects");
+  const shown = (pane: Pane) => section(pane)?.hidden === false;
+  const control = <T extends HTMLElement>(pane: Pane, label: string) => {
+    const found = section(pane)?.querySelector<T>(`[aria-label="${label}"]`);
+    if (!found) throw new Error(`no ${label}`);
+    return found;
+  };
+  const added = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
+    control<HTMLButtonElement>(pane, "Add an effect").click();
+    return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+  };
+  const add = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) =>
+    added(pane, deps)
+      .find((item) => item.label === label)
+      ?.run();
+  const enter = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
+  const listed = (pane: Pane) =>
+    [...(section(pane)?.querySelectorAll<HTMLElement>(".canvas-effect") ?? [])]
+      .filter((effect) => !effect.hidden)
+      .map((effect) => effect.querySelector(".canvas-effect-name")?.textContent);
+  const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
+
+  it("lists an effect once added from its +, one of each, and marks the layer's row", async () => {
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    expect(section(pane)?.hidden).toBe(false);
+    expect(listed(pane)).toEqual([]);
+    add(pane, deps, "Stroke");
+    expect(saved()).toContain('data-stroke="3 #000000 outside"');
+    expect(stage()[0].getAttribute("style")).toContain("filter: url('#stroke-outside-3-000000')");
+    expect(pane.element.querySelector("filter#stroke-outside-3-000000")).not.toBeNull();
+    expect(listed(pane)).toEqual(["Stroke"]);
+    expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
+      ["Stroke", true],
+      ["Shadow", false],
+    ]);
+    add(pane, deps, "Shadow");
+    expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
+    expect(listed(pane)).toEqual(["Stroke", "Shadow"]);
+    const mark = pane.layers?.querySelector<HTMLElement>(".canvas-layer-row .canvas-layer-fx");
+    expect(mark?.textContent).toBe("fx");
+    expect(mark?.dataset.tooltip).toBe("Stroke and Shadow");
+  });
+
+  it("switches an effect off, keeping it and hiding its fields, and takes it away from its trash", async () => {
+    const shaded = { ...TOP, shadow: SHADOW };
+    const { open, pane, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [shaded, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    const fields = () => section(pane)?.querySelector<HTMLElement>(".canvas-effect-shadow");
+    expect(fields()?.hidden).toBe(false);
+    control<HTMLButtonElement>(pane, "Shadow").click();
+    expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5 hidden"');
+    expect(stage()[0].getAttribute("style")).not.toContain("drop-shadow");
+    expect(control<HTMLButtonElement>(pane, "Shadow").getAttribute("aria-checked")).toBe("false");
+    expect(fields()?.hidden).toBe(true);
+    expect(pane.layers?.querySelector(".canvas-layer-fx")).toBeNull();
+    control<HTMLButtonElement>(pane, "Shadow").click();
+    expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
+    control<HTMLButtonElement>(pane, "Remove the shadow").click();
+    expect(saved()).not.toContain("data-shadow");
+    expect(listed(pane)).toEqual([]);
+  });
+
+  it("saves a stroke's width and position, and a shadow's opacity, blur, angle and distance", async () => {
+    const both = { ...TOP, stroke: { width: 3, color: "#000000", position: "outside" as const }, shadow: SHADOW };
+    const { open, pane, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [both, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    enter(control<HTMLInputElement>(pane, "Stroke width"), "6");
+    expect(saved()).toContain('data-stroke="6 #000000 outside"');
+    control<HTMLButtonElement>(pane, "Inside").click();
+    expect(saved()).toContain('data-stroke="6 #000000 inside"');
+    expect(control<HTMLButtonElement>(pane, "Inside").getAttribute("aria-pressed")).toBe("true");
+    enter(control<HTMLInputElement>(pane, "Stroke width"), "900");
+    expect(saved()).toContain('data-stroke="250 #000000 inside"');
+    enter(control<HTMLInputElement>(pane, "Shadow opacity"), "80");
+    expect(saved()).toContain('data-shadow="90 4 6 #000000 0.8"');
+    enter(control<HTMLInputElement>(pane, "Shadow blur"), "10");
+    enter(control<HTMLInputElement>(pane, "Shadow angle"), "45");
+    enter(control<HTMLInputElement>(pane, "Shadow distance"), "10");
+    expect(saved()).toContain('data-shadow="45 10 10 #000000 0.8"');
+    expect(stage()[0].getAttribute("style")).toContain("drop-shadow(-7px 7px 10px rgb(0 0 0 / 0.8))");
+    expect(control<HTMLInputElement>(pane, "Shadow angle").value).toBe("45°");
+    expect(control<HTMLButtonElement>(pane, "Stroke color: #000000")).toBeTruthy();
+    expect([
+      control<HTMLInputElement>(pane, "Stroke width").value,
+      control<HTMLInputElement>(pane, "Shadow blur").value,
+    ]).toEqual(["250 px", "10 px"]);
+    control<HTMLButtonElement>(pane, "Reset stroke width to 3 px").click();
+    control<HTMLButtonElement>(pane, "Reset shadow blur to 6 px").click();
+    expect(saved()).toContain('data-stroke="3 #000000 inside"');
+    expect(saved()).toContain('data-shadow="45 10 6 #000000 0.8"');
+  });
+
+  it("offers none to an adjustment, and says a group with effects is isolated", async () => {
+    const warm: CanvasAdjustmentLayer = {
+      kind: "adjustment",
+      name: "Warm",
+      filter: "saturate",
+      amount: 150,
+      opacity: 1,
+    };
+    const things: CanvasGroup = {
+      kind: "group",
+      name: "Things",
+      opacity: 1,
+      isolation: "pass-through",
+      shadow: SHADOW,
+      layers: [TOP],
+    };
+    const { open, pane, rows } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [warm, things, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    expect(shown(pane)).toBe(false);
+    pressRow(pane, 1);
+    expect(section(pane)?.hidden).toBe(false);
+    expect(listed(pane)).toEqual(["Shadow"]);
+    expect(rows()[1]).toEqual(["Things", "Isolated"]);
+    expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
+      "A group with effects is isolated.",
+    );
+    pressRow(pane, 0);
+    expect(shown(pane)).toBe(false);
+  });
+});

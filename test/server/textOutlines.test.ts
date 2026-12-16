@@ -82,6 +82,23 @@ describe("a text layer's outlines", () => {
     );
   });
 
+  it("strokes its outlines whole beneath its fill for a stroke outside, or over it centered, its ink grown to hold one", async () => {
+    const plain = await textOutlines(setting());
+    const outside = await textOutlines(setting(), { width: 3, color: "#00ff00", position: "outside" });
+    const center = await textOutlines(setting(), { width: 3, color: "#00ff00", position: "center" });
+    if (!plain || !outside || !center) throw new Error("no ink");
+    const stroked = outside.svg();
+    expect(stroked.indexOf('<g fill="none" stroke="#00ff00">')).toBeLessThan(stroked.indexOf('<g fill="#c0392b">'));
+    expect(center.svg().indexOf('<g fill="none" stroke="#00ff00">')).toBeGreaterThan(
+      center.svg().indexOf('<g fill="#c0392b">'),
+    );
+    // In the glyphs' own units: twice the width outside, the width centered.
+    const width = (svg: string) => Number(/stroke-width="([\d.]+)"/.exec(svg)?.[1]);
+    expect(width(stroked)).toBeCloseTo(2 * width(center.svg()), 2);
+    expect(outside.left).toBeLessThanOrEqual(plain.left - 6);
+    expect(outside.width).toBeGreaterThanOrEqual(plain.width + 12);
+  });
+
   it("draws nothing for text with no ink", async () => {
     expect(await textOutlines(setting({ text: "  \n " }))).toBeUndefined();
     expect(await textOutlines(setting({ text: "" }))).toBeUndefined();
