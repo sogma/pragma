@@ -68,8 +68,8 @@ Reads each line of `text` as a screenplay reads an action line, against every do
 
 **Resolve References**: the notes a text names, their state at a number or date and their media in one prompt.
 
-- **Inputs:** `text: text` (text widget), `at: number` (text widget, only with `stateBy`), `template: text` (optional), `reference_template: text` (optional)
-- **Outputs:** `prompt: prompt`, `references: object`, `notes: object`
+- **Inputs:** `text: text` (text widget), `at: number` (text widget, only with `stateBy`), `template: text` (optional), `format: text` (text widget, `"{{label}} = {{description}}"` in a new node)
+- **Outputs:** `prompt: prompt`, `media: object`, `notes: object`
 - **Config:** `folderPath`, `classPath`, `stateBy`, `atType`
 - **Capability:** readClass(`classPath`) or readDocuments(`folderPath`)
 
@@ -77,9 +77,9 @@ Match Notes in a Class or folder tree in [first mention order](#matchdocuments),
 
 Each `notes` record holds `name`, `path`, `body`, `state` (selected value), `state_path` and `state_body`, the last three empty without a state. Collect raster image embeds and audio or video [links](protocol.md#links) or embeds in order, main then state, once per path. A clip may use `[Voice](voice.mp3)` or `[[voice.mp3|Voice]]`. Clip labels stay out of the prose. Each file needs a grant. A prompt holds up to 30 images, 10 videos and 10 audio files.
 
-`template` defaults to `GENERATION GOAL: {{text}}`, `REFERENCE LEDGER`, `{{references}}` and `{{notes:Look}}` separated by blank lines. It also fills `{{at}}`, [dates](protocol.md#date-placeholders) and `{{notes}}` (names, paths and bodies). `{{notes:Heading}}` gives each name, state and prose, preferring the main note's first matching section (parenthesized qualifier allowed) through a divider or peer or higher heading.
+`template` defaults to `GENERATION GOAL: {{text}}`, `REFERENCE LEDGER`, `{{media}}` and `{{notes:Look}}` separated by blank lines. It also fills `{{at}}`, [dates](protocol.md#date-placeholders) and `{{notes}}` (names, paths and bodies). `{{notes:Heading}}` gives each name, state and prose, preferring the main note's first matching section (parenthesized qualifier allowed) through a divider or peer or higher heading.
 
-`{{references}}` joins one `reference_template` per file with blank lines. It accepts the `references` fields `type` (image, video or audio), `index` (from 1 per type), `label` (such as `@audio_1`), `name`, `note` (source path), `path`, `filename` and `caption`, plus the entity's `{{state}}`. Paths are rooted. The default `{{label}} = {{description}}` combines name and caption, omitting redundant names and filename or stem captions. Both templates fill once.
+`{{media}}` joins one `format` per file with blank lines. It accepts the `media` fields `type` (image, video or audio), `index` (from 1 per type), `label` (such as `@audio_1`), `name`, `note` (source path), `path`, `filename` and `caption`, plus the entity's `{{state}}`. Paths are rooted. `{{description}}` combines name and caption, omitting redundant names and filename or stem captions. An empty field uses the new-node text. A wired value is used as it arrives, even empty. Both templates fill once.
 
 ### `getField`
 

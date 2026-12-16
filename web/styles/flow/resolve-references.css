@@ -8,23 +8,9 @@
   flex-direction: column;
 }
 
-.flow-reference-content > .flow-node-outputs {
-  margin-block: auto 6px;
-}
-
 .flow-reference-content .flow-node-config {
   margin-top: 0;
   padding-block: 8px 4px;
-}
-
-.flow-reference-content .flow-port-row[hidden],
-.flow-reference-content .disclosure[hidden],
-.unused-pins-hidden .flow-reference-format {
-  display: none;
-}
-
-.flow-reference-format button:disabled {
-  cursor: default;
 }
 
 .flow-reference-state {

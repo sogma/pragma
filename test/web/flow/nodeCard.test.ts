@@ -2,6 +2,7 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
+import { MEDIA_FORMAT } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "../../../src/protocol/types.ts";
 import { ApiError } from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
@@ -2569,7 +2570,7 @@ describe("a Resolve References card", () => {
   it("keeps the pin names and template wires when the cutoff changes from a number to a date", async () => {
     const { cards, deps, graph } = setup();
     const refs = node("resolveReferences", { folderPath: "world/", stateBy: "scene", atType: "number" });
-    const template = node("text", { text: "{{references}}" });
+    const template = node("text", { text: "{{media}}" });
     graph.nodes.push(refs, template);
     const wire = { id: "template", source: template.id, sourcePort: "text", target: refs.id, targetPort: "template" };
     graph.edges.push(wire, { id: "cutoff", source: "int-1", sourcePort: "number", target: refs.id, targetPort: "at" });
@@ -2577,34 +2578,16 @@ describe("a Resolve References card", () => {
     const labels = (card: HTMLElement) =>
       [...card.querySelectorAll(".flow-node-inputs .flow-port-label")].map((el) => el.textContent);
     const card = cards.build(refs);
-    expect(labels(card)).toEqual(["text", "at", "template", "reference_template"]);
+    expect(labels(card)).toEqual(["text", "at", "template", "format"]);
     const atTip = (el: HTMLElement) =>
       el.querySelector<HTMLElement>('[data-config-key="at"] .flow-port-label')?.dataset.tooltip;
     expect(atTip(card)).toContain("scene");
     const select = card.querySelector('select[aria-label="State by"]') as HTMLSelectElement;
-    const order = [
-      ...card.querySelectorAll<HTMLElement>(
-        '[data-handleid],select[aria-label="State by"],.flow-reference-format button',
-      ),
-    ].map((el) => el.dataset.handleid ?? el.getAttribute("aria-label") ?? el.textContent);
-    expect(order).toEqual([
-      "text",
-      "prompt",
-      "State by",
-      "at",
-      "Formatting",
-      "template",
-      "reference_template",
-      "references",
-      "notes",
-    ]);
-    const format = card.querySelector<HTMLButtonElement>(".flow-reference-format button") as HTMLButtonElement;
-    const hidden = (id: string) => card.querySelector<HTMLElement>(`[data-handleid="${id}"]`)?.parentElement?.hidden;
-    expect([hidden("template"), hidden("reference_template")]).toEqual([false, true]);
-    format.click();
-    expect([hidden("template"), hidden("reference_template")]).toEqual([false, false]);
-    format.click();
-    expect([hidden("template"), hidden("reference_template")]).toEqual([false, true]);
+    const order = [...card.querySelectorAll<HTMLElement>('[data-handleid],select[aria-label="State by"]')].map(
+      (el) => el.dataset.handleid ?? el.getAttribute("aria-label"),
+    );
+    expect(order).toEqual(["text", "prompt", "media", "notes", "State by", "at", "template", "format"]);
+    expect(card.querySelector("[hidden] [data-handleid]")).toBeNull();
     await vi.waitFor(() => expect(select.options).toHaveLength(3));
     select.value = "date";
     select.dispatchEvent(new Event("change"));
@@ -2619,9 +2602,11 @@ describe("a Resolve References card", () => {
     const { cards } = setup();
     const card = cards.build(node("resolveReferences", { folderPath: "world/" }));
     const labels = [...card.querySelectorAll<HTMLElement>(".flow-node-inputs .flow-port-label")];
-    expect(labels.map((label) => label.textContent)).toEqual(["text", "template", "reference_template"]);
-    expect(labels[1].dataset.tooltip).toContain("{{references}}");
+    expect(labels.map((label) => label.textContent)).toEqual(["text", "template", "format"]);
+    expect(labels[1].dataset.tooltip).toContain("{{media}}");
     expect(labels[2].dataset.tooltip).toContain("{{filename}}");
+    const format = card.querySelector<HTMLInputElement>('[data-config-key="format"] input');
+    expect([format?.value, format?.placeholder]).toEqual(["", MEDIA_FORMAT]);
     expect(card.querySelector('textarea, input[type="checkbox"]')).toBeNull();
   });
 
@@ -2642,7 +2627,7 @@ describe("a Resolve References card", () => {
               type: "object",
               value: [{ name: "Lina", path: "/Lina.md", state: "150", state_path: "/Lina/150.md" }],
             },
-            references: {
+            media: {
               type: "object",
               value: [
                 {
@@ -2679,7 +2664,7 @@ describe("a Resolve References card", () => {
       ]),
     });
     expect(preview.hidden).toBe(false);
-    expect(preview.textContent).toContain("1 entity · 3 references");
+    expect(preview.textContent).toContain("1 entity · 3 media files");
     expect(preview.textContent).toContain("Lina");
     expect(preview.textContent).toContain("scene 150");
     expect(preview.querySelector("img")?.alt).toBe("Coat");

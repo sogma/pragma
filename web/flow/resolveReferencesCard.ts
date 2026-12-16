@@ -12,7 +12,6 @@ import { type ClassPicker, isMissingFile } from "./pickers.ts";
 
 interface ReferenceCardDeps {
   rows: ReadonlyMap<string, HTMLElement>;
-  wired(port: string): boolean;
   previewResult(path: string): void;
   ensureCapability(capability: FlowCapabilityDeclaration): Promise<boolean>;
   properties(node: string): Promise<ReferenceProperty[]>;
@@ -66,64 +65,25 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
   const content = el("div", "flow-reference-content");
   picker.el.append(row, picker.detail);
   const inputs = el("div", "flow-node-inputs");
-  const cutoff = deps.rows.get("at");
-  if (cutoff) inputs.append(cutoff);
-
-  const line = el("div", "flow-model-settings-line flow-reference-format");
-  const toggle = el("button", "flow-model-settings-toggle nodrag");
-  toggle.type = "button";
-  const chevron = el("span", "disclosure");
-  chevron.setAttribute("aria-hidden", "true");
-  toggle.append(chevron, el("span", "flow-model-settings-label", "Formatting"));
-  line.append(toggle);
-  inputs.append(line);
-  const templates = ["template", "reference_template"];
-  for (const id of templates) {
+  for (const id of ["at", "template", "format"]) {
     const pin = deps.rows.get(id);
     if (pin) inputs.append(pin);
   }
-  let expanded = false;
-  function syncFormatting(measure = true) {
-    // A wire always needs its own visible endpoint, even when folded.
-    const wired = templates.every(deps.wired);
-    toggle.disabled = wired;
-    chevron.hidden = wired;
-    toggle.setAttribute("aria-expanded", String(expanded || wired));
-    let changed = false;
-    for (const id of templates) {
-      const pin = deps.rows.get(id);
-      if (!pin) continue;
-      const hidden = !expanded && !deps.wired(id);
-      if (pin.hidden !== hidden) changed = true;
-      pin.hidden = hidden;
-    }
-    if (measure && changed) deps.layoutChanged();
-  }
-  syncFormatting(false);
-  toggle.addEventListener("click", () => {
-    expanded = !expanded;
-    syncFormatting();
-  });
 
   const preview = el("div", "flow-reference-preview nodrag");
   preview.hidden = true;
-  const outputs = el("div", "flow-node-outputs");
-  for (const id of ["references", "notes"]) {
-    const pin = deps.rows.get(id);
-    if (pin) outputs.append(pin);
-  }
-  content.append(picker.el, inputs, preview, outputs);
+  content.append(picker.el, inputs, preview);
   void refresh();
 
   function show(outputs?: Record<string, PortValue | undefined>) {
     preview.replaceChildren();
     preview.hidden = true;
-    const { prompt, references, notes } = outputs ?? {};
-    if (prompt?.type === "prompt" && references?.type === "object" && notes?.type === "object") {
+    const { prompt, media, notes } = outputs ?? {};
+    if (prompt?.type === "prompt" && media?.type === "object" && notes?.type === "object") {
       const entities = notes.value as ReferenceNote[];
-      const items = references.value as MediaReference[];
+      const items = media.value as MediaReference[];
       const count = entities.length === 1 ? "1 entity" : `${entities.length} entities`;
-      preview.append(el("div", "flow-config-label", `${count} · ${countText(items.length, "reference")}`));
+      preview.append(el("div", "flow-config-label", `${count} · ${countText(items.length, "media file")}`));
       for (const entity of entities) {
         const group = el("div", "flow-reference-entity");
         const name = el("strong", undefined, entity.name);
@@ -161,5 +121,5 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     }
     deps.layoutChanged();
   }
-  return { el: content, show, syncFormatting };
+  return { el: content, show };
 }

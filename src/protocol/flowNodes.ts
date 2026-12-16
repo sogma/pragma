@@ -9,7 +9,7 @@ import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
-import { RESOLVE_REFERENCES_NODE_TYPE, referenceKind, referenceSource } from "./resolveReferencesNode.ts";
+import { MEDIA_FORMAT, RESOLVE_REFERENCES_NODE_TYPE, referenceKind, referenceSource } from "./resolveReferencesNode.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
 import type {
   FlowCapabilityDeclaration,
@@ -568,21 +568,18 @@ const resolveReferences: FlowNodeTypeDefinition = {
     {
       ...textPort(
         "template",
-        "Whole prompt, including {{references}} and {{notes:Heading}}. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
+        "Whole prompt, including {{media}} and {{notes:Heading}}. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
       ),
       required: false,
     },
-    {
-      ...textPort(
-        "reference_template",
-        "One entry per reference. Add {{filename}} to include filenames. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
-      ),
-      required: false,
-    },
+    textPort(
+      "format",
+      "How each media file is listed in {{media}}. Add {{filename}} to include filenames. Type {{ for more fields.",
+    ),
   ],
   outputs: [
     promptPort("prompt", "The filled template with its numbered images, audio and video."),
-    objectPort("references", "One record per distinct media file, in prompt order."),
+    objectPort("media", "One record per distinct media file, in prompt order."),
     objectPort("notes", "One record per name with the main note and its selected state."),
   ],
   configFields: [],
@@ -590,6 +587,7 @@ const resolveReferences: FlowNodeTypeDefinition = {
   inputWidgets: [
     { portId: "text", type: "text", placeholder: "Text to match" },
     { portId: "at", type: "text", placeholder: "At or before" },
+    { portId: "format", type: "text", defaultValue: MEDIA_FORMAT, placeholder: MEDIA_FORMAT },
   ],
   portsFrom(config) {
     const property = configString(config, "stateBy").trim();

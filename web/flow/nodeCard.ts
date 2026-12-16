@@ -48,7 +48,6 @@ import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
 import {
-  REFERENCE_ITEM_TEMPLATE,
   REFERENCE_TEMPLATE,
   RESOLVE_REFERENCES_NODE_TYPE,
   type ReferenceProperty,
@@ -128,6 +127,7 @@ import {
 import {
   attachPlaceholderSuggestions,
   dateChoices,
+  fieldChoices,
   promptChoices,
   promptPins,
   promptSuggestions,
@@ -807,9 +807,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     label.className = "flow-port-label";
     label.textContent = port.label;
     let template: PinMenu["template"];
-    if (type === "target" && node.type === RESOLVE_REFERENCES_NODE_TYPE) {
-      if (port.id === "template") template = { node, port: port.id, text: REFERENCE_TEMPLATE };
-      if (port.id === "reference_template") template = { node, port: port.id, text: REFERENCE_ITEM_TEMPLATE };
+    if (type === "target" && node.type === RESOLVE_REFERENCES_NODE_TYPE && port.id === "template") {
+      template = { node, port: port.id, text: REFERENCE_TEMPLATE };
     }
     const handle = createHandleEl(nodeId, port.id, type, port.type, template && { row, template });
     describePin(port, label);
@@ -1201,7 +1200,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         node.config[port.id] = input.value;
         persistGraph();
       });
-      attachPlaceholderSuggestions(input, () => dateChoices(new Date()));
+      attachPlaceholderSuggestions(input, () => fieldChoices(node.type, port.id, new Date()));
       control = input;
     }
     control.classList.add("nodrag");
@@ -2825,7 +2824,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const picker = pickers.createReferencePicker(flowNode);
       const card = createReferenceCard(flowNode, picker, {
         rows: referenceRows,
-        wired: (port) => wiresAt(flowNode.id, port, "target").length > 0,
         previewResult: deps.previewResult,
         ensureCapability: deps.ensureCapability,
         properties: deps.referenceProperties,
@@ -2836,7 +2834,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         },
       });
       referenceCards.set(flowNode.id, card);
-      sourceRefreshers.set(flowNode.id, card.syncFormatting);
       contentEl.appendChild(card.el);
     } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);

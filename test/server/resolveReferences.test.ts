@@ -153,8 +153,8 @@ it("reads media in main and selected state order with separate file grants and p
   expect(declaresCapability(doc, "readFile:space:world/copy.pdf")).toBe(false);
   const result = await runFlowHeadless(space, flowPath);
   expect(result.errors).toEqual([]);
-  const { references, prompt } = result.outputs[0].values;
-  expect(references).toMatchObject({
+  const { media, prompt } = result.outputs[0].values;
+  expect(media).toMatchObject({
     value: [
       { type: "audio", label: "@audio_1", caption: "Voice", filename: "voice #1.mp3", note: "/world/Lina.md" },
       { type: "image", label: "@image_1", filename: "face photo#.png" },
@@ -195,8 +195,8 @@ it("checks each image separately and passes the ledger and pictures on in the sa
   }
   const result = await runFlowHeadless(space, flowPath);
   expect(result.errors).toEqual([]);
-  const { references, prompt } = result.outputs[0].values;
-  expect(references).toMatchObject({
+  const { media, prompt } = result.outputs[0].values;
+  expect(media).toMatchObject({
     type: "object",
     value: [
       { index: 1, name: "Rory", label: "@image_1", filename: "sheet.png", caption: "Rory, present: sheet" },

@@ -1010,7 +1010,7 @@ describe("Load Table and Chart", () => {
         {
           text: { type: "text", value: text },
           at: { type: "number", value: 160 },
-          template: { type: "text", value: "{{$date}} · {{at}} · {{text}}\n{{references}}" },
+          template: { type: "text", value: "{{$date}} · {{at}} · {{text}}\n{{media}}" },
         },
         ctx,
       );
@@ -1035,13 +1035,13 @@ describe("Load Table and Chart", () => {
       const { ctx } = setup(
         '![Lina, now: face](face.png) ![Costume](a.jpg) ![IMG_4042](IMG_4042.png) <img alt="b.png" src="b.png">',
       );
-      const inputs = { template: { type: "text" as const, value: "{{references}}" } };
+      const inputs = { template: { type: "text" as const, value: "{{media}}" } };
       const clean = await NODE_EXECUTORS.resolveReferences(node(), inputs, ctx);
       const labeled = await NODE_EXECUTORS.resolveReferences(
         node(),
         {
           ...inputs,
-          reference_template: { type: "text", value: "{{label}} = [{{filename}}] {{description}}" },
+          format: { type: "text", value: "{{label}} = [{{filename}}] {{description}}" },
         },
         ctx,
       );
@@ -1050,8 +1050,8 @@ describe("Load Table and Chart", () => {
         text: "@image_1 = Lina, now: face\n\n@image_2 = Lina — Costume\n\n@image_3 = Lina\n\n@image_4 = Lina",
       });
       expect(labeled.prompt).toMatchObject({ text: expect.stringContaining("@image_2 = [a.jpg] Lina — Costume") });
-      expect(clean.references).toEqual(labeled.references);
-      expect(clean.references).toMatchObject({
+      expect(clean.media).toEqual(labeled.media);
+      expect(clean.media).toMatchObject({
         value: expect.arrayContaining([expect.objectContaining({ filename: "IMG_4042.png", caption: "IMG_4042" })]),
       });
       if (clean.prompt.type !== "prompt" || labeled.prompt.type !== "prompt") throw new Error("Expected prompts");
@@ -1067,8 +1067,8 @@ describe("Load Table and Chart", () => {
       const { prompt } = await NODE_EXECUTORS.resolveReferences(
         node(),
         {
-          template: { type: "text", value: "{{references}}" },
-          reference_template: { type: "text", value: "{{type}} {{index}} {{label}} {{description}}" },
+          template: { type: "text", value: "{{media}}" },
+          format: { type: "text", value: "{{type}} {{index}} {{label}} {{description}}" },
         },
         ctx,
       );
@@ -1080,6 +1080,24 @@ describe("Load Table and Chart", () => {
           "image 1 @image_1 Lina — Face",
         ].join("\n\n"),
       });
+    });
+
+    it("runs the format field as typed, its default once emptied, and a wired format even when empty", async () => {
+      const { ctx } = setup("![Face](a.png)");
+      const run = (config: Record<string, unknown>, wired?: string) =>
+        NODE_EXECUTORS.resolveReferences(
+          node(config),
+          {
+            template: { type: "text", value: "{{media}}" },
+            ...(wired === undefined ? {} : { format: { type: "text" as const, value: wired } }),
+          },
+          ctx,
+        );
+      expect((await run({ format: "{{label}}: {{filename}}" })).prompt).toMatchObject({
+        text: "@image_1: a.png",
+      });
+      expect((await run({ format: "" })).prompt).toMatchObject({ text: "@image_1 = Lina — Face" });
+      expect((await run({ format: "{{label}}" }, "")).prompt).toMatchObject({ text: "" });
     });
 
     it("renders one entry per image with the selected state on both main and state pictures", async () => {
@@ -1101,7 +1119,7 @@ describe("Load Table and Chart", () => {
       const { prompt } = await NODE_EXECUTORS.resolveReferences(
         node({ stateBy: "scene", at: "160", text: "Lina and Rory" }),
         {
-          reference_template: {
+          format: {
             type: "text",
             value: "{{index}} {{name}} [{{state}}] {{note}} → {{path}} ({{caption}}) {{unknown}}",
           },

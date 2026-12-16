@@ -72,7 +72,7 @@ import { linkPromptMedia } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import {
-  REFERENCE_ITEM_TEMPLATE,
+  MEDIA_FORMAT,
   REFERENCE_TEMPLATE,
   type ReferenceQuery,
   type ReferenceSelection,
@@ -1073,9 +1073,11 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
     }
   }
   const template = inputs.template?.type === "text" ? inputs.template.value : REFERENCE_TEMPLATE;
-  const referenceTemplate =
-    inputs.reference_template?.type === "text" ? inputs.reference_template.value : REFERENCE_ITEM_TEMPLATE;
-  const values = referenceValues(query, notes, references, referenceTemplate);
+  // An emptied field runs the default its placeholder shows. A wire is used
+  // as it arrives, even empty.
+  const mediaFormat =
+    inputs.format || configString(node, "format") ? resolveTextInput(inputs, node, "format", context) : MEDIA_FORMAT;
+  const values = referenceValues(query, notes, references, mediaFormat);
   const dates = dateFill(context.clock);
   const text = fillPlaceholders(template, (name, format) => {
     if (name === "notes" && format) return referenceProse(query, prose, format);
@@ -1083,7 +1085,7 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   });
   return {
     prompt: { type: "prompt", text: text.trim(), ...media },
-    references: { type: "object", value: references },
+    media: { type: "object", value: references },
     notes: { type: "object", value: notes },
   };
 };

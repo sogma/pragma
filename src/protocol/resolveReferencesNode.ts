@@ -21,8 +21,8 @@ import {
 } from "./types.ts";
 
 export const RESOLVE_REFERENCES_NODE_TYPE = "resolveReferences";
-export const REFERENCE_TEMPLATE = "GENERATION GOAL: {{text}}\n\nREFERENCE LEDGER\n\n{{references}}\n\n{{notes:Look}}";
-export const REFERENCE_ITEM_TEMPLATE = "{{label}} = {{description}}";
+export const REFERENCE_TEMPLATE = "GENERATION GOAL: {{text}}\n\nREFERENCE LEDGER\n\n{{media}}\n\n{{notes:Look}}";
+export const MEDIA_FORMAT = "{{label}} = {{description}}";
 
 export type ReferenceSource = FlowReadClassCapability | FlowReadDocumentsCapability;
 
@@ -195,7 +195,7 @@ export function referenceValues(
   query: ReferenceQuery,
   notes: readonly ReferenceNote[],
   media: readonly MediaReference[],
-  referenceTemplate: string,
+  mediaFormat: string,
 ): Record<string, string> {
   const states = new Map<string, string>();
   for (const note of notes) {
@@ -209,14 +209,14 @@ export function referenceValues(
       state: states.get(item.note) ?? "",
       description: referenceDescription(item),
     };
-    return fillPlaceholders(referenceTemplate, (key, format) =>
+    return fillPlaceholders(mediaFormat, (key, format) =>
       format === undefined && Object.hasOwn(fields, key) ? fields[key] : undefined,
     );
   });
   return {
     text: query.text,
     at: query.at ?? "",
-    references: ledger.join("\n\n"),
+    media: ledger.join("\n\n"),
     notes: notes
       .map((note) =>
         [

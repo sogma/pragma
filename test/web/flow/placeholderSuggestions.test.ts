@@ -2,11 +2,13 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DATE_OFFERS } from "../../../src/protocol/datePlaceholders.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   attachPlaceholderSuggestions,
   broughtImages,
   dateChoices,
+  fieldChoices,
   matchingChoices,
   openPlaceholder,
   promptChoices,
@@ -105,16 +107,23 @@ describe("what a box offers", () => {
         wire("movie", "text", "vars", "source"),
         wire("action", "text", "vars", "var_1"),
         wire("vars", "text", "refs", "template"),
-        wire("line", "text", "refs", "reference_template"),
+        wire("line", "text", "refs", "format"),
         wire("action", "text", "refs", "text"),
       ],
     };
     const fields = (id: string) => promptChoices(graph, id, NOW).map((item) => item.text);
-    expect(fields("movie")).toEqual(expect.arrayContaining(["{{shots}}", "{{references}}", "{{notes:Look}}"]));
+    expect(fields("movie")).toEqual(expect.arrayContaining(["{{shots}}", "{{media}}", "{{notes:Look}}"]));
     expect(fields("movie")).not.toContain("{{filename}}");
     expect(fields("line")).toEqual(expect.arrayContaining(["{{filename}}", "{{description}}", "{{state}}"]));
-    expect(fields("line")).not.toContain("{{references}}");
+    expect(fields("line")).not.toContain("{{media}}");
     expect(promptChoices(graph, "action", NOW)).toEqual(dateChoices(NOW));
+  });
+
+  it("offers the media fields in Resolve References' format field, and only dates elsewhere", () => {
+    const format = fieldChoices("resolveReferences", "format", NOW).map((item) => item.text);
+    expect(format).toEqual(expect.arrayContaining(["{{label}}", "{{filename}}", ...DATE_OFFERS]));
+    expect(format).not.toContain("{{media}}");
+    expect(fieldChoices("resolveReferences", "text", NOW)).toEqual(dateChoices(NOW));
   });
 
   it("offers the keys of a record wired into the Template Variables it feeds, where its node declares them", () => {

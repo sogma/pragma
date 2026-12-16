@@ -56,11 +56,11 @@ function* textTargets(
 const promptFields = {
   text: "Text to match",
   at: "State cutoff",
-  references: "Formatted reference ledger",
+  media: "Formatted media ledger",
   "notes:Look": "Prose under a heading",
   notes: "Full notes and paths",
 };
-const referenceFields = {
+const mediaFields = {
   label: "Reference label, e.g. @audio_1",
   type: "image, audio or video",
   description: "Name and caption",
@@ -72,6 +72,14 @@ const referenceFields = {
   note: "Source note path",
   state: "Selected state value",
 };
+
+/** What `{{` offers in a field on a node's card: Resolve References' media
+ * fields in its format field, then the dates. */
+export function fieldChoices(type: string, port: string, now: Date): PlaceholderChoice[] {
+  const media = type === RESOLVE_REFERENCES_NODE_TYPE && port === "format";
+  const own = media ? Object.entries(mediaFields).map(([name, detail]) => ({ text: `{{${name}}}`, detail })) : [];
+  return [...own, ...dateChoices(now)];
+}
 
 export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): PlaceholderChoice[] {
   const named: PlaceholderChoice[] = [];
@@ -99,9 +107,8 @@ export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): Plac
   for (const { name, detail } of fields) offer(name, detail);
   for (const { target, port } of textTargets(graph, nodeId)) {
     if (target.type !== RESOLVE_REFERENCES_NODE_TYPE) continue;
-    if (port !== "template" && port !== "reference_template") continue;
-    for (const [name, detail] of Object.entries(port === "template" ? promptFields : referenceFields))
-      offer(name, detail);
+    if (port !== "template" && port !== "format") continue;
+    for (const [name, detail] of Object.entries(port === "template" ? promptFields : mediaFields)) offer(name, detail);
   }
   return [...named, ...dateChoices(now)];
 }

@@ -3,7 +3,7 @@ import { XYHandle } from "@xyflow/system";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
-import { REFERENCE_ITEM_TEMPLATE, REFERENCE_TEMPLATE } from "../../../src/protocol/resolveReferencesNode.ts";
+import { MEDIA_FORMAT, REFERENCE_TEMPLATE } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import { type FlowFileResponse, sandboxGenerate, sandboxGenerateImage } from "../../../web/core/apiClient.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
@@ -629,7 +629,7 @@ describe("Resolve References template pins", () => {
   const action = "Create Text with default template";
   const refs = () => freshNode(FLOW_NODE_REGISTRY.resolveReferences, "refs-1", { x: 400, y: 40 });
 
-  it("creates a connected Text from each default, with one Undo per shortcut", () => {
+  it("creates a connected Text from the prompt default with one Undo, and starts the format field on its own", () => {
     const node = refs();
     const { card, click, contextMenu, saved, press } = keyedView([node]);
     const open = (port: string, label = false): { label: string; run?: () => void }[] => {
@@ -651,23 +651,14 @@ describe("Resolve References template pins", () => {
     create?.run?.();
     expect(saved()).toEqual(first);
 
-    open("reference_template", true)
-      .find((item) => item.label === action)
-      ?.run?.();
-    const both = saved();
-    expect(both?.nodes[2]).toMatchObject({ type: "text", config: { text: REFERENCE_ITEM_TEMPLATE } });
-    expect(both?.nodes[2].position).not.toEqual(both?.nodes[1].position);
-    expect(both?.edges[1]).toMatchObject({
-      source: both?.nodes[2].id,
-      sourcePort: "text",
-      target: node.id,
-      targetPort: "reference_template",
-    });
-    press("z", { ctrlKey: true });
-    expect(saved()).toEqual(first);
-    press("y", { ctrlKey: true });
-    expect(saved()).toEqual(both);
-    press("z", { ctrlKey: true });
+    const format = card(node.id)?.querySelector<HTMLInputElement>('[data-config-key="format"] input');
+    expect(format?.value).toBe(MEDIA_FORMAT);
+    contextMenu.open.mockClear();
+    open("format", true);
+    const offered = contextMenu.open.mock.calls.flatMap(([menu]) =>
+      menu.items.map((item: { label: string }) => item.label),
+    );
+    expect(offered).not.toContain(action);
     press("z", { ctrlKey: true });
     expect(saved()).toMatchObject({ nodes: [node], edges: [] });
   });
