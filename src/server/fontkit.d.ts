@@ -35,6 +35,7 @@ declare module "fontkit" {
 
   export interface Font {
     type: string;
+    postscriptName: string;
     unitsPerEm: number;
     ascent: number;
     descent: number;

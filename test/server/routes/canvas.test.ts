@@ -3,7 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CanvasFileResponse, FolderListingResponse, ThumbnailUsageResponse } from "../../../src/protocol/api.ts";
-import { newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
+import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
 import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
@@ -347,6 +347,40 @@ describe("an open canvas", () => {
     });
     expect((await layersOf("art/beach.png")).status).toBe(400);
     expect((await layersOf("projects/gone.canvas.html")).status).toBe(404);
+  });
+
+  it("names the scope a file sits in as the disk spells it, whatever case the layer links it in", async () => {
+    await put("Art/AGENTS.md", "---\npragma:\n---\n");
+    await put("Art/Beach.png", await solid("#ff0000"));
+    await put("Art/Face.woff2", await readFile("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"));
+    await put("Art/Look.cube", "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+    const layers: CanvasLayer[] = [
+      { kind: "adjustment", name: "Look", filter: "lut", lut: "art/look.cube", opacity: 1 },
+      {
+        kind: "text",
+        name: "Title",
+        text: "Hi",
+        x: 0,
+        y: 0,
+        size: 20,
+        lineHeight: 1.2,
+        color: "#000000",
+        align: "left",
+        opacity: 1,
+        font: "art/face.woff2",
+      },
+      { name: "Beach", src: "art/beach.png", x: 0, y: 0, opacity: 1 },
+    ];
+    await put("poster.canvas.html", newCanvasHtml({ width: 4, height: 4, layers }, "poster.canvas.html"));
+    const response = await app.request("/api/canvas/layers?path=poster.canvas.html");
+
+    expect(await response.json()).toEqual({
+      layers: [
+        { name: "Beach", path: "space:Art/Beach.png", scope: "space:Art" },
+        { name: "Title", path: "space:Art/Face.woff2", scope: "space:Art" },
+        { name: "Look", path: "space:Art/Look.cube", scope: "space:Art" },
+      ],
+    });
   });
 
   it("restored from History, draws its old order and opacity over the images as they are now", async () => {

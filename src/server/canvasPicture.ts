@@ -310,12 +310,11 @@ function findFont(spaceRoot: string, font: string, canvasPath: string): FoundFon
   const target = layerAddress(font, canvasPath)?.target;
   if (!target) return undefined;
   try {
-    const rooted = formatRootedPath(target);
-    const { filePath } = resolveHeldPath(spaceRoot, rooted, "read");
+    const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const mediaType = fontMediaTypeForPath(filePath);
     const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
     if (!mediaType || !stats?.isFile()) return undefined;
-    return { path: rooted, filePath, mediaType, version: fileVersion(stats) };
+    return { path: formatRootedPath(rooted), filePath, mediaType, version: fileVersion(stats) };
   } catch {
     return undefined;
   }
@@ -325,11 +324,10 @@ function findLut(spaceRoot: string, lut: string, canvasPath: string): FoundLut |
   const target = layerAddress(lut, canvasPath)?.target;
   if (!target) return undefined;
   try {
-    const rooted = formatRootedPath(target);
-    const { filePath } = resolveHeldPath(spaceRoot, rooted, "read");
+    const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const stats = isLutFile(filePath) ? lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
     if (!stats?.isFile()) return undefined;
-    return { path: rooted, filePath, version: fileVersion(stats) };
+    return { path: formatRootedPath(rooted), filePath, version: fileVersion(stats) };
   } catch {
     return undefined;
   }
@@ -339,12 +337,11 @@ function findImage(spaceRoot: string, src: string, canvasPath: string): FoundIma
   const target = layerAddress(src, canvasPath)?.target;
   if (!target) return undefined;
   try {
-    const path = formatRootedPath(target);
-    const { filePath } = resolveHeldPath(spaceRoot, path, "read");
+    const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const mediaType = imageMediaTypeForPath(filePath);
     const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
     if (!mediaType || !stats?.isFile()) return undefined;
-    const found = { path, filePath, mediaType, version: fileVersion(stats) };
+    const found = { path: formatRootedPath(rooted), filePath, mediaType, version: fileVersion(stats) };
     return mediaType === "image/svg+xml" ? { ...found, size: ownSizeOf(filePath) } : found;
   } catch {
     return undefined;

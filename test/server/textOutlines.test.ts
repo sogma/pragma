@@ -87,6 +87,11 @@ describe("a text layer's outlines", () => {
     expect(await textOutlines(setting({ text: "" }))).toBeUndefined();
   });
 
+  it("reads a single font named as an installed family's face names it", async () => {
+    const named = await textOutlines(setting({ fonts: [{ data: COURIER, postscriptName: "CourierPrime-Regular" }] }));
+    expect(named?.svg()).toBe((await textOutlines(setting({ fonts: [{ data: COURIER }] })))?.svg());
+  });
+
   it("skips a font it can't read, and refuses when it can read none", async () => {
     const bogus = { data: new Uint8Array([1, 2, 3, 4]) };
     expect((await textOutlines(setting({ fonts: [bogus, { data: DINISH }] })))?.svg()).toBe(

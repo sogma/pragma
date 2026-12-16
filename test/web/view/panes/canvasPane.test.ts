@@ -17,6 +17,7 @@ import {
 } from "../../../../src/protocol/canvasFile.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
+import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import type { DialogService } from "../../../../web/services/dialog.ts";
@@ -414,6 +415,32 @@ describe("a canvas Pragma can't fully draw", () => {
 </body>
 </html>
 `;
+
+  it("takes no edit in a read-only library, and takes them once a listing makes it writable", async () => {
+    const at = "lib:footage/poster.canvas.html";
+    const footage = { id: "footage", label: "Footage", missing: false, copilot: "none" } as const;
+    setLibraryPermissions([{ ...footage, access: "read-only" }]);
+    const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, at);
+    const { pane, deps } = setup(content, BOTH);
+    const add = () => pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled;
+    try {
+      await pane.setInput(
+        { kind: "canvas", path: at },
+        { isCurrent: () => true },
+        { ...canvasFile(content, BOTH), path: at },
+      );
+      expect(pane.canEdit()).toBe(false);
+      expect(add()).toBe(true);
+      pane.keyEdit("delete");
+      expect(deps.scheduleSave).not.toHaveBeenCalled();
+
+      setLibraryPermissions([{ ...footage, access: "read-write" }]);
+      expect(pane.canEdit()).toBe(true);
+      expect(add()).toBe(false);
+    } finally {
+      setLibraryPermissions([]);
+    }
+  });
 
   it("opens read-only, says why, and changes nothing", async () => {
     const { open, pane, info, deps } = setup(multiply, BOTH);

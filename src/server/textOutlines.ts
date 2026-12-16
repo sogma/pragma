@@ -46,10 +46,13 @@ export async function textOutlines(setting: TextSetting): Promise<TextOutlines |
   return outlines(setting, fonts);
 }
 
+// The name picks a face from a collection only: given with a single font,
+// the library reads it as a named instance and throws for a font with none.
 function readFont(fontkit: Fontkit, data: Uint8Array, postscriptName: string | undefined, size: number) {
   try {
-    const made: Font | FontCollection = fontkit.create(data, postscriptName);
-    const font = "fonts" in made ? made.fonts[0] : made;
+    const made: Font | FontCollection = fontkit.create(data);
+    const font =
+      "fonts" in made ? (made.fonts.find((each) => each.postscriptName === postscriptName) ?? made.fonts[0]) : made;
     return font && varied(font, size);
   } catch {
     return undefined;

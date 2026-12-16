@@ -63,7 +63,8 @@ import {
   replaceAt,
   samePath,
 } from "../../core/canvasLayerTree.ts";
-import { draggedPathInFlight, isEntryDrop, readDraggedPath, stripExtension } from "../../core/paths.ts";
+import { onLibraryRows } from "../../core/libraries.ts";
+import { draggedPathInFlight, isEntryDrop, isReadOnlyTab, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import { createColorChip } from "../../lib/colorChip.ts";
@@ -1249,9 +1250,20 @@ export function createCanvasPane(
 
   // ---- Edits ----
 
+  // A canvas in a read-only library takes no edit, which its save would
+  // fail; a listing can change that while it is open.
   function canEdit(): boolean {
-    return parsed !== undefined && parsed.readOnly === undefined;
+    return (
+      parsed !== undefined &&
+      parsed.readOnly === undefined &&
+      path !== undefined &&
+      !isReadOnlyTab({ kind: "canvas", path })
+    );
   }
+  let drawnEditable = false;
+  const offLibraries = onLibraryRows(() => {
+    if (parsed && canEdit() !== drawnEditable) draw();
+  });
 
   // A blank file is a new canvas whose size isn't written yet: it shows the
   // last size made, and its first image sizes it.
@@ -3056,6 +3068,7 @@ export function createCanvasPane(
       selected = last > 0 ? [...selected.slice(0, -1), last - 1] : selected.slice(0, -1);
     }
     if (selected?.length === 0) selected = undefined;
+    drawnEditable = canEdit();
     const problem =
       path !== undefined && !parsed
         ? "This file isn't a canvas Pragma can read."
@@ -3267,6 +3280,7 @@ export function createCanvasPane(
     canKeyEdit,
     keyEdit,
     dispose() {
+      offLibraries();
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
       panZoom.destroy();
