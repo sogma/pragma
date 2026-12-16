@@ -19,9 +19,8 @@ export interface SidebarView {
   id: string;
   // Rail button title and accessible name.
   label: string;
-  // Inline SVG markup for the rail button — monochrome line-art that
-  // inherits `currentColor` (docs/architecture.md's Visual system). Static
-  // markup owned by the view module, never user content.
+  // Static inline SVG owned by the view, never user content. Glyphs inherit
+  // currentColor except for designated marks (architecture.md, Visual system).
   icon: string;
   panel: HTMLElement;
   // Runs every time the view is activated, including re-activation of the
