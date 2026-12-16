@@ -1,7 +1,7 @@
 /* The Presets section (view/sidebar/space.ts): each kind's header, a
-   source's heading under its mark, and the rows drawn without a tree:
-   Pragma's own, and a folder this computer can't find. A folder's presets
-   are the tree's own rows. */
+   source's heading under its mark, and the one row drawn without a tree, a
+   folder this computer can't find. A folder's presets are the tree's own
+   rows. */
 /* A line between kinds, inset by the headers' 8px so it spans chevron to +.
    The section runs full bleed, so a border on the block would reach both
    edges and read as another section's divider. */

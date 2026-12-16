@@ -96,8 +96,6 @@ import { createPathField } from "../../services/pathField.ts";
 import {
   countPresets,
   MANAGE_PRESETS,
-  PRAGMA_LOOK_ROWS,
-  PRAGMA_SOURCE,
   PRESET_KIND_NAMES,
   type PresetRow,
   type PresetSource,
@@ -292,8 +290,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   elements.nodes.appendChild(tree.element);
   const actions = createTreeActions({
     ...deps,
-    templateSources: () => presetSources("templates", pragmaRows("templates")),
-    sizeSources: () => presetSources("sizes", pragmaRows("sizes")),
+    templateSources: () => presetSources("templates", pragmaTemplateRows(pragmaTemplates)),
+    sizeSources: () => presetSources("sizes", pragmaSizeRows(pragmaSizes())),
     // Any name in the folder sits in the scope the canvas will.
     canvasMode: (folder) => contextCanvasMode(spaceTree.scopeOfEntry(joinSpacePath(folder, CANVAS_EXTENSION))),
   });
@@ -347,7 +345,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   void fetchPragmaTemplates().then(
     (entries) => {
       pragmaTemplates = entries;
-      renderPresets();
     },
     () => undefined,
   );
@@ -595,12 +592,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
 
   // ---- presets -----------------------------------------------------------
 
-  const pragmaRows = (kind: PresetKind): readonly PresetRow[] =>
-    kind === "templates"
-      ? pragmaTemplateRows(pragmaTemplates)
-      : kind === "luts"
-        ? PRAGMA_LOOK_ROWS
-        : pragmaSizeRows(pragmaSizes());
   const isShut = (kind: PresetKind) => shutKinds.get().split(",").includes(kind);
   function setShut(kind: PresetKind, shut: boolean): void {
     const others = shutKinds
@@ -672,11 +663,6 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   ): HTMLElement[] {
     const heading = plainRow(source.mark, source.label);
     heading.classList.add("presets-source");
-    if (source.key === PRAGMA_SOURCE) {
-      const flat = (rows: readonly PresetRow[]): PresetRow[] =>
-        rows.flatMap((row) => (row.rows ? flat(row.rows) : [row]));
-      return [heading, ...flat(source.folders[0].rows).map((row) => plainRow(row.icon, row.label))];
-    }
     const shown: HTMLElement[] = [heading];
     const [only] = source.folders;
     if (source.folders.length === 1)
@@ -731,8 +717,10 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     header.append(toggle, add);
     block.append(header);
     if (shut) return block;
-    const sources = presetSources(kind, pragmaRows(kind));
-    if (!sources.some((source) => source.key !== PRAGMA_SOURCE)) {
+    // Pragma's own presets show only where they are picked: here none of
+    // them could be opened, removed or copied.
+    const sources = presetSources(kind);
+    if (sources.length === 0) {
       const empty = document.createElement("p");
       empty.className = "stack-section-message presets-empty";
       empty.textContent = "empty";
