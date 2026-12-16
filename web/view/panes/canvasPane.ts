@@ -235,6 +235,13 @@ function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): v
   });
 }
 
+// Whether `now` is still the layer `asked` was: every value alike but its
+// place among the file's elements, which a layer added above it moves.
+function sameLayer(now: CanvasLayer, asked: CanvasLayer): boolean {
+  const values = (layer: CanvasLayer) => JSON.stringify(layer, (name, value) => (name === "key" ? undefined : value));
+  return values(now) === values(asked);
+}
+
 // `list` with every layer moved by `dx`, `dy`, in groups too.
 function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number): CanvasLayer[] {
   return list.map((layer) => {
@@ -1455,11 +1462,12 @@ export function createCanvasPane(
   }
 
   // A change that waited, on the server or a drag's end, lands only on the
-  // layer it was asked for, one of its kind and name still at that place:
-  // the canvas may have changed meanwhile, or another one opened.
+  // layer it was asked for, still alike at that place: the canvas may have
+  // changed meanwhile, or another one opened. A kind and a name alone would
+  // take a layer of the same name that moved up into its place.
   function changeLater(at: LayerPath, asked: CanvasLayer, change: LayerChange): void {
     const now = layerAtPath(layers, at);
-    if (now && now.kind === asked.kind && now.name === asked.name) changeLayer(at, change);
+    if (now && sameLayer(now, asked)) changeLayer(at, change);
   }
 
   function takenNames(): Set<string> {

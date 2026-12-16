@@ -215,6 +215,15 @@ function openOther(pane: { setInput: CanvasPane["setInput"] }, content: string, 
   );
 }
 
+// A press and let go on the layer row at `index`, which selects its layer
+// and gives the list the keys.
+function pressRow(pane: { layers?: HTMLElement }, index: number): void {
+  pane.layers
+    ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
+    [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+  window.dispatchEvent(new PointerEvent("pointerup"));
+}
+
 // The lines of `after` that differ from `before`'s, which keep their count.
 function changedLines(before: string, after: string): string[] {
   const old = before.split("\n");
@@ -973,6 +982,29 @@ describe("scaling a layer", () => {
   });
 });
 
+describe("a late pick", () => {
+  it("relinks no image layer of the same name that took the asked one's place", async () => {
+    const other = layer({ name: "Logo", src: "art/under.png" });
+    const missing = newCanvasHtml(
+      { width: 100, height: 80, layers: [layer({ name: "Logo", src: "art/logo.png" }), other] },
+      PATH,
+    );
+    const { open, pane, deps, saved } = setup(missing, { "art/under.png": BOTH["art/under.png"] });
+    await open();
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    const answer = heldAnswer(deps);
+    const [, , , onPick] = deps.pickImage.mock.calls[0];
+    onPick("art/logo2.png");
+    pressRow(pane, 0);
+    pane.keyEdit("delete");
+    const deleted = saved();
+    expect(deleted).toContain('data-src="art/under.png"');
+
+    await answer({ images: { "art/logo2.png": { path: "art/logo2.png", version: "l2" } }, fonts: {}, luts: {} });
+    expect(saved()).toBe(deleted);
+  });
+});
+
 describe("canvas settings", () => {
   const WIDE = layer({ name: "Wide", src: "art/top.png", x: 10, y: 10 });
   const PLACED = layer({ name: "Placed", src: "art/under.png", x: 20, y: 10 });
@@ -1245,6 +1277,29 @@ describe("text layers", () => {
     await vi.waitFor(() => expect(saved()).toContain('data-font="fonts/Other.ttf"'));
     expect(saved()).toContain("@font-face { font-family: 'fonts/Other.ttf'; src: url('fonts/Other.ttf'); }");
     expect(rows()[0]).toEqual(["Big sale", ""]);
+  });
+
+  it("relinks the font of no text layer of the same name that took the asked one's place", async () => {
+    const { open, pane, deps, saved } = setup(
+      newCanvasHtml(
+        { width: 600, height: 400, layers: [{ ...SALE, font: "fonts/Display.woff2" }, { ...SALE, y: 200 }, TOP] },
+        PATH,
+      ),
+      BOTH,
+    );
+    await open();
+    [...(pane.layers?.querySelectorAll<HTMLButtonElement>(".canvas-layer-settings-body .btn") ?? [])]
+      .find((button) => button.textContent === "Relink…")
+      ?.click();
+    const answer = heldAnswer(deps);
+    deps.pickFont.mock.calls.at(-1)?.[3]("fonts/Other.ttf");
+    pressRow(pane, 0);
+    pane.keyEdit("delete");
+    const deleted = saved();
+    expect(deleted).toContain('data-y="200"');
+    await answer({ images: {}, fonts: { "fonts/Other.ttf": { path: "fonts/Other.ttf", version: "o1" } }, luts: {} });
+    expect(saved()).toBe(deleted);
+    expect(deleted).not.toContain("fonts/Other.ttf");
   });
 
   it("draws and saves its text as typed in its settings, and saves size, line height, align and box width", async () => {
@@ -1751,6 +1806,23 @@ describe("LUT layers", () => {
     answer = heldAnswer(deps);
     row(lutMenu(pane, deps), "warm").run?.();
     await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [grade, TOP] }, "other.canvas.html"));
+    await answer({ images: {}, fonts: {}, luts: WARM_FILE });
+    expect(saved()).toBe(deleted);
+  });
+
+  it("links a LUT file picked to no layer of the same name that took its place", async () => {
+    const { open, pane, deps, saved } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [FILM, { ...FILM, opacity: 0.5 }, TOP] }, PATH),
+      BOTH,
+      undefined,
+      { luts: WARM_FILE },
+    );
+    await open();
+    pick(pane, 0);
+    const answer = heldAnswer(deps);
+    row(lutMenu(pane, deps), "warm").run?.();
+    pane.keyEdit("delete");
+    const deleted = saved();
     await answer({ images: {}, fonts: {}, luts: WARM_FILE });
     expect(saved()).toBe(deleted);
   });
