@@ -1825,10 +1825,16 @@ export function createCanvasPane(
     return button;
   }
 
+  // A layer's thumbnail: the canvas in miniature, in its shape, an image
+  // drawn on it at its place and size; a text layer's and an adjustment's
+  // mark on it; a group's folder and a missing image's warning bare.
   function thumbOf(layer: CanvasLayer): HTMLElement {
+    const miniature = () => el("span", "canvas-layer-thumb-canvas");
     if (layer.kind === "adjustment") {
       const thumb = el("span", "canvas-layer-thumb adjustment");
-      thumb.append(el("span", "canvas-layer-adjustment-glyph"));
+      const canvas = miniature();
+      canvas.append(el("span", "canvas-layer-adjustment-glyph"));
+      thumb.append(canvas);
       return thumb;
     }
     if (layer.kind === "group") {
@@ -1837,8 +1843,11 @@ export function createCanvasPane(
       return thumb;
     }
     if (layer.kind === "text") {
-      const thumb = el("span", "canvas-layer-thumb text", "Aa");
-      thumb.style.fontFamily = stageFamily(layer);
+      const thumb = el("span", "canvas-layer-thumb text");
+      const canvas = miniature();
+      canvas.textContent = "Aa";
+      canvas.style.fontFamily = stageFamily(layer);
+      thumb.append(canvas);
       return thumb;
     }
     const image = imageOf(layer);
@@ -1851,7 +1860,19 @@ export function createCanvasPane(
     picture.alt = "";
     picture.draggable = false;
     picture.src = stillOf(image);
-    thumb.append(picture);
+    const { width, height } = canvasSize();
+    const drawn = sizeOf(layer);
+    if (width && height && drawn) {
+      const percent = (part: number, whole: number) => `${(part / whole) * 100}%`;
+      picture.classList.add("placed");
+      picture.style.left = percent(layer.x, width);
+      picture.style.top = percent(layer.y, height);
+      picture.style.width = percent(drawn.width, width);
+      picture.style.height = percent(drawn.height, height);
+    }
+    const canvas = miniature();
+    canvas.append(picture);
+    thumb.append(canvas);
     return thumb;
   }
 
@@ -1862,6 +1883,8 @@ export function createCanvasPane(
     const focused = document.activeElement;
     const button = ["canvas-layer-eye", "canvas-layer-fold"].find((name) => focused?.classList.contains(name));
     const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(".canvas-layer-row") : undefined;
+    const { width, height } = canvasSize();
+    list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     list.replaceChildren(
       ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
         const row = el("div", "canvas-layer-row");

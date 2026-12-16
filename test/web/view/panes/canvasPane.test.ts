@@ -2718,3 +2718,26 @@ describe("layer effects", () => {
     expect(shown(pane)).toBe(false);
   });
 });
+
+describe("layer thumbnails", () => {
+  it("draws an image at its place and size on the canvas in miniature, which takes the canvas's shape", async () => {
+    const logo = layer({ name: "Logo", src: "art/top.png", x: 50, y: 25, width: 100, height: 50 });
+    const { open, pane } = setup(newCanvasHtml({ width: 200, height: 100, layers: [logo, UNDER] }, PATH), BOTH);
+    await open();
+    const list = pane.layers?.querySelector<HTMLElement>(".canvas-layer-list");
+    expect(list?.style.getPropertyValue("--canvas-ratio")).toBe("2");
+    const pictures = [...(pane.layers?.querySelectorAll<HTMLImageElement>(".canvas-layer-thumb-canvas img") ?? [])];
+    expect(
+      pictures.map((picture) => [
+        picture.classList.contains("placed"),
+        picture.style.left,
+        picture.style.top,
+        picture.style.width,
+        picture.style.height,
+      ]),
+    ).toEqual([
+      [true, "25%", "25%", "50%", "50%"],
+      [false, "", "", "", ""],
+    ]);
+  });
+});

@@ -124,12 +124,23 @@
   opacity: 0.45;
 }
 
+/* A square slot, so names line up whatever the canvas's shape. */
 .canvas-layer-thumb {
   width: 34px;
   height: 34px;
   flex: none;
   display: grid;
   place-items: center;
+}
+
+/* The canvas in miniature, fit to the slot by --canvas-ratio, its width over
+   its height, set on the list. */
+.canvas-layer-thumb-canvas {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(100% * min(1, var(--canvas-ratio, 1)));
+  height: calc(100% * min(1, 1 / var(--canvas-ratio, 1)));
   overflow: hidden;
   border-radius: var(--control-radius);
   background: repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 / 8px 8px;
@@ -163,11 +174,6 @@
   color: var(--text-primary);
 }
 
-.canvas-layer-thumb.group {
-  background: none;
-  box-shadow: none;
-}
-
 .canvas-layer-group-glyph {
   width: 20px;
   height: 20px;
@@ -175,7 +181,7 @@
   mask: var(--icon-folder) center / contain no-repeat;
 }
 
-.canvas-layer-thumb.adjustment {
+.canvas-layer-thumb:is(.adjustment, .text) .canvas-layer-thumb-canvas {
   background: var(--bg-primary);
 }
 
@@ -187,7 +193,6 @@
 }
 
 .canvas-layer-thumb.text {
-  background: var(--bg-primary);
   font-size: var(--ui-font-size);
   line-height: 1;
   color: var(--text-secondary);
@@ -199,9 +204,11 @@
   display: block;
 }
 
-.canvas-layer-thumb.missing {
-  background: none;
-  box-shadow: none;
+/* An image at its place and size on the canvas, set on the element. */
+.canvas-layer-thumb img.placed {
+  position: absolute;
+  max-width: none;
+  max-height: none;
 }
 
 .canvas-layer-missing-glyph {
