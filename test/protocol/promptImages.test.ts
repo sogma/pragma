@@ -1,24 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { embedPromptImages, promptImageName, rootLink, withoutPromptImage } from "../../src/protocol/promptImages.ts";
+import { linkPromptMedia, promptImageName, rootLink, withoutPromptImage } from "../../src/protocol/promptImages.ts";
 
 describe("a Prompt's text as its text output writes it", () => {
   const keeper = { root: "space" as const, path: "art/keeper.png" };
   const tower = { root: { library: "stills" }, path: "old lighthouse (1).jpg" };
 
   it("writes each mention of one of its images as an embed by its path from the root", () => {
-    expect(embedPromptImages("@image_1 climbs @image_2, then @image_1 again", [keeper, tower])).toBe(
+    expect(linkPromptMedia("@image_1 climbs @image_2, then @image_1 again", { image: [keeper, tower] })).toBe(
       "![keeper](/art/keeper.png) climbs ![old lighthouse (1)](lib:stills/old%20lighthouse%20%281%29.jpg), then ![keeper](/art/keeper.png) again",
     );
   });
 
   // A mention past them names a Generate node's pin, as the text always did.
   it("leaves a mention past its images, and a text holding none, as typed", () => {
-    expect(embedPromptImages("@image_1 beside @image_2", [keeper])).toBe("![keeper](/art/keeper.png) beside @image_2");
-    expect(embedPromptImages("@image_1 at dusk", [])).toBe("@image_1 at dusk");
+    expect(linkPromptMedia("@image_1 beside @image_2", { image: [keeper] })).toBe(
+      "![keeper](/art/keeper.png) beside @image_2",
+    );
+    expect(linkPromptMedia("@image_1 at dusk", {})).toBe("@image_1 at dusk");
   });
 
   it("escapes a bracket in an image's name, which would end the embed's text", () => {
-    expect(embedPromptImages("@image_1", [{ root: "space", path: "take [2].png" }])).toBe(
+    expect(linkPromptMedia("@image_1", { image: [{ root: "space", path: "take [2].png" }] })).toBe(
       "![take \\[2\\]](/take%20%5B2%5D.png)",
     );
   });

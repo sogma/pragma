@@ -1,6 +1,6 @@
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import {
-  type ReferenceImage,
+  type MediaReference,
   type ReferenceNote,
   type ReferenceProperty,
   referenceSource,
@@ -11,6 +11,9 @@ import { appendSelectOptions, createSelectControl } from "./controls.ts";
 import { type ClassPicker, isMissingFile } from "./pickers.ts";
 
 interface ReferenceCardDeps {
+  rows: ReadonlyMap<string, HTMLElement>;
+  wired(port: string): boolean;
+  previewResult(path: string): void;
   ensureCapability(capability: FlowCapabilityDeclaration): Promise<boolean>;
   properties(node: string): Promise<ReferenceProperty[]>;
   pinsChanged(retyped?: string): void;
@@ -60,9 +63,56 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     }
   }
 
+  const content = el("div", "flow-reference-content");
+  picker.el.append(row, picker.detail);
+  const inputs = el("div", "flow-node-inputs");
+  const cutoff = deps.rows.get("at");
+  if (cutoff) inputs.append(cutoff);
+
+  const line = el("div", "flow-model-settings-line flow-reference-format");
+  const toggle = el("button", "flow-model-settings-toggle nodrag");
+  toggle.type = "button";
+  const chevron = el("span", "disclosure");
+  chevron.setAttribute("aria-hidden", "true");
+  toggle.append(chevron, el("span", "flow-model-settings-label", "Formatting"));
+  line.append(toggle);
+  inputs.append(line);
+  const templates = ["template", "reference_template"];
+  for (const id of templates) {
+    const pin = deps.rows.get(id);
+    if (pin) inputs.append(pin);
+  }
+  let expanded = false;
+  function syncFormatting(measure = true) {
+    // A wire always needs its own visible endpoint, even when folded.
+    const wired = templates.every(deps.wired);
+    toggle.disabled = wired;
+    chevron.hidden = wired;
+    toggle.setAttribute("aria-expanded", String(expanded || wired));
+    let changed = false;
+    for (const id of templates) {
+      const pin = deps.rows.get(id);
+      if (!pin) continue;
+      const hidden = !expanded && !deps.wired(id);
+      if (pin.hidden !== hidden) changed = true;
+      pin.hidden = hidden;
+    }
+    if (measure && changed) deps.layoutChanged();
+  }
+  syncFormatting(false);
+  toggle.addEventListener("click", () => {
+    expanded = !expanded;
+    syncFormatting();
+  });
+
   const preview = el("div", "flow-reference-preview nodrag");
   preview.hidden = true;
-  picker.el.append(row, picker.detail, preview);
+  const outputs = el("div", "flow-node-outputs");
+  for (const id of ["references", "notes"]) {
+    const pin = deps.rows.get(id);
+    if (pin) outputs.append(pin);
+  }
+  content.append(picker.el, inputs, preview, outputs);
   void refresh();
 
   function show(outputs?: Record<string, PortValue | undefined>) {
@@ -71,9 +121,9 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     const { prompt, references, notes } = outputs ?? {};
     if (prompt?.type === "prompt" && references?.type === "object" && notes?.type === "object") {
       const entities = notes.value as ReferenceNote[];
-      const images = references.value as ReferenceImage[];
+      const items = references.value as MediaReference[];
       const count = entities.length === 1 ? "1 entity" : `${entities.length} entities`;
-      preview.append(el("div", "flow-config-label", `${count} · ${countText(images.length, "image")}`));
+      preview.append(el("div", "flow-config-label", `${count} · ${countText(items.length, "reference")}`));
       for (const entity of entities) {
         const group = el("div", "flow-reference-entity");
         const name = el("strong", undefined, entity.name);
@@ -86,16 +136,24 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
           group.append(state);
         }
         preview.append(group);
-        for (const image of images) {
-          if (image.note !== entity.path && image.note !== entity.state_path) continue;
-          const picture = prompt.images[image.index - 1];
-          const thumb = el("img");
-          thumb.alt = image.caption || image.filename;
-          thumb.src = `data:${picture.mediaType};base64,${picture.data}`;
-          thumb.draggable = false;
-          const frame = el("span", "flow-reference-picture");
-          frame.dataset.tooltip = `${image.label} · ${image.filename}\n${image.caption}`.trim();
-          frame.append(thumb, el("span", undefined, String(image.index)));
+        for (const item of items) {
+          if (item.note !== entity.path && item.note !== entity.state_path) continue;
+          const frame = el("button", "flow-reference-picture");
+          frame.type = "button";
+          frame.dataset.tooltip = `${item.label} · ${item.filename}\n${item.caption}`.trim();
+          frame.setAttribute("aria-label", `Preview ${item.label} · ${item.caption || item.filename}`);
+          frame.addEventListener("click", () => deps.previewResult(item.path.replace(/^\//, "")));
+          if (item.type === "image") {
+            const picture = prompt.images[item.index - 1];
+            const thumb = el("img");
+            thumb.alt = item.caption || item.filename;
+            thumb.src = `data:${picture.mediaType};base64,${picture.data}`;
+            thumb.draggable = false;
+            frame.append(thumb);
+          } else {
+            frame.append(el("span", `flow-reference-icon ${item.type}`));
+          }
+          frame.append(el("span", "flow-reference-index", String(item.index)));
           preview.append(frame);
         }
       }
@@ -103,5 +161,5 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     }
     deps.layoutChanged();
   }
-  return { show };
+  return { el: content, show, syncFormatting };
 }

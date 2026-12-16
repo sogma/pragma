@@ -18,7 +18,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import type { PromptImage } from "../../src/protocol/flowExecutors.ts";
+import type { PromptValue } from "../../src/protocol/flowExecutors.ts";
 import {
   IMAGE_REFERENCE_SLOTS,
   IMAGE_REFERENCES_MAX,
@@ -26,7 +26,7 @@ import {
   promptImagePaths,
 } from "../../src/protocol/flowNodes.ts";
 import { promptImageName, withoutPromptImage } from "../../src/protocol/promptImages.ts";
-import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
+import { mediaMentions, referenceMentions } from "../../src/protocol/referenceMentions.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -70,6 +70,7 @@ export interface PromptImages {
 // picture once read.
 interface HeldImage {
   name: string;
+  clip?: "video" | "audio";
   path?: string;
   src?: string;
   missing?: string;
@@ -147,17 +148,28 @@ function chipOf(image: HeldImage, tooltip: string): HTMLElement {
   return chip;
 }
 
-/** A prompt's text with each of its images drawn where the text names it,
- * read only, and where each came from shown on hover: a file a Prompt held,
- * the pin a Generate Text was given it on, or the context note showing it.
- * One read from a file opens it with `open`, by that path. */
-export function renderPromptText(
-  prompt: { text: string; images: readonly PromptImage[] },
-  open?: (path: string) => void,
-): Node[] {
+/** Render mentions in text order. A file stays on the host until previewed. */
+export function renderPromptText(prompt: PromptValue, open?: (path: string) => void): Node[] {
   const nodes: Node[] = [];
   let from = 0;
-  for (const { start, end, pin } of referenceMentions(prompt.text, "image")) {
+  for (const { start, end, pin, kind } of mediaMentions(prompt.text)) {
+    if (kind !== "image") {
+      const clip = (kind === "video" ? prompt.videos : prompt.audio)?.[pin - 1];
+      if (!clip) continue;
+      if (start > from) nodes.push(document.createTextNode(prompt.text.slice(from, start)));
+      nodes.push(
+        chipOf(
+          {
+            clip: kind,
+            name: promptImageName(clip.path),
+            open: open && (() => open(clip.path)),
+          },
+          `@${kind}_${pin} · ${basenameOf(clip.note)}\n${clip.path}`,
+        ),
+      );
+      from = end;
+      continue;
+    }
     const image = prompt.images[pin - 1];
     if (!image) continue;
     if (start > from) nodes.push(document.createTextNode(prompt.text.slice(from, start)));
@@ -184,6 +196,7 @@ function pictureOf(image: HeldImage): HTMLElement {
   if (!image.src) {
     const glyph = document.createElement("span");
     glyph.className = "flow-prompt-picture-glyph";
+    if (image.clip) glyph.dataset.clip = image.clip;
     return glyph;
   }
   const img = document.createElement("img");

@@ -54,8 +54,10 @@ export interface MarkdownReference {
    * publishing swaps an embed for an uploaded file's URL and must leave
    * prose links untouched — has nothing else to tell them apart by. */
   isImage: boolean;
-  /** An embed's label, including an HTML picture's alt text. */
+  /** The explicit label, including a wikilink's display text or an HTML picture's alt text. */
   caption?: string;
+  /** The whole inline link or wikilink. A definition is no visible link. */
+  link?: { from: number; to: number };
   /** True for an `<img>` tag's `src`, an embed too. A rewrite writes it with
    * `inPlace`, since a quote would end the attribute. */
   inTag?: boolean;
@@ -118,7 +120,8 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
         const to = angled ? ref.to - 1 : ref.to;
         const parent = ref.node.parent;
         const image = parent?.name === "Image" ? parent : undefined;
-        const marks = image?.getChildren("LinkMark");
+        const link = parent?.name === "Link" ? parent : undefined;
+        const marks = (image ?? link)?.getChildren("LinkMark");
         references.push({
           kind: "url",
           from: from + offset,
@@ -129,6 +132,7 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
           // wrapped in a link nests one inside the other, and reading the
           // immediate parent still gives each its own answer.
           isImage: !!image,
+          ...(link ? { link: { from: link.from + offset, to: link.to + offset } } : {}),
           ...(marks && marks.length >= 2 ? { caption: body.slice(marks[0].to, marks[1].from) } : {}),
         });
         return false;
@@ -164,6 +168,8 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
         from: labelFrom + offset,
         to: to + offset,
         raw: body.slice(labelFrom, to),
+        link: { from: ref.from + offset, to: ref.to + offset },
+        ...(pipe === -1 ? {} : { caption: label.slice(pipe + 1).trim() }),
         // No `![[embed]]` form exists in pragma's Markdown, so a wikilink
         // never names an image (docs/protocol.md's Links section).
         isImage: false,

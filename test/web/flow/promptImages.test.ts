@@ -3,6 +3,26 @@ import { describe, expect, it, vi } from "vitest";
 import { renderPromptText } from "../../../web/flow/promptImages.ts";
 
 describe("renderPromptText", () => {
+  it("opens the source of each mixed-media mention and leaves an unmatched mention as text", () => {
+    const open = vi.fn();
+    const source = { note: "/world/Lina.md", digest: "a".repeat(64) };
+    const host = document.createElement("div");
+    host.append(
+      ...renderPromptText(
+        {
+          text: "@audio_1 @image_1 @video_1 @audio_2",
+          images: [{ path: "/art/face.png", mediaType: "image/png", data: "AAAA" }],
+          audio: [{ ...source, path: "lib:studio/voice.mp3", mediaType: "audio/mpeg" }],
+          videos: [{ ...source, path: "/art/walk.mp4", mediaType: "video/mp4" }],
+        },
+        open,
+      ),
+    );
+    expect(host.textContent).toBe("voice face walk @audio_2");
+    for (const chip of host.querySelectorAll<HTMLElement>(".flow-prompt-chip")) chip.click();
+    expect(open.mock.calls).toEqual([["lib:studio/voice.mp3"], ["/art/face.png"], ["/art/walk.mp4"]]);
+  });
+
   it("draws each image where the text names it, saying where it came from", () => {
     const open = vi.fn();
     const prompt = {

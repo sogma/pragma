@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { sharingKey } from "../config/credentials.ts";
 import { loadGlobalConfig, type ResolvedSharing, resolveSharing } from "../config/loadConfig.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
-import { extensionForMediaType } from "../protocol/types.ts";
+import { AUDIO_EXTENSIONS, extensionForMediaType } from "../protocol/types.ts";
 import { regionOf, type S3Client, s3Client } from "./s3.ts";
 
 export interface SharedFile {
@@ -95,7 +95,8 @@ export function bucketSharing(client: S3Client, deps: { now?: () => number; swee
 
   return {
     async share(file, signal) {
-      const extension = extensionForMediaType(file.mediaType);
+      const extension =
+        extensionForMediaType(file.mediaType) ?? extensionForMediaType(file.mediaType, AUDIO_EXTENSIONS);
       const key = `${SHARED_PREFIX}${randomBytes(16).toString("hex")}${extension ? `.${extension}` : ""}`;
       await client.put(key, file.data, file.mediaType, signal);
       void sweep().catch(() => {});

@@ -5,7 +5,13 @@
 // runner's broker, as the canvas asks through its own.
 import type { FileResponse } from "../../src/protocol/api.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
-import { buttonStop, type DocumentPort, type PortValue, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
+import {
+  buttonStop,
+  type DocumentPort,
+  type PortValue,
+  promptMediaSummary,
+  rowsTableOf,
+} from "../../src/protocol/flowExecutors.ts";
 import { flowRunOutputs, nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
@@ -168,8 +174,8 @@ function display(value: PortValue): string {
   if (value.type === "image") return "(image)";
   if (value.type === "video") return value.path;
   if (value.type === "prompt") {
-    const count = value.images.length;
-    return count ? `${value.text}\n(${count} image${count === 1 ? "" : "s"})` : value.text;
+    const summary = promptMediaSummary(value);
+    return summary ? `${value.text}\n(${summary})` : value.text;
   }
   if (value.type === "object") return JSON.stringify(value.value, null, 2);
   return String(value.value);

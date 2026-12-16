@@ -68,15 +68,15 @@ import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClas
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
-import { embedPromptImages } from "./promptImages.ts";
-import { type MentionKind, mentionedPins, renumberMentions } from "./referenceMentions.ts";
+import { linkPromptMedia } from "./promptImages.ts";
+import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import {
   REFERENCE_ITEM_TEMPLATE,
   REFERENCE_TEMPLATE,
   type ReferenceQuery,
   type ReferenceSelection,
-  referenceImages,
+  referenceMedia,
   referenceProse,
   referenceSource,
   referenceValues,
@@ -230,8 +230,23 @@ export type PortValue =
   // A clip by its address from the root, never its bytes: whoever uses the
   // bytes asks the host, which reads them under the Flow's grant there.
   | ({ type: "video"; path: string } & ClipFacts)
-  // `@image_N` in the text names the Nth image.
-  | { type: "prompt"; text: string; images: PromptImage[] };
+  | ({ type: "prompt" } & PromptValue);
+
+// Each kind has its own numbering. A clip stays on the host until a
+// generator checks its grant and the digest against the bytes it sends.
+export interface PromptValue {
+  text: string;
+  images: PromptImage[];
+  videos?: PromptClip[];
+  audio?: PromptClip[];
+}
+
+export interface PromptClip {
+  path: string;
+  note: string;
+  mediaType: string;
+  digest: string;
+}
 
 export interface PromptImage {
   mediaType: string;
@@ -245,11 +260,23 @@ export interface PromptImage {
   note?: string;
 }
 
-/** A prompt's text and images, or a text value's text with none: a Prompt
- * reads its two inputs alike. */
-export function promptOf(value: PortValue | undefined): { text: string; images: readonly PromptImage[] } {
-  if (value?.type === "prompt") return { text: value.text, images: value.images };
+export function promptOf(value: PortValue | undefined): PromptValue {
+  if (value?.type === "prompt") {
+    const { type: _type, ...prompt } = value;
+    return prompt;
+  }
   return { text: value?.type === "text" ? value.value : "", images: [] };
+}
+
+export function promptMediaSummary(prompt: PromptValue): string {
+  const counts: string[] = [];
+  const include = (count: number, noun: string) => {
+    if (count) counts.push(`${count} ${noun}${count === 1 ? "" : "s"}`);
+  };
+  include(prompt.images.length, "image");
+  include(prompt.audio?.length ?? 0, "audio clip");
+  include(prompt.videos?.length ?? 0, "video");
+  return counts.join(", ");
 }
 
 /** Runtime-only state a node executor needs beyond the graph itself. */
@@ -548,15 +575,39 @@ function wiredReferences(inputs: Record<string, PortValue>): ReferenceImagePaylo
   return references;
 }
 
-// The clips wired into a Generate Video's reference pins, in pin order, by
-// reference: the host reads each one's bytes under the Flow's grants.
-function wiredVideoReferences(inputs: Record<string, PortValue>): VideoReferencePayload[] {
-  const references: VideoReferencePayload[] = [];
+// The records show literal filenames. A broker reads a Markdown path,
+// where an unescaped # or ? would cut the name short.
+function referenceReadPath(path: string): string {
+  return formatRootPath(parseRootedPath(path.replace(/^\//, "")), false, "markdown");
+}
+
+function clipPayload({ path, digest }: Pick<PromptClip, "path" | "digest">, pin: number): VideoReferencePayload {
+  return { pin, path: referenceReadPath(path), digest };
+}
+
+function videoReferencesFor(inputs: Record<string, PortValue>, videos: readonly PromptClip[]): VideoReferencePayload[] {
+  const references = videos.map((clip, i) => clipPayload(clip, i + 1));
   for (let pin = 1; pin <= VIDEO_REFERENCES_MAX; pin++) {
     const port = inputs[VIDEO_REFERENCE_SLOTS.portId(pin)];
-    if (port?.type === "video") references.push({ pin, path: port.path, digest: port.digest });
+    if (port?.type !== "video") continue;
+    if (videos.length + pin > VIDEO_REFERENCES_MAX) {
+      throw new Error(
+        `The prompt brings ${videos.length} videos. Connecting video_${pin} exceeds the limit of ${VIDEO_REFERENCES_MAX} video references`,
+      );
+    }
+    references.push(clipPayload(port, videos.length + pin));
   }
   return references;
+}
+
+function imageOnlyPrompt(input: PortValue | undefined, node: string): string {
+  const prompt = promptOf(input);
+  if (prompt.videos?.length || prompt.audio?.length) {
+    throw new Error(
+      `${node} accepts only image references. Use Generate Video for a prompt with ${promptMediaSummary(prompt)}`,
+    );
+  }
+  return prompt.text;
 }
 
 // The images a Generate node sends: the prompt's own first, as if wired into
@@ -582,16 +633,17 @@ function imageReferences(inputs: Record<string, PortValue>): {
   return { references: [...own, ...wired], brought };
 }
 
-// Fails a mention of an empty pin before anything is asked or spent. Past
-// the images a prompt brings, a mention names a pin counted on from them.
+// After the prompt's own images or videos, mentions count from the first
+// wired pin of that kind. Audio only travels inside the prompt.
 function checkMentions(text: string, kind: MentionKind, references: readonly { pin: number }[], brought = 0): void {
   const noun = kind === "image" ? "image" : "clip";
   for (const pin of mentionedPins(text, kind)) {
     if (references.some((reference) => reference.pin === pin)) continue;
+    if (kind === "audio") throw new Error(`The prompt names @audio_${pin}, but it has no matching audio reference`);
     if (brought) {
-      const images = `${brought} image${brought === 1 ? "" : "s"}`;
+      const media = `${brought} ${kind}${brought === 1 ? "" : "s"}`;
       throw new Error(
-        `The prompt names @${kind}_${pin}, but it brings ${images} and no ${noun} is connected to ${kind}_${pin - brought}`,
+        `The prompt names @${kind}_${pin}, but it brings ${media} and no ${noun} is connected to ${kind}_${pin - brought}`,
       );
     }
     throw new Error(`The prompt names @${kind}_${pin}, but no ${noun} is connected to ${kind}_${pin}`);
@@ -605,7 +657,7 @@ const detailsOf = (record: Details): PortValue => ({ type: "object", value: reco
 
 const generateImage: NodeExecutor = async (node, inputs, context) => {
   const { folder, wired } = resultsFolder(node, inputs, context);
-  const prompt = promptOf(inputs.prompt).text;
+  const prompt = imageOnlyPrompt(inputs.prompt, "Generate Image");
   if (!prompt.trim()) throw new Error("Generate Image has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
@@ -716,7 +768,7 @@ function takeAsked(node: FlowNodeInstance, context: NodeExecutionContext): TakeA
 
 const generateVideo: NodeExecutor = async (node, inputs, context) => {
   const { folder, wired } = resultsFolder(node, inputs, context);
-  const prompt = promptOf(inputs.prompt).text;
+  const { text: prompt, videos = [], audio = [] } = promptOf(inputs.prompt);
   if (!prompt.trim()) throw new Error("Generate Video has no prompt connected");
   const aspectRatio = resolveTextInput(inputs, node, "aspect_ratio", context).trim();
   if (aspectRatio && !isAspectRatio(aspectRatio)) {
@@ -735,20 +787,23 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   const startFrame = frame("start_frame");
   const endFrame = frame("end_frame");
   const { references, brought } = imageReferences(inputs);
-  const videoReferences = wiredVideoReferences(inputs);
+  const videoReferences = videoReferencesFor(inputs, videos);
+  const audioReferences = audio.map((clip, i) => clipPayload(clip, i + 1));
+  const hasReferences = references.length + videoReferences.length + audioReferences.length > 0;
   // A video model's call takes frames or references, never both, as a model
   // maker's docs split a first-frame task from a reference task.
-  if ((startFrame || endFrame) && (references.length || videoReferences.length)) {
+  if ((startFrame || endFrame) && hasReferences) {
     const instead = brought ? "Put the frame in the prompt instead" : "Connect the frame to a reference pin instead";
     throw new Error(
       `Generate Video sends frames or references, not both. ${instead}, and say what it is in the prompt, such as "@image_1 is the first frame"`,
     );
   }
   checkMentions(prompt, "image", references, brought);
-  checkMentions(prompt, "video", videoReferences);
+  checkMentions(prompt, "video", videoReferences, videos.length);
+  checkMentions(prompt, "audio", audioReferences);
   const modelSettings = modelSettingValues(node.config.modelSettings);
   const conflict = modeConflict(typeof modelSettings.mode === "string" ? modelSettings.mode : undefined, {
-    references: references.length > 0 || videoReferences.length > 0,
+    references: hasReferences,
     clips: videoReferences.length > 0,
     frames: startFrame !== undefined || endFrame !== undefined,
   });
@@ -770,6 +825,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
     endFrame,
     ...(references.length ? { references } : {}),
     ...(videoReferences.length ? { videoReferences } : {}),
+    ...(audioReferences.length ? { audioReferences } : {}),
     model,
     aspectRatio: aspectRatio || undefined,
     resolution: resolution || undefined,
@@ -991,29 +1047,30 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   }
   if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
   const { notes } = await context.sandbox.referenceNotes("flow", context.flowPath, node.id, query);
-  const references = referenceImages(notes);
-  if (references.length > IMAGE_REFERENCES_MAX) {
-    throw new Error(`Found ${references.length} pictures. A prompt takes at most ${IMAGE_REFERENCES_MAX}.`);
+  const { references, prose } = referenceMedia(notes);
+  for (const { type, index } of references) {
+    if (index > REFERENCE_LIMITS[type])
+      throw new Error(`A prompt takes at most ${REFERENCE_LIMITS[type]} ${type} references.`);
   }
-  // The records show literal filenames. The broker reads a Markdown path,
-  // where an unescaped # or ? would cut the name short.
-  const needs = references.map(({ path }) => {
-    const target = parseRootedPath(path.replace(/^\//, ""));
-    return { type: "readFile" as const, path: formatRootPath(target, false, "markdown") };
-  });
+  const needs = references.map(({ path }) => ({ type: "readFile" as const, path: referenceReadPath(path) }));
   if (needs.length && context.ensureCapabilities) {
-    if (!(await context.ensureCapabilities(needs))) throw new Error("Permission denied to read reference images");
+    if (!(await context.ensureCapabilities(needs))) throw new Error("Permission denied to read reference media");
   } else {
     for (const read of needs) {
       if (!(await context.ensureCapability(read))) throw new Error(`Permission denied to read "${read.path}"`);
     }
   }
-  const images: PromptImage[] = [];
-  for (const [index, { path, note }] of references.entries()) {
+  const media: Omit<PromptValue, "text"> = { images: [] };
+  for (const [index, { path, note, type }] of references.entries()) {
     context.signal?.throwIfAborted();
-    const image = await context.sandbox.read("flow", context.flowPath, needs[index].path);
-    if (image.kind !== "image") throw new Error(`"${path}" isn't a reference image`);
-    images.push({ path, note, data: image.data, mediaType: image.mediaType });
+    const file = await context.sandbox.read("flow", context.flowPath, needs[index].path);
+    if (file.kind !== type) throw new Error(`"${path}" isn't a ${type} reference`);
+    if (file.kind === "image") media.images.push({ path, note, data: file.data, mediaType: file.mediaType });
+    else {
+      const key = file.kind === "video" ? "videos" : "audio";
+      media[key] ??= [];
+      media[key].push({ path, note, mediaType: file.mediaType, digest: file.digest });
+    }
   }
   const template = inputs.template?.type === "text" ? inputs.template.value : REFERENCE_TEMPLATE;
   const referenceTemplate =
@@ -1021,11 +1078,11 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   const values = referenceValues(query, notes, references, referenceTemplate);
   const dates = dateFill(context.clock);
   const text = fillPlaceholders(template, (name, format) => {
-    if (name === "notes" && format) return referenceProse(query, notes, format);
+    if (name === "notes" && format) return referenceProse(query, prose, format);
     return format === undefined && Object.hasOwn(values, name) ? values[name] : dates(name, format);
   });
   return {
-    prompt: { type: "prompt", text: text.trim(), images },
+    prompt: { type: "prompt", text: text.trim(), ...media },
     references: { type: "object", value: references },
     notes: { type: "object", value: notes },
   };
@@ -1325,7 +1382,7 @@ async function generationRequest(
   inputs: Record<string, PortValue>,
   context: NodeExecutionContext,
 ): Promise<GenerateRequestBody> {
-  const prompt = promptOf(inputs.prompt).text;
+  const prompt = imageOnlyPrompt(inputs.prompt, FLOW_NODE_REGISTRY[node.type].label);
   if (!prompt.trim()) throw new Error(`${node.type} node has no prompt connected`);
   const { references, brought } = imageReferences(inputs);
   checkMentions(prompt, "image", references, brought);
@@ -1526,17 +1583,21 @@ const prompt: NodeExecutor = async (node, inputs, context, wired) => {
     }
   }
   const folder = dirnameOf(context.flowPath);
-  const located = (path: string | undefined): RootedPath | undefined => {
+  const located = ({ path }: { path?: string }): RootedPath | undefined => {
     try {
-      return path ? resolveDeclaredPath(folder, path) : undefined;
+      return path ? parseRootedPath(path.replace(/^\//, "")) : undefined;
     } catch {
       return undefined;
     }
   };
-  const files = [...broughtImages.map((image) => located(image.path)), ...paths.map((path) => located(path))];
+  const files = {
+    image: [...broughtImages.map(located), ...paths.map((path) => readWrittenPath(folder, path, "markdown")?.target)],
+    video: brought?.videos?.map(located),
+    audio: brought?.audio?.map(located),
+  };
   return {
-    prompt: { type: "prompt", text, images },
-    text: { type: "text", value: embedPromptImages(text, files) },
+    prompt: { type: "prompt", ...brought, text, images },
+    text: { type: "text", value: linkPromptMedia(text, files) },
   };
 };
 

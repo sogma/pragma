@@ -3,18 +3,21 @@ import { fillPlaceholders } from "./datePlaceholders.ts";
 import { entryNameKey, isNamed } from "./entryName.ts";
 import { resolveGlossaryName } from "./glossaryNames.ts";
 import { queryRows } from "./loadClassNode.ts";
-import { findMarkdownReferences } from "./markdownLinks.ts";
+import { applyReferenceEdits, findMarkdownReferences } from "./markdownLinks.ts";
 import { noteProse } from "./markdownTitle.ts";
 import { documentsNamedIn } from "./matchDocumentsNode.ts";
 import { createNameIndex } from "./nameIndex.ts";
+import type { MentionKind } from "./referenceMentions.ts";
 import { formatRootPath, readWrittenPath } from "./relativeReference.ts";
 import { basenameOf, dirnameOf } from "./rootedPath.ts";
 import {
+  audioMediaTypeForPath,
   type FlowReadClassCapability,
   type FlowReadDocumentsCapability,
   MARKDOWN_EXTENSION,
   rasterImageMediaTypeForPath,
   splitDocumentName,
+  videoMediaTypeForPath,
 } from "./types.ts";
 
 export const RESOLVE_REFERENCES_NODE_TYPE = "resolveReferences";
@@ -56,7 +59,8 @@ export interface ReferenceSelection {
   notes: ReferenceNote[];
 }
 
-export interface ReferenceImage {
+export interface MediaReference {
+  type: MentionKind;
   index: number;
   label: string;
   name: string;
@@ -113,35 +117,55 @@ export function referenceMatches(
   });
 }
 
-export function referenceImages(notes: readonly ReferenceNote[]): ReferenceImage[] {
-  const images = new Map<string, ReferenceImage>();
-  for (const note of notes) {
-    for (const [path, body] of [
-      [note.path, note.body],
-      [note.state_path, note.state_body],
-    ]) {
-      if (!path) continue;
-      for (const embed of findMarkdownReferences(body)) {
-        if (!embed.isImage) continue;
-        const file = readWrittenPath(dirnameOf(path.slice(1)), embed.raw, "markdown");
-        if (!file || file.folder || !rasterImageMediaTypeForPath(file.target.path)) continue;
-        const address = formatRootPath(file.target);
-        const key = entryNameKey(address);
-        if (images.has(key)) continue;
-        const index = images.size + 1;
-        images.set(key, {
-          index,
-          label: `@image_${index}`,
-          name: note.name,
-          note: path,
-          path: address,
-          filename: basenameOf(address),
-          caption: embed.caption ?? "",
-        });
-      }
+export function referenceKind(path: string): MentionKind | undefined {
+  if (rasterImageMediaTypeForPath(path)) return "image";
+  if (videoMediaTypeForPath(path)) return "video";
+  if (audioMediaTypeForPath(path)) return "audio";
+  return undefined;
+}
+
+export function referenceMedia(notes: readonly ReferenceNote[]): {
+  references: MediaReference[];
+  prose: ReferenceNote[];
+} {
+  const media = new Map<string, MediaReference>();
+  const counts = { image: 0, video: 0, audio: 0 };
+  function collect(name: string, path: string, body: string): string {
+    if (!path) return body;
+    const edits = [];
+    const folder = dirnameOf(path.slice(1));
+    for (const ref of findMarkdownReferences(body)) {
+      if (!ref.isImage && !ref.link) continue;
+      const file = readWrittenPath(folder, ref.raw, ref.kind === "wikilink" ? "wikilink" : "markdown");
+      if (!file || file.folder) continue;
+      const type = referenceKind(file.target.path);
+      if (!type || (type === "image" ? !ref.isImage : ref.inTag)) continue;
+      // A tree drop embeds pictures but links clips. Keep a dropped
+      // clip's filename out of the prose even when the file repeats.
+      if (ref.link) edits.push({ ...ref.link, replacement: "" });
+      const address = formatRootPath(file.target);
+      const key = entryNameKey(address);
+      if (media.has(key)) continue;
+      const index = ++counts[type];
+      media.set(key, {
+        type,
+        index,
+        label: `@${type}_${index}`,
+        name,
+        note: path,
+        path: address,
+        filename: basenameOf(address),
+        caption: ref.caption ?? "",
+      });
     }
+    return edits.length ? applyReferenceEdits(body, edits) : body;
   }
-  return [...images.values()];
+  const prose = notes.map((note) => ({
+    ...note,
+    body: collect(note.name, note.path, note.body),
+    state_body: collect(note.name, note.state_path, note.state_body),
+  }));
+  return { references: [...media.values()], prose };
 }
 
 export function referenceProse(query: ReferenceQuery, notes: readonly ReferenceNote[], heading: string): string {
@@ -153,10 +177,10 @@ export function referenceProse(query: ReferenceQuery, notes: readonly ReferenceN
     .join("\n\n");
 }
 
-function referenceDescription(image: ReferenceImage): string {
-  const { filename, name } = image;
-  const caption = image.caption.trim();
-  // Dropping a picture can supply its filename stem as the caption.
+function referenceDescription(item: MediaReference): string {
+  const { filename, name } = item;
+  const caption = item.caption.trim();
+  // Dropping a file can supply its filename stem as the caption.
   if (
     !caption ||
     isNamed(caption, name) ||
@@ -170,7 +194,7 @@ function referenceDescription(image: ReferenceImage): string {
 export function referenceValues(
   query: ReferenceQuery,
   notes: readonly ReferenceNote[],
-  images: readonly ReferenceImage[],
+  media: readonly MediaReference[],
   referenceTemplate: string,
 ): Record<string, string> {
   const states = new Map<string, string>();
@@ -178,12 +202,12 @@ export function referenceValues(
     states.set(note.path, note.state);
     if (note.state_path) states.set(note.state_path, note.state);
   }
-  const ledger = images.map((image) => {
+  const ledger = media.map((item) => {
     const fields: Record<string, string> = {
-      ...image,
-      index: String(image.index),
-      state: states.get(image.note) ?? "",
-      description: referenceDescription(image),
+      ...item,
+      index: String(item.index),
+      state: states.get(item.note) ?? "",
+      description: referenceDescription(item),
     };
     return fillPlaceholders(referenceTemplate, (key, format) =>
       format === undefined && Object.hasOwn(fields, key) ? fields[key] : undefined,

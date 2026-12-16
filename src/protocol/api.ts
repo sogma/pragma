@@ -1354,6 +1354,7 @@ export type SandboxReadResult =
   | { kind: "table"; columns: TableColumn[]; rows: TableRow[] }
   | { kind: "image"; mediaType: string; data: string }
   | ({ kind: "video" } & ClipFacts)
+  | { kind: "audio"; mediaType: string; digest: string }
   | { kind: "text"; content: string };
 
 // A generation's reply is the dispatch result itself, unwrapped.
@@ -2783,9 +2784,8 @@ export interface ReferenceImagePayload extends PickedImagePayload {
   pin: number;
 }
 
-// A clip wired into a Generate Video's `video_<pin>`, by reference: its
-// address from the root and the digest its read gave. The host reads the
-// bytes under the Flow's grants and refuses them if they no longer match.
+// Audio and video reach Generate Video by address and digest. The host
+// reads the bytes under the Flow's grants and rejects a changed file.
 export interface VideoReferencePayload {
   pin: number;
   path: string;
@@ -2866,6 +2866,7 @@ export interface GenerateVideoRequestBody extends JobStartRequestBody {
   endFrame?: PickedImagePayload;
   references?: ReferenceImagePayload[];
   videoReferences?: VideoReferencePayload[];
+  audioReferences?: VideoReferencePayload[];
   model?: string;
   aspectRatio?: string;
   resolution?: string;

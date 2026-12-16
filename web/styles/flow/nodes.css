@@ -351,6 +351,7 @@
    CodeMirror's injected theme never styles, so a layer holds them. */
 .cm-image-mention,
 .cm-video-mention,
+.cm-audio-mention,
 .cm-variable-mention {
   border-radius: var(--control-radius);
   padding: 0 3px;
@@ -361,7 +362,8 @@
   background: var(--color-warning-bg);
 }
 
-.cm-video-mention {
+.cm-video-mention,
+.cm-audio-mention {
   color: var(--type-video);
   background: color-mix(in srgb, var(--type-video) 14%, transparent);
 }

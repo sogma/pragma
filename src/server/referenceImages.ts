@@ -12,7 +12,7 @@ export class ReferencesRefused extends Error {
 }
 
 function takesText(model: string, kind: MentionKind, limit: number | undefined): string {
-  const noun = `reference ${kind}`;
+  const noun = kind === "audio" ? "audio reference" : `reference ${kind}`;
   return limit ? `${model} takes ${limit} ${noun}${limit === 1 ? "" : "s"}` : `${model} takes no ${noun}s`;
 }
 

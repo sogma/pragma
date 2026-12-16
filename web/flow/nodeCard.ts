@@ -297,10 +297,10 @@ function buildMentionDecorations(view: EditorView): DecorationSet {
     const matches: { start: number; end: number; className: string }[] = [];
     // A Prompt's own images are drawn as their pictures (promptImages.ts).
     const held = heldImageCount(view.state);
-    for (const kind of ["image", "video"] as const) {
+    for (const kind of ["image", "video", "audio"] as const) {
       for (const mention of referenceMentions(text, kind)) {
         if (kind === "image" && mention.pin <= held) continue;
-        const className = kind === "image" ? "cm-image-mention" : "cm-video-mention";
+        const className = `cm-${kind}-mention`;
         matches.push({ start: from + mention.start, end: from + mention.end, className });
       }
     }
@@ -2674,6 +2674,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     inputsEl.className = "flow-node-inputs";
     const promptImages = flowNode.type === "prompt" ? createCardPromptImages(flowNode) : undefined;
     const ports = nodePorts(flowNode);
+    const referenceRows = flowNode.type === RESOLVE_REFERENCES_NODE_TYPE ? new Map<string, HTMLElement>() : undefined;
     const columns =
       flowNode.type === MAKE_OBJECT_NODE_TYPE
         ? columnPinsConfig(flowNode.config).columns
@@ -2718,6 +2719,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (flowNode.type === "forEachEnd") continue;
       const widget = definition.inputWidgets?.find((w) => w.portId === port.id);
       const row = widget ? createWidgetPortRow(flowNode, port, widget) : createPortRow(flowNode, port, "target");
+      referenceRows?.set(port.id, row);
       if (port.id === definition.pathInput?.portId) pathPin = { port, row };
       if (flowNode.type === LOAD_CLASS_NODE_TYPE && port.id !== definition.pathInput?.portId) {
         filterPins.set(port.id, { port, row });
@@ -2754,6 +2756,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       // Get Field's field1-field10 are its slot rows, rendered below.
       if (flowNode.type === "getField" || flowNode.type === "forEachEnd") continue;
       const row = createPortRow(flowNode, port, "source");
+      referenceRows?.set(port.id, row);
       if (port.id === "selected") selectedPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "rows") rowsPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "text") textPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
@@ -2818,16 +2821,23 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === MATCH_DOCUMENTS_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, "Drag the folder to match in here");
       contentEl.appendChild(pathPicker.el);
-    } else if (flowNode.type === RESOLVE_REFERENCES_NODE_TYPE) {
+    } else if (referenceRows) {
       const picker = pickers.createReferencePicker(flowNode);
       const card = createReferenceCard(flowNode, picker, {
+        rows: referenceRows,
+        wired: (port) => wiresAt(flowNode.id, port, "target").length > 0,
+        previewResult: deps.previewResult,
         ensureCapability: deps.ensureCapability,
         properties: deps.referenceProperties,
         pinsChanged: (retyped) => redrawPins(flowNode, retyped),
-        layoutChanged: () => deps.onLayoutChange(flowNode.id),
+        layoutChanged: () => {
+          unusedSyncers.get(flowNode.id)?.(false);
+          deps.onLayoutChange(flowNode.id);
+        },
       });
       referenceCards.set(flowNode.id, card);
-      contentEl.appendChild(picker.el);
+      sourceRefreshers.set(flowNode.id, card.syncFormatting);
+      contentEl.appendChild(card.el);
     } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);
       contentEl.append(pathPicker.el, createWriteTableContent(flowNode));

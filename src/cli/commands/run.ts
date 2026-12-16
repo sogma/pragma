@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
 import { loadGlobalConfig } from "../../config/loadConfig.ts";
-import type { PortValue } from "../../protocol/flowExecutors.ts";
+import { type PortValue, promptMediaSummary } from "../../protocol/flowExecutors.ts";
 import { isFlowFile } from "../../protocol/types.ts";
 import { DEFAULT_RUN_TIMEOUT_MS, type FlowRunOutcome, runFlowHeadless } from "../../server/flowRun.ts";
 import { escapesRoot } from "../../server/rootedFiles.ts";
@@ -31,8 +31,8 @@ function formatValue(value: PortValue): string {
     case "video":
       return value.path;
     case "prompt": {
-      const count = value.images.length;
-      return count ? `${value.text}\n<${count} image${count === 1 ? "" : "s"}>` : value.text;
+      const summary = promptMediaSummary(value);
+      return summary ? `${value.text}\n<${summary}>` : value.text;
     }
     default:
       return JSON.stringify(value.value);

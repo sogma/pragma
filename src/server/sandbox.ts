@@ -93,6 +93,7 @@ import type { ScopeFolders } from "../protocol/scopes.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import { serializeTableFile } from "../protocol/tableHtml.ts";
 import {
+  audioMediaTypeForPath,
   type ContextFile,
   type ContextMessage,
   type ContextSent,
@@ -359,9 +360,8 @@ async function resultImage(name: string, data: Buffer): Promise<{ mediaType: str
  * space's, lands a library path in its own root and refuses an unregistered
  * library.
  *
- * Only raster images and clips are read from a library (protocol.md's
- * Capabilities and grants): the Table reader would work there, but a library
- * listed for display is no permission to hand its content to a running graph.
+ * Only raster images, audio and video are read from a library. Listing a
+ * library for display gives no authority to hand its documents to a run.
  */
 export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: string): Promise<SandboxReadResult> {
   const { filePath, rooted } = resolveHeldPath(spaceRoot, resolvedTargetPath, "read");
@@ -374,6 +374,8 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
     }
     const videoType = videoMediaTypeForPath(filePath);
     if (videoType) return { kind: "video", ...(await readClip(filePath, videoType, resolvedTargetPath)) };
+    const audioType = audioMediaTypeForPath(filePath);
+    if (audioType) return { kind: "audio", mediaType: audioType, digest: await fileDigest(filePath) };
     // Not readTableFile: it reads a file that isn't there as an empty one,
     // and a Flow would run on nothing. Blank or unparseable text still reads
     // as empty, as it does there. Through the space read, so a private one is
@@ -386,7 +388,7 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
     if (inLibrary) {
       throw new SandboxRequestError(
         400,
-        `Only raster images and video clips can be read from a library: "${resolvedTargetPath}"`,
+        `Only raster images, audio and video clips can be read from a library: "${resolvedTargetPath}"`,
       );
     }
     return { kind: "text", content: await readSpaceFile(spaceRoot, rooted.path) };
@@ -1399,6 +1401,7 @@ async function videoModelTakes(
   const unsaid =
     (sends.image && support.references.image === undefined) ||
     (sends.video && support.references.video === undefined) ||
+    (sends.audio && support.references.audio === undefined) ||
     (sends.frames && support.frames === undefined);
   if (!unsaid || !resolved.inputs) return supportWith(support);
   let declared: DeclaredVideoInputs;
@@ -1435,21 +1438,24 @@ const VIDEO_REFERENCE_BYTES_MAX = 256 * 1024 * 1024;
 /** Reads each clip a request sends, by the address its value names, under
  * the document's grants, once, so the bytes sent are the bytes checked
  * against the digest its read gave. */
-async function readVideoReferences(
+async function readClipReferences(
   spaceRoot: string,
   doc: SandboxDocument,
-  clips: readonly VideoReferencePayload[],
-): Promise<Array<{ mediaType: string; data: Uint8Array; digest: string }>> {
+  videos: readonly VideoReferencePayload[],
+  audio: readonly VideoReferencePayload[],
+): Promise<Array<{ mediaType: string; data: Uint8Array }>> {
   const files: Array<{ clip: VideoReferencePayload; filePath: string; mediaType: string }> = [];
   let total = 0;
-  for (const clip of clips) {
+  for (const [index, clip] of [...videos, ...audio].entries()) {
     const target = resolveDeclared(doc, clip.path);
     const capability = findReadCapability(doc, target) ?? wiredRequest(doc, "read", target);
     if (!capability) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of "${clip.path}"`);
     await requireGranted(spaceRoot, doc, capability.key);
     const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
-    const mediaType = videoMediaTypeForPath(filePath);
-    if (!mediaType) throw new SandboxRequestError(400, notAVideo(clip.path));
+    const video = index < videos.length;
+    const mediaType = video ? videoMediaTypeForPath(filePath) : audioMediaTypeForPath(filePath);
+    if (!mediaType)
+      throw new SandboxRequestError(400, video ? notAVideo(clip.path) : `"${clip.path}" is not an audio file`);
     const size = await stat(filePath).then(
       (found) => found.size,
       (error: NodeJS.ErrnoException) => {
@@ -1466,17 +1472,17 @@ async function readVideoReferences(
       `The reference clips come to ${mib(total)}, over the ${mib(VIDEO_REFERENCE_BYTES_MAX)} one generation can send`,
     );
   }
-  const read: Array<{ mediaType: string; data: Uint8Array; digest: string }> = [];
+  const read: Array<{ mediaType: string; data: Uint8Array }> = [];
   for (const { clip, filePath, mediaType } of files) {
     const data = await readFile(filePath);
     const digest = createHash("sha256").update(data).digest("hex");
     if (digest !== clip.digest) {
       throw new SandboxRequestError(
         400,
-        `"${clip.path}" changed after Load Video read it. Run again to send it as it is now`,
+        `"${clip.path}" changed after the Flow read it. Run again to send the new version`,
       );
     }
-    read.push({ mediaType, data, digest });
+    read.push({ mediaType, data });
   }
   return read;
 }
@@ -1823,7 +1829,8 @@ export async function startSandboxGenerateVideo(
   const startFrame = bytes(body.startFrame);
   const endFrame = bytes(body.endFrame);
   const clipsGiven = body.videoReferences ?? [];
-  if ((startFrame || endFrame) && (body.references?.length || clipsGiven.length)) {
+  const audioGiven = body.audioReferences ?? [];
+  if ((startFrame || endFrame) && (body.references?.length || clipsGiven.length || audioGiven.length)) {
     throw new SandboxRequestError(400, "A video generation takes frames or references, not both");
   }
   const duration = body.duration && /^\d+$/.test(body.duration) ? Number(body.duration) : undefined;
@@ -1838,6 +1845,7 @@ export async function startSandboxGenerateVideo(
   const takes = await videoModelTakes(resolved, support, {
     image: (body.references?.length ?? 0) > 0,
     video: clipsGiven.length > 0,
+    audio: audioGiven.length > 0,
     frames: startFrame !== undefined || endFrame !== undefined,
   });
   const images = sentImages(body.prompt, body.references ?? [], support, takes.references.image, model);
@@ -1849,11 +1857,12 @@ export async function startSandboxGenerateVideo(
     support.mention.video,
     model,
   );
-  const prompt = clips.prompt;
+  const audio = keptForRequest(clips.prompt, "audio", audioGiven, takes.references.audio, support.mention.audio, model);
+  const prompt = audio.prompt;
   const { frames, warnings: frameWarnings } = sentFrames({ start: startFrame, end: endFrame }, takes.frames, model);
-  const videos = await readVideoReferences(spaceRoot, doc, clips.kept);
-  const references = [...images.references, ...videos.map(({ mediaType, data }) => ({ mediaType, data }))];
-  const warnings = [...frameWarnings, ...images.warnings, ...clips.warnings];
+  const files = await readClipReferences(spaceRoot, doc, clips.kept, audio.kept);
+  const references = [...images.references, ...files];
+  const warnings = [...frameWarnings, ...images.warnings, ...clips.warnings, ...audio.warnings];
   const hashOf = (data: Uint8Array | undefined) => (data ? createHash("sha256").update(data).digest("hex") : "");
   // The take stays out: it ends the name after the digest, so every take of
   // these inputs shares one digest and the next take is found beside them.
@@ -1869,7 +1878,8 @@ export async function startSandboxGenerateVideo(
         ...(images.references.length
           ? { references: images.references.map((reference) => hashOf(reference.data)) }
           : {}),
-        ...(videos.length ? { videoReferences: videos.map((video) => video.digest) } : {}),
+        ...(clips.kept.length ? { videoReferences: clips.kept.map((clip) => clip.digest) } : {}),
+        ...(audio.kept.length ? { audioReferences: audio.kept.map((clip) => clip.digest) } : {}),
         aspectRatio: body.aspectRatio ?? "",
         ...(shortSide ? { resolution: resolutionName(shortSide) } : {}),
         duration: duration ?? "",
@@ -1893,7 +1903,7 @@ export async function startSandboxGenerateVideo(
         ...(frames.end ? { endFrame: true } : {}),
         ...modelSettings,
       },
-      ...(clips.kept.length ? { files: clips.kept.map((clip) => clip.path) } : {}),
+      ...(files.length ? { files: [...clips.kept, ...audio.kept].map((clip) => clip.path) } : {}),
       ...facts,
     });
 
@@ -1917,7 +1927,7 @@ export async function startSandboxGenerateVideo(
             ),
           );
       await logged(take, { outcome: "reused", outputs: [`${folder}/${kept}`] });
-      return { found: { path: `${folder}/${kept}`, model, take, reused: true, resumed: false, warnings: [] } };
+      return { found: { path: `${folder}/${kept}`, model, take, reused: true, resumed: false, warnings } };
     }
 
     const { job, resumed } = await beganOrFailed(logged, take, () =>

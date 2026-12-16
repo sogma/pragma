@@ -1,10 +1,12 @@
-import { IMAGE_REFERENCES_MAX, VIDEO_REFERENCES_MAX } from "./flowNodes.ts";
+import { AUDIO_REFERENCES_MAX, IMAGE_REFERENCES_MAX, VIDEO_REFERENCES_MAX } from "./flowNodes.ts";
 
-/** The kinds of reference a prompt names by pin: `@image_N` and `@video_N`,
- * each its pin's id after an @. */
-export type MentionKind = "image" | "video";
+export type MentionKind = "image" | "video" | "audio";
 
-const CEILINGS: Record<MentionKind, number> = { image: IMAGE_REFERENCES_MAX, video: VIDEO_REFERENCES_MAX };
+export const REFERENCE_LIMITS: Record<MentionKind, number> = {
+  image: IMAGE_REFERENCES_MAX,
+  video: VIDEO_REFERENCES_MAX,
+  audio: AUDIO_REFERENCES_MAX,
+};
 
 // What a prompt's mention becomes for a model whose words for a reference
 // the host doesn't know. `{n}` is the reference's place among those of its
@@ -12,6 +14,7 @@ const CEILINGS: Record<MentionKind, number> = { image: IMAGE_REFERENCES_MAX, vid
 export const DEFAULT_MENTIONS: Record<MentionKind, string> = {
   image: "reference image {n}",
   video: "reference video {n}",
+  audio: "reference audio {n}",
 };
 
 export interface Mention {
@@ -27,10 +30,17 @@ export function referenceMentions(text: string, kind: MentionKind): Mention[] {
   const mentions: Mention[] = [];
   for (const match of text.matchAll(new RegExp(`@${kind}_(\\d+)\\b`, "g"))) {
     const pin = Number(match[1]);
-    if (match[1].startsWith("0") || pin > CEILINGS[kind]) continue;
+    if (match[1].startsWith("0") || pin > REFERENCE_LIMITS[kind]) continue;
     mentions.push({ start: match.index, end: match.index + match[0].length, pin });
   }
   return mentions;
+}
+
+export function mediaMentions(text: string): (Mention & { kind: MentionKind })[] {
+  const kinds = ["image", "video", "audio"] as const;
+  return kinds
+    .flatMap((kind) => referenceMentions(text, kind).map((mention) => ({ ...mention, kind })))
+    .sort((a, b) => a.start - b.start);
 }
 
 /** The pins of one kind a prompt names, each once, in the order first named. */

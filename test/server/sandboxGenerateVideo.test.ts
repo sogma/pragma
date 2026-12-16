@@ -490,12 +490,22 @@ describe("video references", () => {
     position: { x: 0, y: 0 },
     config: { videoPath },
   });
-  const flowWith = (paths: string[]) =>
+  const flowWith = (paths: string[], resolveNotes = false) =>
     `<!DOCTYPE html><html data-format="flow" data-format-version="1.0" data-id="flow_c"><head><script type="application/json" data-role="graph">${JSON.stringify(
       {
         nodes: [
           { id: "g", type: "generateVideo", position: { x: 0, y: 0 }, config: { outputFolderPath: "clips" } },
           ...paths.map((videoPath, index) => loadNode(`l${index}`, videoPath)),
+          ...(resolveNotes
+            ? [
+                {
+                  id: "refs",
+                  type: "resolveReferences",
+                  position: { x: 0, y: 0 },
+                  config: { folderPath: "shots", text: "Lina" },
+                },
+              ]
+            : []),
         ],
         edges: [],
       },
@@ -555,12 +565,44 @@ describe("video references", () => {
     expect(starts).toHaveLength(0);
   });
 
+  it("checks the audio file's grant and digest, and reuses a result only for identical audio", async () => {
+    const file = "shots/voice.mp3";
+    const original = Buffer.from("voice one");
+    const changed = Buffer.from("voice two");
+    const fields = { prompt: "Speak as @audio_1", audioReferences: [clip(1, file, original)] };
+    writeFileSync(path.join(space, file), original);
+    writeFileSync(path.join(space, "c.flow.html"), flowWith([], true));
+    doc = await readSandboxDocument(space, "flow", "c.flow.html");
+    await grantCapability(space, doc.subject, "generateVideo:space:clips");
+    expect((await failure(send(fields)))?.status).toBe(403);
+    await grantCapability(space, doc.subject, `readFile:space:${file}`);
+    const first = await send(fields);
+    expect(await send(fields)).toMatchObject({ path: first.path, reused: true });
+    expect(starts[0].prompt).toBe("Speak as @Audio1");
+    writeFileSync(path.join(space, file), changed);
+    expect((await failure(send(fields)))?.message).toContain("changed after the Flow read it");
+    expect(starts).toHaveLength(1);
+    const next = await send({ ...fields, audioReferences: [clip(1, file, changed)] });
+    expect(next.path).not.toBe(first.path);
+    expect(starts).toHaveLength(2);
+  });
+
+  it("refuses a named audio reference outside the model's capabilities before reading it", async () => {
+    inputs = async () => ({ references: ["image", "video"], frames: [] });
+    const voice = (pin: number) => clip(pin, "shots/voice.mp3");
+    const unsupported = await failure(send({ prompt: "@audio_1", audioReferences: [voice(1)] }, "m"));
+    expect(unsupported?.message).toContain("test/m takes no audio references");
+    const over = await failure(send({ prompt: "@audio_4", audioReferences: [1, 2, 3, 4].map(voice) }));
+    expect(over?.message).toContain("takes 3 audio references");
+    expect(starts).toHaveLength(0);
+  });
+
   it("refuses a clip that changed after Load Video read it", async () => {
     await grantReads();
     const stale = { ...clip(1), digest: digestOf(Buffer.from("an older take")) };
     const refused = await failure(send({ videoReferences: [stale] }));
     expect(refused?.status).toBe(400);
-    expect(refused?.message).toMatch(/changed after Load Video read it/);
+    expect(refused?.message).toMatch(/changed after the Flow read it/);
     expect(starts).toHaveLength(0);
   });
 
@@ -606,6 +648,7 @@ describe("video references", () => {
     const without = await send({}, "m");
     const ignored = await send({ videoReferences: [clip(1)] }, "m");
     expect(ignored).toMatchObject({ path: without.path, reused: true });
+    expect(ignored.warnings).toContain("test/m takes no reference videos, so video_1 was left out");
     expect(starts).toHaveLength(1);
 
     const named = await failure(send({ prompt: "Move like @video_1", videoReferences: [clip(1)] }, "m"));

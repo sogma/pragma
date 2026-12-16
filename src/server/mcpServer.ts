@@ -66,7 +66,7 @@ function runContent(outcome: FlowRunOutcome) {
         images.push({ type: "image", data: image.data, mimeType: image.mediaType });
         return `(image ${images.length}, attached below)`;
       });
-      return { name, value: { text: value.text, images: attached } };
+      return { name, value: { text: value.text, images: attached, videos: value.videos, audio: value.audio } };
     }
     if (value.type !== "image") return { name, value: value.value };
     images.push({ type: "image", data: value.data, mimeType: value.mediaType });

@@ -2582,6 +2582,29 @@ describe("a Resolve References card", () => {
       el.querySelector<HTMLElement>('[data-config-key="at"] .flow-port-label')?.dataset.tooltip;
     expect(atTip(card)).toContain("scene");
     const select = card.querySelector('select[aria-label="State by"]') as HTMLSelectElement;
+    const order = [
+      ...card.querySelectorAll<HTMLElement>(
+        '[data-handleid],select[aria-label="State by"],.flow-reference-format button',
+      ),
+    ].map((el) => el.dataset.handleid ?? el.getAttribute("aria-label") ?? el.textContent);
+    expect(order).toEqual([
+      "text",
+      "prompt",
+      "State by",
+      "at",
+      "Formatting",
+      "template",
+      "reference_template",
+      "references",
+      "notes",
+    ]);
+    const format = card.querySelector<HTMLButtonElement>(".flow-reference-format button") as HTMLButtonElement;
+    const hidden = (id: string) => card.querySelector<HTMLElement>(`[data-handleid="${id}"]`)?.parentElement?.hidden;
+    expect([hidden("template"), hidden("reference_template")]).toEqual([false, true]);
+    format.click();
+    expect([hidden("template"), hidden("reference_template")]).toEqual([false, false]);
+    format.click();
+    expect([hidden("template"), hidden("reference_template")]).toEqual([false, true]);
     await vi.waitFor(() => expect(select.options).toHaveLength(3));
     select.value = "date";
     select.dispatchEvent(new Event("change"));
@@ -2621,19 +2644,54 @@ describe("a Resolve References card", () => {
             },
             references: {
               type: "object",
-              value: [{ index: 1, label: "@image_1", filename: "coat.png", note: "/Lina/150.md", caption: "Coat" }],
+              value: [
+                {
+                  type: "audio",
+                  index: 1,
+                  label: "@audio_1",
+                  filename: "voice.mp3",
+                  path: "lib:studio/voice.mp3",
+                  note: "/Lina.md",
+                  caption: "Speech",
+                },
+                {
+                  type: "video",
+                  index: 1,
+                  label: "@video_1",
+                  filename: "walk.mp4",
+                  path: "/Lina/walk.mp4",
+                  note: "/Lina/150.md",
+                  caption: "Walk",
+                },
+                {
+                  type: "image",
+                  index: 1,
+                  label: "@image_1",
+                  filename: "coat.png",
+                  path: "/Lina/coat.png",
+                  note: "/Lina/150.md",
+                  caption: "Coat",
+                },
+              ],
             },
           },
         ],
       ]),
     });
     expect(preview.hidden).toBe(false);
-    expect(preview.textContent).toContain("1 entity · 1 image");
+    expect(preview.textContent).toContain("1 entity · 3 references");
     expect(preview.textContent).toContain("Lina");
     expect(preview.textContent).toContain("scene 150");
     expect(preview.querySelector("img")?.alt).toBe("Coat");
     expect(preview.querySelector(".flow-reference-picture")?.textContent).toBe("1");
-    expect(preview.querySelector<HTMLElement>(".flow-reference-picture")?.dataset.tooltip).toContain("coat.png");
+    const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-picture")];
+    expect(buttons[2].dataset.tooltip).toContain("coat.png");
+    for (const button of buttons) button.click();
+    expect(vi.mocked(deps.previewResult).mock.calls).toEqual([
+      ["lib:studio/voice.mp3"],
+      ["Lina/walk.mp4"],
+      ["Lina/coat.png"],
+    ]);
     cards.clearRunState();
     expect(preview.querySelector("img")).toBeNull();
     expect(preview.hidden).toBe(true);

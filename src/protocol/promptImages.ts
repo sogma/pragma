@@ -1,7 +1,7 @@
 // A Prompt's text beside its own images (docs/flow-nodes.md, prompt): what
 // its `text` output writes for them, and its text once one is added or goes.
 import { markdownLinkText } from "./markdownLinks.ts";
-import { referenceMentions } from "./referenceMentions.ts";
+import { type MentionKind, mediaMentions, referenceMentions } from "./referenceMentions.ts";
 import { formatRootPath } from "./relativeReference.ts";
 import { basenameOf, type RootedPath } from "./rootedPath.ts";
 import { imageMediaTypeForPath, splitDocumentName } from "./types.ts";
@@ -22,17 +22,18 @@ export function rootLink(target: RootedPath, folder = false): string {
   return `[${markdownLinkText(folder ? name : splitDocumentName(name).stem)}](${path})`;
 }
 
-/** The text with each mention of one of its images written as a Markdown
- * embed of that image by its path from the root: a note written from it
- * shows the pictures, and a Generate node reads none as its own pin's. A
- * mention past the images, or of one read from no file, stays as typed. */
-export function embedPromptImages(text: string, images: readonly (RootedPath | undefined)[]): string {
+// A mention past a prompt's attachments can name a Generate pin. Leave
+// those alone and link the rest by root so a note can live anywhere.
+export function linkPromptMedia(
+  text: string,
+  files: Partial<Record<MentionKind, readonly (RootedPath | undefined)[]>>,
+): string {
   let spelled = "";
   let from = 0;
-  for (const { start, end, pin } of referenceMentions(text, "image")) {
-    const image = images[pin - 1];
-    if (!image) continue;
-    spelled += `${text.slice(from, start)}${rootLink(image)}`;
+  for (const { start, end, kind, pin } of mediaMentions(text)) {
+    const file = files[kind]?.[pin - 1];
+    if (!file) continue;
+    spelled += text.slice(from, start) + rootLink(file);
     from = end;
   }
   return spelled + text.slice(from);

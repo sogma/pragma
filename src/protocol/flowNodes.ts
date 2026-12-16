@@ -9,7 +9,7 @@ import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
 import { MATH_VARIABLES } from "./mathExpression.ts";
 import { isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "./relativeReference.ts";
-import { RESOLVE_REFERENCES_NODE_TYPE, referenceSource } from "./resolveReferencesNode.ts";
+import { RESOLVE_REFERENCES_NODE_TYPE, referenceKind, referenceSource } from "./resolveReferencesNode.ts";
 import { dirnameOf, formatDeclaredPath, parseRootedPath } from "./rootedPath.ts";
 import type {
   FlowCapabilityDeclaration,
@@ -27,7 +27,7 @@ import type {
   FlowWriteColumnCapability,
   FlowWriteDocumentCapability,
 } from "./types.ts";
-import { flowCapabilityKey, rasterImageMediaTypeForPath } from "./types.ts";
+import { flowCapabilityKey } from "./types.ts";
 import { UPDATE_ROW_NODE_TYPE, UPDATE_ROW_PATH_INPUT, updateRowPorts } from "./updateRowNode.ts";
 import { TABLE_SHAPE_KEYS, WRITE_TABLE_NODE_TYPE } from "./writeTableNode.ts";
 
@@ -38,9 +38,9 @@ export type WiredAccess = "read" | "write";
  * medium: it spends credits, so a write never covers it. */
 export type GenerationUse = "generateImage" | "generateVideo";
 
-/** The kinds of paths a run may compute. A reference image permits asking
- * for a raster file only, even when the Flow has no wired path pins. */
-export type WiredPin = WiredAccess | GenerationUse | "class" | "documents" | "context" | "referenceImages";
+/** A reference source can ask for individual media files even when the
+ * Flow has no wired path pins. */
+export type WiredPin = WiredAccess | GenerationUse | "class" | "documents" | "context" | "referenceMedia";
 
 /** What a node does with the file its path names: reads or writes it,
  * generates into it, reads the rows of the Class it is or the documents
@@ -381,6 +381,7 @@ function imageReferencePorts(): FlowPort[] {
 // most any model takes in the model support file, one "+" at a time and none
 // at first, each named in a prompt by its id, `@video_2`.
 export const VIDEO_REFERENCES_MAX = 10;
+export const AUDIO_REFERENCES_MAX = 10;
 
 export const VIDEO_REFERENCE_SLOTS: SlotSpec = {
   slotsKey: "videoSlots",
@@ -392,7 +393,10 @@ export const VIDEO_REFERENCE_SLOTS: SlotSpec = {
 function videoReferencePorts(): FlowPort[] {
   return Array.from({ length: VIDEO_REFERENCES_MAX }, (_, index) => {
     const id = VIDEO_REFERENCE_SLOTS.portId(index + 1);
-    return { ...videoPort(id, `The prompt can name it as @${id}.`), required: false };
+    return {
+      ...videoPort(id, `The prompt can name it as @${id}, counted after any videos the prompt brings.`),
+      required: false,
+    };
   });
 }
 
@@ -554,9 +558,9 @@ const matchDocuments = withPathInput(
 const resolveReferences: FlowNodeTypeDefinition = {
   type: RESOLVE_REFERENCES_NODE_TYPE,
   label: "Resolve References",
-  description: "The notes a text names, their state at a number or date and their pictures in one prompt.",
+  description: "The notes a text names, their state at a number or date and their media in one prompt.",
   category: "Data",
-  keywords: ["world", "scene", "characters", "images", "ledger", "class", "folder", "match"],
+  keywords: ["world", "scene", "characters", "images", "audio", "video", "ledger", "class", "folder", "match"],
   version: "1.0",
   inputs: [
     textPort("text", "Match names in this text only."),
@@ -571,14 +575,14 @@ const resolveReferences: FlowNodeTypeDefinition = {
     {
       ...textPort(
         "reference_template",
-        "One entry per picture. Add {{filename}} to include filenames. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
+        "One entry per reference. Add {{filename}} to include filenames. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
       ),
       required: false,
     },
   ],
   outputs: [
-    promptPort("prompt", "The filled template with its numbered pictures."),
-    objectPort("references", "One record per distinct picture, in prompt order."),
+    promptPort("prompt", "The filled template with its numbered images, audio and video."),
+    objectPort("references", "One record per distinct media file, in prompt order."),
     objectPort("notes", "One record per name with the main note and its selected state."),
   ],
   configFields: [],
@@ -1151,7 +1155,7 @@ const generateVideo = withPathInput(
     version: "1.0",
     reuse: "found",
     inputs: [
-      promptPort("prompt", "It can name a reference as @image_1 or @video_1."),
+      promptPort("prompt", "It can name a reference as @image_1, @video_1 or @audio_1."),
       { ...imagePort("start_frame"), required: false },
       { ...imagePort("end_frame"), required: false },
       ...imageReferencePorts(),
@@ -1225,10 +1229,10 @@ const prompt: FlowNodeTypeDefinition = {
   keywords: ["static", "text", "field", "input", "image", "reference"],
   version: "1.0",
   inputs: [
-    { ...promptPort("prompt", "A prompt to build on: its images come first."), required: false },
+    { ...promptPort("prompt", "A prompt to build on. Its media comes first."), required: false },
     { ...textPort("text", "Takes the place of the typed text."), required: false },
   ],
-  outputs: [promptPort("prompt", "The text and the images it names."), textPort("text")],
+  outputs: [promptPort("prompt", "The text and the media it names."), textPort("text")],
   configFields: [],
   configKeys: ["text", PROMPT_IMAGES_KEY],
   fieldOutput: "text",
@@ -2346,8 +2350,7 @@ export function wiredPathAccess(
     const spec = definition?.pathInput;
     if (spec && spec.access !== "show" && wiredInto(node.id, spec.portId)) access.add(spec.access);
     if (definition?.contextPort && wiredInto(node.id, definition.contextPort)) access.add("context");
-    if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE && referenceSource(node.config))
-      access.add("referenceImages");
+    if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE && referenceSource(node.config)) access.add("referenceMedia");
   }
   return access;
 }
@@ -2372,7 +2375,7 @@ type WiredCapability =
   | FlowReadDocumentsCapability
   | FlowSendContextCapability;
 
-const WIRED_KEY_TYPES: Record<string, Exclude<WiredPin, "referenceImages">> = {
+const WIRED_KEY_TYPES: Record<string, Exclude<WiredPin, "referenceMedia">> = {
   readFile: "read",
   writeDocument: "write",
   generateImage: "generateImage",
@@ -2397,13 +2400,13 @@ function isWiredAccess(use: PathUse): use is WiredAccess {
  * A context's path is a scope's folder, the space's or a library's. */
 export function wiredCapability(
   access: ReadonlySet<WiredPin>,
-  kind: Exclude<WiredPin, "referenceImages">,
+  kind: Exclude<WiredPin, "referenceMedia">,
   path: string,
 ): WiredCapability | undefined {
   if (!isDeclaredAddress(path)) return undefined;
   const rooted = parseRootedPath(path);
-  const picture = kind === "read" && access.has("referenceImages") && rasterImageMediaTypeForPath(rooted.path);
-  if (!access.has(kind) && !picture) return undefined;
+  const media = kind === "read" && access.has("referenceMedia") && referenceKind(rooted.path);
+  if (!access.has(kind) && !media) return undefined;
   if (isHiddenPath(rooted.path)) return undefined;
   if (kind === "context") return { type: "sendContext", path };
   if (kind === "write") return { type: "writeDocument", path };

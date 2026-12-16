@@ -311,6 +311,14 @@
   mask: var(--icon-image) center / contain no-repeat;
 }
 
+.flow-prompt-picture-glyph[data-clip="audio"]::after {
+  mask-image: var(--icon-audio);
+}
+
+.flow-prompt-picture-glyph[data-clip="video"]::after {
+  mask-image: var(--icon-video);
+}
+
 .flow-prompt-image.missing > figcaption,
 .flow-prompt-chip.missing > .flow-prompt-chip-name {
   color: var(--color-danger);

@@ -1037,7 +1037,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return;
     }
     if (value.type === "prompt") {
-      el.replaceChildren(...renderPromptText(value, (path) => deps.previewResult(flowTreePath(deps.flowPath(), path))));
+      el.replaceChildren(...renderPromptText(value, (path) => deps.previewResult(path.replace(/^\//, ""))));
       return;
     }
     if (portType === "object") {

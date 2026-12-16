@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, expect, it } from "vitest";
@@ -13,6 +14,7 @@ import {
 } from "../../src/server/sandbox.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
+import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
 
 let space: string;
 const flowPath = "tools/references.flow.html";
@@ -40,6 +42,7 @@ beforeEach(() => {
   const library = tempDir();
   giveSpaceLibraries(configDir, space, [{ id: "studio", label: "Studio", path: library, access: "read-only" }]);
   writeFileSync(path.join(library, "sheet.png"), "sheet");
+  writeFileSync(path.join(library, "voice #1.mp3"), "speech");
   write("AGENTS.md", "---\npragma:\n  screenplay:\n    world: world/\n---\n");
   write("world/Rory.md", "# Rory\n\n![Rory, present: sheet](lib:studio/sheet.png)");
   write("world/Rory/inside.md", "---\nscene: 160\n---\n![Same picture](lib:studio/sheet.png)");
@@ -110,6 +113,72 @@ it("names a folder by its index note and keeps the last state on the day", async
   });
   expect(result.properties).toContainEqual({ key: "changed", label: "changed", type: "text" });
   expect(result.notes).toMatchObject([{ name: "High Street", path: "/world/High Street/index.md", state_body: "Wet" }]);
+});
+
+it("reads media in main and selected state order with separate file grants and per-kind numbers", async () => {
+  write(
+    "world/Lina.md",
+    [
+      "[Voice](lib:studio/voice%20%231.mp3) ![Face](face%20photo%23.png)",
+      "[Only a link](unused.png) [Reel](https://example.org/unused.mp4) `![Example](example.wav)`",
+      "[unused]: missing.mp3",
+      "![External](https://example.org/movie.mp4) ![Document](copy.pdf)",
+    ].join("\n\n"),
+  );
+  write(
+    "world/Lina/look.md",
+    "---\nscene: 150\n---\n[[walk.mp4|Movement]] [[lib:studio/voice #1.mp3]] ![Coat](coat.png) ![Laugh](laugh.wav)\n\nRed coat",
+  );
+  write("world/Lina/Future.md", "---\nscene: 161\n---\n![Future](future.wav)");
+  write("world/Lina/arrival.md", "---\nscene: 90\n---\n![Past](past.mp4)");
+  write("world/Lina/laugh.wav", "laugh");
+  const video = isoVideo({ tkhd: trackHeader(640, 480), movie: [600, 1200] });
+  writeFileSync(path.join(space, "world/Lina/walk.mp4"), video);
+  const doc = await flow({ folderPath: "../world", ...query, text: "Lina" });
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  await expect(performSandboxRead(space, doc, "lib:studio/voice%20%231.mp3")).rejects.toMatchObject({ status: 403 });
+  await expect(performSandboxRead(space, doc, "/world/Lina/walk.mp4")).rejects.toMatchObject({ status: 403 });
+  for (const address of [
+    "lib:studio/voice #1.mp3",
+    "space:world/face photo#.png",
+    "space:world/Lina/walk.mp4",
+    "space:world/Lina/coat.png",
+    "space:world/Lina/laugh.wav",
+  ]) {
+    const key = `readFile:${address}`;
+    expect(declaresCapability(doc, key)).toBe(true);
+    await grantCapability(space, doc.subject, key);
+  }
+  expect(declaresCapability(doc, "readFile:space:world/.private/walk.mp4")).toBe(false);
+  expect(declaresCapability(doc, "readFile:space:world/copy.pdf")).toBe(false);
+  const result = await runFlowHeadless(space, flowPath);
+  expect(result.errors).toEqual([]);
+  const { references, prompt } = result.outputs[0].values;
+  expect(references).toMatchObject({
+    value: [
+      { type: "audio", label: "@audio_1", caption: "Voice", filename: "voice #1.mp3", note: "/world/Lina.md" },
+      { type: "image", label: "@image_1", filename: "face photo#.png" },
+      { type: "video", label: "@video_1", caption: "Movement", filename: "walk.mp4", note: "/world/Lina/look.md" },
+      { type: "image", label: "@image_2", filename: "coat.png" },
+      { type: "audio", label: "@audio_2", filename: "laugh.wav" },
+    ],
+  });
+  if (prompt.type !== "prompt") throw new Error("Expected a prompt");
+  expect(prompt.text.match(/@\w+_\d+/g)).toEqual(["@audio_1", "@image_1", "@video_1", "@image_2", "@audio_2"]);
+  expect(prompt.text).toContain("Red coat");
+  expect(prompt.text).not.toContain("voice #1");
+  expect(prompt.text.match(/Movement/g)).toHaveLength(1);
+  expect(prompt.images.map((image) => image.path)).toEqual(["/world/face photo#.png", "/world/Lina/coat.png"]);
+  expect(prompt.audio?.map((clip) => clip.mediaType)).toEqual(["audio/mpeg", "audio/wav"]);
+  expect(prompt.audio?.[0].digest).toBe(createHash("sha256").update("speech").digest("hex"));
+  expect(prompt.videos).toEqual([
+    {
+      path: "/world/Lina/walk.mp4",
+      note: "/world/Lina/look.md",
+      mediaType: "video/mp4",
+      digest: createHash("sha256").update(video).digest("hex"),
+    },
+  ]);
 });
 
 it("checks each image separately and passes the ledger and pictures on in the same order", async () => {

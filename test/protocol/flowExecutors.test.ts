@@ -1058,6 +1058,30 @@ describe("Load Table and Chart", () => {
       expect(clean.prompt.images).toEqual(labeled.prompt.images);
     });
 
+    it("numbers entries per media type while keeping the note's order in the ledger", async () => {
+      const { ctx } = setup("![Voice](a.mp3) ![Turn](b.mp4) ![Song](c.wav) ![Face](d.png)");
+      sandboxRead
+        .mockResolvedValueOnce({ kind: "audio", mediaType: "audio/mpeg", digest: "a".repeat(64) })
+        .mockResolvedValueOnce({ kind: "video", mediaType: "video/mp4", digest: "b".repeat(64) })
+        .mockResolvedValueOnce({ kind: "audio", mediaType: "audio/wav", digest: "c".repeat(64) });
+      const { prompt } = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        {
+          template: { type: "text", value: "{{references}}" },
+          reference_template: { type: "text", value: "{{type}} {{index}} {{label}} {{description}}" },
+        },
+        ctx,
+      );
+      expect(prompt).toMatchObject({
+        text: [
+          "audio 1 @audio_1 Lina — Voice",
+          "video 1 @video_1 Lina — Turn",
+          "audio 2 @audio_2 Lina — Song",
+          "image 1 @image_1 Lina — Face",
+        ].join("\n\n"),
+      });
+    });
+
     it("renders one entry per image with the selected state on both main and state pictures", async () => {
       const { ctx, referenceNotes } = setup("");
       referenceNotes.mockResolvedValueOnce({
@@ -1161,12 +1185,17 @@ describe("Load Table and Chart", () => {
       expect(referenceNotes).not.toHaveBeenCalled();
     });
 
-    it("reads no images after a denial or when the prompt can't hold them all", async () => {
+    it("reads no media after a denial or when the prompt can't hold them all", async () => {
       const denied = setup("![](a.png)", false);
       await expect(NODE_EXECUTORS.resolveReferences(node(), {}, denied.ctx)).rejects.toThrow("Permission denied");
       const many = setup(Array.from({ length: 31 }, (_, i) => `![](${i}.png)`).join(" "));
       await expect(NODE_EXECUTORS.resolveReferences(node(), {}, many.ctx)).rejects.toThrow("at most 30");
       expect(many.ensureCapabilities).not.toHaveBeenCalled();
+      for (const extension of ["mp3", "mp4"]) {
+        const clips = setup(Array.from({ length: 11 }, (_, i) => `![](${i}.${extension})`).join(" "));
+        await expect(NODE_EXECUTORS.resolveReferences(node(), {}, clips.ctx)).rejects.toThrow("at most 10");
+        expect(clips.ensureCapabilities).not.toHaveBeenCalled();
+      }
       expect(sandboxRead).not.toHaveBeenCalled();
     });
   });
@@ -3087,6 +3116,78 @@ describe("the Generate Video node", () => {
     await expect(
       NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried, start_frame: frame }, context()),
     ).rejects.toThrow("Generate Video sends frames or references, not both. Put the frame in the prompt instead");
+  });
+
+  it("passes mixed references through Prompt and numbers wired clips after the prompt's own", async () => {
+    const generateVideo = vi.fn(async () => answer);
+    const ctx = context({ sandbox: sandbox(generateVideo) });
+    const note = "/world/Lina.md";
+    const audio = { note, mediaType: "audio/mpeg", digest: "a".repeat(64), path: "lib:studio/voice #1.mp3" };
+    const video = { note, mediaType: "video/mp4", digest: "b".repeat(64), path: "/world/turn.mp4" };
+    const carried: PortValue = {
+      type: "prompt",
+      text: "@audio_1 with @video_1 then @video_2",
+      images: [],
+      videos: [video],
+      audio: [audio],
+    };
+    const passthrough = await NODE_EXECUTORS.prompt(
+      { ...videoNode(), type: "prompt", config: {} },
+      { prompt: carried },
+      ctx,
+    );
+    expect(passthrough.prompt).toEqual(carried);
+    expect(passthrough.text).toEqual({
+      type: "text",
+      value: "[voice #1](lib:studio/voice%20%231.mp3) with [turn](/world/turn.mp4) then @video_2",
+    });
+    const second: PortValue = {
+      type: "video",
+      path: "/clips/end.mp4",
+      mediaType: "video/mp4",
+      digest: "c".repeat(64),
+      width: 120,
+      height: 90,
+      frameRate: 24,
+      variableFrameRate: false,
+      duration: 5,
+    };
+    await NODE_EXECUTORS.generateVideo(videoNode(), { prompt: passthrough.prompt, video_1: second }, ctx);
+    expect(generateVideo).toHaveBeenCalledWith(
+      "flow",
+      "picture.flow.html",
+      expect.objectContaining({
+        prompt: carried.text,
+        videoReferences: [
+          { pin: 1, path: video.path, digest: video.digest },
+          { pin: 2, path: second.path, digest: second.digest },
+        ],
+        audioReferences: [{ pin: 1, path: "lib:studio/voice%20%231.mp3", digest: audio.digest }],
+      }),
+      undefined,
+    );
+    await expect(NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried }, ctx)).rejects.toThrow("@video_2");
+    await expect(
+      NODE_EXECUTORS.generateVideo(videoNode(), { prompt: { ...carried, text: "@audio_2" } }, ctx),
+    ).rejects.toThrow("no matching audio reference");
+    await expect(NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried, end_frame: frame }, ctx)).rejects.toThrow(
+      "frames or references",
+    );
+    expect(generateVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses audio and video on image-only generators before asking to spend", async () => {
+    const ctx = context();
+    const clip = { path: "/voice.wav", mediaType: "audio/wav", digest: "a".repeat(64), note: "/Lina.md" };
+    const inputs: Record<string, PortValue> = {
+      prompt: { type: "prompt", text: "use this voice", images: [], audio: [clip] },
+    };
+    for (const type of ["generateImage", "generateText"] as const) {
+      await expect(NODE_EXECUTORS[type]({ ...videoNode(), type }, inputs, ctx)).rejects.toThrow(
+        "only image references",
+      );
+    }
+    expect(ctx.ensureCapability).not.toHaveBeenCalled();
   });
 
   it("sends no frame it wasn't given, and says when it collected a clip an earlier run started", async () => {

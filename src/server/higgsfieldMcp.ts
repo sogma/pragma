@@ -11,7 +11,12 @@ import type {
   ProviderImageJobs,
   ProviderImageModel,
 } from "../protocol/imageGeneration.ts";
-import { extensionForMediaType, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../protocol/types.ts";
+import {
+  AUDIO_EXTENSIONS,
+  extensionForMediaType,
+  rasterImageMediaTypeForPath,
+  videoMediaTypeForPath,
+} from "../protocol/types.ts";
 import {
   type DeclaredVideoInputs,
   imageJobSettings,
@@ -121,7 +126,8 @@ function higgsfieldSession(server: ResolvedMcpServer, deps: HiggsfieldDeps) {
     // `media_upload` reads a file's kind from its extension; a type the
     // space doesn't hold goes as its subtype.
     const [kind, subtype] = mediaType.split("/");
-    const extension = extensionForMediaType(mediaType) ?? (subtype || "png");
+    const extension =
+      extensionForMediaType(mediaType) ?? extensionForMediaType(mediaType, AUDIO_EXTENSIONS) ?? (subtype || "png");
     const answer = await call(
       client,
       "media_upload",

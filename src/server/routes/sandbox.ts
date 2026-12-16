@@ -35,9 +35,10 @@ import type {
   VideoReferencePayload,
   WriteTableResponse,
 } from "../../protocol/api.ts";
-import { modelSettingValues, VIDEO_REFERENCES_MAX } from "../../protocol/flowNodes.ts";
+import { modelSettingValues } from "../../protocol/flowNodes.ts";
 import { type ClassQuery, readClassQuery } from "../../protocol/loadClassNode.ts";
 import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
+import { REFERENCE_LIMITS } from "../../protocol/referenceMentions.ts";
 import type { TableShape } from "../../protocol/types.ts";
 import { readTableShape } from "../../protocol/writeTableNode.ts";
 import { traceOf } from "../generationLog.ts";
@@ -163,23 +164,24 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
   // A Generate Video's clips, each by its pin, its address and the digest
   // its read gave. Read field by field, as every field here is: one this
   // route doesn't name never reaches the server half.
-  function readVideoReferences(value: unknown): VideoReferencePayload[] | undefined {
+  function readClipReferences(kind: "video" | "audio", value: unknown): VideoReferencePayload[] | undefined {
     if (value === undefined) return undefined;
-    if (!Array.isArray(value)) throw new SandboxRequestError(400, "videoReferences must be a list");
+    const limit = REFERENCE_LIMITS[kind];
+    if (!Array.isArray(value)) throw new SandboxRequestError(400, `${kind}References must be a list`);
+    if (value.length > limit) throw new SandboxRequestError(400, `At most ${limit} ${kind} references are allowed`);
+    const pins = new Set<number>();
     return value.map((reference) => {
       const fields = (reference ?? {}) as { pin?: unknown; path?: unknown; digest?: unknown };
       const pin = fields.pin;
-      if (typeof pin !== "number" || !Number.isInteger(pin) || pin < 1 || pin > VIDEO_REFERENCES_MAX) {
-        throw new SandboxRequestError(
-          400,
-          `A video reference's pin must be a whole number from 1 to ${VIDEO_REFERENCES_MAX}`,
-        );
+      if (typeof pin !== "number" || !Number.isInteger(pin) || pin < 1 || pin > limit || pins.has(pin)) {
+        throw new SandboxRequestError(400, `Each ${kind} reference needs a unique pin from 1 to ${limit}`);
       }
-      const path = requireString(fields.path, "video reference path");
-      if (!path) throw new SandboxRequestError(400, "Missing video reference path");
-      const digest = requireString(fields.digest, "video reference digest");
+      pins.add(pin);
+      const path = requireString(fields.path, `${kind} reference path`);
+      if (!path) throw new SandboxRequestError(400, `Missing ${kind} reference path`);
+      const digest = requireString(fields.digest, `${kind} reference digest`);
       if (!/^[0-9a-f]{64}$/.test(digest))
-        throw new SandboxRequestError(400, "A video reference's digest must be a SHA-256 in hex");
+        throw new SandboxRequestError(400, `The ${kind} reference's digest must be a SHA-256 in hex`);
       return { pin, path, digest };
     });
   }
@@ -390,7 +392,8 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
       startFrame: frame(request.startFrame, "startFrame"),
       endFrame: frame(request.endFrame, "endFrame"),
       references: readReferences(request.references),
-      videoReferences: readVideoReferences(request.videoReferences),
+      videoReferences: readClipReferences("video", request.videoReferences),
+      audioReferences: readClipReferences("audio", request.audioReferences),
       model: optional(request.model),
       aspectRatio: optional(request.aspectRatio),
       resolution: optional(request.resolution),

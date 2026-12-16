@@ -60,14 +60,15 @@ const promptFields = {
   "notes:Look": "Prose under a heading",
   notes: "Full notes and paths",
 };
-const pictureFields = {
-  label: "Image label, e.g. @image_1",
+const referenceFields = {
+  label: "Reference label, e.g. @audio_1",
+  type: "image, audio or video",
   description: "Name and caption",
-  index: "Image number starting at 1",
+  index: "Number within this media type",
   name: "Entity name",
-  caption: "Original image caption",
-  filename: "Image filename",
-  path: "Image path",
+  caption: "Original caption or link label",
+  filename: "Media filename",
+  path: "Media path",
   note: "Source note path",
   state: "Selected state value",
 };
@@ -99,7 +100,7 @@ export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): Plac
   for (const { target, port } of textTargets(graph, nodeId)) {
     if (target.type !== RESOLVE_REFERENCES_NODE_TYPE) continue;
     if (port !== "template" && port !== "reference_template") continue;
-    for (const [name, detail] of Object.entries(port === "template" ? promptFields : pictureFields))
+    for (const [name, detail] of Object.entries(port === "template" ? promptFields : referenceFields))
       offer(name, detail);
   }
   return [...named, ...dateChoices(now)];
