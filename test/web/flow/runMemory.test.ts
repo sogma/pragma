@@ -77,6 +77,15 @@ describe("runMemory", () => {
     expect([memory.outputs("prompt-1"), memory.outputs("gen-1")]).toEqual([text("p"), text("g")]);
   });
 
+  // Else a Generate in the zone would send the old item, read before the
+  // list emptied, without reading the list again.
+  it("forgets a For Each's item once a run reaches its zone with no items", () => {
+    const memoryOf = createRunMemory(() => "");
+    memoryOf("a.flow.html").record(ran([["each", "row B"]]));
+    memoryOf("a.flow.html").record({ ...ran([]), zones: new Map([["each", { items: [], stopped: false }]]) });
+    expect(memoryOf("a.flow.html").outputs("each")).toBeUndefined();
+  });
+
   // A Generate in a For Each zone hands back the For Each it was given, with
   // no fingerprint; a stored one has to survive, or a held result would
   // never match again.

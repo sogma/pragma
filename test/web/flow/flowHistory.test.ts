@@ -149,6 +149,24 @@ describe("flowHistory steps", () => {
     expect(history.canUndo()).toBe(false);
   });
 
+  // An Int a run counted on: undoing an unrelated step never hands its old
+  // number back, and a value the user typed stays theirs to take back.
+  it("carries a run's settled change into the steps before it, but not over a value the user set", () => {
+    const graph: FlowGraph = { nodes: [node("count", { value: "0" })], edges: [] };
+    const { history, press, type } = setup(graph);
+    type(graph.nodes[0], "value", "5");
+    press();
+    graph.nodes.push(node("comment"));
+    history.changed(graph);
+    graph.nodes[0].config.value = "6";
+    history.settled(graph);
+
+    expect(history.undo()?.nodes).toEqual([node("count", { value: "6" })]);
+    expect(history.undo()?.nodes).toEqual([node("count", { value: "0" })]);
+    expect(history.redo()?.nodes).toEqual([node("count", { value: "6" })]);
+    expect(history.redo()?.nodes).toEqual([node("count", { value: "6" }), node("comment")]);
+  });
+
   it("keeps the last hundred steps", () => {
     const graph: FlowGraph = { nodes: [node("a")], edges: [] };
     const { history, press } = setup(graph);

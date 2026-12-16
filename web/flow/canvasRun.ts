@@ -8,7 +8,7 @@
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY, moveOnAfterRun } from "../../src/protocol/flowNodes.ts";
-import { type RunHooks, type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
+import { type RunHooks, type RunResult, runFailures, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { type FlowZone, itemWord } from "../../src/protocol/flowZones.ts";
 import { rowPlace } from "../../src/protocol/rowPlaces.ts";
 import {
@@ -117,6 +117,8 @@ interface RunState {
   cancelled: boolean;
   // The node whose Generate, or Button card's Run, started it.
   generating?: string;
+  // Each zone it waits at for the user's go on the rest, by For Each id.
+  asking: Map<string, (go: boolean) => void>;
 }
 
 // Every node `from` feeds, however far: what waits on a zone's End.
@@ -311,6 +313,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       controller: new AbortController(),
       cancelled: false,
       ...(generating !== undefined ? { generating } : {}),
+      asking: new Map(),
     };
     active.add(state);
     if (generating !== undefined) {
@@ -393,8 +396,16 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         openToSide: beside?.openToSide ?? deps.openToSide,
         // On the zone's label, where its first item's results already show;
         // App mode keeps the canvas out of sight, so it asks above its results.
+        // A run a newer one took the zone from stops as Stop would: the label
+        // and App mode's results show the newer run, so it could ask nowhere.
         confirmRest: (ask) =>
-          deps.appMode.isActive() ? askInAppMode(ask) : latest ? askOnLabel(ask) : askInDialog(ask),
+          !owns(ask.forEach)
+            ? Promise.resolve(false)
+            : deps.appMode.isActive()
+              ? askInAppMode(ask)
+              : latest
+                ? askOnLabel(ask)
+                : askInDialog(ask),
         signal: state.controller.signal,
         lastRow: (id) => {
           const row = memory.outputs(id)?.row;
@@ -466,26 +477,31 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         if (!pinned.has(forEach) && newest(forEach)) deps.cards.showRunResult({ ...progress, reports }, members);
       };
       const askInDialog = confirmRestDialog(deps.dialog);
-      const askInAppMode = (ask: { done: number; rest: number; word: string; files: readonly string[] }) =>
+      type Ask = { forEach: string; done: number; rest: number; word: string; files: readonly string[] };
+      const askInAppMode = (ask: Ask) =>
         new Promise<boolean>((resolve) => {
-          let open = true;
+          let remove = () => {};
           const answer = (go: boolean) => {
-            if (!open) return;
-            open = false;
-            deps.appMode.showAsk(undefined);
+            if (state.asking.get(ask.forEach) !== answer) return;
+            state.asking.delete(ask.forEach);
+            remove();
             resolve(go);
           };
-          deps.appMode.showAsk({ title: `${ask.word} ${ask.done} done`, files: ask.files, rest: ask.rest, answer });
+          state.asking.set(ask.forEach, answer);
+          const title = `${ask.word} ${ask.done} done`;
+          remove = deps.appMode.showAsk({ flowPath: state.flowPath, title, files: ask.files, rest: ask.rest, answer });
           state.controller.signal.addEventListener("abort", () => answer(false), { once: true });
         });
       const askOnLabel = (ask: { forEach: string; rest: number }) =>
         new Promise<boolean>((resolve) => {
           const answer = (go: boolean) => {
             if (!asking.delete(ask.forEach)) return;
+            state.asking.delete(ask.forEach);
             resolve(go);
             showZones(latest);
           };
           asking.set(ask.forEach, { rest: ask.rest, answer });
+          state.asking.set(ask.forEach, answer);
           state.controller.signal.addEventListener("abort", () => answer(false), { once: true });
           showZones(latest);
         });
@@ -528,6 +544,18 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         const key = nodeKey(state.flowPath, node.id);
         claims.set(key, [...(claims.get(key) ?? []), state.id]);
         state.claimed.push(key);
+      }
+      // Another run of this Flow waiting at a zone this run now holds stops
+      // there, as Stop would: its label and App mode's results show this run
+      // from here on, so its question could never be answered.
+      const held = new Set(target.nodes.map((node) => node.id));
+      for (const other of active) {
+        if (other === state || other.flowPath !== state.flowPath) continue;
+        for (const [forEach, answer] of other.asking) {
+          if (!held.has(forEach)) continue;
+          answer(false);
+          deps.zones.show(state.flowPath, forEach, undefined);
+        }
       }
       const hooks: RunHooks = {
         onNodeStart: (id, item) => {
@@ -585,7 +613,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     } finally {
       unwatch?.();
       if (logged !== undefined) {
-        const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
+        const errors = [...(ended ? runFailures(ended) : [])].map(([node, message]) => ({ node, message }));
         const outcome = state.cancelled ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
         void logRun({ path: state.flowPath, run: logged, event: "end", outcome, errors }).catch(() => undefined);
       }

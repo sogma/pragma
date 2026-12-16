@@ -78,6 +78,44 @@ function restored(recorded: Recorded, frames: Map<string, Frame>): RecordedGraph
   return graph;
 }
 
+// A config value a run moved on a node: what it held, and what it holds now.
+interface Moved {
+  node: string;
+  key: string;
+  from: unknown;
+  to: unknown;
+}
+
+function movedValues(before: Recorded, after: Recorded): Moved[] {
+  const was = new Map((JSON.parse(before.json) as RecordedGraph).nodes.map((node) => [node.id, node]));
+  const moved: Moved[] = [];
+  for (const node of (JSON.parse(after.json) as RecordedGraph).nodes) {
+    const old = was.get(node.id);
+    if (!old) continue;
+    for (const key of new Set([...Object.keys(old.config), ...Object.keys(node.config)])) {
+      if (canonical(old.config[key]) !== canonical(node.config[key])) {
+        moved.push({ node: node.id, key, from: old.config[key], to: node.config[key] });
+      }
+    }
+  }
+  return moved;
+}
+
+// A step with what a run moved carried into it, where the step still holds
+// the value the run moved from: one the user set otherwise stays theirs.
+function carried(step: Recorded, moved: readonly Moved[]): Recorded {
+  const graph = JSON.parse(step.json) as RecordedGraph;
+  let changed = false;
+  for (const { node: id, key, from, to } of moved) {
+    const node = graph.nodes.find((candidate) => candidate.id === id);
+    if (!node || canonical(node.config[key]) !== canonical(from)) continue;
+    if (to === undefined) delete node.config[key];
+    else node.config[key] = to;
+    changed = true;
+  }
+  return changed ? { json: JSON.stringify(graph), key: canonical(graph) } : step;
+}
+
 // One config value a change typed into: the node as it was, and the value
 // the key took.
 interface Typed {
@@ -203,9 +241,18 @@ export function createFlowHistory(root: HTMLElement): FlowHistory {
       track.fresh = false;
       track.landing = false;
     },
+    // Into every step, not only the current one: an Undo of a step before the
+    // run would otherwise bring back the value the run moved from, and an Int
+    // the run counted on would give the same number again.
     settled(graph) {
       if (!track) return;
-      track.current = record(graph, track.frames);
+      const now = record(graph, track.frames);
+      const moved = movedValues(track.current, now);
+      if (moved.length > 0) {
+        track.undo = track.undo.map((step) => carried(step, moved));
+        track.redo = track.redo.map((step) => carried(step, moved));
+      }
+      track.current = now;
       track.fresh = false;
     },
     landing() {

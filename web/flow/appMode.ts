@@ -176,6 +176,8 @@ export interface RunOutcome {
  * what the item made, by the paths its Generate nodes hand on, and how many
  * items are left to run. */
 export interface AppModeAsk {
+  // The Flow whose run asks: the ask shows only while that Flow does.
+  flowPath: string;
   title: string;
   files: readonly string[];
   rest: number;
@@ -187,6 +189,10 @@ export interface AppMode {
   // Shows or hides the form; entering rebuilds it, leaving remounts the
   // cards it edited.
   setActive(active: boolean): void;
+  // The graph was replaced under the form, as an outside change or a review
+  // replaces it: a form showing is built again, since each control holds
+  // the node it was built from and would edit one the graph no longer has.
+  rebuild(): void;
   // How many runs the count beside Run says are going.
   setRunCount(count: number): void;
   // Before a run: output fields back to their placeholder, so the form never
@@ -198,9 +204,9 @@ export interface AppMode {
   // Shows these nodes' fields from their config again, once a run has moved
   // a value on.
   showConfig(nodeIds: readonly string[]): void;
-  // The ask after a zone's first generation, above the form's results, or
-  // none.
-  showAsk(ask: AppModeAsk | undefined): void;
+  // The ask after a zone's first generation, above the form's results while
+  // its Flow shows. The function it returns takes the ask away.
+  showAsk(ask: AppModeAsk): () => void;
   // Design mode: the form's tiles arrange, its fields lock and Run waits.
   // Only while the form shows; leaving App mode ends it.
   isDesigning(): boolean;
@@ -243,6 +249,9 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   const appModeDirtyNodeIds = new Set<string>();
   // The form's tiles, while it shows, and the node each tile shows.
   let appModeGrid: TileGrid | null = null;
+  // What the form put in the pane, under its ask: the grid, or the note that
+  // nothing is exposed.
+  let formEl: HTMLElement | undefined;
   const appModeTileNodes = new WeakMap<HTMLElement, FlowNodeInstance>();
 
   // An unnamed Chart is titled by what it draws, so two charts in one form
@@ -801,12 +810,14 @@ export function createAppMode(deps: AppModeDeps): AppMode {
 
   // Above the form's results, kept in view while the form scrolls, and drawn
   // again with the form: what the item made, each file a click from its
-  // preview, then Continue or Stop.
-  let pendingAsk: AppModeAsk | undefined;
+  // preview, then Continue or Stop. The view shows every Flow its group
+  // opens, so another Flow's run keeps its ask until that Flow shows again.
+  const asks: AppModeAsk[] = [];
   let askEl: HTMLElement | undefined;
   function renderAsk(): void {
     askEl?.remove();
     askEl = undefined;
+    const pendingAsk = asks.find((ask) => ask.flowPath === deps.flowPath());
     if (!pendingAsk) return;
     const { title, files, rest, answer } = pendingAsk;
     const ask = document.createElement("div");
@@ -873,6 +884,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
         ? "Everything exposed is left out of a run: disabled, or fed by a disabled node."
         : "Nothing exposed yet. Right-click a port, config field, or picker in the graph and choose Expose to add it here.";
       deps.elements.appModePane.appendChild(empty);
+      formEl = empty;
       renderAsk();
       deps.elements.appModePane.scrollTop = scrollTop;
       return;
@@ -894,6 +906,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     });
     appModeGrid = grid;
     deps.elements.appModePane.appendChild(grid.el);
+    formEl = grid.el;
     for (const item of items) {
       const tile =
         item.kind === "run"
@@ -905,6 +918,18 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     applyDesigning();
     renderAsk();
     deps.elements.appModePane.scrollTop = scrollTop;
+  }
+
+  // In place: the group's title bar sits in the pane while the form shows,
+  // and a fresh build empties the pane.
+  function rebuildAppModeForm(): void {
+    if (!appModeActive) return;
+    const pane = deps.elements.appModePane;
+    const scrollTop = pane.scrollTop;
+    const kept = [...pane.children].filter((child) => child !== askEl && child !== formEl);
+    buildAppModeForm();
+    pane.prepend(...kept);
+    pane.scrollTop = scrollTop;
   }
 
   // Design mode is applied to the form shown, in place: building it again
@@ -1050,6 +1075,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   return {
     isActive: () => appModeActive,
     setActive: setAppModeActive,
+    rebuild: rebuildAppModeForm,
     isDesigning: () => designing,
     setDesigning(on) {
       if (!appModeActive || on === designing) return;
@@ -1113,8 +1139,13 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       for (const nodeId of nodeIds) for (const show of appModeFieldShows.get(nodeId) ?? []) show();
     },
     showAsk(ask) {
-      pendingAsk = ask;
+      asks.push(ask);
       renderAsk();
+      return () => {
+        const at = asks.indexOf(ask);
+        if (at !== -1) asks.splice(at, 1);
+        renderAsk();
+      };
     },
   };
 }

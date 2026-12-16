@@ -192,6 +192,20 @@ describe("mergeFlowChange", () => {
     expect(merged.edges.at(-1)).toEqual(wire("generateText-3.text", "generateImage-6.prompt"));
   });
 
+  it("takes a renamed For Each's End along with it, so each pair stays its own", () => {
+    const pair = (x: number) => [
+      node("forEach-1", {}, { position: { x, y: 0 } }),
+      node("forEachEnd-2", { forEach: "forEach-1" }, { position: { x: x + 300, y: 0 } }),
+    ];
+    const { graph: merged } = mergeFlowChange(graph([]), graph(pair(0)), graph(pair(500)));
+    expect(merged.nodes.map((each) => [each.id, each.config.forEach])).toEqual([
+      ["forEach-1", undefined],
+      ["forEachEnd-2", "forEach-1"],
+      ["forEach-3", undefined],
+      ["forEachEnd-4", "forEach-3"],
+    ]);
+  });
+
   it("takes a new node the user added the same way, wire and all, as there already", () => {
     const live = graph(
       [...read.nodes, portrait],

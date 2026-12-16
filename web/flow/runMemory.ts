@@ -44,6 +44,9 @@ export function createRunMemory(textDefault: () => string): (flowPath: string) =
         return entry.fingerprint === fingerprint ? entry.outputs : entry.items?.get(fingerprint);
       },
       record(ran, given) {
+        // A zone reached with no items ended on none: a Generate in it runs
+        // its list again rather than an item an earlier run read.
+        for (const [forEach, zone] of ran.zones ?? []) if (zone.items.length === 0) nodes.delete(forEach);
         const items = new Map<string, Map<string, Outputs>>();
         for (const zone of ran.zones?.values() ?? []) {
           for (const item of zone.items) {

@@ -137,14 +137,26 @@ describe("createJobRunner", () => {
   });
 
   it("tells live jobs apart by their take, and names the highest take one makes", async () => {
+    const clips = { spaceId: "spc_1", folder: "clips", digest: "b".repeat(64) };
     add(job("take 2", { take: 2 }));
     add(job("take 5", { take: 5 }));
     add(job("other inputs", { digest: "c".repeat(64), take: 9 }));
     add(job("ended", { take: 7, stage: "saved", file: "x.mp4" }));
-    expect((await runner.live("b".repeat(64), 2))?.id).toBe("take 2");
-    expect(await runner.live("b".repeat(64), 3)).toBeUndefined();
-    expect(await runner.highestTake("b".repeat(64))).toBe(5);
-    expect(await runner.highestTake("d".repeat(64))).toBe(0);
+    expect((await runner.live(clips, 2))?.id).toBe("take 2");
+    expect(await runner.live(clips, 3)).toBeUndefined();
+    expect(await runner.highestTake(clips)).toBe(5);
+    expect(await runner.highestTake({ ...clips, digest: "d".repeat(64) })).toBe(0);
+  });
+
+  it("joins and counts only a job saving into the same folder of the same space", async () => {
+    const clips = { spaceId: "spc_1", folder: "clips", digest: "b".repeat(64) };
+    add(job("frames", { folder: "frames", take: 1 }));
+    add(job("other space", { spaceId: "spc_2", take: 4 }));
+    expect(await runner.live(clips, 1)).toBeUndefined();
+    expect(await runner.live(clips, 4)).toBeUndefined();
+    expect(await runner.highestTake(clips)).toBe(0);
+    expect((await runner.live({ ...clips, folder: "frames" }, 1))?.id).toBe("frames");
+    expect(await runner.highestTake({ ...clips, spaceId: "spc_2" })).toBe(4);
   });
 
   it("starts another take of the same inputs as a job of its own, and joins the same take", async () => {
@@ -158,12 +170,15 @@ describe("createJobRunner", () => {
     const one = runner.begin(first, call("x"));
     const two = runner.begin({ ...first, take: 2 }, call("y"));
     const again = runner.begin(first, call("z"));
+    const elsewhere = runner.begin({ ...first, folder: "frames" }, call("w"));
     release();
-    const [a, b, c] = await Promise.all([one, two, again]);
-    expect([a.joined, b.joined, c.joined]).toEqual([false, false, true]);
+    const [a, b, c, d] = await Promise.all([one, two, again, elsewhere]);
+    expect([a.joined, b.joined, c.joined, d.joined]).toEqual([false, false, true, false]);
     expect(c.job.id).toBe(a.job.id);
     expect(b.job).toMatchObject({ take: 2 });
     expect(b.job.id).not.toBe(a.job.id);
+    expect(d.job).toMatchObject({ folder: "frames", take: 1 });
+    expect(d.job.id).not.toBe(a.job.id);
   });
 
   it("names a clip for its type, and a clip whatever else its provider calls it", async () => {
@@ -432,7 +447,7 @@ describe("createJobRunner cancelling", () => {
     await new Promise((wake) => setTimeout(wake, 20));
     expect(records.get("given up")?.stage).toBe("cancelled");
     expect(readdirSync(path.join(space, "clips"))).toEqual([]);
-    expect(await runner.live(job("given up").digest, 1)).toBeUndefined();
+    expect(await runner.live(job("given up"), 1)).toBeUndefined();
   });
 
   it("names what an image job makes when it is cancelled, and when its model can't be reached", async () => {

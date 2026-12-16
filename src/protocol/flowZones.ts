@@ -32,6 +32,9 @@ function endsByForEach(graph: FlowGraph): Map<string, string> {
 export function flowZones(graph: FlowGraph): Map<string, FlowZone> {
   const ends = endsByForEach(graph);
   const zones = new Map<string, FlowZone>();
+  // A wire may name a node the Flow doesn't have, which the Flow's problems
+  // report; no zone holds it, or a run would try to run it.
+  const present = new Set(graph.nodes.map((node) => node.id));
   for (const node of graph.nodes) {
     if (node.type !== FOR_EACH_TYPE) continue;
     const end = ends.get(node.id);
@@ -40,6 +43,7 @@ export function flowZones(graph: FlowGraph): Map<string, FlowZone> {
     for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
       for (const edge of graph.edges) {
         if (edge.source !== id || edge.target === end || edge.target === node.id || members.has(edge.target)) continue;
+        if (!present.has(edge.target)) continue;
         members.add(edge.target);
         pending.push(edge.target);
       }

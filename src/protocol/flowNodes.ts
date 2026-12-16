@@ -2083,10 +2083,13 @@ export function closesLoop(graph: FlowGraph, source: string, target: string): bo
   return false;
 }
 
-/** Whether an editor refuses a wire from `source` into `target`: one that
- * would close a loop, or leave a For Each zone unrunnable. */
-export function refusesWire(graph: FlowGraph, source: string, target: string): boolean {
-  return closesLoop(graph, source, target) || breaksZone(graph, source, target);
+/** Whether an editor refuses a wire from `source` into `target`'s input
+ * `targetPort`: one that would close a loop, or leave a For Each zone
+ * unrunnable. An input takes one wire, so it is judged without the wire it
+ * would replace there. */
+export function refusesWire(graph: FlowGraph, source: string, target: string, targetPort: string): boolean {
+  const edges = graph.edges.filter((edge) => edge.target !== target || edge.targetPort !== targetPort);
+  return closesLoop({ ...graph, edges }, source, target) || breaksZone({ ...graph, edges }, source, target);
 }
 
 /** The output a reusing node's result is: what its card shows as held and

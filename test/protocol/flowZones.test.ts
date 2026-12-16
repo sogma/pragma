@@ -155,6 +155,42 @@ describe("a For Each zone", () => {
     expect(report).toHaveBeenCalledWith("end", ["2 of 3 rows; row 2 failed"]);
   });
 
+  // Each row's Get Field of a column the Table lacks fails; Write Note
+  // takes its text from the Get Field that ran before it, beside the failure.
+  it("starts no other node of an item once one of its nodes failed, keeping what ran before", async () => {
+    const graph: FlowGraph = {
+      nodes: [
+        node("rows", "loadTableRows", { tablePath: "shots.table.html" }),
+        node("each", "forEach"),
+        node("title", "getField", { field1Key: "title" }),
+        node("gone", "getField", { field1Key: "gone" }),
+        node("save", "writeNote", { notePath: "notes/out.md" }),
+        node("end", "forEachEnd", { forEach: "each" }),
+      ],
+      edges: [
+        wire("rows", "rows", "each", "list"),
+        wire("each", "item", "title", "object"),
+        wire("each", "item", "gone", "object"),
+        wire("title", "field_1", "save", "text"),
+        wire("gone", "field_1", "end", "value_1"),
+      ],
+    };
+    const run = context(reads(["A", "B"]));
+    const result = await runFlow(graph, run);
+
+    expect(run.sandbox.write).not.toHaveBeenCalled();
+    expect(result.errors.get("gone")).toMatch(/^Row 1: No field "gone"/);
+    const items = result.zones?.get("each")?.items ?? [];
+    expect(items.map((item) => item?.outputs.get("title")?.field_1)).toEqual([
+      { type: "text", value: "A" },
+      { type: "text", value: "B" },
+    ]);
+    expect(items.map((item) => [item?.reasons.get("gone"), item?.reasons.get("save")])).toEqual([
+      ["node", "stopped"],
+      ["node", "stopped"],
+    ]);
+  });
+
   it("gives an empty list for an empty list, and runs what its End feeds", async () => {
     const report = vi.fn();
     const result = await runFlow(zone("title"), context(reads([]), { report }));
@@ -196,6 +232,52 @@ describe("a For Each zone", () => {
 
     expect(most).toBe(4);
     expect(result.outputs.get("end")?.list_1).toEqual({ type: "object", value: Array(6).fill("# x") });
+  });
+
+  it("gives an item only its own outputs, never another item's for an output its node left out", async () => {
+    // Row 1's optional image is blank, and its note's read holds it back
+    // until row 2's image has loaded.
+    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<SandboxReadResult> => {
+      if (target.endsWith("shots.table.html")) {
+        return {
+          kind: "table",
+          columns: COLUMNS,
+          rows: [
+            { values: { title: "", note: "notes/slow.md" } },
+            { values: { title: "B.png", note: "notes/fast.md" } },
+          ],
+        };
+      }
+      if (target.endsWith("B.png")) return { kind: "image", mediaType: "image/png", data: "" };
+      if (target.endsWith("slow.md")) await new Promise((resolve) => setTimeout(resolve, 30));
+      return { kind: "text", content: target.endsWith("slow.md") ? "slow" : "fast" };
+    }) as Read;
+    const graph: FlowGraph = {
+      nodes: [
+        node("rows", "loadTableRows", { tablePath: "shots.table.html" }),
+        node("each", "forEach"),
+        node("noteField", "getField", { field1Key: "note" }),
+        node("imageField", "getField", { field1Key: "title" }),
+        node("note", "loadNote"),
+        node("image", "loadImage", { optional: "true" }),
+        node("both", "joinText", { separator: "+" }),
+        node("end", "forEachEnd", { forEach: "each" }),
+      ],
+      edges: [
+        wire("rows", "rows", "each", "list"),
+        wire("each", "item", "noteField", "object"),
+        wire("each", "item", "imageField", "object"),
+        wire("noteField", "field_1", "note", "path"),
+        wire("imageField", "field_1", "image", "path"),
+        wire("image", "name", "both", "text_1"),
+        wire("note", "raw", "both", "text_2"),
+        wire("both", "text", "end", "value_1"),
+      ],
+    };
+    const result = await runFlow(graph, context(read));
+
+    expect(result.errors.size).toBe(0);
+    expect(result.outputs.get("end")?.list_1).toEqual({ type: "object", value: ["+slow+", "B+fast+"] });
   });
 
   it("fails For Each without a list, and every node it owns with it", async () => {
@@ -404,6 +486,16 @@ describe("a zone a run can't run", () => {
     expect(noForEach.outputs.has("field")).toBe(false);
   });
 
+  it("runs past a wire from its item to a node the Flow doesn't have, holding no such node", async () => {
+    const graph = zone("title");
+    graph.edges.push(wire("each", "item", "gone", "object"));
+    const result = await runFlow(graph, context(reads(["A", "B"])));
+
+    expect(flowZones(graph).get("each")?.members.has("gone")).toBe(false);
+    expect(result.errors.size).toBe(0);
+    expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "A, B" });
+  });
+
   it("fails an End naming no For Each", async () => {
     const graph: FlowGraph = { nodes: [node("end", "forEachEnd", { forEach: "gone" })], edges: [] };
     const result = await runFlow(graph, context(reads([])));
@@ -502,20 +594,35 @@ describe("the wires an editor refuses around a zone", () => {
   const graph = () => zone("title");
 
   it("refuses a wire from inside a zone into a node after its End", () => {
-    expect(refusesWire(graph(), "field", "join")).toBe(true);
+    expect(refusesWire(graph(), "field", "join", "text_1")).toBe(true);
   });
 
   it("refuses a wire that puts another For Each inside the zone", () => {
     const nested = graph();
     nested.nodes.push(node("inner", "forEach"));
-    expect(refusesWire(nested, "field", "inner")).toBe(true);
+    expect(refusesWire(nested, "field", "inner", "list")).toBe(true);
   });
 
   it("takes a wire that brings a free node into the zone, and still refuses a loop", () => {
     const free = graph();
     free.nodes.push(node("show", "showText"));
-    expect(refusesWire(free, "field", "show")).toBe(false);
-    expect(refusesWire(free, "end", "field")).toBe(true);
+    expect(refusesWire(free, "field", "show", "text")).toBe(false);
+    expect(refusesWire(free, "end", "field", "object")).toBe(true);
+  });
+
+  it("judges a wire without the one it replaces in that input", () => {
+    const two: FlowGraph = {
+      nodes: [
+        node("a", "forEach"),
+        node("aEnd", "forEachEnd", { forEach: "a" }),
+        node("b", "forEach"),
+        node("bEnd", "forEachEnd", { forEach: "b" }),
+        node("get", "getField", { field1Key: "title" }),
+      ],
+      edges: [wire("a", "item", "get", "object")],
+    };
+    expect(refusesWire(two, "b", "get", "object")).toBe(false);
+    expect(refusesWire(two, "b", "get", "other")).toBe(true);
   });
 
   it("pairs a For Each with its End, from either one", () => {

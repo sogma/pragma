@@ -2695,7 +2695,7 @@ export interface AddRowResponse {
 }
 
 // The one row of a Table to give `values` by column id, a column left out
-// keeping what it holds: the row with `id`, refused with `onlyUnchanged`
+// keeping what it holds: the row with `id` alone, refused with `onlyUnchanged`
 // when it no longer holds every field of `match`; else the row holding them,
 // the one at `place`, from 0, when that one does.
 export interface SandboxUpdateRowRequestBody extends SandboxRequestBody {

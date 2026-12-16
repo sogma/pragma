@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -618,6 +619,35 @@ describe("an image a provider makes as a job", () => {
     expect(second.job.id).not.toBe(first.job.id);
     expect(newest.job.id).toBe(second.job.id);
     await Promise.all([runner.cancel(first.job.id), runner.cancel(second.job.id)]);
+  });
+
+  it("makes the same inputs asked for at once in two folders as a job for each, saved where each path says", async () => {
+    const graph = {
+      nodes: ["art", "frames"].map((folder) => ({
+        id: folder,
+        type: "generateImage",
+        position: { x: 0, y: 0 },
+        config: { outputFolderPath: folder },
+      })),
+      edges: [],
+    };
+    writeFileSync(
+      path.join(space, "two.flow.html"),
+      `<!DOCTYPE html><html data-format="flow" data-format-version="1.0" data-id="flow_two"><head><script type="application/json" data-role="graph">${JSON.stringify(graph)}</script></head><body></body></html>`,
+    );
+    mkdirSync(path.join(space, "frames"));
+    const two = await readSandboxDocument(space, "flow", "two.flow.html");
+    await grantCapability(space, two.subject, "generateImage:space:art");
+    await grantCapability(space, two.subject, "generateImage:space:frames");
+    const { starts, resolveJobs, runner } = jobProvider();
+    const results = await Promise.all(
+      ["art", "frames"].map((folder) =>
+        performSandboxGenerateImage(space, two, body({ folder }), undefined, resolveJobs, runner),
+      ),
+    );
+    expect(starts).toHaveLength(2);
+    expect(results.map((result) => result.path.split("/")[0])).toEqual(["art", "frames"]);
+    for (const result of results) expect(existsSync(path.join(space, result.path))).toBe(true);
   });
 
   it("saves the image of a headless run that stopped waiting, with no request left", async () => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -33,6 +33,7 @@ import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.
 import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
+import { canLockFolders } from "../support/lockedFolder.ts";
 import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
 
 const manifestScript = (manifest: object) =>
@@ -697,6 +698,34 @@ describe("updating a row", () => {
         'Row 3 of "space:shots/shots.table.html" was deleted since the run read it',
       );
     });
+
+    // The row below holds the same cells under its own id and moves up into
+    // the deleted row's place: it is another row, never the one read.
+    it("refuses a deleted row whose place a row alike took", async () => {
+      const twin = '<tr data-id="r_0000000b"><td>12A</td><td>12</td><td></td><td>Draft</td></tr>';
+      const left = WITH_IDS.replace(/<tr><td>12B.*?<\/tr>/, twin).replace(/\s*<tr data-id="r_0000000a">.*?<\/tr>/, "");
+      writeFileSync(shotsPath(), left);
+      const request = {
+        match: asRead(0),
+        place: 0,
+        id: "r_0000000a",
+        values: { status: "Framed" },
+        onlyUnchanged: true,
+      };
+      await expect(performSandboxUpdateRow(space, await shotFlow(), target, request)).rejects.toThrow(
+        'Row 1 of "space:shots/shots.table.html" was deleted since the run read it',
+      );
+      expect(readFileSync(shotsPath(), "utf8")).toBe(left);
+    });
+
+    it("refuses an id two rows share, writing neither", async () => {
+      const copied = WITH_IDS.replace(/(\s*)(<tr data-id="r_0000000c">.*?<\/tr>)/, "$1$2$1$2");
+      writeFileSync(shotsPath(), copied);
+      await expect(byId({ status: "Framed" })).rejects.toThrow(
+        'Rows 3 and 4 of "space:shots/shots.table.html" share the id of the row the run read, so none was changed',
+      );
+      expect(readFileSync(shotsPath(), "utf8")).toBe(copied);
+    });
   });
 });
 
@@ -1112,6 +1141,29 @@ describe("writing a Table", () => {
     expect(written).not.toContain("gone");
     expect(written).not.toContain("small-card");
   });
+
+  // chmod can't keep root from reading, and Windows ignores it.
+  it.skipIf(!canLockFolders)(
+    "leaves a Table it can't read as it is, rather than writing a blank one over it",
+    async () => {
+      await grantCapability(space, (await doc()).subject, "writeDocument:space:projects/shots");
+      const kept = serializeTableFile({
+        version: "1.0",
+        name: "Tent shots",
+        metadata: [{ key: "description", values: ["The tent at night."] }],
+        columns: [{ id: "old", label: "Old", type: "text" }],
+        rows: [{ values: { old: "kept" } }],
+      });
+      writeFileSync(tablePath(), kept);
+      chmodSync(tablePath(), 0o000);
+      try {
+        await expect(write([{ name: "111A", added: "" }])).rejects.toThrow(/EACCES/);
+      } finally {
+        chmodSync(tablePath(), 0o644);
+      }
+      expect(readFileSync(tablePath(), "utf8")).toBe(kept);
+    },
+  );
 
   // A row written where one with the same cells stood keeps its id, so an
   // Update Row run still holding it finds it; any other row is new.

@@ -939,9 +939,9 @@ function noSingleRow(targetPath: string, found: number, place: number | undefine
 }
 
 /** Sets `values` on one row of a Table the document declares a write of and
- * has been granted: the row with `id`, refused with `onlyUnchanged` when it
- * changed; else the one whose cells hold every field of `match`, the row at
- * `place` first. None, or several, refuse the write rather than guess.
+ * has been granted: the row with `id` alone, refused with `onlyUnchanged`
+ * when it changed; else the one whose cells hold every field of `match`, the
+ * row at `place` first. None, or several, refuse the write rather than guess.
  * Returns the Table's path from the space root. */
 export async function performSandboxUpdateRow(
   spaceRoot: string,
@@ -962,16 +962,28 @@ export async function performSandboxUpdateRow(
         const paths = holdsPath(columns.get(id)?.type ?? "text") && cell.trim() && wanted.trim();
         return paths ? sameEntry(cell, wanted) : cell === wanted;
       });
-    const byId = id === undefined ? undefined : rowWithId(table.rows, id);
+    // A row read with an id is found by it alone: falling back to its cells
+    // would hand a deleted row's update to a survivor holding the same ones.
+    const withId = id === undefined ? [] : table.rows.filter((row) => row.id === id);
+    if (id !== undefined && withId.length !== 1) {
+      const places = withId.map((row) => table.rows.indexOf(row) + 1);
+      const read =
+        place === undefined ? `The row with id "${id}" in "${targetPath}"` : `Row ${place + 1} of "${targetPath}"`;
+      const shared = `Rows ${places.slice(0, -1).join(", ")} and ${places.at(-1)} of "${targetPath}"`;
+      throw new SandboxRequestError(
+        400,
+        places.length === 0
+          ? `${read} was deleted since the run read it`
+          : `${shared} share the id of the row the run read, so none was changed`,
+      );
+    }
+    const [byId] = withId;
     if (byId && onlyUnchanged && !holds(byId)) {
       const shown = `Row ${table.rows.indexOf(byId) + 1} of "${targetPath}"`;
       throw new SandboxRequestError(400, `${shown} changed since the run read it, so it was left alone`);
     }
     const atPlace = place === undefined ? undefined : table.rows[place];
     const found = byId ? [byId] : atPlace && holds(atPlace) ? [atPlace] : table.rows.filter(holds);
-    if (found.length === 0 && id !== undefined && place !== undefined && !table.rows.some((row) => row.id === id)) {
-      throw new SandboxRequestError(400, `Row ${place + 1} of "${targetPath}" was deleted since the run read it`);
-    }
     if (found.length !== 1) {
       const column = fields.length === 1 ? columns.get(fields[0]) : undefined;
       const key: [string, string] | undefined = column && [column.label || column.id, match[column.id]];
@@ -1022,7 +1034,12 @@ export async function performSandboxWriteTable(
   const scopes = rootScopesOnDisk(spaceRoot, tableDir);
 
   return withFileLock(filePath, async () => {
-    const before = await readFile(filePath, "utf8").catch(() => undefined);
+    // Only a Table that isn't there starts blank: any other failed read would
+    // write an empty title and metadata over one that is.
+    const before = await readFile(filePath, "utf8").catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
     const kept = before?.trim() ? parseTableFile(before) : emptyTable();
     if (!kept || isNewerFormatVersion(kept.version)) {
       throw new SandboxRequestError(400, `"${targetPath}" is a file this version of Pragma can't fully read`);
@@ -1614,7 +1631,8 @@ export async function startSandboxGenerateImage(
   // the image. Keyed by the digest, not the name, since a new prefix on the
   // same inputs copies rather than pays.
   return withFileLock(path.join(folderPath, digest), async (): Promise<StartedImage> => {
-    const highest = Math.max(await highestTake(folderPath, digest), jobs ? await runner.highestTake(key) : 0);
+    const live = jobs ? await liveHighestTake(runner, spaceRoot, rooted, key) : 0;
+    const highest = Math.max(await highestTake(folderPath, digest), live);
     const take = pickTake(body.take, highest);
     const existing = await findResult(folderPath, digest, take, start);
     if (existing) {
@@ -1753,7 +1771,7 @@ async function beginOrJoin(
 ): Promise<{ job: JobRecord; resumed: boolean }> {
   const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
   if (spaceId === undefined) throw new Error(`${spaceRoot} is not a registered space`);
-  let job = await runner.live(record.digest, record.take);
+  let job = await runner.live({ spaceId, folder: record.folder, digest: record.digest }, record.take);
   let resumed = job !== undefined;
   if (!job) {
     try {
@@ -1766,6 +1784,13 @@ async function beginOrJoin(
   }
   runner.follow(job);
   return { job, resumed };
+}
+
+// The highest take a job not yet ended makes of these inputs into this folder
+// of this space; none in a space the config doesn't know, which starts none.
+async function liveHighestTake(runner: JobRunner, spaceRoot: string, folder: string, digest: string): Promise<number> {
+  const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
+  return spaceId === undefined ? 0 : runner.highestTake({ spaceId, folder, digest });
 }
 
 // Waits in-process for a started job, as a headless run does, and answers
@@ -1910,7 +1935,10 @@ export async function startSandboxGenerateVideo(
   // One request for these inputs at a time, as for an image, so two new takes
   // never pick the same number.
   return withFileLock(path.join(folderPath, digest), async (): Promise<StartedVideo> => {
-    const highest = Math.max(await highestTake(folderPath, digest), await runner.highestTake(key));
+    const highest = Math.max(
+      await highestTake(folderPath, digest),
+      await liveHighestTake(runner, spaceRoot, rooted, key),
+    );
     const take = pickTake(body.take, highest);
     const existing = await findResult(folderPath, digest, take, start);
     if (existing) {

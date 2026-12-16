@@ -513,6 +513,53 @@ describe("a headless run with an Int", () => {
   });
 });
 
+describe("a headless run with a For Each sum", () => {
+  it("reports a sum that failed as the run's error, not as a run with nothing exposed", async () => {
+    writeFileSync(
+      path.join(space, "nums.table.html"),
+      serializeTableFile({
+        version: "1.0",
+        name: "",
+        columns: [{ id: "n", label: "N", type: "text" }],
+        rows: ["2", "bad", "4"].map((n) => ({ values: { n } })),
+      }),
+    );
+    writeFileSync(
+      path.join(space, FLOW_PATH),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Sum",
+        graph: {
+          nodes: [
+            { id: "rows", type: "loadTableRows", position: { x: 0, y: 0 }, config: { tablePath: "nums.table.html" } },
+            { id: "each", type: "forEach", position: { x: 0, y: 0 }, config: {} },
+            { id: "field", type: "getField", position: { x: 0, y: 0 }, config: { field1Key: "n" } },
+            {
+              id: "end",
+              type: "forEachEnd",
+              position: { x: 0, y: 0 },
+              config: { forEach: "each", value1Collect: "sum" },
+              exposed: ["list_1"],
+            },
+          ],
+          edges: [
+            { id: "e1", source: "rows", sourcePort: "rows", target: "each", targetPort: "list" },
+            { id: "e2", source: "each", sourcePort: "item", target: "field", targetPort: "object" },
+            { id: "e3", source: "field", sourcePort: "field_1", target: "end", targetPort: "value_1" },
+          ],
+        },
+      }),
+    );
+    await grantOnDisk("readFile:space:nums.table.html");
+
+    const outcome = await runFlowHeadless(space, FLOW_PATH);
+    expect(outcome.results).toEqual([]);
+    expect(outcome.errors).toEqual([
+      { nodeId: "end", message: `Row 2's value_1 is "bad", not a number, so value_1 isn't summed` },
+    ]);
+  });
+});
+
 // Saved in the file, so a run with nobody at the canvas leaves out what the
 // canvas does: the read is never asked for, and nothing it fed is a result.
 describe("a headless run with a disabled node", () => {

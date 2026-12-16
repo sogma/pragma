@@ -9,6 +9,7 @@ import {
   sandboxGenerateVideo,
   sandboxRead,
 } from "../../../web/core/apiClient.ts";
+import type { AppModeAsk } from "../../../web/flow/appMode.ts";
 import {
   type CanvasRunDeps,
   type CanvasRunInfo,
@@ -137,7 +138,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
       showResults: vi.fn(),
       showConfig: vi.fn(),
       isActive: vi.fn(() => false),
-      showAsk: vi.fn(),
+      showAsk: vi.fn((_ask: AppModeAsk) => () => {}),
     },
     saves: { compose: () => "<html></html>", persist: vi.fn() },
     history: { settled: vi.fn() },
@@ -908,6 +909,30 @@ describe("canvasRun For Each zones", () => {
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
   });
 
+  // Its label shows the newer run from then on, so its question could never
+  // be answered, and the run would wait until cancelled.
+  it("stops a run waiting on the zone's label once another run of the Flow takes the zone", async () => {
+    rows();
+    const { replies } = heldReplies();
+    const { canvasRun, deps, lastRuns } = setUp(summaries());
+    const first = canvasRun.run();
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    replies[0]("one");
+    await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+
+    const second = canvasRun.run();
+    await first;
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    replies[1]("one again");
+    await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
+    lastView(deps)?.ask?.answer(true);
+    await vi.waitFor(() => expect(replies).toHaveLength(4));
+    replies[2]("two");
+    replies[3]("three");
+    await second;
+    expect(lastRuns()).toEqual([]);
+  });
+
   it("ends the run at Stop, running nothing after the zone", async () => {
     rows();
     const { replies } = heldReplies();
@@ -951,18 +976,20 @@ describe("canvasRun For Each zones", () => {
     const { replies } = heldReplies();
     const { canvasRun, deps } = setUp(summaries());
     vi.mocked(deps.appMode.isActive).mockReturnValue(true);
+    const removed = vi.fn();
+    vi.mocked(deps.appMode.showAsk).mockReturnValue(removed);
     const running = canvasRun.run();
     await vi.waitFor(() => expect(replies).toHaveLength(1));
     replies[0]("one");
     await vi.waitFor(() => expect(deps.appMode.showAsk).toHaveBeenCalled());
     const ask = vi.mocked(deps.appMode.showAsk).mock.calls[0]?.[0];
-    expect([ask?.title, ask?.rest, ask?.files]).toEqual(["Row 1 done", 2, []]);
+    expect([ask?.flowPath, ask?.title, ask?.rest, ask?.files]).toEqual(["flows/a.flow.html", "Row 1 done", 2, []]);
     expect(lastView(deps)?.ask).toBeUndefined();
     ask?.answer(true);
     await vi.waitFor(() => expect(replies).toHaveLength(3));
     replies[1]("two");
     replies[2]("three");
     await running;
-    expect(vi.mocked(deps.appMode.showAsk).mock.calls.at(-1)?.[0]).toBeUndefined();
+    expect(removed).toHaveBeenCalledOnce();
   });
 });

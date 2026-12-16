@@ -1748,9 +1748,9 @@ const addRow: NodeExecutor = async (node, inputs, context) => {
   return { path: outputPath(context, tablePath) };
 };
 
-// The row is found where the Table is written: by its id when it was read
-// from this Table with one, so it is found wherever it moved and however it
-// changed, unless `onlyUnchanged` refuses a changed one; else by every field
+// The row is found where the Table is written: by its id alone when it was
+// read from this Table with one, so it is found wherever it moved and however
+// it changed, unless `onlyUnchanged` refuses a changed one; else by every field
 // of `row`, at the place it was read first. A column takes what Add Row's
 // would; one given nothing keeps what the row holds.
 const updateRow: NodeExecutor = async (node, inputs, context) => {

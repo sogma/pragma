@@ -46,11 +46,11 @@ import { flowTreePath } from "./flowPaths.ts";
 import { flowBrokerSubject, flowCapabilityAsks } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { createModelFields } from "./modelOptions.ts";
-import { canvasNode, copyNode, freshNode, placeInputCard } from "./newNodes.ts";
+import { canvasNode, freshNode, placeInputCard } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
 import { createWires } from "./wires.ts";
-import { createZones, pairOf, withEnd } from "./zones.ts";
+import { clonedPair, createZones, pairOf, withEnd } from "./zones.ts";
 
 export type CanvasEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins";
 
@@ -373,10 +373,10 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
         connectionState = initialConnection;
         renderConnectionLine();
       },
-      isValidConnection: (edgeOrConnection) => {
-        if (refusesWire(graph, edgeOrConnection.source, edgeOrConnection.target)) return false;
-        const sourceType = portTypeOf(edgeOrConnection.source, edgeOrConnection.sourceHandle ?? null, "source");
-        const targetType = portTypeOf(edgeOrConnection.target, edgeOrConnection.targetHandle ?? null, "target");
+      isValidConnection: ({ source, sourceHandle, target, targetHandle }) => {
+        if (!targetHandle || refusesWire(graph, source, target, targetHandle)) return false;
+        const sourceType = portTypeOf(source, sourceHandle ?? null, "source");
+        const targetType = portTypeOf(target, targetHandle, "target");
         return sourceType !== null && targetType !== null && flowPortTypesCompatible(sourceType, targetType);
       },
       getTransform: canvasView.transform,
@@ -518,8 +518,11 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     // A seeded path is a file the user just dragged in. The grant and the
     // picker's first read are both checked against the graph on disk, so the
     // file must name this node first; the drag is the consent (protocol.md).
+    // Once another Flow, or this one afresh, replaces the graph, the node gets no card and no consent.
+    const stillHere = () => graph.nodes.includes(flowNode);
     const dragged = seed !== undefined && (await saveGraphNow()) ? dragConsents(flowNode) : [];
-    for (const capability of dragged) await asks.ensure(capability, true);
+    for (const capability of dragged) if (stillHere()) await asks.ensure(capability, true);
+    if (!stillHere()) return;
     for (const node of added) mountNode(node);
     renderEdges();
     persistGraph();
@@ -543,11 +546,10 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   function cloneNode(nodeId: string): void {
-    const source = flowNodeById.get(nodeId);
-    if (!source) return;
-    const flowNode = copyNode(source, newNodeId(source.type, nextNodeSuffix++));
-    graph.nodes.push(flowNode);
-    mountNode(flowNode);
+    if (!flowNodeById.has(nodeId)) return;
+    const copies = clonedPair(graph, nodeId, (type) => newNodeId(type, nextNodeSuffix++));
+    graph.nodes.push(...copies);
+    for (const copy of copies) mountNode(copy);
     persistGraph();
   }
 
@@ -635,6 +637,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     }
     selection.select(null);
     if (selected && flowNodeById.has(selected)) selection.select(selected);
+    appMode.rebuild();
     persistGraph(source);
   }
 

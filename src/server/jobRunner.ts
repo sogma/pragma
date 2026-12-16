@@ -77,6 +77,11 @@ export type JobOutcome = { file: string; error?: undefined } | { error: string; 
 /** What a run names when it starts a job; the runner adds the rest. */
 export type NewJob = Omit<JobRecord, "id" | "stage" | "startedAt">;
 
+/** The inputs a job makes and where it saves them. A run joins, or counts
+ * the takes of, only a job matching all three: one with the same inputs in
+ * another folder or space saves its result there, never in the run's. */
+export type JobInputs = Pick<JobRecord, "spaceId" | "folder" | "digest">;
+
 /** A result that is made but couldn't be saved yet: a run waiting on it
  * hears so, and the runner tries again. */
 export class UnsavedResult extends Error {}
@@ -91,10 +96,10 @@ export interface JobRunner {
   /** The model a run's ref resolves to, on this runner's providers. */
   model(ref: string | undefined): ResolvedVideoModel;
   /** The job not yet ended for these inputs and take, if any. */
-  live(digest: string, take: number): Promise<JobRecord | undefined>;
+  live(inputs: JobInputs, take: number): Promise<JobRecord | undefined>;
   /** The highest take of these inputs that a job not yet ended makes; 0
    * when none does. */
-  highestTake(digest: string): Promise<number>;
+  highestTake(inputs: JobInputs): Promise<number>;
   /** Records a job as starting, starts it with `call`, and records it
    * running. A start already going for the same inputs is joined. A start
    * that throws leaves nothing recorded. */
@@ -150,7 +155,10 @@ function resolving<T>(resolve: () => T): T {
 }
 
 // A start under way in this process, by its inputs and take.
-const startKey = (digest: string, take: number) => `${digest}:${take}`;
+const inputsKey = ({ spaceId, folder, digest }: JobInputs) => JSON.stringify([spaceId, folder, digest]);
+const startKey = (inputs: JobInputs, take: number) => `${inputsKey(inputs)}:${take}`;
+const makes = (job: JobRecord, inputs: JobInputs) =>
+  job.digest === inputs.digest && job.folder === inputs.folder && job.spaceId === inputs.spaceId;
 
 export function createJobRunner(deps: JobRunnerDeps): JobRunner {
   const starting = new Map<string, Promise<JobRecord>>();
@@ -366,14 +374,14 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     });
   }
 
-  async function live(digest: string, take: number): Promise<JobRecord | undefined> {
-    const ours = starting.get(startKey(digest, take));
+  async function live(inputs: JobInputs, take: number): Promise<JobRecord | undefined> {
+    const ours = starting.get(startKey(inputs, take));
     if (ours) return ours.catch(() => undefined);
     // A start under way in another process: wait for it to be recorded
     // running rather than pay for a second job.
     for (let waited = 0; ; waited += 1000) {
       const found = (await deps.store().list()).find(
-        (job) => job.digest === digest && job.take === take && (job.stage === "running" || job.stage === "starting"),
+        (job) => makes(job, inputs) && job.take === take && (job.stage === "running" || job.stage === "starting"),
       );
       if (!found || found.stage === "running") return found;
       if (deps.now() - found.startedAt > START_GRACE_MS || waited >= 2 * MINUTE) return undefined;
@@ -381,20 +389,21 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     }
   }
 
-  async function highestTake(digest: string): Promise<number> {
+  async function highestTake(inputs: JobInputs): Promise<number> {
     let highest = 0;
+    const prefix = `${inputsKey(inputs)}:`;
     for (const key of starting.keys()) {
-      if (key.startsWith(`${digest}:`)) highest = Math.max(highest, Number(key.slice(digest.length + 1)));
+      if (key.startsWith(prefix)) highest = Math.max(highest, Number(key.slice(prefix.length)));
     }
     for (const job of await deps.store().list()) {
       const live = job.stage === "running" || job.stage === "starting";
-      if (live && job.digest === digest) highest = Math.max(highest, job.take);
+      if (live && makes(job, inputs)) highest = Math.max(highest, job.take);
     }
     return highest;
   }
 
   function begin(fields: NewJob, call: () => Promise<VideoJob>): Promise<{ job: JobRecord; joined: boolean }> {
-    const key = startKey(fields.digest, fields.take);
+    const key = startKey(fields, fields.take);
     const going = starting.get(key);
     if (going) return going.then((job) => ({ job, joined: true }));
     const started = (async (): Promise<JobRecord> => {

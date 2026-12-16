@@ -5,7 +5,12 @@ import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import { MEDIA_FORMAT, REFERENCE_TEMPLATE } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { type FlowFileResponse, sandboxGenerate, sandboxGenerateImage } from "../../../web/core/apiClient.ts";
+import {
+  type FlowFileResponse,
+  sandboxGenerate,
+  sandboxGenerateImage,
+  sandboxGrant,
+} from "../../../web/core/apiClient.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
 import { registerFlowKeys } from "../../../web/flow/flowKeys.ts";
 import { freshNode } from "../../../web/flow/newNodes.ts";
@@ -18,6 +23,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   fetchModelOptions: vi.fn(async () => []),
   fetchImageModelOptions: vi.fn(async () => []),
+  sandboxGrant: vi.fn(async () => {}),
   sandboxGenerate: vi.fn(async () => ({ reply: "a reply", model: "test/text" })),
   sandboxGenerateImage: vi.fn(async (_kind: string, _path: string, body: { take: string }) => ({
     image: { mediaType: "image/png", data: "" },
@@ -948,6 +954,63 @@ describe("flowView Generate on a disabled node", () => {
   });
 });
 
+describe("flowView App mode after a change from outside", () => {
+  // The change replaces the node objects the form's controls were built over.
+  it("edits the graph the change left from the form, keeping the group's title bar", () => {
+    const { view, elements, lastSave } = setup();
+    view.render(flowFile("flows/app.flow.html", [{ ...promptNode("first"), exposed: ["text"] }]), { appMode: true });
+    const title = document.createElement("div");
+    elements.appModePane.prepend(title);
+
+    view.applyChange((live) => ({
+      ...structuredClone(live),
+      nodes: live.nodes.map((each) => ({ ...structuredClone(each), config: { text: "applied" } })),
+    }));
+    const field = elements.appModePane.querySelector("textarea") as HTMLTextAreaElement;
+    expect(field.value).toBe("applied");
+    field.value = "typed later";
+    field.dispatchEvent(new Event("input"));
+    expect(lastSave()?.nodes[0].config.text).toBe("typed later");
+    expect(elements.appModePane.firstElementChild).toBe(title);
+  });
+});
+
+describe("flowView drop", () => {
+  // The drag's grant is asked for before its card is drawn.
+  it("draws nothing into another Flow shown while a dropped file's grant was asked for", async () => {
+    let granted: () => void = () => {};
+    vi.mocked(sandboxGrant).mockImplementationOnce(() => new Promise<void>((resolve) => (granted = resolve)));
+    const grants = vi.mocked(sandboxGrant).mock.calls.length;
+    const elements = createFlowElements();
+    const scheduleSave = vi.fn();
+    const view = createFlowView(elements, {
+      dialog: { confirm: async () => false },
+      scheduleSave,
+      saveNow: async () => true,
+      contextMenu: { open: vi.fn() },
+      modelLists: emptyModelLists(),
+      onRendered: vi.fn(),
+      onAppModeChange: vi.fn(),
+      onSelectedNodeChange: vi.fn(),
+      problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
+    } as unknown as Parameters<typeof createFlowView>[1]);
+    view.render(file());
+    const drop = new MouseEvent("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { getData: () => "flows/movie.md", files: [] } });
+    elements.pane.dispatchEvent(drop);
+    await vi.waitFor(() => expect(vi.mocked(sandboxGrant).mock.calls.length).toBeGreaterThan(grants));
+
+    view.render({ ...file(), path: "flows/other.flow.html", graph: { nodes: [], edges: [] } });
+    granted();
+    await tick();
+    expect(elements.pane.querySelectorAll(".flow-node")).toHaveLength(0);
+    const saves = scheduleSave.mock.calls.filter(([path]) => path === "flows/other.flow.html");
+    expect(saves.map(([, content]) => parseFlowFile(content)?.graph.nodes)).not.toContainEqual(
+      expect.arrayContaining([expect.anything()]),
+    );
+  });
+});
+
 describe("flowView wiring", () => {
   // Generate Image's output back into the Join Text that writes its prompt:
   // each would wait on the other, so neither could run.
@@ -973,5 +1036,50 @@ describe("flowView wiring", () => {
     expect(accepts("generateImage-2", "file_name", "joinText-3", "text_2")).toBe(false);
     expect(accepts("joinText-3", "text", "joinText-3", "text_2")).toBe(false);
     expect(accepts("prompt-1", "text", "joinText-3", "text_2")).toBe(true);
+  });
+
+  // A wire into an input replaces the one there, so it's judged without it.
+  it("takes a wire replacing one from another zone, and still refuses a node fed from two zones", () => {
+    const pointerDown = vi.spyOn(XYHandle, "onPointerDown").mockImplementation(() => {});
+    onTestFinished(() => pointerDown.mockRestore());
+    const { view, elements } = runnableView();
+    const at = (id: string, type: string, config: Record<string, unknown> = {}): FlowNodeInstance => ({
+      id,
+      type,
+      position: { x: 0, y: 0 },
+      config,
+    });
+    const wire = (source: string, sourcePort: string, target: string, targetPort: string): FlowEdgeInstance => ({
+      id: `${source}.${sourcePort}>${target}.${targetPort}`,
+      source,
+      sourcePort,
+      target,
+      targetPort,
+    });
+    view.render(
+      flowFile(
+        "flows/zones.flow.html",
+        [
+          at("forEach-1", "forEach"),
+          at("forEachEnd-2", "forEachEnd", { forEach: "forEach-1" }),
+          at("getField-3", "getField", { field1Key: "title" }),
+          at("forEach-4", "forEach"),
+          at("forEachEnd-5", "forEachEnd", { forEach: "forEach-4" }),
+          at("getField-6", "getField", { field1Key: "title" }),
+          at("joinText-7", "joinText"),
+        ],
+        [
+          wire("forEach-1", "item", "getField-3", "object"),
+          wire("getField-3", "field_1", "joinText-7", "text_2"),
+          wire("forEach-4", "item", "getField-6", "object"),
+        ],
+      ),
+    );
+    const pin = elements.pane.querySelector('[data-id="null-forEach-4-item-source"]');
+    pin?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    const accepts = (source: string, sourceHandle: string, target: string, targetHandle: string) =>
+      pointerDown.mock.calls[0]?.[1].isValidConnection?.({ source, sourceHandle, target, targetHandle });
+    expect(accepts("forEach-4", "item", "getField-3", "object")).toBe(true);
+    expect(accepts("getField-6", "field_1", "joinText-7", "text_1")).toBe(false);
   });
 });

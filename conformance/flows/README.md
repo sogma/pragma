@@ -67,7 +67,7 @@ Messages are each host's own and never compared. A failure's reason is one of:
 | `loop` | never became runnable: it is in a loop or takes a wire from one. |
 | `zone` | is a For Each or End whose zone is malformed. |
 | `needsUser` | needs what only a user gives, such as a picked image or the document a Button is clicked in, and was given none. |
-| `stopped` | was still to run, or running, when the run stopped. |
+| `stopped` | was still to run, or running, when the run stopped; or, taking no wire from a failed node, was yet to start when another node of its item failed. |
 | `node` | failed by its own rule, such as Number to Text given no number. |
 
 A reason that shares its name with one of a Flow's problems is that problem as a run meets it, on each node the run fails for it: a loop's nodes and what they feed, or the node a wire from a missing pin goes into.

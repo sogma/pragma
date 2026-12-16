@@ -56,6 +56,7 @@ interface Failure {
 }
 
 const upstream = (id: string): Failure => ({ reason: "upstream", message: `upstream node "${id}" failed` });
+const itemStopped = (id: string): Failure => ({ reason: "stopped", message: `stopped after node "${id}" failed` });
 const NEVER_RUNNABLE: Failure = { reason: "loop", message: "cyclic dependency: never became runnable" };
 const unknownType = (node: FlowNodeInstance): Failure => ({
   reason: "unknownType",
@@ -130,6 +131,13 @@ export interface RunResult {
   // why, a line per output: an End's sum. Such a node is in no other map,
   // and each node wired to a failed output fails with its reason.
   outputFailures?: Map<string, string>;
+}
+
+/** Every failure of a run, by node: each node that failed, and each that
+ * gave some outputs but failed others, so a run whose only failure is an
+ * End's sum still reads as failed wherever it is reported. */
+export function runFailures(result: Pick<RunResult, "errors" | "outputFailures">): Map<string, string> {
+  return new Map([...result.errors, ...(result.outputFailures ?? [])]);
 }
 
 /** A host's memory of a node it remembers: the outputs it gave
@@ -420,10 +428,13 @@ export async function runPrepared(
     zoneRuns.set(forEachId, run);
     hooks?.onNodeStart?.(forEachId);
 
+    // A node the zone holds is read from the item's own outputs alone, as the
+    // End reads it: an output it left out stays absent, never falling through
+    // to the shared map, where another item may have just put its own.
     const valueIn = (item: ItemRun, edge: FlowEdgeInstance) =>
-      (zone.members.has(edge.source) || edge.source === forEachId ? item.outputs.get(edge.source) : undefined)?.[
+      (zone.members.has(edge.source) || edge.source === forEachId ? item.outputs : outputs).get(edge.source)?.[
         edge.sourcePort
-      ] ?? outputs.get(edge.source)?.[edge.sourcePort];
+      ];
 
     // One item through the zone's nodes. True when a Generate node ran for
     // it rather than being answered from memory.
@@ -442,7 +453,9 @@ export async function runPrepared(
       });
       // A node's own failure shows on it, named by its row; one that only
       // follows a failure upstream drops the item without saying so twice.
+      let failedFirst: string | undefined;
       const failed = (id: string, { reason, message }: Failure, shown: boolean) => {
+        failedFirst ??= id;
         item.errors.set(id, message);
         item.reasons.set(id, reason);
         if (shown && !errors.has(id)) fail(id, { reason, message: `${word} ${index + 1}: ${message}` });
@@ -457,6 +470,12 @@ export async function runPrepared(
         const failedUpstream = [...(upstreamOf.get(id) ?? [])].find((dep) => item.errors.has(dep));
         if (failedUpstream) {
           failed(id, upstream(failedUpstream), false);
+          continue;
+        }
+        // A failed item's other nodes yet to start never do: a branch beside
+        // the failure would still write for an item the End drops.
+        if (failedFirst) {
+          failed(id, itemStopped(failedFirst), false);
           continue;
         }
         const executor = executorOf(node.type, registry);

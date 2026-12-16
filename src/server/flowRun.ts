@@ -19,7 +19,7 @@ import {
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { applyRunInputs, flowRunOutputs } from "../protocol/flowInputs.ts";
 import { resolveFlowCapability } from "../protocol/flowNodes.ts";
-import { type RunResult, runFlow } from "../protocol/flowRuntime.ts";
+import { type RunResult, runFailures, runFlow } from "../protocol/flowRuntime.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
 import { recordRun, spaceIdOf } from "./generationLog.ts";
@@ -217,7 +217,7 @@ export async function runFlowHeadless(
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", callerGone);
     if (options.unattended) unattendedRuns.delete(runKey);
-    const errors = [...(ran?.errors ?? [])].map(([node, message]) => ({ node, message }));
+    const errors = [...(ran ? runFailures(ran) : [])].map(([node, message]) => ({ node, message }));
     const ended = errors.length > 0 || !(ran || stop.signal.aborted) ? "failed" : ran ? "finished" : "cancelled";
     await recordRun(spaceId, { flow: doc.path, run, event: "end", outcome: ended, errors });
   }
@@ -299,5 +299,5 @@ function summarize(graph: FlowGraph, result: RunResult): FlowRunOutcome {
 }
 
 function errorList(result: RunResult): { nodeId: string; message: string }[] {
-  return [...result.errors].map(([nodeId, message]) => ({ nodeId, message }));
+  return [...runFailures(result)].map(([nodeId, message]) => ({ nodeId, message }));
 }

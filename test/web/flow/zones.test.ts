@@ -2,7 +2,7 @@
 import type { InternalNodeBase } from "@xyflow/system";
 import { describe, expect, it, vi } from "vitest";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { createZones, pairOf, withEnd, type ZoneView } from "../../../web/flow/zones.ts";
+import { clonedPair, createZones, pairOf, withEnd, type ZoneView } from "../../../web/flow/zones.ts";
 
 const node = (id: string, type: string, config: Record<string, unknown> = {}): FlowNodeInstance => ({
   id,
@@ -140,5 +140,20 @@ describe("a For Each and its End", () => {
     expect([...pairOf(graph, "each-2")]).toEqual(["each-2", "end-4"]);
     expect([...pairOf(graph, "end-4")]).toEqual(["end-4", "each-2"]);
     expect([...pairOf(graph, "field-3")]).toEqual(["field-3"]);
+  });
+
+  it("are cloned together, from either one, the new End naming the new For Each", () => {
+    const graph = zoneGraph();
+    let next = 5;
+    const newId = (type: string) => `${type}-${next++}`;
+    for (const from of ["each-2", "end-4"]) {
+      next = 5;
+      expect(clonedPair(graph, from, newId).map((each) => [each.id, each.config])).toEqual([
+        ["forEach-5", {}],
+        ["forEachEnd-6", { forEach: "forEach-5" }],
+      ]);
+    }
+    expect(clonedPair(graph, "field-3", newId).map((each) => each.id)).toEqual(["getField-7"]);
+    expect(graph.nodes.find((each) => each.id === "end-4")?.config).toEqual({ forEach: "each-2" });
   });
 });

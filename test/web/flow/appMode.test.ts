@@ -1164,19 +1164,20 @@ describe("App mode and a For Each zone", () => {
     const { appMode, deps, elements } = setup([node("prompt", { text: "hi" }, ["text"])]);
     appMode.setActive(true);
     const answer = vi.fn();
-    appMode.showAsk({ title: "Row 1 done", files: ["/clips/one.mp4"], rest: 11, answer });
-    const ask = elements.appModePane.firstElementChild as HTMLElement;
-    expect(ask.className).toBe("flow-app-ask");
-    expect([...ask.querySelectorAll("span, button")].map((part) => part.textContent)).toEqual([
+    const ask = { flowPath: "story.flow.html", title: "Row 1 done", files: ["/clips/one.mp4"], rest: 11, answer };
+    const remove = appMode.showAsk(ask);
+    const shown = elements.appModePane.firstElementChild as HTMLElement;
+    expect(shown.className).toBe("flow-app-ask");
+    expect([...shown.querySelectorAll("span, button")].map((part) => part.textContent)).toEqual([
       "Row 1 done",
       "one.mp4",
       "Continue with 11 moreStop",
       "Continue with 11 more",
       "Stop",
     ]);
-    (ask.querySelector(".flow-app-ask-file") as HTMLButtonElement).click();
+    (shown.querySelector(".flow-app-ask-file") as HTMLButtonElement).click();
     expect(deps.previewResult).toHaveBeenCalledWith("clips/one.mp4");
-    const [go, stop] = [...ask.querySelectorAll(".flow-app-ask-buttons button")] as HTMLButtonElement[];
+    const [go, stop] = [...shown.querySelectorAll(".flow-app-ask-buttons button")] as HTMLButtonElement[];
     go.click();
     stop.click();
     expect(answer.mock.calls).toEqual([[true], [false]]);
@@ -1184,7 +1185,26 @@ describe("App mode and a For Each zone", () => {
     appMode.setActive(false);
     appMode.setActive(true);
     expect(elements.appModePane.firstElementChild?.className).toBe("flow-app-ask");
-    appMode.showAsk(undefined);
+    remove();
+    expect(elements.appModePane.querySelector(".flow-app-ask")).toBeNull();
+  });
+
+  // The view shows every Flow its group opens, and a Continue answers the
+  // run that asked, whichever Flow shows.
+  it("shows an ask only while the Flow whose run asked shows", () => {
+    const { appMode, deps, elements } = setup([node("prompt", { text: "hi" }, ["text"])]);
+    let shown = "other.flow.html";
+    deps.flowPath = () => shown;
+    appMode.setActive(true);
+    const answer = vi.fn();
+    const remove = appMode.showAsk({ flowPath: "story.flow.html", title: "Row 1 done", files: [], rest: 2, answer });
+    expect(elements.appModePane.querySelector(".flow-app-ask")).toBeNull();
+
+    shown = "story.flow.html";
+    appMode.setActive(false);
+    appMode.setActive(true);
+    expect(elements.appModePane.querySelector(".flow-app-ask")).not.toBeNull();
+    remove();
     expect(elements.appModePane.querySelector(".flow-app-ask")).toBeNull();
   });
 });

@@ -8,6 +8,7 @@
 import { APPLET_NODE_TYPE, withoutFrame } from "./appletNode.ts";
 import { canonicalize } from "./canonical.ts";
 import { newNodeId, nextIdSuffix, wireId } from "./flowIds.ts";
+import { FOR_EACH_END_TYPE, FOR_EACH_PAIR_KEY } from "./flowZones.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "./types.ts";
 
 /** One value of a node the merge decides on its own: a config key, or one
@@ -114,6 +115,13 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
   }
   const theirId = (id: string) => renamed.get(id) ?? id;
   const freshIds = new Set(renamed.values());
+  // An End names its For Each in its config, so a renamed For Each takes its
+  // End along as its wires go, or two Ends would name the live one.
+  const paired = (node: FlowNodeInstance): FlowNodeInstance => {
+    const pair = node.config[FOR_EACH_PAIR_KEY];
+    if (node.type !== FOR_EACH_END_TYPE || typeof pair !== "string" || !renamed.has(pair)) return node;
+    return { ...node, config: { ...node.config, [FOR_EACH_PAIR_KEY]: theirId(pair) } };
+  };
 
   function mergeNode(baseNode: FlowNodeInstance, theirNode: FlowNodeInstance, liveNode: FlowNodeInstance) {
     // A node whose type changed on either side is one value: another type's
@@ -143,7 +151,7 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
     for (const field of keysOf(...records)) {
       if (field !== "id" && field !== "config") settle({ field }, merged, field, records);
     }
-    const configs = [baseNode.config, theirNode.config, liveNode.config];
+    const configs = [baseNode.config, paired(theirNode).config, liveNode.config];
     for (const key of keysOf(...configs)) {
       if (liveNode.type !== APPLET_NODE_TYPE || !FRAME_KEYS.has(key)) settle({ config: key }, config, key, configs);
     }
@@ -174,7 +182,7 @@ export function mergeFlowChange(base: FlowGraph, theirs: FlowGraph, live: FlowGr
   for (const theirNode of theirs.nodes) {
     if (baseNodes.has(theirNode.id) || addedAlready(theirNode)) continue;
     const id = theirId(theirNode.id);
-    nodes.push({ ...withoutFrame(theirNode), id });
+    nodes.push({ ...withoutFrame(paired(theirNode)), id });
     changes.push(
       id === theirNode.id ? { kind: "added", node: id } : { kind: "added", node: id, proposedId: theirNode.id },
     );
